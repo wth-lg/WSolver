@@ -34,6 +34,7 @@ impl Draft {
         }
         let mut changed = self.cards(&mut form_ui, left.shrink(18.));
         changed |= self.betting(&mut form_ui, right.shrink(18.));
+        changed |= self.pick_training(ui.ctx());
         if changed {
             *error = None;
         }
@@ -103,11 +104,15 @@ impl Draft {
         let w = r.width();
         let extra = (r.height() - 436.).clamp(0., 300.);
         heading(ui, p(16.), "Edit game", 21., TEXT);
+        let training = self.training;
         let mut changed = false;
         for (i, street) in STREETS.into_iter().enumerate() {
             let b = rect(r.right() - 252. + i as f32 * 86., r.top(), 80., 33.);
             if button(ui, b, ["Load flop", "Load turn", "Load river"][i], None) {
-                *self = Draft::from(&Spot::new(street));
+                *self = Draft {
+                    training,
+                    ..Draft::from(&Spot::new(street))
+                };
                 ui.ctx().request_discard("Load Omaha example");
                 changed = true;
             }
@@ -118,7 +123,10 @@ impl Draft {
             "Wide river",
             None,
         ) {
-            *self = Draft::wide_river();
+            *self = Draft {
+                training,
+                ..Draft::wide_river()
+            };
             ui.ctx().request_discard("Load wide river example");
             changed = true;
         }
@@ -243,6 +251,21 @@ impl Draft {
         );
         let y = r.bottom() - 154. - extra * 0.25;
         heading(ui, pos2(x, y), "Solve limits", 18., TEXT);
+        right(
+            ui,
+            pos2(r.right() - 158., y),
+            self.training.summary(),
+            14.,
+            MINT,
+        );
+        if button(
+            ui,
+            rect(r.right() - 146., y - 16., 146., 32.),
+            "Training method",
+            None,
+        ) {
+            self.picker = Some(self.training);
+        }
         let col = (w - 20.) / 3.;
         for (i, (title, value)) in [
             ("Max rounds", &mut self.rounds),
