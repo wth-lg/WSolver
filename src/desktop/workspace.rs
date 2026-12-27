@@ -469,12 +469,17 @@ fn compact_details(
     } else {
         "iterations"
     };
+    let elapsed = if progress.seconds < 0.001 {
+        "<1 ms".to_owned()
+    } else {
+        format!("{:.3} s", progress.seconds)
+    };
     label(
         ui,
         pos(67.),
         format!(
-            "{} {unit}   ·   {:.3} s to checkpoint",
-            progress.iterations, progress.seconds
+            "{} {unit}   ·   {elapsed} to checkpoint",
+            progress.iterations
         ),
         14.,
         TEXT,

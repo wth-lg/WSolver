@@ -123,7 +123,7 @@ impl Lab {
             );
             Popup::menu(&help).show(|ui| {
                 ui.set_width(250.);
-                ui.label("What if? needs Native for strategy locks. Choose Native in Solve settings, apply and solve again.");
+                ui.label("To lock a strategy, choose Native in Solve settings. Apply the change and solve again.");
             });
             return;
         }

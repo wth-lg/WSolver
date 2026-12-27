@@ -249,7 +249,7 @@ impl Desk {
                 Some((format!("Compact · {schedule} · Provisional"), GOLD))
             } else {
                 Some((
-                    format!("Compact · {schedule} · {} MiB", limits.max_memory_mb),
+                    format!("Compact · {schedule} · {} MiB limit", limits.max_memory_mb),
                     MINT,
                 ))
             }
