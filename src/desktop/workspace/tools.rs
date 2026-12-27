@@ -2,6 +2,7 @@ mod cash;
 mod omaha;
 mod preflop;
 mod shove;
+mod table;
 mod three;
 mod tournament;
 
@@ -14,6 +15,7 @@ enum Tool {
     Tournament,
     Preflop,
     Shove,
+    Table,
     Cash,
     Three,
     Omaha,
@@ -25,6 +27,7 @@ pub(super) struct Tools {
     tournament: tournament::Tournament,
     preflop: preflop::Preflop,
     shove: shove::PushFold,
+    table: table::Table,
     cash: cash::Cash,
     three: three::Three,
     omaha: omaha::Omaha,
@@ -38,11 +41,17 @@ impl Tools {
             (Tool::Tournament, "Tournament ICM", 120.),
             (Tool::Preflop, "Preflop", 66.),
             (Tool::Shove, "Push / fold", 82.),
+            (Tool::Table, "Table", 48.),
             (Tool::Cash, "Cash river", 78.),
             (Tool::Three, "Three-way", 82.),
             (Tool::Omaha, "Omaha river", 96.),
         ] {
-            let tab = rect(x, strip.top(), text_width + 2. * gap, strip.height());
+            let tab = rect(
+                x,
+                strip.top(),
+                text_width + 2. * gap.min(8.),
+                strip.height(),
+            );
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool;
             response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
@@ -71,6 +80,7 @@ impl Tools {
             Tool::Preflop => {
                 "Heads-up chip EV in big blinds   ·   No limps, flat calls, postflop play or ICM."
             }
+            Tool::Table => "Restricted preflop   ·   No rake",
             Tool::Omaha => "PLO4 high  ·  Heads-up, no raises or rake.",
             Tool::Three => "All seats contest the starting pot   ·   No rake or raises.",
             Tool::Cash => "Fixed river   ·   No raises   ·   Blank bet means check only.",
@@ -94,6 +104,7 @@ impl Tools {
             Tool::Tournament => self.tournament.show(ui, body, gap),
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
+            Tool::Table => self.table.show(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap),
             Tool::Three => self.three.show(ui, body, gap),
             Tool::Omaha => self.omaha.show(ui, body, gap),

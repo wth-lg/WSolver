@@ -67,14 +67,16 @@ impl Selection {
                 .layout(Layout::left_to_right(Align::Center)),
         );
         row.spacing_mut().interact_size.y = 34.;
-        row.spacing_mut().button_padding = vec2(10., 7.);
+        row.spacing_mut().button_padding = vec2(10., 4.);
         row.spacing_mut().item_spacing.x = 12.;
         ComboBox::from_id_salt("decision")
             .width(338.)
             .height(264.)
-            .truncate()
+            .wrap()
             .show_index(&mut row, &mut self.decision, study.decisions.len(), |i| {
-                RichText::new(line(&study.decisions[i])).size(15.)
+                let path = line(&study.decisions[i]);
+                let font = fit(ui, &path, if path.contains('\n') { 13. } else { 15. }, 284.);
+                RichText::new(path).size(font.size)
             });
         let node = &study.decisions[self.decision];
         let combos = &original.nodes[self.decision].combos;

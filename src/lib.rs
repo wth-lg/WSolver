@@ -23,6 +23,7 @@ pub use chop_solver::{
 pub mod equity;
 pub mod icm;
 pub mod navigation;
+pub mod play;
 pub mod reports;
 pub mod river;
 pub mod table;
@@ -92,19 +93,42 @@ fn check_metric(pct: f64) -> Result<(), String> {
     Ok(())
 }
 
+// Opening sizes before stack clipping. All-in is offered separately.
+fn bet_sizes(m: &Menu) -> usize {
+    m.bet.len().max(m.donk.as_ref().map_or(0, Vec::len))
+        + m.bet_chips.len()
+        + usize::from(m.bet_geometric)
+}
+
+// With no outstanding bet and no way to open on any remaining street,
+// raises are unreachable. IP inherits the base menu unless overridden.
+fn forced_runout(spot: &Spot) -> bool {
+    spot.locks.is_empty()
+        && spot
+            .after
+            .iter()
+            .all(|s| s.trim().eq_ignore_ascii_case("check"))
+        && [
+            spot.flop.as_ref(),
+            spot.flop_ip.as_ref(),
+            spot.turn.as_ref(),
+            spot.turn_ip.as_ref(),
+            Some(&spot.river),
+            spot.river_ip.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|m| !m.allin && bet_sizes(m) == 0)
+}
+
 // The native estimator enumerates even trees that exceed the allocation cap.
 // Bound its work before expanding runouts, ignoring pruning by stack and suits.
 fn street_paths(oop: &Menu, ip: Option<&Menu>, cap: u32, facing: bool) -> usize {
     let ip = ip.unwrap_or(oop);
-    let bets = |m: &Menu| {
-        m.bet.len().max(m.donk.as_ref().map_or(0, Vec::len))
-            + m.bet_chips.len()
-            + usize::from(m.bet_geometric)
-    };
     let raises = |m: &Menu| m.raise.len() + m.raise_chips.len() + m.raise_x.len();
     let r = raises(oop).max(raises(ip));
     let responses = (0..cap).fold(1, |n, _| 1 + r * n);
-    1 + (bets(oop) + bets(ip)).max(usize::from(facing)) * responses
+    1 + (bet_sizes(oop) + bet_sizes(ip)).max(usize::from(facing)) * responses
 }
 
 fn size(spot: &Spot) -> Result<Estimate, String> {
@@ -174,17 +198,20 @@ pub fn solve_with_estimate(mut spot: Spot) -> Result<(Estimate, Solution), Strin
             spot.lines.push(vec![]);
         }
         let mut solution = chop_solver::solve::solve(&spot)?;
-        // Only check, check, showdown has three nodes from a street start.
-        // A prior check leaves two. A prior bet can leave three (fold/call).
-        // Count the full tree since the requested reports can omit decisions.
-        let check_only = matches!((spot.after.len(), solution.tree_nodes), (0, 3) | (1, 2));
+        let check_only = if parse_board(&spot.board)?.len() == 5 {
+            // Only check, check, showdown has three nodes from a river start.
+            // A prior check leaves two. A prior bet can leave three (fold/call).
+            matches!((spot.after.len(), solution.tree_nodes), (0, 3) | (1, 2))
+        } else {
+            forced_runout(&spot)
+        };
         if check_only {
             // No alternative action means exactly zero gain. The native f32
             // payoffs can fail to sum to the pot. Reject residuals as large as
             // one Study display unit (0.001% pot), regardless of the target.
             let gap = solution.exploitability_pct;
             if !gap.is_finite() || gap.abs() >= 0.001 {
-                return Err("The measured gap is inconsistent with a forced river. Check for tiny weights or nearly blocked ranges.".into());
+                return Err("The measured gap is inconsistent with a forced checkdown. Check for tiny weights or nearly blocked ranges.".into());
             }
             solution.exploitability_pct = 0.;
             solution.stopped = Stop::Target;
@@ -222,6 +249,30 @@ pub fn three(mut spot: ThreeSpot) -> Result<ThreeSolution, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forced_turn_requires_checks_on_the_river_too() {
+        let mut spot: Spot = from_json(
+            br#"{
+            "board":"6c 8s Kd 2c", "pot":12, "stack":33,
+            "oop_range":"8d8c", "ip_range":"AhAd",
+            "turn":{"bet":[], "allin":false}, "river":{"bet":[], "allin":false},
+            "target_exploitability":0, "max_iterations":1
+        }"#,
+        )
+        .unwrap();
+        let forced = solve(spot.clone()).unwrap();
+        assert_eq!(forced.exploitability_pct, 0.);
+        assert_eq!(forced.stopped, Stop::Target);
+
+        spot.river_ip = Some(Menu {
+            bet: vec![50.],
+            ..spot.river.clone()
+        });
+        let strategic = solve(spot).unwrap();
+        assert!(strategic.exploitability_pct > 0.);
+        assert_eq!(strategic.stopped, Stop::Iterations);
+    }
 
     #[test]
     fn forced_river_checks_and_facing_a_bet_can_both_have_three_nodes() {

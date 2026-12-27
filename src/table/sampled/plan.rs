@@ -1,0 +1,180 @@
+use super::{Action, Cell, Coverage, Decision, Hand, Lane, Options, Tree};
+use crate::table::{MAX_SEATS, deals::sample::Sample};
+use chop_solver::equity::COMBOS;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) const STACK: usize = 512 * 1024;
+
+// For a prior action, the cell for private hand h is offset + h * stride.
+type Previous = Option<(usize, usize)>;
+
+pub(super) struct Branch {
+    pub node: usize,
+    pub actor: usize,
+    pub first: usize,
+    pub len: usize,
+    pub hands: usize,
+    pub row: usize,
+    pub start: usize,
+    pub previous: Previous,
+}
+
+pub(super) struct Plan<'a> {
+    pub tree: &'a Tree,
+    pub branches: Vec<Branch>,
+    pub leaves: Vec<usize>,
+    pub local: Vec<[usize; COMBOS]>,
+    pub cells: usize,
+    pub rows: usize,
+    pub lanes: usize,
+}
+
+impl<'a> Plan<'a> {
+    pub fn new(tree: &'a Tree, ranges: &[Vec<(u16, f32)>], o: Options) -> Result<Self, String> {
+        // Bounds before products: 2^18 nodes, 1326 hands per seat, 9 seats,
+        // 2^16 proposals per batch, 100000 batches. Count all leaves even
+        // when folded out. Each internal edge needs one cell per actor hand.
+        let mut rows = 0u64;
+        let mut cells = 0u64;
+        let mut leaves = 0u64;
+        for i in 0..tree.node_count() {
+            let node = tree.node(i).unwrap();
+            if let Some(actor) = node.actor() {
+                let hands = ranges[actor].len() as u64;
+                rows += hands;
+                cells += hands * node.choices().len() as u64;
+            } else {
+                leaves += 1;
+            }
+        }
+        let n = tree.node_count() as u64;
+        let s = ranges.len() as u64;
+        let batch = o.batch_size as u64;
+        let lanes = batch.div_ceil(64).min(8);
+        // Sampling, forward and reverse visits, side pots and dense updates.
+        let work = u64::from(o.batches)
+            * (batch * s * (16 + 2 * n + leaves * s) + cells * (4 + 2 * lanes));
+        if work > 2_000_000_000 {
+            return Err(format!(
+                "{work} work units exceed 2000000000. Reduce the tree, ranges or batch budget."
+            ));
+        }
+        // Reserve 1 MiB for the sampler's ticket tables, native combo maps,
+        // range strings and small buffers (at most 9 x 1326 combos, 16 KiB
+        // text per seat). Include staging, scratch and output together.
+        let bytes = (1 << 20)
+            + o.threads as u64 * STACK as u64
+            + batch * size_of::<Sample>() as u64
+            + n * (size_of::<[Previous; MAX_SEATS]>()
+                + size_of::<Branch>()
+                + size_of::<usize>()
+                + size_of::<Decision>()
+                + size_of::<Action>()
+                + 64) as u64
+            + cells * (size_of::<Cell>() + size_of::<f64>()) as u64
+            + rows * (size_of::<Hand>() + 32) as u64
+            + lanes
+                * (n * size_of::<[f64; MAX_SEATS]>() as u64
+                    + cells * 8
+                    + rows * size_of::<Coverage>() as u64);
+        if bytes > (o.max_memory_mb as u64) << 20 {
+            return Err(format!(
+                "Estimated {bytes} bytes exceed the {} MiB training budget.",
+                o.max_memory_mb
+            ));
+        }
+
+        let mut local = vec![[0; COMBOS]; ranges.len()];
+        for (map, range) in local.iter_mut().zip(ranges) {
+            for (h, &(combo, _)) in range.iter().enumerate() {
+                map[combo as usize] = h;
+            }
+        }
+        let mut plan = Self {
+            tree,
+            local,
+            cells: cells as usize,
+            rows: rows as usize,
+            lanes: lanes as usize,
+            branches: Vec::with_capacity((n - leaves) as usize),
+            leaves: Vec::with_capacity(leaves as usize),
+        };
+        let mut prior = vec![[None; MAX_SEATS]; tree.node_count()];
+        let (mut row, mut start) = (0, 0);
+        for i in 0..tree.node_count() {
+            let node = tree.node(i).unwrap();
+            let Some(actor) = node.actor() else {
+                plan.leaves.push(i);
+                continue;
+            };
+            let mut choices = node.choices();
+            let len = choices.len();
+            let first = choices.next().unwrap().1.index();
+            let hands = ranges[actor].len();
+            let history = prior[i];
+            for a in 0..len {
+                prior[first + a] = history;
+                prior[first + a][actor] = Some((start + a, len));
+            }
+            plan.branches.push(Branch {
+                node: i,
+                actor,
+                first,
+                len,
+                hands,
+                row,
+                start,
+                previous: history[actor],
+            });
+            row += hands;
+            start += hands * len;
+        }
+        Ok(plan)
+    }
+
+    pub fn report(
+        &self,
+        ranges: &[Vec<(u16, f32)>],
+        cells: &[Cell],
+        lanes: &[Lane],
+        cancel: &AtomicBool,
+    ) -> Option<Vec<Decision>> {
+        let mut decisions = Vec::with_capacity(self.branches.len());
+        for b in &self.branches {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let actions = self.tree.node(b.node)?.choices().map(|(a, _)| a).collect();
+            let mut hands = Vec::with_capacity(b.hands);
+            for (h, &(combo, _)) in ranges[b.actor].iter().enumerate() {
+                let mut coverage = Coverage::default();
+                for lane in lanes {
+                    let c = lane.coverage[b.row + h];
+                    coverage.dealt += c.dealt;
+                    coverage.counterfactual += c.counterfactual;
+                    coverage.reached += c.reached;
+                }
+                let start = b.start + h * b.len;
+                let row = &cells[start..start + b.len];
+                let sum: f64 = row.iter().map(|c| c.sum).sum();
+                let strategy = if coverage.counterfactual == 0 {
+                    vec![1. / b.len as f64; b.len]
+                } else {
+                    row.iter().map(|c| c.sum / sum).collect()
+                };
+                hands.push(Hand {
+                    combo,
+                    coverage,
+                    strategy,
+                });
+            }
+            decisions.push(Decision {
+                node: b.node,
+                actor: b.actor,
+                actions,
+                hands,
+            });
+        }
+        Some(decisions)
+    }
+}

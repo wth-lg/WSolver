@@ -256,11 +256,12 @@ fn choices(
         MUTED,
     );
     let mut picked = None;
-    let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
+    let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
     for (i, a) in node.actions.iter().enumerate() {
         let (name, color) = move_label(a, i);
         let tile = tile(tiles, i, node.actions.len());
         let b = hit(ui, tile, ("practice choice", i));
+        b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
         let hot = b.hovered() || b.has_focus();
         let p = ui.painter();
         let fill = if b.is_pointer_button_down_on() {
@@ -274,18 +275,40 @@ fn choices(
         if hot {
             outline(ui, tile.expand(2.), 10, TEXT);
         }
-        let key = tile.left_center() + vec2(24., 0.);
+        let stacked = if node.actions.len() > 3 {
+            name.rsplit_once(' ')
+        } else {
+            None
+        };
+        let key = tile.left_center()
+            + if stacked.is_some() {
+                vec2(20., -14.)
+            } else {
+                vec2(24., 0.)
+            };
         p.rect_filled(
             Rect::from_center_size(key, vec2(24., 24.)),
             5,
             Color32::from_black_alpha(34),
         );
         p.text(key, Align2::CENTER_CENTER, i + 1, bold(14.), INK);
+        let title = if let Some((title, amount)) = stacked {
+            p.text(
+                tile.center() + vec2(0., 14.),
+                Align2::CENTER_CENTER,
+                amount,
+                fit(ui, amount, 18., tile.width() - 8.),
+                INK,
+            );
+            title
+        } else {
+            &name
+        };
         p.text(
-            tile.center() + vec2(15., 0.),
+            pos2(tile.center().x + 15., key.y),
             Align2::CENTER_CENTER,
-            &name,
-            fit(ui, &name, 18., tile.width() - 56.),
+            title,
+            fit(ui, title, 18., tile.width() - 48.),
             INK,
         );
         if (b.clicked() && !repeating(ui)) || shortcut.is_some_and(|k| keys.get(i) == Some(&k)) {
@@ -365,20 +388,23 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
             );
         }
         let at = tile.center();
+        let dense = node.actions.len() > 3;
         ui.painter().text(
-            at - vec2(0., tile.height() * 0.21),
+            at - vec2(0., tile.height() * if dense { 0.29 } else { 0.21 }),
             Align2::CENTER_CENTER,
             &name,
             fit(ui, &name, 16., tile.width() - 12.),
             color,
         );
-        let values = format!(
-            "{} bb   ·   {}",
-            bb(hand.ev[i].into()),
-            reach(hand.frequency[i])
-        );
+        let ev = bb(hand.ev[i].into());
+        let mix = reach(hand.frequency[i]);
+        let values = if dense {
+            format!("{ev} bb\n{mix}")
+        } else {
+            format!("{ev} bb   ·   {mix}")
+        };
         ui.painter().text(
-            at + vec2(0., tile.height() * 0.17),
+            at + vec2(0., tile.height() * if dense { 0.13 } else { 0.17 }),
             Align2::CENTER_CENTER,
             &values,
             fit(ui, &values, 14., tile.width() - 10.),

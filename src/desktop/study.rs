@@ -87,7 +87,10 @@ impl Session {
             );
             return;
         }
-        let matrix = r.with_min_y(r.top() + 126.).with_max_y(r.bottom() - 68.);
+        let extra_row = node.actions.len() > 3;
+        let matrix = r
+            .with_min_y(r.top() + if extra_row { 176. } else { 126. })
+            .with_max_y(r.bottom() - if extra_row { 92. } else { 68. });
         let selected = node.hands[self.selected].cell();
         if let Some(index) = hand_grid(ui, matrix, node, selected) {
             self.selected = index;
@@ -236,19 +239,57 @@ fn legend(ui: &Ui, r: Rect, node: &Decision) {
     );
 }
 
+// Lay out the action buttons and their legend in matching rows, in native order.
+fn action_slot(r: Rect, i: usize, count: usize, height: f32, gap: f32) -> Rect {
+    let first = if count > 3 { count.div_ceil(2) } else { count };
+    let (row, col, columns) = if i < first {
+        (0., i, first)
+    } else {
+        (1., i - first, count - first)
+    };
+    let step = (r.width() + 8.) / columns as f32;
+    rect(
+        r.left() + col as f32 * step,
+        r.top() + row * (height + gap),
+        step - 8.,
+        height,
+    )
+}
+
 fn action_mix(ui: &Ui, r: Rect, node: &Decision) {
-    let w = r.width() / node.mix.len() as f32;
     for (i, f) in node.mix.iter().enumerate() {
         let (name, col) = action(&node.actions[i], i);
-        let x = r.left() + w * i as f32;
-        let y = r.top() + 12.;
+        let area = action_slot(r, i, node.mix.len(), 24., 0.);
+        let x = area.left();
+        let y = area.center().y;
+        let w = area.width();
+        if node.mix.len() > 3 {
+            ui.painter()
+                .rect_filled(area.shrink2(vec2(0., 1.)), 5, WELL);
+            let share = reach(*f);
+            let bounds = ui.painter().text(
+                area.right_center() - vec2(5., 0.),
+                Align2::RIGHT_CENTER,
+                share,
+                bold(13.),
+                TEXT,
+            );
+            ui.painter().text(
+                area.left_center() + vec2(5., 0.),
+                Align2::LEFT_CENTER,
+                &name,
+                fit(ui, &name, 14., bounds.left() - x - 9.),
+                col,
+            );
+            continue;
+        }
         ui.painter().rect_filled(rect(x, y - 5., 10., 10.), 3, col);
         let text = format!("{name}  {}", reach(*f));
         ui.painter().text(
             pos2(x + 16., y),
             Align2::LEFT_CENTER,
             &text,
-            fit(ui, &text, if w < 144. { 12. } else { 14. }, w - 20.),
+            fit(ui, &text, if w < 136. { 12. } else { 14. }, w - 12.),
             TEXT,
         );
     }
@@ -324,8 +365,13 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Opti
             ui.label(format!("This hand’s own reach before card removal  {}", reach(hand.weight)));
         });
     let table_top = top + group.len().div_ceil(3) as f32 * row + 20.;
-    action_table(ui, rect(x, table_top, r.width(), 162.), node, hand);
     let note = r.with_min_y(r.bottom() - if compact { 106. } else { 128. });
+    action_table(
+        ui,
+        r.with_min_y(table_top).with_max_y(note.top() - 8.),
+        node,
+        hand,
+    );
     ui.painter().rect_filled(note, 10, WELL);
     heading(
         ui,
@@ -358,20 +404,28 @@ fn action_table(ui: &Ui, r: Rect, node: &Decision, hand: &Hand) {
     label(ui, pos2(x, y + 9.), "Action", 13., MUTED);
     right(ui, pos2(freq, y + 9.), "Frequency", 13., MUTED);
     right(ui, pos2(r.right(), y + 9.), "EV (bb)", 13., MUTED);
+    let row = ((r.height() - 24.) / node.actions.len() as f32).min(43.);
     for (i, a) in node.actions.iter().enumerate() {
         let (name, col) = action(a, i);
-        let mid = y + 40. + i as f32 * 43.;
+        let mid = y + 24. + (i as f32 + 0.37) * row;
         let f = hand.frequency[i];
         ui.painter().text(
             pos2(x, mid),
             Align2::LEFT_CENTER,
             &name,
-            fit(ui, &name, 14., freq - x - 66.),
+            fit(ui, &name, 14., freq - x - 56.),
             col,
         );
         right(ui, pos2(freq, mid), format!("{:.1}%", f * 100.), 15., TEXT);
-        right(ui, pos2(r.right(), mid), ev_text(hand.ev[i]), 15., TEXT);
-        let track = rect(x, mid + 14., r.width(), 4.);
+        let ev = ev_text(hand.ev[i]);
+        ui.painter().text(
+            pos2(r.right(), mid),
+            Align2::RIGHT_CENTER,
+            &ev,
+            fit(ui, &ev, 15., r.right() - freq - 5.),
+            TEXT,
+        );
+        let track = rect(x, mid + row * 0.33, r.width(), 4.);
         ui.painter().rect_filled(track, 2, LINE);
         ui.painter()
             .rect_filled(track.with_max_x(x + track.width() * f), 2, col);
