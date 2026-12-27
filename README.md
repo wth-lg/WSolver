@@ -10,10 +10,11 @@ river bet. How often do you need to win to call?
 Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 **WSolver.app**. Keep **examples** and **docs** beside the app. The app is
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
-block the first launch. No account is required. Single-hand Practice answers stay
-in memory unless you enable **Save on Mac**. Range scores stay in memory.
+block the first launch. No account is required. Practice details and range
+scores stay in memory. Saving answer summaries is off by default. Turn on
+**Save on Mac** in Practice history to keep them locally.
 
-This guide covers 0.15.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.16.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -23,8 +24,9 @@ This guide covers 0.15.0. For earlier versions, use the guide in the ZIP.
 2. Choose **How to read Study → Solve in Study**. On the **Table**, you face
    a 10 bb bet. The model calls about half the time. Look for **Call 10**.
    Choose **Grid** to see the whole range.
-3. Choose **Practice → Call 10 → History → Progress** to
-   [inspect your answer](docs/local-tools.md#read-practice-progress).
+3. Choose **Practice → Call 10 → History → Details** to inspect the
+   answer. Choose **Back to history → Progress** to
+   [track your results](docs/local-tools.md#read-practice-progress).
 
 WSolver starts with **Classic** cards. Hearts and diamonds are red.
 Clubs and spades are black. Choose **Home → Four colors** for blue
@@ -32,9 +34,16 @@ diamonds and green clubs this session.
 
 ![Catch a bluff on Home in the latest WSolver release](https://github.com/wth-lg/WSolver/releases/latest/download/Home.png)
 
-How much of a 10 bb pot goes to the house? Open
-[Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees)
-to compare the same turn with and without rake.
+## Try another decision
+
+- [Walk the betting tree](docs/local-tools.md#walk-the-betting-tree) and
+  [copy each player’s range](docs/local-tools.md#copy-ranges) after a bet.
+- [Review a rare decision](docs/local-tools.md#review-a-rare-decision)
+  where the more frequent action costs over 5 bb.
+- [Price a knockout](docs/local-tools.md#price-a-knockout) in
+  **Tools → Tournament ICM → Bounties**. How much pays out right away?
+- In [Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees),
+  compare the same turn with and without rake.
 
 Try a flop in [Matchups](docs/local-tools.md#choose-a-cash-matchup),
 [practice a whole range](docs/local-tools.md#practice-a-whole-range)
@@ -56,7 +65,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.15.0, build 19).
+The script builds and verifies `target/WSolver.app` (0.16.0, build 20).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
