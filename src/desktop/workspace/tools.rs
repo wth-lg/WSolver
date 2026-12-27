@@ -1,6 +1,7 @@
 mod cash;
 mod preflop;
 mod shove;
+mod three;
 mod tournament;
 
 use crate::desktop::paint::*;
@@ -13,6 +14,7 @@ enum Tool {
     Preflop,
     Shove,
     Cash,
+    Three,
 }
 
 #[derive(Default)]
@@ -22,6 +24,7 @@ pub(super) struct Tools {
     preflop: preflop::Preflop,
     shove: shove::PushFold,
     cash: cash::Cash,
+    three: three::Three,
 }
 
 impl Tools {
@@ -33,6 +36,7 @@ impl Tools {
             (Tool::Preflop, "Preflop", 66.),
             (Tool::Shove, "Push / fold", 82.),
             (Tool::Cash, "Cash river", 78.),
+            (Tool::Three, "Three-way", 82.),
         ] {
             let tab = rect(x, strip.top(), text_width + 2. * gap, strip.height());
             let response = hit(ui, tab, ("tool", name));
@@ -63,27 +67,30 @@ impl Tools {
             Tool::Preflop => {
                 "Heads-up chip EV in big blinds   ·   No limps, flat calls, postflop play or ICM."
             }
+            Tool::Three => "All seats contest the starting pot   ·   No rake or raises.",
             Tool::Cash => "Fixed river   ·   No raises   ·   Blank bet means check only.",
             Tool::Shove => {
                 "Two active seats   ·   Other stacks sit out. Ties restore the starting stacks."
             }
         };
-        let caption =
-            ui.painter()
-                .layout_no_wrap(description.into(), FontId::proportional(15.), MUTED);
-        if x + gap + caption.size().x <= strip.right() {
-            ui.painter().galley(
-                pos2(x + gap, strip.center().y - caption.size().y / 2.),
-                caption,
-                MUTED,
-            );
-        }
+        let caption = ui.painter().layout(
+            description.into(),
+            FontId::proportional(if strip.width() < 1120. { 14. } else { 15. }),
+            MUTED,
+            strip.right() - x - gap,
+        );
+        ui.painter().galley(
+            pos2(x + gap, strip.center().y - caption.size().y / 2.),
+            caption,
+            MUTED,
+        );
         let body = body.with_min_y(strip.bottom() + gap);
         match self.active {
             Tool::Tournament => self.tournament.show(ui, body, gap),
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap),
+            Tool::Three => self.three.show(ui, body, gap),
         }
     }
 }
