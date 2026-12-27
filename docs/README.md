@@ -4,9 +4,10 @@ Why does a solver call a river bet with queens only half the time?
 Try the [river demo](../examples/river.json), then remove the bluffs. The change in the answer
 shows how much a strategy depends on the hands and actions you give the solver.
 
-This guide covers the [WSolver CLI](../README.md) at `0.1.0-alpha.1` (commit `25de672`).
-The desktop app is separate from this release. For the timing data and inputs, see the
-[Mac experiment](mac-experiment.md).
+This historical guide and its feature comparisons describe the WSolver CLI
+at `0.1.0-alpha.1` (commit `25de672`). For the current app, start with the
+[Mac quick start](../README.md#mac-quick-start) or [local tools](local-tools.md).
+The [Mac experiment](mac-experiment.md) gives the original timing data and inputs.
 
 ## Why queens sometimes call
 
@@ -111,9 +112,9 @@ shows the algorithm has no such language requirement.
 
 ## Why the alpha uses Chop
 
-[WSolver](../Cargo.toml) depends on [chop-solver 0.7.0](https://github.com/Dacello/chop-solver/blob/c2b110025710dbf4002ca0e7f313c5949de0b3ce/README.md). Its Rust API lets the CLI
+[WSolver](https://github.com/wth-lg/WSolver/blob/25de6723dd8f8d19a55c43bcd760f18c68f18e45/Cargo.toml) depends on [chop-solver 0.7.0](https://github.com/Dacello/chop-solver/blob/c2b110025710dbf4002ca0e7f313c5949de0b3ce/README.md). Its Rust API lets the CLI
 estimate memory before training and return both strategy and a measured gap in one job.
-The [Rust wrapper](../src/lib.rs) creates a private Rayon thread pool and checks the heads-up tree budget.
+The [Rust wrapper](https://github.com/wth-lg/WSolver/blob/25de6723dd8f8d19a55c43bcd760f18c68f18e45/src/lib.rs) creates a private Rayon thread pool and checks the heads-up tree budget.
 Chop holds the tree in memory. It alternates DCFR updates between players, enumerates
 legal runouts with suit sharing and evaluates the average strategy. A solve returns the
 [requested decisions on the starting street](https://docs.rs/crate/chop-solver/0.7.0/source/src/solve/report.rs). To study a later street, supply the ranges
