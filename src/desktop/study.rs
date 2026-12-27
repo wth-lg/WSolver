@@ -186,9 +186,9 @@ impl Session {
                     TEXT,
                 );
                 action_table(ui, rect(x, top + 256., w, 160.), node, hand);
-                let best = hand.ev[i] + loss;
+                let best = hand.ev.iter().copied().fold(f32::NEG_INFINITY, f32::max);
                 let note = format!(
-                    "The solver chose this action {:.1}% of the time. Best EV is {best:.3} bb. Loss compares values, so a rare action can still be close.",
+                    "This strategy plays your action {:.1}% of the time. The best EV is {best:.3} bb. EV loss measures how much your choice gives up on average.",
                     hand.frequency[i] * 100.
                 );
                 paragraph(ui, rect(x, top + 410., w, 52.), note, MUTED);
@@ -296,7 +296,7 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize) {
     let y = r.top();
     let cell = node.hands[*selected].cell();
     let group = &node.cells[cell].indices;
-    let compact = r.height() < 620.;
+    let compact = r.height() < 640.;
     let top = y + if compact { 134. } else { 158. };
     let width = (r.width() + 6.) / 3.;
     let row = if compact { 31. } else { 36. };
@@ -353,7 +353,7 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize) {
     );
     let table_top = top + group.len().div_ceil(3) as f32 * row + 20.;
     action_table(ui, rect(x, table_top, r.width(), 162.), node, hand);
-    let note = r.with_min_y(r.bottom() - if compact { 106. } else { 138. });
+    let note = r.with_min_y(r.bottom() - if compact { 106. } else { 128. });
     ui.painter().rect_filled(note, 10, WELL);
     heading(
         ui,
@@ -365,7 +365,11 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize) {
     paragraph(
         ui,
         note.shrink(13.).with_min_y(note.top() + 38.),
-        "Mixing makes your play harder to predict. Two actions can earn nearly the same even at different frequencies.",
+        if compact {
+            "Mixing makes you less predictable. EV is the average payoff in big blinds."
+        } else {
+            "Mixing makes you harder to predict. Actions can earn similar amounts even at different frequencies. EV is the average payoff in big blinds."
+        },
         MUTED,
     );
 }
@@ -386,7 +390,14 @@ fn action_table(ui: &Ui, r: Rect, node: &Decision, hand: &Hand) {
         right(
             ui,
             pos2(r.right(), mid),
-            format!("{:.3}", hand.ev[i]),
+            format!(
+                "{:.3}",
+                if hand.ev[i].abs() < 0.0005 {
+                    0.
+                } else {
+                    hand.ev[i]
+                }
+            ),
             15.,
             TEXT,
         );

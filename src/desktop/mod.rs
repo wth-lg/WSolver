@@ -107,17 +107,17 @@ impl Desk {
             Stop::Iterations => ("Iteration limit", GOLD),
             Stop::Deadline => ("Time limit", GOLD),
         };
-        let x = r.right() - 671.;
+        let x = r.right() - 684.;
         ui.painter().circle_filled(pos2(x, y), 4., col);
         heading(ui, pos2(x + 12., y), reason, 14., col);
         label(
             ui,
-            pos2(x + 126., y),
+            pos2(x + 117., y),
             format!("Gap  {:.3}% pot", study.gap),
             14.,
             TEXT,
         );
-        ui.interact(rect(x+116.,y-18.,130.,36.),Id::unique("gap"),Sense::hover())
+        ui.interact(rect(x + 116., y - 18., 130., 36.), Id::unique("gap"), Sense::hover())
             .on_hover_text("Exploitability is the average gain available by adjusting to the other player. Smaller is closer to equilibrium.");
         right(
             ui,
@@ -152,9 +152,9 @@ impl Desk {
         let x = body.left();
         let top = body.top();
         let w = body.width();
-        let busy = matches!(self.state, State::Running { .. });
+
         heading(ui, pos2(x, top + 13.), "Spot setup", 20., TEXT);
-        if !busy
+        if !matches!(self.state, State::Running { .. })
             && self.setup != Setup::default()
             && button(
                 ui,
@@ -166,6 +166,7 @@ impl Desk {
             self.setup = Setup::default();
             self.start(ui.ctx());
         }
+        let busy = matches!(self.state, State::Running { .. });
         let prior = self.setup.clone();
         form(ui, body, &mut self.setup);
         if !busy && prior != self.setup {
@@ -180,7 +181,12 @@ impl Desk {
                 bold(15.),
                 MINT,
             );
-        } else if button(ui, solve, "Solve spot", None) {
+        } else if button(
+            ui,
+            solve,
+            "Solve spot",
+            (!matches!(self.state, State::Ready(_))).then_some(MINT),
+        ) {
             self.start(ui.ctx());
         }
     }
@@ -222,7 +228,7 @@ impl eframe::App for Desk {
                 let message = if **input != self.setup {
                     "Settings changed. This result will be discarded. Solve again when the current job finishes."
                 } else {
-                    "The solver checks its 15 second limit after each iteration. Large trees may take longer."
+                    "The solver checks its 15-second limit after each iteration. Large trees may take longer."
                 };
                 (
                     "Solving locally",
@@ -285,6 +291,17 @@ fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) {
     } else {
         inner.add(edit.align(Align2::LEFT_CENTER))
     };
+    if multi {
+        response.clone().on_hover_text("Use commas to separate hands. AJs means suited, AJo means offsuit and 44:0.5 includes fours at half weight.");
+    } else if name == "Bet sizes (% of pot)" {
+        response.clone().on_hover_text(
+            "Enter one or two sizes, like 50, 100. Later streets offer a half-pot bet. No raises.",
+        );
+    } else if name == "Community cards" {
+        response
+            .clone()
+            .on_hover_text("Type 3, 4 or 5 cards. Suits are s, h, d or c. Use T for a ten.");
+    }
     let col = if response.has_focus() {
         MINT
     } else if response.hovered() {
@@ -301,7 +318,7 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup) {
     let half = (w - 12.) / 2.;
     let h = r.height();
     let compact = ((680. - h) / 110.).clamp(0., 1.);
-    let dy = 39. - compact * 8.;
+    let dy = 39. - compact * 12.;
     let field_h = 36. - compact * 5.;
     let card_h = 66. - compact * 16.;
     let cw = ((w - 24.) / 5.).min(card_h * 0.78);

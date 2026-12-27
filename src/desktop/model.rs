@@ -72,16 +72,23 @@ impl Setup {
             return Err("Enter one or two bet sizes in % of pot, like 50, 100. Minimum 1%.".into());
         }
         bets.sort_by(f32::total_cmp);
+        let threshold = 0.95_f32;
         let mut lines = vec![vec![], vec!["check".to_owned()]];
         for pct in &bets {
-            let amount = (pct / 100. * pot).min(stack);
+            // The engine snaps near-stack bets to all-in before matching lines.
+            let amount = pct / 100. * pot;
+            let amount = if amount >= threshold * stack {
+                stack
+            } else {
+                amount
+            };
             lines.push(vec![format!("bet:{amount}")]);
         }
         let current = json!({"bet":bets,"allin":false});
         let later = json!({"bet":[50],"allin":false});
         let mut spec = json!({
             "board": self.board, "pot": pot, "stack": stack, "oop_range": self.oop, "ip_range": self.ip,
-            "river": later, "raise_cap": 0, "lines": lines,
+            "river": later, "raise_cap": 0, "allin_threshold": threshold, "lines": lines,
             "threads": threads, "target_exploitability": target,
             "max_iterations": 2000, "max_seconds": 15, "max_memory_mb": 1536
         });
@@ -294,5 +301,14 @@ mod tests {
         let kings = root.hands.iter().find(|h| class(h.cell()) == "KK").unwrap();
         assert_eq!(kings.loss(1), 0.);
         assert!(kings.loss(0) > 0.);
+
+        let near_shove = Setup {
+            stack: "10".into(),
+            bets: "94, 95".into(),
+            ..input
+        };
+        let study = near_shove.solve().unwrap();
+        assert_eq!(study.decisions[2].title, "Facing 9.4 bb");
+        assert_eq!(study.decisions[3].title, "Facing 10 bb");
     }
 }
