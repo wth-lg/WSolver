@@ -10,7 +10,7 @@ in **Practice**. WSolver runs offline on your Mac without an account.
 
 Under **Assets**, choose the Apple Silicon app ZIP. Unzip it in Finder and
 open **WSolver.app**. Keep **examples** and **docs** beside the app.
-This guide covers 0.6.0. For an earlier download, use the guide in its ZIP.
+This guide covers 0.7.0. For an earlier download, use the guide in its ZIP.
 
 The app is signed ad hoc, without an Apple Developer ID or notarization.
 macOS may block the first launch.
@@ -35,15 +35,17 @@ To skip the lesson, choose **Resume Study** on **Home**.
 strategy too, check **Include solved results** and choose **Save solution**.
 Return via [Library → Saved solutions → Reopen](docs/local-tools.md#reopen-a-saved-solution).
 
-![Queens facing a 10 bb bet in WSolver 0.5.0 Practice](https://github.com/wth-lg/WSolver/releases/download/v0.5.0/Practice.png)
+![Queens facing a 10 bb bet in WSolver 0.6.0 Practice](https://github.com/wth-lg/WSolver/releases/download/v0.6.0/Practice.png)
 
-*Practice in 0.5.0, before the Play hand button was added.*
+*Practice in WSolver 0.6.0.*
 
 ## Try another hand
 
 - **Library → Flop reports** · [Compare how often players call a shove](docs/local-tools.md#browse-flops) across five flops.
 - **Study → Advanced sizes** · [Try a 9 bb bet and a 40% raise](docs/local-tools.md#save-a-decision-facing-a-raise).
-- **Review** · [Find a PokerCraft hand by ID](docs/local-tools.md#review-a-pokercraft-hand) or [open a graded fold in Study](docs/local-tools.md#open-a-graded-hand-in-study).
+- **Review** · [Explain the river call with eights](docs/local-tools.md#open-a-graded-hand-in-study) or [find a PokerCraft hand](docs/local-tools.md#review-a-pokercraft-hand).
+- **Practice → History** · [Retry a costly choice](docs/local-tools.md#retry-a-practice-mistake) with the same cards.
+- **Tools → Table → Wide ranges** · [Test a different strategy on fresh deals](docs/local-tools.md#train-wide-preflop-ranges).
 - **Equity → Multiway** · [Estimate three players’ pot shares](docs/local-tools.md#sample-wide-ranges) before the flop.
 - **Tools → Table → Bubble** · [Compare chips and prizes](docs/local-tools.md#compare-chips-and-prizes) facing the same shove.
 
@@ -60,8 +62,8 @@ open target/WSolver.app
 For a terminal launch, run `cargo run --release --locked` without arguments.
 The script bundles the same executable and a Dock icon, signs the app ad hoc
 and verifies the signature. Distribution signing and notarization are separate.
-The bundle uses the Cargo version (`0.6.0`) and a separate build number
-(`10`) from `[package.metadata.macos]` in Cargo.toml.
+The bundle uses the Cargo version (`0.7.0`) and a separate build number
+(`11`) from `[package.metadata.macos]` in Cargo.toml.
 The app stays at `target/WSolver.app` even if you set `CARGO_TARGET_DIR`.
 The commands below assume the default Cargo output directory.
 
