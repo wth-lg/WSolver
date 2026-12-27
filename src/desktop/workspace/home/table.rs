@@ -1,9 +1,38 @@
-//! A river table using the lesson's own board and pocket queens.
 use super::*;
+use chop_solver::cards::{Card, parse_board};
 
-pub(super) fn draw(ui: &Ui, area: Rect) {
+pub(super) struct Table {
+    board: Vec<Card>,
+    hand: [Card; 2],
+    opponent: Option<[Card; 2]>,
+    pot: f32,
+    call: f32,
+}
+
+impl Table {
+    // Each lesson faces the opening bet, with nothing paid yet by the caller.
+    pub(super) fn new(lesson: &library::Lesson, hand: Option<&str>) -> Self {
+        let setup = lesson.setup();
+        let tree = setup.tree().expect("guided setup");
+        let call = tree
+            .decision(lesson.line)
+            .and_then(|node| node.choice("call"))
+            .expect("guided call")
+            .action
+            .amount;
+        let pair = |s: &str| parse_board(s).unwrap().try_into().expect("two cards");
+        Self {
+            board: setup.cards().unwrap(),
+            hand: hand.map_or_else(|| library::first::cards().1, pair),
+            opponent: hand.map(|_| pair(&setup.oop)),
+            pot: tree.spot().pot + call,
+            call,
+        }
+    }
+}
+
+pub(super) fn draw(ui: &Ui, area: Rect, preview: &Table) {
     let p = ui.painter();
-    let (board, queens) = library::first::cards();
     let w = area.width().min(area.height());
     let h = area.height().min(w * 1.22);
     let center = area.center();
@@ -23,8 +52,12 @@ pub(super) fn draw(ui: &Ui, area: Rect) {
     );
 
     let at = |x: f32, y: f32| center + vec2(x * w, y * h);
-    for side in [-1., 1.] {
+    for (i, side) in [-1., 1.].into_iter().enumerate() {
         let back = Rect::from_center_size(at(side * 0.072, -0.33), vec2(w * 0.126, w * 0.17));
+        if let Some(cards) = preview.opponent {
+            card(ui, back, cards[i]);
+            continue;
+        }
         p.rect_filled(back, 5, rgb(190, 211, 227));
         p.rect_filled(back.shrink(2.), 4, rgb(36, 67, 104));
         let d = w * 0.013;
@@ -56,21 +89,40 @@ pub(super) fn draw(ui: &Ui, area: Rect) {
             p.add(Shape::ellipse_stroke(c, vec2(6., 3.), Stroke::new(1., INK)));
         }
     }
-    heading(ui, pot - vec2(12., 0.), "Pot 20 bb", 15., TEXT);
-    for (i, &c) in board.iter().enumerate() {
-        let slot =
-            Rect::from_center_size(at((i as f32 - 2.) * 0.17, 0.01), vec2(w * 0.148, w * 0.20));
+    heading(
+        ui,
+        pot - vec2(12., 0.),
+        format!("Pot {} bb", preview.pot),
+        15.,
+        TEXT,
+    );
+    for (i, &c) in preview.board.iter().enumerate() {
+        let slot = Rect::from_center_size(
+            at(
+                (i as f32 - (preview.board.len() - 1) as f32 / 2.) * 0.17,
+                0.01,
+            ),
+            vec2(w * 0.148, w * 0.20),
+        );
         card(ui, slot, c);
     }
-    for (i, c) in queens.into_iter().enumerate() {
-        let slot =
-            Rect::from_center_size(at((i as f32 - 0.5) * 0.2, 0.26), vec2(w * 0.178, w * 0.233));
+    for (i, c) in preview.hand.into_iter().enumerate() {
+        let slot = Rect::from_center_size(
+            at((i as f32 - 0.5) * 0.19, 0.25),
+            vec2(w * 0.166, w * 0.215),
+        );
         card(ui, slot, c);
     }
+    let price = at(0., 0.424);
+    p.rect_filled(
+        Rect::from_center_size(price, vec2(124., 26.)),
+        13,
+        rgb(12, 52, 54),
+    );
     p.text(
-        at(0., 0.422),
+        price,
         Align2::CENTER_CENTER,
-        "10 bb to call",
+        format!("{} bb to call", preview.call),
         bold(15.),
         MINT,
     );

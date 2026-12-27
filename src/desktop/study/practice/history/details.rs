@@ -1,0 +1,266 @@
+//! The exact decision behind one answer. No solver, ranges or other hands are retained.
+use super::*;
+use crate::desktop::model::schedule_name;
+use wsolver::{
+    navigation::{Action, Method},
+    postflop::update::Method as TrainingMethod,
+};
+
+struct Choice {
+    action: Action,
+    frequency: f32,
+    ev: f32,
+    loss: f32,
+}
+
+pub(super) struct Snapshot {
+    line: Vec<(usize, Action)>,
+    pot: f32,
+    behind: f32,
+    choices: Vec<Choice>,
+    chosen: usize,
+    compact: Option<TrainingMethod>,
+    locked: bool,
+    target: f32,
+    gap: f64,
+}
+
+impl Snapshot {
+    pub(super) fn new(study: &Study, index: usize, hand: &Hand, chosen: usize) -> Self {
+        let node = &study.decisions[index];
+        let tree = study.solved.tree();
+        let mut parent = &tree.decisions()[0];
+        let mut line = Vec::with_capacity(node.path.len());
+        for ((child, _), key) in node.path.iter().zip(&tree.decisions()[index].line) {
+            let step = parent.choice(key).expect("validated study path");
+            line.push((parent.player, step.action));
+            parent = &tree.decisions()[*child];
+        }
+        // Practice actions already price a call as the extra chips, and a raise as the total.
+        let choices = node
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(i, &action)| Choice {
+                action,
+                frequency: hand.frequency[i],
+                ev: hand.ev[i],
+                loss: hand.loss(i),
+            })
+            .collect();
+        Self {
+            line,
+            pot: node.pot,
+            behind: node.behind,
+            choices,
+            chosen,
+            compact: match study.solved.method() {
+                Method::Native => None,
+                Method::Compact(info) => Some(info.schedule),
+            },
+            locked: !tree.spot().locks.is_empty(),
+            target: tree.spot().target_exploitability,
+            gap: study.gap,
+        }
+    }
+
+    pub(super) fn show(&self, ui: &mut Ui, r: Rect, answer: &Answer) {
+        let p = r.min;
+        heading(ui, p + vec2(0., 17.), "Answer details", 23., TEXT);
+        let (grade, ink) = match answer.grade {
+            Grade::Missed => ("Provisional · Ungraded", GOLD),
+            Grade::Close(_) => ("Close · within 0.01 bb", MINT),
+            grade => grade.label(),
+        };
+        heading(ui, p + vec2(199., 17.), grade, 17., ink);
+        if button(
+            ui,
+            rect(r.right() - 158., p.y, 158., 35.),
+            "Back to history",
+            None,
+        ) && !repeating(ui)
+        {
+            ui.close();
+        }
+
+        let mut path = format!("{} start", answer.street());
+        for &(player, action) in &self.line {
+            let actor = ["OOP", "IP"][player];
+            let name = move_label(&action, 0).0;
+            path.push_str(&format!("   ›   {actor} {name}"));
+            if action.amount > 0. {
+                path.push_str(" bb");
+            }
+        }
+        ui.painter().text(
+            p + vec2(0., 55.),
+            Align2::LEFT_CENTER,
+            &path,
+            fit(ui, &path, 15., r.width()),
+            MUTED,
+        );
+        self.cards(ui, r.with_min_y(p.y + 77.).with_max_y(p.y + 186.), answer);
+
+        let table = r.with_min_y(p.y + 205.).with_max_y(r.bottom() - 128.);
+        let bottom = self.table(ui, table);
+        label(
+            ui,
+            pos2(p.x, bottom + 19.),
+            "Hand mix shows how often the solver played each move with these exact cards during training.",
+            15.,
+            TEXT,
+        );
+        label(
+            ui,
+            pos2(p.x, bottom + 43.),
+            "EV measures net payoff from the street start against the resulting strategy. A frequent move can have lower EV.",
+            15.,
+            MUTED,
+        );
+
+        label(
+            ui,
+            pos2(p.x, bottom + 67.),
+            "Loss compares each move with the highest EV for this hand, before rounding.",
+            15.,
+            MUTED,
+        );
+
+        let method = self.compact.map_or_else(
+            || "Native".to_owned(),
+            |s| format!("Compact · {}", schedule_name(s)),
+        );
+        let locks = if self.locked {
+            "With locks"
+        } else {
+            "No locks"
+        };
+        let (status, color) = if matches!(answer.grade, Grade::Missed) {
+            ("Target missed · Excluded from totals", GOLD)
+        } else {
+            ("Target met", MINT)
+        };
+        let gap = if !self.gap.is_finite() || self.gap < 0. {
+            "Gap unavailable".to_owned()
+        } else {
+            format!("Gap {}% pot", bb(self.gap))
+        };
+        let y = r.bottom() - 17.;
+        ui.painter()
+            .hline(r.x_range(), y - 21., Stroke::new(1., LINE));
+        label(
+            ui,
+            pos2(p.x, y),
+            format!(
+                "{method}   ·   {locks}   ·   {gap}   ·   Target {}% pot",
+                chips(self.target)
+            ),
+            14.,
+            MUTED,
+        );
+        right(ui, pos2(r.right(), y), status, 14., color);
+    }
+
+    fn cards(&self, ui: &Ui, r: Rect, answer: &Answer) {
+        ui.painter().rect_filled(r, 10, WELL);
+        let p = r.min + vec2(16., 19.);
+        for (offset, name, cards) in [
+            (0., "Board", answer.board.as_slice()),
+            (300., "Your hand", &answer.hand[..]),
+        ] {
+            label(ui, p + vec2(offset, 0.), name, 14., MUTED);
+            for (i, &c) in cards.iter().enumerate() {
+                card(
+                    ui,
+                    rect(p.x + offset + i as f32 * 53., p.y + 17., 46., 61.),
+                    c,
+                );
+            }
+        }
+        let seat = p + vec2(456., 0.);
+        label(ui, seat, answer.position(), 14., MUTED);
+        heading(
+            ui,
+            seat + vec2(0., 31.),
+            format!("Pot  {} bb", display_chips(self.pot)),
+            18.,
+            TEXT,
+        );
+        label(
+            ui,
+            seat + vec2(0., 62.),
+            format!("{} bb behind", display_chips(self.behind)),
+            15.,
+            TEXT,
+        );
+        let price = self
+            .choices
+            .iter()
+            .find(|c| c.action.kind == Kind::Call)
+            .map_or_else(
+                || "Free to check".to_owned(),
+                |c| format!("{} bb to call", display_chips(c.action.amount)),
+            );
+        ui.painter().text(
+            r.right_center() - vec2(18., 0.),
+            Align2::RIGHT_CENTER,
+            &price,
+            fit(ui, &price, 18., 218.),
+            MINT,
+        );
+    }
+
+    fn table(&self, ui: &Ui, r: Rect) -> f32 {
+        let start = r.left() + 14.;
+        let mix = r.left() + r.width() * 0.34;
+        let pct = r.left() + r.width() * 0.61;
+        let ev = r.left() + r.width() * 0.79;
+        let end = r.right() - 14.;
+        let y = r.top() + 9.;
+        label(ui, pos2(start, y), "Action · bb", 14., MUTED);
+        label(ui, pos2(mix, y), "Hand mix", 14., MUTED);
+        right(ui, pos2(ev, y), "EV · bb", 14., MUTED);
+        right(ui, pos2(end, y), "Loss vs best · bb", 14., MUTED);
+        let height = ((r.height() - 28.) / self.choices.len() as f32).min(68.);
+        for (i, c) in self.choices.iter().enumerate() {
+            let row = rect(
+                r.left(),
+                r.top() + 28. + height * i as f32,
+                r.width(),
+                height - 5.,
+            );
+            let y = row.center().y;
+            let chosen = i == self.chosen;
+            ui.painter()
+                .rect_filled(row, 8, if chosen { rgb(25, 60, 64) } else { WELL });
+            if chosen {
+                outline(ui, row, 8, MINT);
+                right(ui, pos2(mix - 24., y), "You chose", 14., MINT);
+            }
+            let (name, color) = move_label(&c.action, i);
+            ui.painter().text(
+                pos2(start, y),
+                Align2::LEFT_CENTER,
+                &name,
+                fit(ui, &name, 16., mix - start - 104.),
+                color,
+            );
+            let bar = rect(mix, y - 4., pct - mix - 76., 8.);
+            ui.painter().rect_filled(bar, 4, LINE);
+            if c.frequency > 0. {
+                ui.painter()
+                    .rect_filled(bar.with_max_x(mix + bar.width() * c.frequency), 4, color);
+            }
+            right(ui, pos2(pct, y), hand_mix(c.frequency), 16., TEXT);
+            right(ui, pos2(ev, y), bb(c.ev.into()), 16., TEXT);
+            right(
+                ui,
+                pos2(end, y),
+                bb(c.loss.into()),
+                16.,
+                if chosen { MINT } else { TEXT },
+            );
+        }
+        r.top() + 28. + height * self.choices.len() as f32
+    }
+}
