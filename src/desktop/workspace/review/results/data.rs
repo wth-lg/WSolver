@@ -42,7 +42,7 @@ impl Report {
             ..Self::default()
         };
         let mut seen = HashSet::new();
-        let (mut bb, mut roundoff) = (0_f64, 0_f64);
+        let (mut whole, mut fraction) = (0_i64, 0_f64);
         let mut levels = BTreeMap::<_, Level>::new();
         let mut selected = hits.iter().peekable();
         for (i, record) in records.iter().enumerate() {
@@ -67,10 +67,20 @@ impl Report {
                 bb: cents as f64 / hand.big_blind as f64,
             };
             report.net.cents += cents;
-            // Do not label cancellation noise from fractional blinds as a win or loss.
-            roundoff += f64::EPSILON * (bb.abs() + delta.bb.abs());
-            bb += delta.bb;
-            report.net.bb = if bb.abs() <= roundoff { 0. } else { bb };
+            // Keep whole blinds exact so a large swing cannot swallow a small result.
+            // Only the bounded fractional division and addition introduce roundoff.
+            let blind = hand.big_blind;
+            whole += cents / blind;
+            fraction += (cents % blind) as f64 / blind as f64;
+            whole += fraction.round() as i64;
+            fraction -= fraction.round();
+            let roundoff = 2. * f64::EPSILON * (report.hands.len() + 1) as f64;
+            report.net.bb = whole as f64
+                + if fraction.abs() <= roundoff {
+                    0.
+                } else {
+                    fraction
+                };
             report.rake += hand.rake;
             report.hands.push(Row {
                 hit,
