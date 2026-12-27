@@ -40,7 +40,7 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
     );
 
     let start = ["Flop start", "Turn start", "River start"][session.study.board.len() - 3];
-    if let Some(index) = trail(ui, rect(x, y + 31., r.width(), 28.), start, node) {
+    if let Some(index) = trail(ui, rect(x, y + 31., r.width() - 76., 28.), start, node) {
         return Some(index);
     }
 
@@ -49,12 +49,7 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
         let i = choice.column;
         let area = action_slot(buttons, i, native.choices.len(), 44., 6.);
         let a = &node.actions[i];
-        let (mut name, color) = action(a, i);
-        if a.kind == Kind::Raise {
-            name = format!("Raise to {} bb", display_chips(a.amount));
-        } else if !matches!(a.kind, Kind::Check | Kind::Fold) {
-            name.push_str(" bb");
-        }
+        let (name, color) = action_label(node, i);
         let outcome = match choice.next {
             Next::Decision(child) if session.study.decisions[child].hands.is_empty() => {
                 "No live hands".into()
@@ -122,6 +117,18 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
         );
     }
     None
+}
+
+pub(super) fn action_label(node: &Decision, i: usize) -> (String, Color32) {
+    let a = &node.actions[i];
+    let (mut name, color) = action(a, i);
+    if a.kind == Kind::Raise {
+        name = format!("Raise to {} bb", display_chips(a.amount));
+    } else if !matches!(a.kind, Kind::Check | Kind::Fold) {
+        name.push_str(" bb");
+    }
+
+    (name, color)
 }
 
 fn trail<'a>(ui: &Ui, r: Rect, start: &'a str, node: &'a Decision) -> Option<usize> {
