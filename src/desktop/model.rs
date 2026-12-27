@@ -12,7 +12,7 @@ use std::{
 };
 use wsolver::{
     Spot, Stop,
-    navigation::{Next, Solved, Tree},
+    navigation::{Method, Next, Solved, Tree},
     postflop::{sharing::Mode, update::Schedule},
 };
 
@@ -82,6 +82,14 @@ impl Default for Limits {
 }
 
 impl Limits {
+    fn sharing(&self) -> Mode {
+        if self.isomorphism {
+            Mode::Suits
+        } else {
+            Mode::Physical
+        }
+    }
+
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -327,6 +335,28 @@ impl Setup {
         self.study(None)
     }
 
+    // Validate against the setup being saved, even when the selected line
+    // also exists in a different solve. The readers never train.
+    pub(super) fn snapshot(&self, solved: &Solved) -> Result<Vec<u8>, String> {
+        const MISMATCH: &str = "These results do not match the setup. Solve this spot again.";
+        let tree = self.tree()?;
+        tree.decision(&self.line).map_err(|_| LINE_UNAVAILABLE)?;
+        let bytes = match (self.limits.compact, solved.method()) {
+            (None, Method::Native) => solved.snapshot()?,
+            (Some(_), Method::Compact(_)) => solved.compact_snapshot()?,
+            _ => return Err(MISMATCH.into()),
+        };
+        self.restore_report(tree, &bytes).map_err(|_| MISMATCH)?;
+        Ok(bytes)
+    }
+
+    fn restore_report(&self, tree: Tree, bytes: &[u8]) -> Result<Solved, String> {
+        match self.limits.compact {
+            Some(compact) => tree.restore_compact(bytes, compact.schedule(), self.limits.sharing()),
+            None => tree.restore(bytes),
+        }
+    }
+
     pub fn restore(&self, bytes: &[u8]) -> Result<Study, String> {
         self.study(Some(bytes))
     }
@@ -338,23 +368,17 @@ impl Setup {
             .decision(&self.line)
             .map_err(|_| LINE_UNAVAILABLE)?
             .index;
-        let solved = match (self.limits.compact, snapshot) {
-            (None, Some(bytes)) => tree.restore(bytes)?,
+        let solved = match (snapshot, self.limits.compact) {
+            (Some(bytes), _) => self.restore_report(tree, bytes)?,
             (None, None) => tree.solve()?,
-            (Some(_), Some(_)) => {
-                return Err(
-                    "Saved results require Native. Open the compact spot to solve again.".into(),
-                );
-            }
-            (Some(compact), None) => {
-                let mode = if self.limits.isomorphism {
-                    Mode::Suits
-                } else {
-                    Mode::Physical
-                };
-                tree.solve_compact(compact.schedule(), mode, &AtomicBool::new(false), |_| {})
-                    .map_err(|error| compact_error(error, self.limits.max_memory_mb))?
-            }
+            (None, Some(compact)) => tree
+                .solve_compact(
+                    compact.schedule(),
+                    self.limits.sharing(),
+                    &AtomicBool::new(false),
+                    |_| {},
+                )
+                .map_err(|error| compact_error(error, self.limits.max_memory_mb))?,
         };
         let result = solved.solution();
         let decisions = result
@@ -690,6 +714,24 @@ mod tests {
         assert!(
             matches!(study.solved.method(), wsolver::navigation::Method::Compact(info) if matches!(info.schedule, Schedule::Hs15) && info.requested == Mode::Suits)
         );
+        let bytes = reopened.snapshot(&study.solved).unwrap();
+        let restored = reopened.restore(&bytes).unwrap();
+        assert!(restored.reopened);
+        assert_eq!(restored.entry, study.entry);
+        assert_eq!(restored.solved.compact_snapshot().unwrap(), bytes);
+
+        reopened.limits.compact = None;
+        assert!(reopened.snapshot(&study.solved).is_err());
+        assert!(reopened.restore(&bytes).is_err());
+        reopened.limits.compact = Some(Compact::Stock);
+        assert!(reopened.restore(&bytes).is_err());
+        assert!(reopened.snapshot(&study.solved).is_err());
+        reopened.limits.compact = Some(Compact::Hs15);
+        reopened.limits.isomorphism = false;
+        assert!(reopened.restore(&bytes).is_err());
+        reopened.limits.isomorphism = true;
+        reopened.pot = "11".into();
+        assert!(reopened.snapshot(&study.solved).is_err());
         reopened.limits.storage = Storage::I16;
         assert!(reopened.validate().is_err());
     }
