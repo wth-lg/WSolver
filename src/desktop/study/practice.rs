@@ -1,4 +1,7 @@
+mod history;
 mod table;
+
+use history::{Grade, History, Journal};
 
 use super::*;
 use std::hash::{BuildHasher, RandomState};
@@ -11,6 +14,7 @@ const CLOSE: f32 = 0.01;
 pub(super) struct Practice {
     deal: Option<Deal>,
     typing: bool,
+    history: History,
     answered: usize,
     graded: usize,
     loss: f64,
@@ -22,6 +26,7 @@ pub(super) struct Practice {
 struct Deal {
     hand: usize,
     choice: Option<usize>,
+    retry: bool,
 }
 
 fn sample(hands: &[Hand], fraction: f64) -> Option<usize> {
@@ -57,10 +62,24 @@ impl Practice {
         // Independent draws with replacement, using the 53 bits that fit in f64.
         let bits = RandomState::new().hash_one(()) >> 11;
         let unit = bits as f64 / (1_u64 << 53) as f64;
-        self.deal = sample(&node.hands, unit).map(|hand| Deal { hand, choice: None });
+        self.deal = sample(&node.hands, unit).map(|hand| Deal {
+            hand,
+            choice: None,
+            retry: false,
+        });
     }
 
     pub(super) fn show(&mut self, ui: &Ui, main: Rect, study: &Study, index: usize) {
+        // Keep the journal in this window, independent of solved Study sessions.
+        let id = Id::unique("practice journal");
+        let mut journal = ui
+            .data_mut(|data| data.remove_temp::<Journal>(id))
+            .unwrap_or_else(Journal::load);
+        self.draw(ui, main, study, index, &mut journal);
+        ui.data_mut(|data| data.insert_temp(id, journal));
+    }
+
+    fn draw(&mut self, ui: &Ui, main: Rect, study: &Study, index: usize, journal: &mut Journal) {
         let Some(deal) = self.deal else { return };
         let node = &study.decisions[index];
         let hand = &node.hands[deal.hand];
@@ -71,21 +90,28 @@ impl Practice {
         let r = main.shrink(if compact { 18. } else { 24. });
         let y = r.top() + 14.;
         heading(ui, pos2(r.left(), y), "Session", 16., TEXT);
-        label(
-            ui,
-            pos2(r.left() + 87., y),
-            format!(
-                "{} answered    ·    {} graded    ·    EV cost  {} bb",
-                self.answered,
-                self.graded,
-                bb(self.loss)
-            ),
-            15.,
+        let reset = rect(r.right() - 124., r.top() - 2., 124., 32.);
+        let history = rect(reset.left() - 102., reset.top(), 92., 32.);
+        let mut summary = format!("{} answered   ·   {} graded", self.answered, self.graded);
+        if self.graded > 0 && (!deal.retry || deal.choice.is_some()) {
+            summary.push_str(&format!("   ·   EV cost  {} bb", bb(self.loss)));
+        }
+        let x = r.left() + 78.;
+        ui.painter().text(
+            pos2(x, y),
+            Align2::LEFT_CENTER,
+            &summary,
+            fit(ui, &summary, 14., history.left() - x - 8.),
             MUTED,
         );
-        let reset = rect(r.right() - 124., r.top() - 2., 124., 32.);
+        if button(ui, history, "History", journal.error.map(|_| CORAL)) && !repeating(ui) {
+            self.history.open();
+        }
         if button(ui, reset, "Reset session", None) && !repeating(ui) {
-            *self = Self::default();
+            *self = Self {
+                history: std::mem::take(&mut self.history),
+                ..Self::default()
+            };
             self.next(node);
             return;
         }
@@ -95,6 +121,16 @@ impl Practice {
         let felt = r.with_min_y(y + 40.).with_max_y(controls.top() - 12.);
         table::show(ui, felt, study, index, hand);
 
+        if self.history.open {
+            if let Some(hand) = self.history.show(ui, journal, node, index) {
+                self.deal = Some(Deal {
+                    hand,
+                    choice: None,
+                    retry: true,
+                });
+            }
+            return;
+        }
         // A single-line editor surrenders focus on Return before we render.
         let was_typing = std::mem::replace(&mut self.typing, ui.ctx().text_edit_focused());
         let key = if was_typing { None } else { shortcut(ui) };
@@ -118,6 +154,7 @@ impl Practice {
                     self.deal = Some(Deal {
                         hand: miss_hand,
                         choice: None,
+                        retry: true,
                     });
                     return;
                 }
@@ -127,7 +164,10 @@ impl Practice {
                 self.next(node);
             }
         } else if let Some(choice) = choices(ui, controls, node, key, graded) {
-            self.answer(index, hand, choice, graded);
+            let grade = Grade::new(hand, choice, graded);
+            self.history
+                .record(journal, study, index, hand, choice, grade);
+            self.answer(index, choice, grade);
             if ui.ctx().egui_wants_keyboard_input() {
                 let id = ui.make_persistent_id(label_next);
                 ui.memory_mut(|m| m.request_focus(id));
@@ -135,12 +175,11 @@ impl Practice {
         }
     }
 
-    fn answer(&mut self, node: usize, hand: &Hand, choice: usize, graded: bool) {
+    fn answer(&mut self, node: usize, choice: usize, grade: Grade) {
         let Some(deal) = &mut self.deal else { return };
         deal.choice = Some(choice);
         self.answered += 1;
-        if graded {
-            let loss = hand.loss(choice);
+        if let Some(loss) = grade.loss() {
             self.graded += 1;
             self.loss += f64::from(loss);
             if loss > CLOSE {
@@ -249,21 +288,14 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
 
     let loss = hand.loss(choice);
     let best_ev = hand.best_ev();
-    let close = loss <= CLOSE
-        && hand
-            .ev
-            .iter()
-            .enumerate()
-            .any(|(i, &ev)| i != choice && best_ev - ev <= CLOSE);
-    let (verdict, color) = if !graded {
-        ("Provisional · not graded", GOLD)
-    } else if close {
-        ("Close · within 0.01 bb", MINT)
-    } else if loss == 0. {
-        ("Best EV", MINT)
-    } else {
-        ("Lower EV", GOLD)
+    let grade = Grade::new(hand, choice, graded);
+    let (verdict, color) = match grade {
+        Grade::Missed => ("Provisional · not graded", GOLD),
+        Grade::Close(_) => ("Close · within 0.01 bb", MINT),
+        Grade::Best => ("Best EV", MINT),
+        Grade::Lower(_) => ("Lower EV", GOLD),
     };
+    let close = matches!(grade, Grade::Close(_));
     heading(ui, start, verdict, 19., color);
     right(
         ui,
