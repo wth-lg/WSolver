@@ -5,9 +5,33 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, TryRecvError},
 };
-use wsolver::reports::{self, Options, Progress, Report, Row, Status};
+use wsolver::reports::{self, Budget, Options, Progress, Report, Row, Status};
+
+const REPORT_SECONDS: f64 = 15.;
+const QUICK_ITERATIONS: u32 = 20;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mode {
+    Equity,
+    Quick,
+    Strategy,
+}
+
+// A card may finish after the cooperative deadline. Never raise Study's
+// memory, iteration or per-solve time limit for a report.
+fn budget(study: &Study) -> Budget<'static> {
+    let spot = study.solved.tree().spot();
+    Budget {
+        max_iterations: spot.max_iterations.min(2000),
+        max_seconds: spot.max_seconds.unwrap_or(REPORT_SECONDS).min(2.),
+        target_pct: spot.target_exploitability,
+        max_memory_mb: spot.max_memory_mb,
+        cards: None,
+    }
+}
 
 pub(super) struct Explorer {
+    mode: Mode,
     state: State,
     selected: Option<Card>,
     sort: Sort,
@@ -41,9 +65,19 @@ impl Explorer {
         ctx: &Context,
         study: &Study,
         picker: &Picker,
+        mode: Mode,
         worker: &mut Option<JoinHandle<()>>,
         limits: &mut crate::desktop::limits::Panel,
     ) -> Self {
+        let mut card = budget(study);
+        if mode == Mode::Quick {
+            card.max_iterations = card.max_iterations.min(QUICK_ITERATIONS);
+        }
+        let options = Options {
+            threads: study.solved.tree().spot().threads,
+            max_seconds: REPORT_SECONDS,
+            strategy: (mode != Mode::Equity).then_some(card),
+        };
         let parent = study.solved.clone();
         let line = picker.line.clone();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -55,11 +89,6 @@ impl Explorer {
             if let Some(job) = estimate {
                 let _ = job.recv();
             }
-            let options = Options {
-                threads: parent.tree().spot().threads,
-                max_seconds: 15.,
-                strategy: None,
-            };
             // At most one progress event per legal card and one final report.
             let result = reports::runouts(&parent, &line, options, |p| {
                 !stopped.load(Ordering::Relaxed) && tx.send(Update::Card(p)).is_ok()
@@ -78,22 +107,24 @@ impl Explorer {
             }
             Err(e) => State::Failed(format!("Could not start the report. {e}")),
         };
+        let prior = picker.explorer.as_ref();
         Self {
             state,
-            selected: picker.selected,
-            sort: Sort::Deck,
+            mode,
+            selected: prior.and_then(|e| e.selected).or(picker.selected),
+            sort: prior.map_or(Sort::Deck, |e| e.sort),
         }
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self) -> bool {
         let State::Running(job) = &mut self.state else {
-            return;
+            return false;
         };
         let result = loop {
             match job.updates.try_recv() {
                 Ok(Update::Card(p)) => job.progress = Some(p),
                 Ok(Update::Done(result)) => break result,
-                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Empty) => return false,
                 Err(TryRecvError::Disconnected) => {
                     break Err("Report worker stopped unexpectedly.".into());
                 }
@@ -113,6 +144,7 @@ impl Explorer {
             }
             Err(e) => State::Failed(e),
         };
+        true
     }
 
     pub(super) fn show(
@@ -123,7 +155,7 @@ impl Explorer {
         trail: &str,
         amounts: &str,
     ) -> Option<Action> {
-        self.poll();
+        let arrived = self.poll();
         let x = r.left();
         let y = r.top();
         let title = if study.board.len() == 3 {
@@ -140,10 +172,20 @@ impl Explorer {
             MINT,
         );
         right(ui, pos2(r.right(), y + 15.), amounts, 15., TEXT);
+        let label_mode = match self.mode {
+            Mode::Quick => "Quick pass",
+            Mode::Strategy => "Fresh solves",
+            Mode::Equity => "Showdown equity",
+        };
+        heading(ui, pos2(x + 340., y + 15.), label_mode, 15., MINT);
         right(
             ui,
             pos2(r.right(), y + 48.),
-            "Range weights and blockers change each card’s chance.",
+            if self.mode == Mode::Equity {
+                "Range weights and blockers change each card’s chance."
+            } else {
+                "Fresh solves may play differently from the original strategy."
+            },
             14.,
             MUTED,
         );
@@ -177,7 +219,14 @@ impl Explorer {
                 label(
                     ui,
                     center + vec2(-200., 28.),
-                    "Stopping keeps completed cards after the current one.",
+                    "Stop to keep results once the current card finishes.",
+                    14.,
+                    MUTED,
+                );
+                label(
+                    ui,
+                    center + vec2(-200., 52.),
+                    "Back to Study cancels and discards this report.",
                     14.,
                     MUTED,
                 );
@@ -208,60 +257,17 @@ impl Explorer {
                     &mut report.rows,
                     &mut self.selected,
                     &mut self.sort,
+                    arrived,
                 );
-                let top = rect(x + 515., y + 83., 401., 171.);
-                let equity = report.equity.as_ref();
-                block(ui, top, "Weighted average", equity.map(|v| v.mean));
-                let coverage = equity.map_or(0., |v| v.coverage);
-                label(
-                    ui,
-                    top.min + vec2(16., 104.),
-                    format!("Equity covers {} of deals", reach(coverage)),
-                    14.,
-                    MUTED,
-                );
-                paragraph(
-                    ui,
-                    top.shrink(16.).with_min_y(top.top() + 128.),
-                    "Showdown equity assumes no more betting.",
-                    MUTED,
-                );
+                let top = rect(x + 515., y + 83., 401., 205.);
+                results::average(ui, top, report, self.mode != Mode::Equity);
                 if let Some(row) = report
                     .rows
                     .iter()
                     .find(|row| Some(row.card) == self.selected)
                 {
-                    let lower = rect(x + 515., y + 268., 401., 237.);
                     let name = card_name(row.card);
-                    block(
-                        ui,
-                        lower,
-                        &format!("{name}   ·   {:.3}% chance", row.probability * 100.),
-                        row.showdown.as_ref().map(|v| v.equity),
-                    );
-                    if let Some(s) = &row.showdown {
-                        label(
-                            ui,
-                            lower.min + vec2(16., 104.),
-                            format!("Live combos     OOP {}     IP {}", s.hands[0], s.hands[1]),
-                            14.,
-                            MUTED,
-                        );
-                    }
-                    let text = match &row.status {
-                        Status::Failed(e) => e.as_str(),
-                        Status::TimeLimit => "Time limit reached.",
-                        Status::Cancelled => "Cancelled before this card.",
-                        _ => {
-                            "Select a card in the list to compare it with the average. Choose it to return to the deck and solve."
-                        }
-                    };
-                    paragraph(
-                        ui,
-                        lower.shrink(16.).with_min_y(lower.top() + 134.),
-                        text,
-                        TEXT,
-                    );
+                    results::detail(ui, top.translate(vec2(0., 217.)), row);
                     if button(
                         ui,
                         footer(140., 140.),
@@ -271,54 +277,63 @@ impl Explorer {
                         return Some(Action::Deck(Some(row.card)));
                     }
                 }
-                label(
-                    ui,
-                    pos2(x, r.bottom() - 19.),
-                    "Chance is conditional on the betting line above.",
-                    14.,
-                    MUTED,
-                );
+                if let Some(action) = controls(ui, r, study) {
+                    return Some(action);
+                }
             }
         }
         button(ui, footer(276., 126.), "Back to deck", None).then_some(Action::Deck(None))
     }
 }
 
-fn block(ui: &Ui, r: Rect, title: &str, equity: Option<[f64; 2]>) {
-    ui.painter().rect_filled(r, 12, WELL);
-    let p = r.min + vec2(16., 24.);
-    heading(ui, p, title, 18., TEXT);
-    if let Some([oop, ip]) = equity {
-        heading(
+fn controls(ui: &Ui, r: Rect, study: &Study) -> Option<Action> {
+    let full = budget(study);
+    let start = pos2(r.left(), r.bottom() - 38.);
+    if QUICK_ITERATIONS < full.max_iterations
+        && button(
             ui,
-            p + vec2(0., 34.),
-            format!("OOP {:.2}%", 100. * oop),
-            16.,
-            MINT,
-        );
-        right(
-            ui,
-            pos2(r.right() - 16., p.y + 34.),
-            format!("IP {:.2}%", 100. * ip),
-            16.,
-            GOLD,
-        );
-        split(ui, rect(p.x, p.y + 51., r.width() - 32., 7.), oop);
-    } else {
-        label(
-            ui,
-            p + vec2(0., 34.),
-            "Showdown equity unavailable",
-            14.,
-            MUTED,
-        );
+            Rect::from_min_size(start, vec2(116., 38.)),
+            "Quick pass",
+            None,
+        )
+    {
+        return Some(Action::Explore(Mode::Quick));
     }
-}
+    if button(
+        ui,
+        Rect::from_min_size(start + vec2(125., 0.), vec2(125., 38.)),
+        "Solve all",
+        None,
+    ) {
+        return Some(Action::Explore(Mode::Strategy));
+    }
+    let iters = if QUICK_ITERATIONS < full.max_iterations {
+        format!("Quick {} · All {}", QUICK_ITERATIONS, full.max_iterations)
+    } else {
+        format!("All {}", full.max_iterations)
+    };
+    let info = format!(
+        "{iters} iter/card   ·   Target {}% pot",
+        chips(full.target_pct)
+    );
+    let caps = format!(
+        "{} s/card   ·   {REPORT_SECONDS} s total   ·   {} MiB/card",
+        full.max_seconds, full.max_memory_mb
+    );
+    ui.painter().text(
+        start + vec2(264., 9.),
+        Align2::LEFT_CENTER,
+        &info,
+        fit(ui, &info, 13., 362.),
+        TEXT,
+    );
+    label(ui, start + vec2(264., 30.), caps, 13., MUTED);
 
-fn split(ui: &Ui, r: Rect, oop: f64) {
-    let mid = r.left() + r.width() * oop as f32;
-    ui.painter().rect_filled(r.with_max_x(mid), 2, MINT);
-    ui.painter().rect_filled(r.with_min_x(mid), 2, GOLD);
+    let hints = Rect::from_min_size(start + vec2(264., 0.), vec2(362., 38.));
+    ui.interact(hints,ui.make_persistent_id("report limits"),Sense::hover()).on_hover_text(
+        "Both runs attempt all legal cards. Time limits can overrun while a card finishes. MiB limits estimated solver tables and tree per card."
+    );
+    None
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash, Debug)]
@@ -341,7 +356,14 @@ impl Sort {
     }
 }
 
-fn table(ui: &mut Ui, r: Rect, rows: &mut [Row], selected: &mut Option<Card>, sort: &mut Sort) {
+fn table(
+    ui: &mut Ui,
+    r: Rect,
+    rows: &mut [Row],
+    selected: &mut Option<Card>,
+    sort: &mut Sort,
+    mut reveal: bool,
+) {
     let x = r.left();
     let y = r.top();
     heading(
@@ -365,6 +387,7 @@ fn table(ui: &mut Ui, r: Rect, rows: &mut [Row], selected: &mut Option<Card>, so
             name,
             (*sort == by).then_some(MINT),
         ) {
+            reveal = true;
             *sort = by;
             by.apply(rows);
             *selected = rows.first().map(|v| v.card);
@@ -386,7 +409,12 @@ fn table(ui: &mut Ui, r: Rect, rows: &mut [Row], selected: &mut Option<Card>, so
             .id_salt(("runout cards", *sort)),
     );
     child.shrink_clip_rect(body);
-    ScrollArea::vertical().show_rows(&mut child, 34., rows.len(), |ui, range| {
+    let mut scroll = ScrollArea::vertical();
+    if reveal && let Some(index) = rows.iter().position(|row| Some(row.card) == *selected) {
+        let step = 34. + child.spacing().item_spacing.y;
+        scroll = scroll.vertical_scroll_offset(index as f32 * step);
+    }
+    scroll.show_rows(&mut child, 34., rows.len(), |ui, range| {
         for index in range {
             let row = &rows[index];
             let (_, tile) = ui.allocate_space(vec2(r.width() - 16., 34.));
@@ -412,13 +440,7 @@ fn table(ui: &mut Ui, r: Rect, rows: &mut [Row], selected: &mut Option<Card>, so
             let p = tile.left_center();
             card(ui, rect(p.x + 6., p.y - 14., 22., 27.), row.card);
             heading(ui, p + vec2(35., 0.), name, 14., TEXT);
-            right(
-                ui,
-                p + vec2(134., 0.),
-                format!("{:.3}%", 100. * row.probability),
-                14.,
-                TEXT,
-            );
+            right(ui, p + vec2(134., 0.), results::chance(row), 14., TEXT);
             if let Some(s) = &row.showdown {
                 right(
                     ui,
@@ -427,7 +449,7 @@ fn table(ui: &mut Ui, r: Rect, rows: &mut [Row], selected: &mut Option<Card>, so
                     14.,
                     MINT,
                 );
-                split(ui, rect(p.x + 220., p.y - 3., 73., 6.), s.equity[0]);
+                results::split(ui, rect(p.x + 220., p.y - 3., 73., 6.), s.equity[0]);
                 right(
                     ui,
                     p + vec2(357., 0.),
@@ -440,7 +462,9 @@ fn table(ui: &mut Ui, r: Rect, rows: &mut [Row], selected: &mut Option<Card>, so
                 Status::Cancelled => ("Cancelled", MUTED),
                 Status::TimeLimit => ("Time limit", GOLD),
                 Status::Failed(_) => ("Failed", CORAL),
-                _ => ("Equity", MUTED),
+                Status::Target { .. } => ("At target", MINT),
+                Status::Unfinished { .. } => ("Missed", GOLD),
+                Status::Masked | Status::EquityOnly => ("Equity", MUTED),
             };
             label(ui, p + vec2(385., 0.), state, 13., col);
         }

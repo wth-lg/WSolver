@@ -1,9 +1,10 @@
 //! Choose a public card against both ranges. The selected Study hand is only an example.
 mod explorer;
+mod results;
 use super::*;
 use crate::desktop::model::Setup;
 use chop_solver::cards::{Card, card_name};
-use explorer::Explorer;
+use explorer::{Explorer, Mode};
 use std::thread::JoinHandle;
 use wsolver::Stop;
 
@@ -20,7 +21,7 @@ pub(super) struct Picker {
 enum Action {
     Cancel,
     Solve,
-    Explore,
+    Explore(Mode),
     Deck(Option<Card>),
 }
 
@@ -58,7 +59,7 @@ impl Session {
                 let (_, r) = ui.allocate_space(vec2(720., 492.));
                 if worker.is_none() {
                     if button(ui, rect(r.left(), r.bottom()-38., 145., 38.), "Explore cards", None) {
-                        return Some(Action::Explore);
+                        return Some(Action::Explore(Mode::Equity));
                     }
                 } else {
                     label(ui, r.left_bottom()-vec2(0.,19.), "Stopping report…", 14., MUTED);
@@ -75,8 +76,15 @@ impl Session {
                 None
             }
             Action::Solve => self.picker.take()?.child,
-            Action::Explore => {
-                picker.explorer = Some(Explorer::start(ctx, &self.study, picker, worker, limits));
+            Action::Explore(mode) => {
+                picker.explorer = Some(Explorer::start(
+                    ctx,
+                    &self.study,
+                    picker,
+                    mode,
+                    worker,
+                    limits,
+                ));
                 ctx.request_discard("Opened card report");
                 None
             }
