@@ -23,20 +23,20 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(study: Study, lesson: Option<&'static Lesson>) -> Result<Self, String> {
-        let node = study
-            .solved
-            .tree()
-            .decision(lesson.map_or(&[][..], |guide| guide.line))?
-            .index;
+    pub fn new(study: Study, lesson: Option<&'static Lesson>) -> Self {
+        let node = study.entry;
         let selected = study.decisions[node].example();
-        Ok(Self {
+        Self {
             study,
             node,
             lesson,
             selected,
             mode: Mode::Study,
-        })
+        }
+    }
+
+    pub fn line(&self) -> &[String] {
+        &self.study.solved.tree().decisions()[self.node].line
     }
 
     pub fn current(&self) -> &Decision {
@@ -104,8 +104,7 @@ impl Session {
             detail.shrink(18.),
             node,
             &mut self.selected,
-            self.lesson
-                .filter(|l| self.study.solved.tree().decisions()[self.node].line == l.line),
+            self.lesson.filter(|_| self.node == self.study.entry),
         );
     }
 

@@ -21,6 +21,9 @@ pub struct Setup {
     pub bets: String,
     pub threads: String,
     pub target: String,
+    /// Exact public action keys. Older saves and street starts omit the line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub line: Vec<String>,
 }
 
 impl Default for Setup {
@@ -37,6 +40,7 @@ impl Default for Setup {
                 .map_or(2, |n| n.get().min(8))
                 .to_string(),
             target: "0.1".into(),
+            line: Vec::new(),
         }
     }
 }
@@ -119,6 +123,9 @@ impl Setup {
     pub fn solve(&self) -> Result<Study, String> {
         let board = self.cards()?;
         let tree = Tree::new(self.spot(board.len())?)?;
+        let entry = tree.decision(&self.line).map_err(|_| {
+            "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.".to_string()
+        })?.index;
         let estimate = wsolver::estimate(tree.spot().clone())?;
         let solved = tree.solve()?;
         let result = solved.solution();
@@ -128,6 +135,7 @@ impl Setup {
             .map(|node| Decision::new(solved.tree(), node))
             .collect::<Result<_, _>>()?;
         Ok(Study {
+            entry,
             board,
             decisions,
             stopped: result.stopped,
@@ -148,6 +156,7 @@ pub fn chips(value: f32) -> String {
 }
 
 pub struct Study {
+    pub entry: usize,
     pub solved: Solved,
     pub board: Vec<Card>,
     pub decisions: Vec<Decision>,
@@ -331,6 +340,7 @@ mod tests {
             stack: "5".into(),
             oop: "KhKs,3d3s,AhAs".into(),
             ip: "AhQh,AhQd".into(),
+            line: vec!["check".into(), "allin".into()],
             ..Setup::default()
         };
         let study = input.solve().unwrap();
@@ -339,6 +349,7 @@ mod tests {
         let direct = tree.decision(&["allin"]).unwrap();
         let checked = tree.decision(&["check", "allin"]).unwrap();
         assert_ne!(direct.index, checked.index);
+        assert_eq!(study.entry, checked.index);
         assert_eq!(study.decisions[checked.index].pot, 15.);
         let root = &study.decisions[0];
         assert_eq!(root.hands.len(), 2);
