@@ -1,4 +1,4 @@
-//! Allocation-free seven-card comparison for the sampling loop.
+//! Allocation-free seven-card comparison on a shared board.
 //! A rank mask compares lexicographically when both masks have the same size.
 
 use crate::equity::features::Category;
