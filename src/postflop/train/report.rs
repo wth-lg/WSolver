@@ -1,4 +1,4 @@
-use super::{Board, Method, Outcome, Progress, Trainer};
+use super::{Board, Method, Outcome, Progress, Rake, RakedProgress, Trainer};
 use chop_solver::{
     cards::card_name,
     solve::{ComboReport, NodeReport},
@@ -8,8 +8,8 @@ use std::sync::atomic::AtomicBool;
 
 /// One complete measurement, including all decisions on the starting street.
 #[derive(Debug)]
-pub struct ReportedOutcome {
-    pub outcome: Outcome,
+pub struct ReportedOutcome<P = Progress> {
+    pub outcome: Outcome<P>,
     /// Indexed by `outcome.layout.tree().decisions()`, in legal action order.
     /// Combo order matches `layout.ranges()[player]`. Weight is the original
     /// parsed weight, reach includes that weight and only this seat's actions.
@@ -56,11 +56,31 @@ impl Trainer {
     /// Returns an error if restoring the input scale would turn a positive
     /// reach into zero in the f32 report. Rescale the input range in that case.
     pub fn run_with_reports(
-        mut self,
+        self,
         method: impl Into<Method>,
         cancel: &AtomicBool,
-        notify: impl FnMut(Progress),
+        mut notify: impl FnMut(Progress),
     ) -> Result<ReportedOutcome, String> {
+        let report = self.run_raked_with_reports(Rake::default(), method, cancel, |p| {
+            notify(Progress::unraked(p))
+        })?;
+        Ok(ReportedOutcome {
+            outcome: report.outcome.unraked(),
+            nodes: report.nodes,
+        })
+    }
+
+    /// Like [Self::run_raked], including starting-street strategies and
+    /// after-rake action EVs from the same completed measurement.
+    /// Uses the same memory budget and reach limits as [Self::run_with_reports].
+    pub fn run_raked_with_reports(
+        mut self,
+        rake: Rake,
+        method: impl Into<Method>,
+        cancel: &AtomicBool,
+        notify: impl FnMut(RakedProgress),
+    ) -> Result<ReportedOutcome<RakedProgress>, String> {
+        self.rake = rake;
         let method = method.into();
         self.prepare_run(method, true, cancel)?;
         let mut reports = Reports {

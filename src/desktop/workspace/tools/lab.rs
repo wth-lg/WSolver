@@ -1,3 +1,4 @@
+mod chart;
 mod methods;
 mod results;
 mod sizes;
@@ -41,6 +42,7 @@ pub(super) struct Lab {
     share: bool,
     job: Option<Job>,
     trace: Trace,
+    inspector: Option<chart::Inspector>,
     result: Option<Report>,
     error: Option<String>,
     details: bool,
@@ -56,6 +58,7 @@ impl Lab {
 
     fn clear_result(&mut self) {
         self.result = None;
+        self.inspector = None;
         self.trace = Trace::default();
         self.error = None;
         self.selected = 0;
@@ -85,7 +88,7 @@ impl Lab {
                     Ok(Reply::Compared(report)) => self.sizes.report = Some(report),
                     Ok(Reply::Methods) => {}
                     Err(e) => {
-                        self.trace = Trace::default();
+                        self.clear_result();
                         self.error = Some(e);
                     }
                 }
@@ -102,6 +105,7 @@ impl Lab {
         }
         let enter = form.is_enabled()
             && !self.details
+            && self.inspector.is_none()
             && form.memory(|m| {
                 LIMIT_FIELDS
                     .iter()
@@ -146,6 +150,12 @@ impl Lab {
                 ui.ctx().request_repaint();
             }
         }
+        if self.view != View::Sizes && self.job.as_ref().is_some_and(Job::stopping) {
+            self.clear_result();
+            panel(ui, output);
+            heading(ui, output.min + vec2(18., 30.), "Stopping…", 20., MUTED);
+            return;
+        }
         match self.view {
             View::Single => self.results(ui, output),
             View::Sizes => self.size_results(ui, output),
@@ -153,6 +163,10 @@ impl Lab {
         }
         if self.details {
             self.details = self.model_details(ui.ctx());
+        } else if let Some(mut inspector) = self.inspector.take()
+            && inspector.show(ui.ctx(), self)
+        {
+            self.inspector = Some(inspector);
         }
     }
 
