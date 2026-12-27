@@ -1,4 +1,6 @@
 //! One pass through the graded decisions. Only row and action indices identify a choice.
+mod scene;
+
 use super::{panel::loss, *};
 use chop_solver::tree::Kind;
 use history::{analysis::ActionValue, batch::Status, review::Position};
@@ -49,10 +51,8 @@ impl Drill {
         else {
             unreachable!("only graded rows are ranked")
         };
-        let review = records[row.hand_index]
-            .review
-            .as_ref()
-            .expect("graded hand");
+        let record = &records[row.hand_index];
+        let review = record.review.as_ref().expect("graded hand");
         let d = &review.decisions[row.decision_index];
         let p = r.min;
         heading(ui, p + vec2(0., 17.), "Session retry", 23., TEXT);
@@ -63,6 +63,9 @@ impl Drill {
             15.,
             MINT,
         );
+        if let Outcome::Replayed { hand } = &record.outcome {
+            scene::earlier(ui, p, &hand.streets[..d.street as usize], d);
+        }
         let key = shortcut(ui);
         if button(
             ui,
@@ -72,15 +75,17 @@ impl Drill {
         ) {
             return true;
         }
-        scene(ui, p + vec2(0., 54.), d);
+        self.footer(ui, r);
+        scene::show(ui, p + vec2(0., 54.), d);
         let area = rect(p.x + 370., p.y + 54., 430., 408.);
         let name = |i: usize| action(actions[i].kind, actions[i].to_bb, d.observed.to_call_bb);
-        let best = actions
+        let (top, best) = actions
             .iter()
-            .map(|a| a.ev_bb)
-            .fold(f32::NEG_INFINITY, f32::max);
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.ev_bb.total_cmp(&b.ev_bb))
+            .expect("graded menu");
         // Match the original grade's f32 subtraction before widening for totals.
-        let cost = |i: usize| f64::from(best - actions[i].ev_bb);
+        let cost = |i: usize| f64::from(best.ev_bb - actions[i].ev_bb);
         if let Some(choice) = self.picked {
             let delta = ev_loss_bb - cost(choice);
             let (title, color) = if delta > 0. {
@@ -102,8 +107,17 @@ impl Drill {
                 15.,
                 TEXT,
             );
-            feedback(ui, area, actions, choice, *observed_index, best, name);
+            feedback(ui, area, actions, choice, *observed_index, top, name);
             let last = self.index + 1 == self.order.len();
+            if !last {
+                right(
+                    ui,
+                    pos2(r.right(), p.y + 461.),
+                    "Return or Space to advance",
+                    13.,
+                    MUTED,
+                );
+            }
             if button(
                 ui,
                 rect(r.right() - 282., p.y + 495., 126., 42.),
@@ -133,6 +147,11 @@ impl Drill {
                 self.recorded += ev_loss_bb;
             }
         }
+        false
+    }
+
+    fn footer(&self, ui: &Ui, r: Rect) {
+        let p = r.min;
         ui.painter()
             .hline(r.x_range(), p.y + 478., Stroke::new(1., LINE));
         if self.picked.is_some() {
@@ -140,7 +159,7 @@ impl Drill {
                 ui,
                 p + vec2(0., 502.),
                 format!(
-                    "First attempts   ·   {} of {} answered",
+                    "First attempts only   ·   {} of {} answered",
                     self.answered,
                     self.order.len()
                 ),
@@ -162,7 +181,11 @@ impl Drill {
             label(
                 ui,
                 p + vec2(0., 510.),
-                "Only your first attempt counts. You can retry each decision.",
+                if self.answered > self.index {
+                    "Practice freely. Your first attempt is already counted."
+                } else {
+                    "Only your first attempt counts. You can retry each decision."
+                },
                 15.,
                 MUTED,
             );
@@ -174,7 +197,6 @@ impl Drill {
                 MUTED,
             );
         }
-        false
     }
 }
 
@@ -186,82 +208,6 @@ fn action(kind: Kind, to: f32, price: f64) -> String {
         Kind::Bet => format!("Bet {} bb", chips(to)),
         Kind::Raise => format!("Raise to {} bb", chips(to)),
         Kind::AllIn => format!("All-in to {} bb", chips(to)),
-    }
-}
-
-fn scene(ui: &mut Ui, p: Pos2, d: &Decision) {
-    let (hero, role) = match d.hero {
-        Position::Oop => (d.oop.seat, "Out of position"),
-        Position::Ip => (d.ip.seat, "In position"),
-    };
-    let x = p.x + 18.;
-    let surface = rect(p.x, p.y, 346., 408.);
-    ui.painter().rect_filled(surface, 12, WELL);
-    ui.painter()
-        .rect_filled(surface.with_max_y(p.y + 205.), 12, rgb(22, 59, 60));
-    heading(ui, pos2(x, p.y + 24.), format!("{:?}", d.street), 16., TEXT);
-    right(ui, pos2(x + 310., p.y + 24.), "Hold’em", 14., MINT);
-    for (i, card_name) in d.board.iter().enumerate() {
-        card(
-            ui,
-            rect(x + i as f32 * 64., p.y + 46., 54., 68.),
-            parse_card(card_name).unwrap(),
-        );
-    }
-    for (i, card_name) in d.hero_cards.iter().enumerate() {
-        card(
-            ui,
-            rect(x + i as f32 * 53., p.y + 132., 46., 58.),
-            parse_card(card_name).unwrap(),
-        );
-    }
-    heading(ui, pos2(x + 121., p.y + 150.), "Your hand", 16., TEXT);
-    label(ui, pos2(x + 121., p.y + 175.), role, 15., MINT);
-    let paid = d
-        .line
-        .iter()
-        .rev()
-        .find(|a| a.seat == hero)
-        .map_or(0., |a| a.to_bb);
-    for (i, (title, amount)) in [
-        ("Pot now", d.pot_before_bb),
-        ("To call", d.observed.to_call_bb),
-        ("Effective left", d.stack_start_bb - paid),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let a = pos2(x + 106. * i as f32, p.y + 231.);
-        label(ui, a, title, 13., MUTED);
-        fit(
-            ui,
-            rect(a.x, a.y + 11., 102., 24.),
-            &format!("{} bb", chips(amount as f32)),
-            16.,
-            TEXT,
-        );
-    }
-    ui.painter()
-        .hline(x..=x + 310., p.y + 278., Stroke::new(1., LINE));
-    label(ui, pos2(x, p.y + 298.), "This street so far", 14., MUTED);
-    if d.line.is_empty() {
-        label(ui, pos2(x, p.y + 330.), "You act first.", 15., TEXT);
-    }
-    for (i, a) in d.line.iter().enumerate() {
-        let y = p.y + 324. + i as f32 * 22.;
-        let (who, color) = if a.seat == hero {
-            ("You", MINT)
-        } else {
-            ("Opponent", TEXT)
-        };
-        label(ui, pos2(x, y), who, 14., color);
-        right(
-            ui,
-            pos2(x + 310., y),
-            action(a.kind, a.to_bb as f32, a.to_call_bb),
-            14.,
-            color,
-        );
     }
 }
 
@@ -327,9 +273,10 @@ fn feedback(
     actions: &[ActionValue],
     choice: usize,
     original: usize,
-    best: f32,
+    top: usize,
     name: impl Fn(usize) -> String,
 ) {
+    let best = actions[top].ev_bb;
     let x = r.left();
     let y = r.top() + 100.;
     label(ui, pos2(x + 10., y), "Action", 14., MUTED);
@@ -372,7 +319,6 @@ fn feedback(
             color,
         );
     }
-    let top = actions.iter().position(|a| a.ev_bb == best).unwrap();
     heading(
         ui,
         pos2(x, r.top() + 339.),
@@ -389,7 +335,10 @@ fn feedback(
 }
 
 fn shortcut(ui: &Ui) -> Option<Key> {
-    if ui.ctx().text_edit_focused() || !ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+    if Popup::is_any_open(ui.ctx())
+        || ui.ctx().text_edit_focused()
+        || !ui.memory(|m| m.allows_interaction(ui.layer_id()))
+    {
         return None;
     }
     let focused = ui.ctx().egui_wants_keyboard_input();
