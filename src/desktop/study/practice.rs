@@ -1,3 +1,4 @@
+mod drill;
 mod history;
 mod table;
 
@@ -13,6 +14,8 @@ const CLOSE: f32 = 0.01;
 #[derive(Default)]
 pub(super) struct Practice {
     deal: Option<Deal>,
+    drill: Option<drill::Drill>,
+    dialog: Option<drill::Focus>,
     typing: bool,
     history: History,
     answered: usize,
@@ -29,21 +32,43 @@ struct Deal {
     retry: bool,
 }
 
-fn sample(hands: &[Hand], fraction: f64) -> Option<usize> {
-    let live = hands
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| h.deal_share.is_finite() && h.deal_share > 0.);
-    let total: f64 = live.clone().map(|(_, h)| h.deal_share).sum();
-    let point = fraction * total;
-    let mut cumulative = 0.;
-    for (i, h) in live {
-        cumulative += h.deal_share;
-        if point < cumulative {
-            return Some(i);
+impl Deal {
+    fn new(hand: usize) -> Self {
+        Self {
+            hand,
+            choice: None,
+            retry: false,
         }
     }
-    None
+}
+
+fn random_unit() -> f64 {
+    // Independent draws with replacement, using the 53 bits that fit in f64.
+    let bits = RandomState::new().hash_one(()) >> 11;
+    bits as f64 / (1_u64 << 53) as f64
+}
+
+fn weighted<T>(items: impl Iterator<Item = (T, f64)> + Clone, fraction: f64) -> Option<T> {
+    let live = items.filter(|(_, weight)| weight.is_finite() && *weight > 0.);
+    let total: f64 = live.clone().map(|(_, weight)| weight).sum();
+    let point = fraction * total;
+    let mut cumulative = 0.;
+    let mut last = None;
+    for (item, weight) in live {
+        cumulative += weight;
+        if point < cumulative {
+            return Some(item);
+        }
+        last = Some(item);
+    }
+    last // Multiplication can round up to the end of the final interval.
+}
+
+fn sample(hands: &[Hand], fraction: f64) -> Option<usize> {
+    weighted(
+        hands.iter().enumerate().map(|(i, h)| (i, h.deal_share)),
+        fraction,
+    )
 }
 
 impl Practice {
@@ -53,20 +78,15 @@ impl Practice {
 
     pub(super) fn toggle(&mut self, node: &Decision) {
         self.typing = false;
+        self.drill = None;
+        self.dialog = None;
         if self.deal.take().is_none() {
             self.next(node);
         }
     }
 
     fn next(&mut self, node: &Decision) {
-        // Independent draws with replacement, using the 53 bits that fit in f64.
-        let bits = RandomState::new().hash_one(()) >> 11;
-        let unit = bits as f64 / (1_u64 << 53) as f64;
-        self.deal = sample(&node.hands, unit).map(|hand| Deal {
-            hand,
-            choice: None,
-            retry: false,
-        });
+        self.deal = sample(&node.hands, random_unit()).map(Deal::new);
     }
 
     pub(super) fn show(&mut self, ui: &Ui, main: Rect, study: &Study, index: usize) {
@@ -79,7 +99,8 @@ impl Practice {
         ui.data_mut(|data| data.insert_temp(id, journal));
     }
 
-    fn draw(&mut self, ui: &Ui, main: Rect, study: &Study, index: usize, journal: &mut Journal) {
+    fn draw(&mut self, ui: &Ui, main: Rect, study: &Study, current: usize, journal: &mut Journal) {
+        let index = self.drill.as_ref().map_or(current, |set| set.node);
         let Some(deal) = self.deal else { return };
         let node = &study.decisions[index];
         let hand = &node.hands[deal.hand];
@@ -89,21 +110,43 @@ impl Practice {
         let compact = main.height() < 660.;
         let r = main.shrink(if compact { 18. } else { 24. });
         let y = r.top() + 14.;
-        heading(ui, pos2(r.left(), y), "Session", 16., TEXT);
-        let reset = rect(r.right() - 124., r.top() - 2., 124., 32.);
-        let history = rect(reset.left() - 102., reset.top(), 92., 32.);
-        let mut summary = format!("{} answered   ·   {} graded", self.answered, self.graded);
-        if self.graded > 0 && (!deal.retry || deal.choice.is_some()) {
-            summary.push_str(&format!("   ·   EV cost  {} bb", bb(self.loss)));
+        let controls = r.with_min_y(r.bottom() - if compact { 158. } else { 179. });
+        let felt = r.with_min_y(y + 40.).with_max_y(controls.top() - 12.);
+        table::show(ui, felt, study, index, hand);
+
+        if self.dialog.is_some() {
+            self.show_dialog(ui, study, current);
+            return;
         }
-        let x = r.left() + 78.;
-        ui.painter().text(
-            pos2(x, y),
-            Align2::LEFT_CENTER,
-            &summary,
-            fit(ui, &summary, 14., history.left() - x - 8.),
-            MUTED,
-        );
+        let reset = rect(r.right() - 116., r.top() - 2., 116., 32.);
+        let history = rect(reset.left() - 88., reset.top(), 80., 32.);
+        let control = rect(history.left() - 98., reset.top(), 90., 32.);
+        if let Some(set) = &self.drill {
+            set.progress(ui, pos2(r.left(), y));
+            if button(ui, control, "End drill", None) && !repeating(ui) {
+                self.drill = None;
+                self.next(&study.decisions[current]);
+                return;
+            }
+        } else {
+            heading(ui, pos2(r.left(), y), "Session", 16., TEXT);
+            let mut summary = format!("{} answered   ·   {} graded", self.answered, self.graded);
+            if self.graded > 0 && (!deal.retry || deal.choice.is_some()) {
+                summary.push_str(&format!("   ·   EV cost  {} bb", bb(self.loss)));
+            }
+            let x = r.left() + 74.;
+            ui.painter().text(
+                pos2(x, y),
+                Align2::LEFT_CENTER,
+                &summary,
+                fit(ui, &summary, 14., control.left() - x - 8.),
+                MUTED,
+            );
+            if button(ui, control, "Drill", Some(MINT)) && !repeating(ui) {
+                self.dialog = Some(drill::Focus::default());
+                return;
+            }
+        }
         if button(ui, history, "History", journal.error.map(|_| CORAL)) && !repeating(ui) {
             self.history.open();
         }
@@ -112,22 +155,14 @@ impl Practice {
                 history: std::mem::take(&mut self.history),
                 ..Self::default()
             };
-            self.next(node);
+            self.next(&study.decisions[current]);
             return;
         }
         ui.painter()
             .hline(r.x_range(), y + 30., Stroke::new(1., LINE));
-        let controls = r.with_min_y(r.bottom() - if compact { 158. } else { 179. });
-        let felt = r.with_min_y(y + 40.).with_max_y(controls.top() - 12.);
-        table::show(ui, felt, study, index, hand);
-
         if self.history.open {
             if let Some(hand) = self.history.show(ui, journal, node, index) {
-                self.deal = Some(Deal {
-                    hand,
-                    choice: None,
-                    retry: true,
-                });
+                self.retry(hand);
             }
             return;
         }
@@ -135,33 +170,37 @@ impl Practice {
         let was_typing = std::mem::replace(&mut self.typing, ui.ctx().text_edit_focused());
         let key = if was_typing { None } else { shortcut(ui) };
         let one = node.hands.len() == 1;
-        let label_next = if one { "Retry hand" } else { "Next hand" };
+        let label_next = match &self.drill {
+            Some(set) => set.next_label(),
+            None if one => "Retry hand",
+            None => "Next hand",
+        };
         if let Some(choice) = deal.choice {
             feedback(ui, controls, node, hand, choice, graded);
             let next = rect(r.right() - 132., r.bottom() - 37., 132., 37.);
             let advance = button(ui, next, label_next, Some(MINT)) && !repeating(ui)
                 || matches!(key, Some(Key::Enter | Key::Space));
-            if !one
-                && let Some((miss_node, miss_hand)) = self.miss
-                && miss_node == index
-            {
-                let title = if miss_hand == deal.hand {
+            let retry = if self.drill.is_some() {
+                (!deal.retry).then_some(deal.hand)
+            } else {
+                self.miss
+                    .filter(|&(line, _)| !one && line == index)
+                    .map(|(_, hand)| hand)
+            };
+            if let Some(hand) = retry {
+                let title = if hand == deal.hand {
                     "Retry hand"
                 } else {
                     "Retry miss"
                 };
                 if button(ui, next.translate(vec2(-142., 0.)), title, None) && !repeating(ui) {
-                    self.deal = Some(Deal {
-                        hand: miss_hand,
-                        choice: None,
-                        retry: true,
-                    });
+                    self.retry(hand);
                     return;
                 }
             }
 
             if advance {
-                self.next(node);
+                self.advance(study, current);
             }
         } else if let Some(choice) = choices(ui, controls, node, key, graded) {
             let grade = Grade::new(hand, choice, graded);
@@ -179,6 +218,11 @@ impl Practice {
         let Some(deal) = &mut self.deal else { return };
         deal.choice = Some(choice);
         self.answered += 1;
+        if let Some(set) = &mut self.drill
+            && !deal.retry
+        {
+            set.grades.push(grade);
+        }
         if let Some(loss) = grade.loss() {
             self.graded += 1;
             self.loss += f64::from(loss);
@@ -363,7 +407,7 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
         if graded && close {
             "Tiny EV gaps can change with more solving.   /   Return or Space"
         } else {
-            "Percentages show the solver’s mix.   /   Return or Space to deal"
+            "Percentages show the solver’s mix.   /   Return or Space"
         },
         13.,
         MUTED,
