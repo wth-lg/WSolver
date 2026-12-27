@@ -1,3 +1,4 @@
+mod lock;
 mod path;
 mod practice;
 use super::{
@@ -14,6 +15,7 @@ pub struct Session {
     lesson: Option<&'static Lesson>,
     selected: usize,
     practice: Practice,
+    experiment: lock::Lab,
 }
 
 impl Session {
@@ -26,6 +28,7 @@ impl Session {
             lesson,
             selected,
             practice: Practice::default(),
+            experiment: lock::Lab::default(),
         }
     }
 
@@ -83,6 +86,13 @@ impl Session {
             node,
             &mut self.selected,
             self.lesson.filter(|_| self.node == self.study.entry),
+        );
+        self.experiment.show(
+            ui,
+            detail.shrink(18.),
+            &self.study,
+            self.node,
+            self.selected,
         );
     }
 }
@@ -233,14 +243,14 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Opti
     }
     let hand = &node.hands[*selected];
     heading(ui, pos2(x, y + 14.), "Hand detail", 20., TEXT);
+    let h = if compact { 70. } else { 90. };
     right(
         ui,
-        pos2(r.right(), y + 14.),
+        pos2(r.right(), y + 47. + h * 0.34),
         format!("{} live", group.len()),
         14.,
         MUTED,
     );
-    let h = if compact { 70. } else { 90. };
     let w = h * 0.71;
     for (i, c) in hand.cards.iter().enumerate() {
         card(ui, rect(x + i as f32 * (w + 8.), y + 47., w, h), *c);
