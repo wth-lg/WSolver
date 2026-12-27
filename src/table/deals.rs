@@ -79,13 +79,26 @@ impl Outcome {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Deal<'a> {
-    /// Native combo indices in seat order. Use only the acting seat's index
-    /// to identify its hand at a decision.
+    /// Native combo indices in seat order. Recover cards with
+    /// [combo_cards]. Only the acting seat's index identifies its private hand
+    /// at a public decision.
     pub combos: &'a [u16],
     /// Product of range weights normalized over compatible private deals.
     pub probability: f64,
-    /// Joint probability is probability × outcome.boards / table.boards_per_deal.
+    /// Exact integer board counts, sorted lexicographically by rank vector.
     pub outcomes: &'a [Outcome],
+    boards_per_deal: u32,
+}
+
+impl<'a> Deal<'a> {
+    /// Each rank slice and its joint probability, including the private deal.
+    /// The probabilities sum to this deal's weight and to one across the table.
+    pub fn weighted_orders(self) -> impl ExactSizeIterator<Item = (&'a [u8], f64)> {
+        let unit = self.probability / f64::from(self.boards_per_deal);
+        self.outcomes
+            .iter()
+            .map(move |o| (o.ranks(), unit * f64::from(o.boards)))
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -105,11 +118,16 @@ pub struct Table {
 }
 
 impl Table {
+    pub fn seats(&self) -> usize {
+        self.seats
+    }
+
     pub fn deals(&self) -> impl ExactSizeIterator<Item = Deal<'_>> {
         self.entries.iter().map(|e| Deal {
             combos: &e.combos[..self.seats],
             probability: e.probability,
             outcomes: &self.outcomes[e.orders.clone()],
+            boards_per_deal: self.boards_per_deal,
         })
     }
 
@@ -143,7 +161,7 @@ fn parse(ranges: &[&str]) -> Result<(Vec<Vec<Combo>>, Estimate), Error> {
     let remaining = 52 - 2 * n;
     let boards = (1..=5).fold(1, |v, k| v * (remaining + 1 - k) / k);
     let limit = if n == 2 {
-        MAX_PAIRS
+        MAX_PAIRS.min(MAX_OUTCOMES / ORDERS[n])
     } else {
         (MAX_BOARDS / boards).min(MAX_OUTCOMES / ORDERS[n].min(boards))
     };
@@ -162,10 +180,11 @@ pub fn estimate(ranges: &[&str]) -> Result<Estimate, Error> {
     Ok(parse(ranges)?.1)
 }
 
-/// Accepts the native range syntax (16 KiB per seat, later tokens replace
-/// earlier weights). Heads-up uses serial table lookups. Larger games use a
-/// private pool with 1–64 workers. Cancellation returns Ok(None), never a
-/// partial table. The first native lookup can take time to initialize.
+/// Native ranges use f32 weights and at most 16 KiB per seat. Later tokens
+/// replace earlier weights. Products and probabilities use f64. Pass 1–64
+/// threads. Heads-up lookups are serial. Larger games use a private pool.
+/// Cancellation returns Ok(None). The native table's one-time initialization
+/// runs to completion even if cancellation is requested.
 pub fn exact(ranges: &[&str], threads: usize, cancel: &AtomicBool) -> Result<Option<Table>, Error> {
     if !(1..=64).contains(&threads) {
         return Err(Error::Invalid("expected 1–64 threads".into()));
@@ -189,6 +208,7 @@ pub fn exact(ranges: &[&str], threads: usize, cancel: &AtomicBool) -> Result<Opt
         outcomes: Vec::new(),
     };
     let mut mass = 0.;
+    let mut rounding = 0.;
     'deals: for mut index in 0..budget.candidates as usize {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
@@ -226,7 +246,11 @@ pub fn exact(ranges: &[&str], threads: usize, cancel: &AtomicBool) -> Result<Opt
         } else {
             heads_up(&mut table.outcomes, combos[0] as usize, combos[1] as usize);
         }
-        mass += probability;
+        // Carry rounding error forward when many small deals follow a large one.
+        let extra = probability - rounding;
+        let sum = mass + extra;
+        rounding = (sum - mass) - extra;
+        mass = sum;
         table.entries.push(Entry {
             combos,
             probability,
@@ -318,4 +342,22 @@ fn finish(board: Cards, hands: &[[Card; 2]]) -> Order {
         *rank = values.iter().filter(|&other| other < value).count() as u8;
     }
     order
+}
+
+#[cfg(test)]
+#[test]
+fn keep_second_place_even_when_the_main_pot_winner_is_unchanged() {
+    use chop_solver::cards::parse_board;
+    let hands = ["AcAh", "KcKs", "QdQs"].map(|s| parse_board(s).unwrap().try_into().unwrap());
+    let order = |text| {
+        let board = parse_board(text)
+            .unwrap()
+            .into_iter()
+            .fold(Cards::default(), Cards::add);
+        finish(board, &hands)
+    };
+    // Ah makes a straight flush. A fifth heart lets both other seats play the board.
+    assert_eq!(order("2h3h4h5h7s")[..3], [2, 1, 0]);
+    assert_eq!(order("2h3h4h5hQc")[..3], [2, 0, 1]);
+    assert_eq!(order("2h3h4h5h7h")[..3], [2, 0, 0]);
 }
