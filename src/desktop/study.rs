@@ -3,6 +3,7 @@ mod compare;
 mod deal;
 mod ev_map;
 mod explain;
+mod grid;
 mod lock;
 mod path;
 mod practice;
@@ -14,6 +15,7 @@ use super::{
 };
 use chop_solver::cards::Card;
 use eframe::egui::*;
+use grid::hand_grid;
 use practice::Practice;
 
 /// Initial display only. Never part of the solver input or a saved spot.
@@ -206,59 +208,6 @@ impl Session {
             self.selected,
         );
     }
-}
-
-fn hand_grid(ui: &Ui, r: Rect, node: &Decision, selected: usize) -> Option<usize> {
-    let p = ui.painter();
-    let step = (r.size() + Vec2::splat(3.)) / 13.;
-    let font = bold((step.x * 0.36).clamp(11., 15.));
-    let mut picked = None;
-    for (i, cell) in node.cells.iter().enumerate() {
-        let min = r.min + vec2((i % 13) as f32 * step.x, (i / 13) as f32 * step.y);
-        let tile = Rect::from_min_size(min, step - Vec2::splat(3.));
-        let text = class(i);
-        let fg = if cell.indices.is_empty() {
-            p.rect_filled(tile, 4, rgb(34, 43, 57));
-            rgb(124, 141, 163)
-        } else {
-            let mut x = tile.left();
-            for (j, &share) in cell.mix.iter().enumerate() {
-                let end = x + tile.width() * share as f32;
-                if end > x {
-                    let clip = tile.with_min_x(x).with_max_x(end);
-                    p.with_clip_rect(clip)
-                        .rect_filled(tile, 4, action(&node.actions[j], j).1);
-                }
-                x = end;
-            }
-            let response = hit(ui, tile, ("cell", i));
-            if response.clicked() {
-                picked = Some(cell.indices[0]);
-            }
-            if i == selected || response.hovered() || response.has_focus() {
-                let line = if i == selected { 2. } else { 1. };
-                p.rect_stroke(
-                    tile.expand(1.),
-                    5,
-                    Stroke::new(line, TEXT),
-                    StrokeKind::Inside,
-                );
-                outline(ui, tile.shrink(1.), 3, INK);
-            }
-            response.on_hover_ui(|ui| {
-                ui.strong(format!("{text}   ·   {} live combos", cell.indices.len()));
-                ui.label(format!("Deal share  {}", reach(cell.deal_share)));
-                ui.label("s = suited   o = offsuit");
-                for (j, f) in cell.mix.iter().enumerate() {
-                    let (name, col) = action(&node.actions[j], j);
-                    ui.colored_label(col, format!("{name}    {}", reach(*f)));
-                }
-            });
-            INK
-        };
-        p.text(tile.center(), Align2::CENTER_CENTER, text, font.clone(), fg);
-    }
-    picked
 }
 
 fn fit(ui: &Ui, name: &str, size: f32, width: f32) -> FontId {
