@@ -1,0 +1,225 @@
+//! Only navigation targets. Steps inside a page belong in the description.
+use super::{Page, Tool};
+
+#[derive(Clone, Copy)]
+pub(super) enum Destination {
+    Tab(Page),
+    Flops,
+    Saved,
+    Calculator(Tool),
+}
+
+impl Destination {
+    pub(super) fn page(self) -> Page {
+        match self {
+            Self::Tab(page) => page,
+            Self::Flops | Self::Saved => Page::Library,
+            Self::Calculator(_) => Page::Tools,
+        }
+    }
+}
+
+pub(super) struct Task {
+    pub title: &'static str,
+    pub hint: &'static str,
+    pub destination: Destination,
+    terms: &'static str,
+}
+
+const fn task(
+    destination: Destination,
+    title: &'static str,
+    hint: &'static str,
+    terms: &'static str,
+) -> Task {
+    Task {
+        title,
+        hint,
+        terms,
+        destination,
+    }
+}
+
+use Destination::{Calculator, Flops, Saved, Tab};
+
+// The first few entries double as starting points for a new player.
+pub(super) const TASKS: &[Task] = &[
+    task(
+        Tab(Page::Home),
+        "Catch a bluff",
+        "Choose Start lesson to learn when a call breaks even.",
+        "call calling price pot odds bluffing catcher queens lesson beginner",
+    ),
+    task(
+        Tab(Page::Study),
+        "Study",
+        "Set up a spot or return to your current decision.",
+        "solve solver strategy postflop hand ev spot setup",
+    ),
+    task(
+        Tab(Page::Practice),
+        "Practice",
+        "Try a decision from Study or choose Play hand.",
+        "trainer train training quiz drills play hand retry history",
+    ),
+    task(
+        Tab(Page::Review),
+        "Review",
+        "Replay a sample or choose Import hands for your own history.",
+        "reviewing hand hands import replay history pokerstars pokercraft grade session",
+    ),
+    task(
+        Tab(Page::Equity),
+        "Equity",
+        "Check win and tie chances for two hands or several ranges.",
+        "odds chance win calculator multiway hold'em omaha preflop",
+    ),
+    task(
+        Tab(Page::Study),
+        "Compare ranges",
+        "At a solved decision, choose Compare ranges for the equity graph.",
+        "range comparison equity graph curves blockers",
+    ),
+    task(
+        Tab(Page::Study),
+        "Bet sizes",
+        "Choose Advanced sizes in the setup to edit bets and raises.",
+        "sizing bets size raise raises advanced",
+    ),
+    task(
+        Tab(Page::Study),
+        "Hand groups",
+        "At a solved decision, choose Hand groups to compare action mixes.",
+        "draws made hands pairs sets breakdown",
+    ),
+    task(
+        Tab(Page::Library),
+        "Library",
+        "Browse guided spots and saved setups.",
+        "guides guided spots saved setups lessons examples draw",
+    ),
+    task(
+        Saved,
+        "Saved solutions",
+        "Find solved spots you saved on this Mac.",
+        "results library reopen stored reports",
+    ),
+    task(
+        Flops,
+        "Flop reports",
+        "Browse boards and compare a selection of flops.",
+        "library boards textures filters compare flops",
+    ),
+    task(
+        Calculator(Tool::Tournament),
+        "Tournament ICM",
+        "See how stacks and payouts change the risk of going all in.",
+        "risk prize equity prizes bubble factor payouts stacks",
+    ),
+    task(
+        Calculator(Tool::Preflop),
+        "Preflop",
+        "Study a heads-up raise, shove and call before the flop.",
+        "heads up open jam shove raise blinds",
+    ),
+    task(
+        Calculator(Tool::Shove),
+        "Push / fold",
+        "Compare a shove and a call in chips or tournament prizes.",
+        "pushfold jam shove tournament icm",
+    ),
+    task(
+        Calculator(Tool::Table),
+        "Table",
+        "Explore preflop decisions or choose All streets for three seats.",
+        "preflop tournament bubble side pots three seats all streets multiway",
+    ),
+    task(
+        Calculator(Tool::Cash),
+        "Cash river",
+        "See how a fee changes a heads-up river decision.",
+        "rake fee heads up",
+    ),
+    task(
+        Calculator(Tool::Three),
+        "Three-way",
+        "Explore turn and river decisions with three players.",
+        "3 way threeway players seats multiway postflop",
+    ),
+    task(
+        Calculator(Tool::Omaha),
+        "Omaha river",
+        "Study a heads-up river with four hole cards per player.",
+        "plo plo4 four cards",
+    ),
+    task(
+        Calculator(Tool::Lab),
+        "Solver lab",
+        "Compare training schedules for a heads-up opening strategy.",
+        "compact schedules speed benchmark",
+    ),
+    task(
+        Tab(Page::Tools),
+        "Tools",
+        "Return to your last tool and its settings.",
+        "calculators",
+    ),
+    task(
+        Tab(Page::Home),
+        "Home",
+        "See the first lesson and the status of your current study.",
+        "start welcome",
+    ),
+];
+
+pub(super) fn search(query: &str) -> Vec<&'static Task> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return TASKS.iter().collect();
+    }
+    let words = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| {
+            !matches!(
+                *s,
+                "" | "a"
+                    | "an"
+                    | "the"
+                    | "what"
+                    | "should"
+                    | "i"
+                    | "my"
+                    | "can"
+                    | "how"
+                    | "do"
+                    | "to"
+                    | "is"
+                    | "for"
+            )
+        })
+        .collect::<Vec<_>>();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut matches = Vec::new();
+    for task in TASKS {
+        let title = task.title.to_lowercase();
+        let starts = |text: &str, word: &str| {
+            text.split(|c: char| !c.is_alphanumeric())
+                .any(|part| part.starts_with(word))
+        };
+        let mut score = 0;
+        if words.iter().all(|word| {
+            if starts(&title, word) {
+                score += 1;
+                true
+            } else {
+                starts(task.terms, word)
+            }
+        }) {
+            matches.push((title == query, score, task));
+        }
+    }
+    matches.sort_by_key(|&(exact, score, _)| std::cmp::Reverse((exact, score)));
+    matches.into_iter().map(|(_, _, task)| task).collect()
+}
