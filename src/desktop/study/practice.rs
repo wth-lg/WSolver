@@ -464,10 +464,18 @@ fn tile(area: Rect, i: usize, count: usize) -> Rect {
 }
 
 fn move_label(a: &wsolver::navigation::Action, i: usize) -> (String, Color32) {
-    let (name, color) = action(a, i);
+    move_with(a, i, display_chips)
+}
+
+fn move_with(
+    a: &wsolver::navigation::Action,
+    i: usize,
+    amount: fn(f32) -> String,
+) -> (String, Color32) {
+    let (name, color) = action_with(a, i, amount);
     match a.kind {
-        Kind::Raise => (format!("Raise to {}", chips(a.amount)), color),
-        Kind::AllIn => (format!("All-in to {}", chips(a.amount)), color),
+        Kind::Raise => (format!("Raise to {}", amount(a.amount)), color),
+        Kind::AllIn => (format!("All-in to {}", amount(a.amount)), color),
         _ => (name, color),
     }
 }

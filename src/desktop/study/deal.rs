@@ -118,7 +118,11 @@ impl Picker {
         Self {
             line,
             trail,
-            amounts: format!("Pot {} bb   ·   {} bb behind", chips(pot), chips(stack)),
+            amounts: format!(
+                "Pot {} bb   ·   {} bb behind",
+                display_chips(pot),
+                display_chips(stack)
+            ),
             selected: None,
             explorer: None,
             child: None,

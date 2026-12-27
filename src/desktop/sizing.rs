@@ -2,7 +2,7 @@
 use super::{
     fields,
     model::{
-        Setup, chips,
+        Setup, display_chips,
         menus::{MAX_ACTIONS, Menus, STREETS, Sizes},
     },
     paint::*,
@@ -83,8 +83,8 @@ fn preview(setup: &Setup, first: usize) -> Result<(String, String), String> {
         node.choices[1..]
             .iter()
             .map(|c| match c.action.kind {
-                Kind::AllIn => format!("All-in {}", chips(c.action.amount)),
-                _ => chips(c.action.amount),
+                Kind::AllIn => format!("All-in {}", display_chips(c.action.amount)),
+                _ => display_chips(c.action.amount),
             })
             .collect::<Vec<_>>()
             .join(" / ")

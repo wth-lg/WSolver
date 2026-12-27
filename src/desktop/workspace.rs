@@ -3,7 +3,7 @@ mod home;
 mod review;
 mod tools;
 
-use super::{Desk, State, library, paint::*, saved::Shelf};
+use super::{Desk, Session, State, library, paint::*, saved::Shelf, solutions};
 use eframe::egui::*;
 use wsolver::Stop;
 
@@ -23,6 +23,7 @@ enum Page {
 pub struct Workspace {
     page: Page,
     shelf: Shelf,
+    solutions: Option<solutions::View>,
     equity: Option<equity::Calculator>,
     review: Option<review::Table>,
     tools: Option<tools::Tools>,
@@ -31,6 +32,18 @@ pub struct Workspace {
 impl eframe::App for Desk {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.poll(ui.ctx());
+        if let Some(view) = &mut self.workspace.solutions {
+            if let Some((setup, study)) = view.poll(ui.ctx()) {
+                self.parents.clear();
+                self.setup = setup;
+                self.state = State::Ready(Box::new(Session::new(study, None)));
+                self.workspace.solutions = None;
+                self.workspace.page = Page::Study;
+            } else if view.busy() {
+                // Keep the current Study intact until the requested file validates.
+                ui.disable();
+            }
+        }
         let screen = ui.max_rect();
         ui.painter().rect_filled(screen, 0, BG);
         let small = screen.width() < 1150. || screen.height() < 760.;
@@ -80,7 +93,11 @@ impl eframe::App for Desk {
                 calculator.show(ui, body, gap);
             }
             Page::Library => {
-                open = library::show(ui, body, &mut self.workspace.shelf, busy);
+                if let Some(view) = &mut self.workspace.solutions {
+                    view.show(ui, body, busy || self.report.is_some(), &mut self.limits);
+                } else {
+                    open = library::show(ui, body, &mut self.workspace.shelf, busy);
+                }
             }
         }
         if let Some((setup, lesson)) = open {
@@ -88,7 +105,11 @@ impl eframe::App for Desk {
             self.workspace.page = Page::Study;
             self.start(ui.ctx(), lesson);
         }
-        self.workspace.shelf.dialog(ui.ctx(), &self.setup);
+        let study = match &self.state {
+            State::Ready(session) => Some(&session.study),
+            _ => None,
+        };
+        self.workspace.shelf.dialog(ui.ctx(), &self.setup, study);
     }
 }
 
@@ -99,6 +120,7 @@ fn playable(state: &State) -> bool {
 impl Workspace {
     fn visit(&mut self, page: Page, state: &mut State) {
         self.page = page;
+        self.solutions = None;
         if page == Page::Library {
             self.shelf.refresh();
         }
@@ -230,16 +252,28 @@ impl Workspace {
                 MUTED,
             );
         } else if self.page == Page::Library {
-            right(
+            let title = if self.solutions.is_some() {
+                "Guides & spots"
+            } else {
+                "Saved solutions"
+            };
+            if button(
                 ui,
-                pos2(r.right() - 24., y),
-                "Stored on this Mac",
-                14.,
-                MUTED,
-            );
+                rect(r.right() - 170., y - 18., 150., 36.),
+                title,
+                Some(MINT),
+            ) {
+                self.solutions = if self.solutions.is_some() {
+                    None
+                } else {
+                    Some(solutions::View::new(ui.ctx()))
+                };
+                ui.ctx().request_repaint();
+            }
         } else {
             status(ui, status_area, state);
-            self.shelf.save_button(ui, save);
+            let reopened = matches!(state, State::Ready(s) if s.study.reopened);
+            self.shelf.save_button(ui, save, reopened);
         }
     }
 }

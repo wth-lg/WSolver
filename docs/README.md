@@ -6,7 +6,7 @@ shows how much a strategy depends on the hands and actions you give the solver.
 
 The original engine comparison and [Mac experiment](mac-experiment.md)
 are historical. They used the CLI at `0.1.0-alpha.1` (commit `25de672`).
-The workflow table below covers 0.4.0. Start with the
+The workflow table below covers 0.5.0. Start with the
 [Mac quick start](../README.md#mac-quick-start) or [local tools](local-tools.md).
 
 ## Why queens sometimes call
@@ -155,25 +155,31 @@ a drill. Select [Spot mode](https://help.gtowizard.com/how-to-use-the-trainer/),
 [EV loss](https://help.gtowizard.com/measure-performance/). The example assumes access to that preset.
 
 The middle column summarizes public workflows through December 2026. The last column
-updates the original CLI comparison with the local tools in WSolver 0.4.0.
+updates the original CLI comparison with the local tools in WSolver 0.5.0.
 These examples do not establish feature parity or identify GTO Wizard’s algorithms.
 
-| Study task | GTO Wizard documents | WSolver 0.4.0 |
+| Study task | GTO Wizard documents | WSolver 0.5.0 |
 | --- | --- | --- |
-| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Library saves setups and lines. **Home → Resume Study → [Compare ranges](local-tools.md#compare-ranges)** shows how blockers change the mix of legal deals. Equity’s Hold’em breakdown shows made hands and overlapping draws. |
-| Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | Study solves heads-up Hold’em without rake, with custom sizes and locks. Dealing another card starts a fresh solve. Tools → Cash river uses a separate serial trainer with optional capped rake and Stock or HS-15 discounts. |
-| Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | **Home → Start lesson** teaches pot odds. Practice deals hands at the selected decision and tracks graded EV loss for the session. |
-| Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Review filters supported English PokerStars USD no-limit Hold’em cash hands. **[Results](local-tools.md#read-recorded-results)** charts recorded net in dollars and big blinds. **Session** and CLI `session` rank heads-up postflop decisions by modeled EV loss. |
-| Change player count | [Up to nine seats preflop](https://blog.gtowizard.com/introducing-multiway-preflop-solving/), [up to six reaching the flop in that model](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [three-way postflop solves](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/) | Tools and CLI cover [heads-up preflop](../examples/preflop.json). **Tools → [Three-way](local-tools.md#follow-three-players)** and CLI [three-player solves](../examples/three.json) cover the turn or river without locks. |
+| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Library can solve a saved setup again or reopen the original strategy under [Saved solutions](local-tools.md#reopen-a-saved-solution). **Home → Resume Study → [Compare ranges](local-tools.md#compare-ranges)** shows how blockers change the mix of legal deals. Equity’s Hold’em breakdown shows made hands and overlapping draws. |
+| Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | Study solves heads-up Hold’em without rake, with locks and [up to five actions per decision](local-tools.md#set-up-a-different-spot). Dealing another card starts a fresh solve. Tools → Cash river uses a separate serial trainer with optional capped rake and Stock or HS-15 discounts. |
+| Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | **Home → Start lesson** teaches pot odds. [Practice drills](local-tools.md#practice-a-decision) draw 5, 10 or 20 questions from one decision or a whole street and recap EV loss on first attempts. |
+| Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Review filters supported English PokerStars USD no-limit Hold’em cash hands. **[Results](local-tools.md#read-recorded-results)** charts recorded net in dollars and big blinds. [Session](local-tools.md#review-a-session) and CLI `session` rank heads-up postflop choices by modeled EV loss. **Retry graded** reuses those values in Review. |
+| Change player count | [Up to nine seats preflop](https://blog.gtowizard.com/introducing-multiway-preflop-solving/), [up to six reaching the flop in that model](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [three-way postflop solves](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/) | Alongside [heads-up preflop](../examples/preflop.json), **Tools → [Table](local-tools.md#play-a-preflop-table)** trains narrow 2–9 seat games with no betting after preflop. **Tools → [Three-way](local-tools.md#follow-three-players)** and CLI [three-player solves](../examples/three.json) cover the turn or river without locks. |
 | Change game or payout | [Four-card Omaha and tournament payout comparisons](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Equity compares Omaha high hands at showdown. **Tools → [Omaha river](local-tools.md#price-an-omaha-bluff)** solves heads-up four-card high without raises or rake. Tools also compares tournament stacks and values shoves and calls in chips and expected prizes. |
 
-For three players, inspect each seat’s **Gain** (`gains_pct` in the CLI).
-A small mean can hide a large gain. DCFR has no general convergence
-guarantee for this three-player game.
+In Table and Three-way, inspect each seat’s **Gain** (`gains_pct` in the
+three-player CLI). A small mean can hide a large gain. Discounted
+counterfactual regret minimization (DCFR) has no general convergence
+guarantee in multiplayer games.
 
-Two Rust examples handle 2–9 seats. [Exact showdown equity](local-tools.md#split-a-pot-among-several-players)
-splits one pot across legal deals. The [preflop table](local-tools.md#settle-a-preflop-table)
-settles a specified action sequence with supplied hand ranks. Neither trains a strategy.
+[Equity → Multiway](local-tools.md#sample-wide-ranges) splits one pot
+by exact enumeration or seeded sampling. A sampling bound describes
+uncertainty in one seat’s equity. It says nothing about strategy quality.
+The [Rust table examples](local-tools.md#settle-a-preflop-table) distinguish
+side-pot payouts for a fixed line from training against all allowed lines.
+The Rust examples also show [weighted flop coverage](local-tools.md#count-flops-before-betting)
+and sampled preflop training without a measured gain. [Hand play](local-tools.md#reopen-a-report-or-play-a-hand)
+uses a separate Rust API.
 
 To try the study loop locally, [start the lesson](../README.md#mac-quick-start)
 and play the river in **Practice**. Return to **Study** and choose **River start**
