@@ -174,7 +174,13 @@ impl Explorer {
             fit(ui, trail, 15., 455.),
             MINT,
         );
-        right(ui, pos2(r.right(), y + 15.), amounts, 15., TEXT);
+        ui.painter().text(
+            pos2(r.right(), y + 15.),
+            Align2::RIGHT_CENTER,
+            amounts,
+            fit(ui, amounts, 15., 278.),
+            TEXT,
+        );
         let label_mode = match self.mode {
             Mode::Quick => "Quick pass",
             Mode::Strategy => "Fresh solves",
@@ -184,7 +190,11 @@ impl Explorer {
         right(
             ui,
             pos2(r.right(), y + 48.),
-            if self.mode == Mode::Equity {
+            if self.comparison.open && self.mode == Mode::Equity {
+                "Parent target met · Equity assumes no further bets."
+            } else if self.comparison.open {
+                "Parent target met · Fresh root solves may change play."
+            } else if self.mode == Mode::Equity {
                 "Range weights and blockers change each card’s chance."
             } else {
                 "Fresh solves may play differently from the original strategy."
@@ -265,8 +275,14 @@ impl Explorer {
                 }
                 let top = rect(x + 515., y + 83., 401., 205.);
                 if self.comparison.open {
-                    self.comparison
-                        .show(ui, r, report, &mut self.selected, &mut self.sort);
+                    self.comparison.show(
+                        ui,
+                        r,
+                        report,
+                        &mut self.selected,
+                        &mut self.sort,
+                        self.mode,
+                    );
                 } else {
                     table(
                         ui,
@@ -404,7 +420,7 @@ fn table(
     rows: &mut [Row],
     selected: &mut Option<Card>,
     sort: &mut Sort,
-    mut reveal: bool,
+    reveal: bool,
 ) {
     let x = r.left();
     let y = r.top();
@@ -415,7 +431,7 @@ fn table(
         17.,
         TEXT,
     );
-    reveal |= sort.controls(ui, pos2(x + 188., y), rows);
+    let sorted = sort.controls(ui, pos2(x + 188., y), rows);
     for (dx, name) in [
         (10., "Card"),
         (83., "Chance"),
@@ -433,7 +449,9 @@ fn table(
     );
     child.shrink_clip_rect(body);
     let mut scroll = ScrollArea::vertical();
-    if reveal && let Some(index) = rows.iter().position(|row| Some(row.card) == *selected) {
+    if sorted {
+        scroll = scroll.vertical_scroll_offset(0.);
+    } else if reveal && let Some(index) = rows.iter().position(|row| Some(row.card) == *selected) {
         let step = 34. + child.spacing().item_spacing.y;
         scroll = scroll.vertical_scroll_offset(index as f32 * step);
     }
