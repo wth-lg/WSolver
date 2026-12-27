@@ -1,10 +1,12 @@
-//! Local report format v1. Little-endian integers and IEEE float bits.
+//! Local reports, native v1 and compact v2. Little-endian integers and IEEE float bits.
 //! Header (magic, u16 format, u16 model), exact spot identity, stop/iterations/
-//! gap/seconds/tree size, then the decisions in native order. Each decision
+//! gap/seconds/tree size, then decisions in native order. Compact metadata
+//! follows the spot identity and precedes the stop reason. Each decision
 //! has its identity, opponent reach and a row per legal starting combo. Rows
 //! hold four ASCII card bytes, weight, reach, strategy and optional action EVs.
 //! A trailing FNV-1a checksum detects accidental damage, without authentication.
 
+mod compact;
 mod identity;
 
 use super::{Combo, Decision, Method, Solved, Tree, card_name, parse_board, parse_range};
@@ -66,7 +68,7 @@ impl Solved {
                 for p in &row.strategy {
                     bytes.extend(p.to_le_bytes());
                 }
-                // Native action values are all absent when there is no opponent.
+                // Action values are all absent when there is no opponent.
                 bytes.push(u8::from(row.ev[0].is_some()));
                 for ev in row.ev.iter().flatten() {
                     bytes.extend(ev.to_le_bytes());
