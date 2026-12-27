@@ -45,11 +45,57 @@ impl Default for Setup {
     }
 }
 
+// Range parser errors may quote an entire malformed token.
+fn range_error(message: String) -> String {
+    if message.len() > 160 {
+        "Check the range text. Separate hands with commas and use weights from 0 to 1.".into()
+    } else {
+        message
+    }
+}
+
 impl Setup {
+    pub fn check_size(&self) -> Result<(), String> {
+        let bytes: usize = [
+            &self.board,
+            &self.pot,
+            &self.stack,
+            &self.oop,
+            &self.ip,
+            &self.bets,
+            &self.threads,
+            &self.target,
+        ]
+        .into_iter()
+        .chain(&self.line)
+        .map(String::len)
+        .sum();
+        if bytes > wsolver::MAX_INPUT_BYTES {
+            return Err("Study inputs exceed 1 MiB combined. Copy and shorten a large field, then clear it and paste again.".into());
+        }
+        Ok(())
+    }
+
     pub fn cards(&self) -> Result<Vec<Card>, String> {
-        let cards = parse_board(&self.board)?;
+        let invalid = "Enter 3, 4 or 5 different cards, like Qs 9h 4d.";
+        // A board needs at most ten non-separator bytes. Avoid expanding
+        // an invalid paste into a list of cards or a copy in the error label.
+        if self.board.len() > wsolver::MAX_INPUT_BYTES
+            || self
+                .board
+                .bytes()
+                .filter(|b| !b.is_ascii_whitespace() && *b != b',')
+                .nth(10)
+                .is_some()
+        {
+            return Err(
+                "The board takes at most 5 cards. Remove extra cards or characters.".into(),
+            );
+        }
+        let cards =
+            parse_board(&self.board).map_err(|e| if e.len() > 160 { invalid.into() } else { e })?;
         if !(3..=5).contains(&cards.len()) {
-            return Err("Enter 3, 4 or 5 different cards, like Qs 9h 4d.".into());
+            return Err(invalid.into());
         }
         Ok(cards)
     }
@@ -72,7 +118,7 @@ impl Setup {
             .map_err(|_| "Enter a thread count from 1 to 64.")?;
         let mut bets = self
             .bets
-            .split(',')
+            .splitn(3, ',')
             .map(|s| number(s, "each bet size"))
             .collect::<Result<Vec<_>, _>>()?;
         if bets.len() > 2 || bets.iter().any(|b| *b < 1.) {
@@ -100,14 +146,15 @@ impl Setup {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.check_size()?;
         let board = self.cards()?;
         let spot = self.spot(board.len())?;
         spot.validate()?;
         if !(1..=64).contains(&spot.threads) {
             return Err("Choose between 1 and 64 threads.".into());
         }
-        let first = chop_solver::range::parse_range(&self.oop, &board)?;
-        let second = chop_solver::range::parse_range(&self.ip, &board)?;
+        let first = chop_solver::range::parse_range(&self.oop, &board).map_err(range_error)?;
+        let second = chop_solver::range::parse_range(&self.ip, &board).map_err(range_error)?;
         if !first.iter().any(|a| {
             second
                 .iter()
@@ -121,8 +168,9 @@ impl Setup {
     }
 
     pub fn solve(&self) -> Result<Study, String> {
+        self.check_size()?;
         let board = self.cards()?;
-        let tree = Tree::new(self.spot(board.len())?)?;
+        let tree = Tree::new(self.spot(board.len())?).map_err(range_error)?;
         let entry = tree.decision(&self.line).map_err(|_| {
             "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.".to_string()
         })?.index;
