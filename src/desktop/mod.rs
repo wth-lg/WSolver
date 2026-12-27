@@ -145,10 +145,14 @@ impl Desk {
             self.editor = None;
         }
         form(ui, body, &mut self.setup, &mut self.editor);
-        if !busy && prior != self.setup {
-            self.state = State::Editing;
+        if prior != self.setup {
+            self.setup.line.clear();
+            if !busy {
+                self.state = State::Editing;
+            }
         }
         let solve = rect(x, body.bottom() - 42., w, 42.);
+        let restart = matches!(self.state, State::Failed(_)) && !self.setup.line.is_empty();
         if busy {
             ui.painter().text(
                 solve.center(),
@@ -160,9 +164,16 @@ impl Desk {
         } else if button(
             ui,
             solve,
-            "Solve spot",
+            if restart {
+                "Solve from start"
+            } else {
+                "Solve spot"
+            },
             (!matches!(self.state, State::Ready(_))).then_some(MINT),
         ) {
+            if restart {
+                self.setup.line.clear();
+            }
             self.start(ui.ctx(), None);
         }
     }
@@ -175,6 +186,9 @@ impl Desk {
         let (title, body, color) = match &mut self.state {
             State::Ready(session) => {
                 session.show(ui, main, gap);
+                if self.setup.line != session.line() {
+                    self.setup.line = session.line().to_vec();
+                }
                 return;
             }
             State::Failed(e) => ("Check your spot", e.clone(), CORAL),
