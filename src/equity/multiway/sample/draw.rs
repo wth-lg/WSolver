@@ -1,6 +1,5 @@
-use super::super::rank::winners;
 use super::{Abort, SEATS, Table};
-use chop_solver::cards::Card;
+use chop_solver::{cards::Card, range::Combo};
 
 // SplitMix64 for simulation only. Each proposal owns 256 consecutive
 // outputs, enough for (9 hands + 5 board cards) * 16 attempts per draw.
@@ -9,8 +8,8 @@ struct Stream(u64);
 impl Stream {
     const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
 
-    fn new(seed: u64, proposal: usize) -> Self {
-        Self(seed.wrapping_add((proposal as u64 * 256).wrapping_mul(Self::STEP)))
+    fn new(seed: u64, proposal: u64) -> Self {
+        Self(seed.wrapping_add((proposal * 256).wrapping_mul(Self::STEP)))
     }
 
     fn next(&mut self) -> u64 {
@@ -42,7 +41,7 @@ struct Range {
     total: u64,
 }
 
-pub(super) struct Sampler {
+pub(crate) struct Sampler {
     ranges: Vec<Range>,
     board: [Card; 5],
     known: usize,
@@ -50,7 +49,15 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-    pub fn new(table: &Table, texts: &[&str]) -> Result<Self, String> {
+    // Each proposal consumes one disjoint block of 256 stream positions.
+    pub(crate) const END: u64 = 1 << 56;
+
+    pub(crate) fn preflop(texts: &[&str]) -> Result<(Self, Vec<Vec<Combo>>), String> {
+        let table = Table::parse("", texts)?;
+        Ok((Self::new(&table, texts)?, table.ranges))
+    }
+
+    pub(super) fn new(table: &Table, texts: &[&str]) -> Result<Self, String> {
         let mut ranges = Vec::new();
         for (seat, combos) in table.ranges.iter().enumerate() {
             // The native parser drops zeroes. Detect nonzero literals rounded to zero.
@@ -111,8 +118,14 @@ impl Sampler {
         })
     }
 
-    // A zero mask rejects the entire proposal. Never redraw only a blocked seat.
-    pub fn draw(&self, seed: u64, proposal: usize) -> Result<u16, Abort> {
+    // None rejects the entire proposal. Never redraw only a blocked seat.
+    pub(crate) fn draw<T>(
+        &self,
+        seed: u64,
+        proposal: u64,
+        score: impl FnOnce([Card; 5], &[[Card; 2]]) -> T,
+    ) -> Result<Option<T>, Abort> {
+        debug_assert!(proposal < Self::END);
         let mut rng = Stream::new(seed, proposal);
         let mut hands = [[0; 2]; SEATS];
         let mut deck = self.deck;
@@ -122,7 +135,7 @@ impl Sampler {
             let [a, b] = r.ends[i].1;
             let mask = (1 << a) | (1 << b);
             if deck & mask != mask {
-                return Ok(0);
+                return Ok(None);
             }
             deck ^= mask;
             hands[r.seat] = [a, b];
@@ -137,6 +150,6 @@ impl Sampler {
             *c = bits.trailing_zeros() as Card;
             deck ^= 1 << *c;
         }
-        Ok(winners(board, &hands[..self.ranges.len()]))
+        Ok(Some(score(board, &hands[..self.ranges.len()])))
     }
 }

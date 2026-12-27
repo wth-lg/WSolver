@@ -1,8 +1,9 @@
 //! Exact preflop Hold’em chance for [super::Tree]. Deal every seat before
 //! betting, including anyone who later folds. At a called terminal we run out
-//! the board with no further betting. No sampling or strategy calculation.
+//! the board with no further betting. Use [sample] for seeded chance batches.
 
 mod rank;
+pub mod sample;
 
 use super::MAX_SEATS;
 use chop_solver::{

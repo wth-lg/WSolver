@@ -3,8 +3,9 @@
 
 mod draw;
 
-use super::{Player, SEATS, Table};
+use super::{Player, SEATS, Table, rank::winners};
 use chop_solver::cards::Card;
+pub(crate) use draw::Sampler;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -70,9 +71,18 @@ impl Report {
     }
 }
 
-enum Abort {
+pub(crate) enum Abort {
     Cancelled,
     RetryLimit,
+}
+
+impl Abort {
+    pub(crate) fn result<T>(self) -> Result<Option<T>, String> {
+        match self {
+            Self::Cancelled => Ok(None),
+            Self::RetryLimit => Err("Random draw limit reached. Choose another seed.".into()),
+        }
+    }
 }
 
 // 2520 is the least common multiple of 1 through 9. Integer split units
@@ -178,7 +188,7 @@ pub fn calculate(
                         if cancel.load(Ordering::Relaxed) {
                             return Err(Abort::Cancelled);
                         }
-                        part.record(sampler.draw(seed, i)?);
+                        part.record(sampler.draw(seed, i as u64, winners)?.unwrap_or(0));
                         if part.accepted == needed {
                             break;
                         }
@@ -189,10 +199,7 @@ pub fn calculate(
         });
         match wave {
             Ok(part) => total = total.merge(part),
-            Err(Abort::Cancelled) => return Ok(None),
-            Err(Abort::RetryLimit) => {
-                return Err("Random draw limit reached. Choose another seed.".into());
-            }
+            Err(reason) => return reason.result(),
         }
     }
     if cancel.load(Ordering::Relaxed) {
