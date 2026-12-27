@@ -62,14 +62,12 @@ impl eframe::App for Desk {
         let mut open = None;
         match self.workspace.page {
             Page::Home => {
-                let (page, start) = home::show(ui, body, gap, &self.setup, &self.state);
+                let (page, lesson) = home::show(ui, body, gap, &self.setup, &self.state);
                 if let Some(page) = page {
                     self.workspace.visit(page, &mut self.state);
                     ui.ctx().request_discard("Open workspace");
                 }
-                if library::first::show(ui, start, busy) {
-                    open = Some((library::CATCH.setup(), Some(Focus::Lesson(&library::CATCH))));
-                }
+                open = lesson.map(|l| (l.setup(), Some(Focus::Lesson(l))));
             }
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
             Page::Tools => {
