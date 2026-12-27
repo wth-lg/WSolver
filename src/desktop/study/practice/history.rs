@@ -123,6 +123,8 @@ enum Saving {
 #[derive(Clone, Copy)]
 enum Confirm {
     Enable,
+    Details,
+    Summaries,
     Stop,
     Clear,
 }
@@ -250,7 +252,15 @@ impl History {
                     self.filters.sort(&mut rows);
                 }
                 label(ui, r.left_bottom() - vec2(0., 31.), note, 14., MUTED);
-                let tip = "Details stay in this window. Saved answers reopen as summaries. Retry deals the same cards on this line.";
+                let tip = if journal.error.is_some() {
+                    "New answers stay in this window. Reopen WSolver before changing the saved copy."
+                } else if matches!(journal.mode(), Some(Saving::Details)) {
+                    "Saved details reopen for review. Earlier summaries stay summaries. Retry needs the original solve and line."
+                } else if journal.saved.is_some() {
+                    "Only summaries are saved. Choose Save details to keep the betting line and action values for later review."
+                } else {
+                    "Save on Mac keeps summaries. Save details also keeps the line and action values. Retry needs the original solve and line."
+                };
                 label(ui, r.left_bottom() - vec2(0., 9.), tip, 14., MUTED);
                 let table = r.with_min_y(top).with_max_y(r.bottom() - 51.);
                 self.rows(ui, table, &rows[visible], node, index)
@@ -277,9 +287,19 @@ impl History {
         if let Some(command) = self.confirm {
             let (question, note, accept) = match command {
                 Confirm::Enable => (
-                    "Save all Practice history on this Mac?",
-                    "Save all current and future answers, including cards, choices and grades. No names or ranges.",
+                    "Save summaries on this Mac?",
+                    "Save cards, seat, choice and grade for current and future answers. No names, ranges or action values.",
                     "Enable saving",
+                ),
+                Confirm::Details => (
+                    "Save current and future answer details on this Mac?",
+                    "Includes cards, seat, betting line, pot, stack, actions, grades, mix, EVs, reach, solve method, lock status, gap and target.",
+                    "Enable details",
+                ),
+                Confirm::Summaries => (
+                    "Remove saved details and keep summaries?",
+                    "Keep saving cards, seat, choice and grade in the older format. Full details stay in this window until you close it.",
+                    "Keep summaries",
                 ),
                 Confirm::Stop => (
                     "Stop saving and delete the saved copy?",
@@ -297,14 +317,25 @@ impl History {
                 ),
             };
             heading(ui, at, question, 21., TEXT);
-            label(ui, info, note, 14., MUTED);
+            if matches!(command, Confirm::Details) {
+                label(ui, info - vec2(0., 8.), note, 14., TEXT);
+                label(
+                    ui,
+                    info + vec2(0., 9.),
+                    "Local text file without names or ranges. Older apps can’t read it. Choose Summaries only to switch back.",
+                    14.,
+                    MUTED,
+                );
+            } else {
+                label(ui, info, note, 14., MUTED);
+            }
             if button(ui, control(254., 90.), "Cancel", None) {
                 self.confirm = None;
             } else if button(
                 ui,
                 control(154., 154.),
                 accept,
-                Some(if matches!(command, Confirm::Enable) {
+                Some(if matches!(command, Confirm::Enable | Confirm::Details) {
                     MINT
                 } else {
                     CORAL
@@ -313,6 +344,12 @@ impl History {
             {
                 match command {
                     Confirm::Enable => {
+                        journal.persist(Some(Saving::Summaries));
+                    }
+                    Confirm::Details => {
+                        journal.persist(Some(Saving::Details));
+                    }
+                    Confirm::Summaries => {
                         journal.persist(Some(Saving::Summaries));
                     }
                     Confirm::Stop => {
@@ -331,10 +368,11 @@ impl History {
         }
 
         heading(ui, at, "Practice history", 23., TEXT);
-        let (mode, color) = match (saved, journal.error) {
-            (true, Some(_)) => ("Saving paused", GOLD),
-            (true, None) => ("Saved on this Mac", MINT),
-            (false, _) => ("In memory only", MUTED),
+        let (mode, color) = match (journal.mode(), journal.error) {
+            (Some(_), Some(_)) => ("Saving paused", GOLD),
+            (Some(Saving::Details), None) => ("Details saved", MINT),
+            (Some(Saving::Summaries), None) => ("Summaries saved", MINT),
+            (None, _) => ("In memory only", MUTED),
         };
         for (i, (tab, name)) in [
             (Tab::Answers, "Answers"),
@@ -344,7 +382,7 @@ impl History {
         .into_iter()
         .enumerate()
         {
-            let area = rect(r.left() + 196. + i as f32 * 105., r.top(), 99., 34.);
+            let area = rect(r.left() + 185. + i as f32 * 91., r.top(), 85., 34.);
             if select(ui, area, name, self.tab == tab) && self.tab != tab {
                 self.tab = tab;
                 self.reset_scroll = true;
@@ -365,18 +403,30 @@ impl History {
                 MUTED,
             );
         }
-        let (title, command) = if saved {
-            ("Stop saving", Confirm::Stop)
-        } else {
-            ("Save on Mac", Confirm::Enable)
-        };
-        if button(ui, control(358., 126.), title, None) {
-            self.confirm = Some(command);
+        if journal.error.is_none() {
+            let (title, command) = if saved {
+                ("Stop saving", Confirm::Stop)
+            } else {
+                ("Save on Mac", Confirm::Enable)
+            };
+            if button(ui, control(452., 112.), title, None) {
+                self.confirm = Some(command);
+            }
+            let (title, command) = if matches!(journal.mode(), Some(Saving::Details)) {
+                ("Summaries only", Confirm::Summaries)
+            } else {
+                ("Save details", Confirm::Details)
+            };
+            if button(ui, control(332., 132.), title, None) {
+                self.confirm = Some(command);
+            }
         }
-        if button(ui, control(222., 122.), "Clear history", None) {
+        if (!saved || journal.error.is_none())
+            && button(ui, control(192., 112.), "Clear history", None)
+        {
             self.confirm = Some(Confirm::Clear);
         }
-        if button(ui, control(90., 90.), "Done", None) {
+        if button(ui, control(72., 72.), "Done", None) {
             self.open = false;
         }
     }
