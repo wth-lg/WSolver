@@ -100,15 +100,12 @@ impl Session {
                 for (i, c) in hand.cards.iter().enumerate() {
                     card(ui, rect(p.x + 53. * i as f32, p.y, 46., 66.), *c);
                 }
-                let street = ["Flop", "Turn", "River"][self.study.board.len() - 3];
-                heading(ui, p + vec2(120., 17.), "Your decision", 25., TEXT);
-                label(
-                    ui,
-                    p + vec2(120., 49.),
-                    format!("{street}   ·   {}", node.position),
-                    16.,
-                    MUTED,
-                );
+                let street = ["flop", "turn", "river"][self.study.board.len() - 3];
+                let title = format!("{} on the {street}", class(hand.cell()));
+                heading(ui, p + vec2(120., 17.), title, 25., TEXT);
+                let last = node.path.last().map_or("First to act", |(_, s)| s.as_str());
+                let line = format!("{}   ·   {last}", node.position);
+                label(ui, p + vec2(120., 49.), line, 15., MUTED);
                 for (i, c) in self.study.board.iter().enumerate() {
                     card(ui, rect(p.x + 458. + 53. * i as f32, p.y, 46., 66.), *c);
                 }
@@ -167,17 +164,21 @@ fn price(ui: &Ui, r: Rect, study: &Study, index: usize) {
         let cost = node.actions[i].amount;
         let pot = node.pot + cost;
         amount(ui, p + vec2(130., 0.), "Extra to call", cost);
-        amount(ui, p + vec2(260., 0.), "If called", pot);
+        amount(ui, p + vec2(260., 0.), "Pot if called", pot);
         let share = percent(f64::from(cost) / f64::from(pot));
         if native.choices[i].next == Next::Showdown {
             (
                 format!("Break-even share   {share}"),
-                "Calling ends betting. With no rake, divide the extra cost by the final pot. You can lose often and still cover that price.",
+                format!(
+                    "Calling ends betting. You risk {} bb to win {} bb compared with folding. Divide the extra cost by the final pot to get the share you need.",
+                    display_chips(cost),
+                    display_chips(node.pot)
+                ),
             )
         } else {
             (
-                format!("If betting ended here   {share}"),
-                "That’s the call price divided by the pot after calling. More bets can follow, so showdown equity alone can’t price this call.",
+                format!("Break-even if betting ended   {share}"),
+                "Divide the extra cost by the pot after calling. Any later bets change the payoff, so use the model’s EVs to account for future play.".into(),
             )
         }
     } else {
@@ -193,13 +194,13 @@ fn price(ui: &Ui, r: Rect, study: &Study, index: usize) {
                 "Checking ends betting. With no rake, your showdown share of this pot gives the value of checking."
             }
             Next::Decision(_) => {
-                "Your opponent can still bet after a check. The model weighs those replies when it estimates the value of checking."
+                "Your opponent acts after you check. The model accounts for their possible replies when it estimates the value of checking."
             }
             _ => {
                 "Checking deals the next card. Future bets can change your payoff, even if the next card improves your hand."
             }
         };
-        ("Checking costs nothing".into(), tip)
+        ("Checking costs nothing".into(), tip.into())
     };
     heading(ui, p + vec2(0., 70.), title, 19., MINT);
     paragraph(ui, r.shrink(18.).with_min_y(p.y + 90.), note, TEXT);
@@ -213,7 +214,7 @@ fn equity(ui: &Ui, r: Rect, answer: Option<&Result<Odds, String>>) {
         Some(Ok(value)) => value,
         other => {
             let msg = match other {
-                Some(Err(message)) => message.as_str(),
+                Some(Err(e)) => e.as_str(),
                 _ => "Counting legal outcomes…",
             };
             paragraph(ui, r.shrink(18.).with_min_y(p.y + 28.), msg, MUTED);
@@ -254,7 +255,7 @@ fn equity(ui: &Ui, r: Rect, answer: Option<&Result<Odds, String>>) {
     label(
         ui,
         p + vec2(0., 99.),
-        "A win earns the pot. A tie earns half.",
+        "Equity counts every win and half of each tie.",
         15.,
         TEXT,
     );
@@ -264,7 +265,7 @@ fn equity(ui: &Ui, r: Rect, answer: Option<&Result<Odds, String>>) {
         format!("{} possible hands", odds.hands)
     };
     let text = format!(
-        "With no more bets, we count every legal runout. Your cards leave the opponent {range}, weighted by the starting range and actions so far."
+        "Your cards leave the opponent {range}. We use their starting weights and play so far, then count every legal showdown with no more bets."
     );
     paragraph(ui, r.shrink(18.).with_min_y(p.y + 122.), text, MUTED);
 }
@@ -284,12 +285,13 @@ fn choices(ui: &Ui, r: Rect, study: &Study, node: &Decision, hand: &Hand) {
     let inner = r.shrink(20.);
     let p = inner.min + vec2(0., 9.);
     heading(ui, p, "How the model plays", 19., TEXT);
+    right(ui, pos2(inner.right(), p.y), "No rake", 14., MUTED);
     let met = study.stopped == Stop::Target
         && study.gap <= study.solved.tree().spot().target_exploitability.into();
     let tip = if met {
-        "Frequency shows how often the model takes each action with your cards. EV is the average net payoff from the start of this street."
+        "Frequency tells you how often the model chooses an action. Equity is your share of the pot. EV is the average net payoff from the start of this street."
     } else {
-        "Provisional · Target missed. Practice won’t grade this decision. Frequencies and net EVs from street start can change with more solving."
+        "Provisional · Target missed. Practice won’t grade this decision. Action frequencies and net EVs from street start can change with more solving."
     };
     paragraph(
         ui,
@@ -302,56 +304,52 @@ fn choices(ui: &Ui, r: Rect, study: &Study, node: &Decision, hand: &Hand) {
         inner.with_min_y(p.y + 86.).with_max_y(p.y + 266.),
         node,
         hand,
+        |f, ev| (percent(f.into()), delta(ev)),
     );
-    let best = hand.ev.iter().position(|&v| v == hand.best_ev()).unwrap();
-    let close = hand
-        .ev
-        .iter()
-        .filter(|&&v| hand.best_ev() - v <= 0.01)
-        .count();
-    let name = action(&node.actions[best], best).0;
-    let (title, detail) = if node.actions.len() == 1 {
-        (
-            "Only one action".into(),
-            "There’s no other play to compare in this model.",
-        )
-    } else if close > 1 {
-        (
-            format!("{close} choices within 0.01 bb of the top EV"),
-            "Treat those plays as close. Tiny differences can change with more solving.",
-        )
+    let area = inner.with_min_y(p.y + 275.);
+    let mut order: Vec<_> = (0..hand.ev.len()).collect();
+    order.sort_by(|&a, &b| hand.ev[b].total_cmp(&hand.ev[a]));
+    let [best, second, ..] = order[..] else {
+        paragraph(ui, area, "Checking is the only action in this model.", TEXT);
+        return;
+    };
+    let name = |i: usize| action(&node.actions[i], i).0;
+    let close = order.iter().filter(|&&i| hand.loss(i) <= 0.01).count();
+    let title = if close > 1 {
+        format!("{close} choices within 0.01 bb of the top EV")
     } else {
-        (
-            format!("{name} has the highest EV"),
-            "Compare the payoffs to see what giving up the higher EV costs on average.",
+        format!("{} has the highest EV", name(best))
+    };
+    heading(
+        ui,
+        area.min + vec2(0., 12.),
+        title,
+        17.,
+        if met { MINT } else { GOLD },
+    );
+    let mut note = if close > 1 {
+        "Treat these plays as close. More solving can change their order.".to_string()
+    } else {
+        "The EV difference estimates how much the lower-paying choice costs on average.".to_string()
+    };
+    let index = |kind| node.actions.iter().position(|a| a.kind == kind);
+    let comparison = if let (Some(i), Some(fold)) = (index(Kind::Call), index(Kind::Fold)) {
+        // Folding returns no chips, so its net EV is the negative street contribution.
+        if hand.ev[fold] < 0. {
+            let paid = display_chips(-hand.ev[fold]);
+            note = format!(
+                "Both EVs include the {paid} bb you already paid this street. Folding costs nothing more. The difference measures the value of calling from here."
+            );
+        }
+        format!("Call vs fold   {} bb", delta(hand.ev[i] - hand.ev[fold]))
+    } else {
+        format!(
+            "{} vs {}   {} bb",
+            name(best),
+            name(second),
+            delta(hand.loss(second))
         )
     };
-    let area = inner.with_min_y(p.y + 275.);
-    heading(ui, area.min + vec2(0., 12.), title, 17., MINT);
-    if let Some(i) = node.actions.iter().position(|a| a.kind == Kind::Call) {
-        let fold = node
-            .actions
-            .iter()
-            .position(|a| a.kind == Kind::Fold)
-            .unwrap();
-        let change = delta(hand.ev[i] - hand.ev[fold]);
-        label(
-            ui,
-            area.min + vec2(0., 42.),
-            format!("Call vs fold   {change} bb"),
-            16.,
-            TEXT,
-        );
-        let paid = display_chips(-hand.ev[fold]);
-        let text = if hand.ev[fold] < 0. {
-            format!(
-                "You already put in {paid} bb this street. Folding gives up those chips. {detail}"
-            )
-        } else {
-            detail.to_string()
-        };
-        paragraph(ui, area.with_min_y(area.top() + 61.), text, MUTED);
-    } else {
-        paragraph(ui, area.with_min_y(area.top() + 35.), detail, MUTED);
-    }
+    label(ui, area.min + vec2(0., 42.), comparison, 16., TEXT);
+    paragraph(ui, area.with_min_y(area.top() + 61.), note, MUTED);
 }

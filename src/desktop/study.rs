@@ -383,6 +383,7 @@ fn details(
         r.with_min_y(table_top).with_max_y(note.top() - 8.),
         node,
         hand,
+        |frequency, ev| (format!("{:.1}%", frequency * 100.), ev_text(ev)),
     );
     ui.painter().rect_filled(note, 10, WELL);
     heading(
@@ -410,7 +411,13 @@ fn ev_text(ev: f32) -> String {
     }
 }
 
-fn action_table(ui: &Ui, r: Rect, node: &Decision, hand: &Hand) {
+fn action_table(
+    ui: &Ui,
+    r: Rect,
+    node: &Decision,
+    hand: &Hand,
+    values: fn(f32, f32) -> (String, String),
+) {
     let x = r.left();
     let y = r.top();
     let freq = x + r.width() * 0.64;
@@ -429,8 +436,8 @@ fn action_table(ui: &Ui, r: Rect, node: &Decision, hand: &Hand) {
             fit(ui, &name, 14., freq - x - 56.),
             col,
         );
-        right(ui, pos2(freq, mid), format!("{:.1}%", f * 100.), 15., TEXT);
-        let ev = ev_text(hand.ev[i]);
+        let (share, ev) = values(f, hand.ev[i]);
+        right(ui, pos2(freq, mid), share, 15., TEXT);
         ui.painter().text(
             pos2(r.right(), mid),
             Align2::RIGHT_CENTER,
