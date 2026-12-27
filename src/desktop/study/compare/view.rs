@@ -1,10 +1,7 @@
 use super::*;
 use wsolver::Stop;
 
-const SEAT: [&str; 2] = ["OOP", "IP"];
-const COLOR: [Color32; 2] = [MINT, GOLD];
-
-fn share(p: f64) -> String {
+pub(super) fn share(p: f64) -> String {
     if p > 0. && p < 0.0001 {
         rate(p)
     } else {
@@ -27,7 +24,6 @@ impl Comparison {
         r: Rect,
         study: &Study,
         index: usize,
-        opened: bool,
     ) -> Result<Option<usize>, String> {
         let node = &study.decisions[index];
         let x = r.left();
@@ -67,9 +63,24 @@ impl Comparison {
             pos2(x, y + 49.),
             Align2::LEFT_CENTER,
             &path,
-            fit(ui, &path, 15., 500.),
+            fit(ui, &path, 15., 387.),
             MINT,
         );
+        for (graph, title, dx, width) in [
+            (true, "Equity graph", 397., 114.),
+            (false, "Hands & blockers", 517., 147.),
+        ] {
+            if button(
+                ui,
+                rect(x + dx, y + 35., width, 29.),
+                title,
+                (self.show_graph == graph).then_some(MINT),
+            ) && self.show_graph != graph
+            {
+                self.show_graph = graph;
+                ui.ctx().request_discard("Changed range view");
+            }
+        }
         right(
             ui,
             pos2(r.right(), y + 49.),
@@ -80,6 +91,10 @@ impl Comparison {
         ui.painter()
             .hline(r.x_range(), y + 68., Stroke::new(1., LINE));
 
+        if self.show_graph {
+            return Ok(self.graph.show(ui, r, node, self.actor));
+        }
+        let opened = !std::mem::replace(&mut self.opened_hands, true);
         let mut pick = None;
         let heading_at = pos2(x, y + 90.);
         let step = 29.;
