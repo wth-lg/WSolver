@@ -1,4 +1,4 @@
-use super::{Desk, State, library, paint::*};
+use super::{Desk, State, library, paint::*, saved::Shelf};
 use eframe::egui::*;
 use wsolver::Stop;
 
@@ -13,6 +13,7 @@ enum Page {
 #[derive(Default)]
 pub struct Workspace {
     page: Page,
+    shelf: Shelf,
 }
 
 impl eframe::App for Desk {
@@ -30,13 +31,24 @@ impl eframe::App for Desk {
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
             Page::Library => {
                 let busy = matches!(self.state, State::Running { .. });
-                if let Some((setup, lesson)) = library::guides(ui, body.shrink(10.), busy) {
+                let inner = body.shrink(10.);
+                let split = inner.left() + inner.width() * 0.62;
+                let lesson = library::guides(ui, inner.with_max_x(split), busy);
+                let saved = self
+                    .workspace
+                    .shelf
+                    .list(ui, inner.with_min_x(split + 22.), busy);
+                if let Some((setup, lesson)) = lesson
+                    .map(|(s, l)| (s, Some(l)))
+                    .or_else(|| saved.map(|s| (s, None)))
+                {
                     self.setup = setup;
                     self.workspace.page = Page::Study;
-                    self.start(ui.ctx(), Some(lesson));
+                    self.start(ui.ctx(), lesson);
                 }
             }
         }
+        self.workspace.shelf.dialog(ui.ctx(), &self.setup);
     }
 }
 
@@ -91,6 +103,9 @@ impl Workspace {
             heading(ui, tab.left_center() + vec2(39., 0.), name, 15., color);
             if !active && response.is_some_and(|b| b.clicked()) {
                 self.page = page;
+                if page == Page::Library {
+                    self.shelf.refresh();
+                }
                 if let State::Ready(s) = state
                     && s.practicing() != (page == Page::Practice)
                 {
@@ -98,7 +113,19 @@ impl Workspace {
                 }
             }
         }
-        status(ui, pos2(r.right() - 24., y), state);
+        if self.page == Page::Library {
+            right(
+                ui,
+                pos2(r.right() - 24., y),
+                "Stored on this Mac",
+                14.,
+                MUTED,
+            );
+        } else {
+            status(ui, pos2(r.right() - 200., y), state);
+            self.shelf
+                .save_button(ui, rect(r.right() - 128., y - 18., 108., 36.));
+        }
     }
 }
 

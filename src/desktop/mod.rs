@@ -3,6 +3,8 @@ mod library;
 mod model;
 mod paint;
 mod range;
+mod saved;
+mod store;
 mod study;
 mod workspace;
 

@@ -384,7 +384,7 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Opti
     paragraph(
         ui,
         note.shrink(13.).with_min_y(note.top() + 38.),
-        lesson.map_or("Pick a colored hand, then its suits. Mixing actions keeps you less predictable. Try it in Practice.", |l| l.focus),
+        lesson.map_or("Pick a colored hand and compare actions. EV is the average payoff in big blinds. Try it in Practice.", |l| l.focus),
         MUTED,
     );
 }
