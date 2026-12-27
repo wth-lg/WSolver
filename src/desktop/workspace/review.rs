@@ -4,6 +4,7 @@ mod archive;
 mod filter;
 mod grading;
 mod import;
+mod models;
 mod replay;
 mod results;
 mod session;
