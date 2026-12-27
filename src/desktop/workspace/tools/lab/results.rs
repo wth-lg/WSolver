@@ -255,10 +255,9 @@ impl Report {
         let choices = &o.layout.tree().decisions()[0].choices;
         let step = ((r.height() - 68.) / choices.len() as f32).min(52.);
         for (i, c) in choices.iter().enumerate() {
-            let (name, color) = action(&c.action, c.column);
             let freq = o.root_policy[c.column * hands.len() + index];
             let y = p.y + 68. + step * (i as f32 + 0.5);
-            heading(ui, pos2(x, y), name, 15., color);
+            let color = opening_label(ui, pos2(x, y), &c.action, c.column, 15.);
             let bar = rect(x + 142., y - 5., r.right() - x - 225., 10.);
             ui.painter().rect_filled(bar, 4, WELL);
             ui.painter()
