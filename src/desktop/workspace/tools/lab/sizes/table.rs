@@ -6,26 +6,32 @@ fn request(row: &Row) -> String {
         .map_or_else(|| "Current".into(), |p| format!("{p}%"))
 }
 
-// Keep full chip amounts in the detail view even when columns are narrow.
-fn compact_amount(value: f32) -> String {
-    let s = chips(value);
-    if s.len() > 9 {
-        format!("{value:.4e}")
-    } else {
-        s
+fn short_request(row: &Row) -> String {
+    match row.percent {
+        Some(p) if chips(p).len() > 9 => format!("{p:.4e}%"),
+        _ => request(row),
     }
 }
 
-fn short_request(row: &Row) -> String {
-    row.percent
-        .map_or_else(|| "Current".into(), |p| format!("{}%", compact_amount(p)))
+// Separate games can have closer bets than the engine permits in a single menu.
+fn opening(a: &Action, i: usize, rows: &[Row], amount: fn(f32) -> String) -> (String, Color32) {
+    let shown = action_with(a, i, amount);
+    if rows
+        .iter()
+        .flat_map(|row| &row.choices)
+        .any(|b| b.kind == a.kind && b.amount != a.amount && study_action(b, i).0 == shown.0)
+    {
+        action(a, i)
+    } else {
+        shown
+    }
 }
 
-fn choices(actions: &[wsolver::navigation::Action]) -> String {
+fn choices(actions: &[Action], rows: &[Row], amount: fn(f32) -> String) -> String {
     actions
         .iter()
         .enumerate()
-        .map(|(i, a)| action_with(a, i, chips).0)
+        .map(|(i, a)| opening(a, i, rows, amount).0)
         .collect::<Vec<_>>()
         .join(" · ")
 }
@@ -46,13 +52,13 @@ pub(super) fn brief(issue: &Issue) -> &str {
     }
 }
 
-fn openings(ui: &Ui, p: Pos2, row: &Row) {
+fn openings(ui: &Ui, p: Pos2, row: &Row, rows: &[Row]) {
     let above = p - vec2(0., 9.);
     let below = p + vec2(0., 10.);
     match row.choices.as_slice() {
-        [_, a, b] if chips(a.amount).len() <= 6 => {
-            let first = action_with(a, 1, chips).0;
-            let (second, tint) = action_with(b, 2, compact_amount);
+        [_, a, b] if opening(a, 1, rows, display_chips).0.len() <= 10 => {
+            let first = opening(a, 1, rows, display_chips).0;
+            let (second, tint) = opening(b, 2, rows, display_chips);
             label(ui, above, format!("Check · {first}"), 13., TEXT);
             label(ui, below, second, 14., tint);
         }
@@ -67,7 +73,7 @@ fn openings(ui: &Ui, p: Pos2, row: &Row) {
         }
         actions => {
             for (j, a) in actions.iter().enumerate() {
-                let (s, c) = action_with(a, j, compact_amount);
+                let (s, c) = opening(a, j, rows, display_chips);
                 label(ui, if j == 0 { above } else { below }, s, 14., c);
             }
         }
@@ -103,7 +109,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report<Method>) -> Option<usiz
         Verdict::Separated(i) => {
             let row = &report.rows[i];
             let leader = match row.choices.as_slice() {
-                [_, bet] => action_with(bet, 1, compact_amount).0,
+                [_, bet] => opening(bet, 1, &report.rows, display_chips).0,
                 _ => format!("{} menu", short_request(row)),
             };
             (format!("{leader} leads in this test"), MINT)
@@ -178,7 +184,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report<Method>) -> Option<usiz
                     label(ui, pos2(x + 8., y + 10.), "Reused", 13., MUTED);
                 }
                 heading(ui, pos2(x + 8., top), title, 14., color);
-                openings(ui, pos2(x + 95., y), row);
+                openings(ui, pos2(x + 95., y), row, &report.rows);
                 match &row.result {
                     Ok(m) => {
                         let p = m.progress;
@@ -281,11 +287,20 @@ fn explain(ui: &mut Ui, output: &Output, i: usize) {
             )
         }
     };
+    let rows = match output {
+        Output::Comparison(report) => report.rows.as_slice(),
+        Output::Advice(_) => &[],
+    };
+    let oop_rows = if seat == Seat::Oop { rows } else { &[] };
     if i != 0 && !current.is_empty() {
-        ui.label(format!("Current (bb)    {}", choices(current)));
+        menu_line(ui, ui.visuals().text_color(), |amount| {
+            format!("Current (bb)    {}", choices(current, rows, amount))
+        });
     }
     if !actions.is_empty() {
-        ui.colored_label(MINT, format!("This game (bb)    {}", choices(actions)));
+        menu_line(ui, MINT, |amount| {
+            format!("This game (bb)    {}", choices(actions, rows, amount))
+        });
     }
     ui.separator();
     let m = match result {
@@ -332,13 +347,18 @@ fn explain(ui: &mut Ui, output: &Output, i: usize) {
         Mode::Suits => "Shared suits",
         Mode::Physical => "Separate suits",
     };
-    let opening = root_mix
-        .iter()
-        .enumerate()
-        .map(|(i, (a, f))| format!("{}  {}", action(a, i).0, results::percent(*f)))
-        .collect::<Vec<_>>()
-        .join("   ·   ");
-    ui.label(format!("OOP opening across legal deals (bb)    {opening}"));
+    menu_line(ui, ui.visuals().text_color(), |amount| {
+        let mix = root_mix
+            .iter()
+            .enumerate()
+            .map(|(i, (a, f))| {
+                let name = opening(a, i, oop_rows, amount).0;
+                format!("{name}  {}", results::percent(*f))
+            })
+            .collect::<Vec<_>>()
+            .join("   ·   ");
+        format!("OOP opening across legal deals (bb)\n{mix}")
+    });
     ui.separator();
     memory_details(
         ui,
