@@ -34,7 +34,7 @@ struct Archive {
     spots: Vec<Saved>,
 }
 
-fn directory() -> Result<PathBuf, String> {
+pub(super) fn directory() -> Result<PathBuf, String> {
     env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -126,7 +126,7 @@ fn validate_stored(setup: &Setup) -> Result<(), String> {
     check.validate()
 }
 
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name == name.trim()
         && name.chars().count() <= 64
@@ -165,7 +165,7 @@ pub fn delete(spot: &Saved) -> Result<Vec<Saved>, String> {
     })
 }
 
-fn private_file() -> OpenOptions {
+pub(super) fn private_file() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true);
     #[cfg(unix)]

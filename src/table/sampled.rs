@@ -1,0 +1,261 @@
+//! Batched chance-sampled [CFR](https://proceedings.neurips.cc/paper/2009/hash/00411460f7c92d2124a67ea0f4cb5f85-Abstract.html)
+//! with [linear weighting](https://arxiv.org/abs/1809.04040). Each nonempty
+//! batch t (one-based) uses one frozen profile. Add t times the batch mean
+//! counterfactual regrets and t times each hand's own realization plan.
+//! Empty batches consume proposals but advance neither average nor round.
+//!
+//! The resulting strategy is for inspection or independent evaluation. This
+//! routine measures no payoffs or deviation gains for the returned profile.
+
+mod plan;
+mod sweep;
+
+use super::{
+    Action, Tree,
+    deals::sample::{MAX_BATCH, STREAM_END, Sampler},
+};
+use plan::Plan;
+use rayon::prelude::*;
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering},
+};
+use sweep::{Cell, Lane};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    pub seed: u64,
+    /// First proposal to consume in a fresh training run.
+    pub start: u64,
+    /// 1–100,000 batches. At most 20 million proposals in total.
+    pub batches: u32,
+    /// Proposals per batch, 1 through [MAX_BATCH], including collisions.
+    pub batch_size: usize,
+    /// Private workers, 1–16. Changing this leaves the profile unchanged.
+    pub threads: usize,
+    /// 1–256 MiB for trainer storage, including worker stacks and output.
+    /// Excludes the borrowed tree, caller inputs and system overhead.
+    pub max_memory_mb: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            seed: 42,
+            start: 0,
+            batches: 1_000,
+            batch_size: 512,
+            threads: 4,
+            max_memory_mb: 128,
+        }
+    }
+}
+
+/// Counts of accepted deals at a public decision under the training policies.
+/// All actions are traversed, even when played with zero probability.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Coverage {
+    pub dealt: u32,
+    /// Deals with positive opponent reach, including off-policy own actions.
+    pub counterfactual: u32,
+    /// Deals with positive reach for every player's preceding actions.
+    pub reached: u32,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Hand {
+    /// Native combo index from [Sampler::ranges].
+    pub combo: u16,
+    pub coverage: Coverage,
+    /// Own-reach weighted average in action order. A zero counterfactual
+    /// count means this is a uniform fallback with no observations.
+    pub strategy: Vec<f64>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Decision {
+    /// Public node index in the supplied tree.
+    pub node: usize,
+    pub actor: usize,
+    pub actions: Vec<Action>,
+    /// Every positive combo, even if always blocked by another seat.
+    pub hands: Vec<Hand>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Report {
+    pub seed: u64,
+    /// Original inputs in seat order. Keep the supplied tree with this report.
+    pub ranges: Vec<String>,
+    /// Consumed interval including collisions. The end is the next unused index.
+    pub proposals: Range<u64>,
+    pub batch_size: usize,
+    pub accepted: u32,
+    pub collisions: u32,
+    /// Number of nonempty updates. Zero means an entirely untrained profile.
+    pub iterations: u32,
+    pub empty_batches: u32,
+    pub decisions: Vec<Decision>,
+}
+
+impl Report {
+    /// Look up an actor combo, including uniform fallbacks, on this tree.
+    pub fn hand(&self, node: usize, combo: u16) -> Option<&Hand> {
+        let i = self
+            .decisions
+            .binary_search_by_key(&node, |d| d.node)
+            .ok()?;
+        self.decisions[i].hands.iter().find(|h| h.combo == combo)
+    }
+
+    /// Continue drawing fresh deals without reusing any training proposal.
+    pub fn next_sampler(&self) -> Result<Sampler, String> {
+        let ranges: Vec<_> = self.ranges.iter().map(String::as_str).collect();
+        Sampler::new(&ranges, self.seed, self.proposals.end)
+    }
+}
+
+/// Train all seats simultaneously. A cancellation returns `Ok(None)`, never a
+/// partial profile. Even a run with no compatible deals reports the consumed
+/// interval, with zero iterations and uniform fallback rows. The work estimate
+/// assumes every proposal succeeds and caps training at two billion units.
+pub fn solve(
+    tree: &Tree,
+    ranges: &[&str],
+    o: Options,
+    cancel: &AtomicBool,
+) -> Result<Option<Report>, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    if !(1..=16).contains(&o.threads)
+        || !(1..=100_000).contains(&o.batches)
+        || !(1..=MAX_BATCH).contains(&o.batch_size)
+        || !(1..=256).contains(&o.max_memory_mb)
+    {
+        return Err(format!(
+            "Use 1–16 workers, 1–100000 batches of 1–{MAX_BATCH} proposals and 1–256 MiB."
+        ));
+    }
+    let attempts = u64::from(o.batches) * o.batch_size as u64;
+    if attempts > 20_000_000 {
+        return Err("Use at most 20000000 proposals per run.".into());
+    }
+    if o.start > STREAM_END - attempts {
+        return Err(format!(
+            "Training would exceed the proposal limit of {STREAM_END}."
+        ));
+    }
+    if tree.root().bets().len() != ranges.len() {
+        return Err("Supply one range per seat in the betting tree.".into());
+    }
+    if tree.root().actor().is_none() {
+        return Err("Forced posts already closed betting. There are no decisions to train.".into());
+    }
+
+    let mut sampler = Sampler::new(ranges, o.seed, o.start)?;
+    let plan = Plan::new(tree, sampler.ranges(), o)?;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(o.threads)
+        .stack_size(plan::STACK)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut cells = vec![Cell::default(); plan.cells];
+    let mut lanes: Vec<_> = (0..plan.lanes).map(|_| Lane::new(&plan)).collect();
+    let mut iterations = 0;
+    let mut accepted = 0;
+    for _ in 0..o.batches {
+        let Some(batch) = sampler.next_batch(o.batch_size, &pool, cancel)? else {
+            return Ok(None);
+        };
+        let deals = batch.deals;
+        if deals.is_empty() {
+            continue;
+        }
+        iterations += 1;
+        accepted += deals.len() as u32;
+        let t = f64::from(iterations);
+        plan.freeze(&mut cells, t);
+        // Fixed boundaries and lane-order reduction, independent of scheduling.
+        let done = pool.install(|| {
+            lanes.par_iter_mut().enumerate().all(|(i, lane)| {
+                let cut = |j| deals.len() * j / plan.lanes;
+                lane.visit(&plan, &cells, &deals[cut(i)..cut(i + 1)], cancel)
+            })
+        });
+        if !done || cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let scale = t / deals.len() as f64;
+        for lane in &lanes {
+            for (cell, delta) in cells.iter_mut().zip(&lane.delta) {
+                cell.regret += scale * delta;
+            }
+        }
+    }
+    let Some(decisions) = plan.report(sampler.ranges(), &cells, &lanes, cancel) else {
+        return Ok(None);
+    };
+    Ok(Some(Report {
+        seed: o.seed,
+        ranges: ranges.iter().map(|s| s.to_string()).collect(),
+        proposals: o.start..sampler.position(),
+        batch_size: o.batch_size,
+        accepted,
+        collisions: attempts as u32 - accepted,
+        iterations,
+        empty_batches: o.batches - iterations,
+        decisions,
+    }))
+}
+
+#[test]
+fn hidden_hands_share_one_reply_and_blocked_hands_stay_uniform() {
+    use super::{Game, Menu};
+    let tree = Tree::new(
+        &Game {
+            stacks: vec![10, 10],
+            button: 0,
+            small_blind: 1,
+            big_blind: 2,
+            ante: 0,
+            raises: vec![Menu {
+                to: vec![],
+                all_in: true,
+            }],
+            allow_limps: false,
+        },
+        5,
+    )
+    .unwrap();
+    let run = |threads| {
+        let options = Options {
+            batches: 2,
+            threads,
+            ..Default::default()
+        };
+        solve(
+            &tree,
+            &["AcAh,7c2d,KcKh", "KcKs"],
+            options,
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let report = run(1);
+    assert_eq!(report, run(8));
+    let blocked = report.decisions[0]
+        .hands
+        .iter()
+        .find(|h| h.coverage.dealt == 0)
+        .unwrap();
+    assert_eq!(blocked.strategy, [0.5, 0.5]);
+    let reply = &report.decisions[1];
+    assert_eq!(reply.hands.len(), 1);
+    let kings = &reply.hands[0];
+    assert_eq!(kings.coverage.dealt, report.accepted);
+    // The first policy calls half the time and the second always calls
+    // against the pooled shoves. Linear weights give (0.5 + 2) / 3.
+    assert_eq!(kings.strategy, [1. / 6., 5. / 6.]);
+}
