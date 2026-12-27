@@ -16,7 +16,7 @@ const GAMES: [Game; 3] = [
         title: "Button vs big blind",
         action: "Button opens to 2.5. Small blind folds. Big blind calls 1.5 more.",
         seats: ["Big blind", "Button"],
-        ranges: ["A5s, KJs, 87s, 55:0.5", "AQs, TT, JTs, KTs:0.5"],
+        ranges: ["A5s, Q9s, 87s, 55:0.5", "AQs, 88, JTs, K9s:0.5"],
         paid: 2.5,
         folded: 0.5,
     },
@@ -24,7 +24,7 @@ const GAMES: [Game; 3] = [
         title: "Small blind 3-bet",
         action: "Button opens to 2.5. Small blind raises to 9. Big blind folds. Button calls 6.5 more.",
         seats: ["Small blind", "Button"],
-        ranges: ["AA, AKs, QQ, A5s:0.5", "JJ, AQs, KQs, TT:0.5"],
+        ranges: ["QQ, AKs, KQs, 76s:0.5", "99, AQs, AKs, TT:0.5"],
         paid: 9.,
         folded: 1.,
     },
@@ -32,7 +32,7 @@ const GAMES: [Game; 3] = [
         title: "Blind vs blind",
         action: "Everyone folds to the small blind, who adds 0.5 to call. Big blind checks.",
         seats: ["Small blind", "Big blind"],
-        ranges: ["A2s, T9s, 44, 86s:0.5", "Q7s, 98s, 65s, J4s:0.5"],
+        ranges: ["J9s, T7s, 63s, 55:0.5", "A4s, J8s, 95s, K3s:0.5"],
         paid: 1.,
         folded: 0.,
     },
@@ -108,10 +108,9 @@ pub(super) fn show(ui: &Ui, r: Rect, busy: bool) -> Option<Setup> {
         .backdrop_color(Color32::from_black_alpha(190))
         .show(ui.ctx(), |ui| picker.content(ui, busy));
     let close = modal.should_close();
-    let solve = modal.inner && !close;
-    picker.open = !solve && !close;
+    picker.open = !modal.inner && !close;
     ui.data_mut(|d| d.insert_temp(id, picker));
-    solve.then(|| picker.setup())
+    (modal.inner && !close).then(|| picker.setup())
 }
 
 fn tile(ui: &Ui, bounds: Rect, title: &str, selected: bool) -> bool {
@@ -148,7 +147,7 @@ impl Picker {
         label(
             ui,
             at(258., 18.),
-            "Cash   ·   40 bb each   ·   Blinds 0.5 / 1 bb   ·   No rake",
+            "Hold’em cash   ·   40 bb each   ·   Blinds 0.5 / 1 bb   ·   No rake",
             15.,
             MUTED,
         );
@@ -156,9 +155,39 @@ impl Picker {
             ui.close();
         }
 
-        heading(ui, at(0., 67.), "Preflop action", 18., TEXT);
+        self.preflop(ui, at(0., 67.));
+        self.flop_and_decision(ui, at(406., 67.));
+
+        ui.painter()
+            .hline(r.x_range(), at(0., 449.).y, Stroke::new(1., LINE));
+        heading(
+            ui,
+            at(0., 475.),
+            "Check or bet half the pot, capped at all-in. Facing a bet, fold or call.",
+            15.,
+            TEXT,
+        );
+        label(
+            ui,
+            at(0., 500.),
+            "You can edit the ranges in Study. Choose Save spot to keep this setup.",
+            14.,
+            MUTED,
+        );
+        !busy
+            && button(
+                ui,
+                area(690., 466., 186., 44.),
+                "Solve in Study",
+                Some(MINT),
+            )
+    }
+
+    fn preflop(&mut self, ui: &Ui, origin: Pos2) {
+        let at = |x, y| origin + vec2(x, y);
+        heading(ui, origin, "Preflop action", 18., TEXT);
         for (i, game) in GAMES.iter().enumerate() {
-            let row = area(0., 89. + 92. * i as f32, 378., 84.);
+            let row = Rect::from_min_size(at(0., 22. + 92. * i as f32), vec2(378., 84.));
             if tile(ui, row, game.title, self.game == i) {
                 self.game = i;
             }
@@ -179,26 +208,30 @@ impl Picker {
         } else {
             String::new()
         };
-        label(ui, at(0., 390.), "Flop pot", 15., MUTED);
+        label(ui, at(0., 323.), "Flop pot", 15., MUTED);
         heading(
             ui,
-            at(118., 390.),
+            at(118., 323.),
             format!("{paid} + {paid}{dead} = {} bb", game.pot()),
             17.,
             MINT,
         );
-        label(ui, at(0., 422.), "Each has left", 15., MUTED);
+        label(ui, at(0., 355.), "Stack left", 15., MUTED);
         heading(
             ui,
-            at(118., 422.),
+            at(118., 355.),
             format!("40 − {paid} = {} bb", game.stack()),
             17.,
             TEXT,
         );
+    }
 
-        heading(ui, at(406., 67.), "Flop", 18., TEXT);
+    fn flop_and_decision(&mut self, ui: &Ui, origin: Pos2) {
+        let at = |x, y| origin + vec2(x, y);
+        let game = &GAMES[self.game];
+        heading(ui, origin, "Flop", 18., TEXT);
         for (i, (name, cards)) in FLOPS.iter().enumerate() {
-            let row = area(406. + 160. * i as f32, 89., 150., 111.);
+            let row = Rect::from_min_size(at(160. * i as f32, 22.), vec2(150., 111.));
             if tile(ui, row, name, self.flop == i) {
                 self.flop = i;
             }
@@ -218,55 +251,32 @@ impl Picker {
                 TEXT,
             );
         }
-        heading(ui, at(406., 229.), "Choose your decision", 18., TEXT);
+        heading(ui, at(0., 162.), "Choose your decision", 18., TEXT);
         let [oop, ip] = game.seats;
         for (i, name) in [format!("{oop} first"), format!("{ip} after a check")]
             .iter()
             .enumerate()
         {
-            let row = area(406. + 240. * i as f32, 251., 230., 43.);
+            let row = Rect::from_min_size(at(240. * i as f32, 184.), vec2(230., 43.));
             if tile(ui, row, name, self.checked == (i == 1)) {
                 self.checked = i == 1;
             }
             ui.painter()
                 .text(row.center(), Align2::CENTER_CENTER, name, bold(15.), TEXT);
         }
-        heading(ui, at(406., 324.), "Example ranges", 18., TEXT);
-        right(ui, at(876., 324.), "Editable in Study", 14., MUTED);
+        heading(ui, at(0., 257.), "Example ranges", 18., TEXT);
+        right(ui, at(470., 257.), "No preflop solve", 14., MUTED);
         for (i, seat) in game.seats.iter().enumerate() {
-            let y = 355. + 27. * i as f32;
-            label(ui, at(406., y), seat, 15., MUTED);
-            heading(ui, at(535., y), game.ranges[i], 16., TEXT);
+            let y = 288. + 27. * i as f32;
+            label(ui, at(0., y), seat, 15., MUTED);
+            heading(ui, at(129., y), game.ranges[i], 16., TEXT);
         }
         label(
             ui,
-            at(406., 416.),
-            "s = suited   ·   0.5 = half weight   ·   Board cards excluded",
+            at(0., 349.),
+            "s = suited   ·   :0.5 = half weight   ·   Board cards excluded",
             14.,
             MUTED,
         );
-        ui.painter()
-            .hline(r.x_range(), at(0., 449.).y, Stroke::new(1., LINE));
-        heading(
-            ui,
-            at(0., 475.),
-            "Half-pot bets on each street, capped at all-in. No raises.",
-            15.,
-            TEXT,
-        );
-        label(
-            ui,
-            at(0., 500.),
-            "Edit these examples in Study, then choose Save spot to keep one.",
-            14.,
-            MUTED,
-        );
-        !busy
-            && button(
-                ui,
-                area(690., 466., 186., 44.),
-                "Solve in Study",
-                Some(MINT),
-            )
     }
 }
