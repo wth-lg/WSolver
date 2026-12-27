@@ -80,13 +80,13 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
     label(
         ui,
         pos + vec2(0., 23.),
-        format!("{} bb behind", chips(behind)),
+        format!("{} bb behind", display_chips(behind)),
         14.,
         MUTED,
     );
 
     let center = felt.center();
-    let pot = format!("Pot  {} bb", chips(node.pot));
+    let pot = format!("Pot  {} bb", display_chips(node.pot));
     let font = fit(ui, &pot, 18., w * 0.45);
     let width = p.layout_no_wrap(pot.clone(), font.clone(), TEXT).size().x;
     let at = center - vec2(width * 0.5 - 17., 44. * scale);
@@ -118,14 +118,14 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
     label(
         ui,
         pos + vec2(0., 25.),
-        format!("{} bb behind", chips(node.behind)),
+        format!("{} bb behind", display_chips(node.behind)),
         14.,
         TEXT,
     );
     let right_x = you.right() - 18.;
     right(ui, pos2(right_x, bottom - 12.), node.position, 14., MUTED);
     let price = if price > 0. {
-        format!("{} bb to call", chips(price))
+        format!("{} bb to call", display_chips(price))
     } else {
         "Free to check".into()
     };
