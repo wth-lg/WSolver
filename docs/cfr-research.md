@@ -1,0 +1,170 @@
+# Which CFR research helps you study a hand?
+
+**It’s worth comparing CFR methods on the same spot.** Look for the one that reaches
+your target gap sooner and fits in memory. Fewer rounds can still take more time. A river
+and a wide flop can favor different rules. The Apple M3 Max comparison remains open.
+
+Take [queens facing a pot-sized bet](README.md#why-queens-sometimes-call). If two runs
+disagree on how often to call, compare the values of calling and folding. Near a tie,
+a big change in frequency can cost very little.
+
+## What a small gap tells you
+
+[Andrew Kuznetsov's poker-ai.org article](https://poker-ai.org/how-cfr-shapes-the-future-of-online-poker-ai/)
+gives good study advice. Review the alternatives even when you won the hand. The page dates
+from November 26, 2024 and marks an update in November 2026. This guide covers that update.
+It promotes a commercial service. The research below cannot establish how private products
+work, how reliably anyone can spot a bot or how much a player will win.
+
+The article’s definition of regret can lead you astray. With queens, you see the bet
+but can’t tell kings from threes. Those situations form one **information set**.
+[Counterfactual regret minimization](https://proceedings.neurips.cc/paper_files/paper/2007/file/08d98638c6fcd194a4b1e6992063e944-Paper.pdf)
+(CFR) compares each action with your current mix, weighting histories by chance and the
+other player's strategy. Suppose a quarter of bets are bluffs. A call wins 20 big blinds (bb)
+one time in four and loses 10 otherwise. That’s −2.5 bb on average, even if you happened
+to catch the bluff.
+
+Vanilla CFR adds up signed differences and plays in proportion to positive totals. If
+none are positive, it uses equal probabilities. The **average** weights each round by
+your own probability of reaching this decision. Some methods also favor later rounds.
+In finite two-player zero-sum games with perfect recall, vanishing average regret for both
+players drives the average profile toward equilibrium. The [latest mix can still oscillate](https://proceedings.iclr.cc/paper_files/paper/2025/file/7c20cba1f6aeeb219f9f9cbdde5c7382-Paper-Conference.pdf).
+In rake-free heads-up Study, net payoffs sum to the starting pot. Subtract half the pot
+from each payoff to get the same decisions in a zero-sum game.
+
+A [best response](https://ijcai.org/proceedings/2011/54) holds the other strategy fixed and
+chooses the best legal continuation at each information set. It must weigh both possible
+hands before choosing whether to call. Subtract the seat's current expected value (EV)
+from its best-response EV. Repeat for the other seat. Their gains sum to **NashConv**.
+[Compact's gap](../src/postflop/train.rs) is their mean as a percentage of the starting pot.
+In a 10 bb pot, gains of 0.02 and 0 bb give a gap of 0.1%. One seat gains twice the mean.
+
+Only the chosen bets, deals and payoffs count. [Locks](../src/postflop/train/walk.rs) bind
+the best response too. A bad forced call can therefore coexist with a tiny gap.
+With variable rake or more players, CFR loses its general equilibrium guarantee.
+Check each seat's gain against the others' fixed strategies. Each gain bounds what that
+seat can earn by changing strategy alone in that game. [General-sum research](https://arxiv.org/abs/2610.29300v1)
+explains why ordinary regret totals alone can mislead.
+
+## What changes between methods?
+
+The [Reddit comment](https://www.reddit.com/r/Poker_Theory/comments/1inpk8x/comment/p04s7zg/)
+gets the sequence right. Define the tree, then train on it. Michael Bowling coauthored the
+original CFR paper at Alberta. [Noam Brown worked on Libratus at Carnegie Mellon](https://noambrown.com/).
+Dense tables can indeed fill memory. [Pruning](https://papers.nips.cc/paper_files/paper/2015/file/c54e7837e0cd0ced286cb5995327d1ab-Paper.pdf)
+needs a bound on when an action could recover. See the [earlier audit](README.md#which-reddit-claims-hold-up)
+for suit symmetry, languages and the limits of claims about industry adoption.
+
+A full-width pass covers every action and legal deal in the modeled tree, possibly sharing
+equivalent suits. **Simultaneous** updates use the same starting strategies for both seats.
+**Alternating** updates let the second seat see the first seat's new policy. One full round
+updates each seat once. [Burch, Moravčík and Schmid](https://arxiv.org/abs/1810.11542)
+repaired a proof for alternating CFR+. Changing the timing requires care.
+
+- [CFR+](https://poker.cs.ualberta.ca/publications/2015-ijcai-cfrplus.pdf) floors each
+  accumulated regret at zero after the update. Cepheus essentially solved heads-up **limit**
+  Hold'em with CFR+ and compression.
+- [Discounted CFR](https://arxiv.org/pdf/1809.04040) (DCFR) keeps signed regrets. Separate
+  exponents control how much positive regret, negative regret and strategy history survive.
+  Brown and Sandholm found (1.5, 0, 2) effective across games.
+- [DCFR+ and PDCFR+](https://arxiv.org/html/2404.13891v2#S2.T1) discount prior regret, add
+  the observed difference and clip at zero. PDCFR+ also discounts the base for the next
+  prediction. Xu and colleagues tested regret and averaging exponents of (1.5, 4) for
+  DCFR+ and (2.3, 5) for PDCFR+.
+- [Predictive CFR+](https://arxiv.org/html/2007.14358v2) (PCFR+) uses the last round's
+  immediate regret again to guide the next choice. Half-prediction halves that extra signal.
+  The forecast stays out of the accumulated observations. No opponent history or network
+  training is needed. Compare the resulting strategies separately. Blending their action
+  percentages at a decision would ignore how often each strategy reaches it.
+
+In [WSolver 0.11.0](https://github.com/wth-lg/WSolver/blob/1e060d8768653b2090b07729a9c90f7d6b57103b/src/postflop/update.rs),
+Compact uses alternating signed DCFR. **Stock** uses (1.5, 0, 3). For **HS-15** and **HS-30**,
+let `u` be round `t`, starting at one, divided by the planned limit. The exponents
+are `1 + 3u`, `−1 − 2u` and `15 − 5u` or `30 − 5u`. A higher averaging exponent `γ` gives
+old rounds less weight. Changing the limit changes early HS rounds. All three schedules
+discount old sums before adding the new sample, using the seat's policy before its update.
+
+### Why implementation details matter
+
+A fresh [OpenSpiel CFR+ solver](https://github.com/google-deepmind/open_spiel/blob/d7c4fc2dac825cb34b50131042a151b43c12edc5/open_spiel/algorithms/cfr.h#L341-L347)
+uses linear averaging. [native-solver](https://github.com/N-K-Kota/native-solver/blob/50c52c4d1190c5fe70171962d6b7b5efe94d1530/src/solver/discount.rs#L75-L99)
+uses uniform averaging for CFR+ and tests the regret sign **after** addition for DCFR.
+Round indexing also matters. At round `t`, Compact scales old average sums by `(t/(t+1))^γ`.
+Table 1 in Xu et al. uses `((t−1)/t)^γ` before adding the new sample.
+
+[Compact's learned tables](../src/postflop/layout.rs) need two 32-bit floats per stored
+hand-action entry, or 8 bytes. Keeping a prediction of the same size would raise that to
+12 bytes. [GTOpen](https://github.com/MatthewPDingle/GTOpen/blob/a64e17d9347f6d02fdba674fa7416d14b733e359/crates/solver/src/cfr.rs#L423-L438)
+allocates prediction storage on demand for PCFR+. Trees, scratch space and reports add to the cost.
+
+## What the experiments measured
+
+**Discounting on poker trees.** [Hang Xu and colleagues, IJCAI 2024](https://ijcai.org/proceedings/2024/583)
+found PDCFR+ strong on Kuhn poker and DCFR+ fastest on their two heads-up no-limit Hold'em
+(HUNL) river subgames. [Figure 2](https://arxiv.org/html/2404.13891v2#S5.F2) tracks
+exploitability over 20,000 alternating rounds. It gives no Mac timing.
+
+[Zhang, McAleer and Sandholm, AAAI 2026](https://naifeng.github.io/assets/pdf/AAAI_2026_HS.pdf)
+tested schedules on an Apple M2, one deterministic run per case, typically 1,000 alternating
+rounds. The [HUNL plots](https://arxiv.org/html/2404.09097v2#S4) favor scheduled DCFR
+over a learned discount controller. Only DCFR variants appear in those plots. The
+[weighted-average proofs](https://arxiv.org/html/2404.09097v2#S3) assume simultaneous updates.
+
+**Half-prediction on CPU.** [Nguyen and colleagues, November 2026 preprint](https://arxiv.org/html/2611.02521v1#S9.SS2)
+compared six alternating methods across 15 games. In [Table 1](https://arxiv.org/html/2611.02521v1#S9.T1)
+half-prediction (Alt-HPCFR+) placed first by time in 14 of 33 qualifying game and target pairs,
+including three ties. At least three methods had to reach the target. The authors report
+**DCFR+ fastest on HUNL subgames 2, 3 and 4**. Their half-prediction proof covers
+zero-sum matrix games. The poker results are experiments.
+
+[Appendix B.3](https://arxiv.org/html/2611.02521v1#A2.SS3) specifies one run per game and method
+on one native thread of an Apple M5 Pro, using 64-bit floats and a public tree for HUNL.
+All methods tracked uniform and HS30 averages after both updates. The first saved crossing
+by **either** the last strategy or the HS30 average counted, even if the gap rose again.
+Learner time includes both averages. Figure 5 adds setup and evaluation. Both clocks
+exclude tree preparation. Check game IDs too. [Zhang's endgame 4](https://arxiv.org/html/2404.09097v2#A3.T1)
+corresponds to Libratus subgame 2.
+
+**Hardware and order.** [Li and Huang, September 2026 preprint](https://arxiv.org/html/2609.11923v1#S7.T6)
+compared four rules on eight Xeon CPU threads. After 1,000 rounds on their HUNL-style
+turn and river trees, DCFR had the lowest alternating gaps and PCFR+ the lowest simultaneous
+gaps. Those trees were smaller than the Libratus benchmarks above. The headline 80×
+comes from [Kuhn poker](https://arxiv.org/html/2609.11923v1#S7.T3) on an NVIDIA A100. CUDA graph replay took 0.113 ms per round
+versus 9.057 ms for Kim’s GPU implementation. Single-threaded LiteEFG took 0.008 ms on CPU
+using vanilla CFR, while the graph ran CFR+. This measures time per round across different updates.
+The [steady-state GPU clock](https://arxiv.org/html/2609.11923v1#S10) excludes warmup, tree construction, graph capture and gap checks.
+Batching work on a fixed tree is worth testing on a CPU.
+
+## Training, search and reading an opponent
+
+[Sampling](https://proceedings.neurips.cc/paper_files/paper/2009/file/00411460f7c92d2124a67ea0f4cb5f85-Paper.pdf)
+reduces the work per pass at the cost of noisy estimates. [Deep CFR](https://proceedings.mlr.press/v97/brown19b/brown19b.pdf)
+trains networks from sampled traversals and stores examples. Neither guarantees that a
+large Omaha game fits in memory or that later weighting produces smooth results.
+
+[Libratus](https://pubmed.ncbi.nlm.nih.gov/29249696/) refined a precomputed strategy during
+play and repaired weaknesses in that strategy. [Pluribus](https://noambrown.com/papers/19-Science-Superhuman.pdf)
+combined a blueprint with limited search and beat professionals in six-player no-limit play.
+That match measured playing strength against those opponents.
+
+[DeepStack](https://arxiv.org/html/1701.01724) used continual re-solving at each decision,
+carrying its own range and opponent continuation values and using learned values at the
+search limit. A fresh study with edited ranges lacks those [safety conditions](https://arxiv.org/abs/1705.02955).
+Learning that a particular player underbluffs takes evidence across hands. A lock lets you
+test that assumption. [Robust counter-strategies](https://proceedings.neurips.cc/paper_files/paper/2007/file/6e7b33fdea3adc80ebd648fffb665bb8-Paper.pdf)
+weigh the potential gain against the cost of a wrong model.
+
+## How to compare fairly on this Mac
+
+The [alpha experiment](mac-experiment.md) timed separate Chop builds on one spot per street.
+It predates Compact. Both variable schedules passed earlier on the flop. Stock had the
+lowest river median. Compact checks after round one, every tenth round and at the limit.
+
+1. Fix the release binary, hardware, worker count, precision, suit sharing and memory cap.
+   Match the board, ranges, locks, payouts, full betting tree and any search cutoff.
+2. Fix the planned horizon, time limit and gap target. Record seat order, averaging rule
+   and check interval. To isolate a local update, hold the other choices constant.
+3. Time from setup to the first **average** strategy report that meets the gap target.
+   Include both best responses. Record the actual gap, rounds and peak memory.
+   Keep timeouts and missed targets visible. Compare residual gaps at equal time too.
+4. Warm up and interleave fresh runs. Report medians and spread for each spot.
