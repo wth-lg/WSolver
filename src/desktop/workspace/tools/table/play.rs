@@ -112,11 +112,13 @@ impl Study {
             });
             hands.push(list);
         }
+        let deals = table.deals().len();
+        let nodes = tree.node_count();
         let counts = format!(
-            "{} deals   ·   {} boards per deal   ·   {} nodes",
-            table.deals().len(),
+            "{deals} deal{}   ·   {} boards per deal   ·   {nodes} node{}",
+            if deals == 1 { "" } else { "s" },
             table.boards_per_deal,
-            tree.node_count()
+            if nodes == 1 { "" } else { "s" }
         );
         let rounds = format!("{} / {} rounds", report.iterations, settings.rounds);
         let prizes = settings.payouts.map(|payouts| {
@@ -131,15 +133,27 @@ impl Study {
         } else {
             "chips"
         };
+        let mut target = format!("{:?}", settings.target);
+        if target.len() > 13 {
+            target = format!("≈{:.3e}", settings.target);
+        }
         let mean = format!(
-            "Mean gain   {} {unit}     ·     Target  {:?}",
-            amount(report.mean_gain),
-            settings.target
+            "Mean gain / target ({unit})     {}  /  {target}",
+            amount(report.mean_gain)
         );
+        let deep = prizes.is_some() && game.stacks.iter().any(|&s| s >= 100_000);
+        let cell = |n: f64| {
+            let value = amount(n);
+            if deep && value.len() > 9 {
+                format!("{n:.2e}")
+            } else {
+                value
+            }
+        };
         let values = report
             .seats
             .iter()
-            .map(|v| [amount(v.ev), amount(v.gain)])
+            .map(|v| [cell(v.ev), cell(v.gain)])
             .collect();
         let mut study = Self {
             game,
@@ -152,7 +166,7 @@ impl Study {
             rounds,
             mean,
             values,
-            before: baseline.into_iter().map(amount).collect(),
+            before: baseline.into_iter().map(cell).collect(),
             prizes,
             current: 0,
             history: String::new(),
@@ -355,7 +369,7 @@ impl Study {
                 ui,
                 r.with_min_y(info + 26.),
                 if prize_mode {
-                    "With equal skill, chips determine the chance of each finish. Larger starting stacks place higher on a shared bust. Equal stacks split those prizes."
+                    "ICM assumes equal skill. Your chip share is your chance of first place. If players bust together, larger starting stacks finish higher. Tied stacks share prizes."
                 } else {
                     "Hand + line includes the deal and all earlier actions. Own reach includes only this seat’s earlier choices. Each EV assumes average play after that action."
                 },
@@ -385,7 +399,7 @@ impl Study {
             ui,
             pos2(x, top + 15.),
             format_args!("{title}  {pot} chips"),
-            21.,
+            if g.big_blind >= 1_000_000 { 16. } else { 21. },
             TEXT,
         );
         right(
@@ -404,22 +418,27 @@ impl Study {
         );
         let at = |part: f32, y: f32| pos2(x + part * (r.width() - 6.), y);
         label(ui, pos2(x + 6., top + 55.), "Seat", 14., MUTED);
-        let (bet_col, left_col) = if self.prizes.is_some() {
-            right(ui, at(0.59, top + 55.), "Before", 14., MUTED);
-            (0.28, 0.41)
+        let [bet_col, left_col, start_col, ev_col] = if self.prizes.is_none() {
+            [0.38, 0.56, 0., 0.78]
+        } else if g.stacks.iter().any(|&s| s >= 100_000) {
+            [0.34, 0.52, 0.68, 0.84]
         } else {
-            (0.38, 0.56)
+            [0.28, 0.41, 0.59, 0.78]
         };
+        if self.prizes.is_some() {
+            right(ui, at(start_col, top + 55.), "Before", 14., MUTED);
+        }
         for (name, f) in [
             ("Bet", bet_col),
             ("Left", left_col),
-            ("Net EV", 0.78),
+            ("Net EV", ev_col),
             ("Gain", 1.),
         ] {
             right(ui, at(f, top + 55.), name, 14., MUTED);
         }
         let sb = (g.button + usize::from(count > 2)) % count;
-        let step = ((r.height() - 257.) / count as f32).min(48.);
+        let reserved = if self.prizes.is_some() { 270. } else { 257. };
+        let step = ((r.height() - reserved) / count as f32).min(48.);
         for (i, [ev, gain]) in self.values.iter().enumerate() {
             let bet = node.bets()[i];
             let left = g.stacks[i] - bet - g.ante;
@@ -430,7 +449,7 @@ impl Study {
             } else if left == 0 {
                 "All-in"
             } else if i == g.button {
-                if count == 2 { "BTN / SB" } else { "BTN" }
+                if count == 2 { "BTN/SB" } else { "BTN" }
             } else if i == sb {
                 "SB"
             } else if i == (sb + 1) % count {
@@ -459,9 +478,9 @@ impl Study {
             right(ui, at(bet_col, y), bet, 13., col);
             right(ui, at(left_col, y), left, 13., col);
             if let Some(before) = self.before.get(i) {
-                right(ui, at(0.59, y), before, 13., TEXT);
+                right(ui, at(start_col, y), before, 13., TEXT);
             }
-            right(ui, at(0.78, y), ev, 13., TEXT);
+            right(ui, at(ev_col, y), ev, 13., TEXT);
             right(ui, at(1., y), gain, 13., GOLD);
         }
         let y = top + 80. + count as f32 * step;
@@ -472,7 +491,7 @@ impl Study {
             paragraph(
                 ui,
                 r.with_min_y(y + 24.),
-                "Before is expected prize before posting. Net EV is the change in prize units. Gain is the extra prize a best response could earn against average play.",
+                "Before is expected prize before posting. Net EV is the change in prize units. Gain is the extra prize a best response could earn.",
                 MUTED,
             );
             y + 88.
@@ -502,9 +521,9 @@ impl Study {
             paragraph(ui, r.with_min_y(y), tip, BLUE);
         } else if preset == Some(2) && self.line == [(0, Action::RaiseTo(10)), (1, Action::Fold)] {
             let tip = if self.prizes.is_some() {
-                "Choose Chips above to revalue this same 8-chip call without tournament payouts."
+                "Choose Chips above to compare this 8-chip call in chip EV."
             } else {
-                "Choose Prizes above to see how the bubble changes this 8-chip call."
+                "Choose Prizes above to compare this call on the bubble."
             };
             paragraph(ui, r.with_min_y(y), tip, BLUE);
         }
@@ -522,7 +541,7 @@ impl Study {
             ui,
             pos2(x, y + 54.),
             if count > 2 {
-                "Multi-seat gains are diagnostics only."
+                "Multi-seat gains measure possible improvement only."
             } else if self.prizes.is_some() {
                 "Average policy   ·   Single-table ICM"
             } else {

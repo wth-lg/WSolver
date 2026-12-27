@@ -93,7 +93,7 @@ impl Draft {
             limps: three,
             raises: if three { "all / all" } else { "all" }.into(),
             rounds: if i == 0 { "20000" } else { "2000" }.into(),
-            target: if i == 2 { "0.000001" } else { "0.001" }.into(),
+            target: if i == 2 { "0.000000001" } else { "0.001" }.into(),
         }
     }
 
@@ -221,7 +221,7 @@ impl Draft {
         }
         for (off, name) in [
             (0., "Seat"),
-            (50., "Stack"),
+            (50., "Stack (chips)"),
             (148., "Hands before the deal"),
         ] {
             label(ui, pos2(x + off, top + 53.), name, 14., MUTED);
@@ -271,7 +271,7 @@ impl Draft {
             paragraph(
                 ui,
                 a.with_min_y(y + 66.),
-                "ICM assumes equal skill. Larger stacks are more likely to finish first. Players out together rank by starting stack. Equal stacks split those prizes.",
+                "ICM assumes equal skill. Chip share is the chance of first place. Players out together rank by starting stack. Tied stacks share prizes.",
                 MUTED,
             );
         } else {
@@ -305,7 +305,7 @@ impl Draft {
             0.,
             127.,
             b.width(),
-            "Raise to  ·  totals exclude ante",
+            "Raise to  ·  total chips excluding ante",
             &mut self.raises,
         );
         field(0., 258., 2. * w + 8., "Max rounds", &mut self.rounds);
