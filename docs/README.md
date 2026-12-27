@@ -6,7 +6,7 @@ shows how much a strategy depends on the hands and actions you give the solver.
 
 The original engine comparison and [Mac experiment](mac-experiment.md)
 are historical. They used the CLI at `0.1.0-alpha.1` (commit `25de672`).
-The workflow table below covers 0.11.0. Start with the
+The workflow table below covers 0.12.0. Start with the
 [Mac quick start](../README.md#mac-quick-start) or [local tools](local-tools.md).
 
 ## Why queens sometimes call
@@ -145,9 +145,11 @@ That changes the choices or distinctions available to a player. Measure the resu
 against the original game. [Zhang, McAleer and Sandholm at AAAI 2026](https://doi.org/10.1609/aaai.v40i20.38784) instead vary discount
 exponents over a planned run. Their [Apple M2 poker experiments](https://arxiv.org/html/2404.09097) motivated the Mac comparison
 on fixed trees. Study’s **Native** method and CLI `solve` use [Chop's fixed DCFR schedule](mac-experiment.md).
-The [Compact solver in Study](local-tools.md#choose-a-study-solver) and
-**Tools → Solver lab** offer Stock and two schedules that use the planned
-round limit, HS-15 and HS-30. The separate
+The [Compact solver in Study](local-tools.md#choose-a-study-solver) offers
+Stock, HS-15, HS-30, CFR+, DCFR+ and reference DCFR. The two HS schedules
+depend on the planned round limit. [Solver lab](local-tools.md#compare-training-methods)
+runs two methods on the same game. [`compare-cfr`](compare-cfr.md) can repeat
+all six in rotating order. The separate
 [river study](local-tools.md#compare-river-training-schedules) compares schedules on a fixed river.
 
 Three 2026 preprints explore other approaches. [Visiting a subset of public cards](https://arxiv.org/html/2608.14761v2) helped early
@@ -169,14 +171,14 @@ describes the local tools in this checkout. On Home, **Classic** is the default
 deck. **Four colors** changes the suits for this session.
 These examples do not establish feature parity or identify GTO Wizard’s algorithms.
 
-| Study task | GTO Wizard documents | WSolver 0.11.0 |
+| Study task | GTO Wizard documents | WSolver 0.12.0 |
 | --- | --- | --- |
-| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | [Find](local-tools.md#find-a-task) opens tasks by name or goal. Inspect [hand groups](local-tools.md#compare-hand-groups), [compare two hands](local-tools.md#compare-hands) or [reopen a Native or Compact report](local-tools.md#reopen-a-saved-solution). Compare [equity by deal share](local-tools.md#read-the-equity-graph), [blockers](local-tools.md#compare-ranges) or [next cards](local-tools.md#compare-cards). |
+| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | [Find](local-tools.md#find-a-task) opens tasks by name or goal. Switch between [Table and Grid](local-tools.md#switch-between-table-and-grid), inspect [hand groups](local-tools.md#compare-hand-groups), [compare two hands](local-tools.md#compare-hands) or [reopen a Native or Compact report](local-tools.md#reopen-a-saved-solution). Compare [equity by deal share](local-tools.md#read-the-equity-graph), [blockers](local-tools.md#compare-ranges) or [next cards](local-tools.md#compare-cards). |
 | Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | [Native and Compact](local-tools.md#choose-a-study-solver) solve heads-up Hold’em without rake and allow [up to five actions per decision](local-tools.md#set-up-a-different-spot). Both support [What if?](local-tools.md#remove-the-bluffs) rules on the starting street. [Solver lab](local-tools.md#compare-opening-sizes) compares a seat’s opening sizes in separate games. [Cash river](local-tools.md#compare-river-fees) allows capped rake. |
 | Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | [Play hand](local-tools.md#play-a-hand) keeps both hands through later streets. [New board](local-tools.md#try-a-new-board) redraws a spot. [Five boards](local-tools.md#try-five-boards) gives a separate recap. [Drills](local-tools.md#practice-a-decision) recap first attempts. [Named presets](local-tools.md#save-a-drill-preset) reuse settings across solves. [History](local-tools.md#retry-a-practice-mistake) filters answers by street, position and grade. [Progress](local-tools.md#read-practice-progress) groups matching answers and charts their average graded EV loss. |
 | Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Review reads a subset of English PokerStars and [PokerCraft](local-tools.md#review-a-pokercraft-hand) USD no-limit Hold’em cash histories. [Mark hands](local-tools.md#keep-review-notes-and-tags) with notes and tags. Saved copies are optional and unencrypted. [Results](local-tools.md#read-recorded-results) charts recorded net. [Add matches](local-tools.md#add-matching-decisions) queues decisions. [Session](local-tools.md#review-a-session) ranks modeled EV loss. Retry all grades or a group by street, action or situation. |
 | Change player count | [Up to nine seats preflop](https://blog.gtowizard.com/introducing-multiway-preflop-solving/), [up to six reaching the flop in that model](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [three-way postflop solves](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/) | [Table](local-tools.md#play-a-preflop-table) supports 2–9 seats preflop with exact deals or [sampled chip strategies](local-tools.md#train-wide-preflop-ranges). [All streets](local-tools.md#edit-the-three-seat-game) models three seats on selected weighted boards for chips or [prizes](local-tools.md#compare-prize-decisions). [Three-way](local-tools.md#follow-three-players) and the [three-player CLI](../examples/three.json) start on the turn or river without locks. |
-| Change game or payout | [Four-card Omaha and tournament payout comparisons](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | [Explore streets](local-tools.md#explore-omaha-streets) solves small heads-up PLO4 games with up to one raise per street. [Quick river](local-tools.md#price-an-omaha-bluff) omits raises. [Bubble](local-tools.md#compare-chips-and-prizes) compares chip and prize decisions preflop. [Large field](local-tools.md#estimate-prizes-in-a-large-field) estimates prizes for up to 1,000 players from stacks alone. |
+| Change game or payout | [Four-card Omaha and tournament payout comparisons](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | [Explore streets](local-tools.md#explore-omaha-streets) supports up to 64 weighted hands per seat in heads-up PLO4, one raise per street, six methods and two update orders. [Quick river](local-tools.md#price-an-omaha-bluff) omits raises. [Bubble](local-tools.md#compare-chips-and-prizes) compares chip and prize decisions preflop. [Large field](local-tools.md#estimate-prizes-in-a-large-field) estimates prizes for up to 1,000 players from stacks alone. |
 
 For the Rust examples, see [Omaha training](local-tools.md#test-an-omaha-strategy)
 and [betting through the river](local-tools.md#follow-betting-through-the-river).
@@ -199,7 +201,8 @@ A stronger reply may exist.
 [Rust comparison](local-tools.md#count-flops-before-betting) weight each
 complete board by its deal probability and how often play reaches the
 chosen decision. A frequent call can carry little weight on a board where
-the opponent rarely bets.
+the opponent rarely bets. In the app, group the selected boards by suits,
+pairing or high card to see where the weight comes from.
 
 From an [individual Review grade](local-tools.md#open-a-graded-hand-in-study),
 **Open in Study** solves the same decision again with the chosen ranges
