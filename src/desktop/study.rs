@@ -7,6 +7,7 @@ use super::{
 };
 use eframe::egui::*;
 use practice::Practice;
+
 pub struct Session {
     pub study: Study,
     node: usize,

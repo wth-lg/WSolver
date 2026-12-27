@@ -10,6 +10,7 @@ const CLOSE: f32 = 0.01;
 #[derive(Default)]
 pub(super) struct Practice {
     deal: Option<Deal>,
+    typing: bool,
     answered: usize,
     graded: usize,
     loss: f64,
@@ -29,10 +30,11 @@ fn sample(hands: &[Hand], fraction: f64) -> Option<usize> {
         .enumerate()
         .filter(|(_, h)| h.weight.is_finite() && h.weight > 0.);
     let total: f64 = live.clone().map(|(_, h)| f64::from(h.weight)).sum();
-    let mut remaining = fraction * total;
+    let point = fraction * total;
+    let mut cumulative = 0.;
     for (i, h) in live {
-        remaining -= f64::from(h.weight);
-        if remaining < 0. {
+        cumulative += f64::from(h.weight);
+        if point < cumulative {
             return Some(i);
         }
     }
@@ -45,6 +47,7 @@ impl Practice {
     }
 
     pub(super) fn toggle(&mut self, node: &Decision) {
+        self.typing = false;
         if self.deal.take().is_none() {
             self.next(node);
         }
@@ -72,7 +75,7 @@ impl Practice {
             ui,
             pos2(r.left() + 87., y),
             format!(
-                "{} answered    ·    {} graded    ·    {} bb lost",
+                "{} answered    ·    {} graded    ·    EV cost  {} bb",
                 self.answered,
                 self.graded,
                 cost(self.loss)
@@ -91,73 +94,17 @@ impl Practice {
         let controls = r.with_min_y(r.bottom() - if compact { 158. } else { 179. });
         let felt = r.with_min_y(y + 40.).with_max_y(controls.top() - 12.);
         table::show(ui, felt, study, index, hand);
-        let shortcut = shortcut(ui);
-        let start = pos2(r.left(), controls.top() + 12.);
-        let end = pos2(r.right(), start.y);
-        let tiles = controls
-            .with_min_y(controls.top() + 39.)
-            .with_max_y(controls.bottom() - 51.);
-        let footer = pos2(r.left(), r.bottom() - 18.);
+
+        // A single-line editor surrenders focus on Return before we render.
+        let was_typing = std::mem::replace(&mut self.typing, ui.ctx().text_edit_focused());
+        let key = if was_typing { None } else { shortcut(ui) };
+        let one = node.hands.len() == 1;
+        let label_next = if one { "Retry hand" } else { "Next hand" };
         if let Some(choice) = deal.choice {
-            let loss = hand.loss(choice);
-            let (verdict, color) = if !graded {
-                ("Provisional · not graded", GOLD)
-            } else if loss == 0. {
-                ("Best EV", MINT)
-            } else if loss <= CLOSE {
-                ("Close · within 0.01 bb", MINT)
-            } else {
-                ("Lower EV", GOLD)
-            };
-            heading(ui, start, verdict, 19., color);
-            right(
-                ui,
-                end,
-                format!("EV loss  {} bb", cost(f64::from(loss))),
-                17.,
-                TEXT,
-            );
-            let mut retry = false;
-            for (i, a) in node.actions.iter().enumerate() {
-                let (name, color) = move_label(a, i);
-                let tile = tile(tiles, i, node.actions.len());
-                ui.painter().rect_filled(tile, 9, WELL);
-                if i == choice {
-                    outline(ui, tile, 9, color);
-                    ui.painter().text(
-                        pos2(r.center().x, start.y),
-                        Align2::CENTER_CENTER,
-                        format!("You chose {name}"),
-                        bold(15.),
-                        color,
-                    );
-                }
-                let at = tile.center();
-                ui.painter().text(
-                    at - vec2(0., tile.height() * 0.21),
-                    Align2::CENTER_CENTER,
-                    &name,
-                    fit(ui, &name, 16., tile.width() - 12.),
-                    color,
-                );
-                let values = format!(
-                    "{} bb   ·   {}",
-                    ev_text(hand.ev[i]),
-                    reach(hand.frequency[i])
-                );
-                ui.painter().text(
-                    at + vec2(0., tile.height() * 0.17),
-                    Align2::CENTER_CENTER,
-                    &values,
-                    fit(ui, &values, 14., tile.width() - 10.),
-                    TEXT,
-                );
-            }
-            let one = node.hands.len() == 1;
+            feedback(ui, controls, node, hand, choice, graded);
             let next = rect(r.right() - 132., r.bottom() - 37., 132., 37.);
-            let label_next = if one { "Retry hand" } else { "Next hand" };
             let advance = button(ui, next, label_next, Some(MINT)) && !repeating(ui)
-                || matches!(shortcut, Some(Key::Enter | Key::Space));
+                || matches!(key, Some(Key::Enter | Key::Space));
             if !one
                 && let Some((miss_node, miss_hand)) = self.miss
                 && miss_node == index
@@ -172,84 +119,19 @@ impl Practice {
                         hand: miss_hand,
                         choice: None,
                     });
-                    retry = true;
-                }
-            }
-            label(
-                ui,
-                footer,
-                "EV in bb  ·  Play frequency     /     Return or Space to deal",
-                14.,
-                MUTED,
-            );
-            if advance && !retry {
-                self.next(node);
-            }
-        } else {
-            heading(ui, start, "What would you play?", 20., TEXT);
-            right(
-                ui,
-                end,
-                format!("Press 1–{} or click  ·  Amounts in bb", node.actions.len()),
-                14.,
-                MUTED,
-            );
-            let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
-            for (i, a) in node.actions.iter().enumerate() {
-                let (name, color) = move_label(a, i);
-                let tile = tile(tiles, i, node.actions.len());
-                let b = hit(ui, tile, ("practice choice", i));
-                let hot = b.hovered() || b.has_focus();
-                let p = ui.painter();
-                let fill = if b.is_pointer_button_down_on() {
-                    color.gamma_multiply(0.82)
-                } else if hot {
-                    color.lerp_to_gamma(Color32::WHITE, 0.16)
-                } else {
-                    color
-                };
-                p.rect_filled(tile, 9, fill);
-                if hot {
-                    outline(ui, tile.expand(2.), 10, TEXT);
-                }
-                let key = tile.left_center() + vec2(24., 0.);
-                p.rect_filled(
-                    Rect::from_center_size(key, vec2(24., 24.)),
-                    5,
-                    Color32::from_black_alpha(34),
-                );
-                p.text(key, Align2::CENTER_CENTER, i + 1, bold(14.), INK);
-                p.text(
-                    tile.center() + vec2(15., 0.),
-                    Align2::CENTER_CENTER,
-                    &name,
-                    fit(ui, &name, 18., tile.width() - 56.),
-                    INK,
-                );
-                if (b.clicked() && !repeating(ui))
-                    || shortcut.is_some_and(|k| keys.get(i) == Some(&k))
-                {
-                    self.answer(index, hand, i, graded);
                     return;
                 }
             }
-            let (note, col) = if !graded {
-                (
-                    "The solve missed its target. You can try this hand without affecting your grade.",
-                    GOLD,
-                )
-            } else if node.hands.len() == 1 {
-                (
-                    "Only one hand reaches this decision. You can play it again after your choice.",
-                    MUTED,
-                )
-            } else {
-                (
-                    "Hands are dealt by how often they reach this decision. The same hand can come up again.",
-                    MUTED,
-                )
-            };
-            label(ui, footer, note, 14., col);
+
+            if advance {
+                self.next(node);
+            }
+        } else if let Some(choice) = choices(ui, controls, node, key, graded) {
+            self.answer(index, hand, choice, graded);
+            if ui.ctx().egui_wants_keyboard_input() {
+                let id = ui.make_persistent_id(label_next);
+                ui.memory_mut(|m| m.request_focus(id));
+            }
         }
     }
 
@@ -268,6 +150,170 @@ impl Practice {
             }
         }
     }
+}
+
+fn choices(
+    ui: &Ui,
+    r: Rect,
+    node: &Decision,
+    shortcut: Option<Key>,
+    graded: bool,
+) -> Option<usize> {
+    let start = pos2(r.left(), r.top() + 12.);
+    let end = pos2(r.right(), start.y);
+    let tiles = r.with_min_y(r.top() + 39.).with_max_y(r.bottom() - 51.);
+    let footer = pos2(r.left(), r.bottom() - 18.);
+
+    heading(ui, start, "What would you play?", 20., TEXT);
+    right(
+        ui,
+        end,
+        format!("Press 1–{} or click  ·  Amounts in bb", node.actions.len()),
+        14.,
+        MUTED,
+    );
+    let mut picked = None;
+    let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
+    for (i, a) in node.actions.iter().enumerate() {
+        let (name, color) = move_label(a, i);
+        let tile = tile(tiles, i, node.actions.len());
+        let b = hit(ui, tile, ("practice choice", i));
+        let hot = b.hovered() || b.has_focus();
+        let p = ui.painter();
+        let fill = if b.is_pointer_button_down_on() {
+            color.gamma_multiply(0.82)
+        } else if hot {
+            color.lerp_to_gamma(Color32::WHITE, 0.16)
+        } else {
+            color
+        };
+        p.rect_filled(tile, 9, fill);
+        if hot {
+            outline(ui, tile.expand(2.), 10, TEXT);
+        }
+        let key = tile.left_center() + vec2(24., 0.);
+        p.rect_filled(
+            Rect::from_center_size(key, vec2(24., 24.)),
+            5,
+            Color32::from_black_alpha(34),
+        );
+        p.text(key, Align2::CENTER_CENTER, i + 1, bold(14.), INK);
+        p.text(
+            tile.center() + vec2(15., 0.),
+            Align2::CENTER_CENTER,
+            &name,
+            fit(ui, &name, 18., tile.width() - 56.),
+            INK,
+        );
+        if (b.clicked() && !repeating(ui)) || shortcut.is_some_and(|k| keys.get(i) == Some(&k)) {
+            picked.get_or_insert(i);
+        }
+    }
+
+    let (note, col) = if !graded {
+        (
+            "The solve missed its target. You can try this hand without affecting your grade.",
+            GOLD,
+        )
+    } else if node.hands.len() == 1 {
+        (
+            "Only one hand reaches this decision. You can play it again after your choice.",
+            MUTED,
+        )
+    } else {
+        (
+            "Hands are dealt by how often they reach this decision. The same hand can come up again.",
+            MUTED,
+        )
+    };
+
+    label(ui, footer, note, 14., col);
+    picked
+}
+
+fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, graded: bool) {
+    let start = pos2(r.left(), r.top() + 12.);
+    let end = pos2(r.right(), start.y);
+    let tiles = r.with_min_y(r.top() + 39.).with_max_y(r.bottom() - 51.);
+    let footer = pos2(r.left(), r.bottom() - 18.);
+
+    let loss = hand.loss(choice);
+    let (verdict, color) = if !graded {
+        ("Provisional · not graded", GOLD)
+    } else if loss == 0. {
+        ("Best EV", MINT)
+    } else if loss <= CLOSE {
+        ("Close · within 0.01 bb", MINT)
+    } else {
+        ("Lower EV", GOLD)
+    };
+    heading(ui, start, verdict, 19., color);
+    right(
+        ui,
+        end,
+        format!("EV loss  {} bb", cost(f64::from(loss))),
+        17.,
+        TEXT,
+    );
+
+    for (i, a) in node.actions.iter().enumerate() {
+        let (name, color) = move_label(a, i);
+        let tile = tile(tiles, i, node.actions.len());
+        ui.painter().rect_filled(tile, 9, WELL);
+        if i == choice {
+            outline(ui, tile, 9, color);
+            let chosen = format!("You chose {name}");
+            ui.painter().text(
+                pos2(r.center().x, start.y),
+                Align2::CENTER_CENTER,
+                &chosen,
+                fit(ui, &chosen, 15., r.width() - 450.),
+                color,
+            );
+        }
+        let at = tile.center();
+        ui.painter().text(
+            at - vec2(0., tile.height() * 0.21),
+            Align2::CENTER_CENTER,
+            &name,
+            fit(ui, &name, 16., tile.width() - 12.),
+            color,
+        );
+        let values = format!(
+            "{} bb   ·   {}",
+            ev_text(hand.ev[i]),
+            reach(hand.frequency[i])
+        );
+        ui.painter().text(
+            at + vec2(0., tile.height() * 0.17),
+            Align2::CENTER_CENTER,
+            &values,
+            fit(ui, &values, 14., tile.width() - 10.),
+            TEXT,
+        );
+    }
+
+    let tip = if graded && loss > CLOSE {
+        let best_ev = hand.best_ev();
+        let best = hand.ev.iter().position(|v| *v == best_ev).unwrap();
+        format!(
+            "{} is worth {} bb more on average.",
+            move_label(&node.actions[best], best).0,
+            cost(loss.into())
+        )
+    } else if !graded {
+        "The target was missed. Session cost is unchanged.".into()
+    } else {
+        "EV loss compares your choice to the best average payoff.".into()
+    };
+    label(ui, footer - vec2(0., 10.), tip, 14., TEXT);
+    label(
+        ui,
+        footer + vec2(0., 10.),
+        "EV in bb  ·  Play frequency     /     Return or Space to deal",
+        13.,
+        MUTED,
+    );
 }
 
 fn cost(loss: f64) -> String {
@@ -315,11 +361,13 @@ fn repeating(ui: &Ui) -> bool {
 }
 
 fn shortcut(ui: &Ui) -> Option<Key> {
-    if ui.memory(|m| m.focused().is_some() || !m.allows_interaction(ui.layer_id()))
+    if ui.memory(|m| !m.allows_interaction(ui.layer_id()))
+        || ui.ctx().text_edit_focused()
         || Popup::is_any_open(ui.ctx())
     {
         return None;
     }
+    let focused = ui.ctx().egui_wants_keyboard_input();
     ui.input(|i| {
         i.events.iter().find_map(|e| match e {
             Event::Key {
@@ -328,8 +376,29 @@ fn shortcut(ui: &Ui) -> Option<Key> {
                 repeat: false,
                 modifiers,
                 ..
-            } if i.focused && modifiers.is_none() => Some(*key),
+            } if i.focused
+                && modifiers.is_none()
+                && !(focused && matches!(key, Key::Enter | Key::Space)) =>
+            {
+                Some(*key)
+            }
             _ => None,
         })
     })
+}
+
+#[test]
+fn only_live_hands_occupy_their_share_of_the_draw() {
+    let hands = [0., f32::NAN, f32::INFINITY, -1., 0.125, 0.375].map(|weight| Hand {
+        weight,
+        cards: [0, 1],
+        frequency: vec![],
+        ev: vec![],
+    });
+    assert_eq!(sample(&hands[..4], 0.), None);
+    assert_eq!(sample(&hands[..5], 0.999), Some(4));
+    assert_eq!(
+        [0., 0.249, 0.25, 0.999].map(|x| sample(&hands, x)),
+        [Some(4), Some(4), Some(5), Some(5)]
+    );
 }

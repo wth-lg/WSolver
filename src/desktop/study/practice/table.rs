@@ -3,9 +3,10 @@ use super::*;
 pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
     let node = &study.decisions[index];
     let tree = study.solved.tree();
-    let hero = tree.decisions()[index].player;
-    // Decision::new has converted the call to the extra chips owed. Both
-    // players began with the same effective stack, so that is also the gap.
+    let native = &tree.decisions()[index];
+    let hero = native.player;
+    // Decision::new converts calls to a price. The opponent's last action
+    // still records the exact street total, even after several raises.
     let price = node
         .actions
         .iter()
@@ -13,9 +14,15 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
         .map_or(0., |a| a.amount);
     let street = ["Flop", "Turn", "River"][study.board.len() - 3];
     let mut trail = street.to_string();
-    for (_, name) in &node.path {
-        trail.push_str("    ›    ");
-        trail.push_str(name);
+    let mut behind = tree.spot().stack;
+    let mut parent = &tree.decisions()[0];
+    for ((child, _), key) in node.path.iter().zip(&native.line) {
+        let step = parent.choice(key).expect("validated study path");
+        let actor = ["OOP", "IP"][parent.player];
+        let (name, _) = move_label(&step.action, step.column);
+        trail.push_str(&format!("    ›    {actor} {name}"));
+        behind = tree.spot().stack - step.action.amount;
+        parent = &tree.decisions()[*child];
     }
     let p = ui.painter();
     let x = r.center().x;
@@ -40,7 +47,6 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
     p.rect_filled(felt.shrink(12.), radius - 12, rgb(22, 69, 70));
     outline(ui, felt.shrink(20.), radius - 20, rgb(57, 105, 102));
 
-    let role = ["Out of position", "In position"];
     let opponent = Rect::from_center_size(pos2(x, top), vec2(260., 59.) * scale);
     seat(ui, opponent, hero == 0, false);
     for i in 0..2 {
@@ -74,7 +80,7 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
     label(
         ui,
         pos + vec2(0., 23.),
-        format!("{} bb behind", chips(node.behind - price)),
+        format!("{} bb behind", chips(behind)),
         14.,
         MUTED,
     );
@@ -117,7 +123,7 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
         TEXT,
     );
     let right_x = you.right() - 18.;
-    right(ui, pos2(right_x, bottom - 12.), role[hero], 14., MUTED);
+    right(ui, pos2(right_x, bottom - 12.), node.position, 14., MUTED);
     let price = if price > 0. {
         format!("{} bb to call", chips(price))
     } else {
