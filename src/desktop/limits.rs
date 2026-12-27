@@ -222,9 +222,9 @@ impl Draft {
             ui,
             pos2(x, y + 49.),
             if compact {
-                "Compact uses f32 only. Choose Native for What if? locks or to save solved results."
+                "Compact uses f32 only. Choose Native for What if? locks. Both solvers can save results."
             } else {
-                "Native supports What if? locks and saved results. Switching to the compact solver selects f32."
+                "Native supports What if? locks. Switching to the compact solver selects f32."
             },
             14.,
             MUTED,

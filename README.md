@@ -13,7 +13,7 @@ signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required. Practice answers stay in
 memory unless you enable **Save on Mac**.
 
-This guide covers 0.8.0. For an earlier download, use the guide in its ZIP.
+This guide covers 0.9.0. For an earlier download, use the guide in its ZIP.
 
 ## Mac quick start
 
@@ -21,17 +21,17 @@ This guide covers 0.8.0. For an earlier download, use the guide in its ZIP.
    10 big blinds (bb) and makes a 30 bb pot. Choose **1 in 3**, the break-even
    win rate.
 2. Choose **How to read Study → Solve in Study**. Look at **Call 10**.
-   The model calls about half the time, even though winning one call in
-   three covers the price.
+   The model calls about half the time against this mix of bets.
 3. Choose **Practice → Call 10 → History → Progress** to
    [inspect your answer](docs/local-tools.md#read-practice-progress).
 
-![Queens facing a 10 bb river bet in WSolver 0.7.0 Practice](https://github.com/wth-lg/WSolver/releases/download/v0.7.0/Practice.png)
+![Queens facing a 10 bb river bet in WSolver Practice](https://github.com/wth-lg/WSolver/releases/download/v0.8.0/Practice.png)
 
-*Practice in WSolver 0.7.0.*
+*Practice in the 0.8.0 release.*
 
-Try [sharing suits in Solver lab](docs/local-tools.md#compare-suit-storage)
-or [set up your own hand in Study](docs/local-tools.md#set-up-a-different-spot).
+Next, [try the same decision on a new board](docs/local-tools.md#try-a-new-board),
+[compare two rivers](docs/local-tools.md#compare-cards) or
+[follow three players from the blinds](docs/local-tools.md#play-all-streets).
 
 ## Build from source
 
@@ -43,6 +43,6 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.8.0, build 12).
+The script builds and verifies `target/WSolver.app` (0.9.0, build 13).
 For [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot)
 or [Rust examples](docs/local-tools.md#rust-examples), see the local guide.

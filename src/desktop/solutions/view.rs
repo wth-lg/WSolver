@@ -74,7 +74,7 @@ impl View {
             )
         } else {
             (
-                "Study or practice a saved decision with its original strategy and limits. Reopening skips the solve.",
+                "Board and solver come from the saved setup. Reopen checks the results without solving again.",
                 MUTED,
             )
         };
@@ -141,7 +141,7 @@ fn preview(ui: &mut Ui, row: Rect, entry: &Entry) {
     panel(ui, row);
     let center = row.center().y;
     let x = row.left() + 20.;
-    let Some((name, cards)) = &entry.preview else {
+    let Some(preview) = &entry.preview else {
         let title = format!("Unreadable solution · File {:02}", entry.slot);
         heading(ui, pos2(x, center - 12.), title, 17., CORAL);
         let note = if entry.revision.is_some() {
@@ -152,12 +152,16 @@ fn preview(ui: &mut Ui, row: Rect, entry: &Entry) {
         label(ui, pos2(x, center + 14.), note, 14., MUTED);
         return;
     };
-    for (i, &c) in cards.iter().enumerate() {
+    for (i, &c) in preview.cards.iter().enumerate() {
         card(ui, rect(x + i as f32 * 42., center - 27., 37., 54.), c);
     }
     let title = rect(x + 230., center - 26., row.width() - 500., 28.);
-    crate::desktop::saved::row_label(ui, title, RichText::new(name).font(bold(18.)).color(TEXT));
-    let street = ["Flop", "Turn", "River"][cards.len() - 3];
+    crate::desktop::saved::row_label(
+        ui,
+        title,
+        RichText::new(&preview.name).font(bold(18.)).color(TEXT),
+    );
+    let street = ["Flop", "Turn", "River"][preview.cards.len() - 3];
     let kib = entry.size as f64 / 1024.;
     let size = if kib >= 1024. {
         format!("{:.2} MiB", kib / 1024.)
@@ -167,7 +171,7 @@ fn preview(ui: &mut Ui, row: Rect, entry: &Entry) {
     label(
         ui,
         title.left_bottom() + vec2(0., 13.),
-        format!("{street}   ·   {size}"),
+        format!("{street}   ·   {}   ·   {size}", preview.solver),
         14.,
         MUTED,
     );
@@ -177,7 +181,7 @@ fn confirm(ctx: &Context, entry: &Entry) -> Option<bool> {
     let name = entry
         .preview
         .as_ref()
-        .map(|p| format!("“{}”", p.0))
+        .map(|p| format!("“{}”", p.name))
         .unwrap_or_else(|| format!("Unreadable file {:02}", entry.slot));
     let frame = Frame::new().inner_margin(24).corner_radius(16).fill(PANEL);
     let modal = Modal::new(Id::unique("delete solution"))
