@@ -94,9 +94,12 @@ A fresh [OpenSpiel CFR+ solver](https://github.com/google-deepmind/open_spiel/bl
 uses linear averaging. [native-solver](https://github.com/N-K-Kota/native-solver/blob/50c52c4d1190c5fe70171962d6b7b5efe94d1530/src/solver/discount.rs#L75-L99)
 uses uniform averaging for CFR+ and tests the regret sign **after** addition for DCFR.
 
-A [later Rust revision](https://github.com/wth-lg/WSolver/blob/9f536e7c7d323660a4f580f15dffe3f8387b02fa/src/postflop/update.rs#L80-L115) adds three methods that count **completed** rounds, `n = t − 1`.
+For 0.12.0, the [Rust solver](https://github.com/wth-lg/WSolver/blob/9f536e7c7d323660a4f580f15dffe3f8387b02fa/src/postflop/update.rs#L80-L115) adds three methods that count **completed** rounds, `n = t − 1`.
 Before adding the new sample, `CfrPlus` scales old strategy sums by `n/t`, `DcfrPlus` by
 `(n/t)^4` and reference `Dcfr` by `(n/t)^2`. The [turn example](https://github.com/wth-lg/WSolver/blob/9f536e7c7d323660a4f580f15dffe3f8387b02fa/examples/cfr_methods.rs) compares all six methods.
+Choose one in [Compact Study](local-tools.md#choose-a-study-solver), run two in
+[Solver lab](local-tools.md#compare-training-methods) or repeat all six with
+[`compare-cfr`](compare-cfr.md).
 
 For DCFR+, WSolver follows [Xu et al., Table 1](https://arxiv.org/html/2404.13891v2#S2.T1) and keeps `n^1.5 / (n^1.5 + 1)` of old regret.
 The [authors’ Python code](https://github.com/rpSebastian/PDCFRPlus/blob/d81089530a2a14dc3318984c828393ebcea139ee/pdcfrplus/cfr/dcfr_plus.py#L9) uses `n^1.5 + 1.5` in the denominator. At the start of round

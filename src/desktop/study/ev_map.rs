@@ -1,0 +1,483 @@
+//! A comparison of two columns in the current Study report.
+use super::*;
+use chop_solver::cards::card_name;
+use wsolver::Stop;
+
+pub(super) struct Map {
+    pair: [usize; 2],
+    selected: usize,
+}
+
+impl Session {
+    pub(super) fn show_ev_map(&mut self, ui: &Ui) {
+        let Some(mut map) = self.ev_map.take() else {
+            return;
+        };
+        let modal = Modal::new(Id::unique("study ev map"))
+            .frame(Frame::new().fill(PANEL).inner_margin(20).corner_radius(16))
+            .backdrop_color(Color32::from_black_alpha(195))
+            .show(ui.ctx(), |ui| map.show(ui, self));
+        if modal.inner || modal.should_close() {
+            ui.ctx().request_discard("Closed EV map");
+        } else {
+            self.ev_map = Some(map);
+        }
+    }
+}
+
+impl Map {
+    pub(super) fn new(selected: usize) -> Self {
+        Self {
+            pair: [1, 0],
+            selected,
+        }
+    }
+
+    fn difference(&self, hand: &Hand) -> f64 {
+        let [a, b] = self.pair;
+        f64::from(hand.ev[a]) - f64::from(hand.ev[b])
+    }
+
+    fn means(&self, node: &Decision) -> [Option<f64>; 169] {
+        std::array::from_fn(|i| {
+            let cell = &node.cells[i];
+            // Study omits unavailable EV rows from both indices and deal_share.
+            (cell.deal_share > 0.).then(|| {
+                cell.indices
+                    .iter()
+                    .map(|&j| {
+                        let hand = &node.hands[j];
+                        hand.deal_share * self.difference(hand)
+                    })
+                    .sum::<f64>()
+                    / cell.deal_share
+            })
+        })
+    }
+
+    fn show(&mut self, ui: &mut Ui, session: &mut Session) -> bool {
+        let size = (ui.ctx().content_rect().size() - Vec2::splat(76.)).min(vec2(1140., 752.));
+        let (_, r) = ui.allocate_space(size);
+        let node = session.current();
+        let grid = rect(
+            r.left(),
+            r.top() + 120.,
+            r.width() * 0.55,
+            r.height() - 167.,
+        );
+        let right_panel = r.with_min_x(grid.right() + 20.);
+        header(ui, r, right_panel.left(), session);
+        if button(
+            ui,
+            rect(r.right() - 82., r.top() + 5., 82., 36.),
+            "Close",
+            None,
+        ) {
+            return true;
+        }
+
+        let names: Vec<_> = node
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(i, a)| action(a, i).0)
+            .collect();
+        self.choose(ui, rect(r.left(), r.top() + 66., r.width(), 36.), &names);
+        let pair = self.pair.map(|i| names[i].as_str());
+        let means = self.means(node);
+        self.navigate(ui, node);
+        self.grid(ui, grid, node, &means, pair);
+        let index = node.hands[self.selected].cell();
+        let detail = right_panel.with_min_y(grid.top());
+        let group = &node.cells[index].indices;
+        let title = format!("{}   ·   {}", class(index), count(group.len()));
+        let mean = means[index].unwrap();
+        let value = format!("Mean  {} bb", signed(mean, 3));
+        heading(ui, detail.min + vec2(0., 13.), title, 19., TEXT);
+        ui.painter().text(
+            detail.right_top() + vec2(0., 13.),
+            Align2::RIGHT_CENTER,
+            &value,
+            fit(ui, &value, 19., detail.width() - 190.),
+            ink(mean),
+        );
+        let [first, second] = pair;
+        let caption = format!("{first} minus {second}   ·   Expected value in bb");
+        ui.painter().text(
+            detail.min + vec2(0., 41.),
+            Align2::LEFT_CENTER,
+            &caption,
+            fit(ui, &caption, 14., detail.width()),
+            MUTED,
+        );
+        let rows = detail
+            .with_min_y(grid.top() + 69.)
+            .with_max_y(r.bottom() - 122.);
+        self.rows(ui, rows, node, group, pair);
+        if self.footer(ui, detail, node, pair) {
+            session.selected = self.selected;
+            return true;
+        }
+        false
+    }
+
+    fn footer(&self, ui: &Ui, r: Rect, node: &Decision, [first, second]: [&str; 2]) -> bool {
+        let p = r.left_bottom();
+        paragraph(
+            ui,
+            r.with_min_y(r.bottom() - 113.),
+            "Means use deal % after betting and card removal. Hands can favor opposite sides. Blank cells lack EVs. Only this pair is compared.",
+            MUTED,
+        );
+        let hand = &node.hands[self.selected];
+        let delta = self.difference(hand);
+        for (i, c) in hand.cards.into_iter().enumerate() {
+            card(ui, rect(p.x + 40. * i as f32, p.y - 52., 34., 48.), c);
+        }
+        let lead = if delta == 0. {
+            "Equal EV".into()
+        } else {
+            let name = if delta > 0. { first } else { second };
+            format!("{name} ahead")
+        };
+        let amount = if delta != 0. && delta.abs() < 0.0005 {
+            "Less than 0.001 bb".into()
+        } else {
+            format!("{} bb", ev_text(delta.abs()))
+        };
+        ui.painter().text(
+            p + vec2(85., -37.),
+            Align2::LEFT_CENTER,
+            &lead,
+            fit(ui, &lead, 15., r.width() - 243.),
+            ink(delta),
+        );
+        label(ui, p + vec2(85., -15.), amount, 14., TEXT);
+        let show = rect(r.right() - 148., r.bottom() - 47., 148., 40.);
+        button(ui, show, "Show in Study", Some(MINT))
+    }
+
+    fn navigate(&mut self, ui: &Ui, node: &Decision) {
+        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        let index = node.hands[self.selected].cell();
+        let ids = &node.cells[index].indices;
+        if key(Key::ArrowUp) {
+            if let Some(c) = node.cells[..index]
+                .iter()
+                .rev()
+                .find(|c| !c.indices.is_empty())
+            {
+                self.selected = c.indices[0];
+            }
+        } else if key(Key::ArrowDown) {
+            if let Some(c) = node.cells[index + 1..]
+                .iter()
+                .find(|c| !c.indices.is_empty())
+            {
+                self.selected = c.indices[0];
+            }
+        } else {
+            let pos = ids.iter().position(|&i| i == self.selected).unwrap();
+            if key(Key::ArrowLeft) {
+                self.selected = ids[pos.saturating_sub(1)];
+            }
+            if key(Key::ArrowRight) {
+                self.selected = ids[(pos + 1).min(ids.len() - 1)];
+            }
+        }
+    }
+
+    fn choose(&mut self, ui: &Ui, r: Rect, names: &[String]) {
+        if button(
+            ui,
+            Rect::from_center_size(r.center(), vec2(72., 36.)),
+            "Swap",
+            None,
+        ) {
+            self.pair.swap(0, 1);
+        }
+        for (side, x, mark, color) in [(0, r.left(), "+", MINT), (1, r.center().x + 48., "−", GOLD)]
+        {
+            heading(ui, pos2(x, r.center().y), mark, 22., color);
+            let step = (r.width() / 2. - 48. - 18.) / names.len() as f32;
+            for (i, name) in names.iter().enumerate() {
+                let slot = rect(x + 24. + i as f32 * step, r.top(), step - 6., r.height());
+                let response = hit(ui, slot, ("ev action", side, i));
+                let active = self.pair[side] == i;
+                response.widget_info(|| {
+                    WidgetInfo::selected(Role::Tab, true, active, format!("{mark} {name}"))
+                });
+                ui.painter()
+                    .rect_filled(slot, 8, if active { color } else { WELL });
+                outline(
+                    ui,
+                    slot,
+                    8,
+                    if response.has_focus() || response.hovered() {
+                        TEXT
+                    } else {
+                        LINE
+                    },
+                );
+                ui.painter().text(
+                    slot.center(),
+                    Align2::CENTER_CENTER,
+                    name,
+                    fit(ui, name, 15., slot.width() - 8.),
+                    if active { INK } else { TEXT },
+                );
+                if response.clicked() && !active {
+                    if self.pair[1 - side] == i {
+                        self.pair.swap(0, 1);
+                    } else {
+                        self.pair[side] = i;
+                    }
+                    ui.ctx().request_discard("Changed EV comparison");
+                }
+            }
+        }
+    }
+
+    fn grid(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        node: &Decision,
+        means: &[Option<f64>],
+        [first, second]: [&str; 2],
+    ) {
+        let p = ui.painter();
+        let peak = means.iter().flatten().map(|v| v.abs()).fold(0.1, f64::max);
+        let step = (r.size() + Vec2::splat(3.)) / 13.;
+        let font = (step.y * 0.37).clamp(11.5, 15.);
+        for (i, &mean) in means.iter().enumerate() {
+            let min = r.min + vec2((i % 13) as f32 * step.x, (i / 13) as f32 * step.y);
+            let tile = Rect::from_min_size(min, step - Vec2::splat(3.));
+            let name = class(i);
+            let Some(v) = mean else {
+                p.rect_filled(tile, 4, WELL);
+                p.text(
+                    tile.center(),
+                    Align2::CENTER_CENTER,
+                    name,
+                    bold(font),
+                    rgb(114, 130, 152),
+                );
+                continue;
+            };
+            p.rect_filled(tile, 4, shade(v / peak));
+            let response = hit(ui, tile, ("ev class", i));
+            let delta = signed(v, 2);
+            let shift = vec2(0., tile.height() * 0.23);
+            p.text(
+                tile.center() - shift,
+                Align2::CENTER_CENTER,
+                &name,
+                bold(font),
+                TEXT,
+            );
+            p.text(
+                tile.center() + shift,
+                Align2::CENTER_CENTER,
+                &delta,
+                fit(ui, &delta, font, tile.width() - 3.),
+                ink(v),
+            );
+            if response.clicked() {
+                self.selected = node.cells[i].indices[0];
+                ui.ctx().request_discard("Selected class");
+            }
+            let active = node.hands[self.selected].cell() == i;
+            response.widget_info(|| {
+                WidgetInfo::selected(Role::Button, true, active, format!("{name} {delta} bb"))
+            });
+            if active || response.hovered() || response.has_focus() {
+                outline(ui, tile.expand(1.), 5, TEXT);
+            }
+            response.on_hover_text(format!(
+                "{name}   ·   {} bb\n{first} minus {second}",
+                signed(v, 3)
+            ));
+        }
+        let y = r.bottom() + 10.;
+        for i in 0..100 {
+            let w = r.width() / 100.;
+            p.rect_filled(
+                rect(r.left() + i as f32 * w, y, w + 0.5, 7.),
+                0,
+                shade(i as f64 / 49.5 - 1.),
+            );
+        }
+        label(
+            ui,
+            pos2(r.left(), y + 23.),
+            format!("−{peak:.2}   {second}"),
+            14.,
+            GOLD,
+        );
+        p.text(
+            pos2(r.center().x, y + 23.),
+            Align2::CENTER_CENTER,
+            "0  ·  Tie",
+            bold(13.),
+            TEXT,
+        );
+        right(
+            ui,
+            pos2(r.right(), y + 23.),
+            format!("{first}   +{peak:.2}"),
+            14.,
+            MINT,
+        );
+    }
+
+    fn rows(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        node: &Decision,
+        ids: &[usize],
+        [first, second]: [&str; 2],
+    ) {
+        let edge = |i: usize| r.left() + r.width() * [0.16, 0.35, 0.56, 0.77, 1.][i] - 6.;
+        let text = |col: usize, y: f32, s: &str, color: Color32| {
+            let w = edge(col) - edge(col - 1) - 4.;
+            ui.painter().text(
+                pos2(edge(col), y),
+                Align2::RIGHT_CENTER,
+                s,
+                fit(ui, s, 14., w),
+                color,
+            );
+        };
+        label(ui, r.min + vec2(8., 10.), "Hand", 13., MUTED);
+        for (i, name) in ["Deal %", first, second, "Diff"].iter().enumerate() {
+            text(i + 1, r.top() + 10., name, MUTED);
+        }
+        let step = ((r.height() - 26.) / ids.len() as f32).min(40.);
+        for (row, &id) in ids.iter().enumerate() {
+            let hand = &node.hands[id];
+            let tile = rect(
+                r.left(),
+                r.top() + 26. + row as f32 * step,
+                r.width(),
+                step - 2.,
+            );
+            let response = hit(ui, tile, ("ev hand", id));
+            if response.clicked() {
+                self.selected = id;
+                ui.ctx().request_discard("Selected combo");
+            }
+            let active = self.selected == id;
+            response.widget_info(|| {
+                WidgetInfo::selected(
+                    Role::Button,
+                    true,
+                    active,
+                    hand.cards.map(card_name).concat(),
+                )
+            });
+            ui.painter()
+                .rect_filled(tile, 5, if active { rgb(33, 57, 72) } else { WELL });
+            if active || response.hovered() || response.has_focus() {
+                outline(ui, tile, 5, if active { MINT } else { TEXT });
+            }
+            combo(ui, tile.with_max_x(edge(0) + 6.), hand.cards);
+            let y = tile.center().y;
+            text(1, y, &share(hand.deal_share), TEXT);
+            for (i, &a) in self.pair.iter().enumerate() {
+                text(i + 2, y, &ev_text(hand.ev[a]), TEXT);
+            }
+            let v = self.difference(hand);
+            text(4, y, &signed(v, 3), ink(v));
+        }
+    }
+}
+
+fn header(ui: &Ui, r: Rect, left: f32, session: &Session) {
+    let node = session.current();
+    let study = &session.study;
+    let y = r.top();
+    let context = format!("{}   ·   Pot {} bb", node.position, display_chips(node.pot));
+    heading(ui, r.min + vec2(0., 13.), "EV map", 24., TEXT);
+    label(
+        ui,
+        r.min + vec2(103., 15.),
+        "Up/down class   ·   Left/right hand",
+        13.,
+        MUTED,
+    );
+    label(ui, r.min + vec2(0., 41.), context, 14., MUTED);
+    for (i, &c) in study.board.iter().enumerate() {
+        card(ui, rect(left - 212. + i as f32 * 40., y, 33., 47.), c);
+    }
+    let met = study.stopped == Stop::Target
+        && study.gap <= f64::from(study.solved.tree().spot().target_exploitability);
+    let (status, ink) = if met {
+        ("Target met", MINT)
+    } else {
+        ("Provisional · Target missed", GOLD)
+    };
+    heading(ui, pos2(left, y + 13.), status, 15., ink);
+    let (coverage, color) = if node.missing_ev > 0. {
+        let missing = share(node.missing_ev);
+        (format!("Partial · {missing} of deals lack EVs"), GOLD)
+    } else {
+        (format!("{} with EVs", count(node.hands.len())), MUTED)
+    };
+    label(ui, pos2(left, y + 40.), coverage, 14., color);
+}
+
+fn count(n: usize) -> String {
+    if n == 1 {
+        "1 combo".into()
+    } else {
+        format!("{n} combos")
+    }
+}
+
+fn share(v: f64) -> String {
+    if v < 0.0001 {
+        "<0.01%".into()
+    } else if v > 0.9999 && v < 1. {
+        ">99.99%".into()
+    } else {
+        format!("{:.2}%", v * 100.)
+    }
+}
+
+fn signed(v: f64, digits: usize) -> String {
+    if v == 0. {
+        return "0".into();
+    }
+    let sign = if v < 0. { "−" } else { "+" };
+    let magnitude = v.abs();
+    if magnitude < 0.0005 {
+        format!("{sign}<.001")
+    } else if magnitude < 0.005 {
+        format!("{sign}{magnitude:.3}")
+    } else {
+        format!("{sign}{magnitude:.digits$}")
+    }
+}
+
+fn ink(v: f64) -> Color32 {
+    if v > 0. {
+        MINT
+    } else if v < 0. {
+        GOLD
+    } else {
+        TEXT
+    }
+}
+
+fn shade(v: f64) -> Color32 {
+    rgb(50, 61, 80).lerp_to_gamma(
+        if v > 0. {
+            rgb(16, 90, 78)
+        } else {
+            rgb(104, 61, 31)
+        },
+        v.abs() as f32,
+    )
+}
