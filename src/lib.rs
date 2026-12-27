@@ -146,7 +146,12 @@ pub fn estimate(mut spot: Spot) -> Result<Estimate, String> {
 }
 
 /// Solve a heads-up flop, turn or river spot. Return the root by default.
-pub fn solve(mut spot: Spot) -> Result<Solution, String> {
+pub fn solve(spot: Spot) -> Result<Solution, String> {
+    solve_with_estimate(spot).map(|(_, solution)| solution)
+}
+
+/// Return the preflight tree estimate alongside the trained strategy.
+pub fn solve_with_estimate(mut spot: Spot) -> Result<(Estimate, Solution), String> {
     pool(spot.threads, &mut spot.max_seconds)?.install(|| {
         let estimate = size(&spot)?;
         if !estimate.fits {
@@ -160,7 +165,7 @@ pub fn solve(mut spot: Spot) -> Result<Solution, String> {
         }
         let solution = chop_solver::solve::solve(&spot)?;
         check_metric(solution.exploitability_pct)?;
-        Ok(solution)
+        Ok((estimate, solution))
     })
 }
 
