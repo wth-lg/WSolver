@@ -22,11 +22,13 @@ struct Choice {
     probability: f32,
     frequency: String,
     ev: String,
+    full: Option<String>,
 }
 
 pub(super) struct Position {
     line: Vec<(usize, Action)>,
     selected: [usize; MAX_SEATS],
+    details: bool,
 }
 
 pub(super) struct Study {
@@ -42,13 +44,39 @@ pub(super) struct Study {
     choices: Vec<Choice>,
     counts: String,
     rounds: String,
-    mean: String,
-    values: Vec<[String; 2]>,
-    before: Vec<String>,
+    details: bool,
+    comparison: String,
+    figures: [Figures; 2],
+    seat_info: Vec<String>,
     prizes: Option<String>,
 }
 
-fn amount(n: f64) -> String {
+struct Figures {
+    mean: String,
+    values: Vec<[String; 2]>,
+    before: Vec<String>,
+}
+
+fn amount(n: f64, details: bool) -> String {
+    if !details {
+        if n == 0. {
+            return "0".into();
+        }
+        if n.abs() < 0.001 {
+            return if n < 0. { ">-0.001" } else { "<0.001" }.into();
+        }
+        if n.abs() > 1e10 {
+            return if n < 0. { "<-10B" } else { ">10B" }.into();
+        }
+        if n.abs() >= 1e6 {
+            return format!("{:.2}M", n / 1e6);
+        }
+        let digits = if n.abs() >= 1000. { 1 } else { 3 };
+        return format!("{n:.digits$}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .into();
+    }
     if n != 0. && (n.abs() < 0.000001 || n.abs() >= 1e10) {
         format!("{n:.2e}")
     } else if n.abs() >= 10_000_000. {
@@ -60,8 +88,20 @@ fn amount(n: f64) -> String {
     }
 }
 
-fn percent(p: f64) -> String {
-    if p > 0. && p < 0.000001 {
+fn percent(p: f64, details: bool) -> String {
+    if p <= 0. {
+        "0%".into()
+    } else if p >= 1. {
+        "100%".into()
+    } else if !details && p < 0.0001 {
+        "<0.01%".into()
+    } else if !details && p > 0.9999 {
+        ">99.99%".into()
+    } else if !details {
+        format!("{:.2}%", 100. * p)
+    } else if p > 0.999999 {
+        ">99.9999%".into()
+    } else if p < 0.000001 {
         format!("{:.2e}%", 100. * p)
     } else {
         format!("{:.4}%", 100. * p)
@@ -124,7 +164,14 @@ impl Study {
         let prizes = settings.payouts.map(|payouts| {
             let places = payouts
                 .iter()
-                .map(|v| format!("{v:?}").trim_end_matches(".0").to_owned())
+                .map(|v| {
+                    let decimal = v.to_string();
+                    if decimal.len() > 13 {
+                        format!("{v:?}")
+                    } else {
+                        decimal
+                    }
+                })
                 .collect::<Vec<_>>();
             format!("Prizes   {}", places.join("  /  "))
         });
@@ -133,28 +180,52 @@ impl Study {
         } else {
             "chips"
         };
-        let mut target = format!("{:?}", settings.target);
-        if target.len() > 13 {
-            target = format!("≈{:.3e}", settings.target);
-        }
-        let mean = format!(
-            "Mean gain / target ({unit})     {}  /  {target}",
-            amount(report.mean_gain)
-        );
         let deep = prizes.is_some() && game.stacks.iter().any(|&s| s >= 100_000);
-        let cell = |n: f64| {
-            let value = amount(n);
-            if deep && value.len() > 9 {
-                format!("{n:.2e}")
+        let seat_info = report.seats.iter().enumerate().map(|(i, seat)| {
+            let before = baseline.get(i).map_or(String::new(), |b| format!("Before posting   {b:?}\n"));
+            format!("Seat {} · {unit}\n{before}Net EV   {:?}\nGain   {:?}\nMean gain   {:?}\nTarget   {:?}",
+                i + 1, seat.ev, seat.gain, report.mean_gain, settings.target)
+        }).collect();
+        let figures = [false, true].map(|details| {
+            let n = settings.target;
+            let mut target = if details {
+                format!("{n:?}")
             } else {
-                value
+                n.to_string()
+            };
+            if target.len() > 13 {
+                target = if details {
+                    format!("{n:.3e}")
+                } else {
+                    amount(n, false)
+                };
+                if !target.starts_with(['<', '>']) {
+                    target.insert(0, '≈');
+                }
             }
-        };
-        let values = report
-            .seats
-            .iter()
-            .map(|v| [cell(v.ev), cell(v.gain)])
-            .collect();
+            let mean = format!(
+                "Avg. gain / target ({unit})     {}  /  {target}",
+                amount(report.mean_gain, details)
+            );
+            let cell = |n: f64| {
+                let value = amount(n, details);
+                if deep && value.len() > 9 {
+                    format!("{n:.2e}")
+                } else {
+                    value
+                }
+            };
+            let values = report
+                .seats
+                .iter()
+                .map(|v| [cell(v.ev), cell(v.gain)])
+                .collect();
+            Figures {
+                mean,
+                values,
+                before: baseline.iter().copied().map(cell).collect(),
+            }
+        });
         let mut study = Self {
             game,
             tree,
@@ -164,9 +235,10 @@ impl Study {
             line: Vec::new(),
             counts,
             rounds,
-            mean,
-            values,
-            before: baseline.into_iter().map(cell).collect(),
+            figures,
+            seat_info,
+            details: false,
+            comparison: String::new(),
             prizes,
             current: 0,
             history: String::new(),
@@ -183,6 +255,7 @@ impl Study {
         Position {
             line: self.line.clone(),
             selected: self.selected,
+            details: self.details,
         }
     }
 
@@ -190,6 +263,7 @@ impl Study {
         self.tree.replay(&position.line)?;
         self.line = position.line;
         self.selected = position.selected;
+        self.details = position.details;
         self.refresh();
         Ok(())
     }
@@ -241,10 +315,11 @@ impl Study {
         };
         self.reach = Ok(format!(
             "Hand + line   {}     ·     Own reach   {}",
-            percent(hand.reach()),
-            percent(hand.own_reach)
+            percent(hand.reach(), self.details),
+            percent(hand.own_reach, self.details)
         ));
         let price = *node.bets().iter().max().unwrap();
+        let unit = self.prizes.as_ref().map_or("chips", |_| "prize units");
         for ((action, _), (&p, &value)) in node.choices().zip(hand.strategy.iter().zip(values)) {
             let name = describe(
                 action,
@@ -256,10 +331,29 @@ impl Study {
                 action,
                 name,
                 probability: p as f32,
-                frequency: percent(p),
-                ev: amount(value),
+                frequency: percent(p, self.details),
+                ev: amount(value, self.details),
+                full: self.details.then(|| format!(
+                    "Net EV   {value:?} {unit}\nFrequency   {:?}%\nHand + line   {:?}%\nOwn reach   {:?}%",
+                    100. * p, 100. * hand.reach(), 100. * hand.own_reach)),
             });
         }
+        let best = (0..values.len())
+            .max_by(|&a, &b| values[a].total_cmp(&values[b]))
+            .unwrap();
+        let next = (0..values.len())
+            .filter(|&i| i != best)
+            .map(|i| values[i])
+            .reduce(f64::max);
+        self.comparison = match next {
+            None => "Only one action".into(),
+            Some(v) if v == values[best] => "Tied for highest value".into(),
+            Some(v) => format!(
+                "{} leads by {} {unit}",
+                self.choices[best].name,
+                amount(values[best] - v, self.details)
+            ),
+        };
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, preset: Option<usize>) {
@@ -271,6 +365,21 @@ impl Study {
         self.seats(ui, left.shrink(16.), node, preset);
         let r = right_panel.shrink(16.);
         let top = r.top();
+        for (details, text, offset) in [(false, "Simple", 320.), (true, "Details", 242.)] {
+            let selected = details == self.details;
+            if button(
+                ui,
+                rect(r.right() - offset, top, 74., 32.),
+                text,
+                selected.then_some(BLUE),
+            ) && !selected
+            {
+                self.details = details;
+                self.refresh();
+                ui.ctx().request_discard("Change number format");
+                return;
+            }
+        }
         if !self.line.is_empty() {
             if button(ui, rect(r.right() - 160., top, 74., 32.), "Back", None) {
                 self.line.pop();
@@ -322,9 +431,22 @@ impl Study {
                 );
                 return;
             }
-            Ok(reach) => label(ui, pos2(r.left(), top + 148.), reach, 14., MUTED),
+            Ok(reach) => label(ui, pos2(r.left(), top + 138.), reach, 14., MUTED),
         }
-        let y = top + 185.;
+        let provisional = self.report.stopped == Stop::Iterations;
+        let scope = if provisional {
+            "Provisional EV"
+        } else {
+            "Model EV"
+        };
+        heading(
+            ui,
+            pos2(r.left(), top + 166.),
+            format_args!("{scope}   ·   {}", self.comparison),
+            14.,
+            if provisional { GOLD } else { BLUE },
+        );
+        let y = top + 195.;
         let prize_mode = self.prizes.is_some();
         label(
             ui,
@@ -342,7 +464,7 @@ impl Study {
             14.,
             MUTED,
         );
-        let h = ((r.height() - 249.) / self.choices.len() as f32).min(58.);
+        let h = ((r.height() - 259.) / self.choices.len() as f32).min(58.);
         for (i, row) in self.choices.iter().enumerate() {
             let area = rect(r.left(), y + 15. + h * i as f32, r.width(), h - 4.);
             if choice(ui, area, row, unit) {
@@ -371,7 +493,7 @@ impl Study {
                 if prize_mode {
                     "ICM assumes equal skill. Your chip share is your chance of first place. If players bust together, larger starting stacks finish higher. Tied stacks share prizes."
                 } else {
-                    "Hand + line includes the deal and all earlier actions. Own reach includes only this seat’s earlier choices. Each EV assumes average play after that action."
+                    "Hand + line counts the deal and earlier actions. Own reach counts just this seat’s moves. EV averages outcomes after each choice."
                 },
                 MUTED,
             );
@@ -379,7 +501,7 @@ impl Study {
         paragraph(
             ui,
             r.with_min_y(r.bottom() - 42.),
-            "Only the action passes to the next seat. Frequencies use the acting hand against all compatible deals on this line.",
+            "Only the action passes to the next seat. The mix uses all compatible deals. Small EV differences can shift with more rounds.",
             MUTED,
         );
     }
@@ -439,7 +561,8 @@ impl Study {
         let sb = (g.button + usize::from(count > 2)) % count;
         let reserved = if self.prizes.is_some() { 270. } else { 257. };
         let step = ((r.height() - reserved) / count as f32).min(48.);
-        for (i, [ev, gain]) in self.values.iter().enumerate() {
+        let figures = &self.figures[self.details as usize];
+        for (i, [ev, gain]) in figures.values.iter().enumerate() {
             let bet = node.bets()[i];
             let left = g.stacks[i] - bet - g.ante;
             let active = node.actor() == Some(i);
@@ -459,6 +582,10 @@ impl Study {
             };
             let y = top + 70. + (i as f32 + 0.5) * step;
             let band = rect(x, y - step / 2., r.width(), step - 2.);
+            if self.details {
+                ui.interact(band, ui.scope_id().with(("seat values", i)), Sense::hover())
+                    .on_hover_text(&self.seat_info[i]);
+            }
             ui.painter()
                 .rect_filled(band, 6, if active { rgb(23, 61, 63) } else { WELL });
             let col = if active {
@@ -477,7 +604,7 @@ impl Study {
             );
             right(ui, at(bet_col, y), bet, 13., col);
             right(ui, at(left_col, y), left, 13., col);
-            if let Some(before) = self.before.get(i) {
+            if let Some(before) = figures.before.get(i) {
                 right(ui, at(start_col, y), before, 13., TEXT);
             }
             right(ui, at(ev_col, y), ev, 13., TEXT);
@@ -536,16 +663,18 @@ impl Study {
         let y = r.bottom() - 98.;
         heading(ui, pos2(x, y), status, 16., color);
         right(ui, pos2(r.right(), y), &self.rounds, 14., TEXT);
-        label(ui, pos2(x, y + 29.), &self.mean, 15., TEXT);
+        label(ui, pos2(x, y + 29.), &figures.mean, 15., TEXT);
         label(
             ui,
             pos2(x, y + 54.),
-            if count > 2 {
+            if self.details {
+                "Hover over a seat or action for full values."
+            } else if count > 2 {
                 "Multi-seat gains measure possible improvement only."
             } else if self.prizes.is_some() {
-                "Average policy   ·   Single-table ICM"
+                "Average strategy   ·   Single-table ICM"
             } else {
-                "Average policy   ·   One chip per tick"
+                "Average strategy   ·   Bets and values in chips"
             },
             14.,
             MUTED,
@@ -585,8 +714,12 @@ fn choice(ui: &Ui, r: Rect, row: &Choice, unit: &str) -> bool {
         probability,
         frequency,
         ev,
+        full,
     } = row;
     let response = hit(ui, r, ("table action", name));
+    if let Some(text) = full {
+        response.clone().on_hover_text(text);
+    }
     response.widget_info(|| {
         WidgetInfo::labeled(
             Role::Button,
