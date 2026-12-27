@@ -14,14 +14,66 @@ cargo run --release --locked -- compare-cfr - --predictive < examples/turn.json
 With the app in Applications, use
 `/Applications/WSolver.app/Contents/MacOS/wsolver compare-cfr spot.json 3`.
 
+## Solve one method and inspect queens
+
+Use `solve-compact FILE METHOD` for one local JSON report. **The output
+reveals private hands, weights and strategies.** Keep it private.
+`compare-cfr` omits the hands and strategies.
+
+```sh
+cargo run --release --locked -- solve-compact examples/river.json pcfr-plus
+cargo run --release --locked -- solve-compact - stock < examples/river.json
+```
+
+Choose an exact Study key from `stock`, `hs-15`, `hs-30`, `cfr-plus`,
+`dcfr-plus`, `dcfr`, `pcfr-plus`, `pdcfr-plus` or `half`. The report gives
+both `method_key` and the display name in `method`.
+
+In the first command on `38c501e`, PCFR+ reached the 0.01% target
+after 60 rounds with a measured gap of 0.00720% of the pot. Open
+`nodes[1]` for the line `["bet:10"]`. The action keys are `fold`, then
+`call`. For `QsQh`, the second entry in `strategy` gave a 49.99% call
+frequency. Calling was worth +0.00193 chips from the start of the spot
+at this checkpoint, close to folding for zero.
+
+- `nodes` follows `lines` in order, including repeats. Missing or empty
+  `lines` returns just the root. Copy `actions[].key` exactly for the next
+  step. Bet and raise keys use total chips committed on this street.
+  Only decisions on the starting street can be requested.
+- `player` is 0 for OOP and 1 for IP. Each combo’s `strategy` and `ev`
+  follow action order. EV is net chips from the spot start under the
+  average strategy. It is null when no compatible opponent reaches the hand.
+- `reach` includes the hand’s weight and its own earlier actions.
+  `opponent_reach` is the opponent’s fraction of starting weight before
+  blockers. `line_probability` accounts for both players and card removal.
+  Given that line, `deal_share` is the acting hand’s probability and
+  `actions[].probability` is the range mix. Both are null on a zero-probability line.
+- `ev_chips`, `best_response_ev_chips` and `gains_chips` list OOP then IP.
+  Each gain measures how much that player can improve if the opponent
+  keeps the reported strategy. `exploitability_pct` is the mean of both
+  gains as a percentage of the starting pot.
+  `best_response_scope` is `unrestricted` within the supplied tree or
+  `lock_restricted` when each player must honor their locks.
+- Check `stopped` for `target`, `iterations` or `deadline`. The latter two
+  return the last complete measurement above target. `iterations` and
+  `seconds` describe that checkpoint. A deadline before the first
+  measurement, a budget refusal or an invalid request leaves stdout empty
+  and reports an error on stderr.
+- `requested_suit_sharing` follows `isomorphism`. Check `actual_suit_sharing`
+  to see whether it applied. Compare `payload_bytes` for learned arrays
+  with `physical_payload_bytes` for the same method without sharing.
+  Leave `root_values` off. The trainer checks `estimated_bytes` against
+  `max_memory_mb`. The estimate includes all starting-street reports,
+  even for one line. It excludes navigation, CLI output and process overhead.
+
 ## Set the budget
 
 Use a [Spot JSON file](../examples/turn.json) up to 1 MiB. Start at the
 flop, turn or river with empty `after` and `f32` storage. Report lines and
-locks must name exact starting-street decisions. The report omits hands
-and strategies. Keep the input file to reproduce its `fnv1a64` byte checksum.
+locks must name exact starting-street decisions. Keep the input file to
+reproduce the `compare-cfr` report’s `fnv1a64` byte checksum.
 
-Choose 1–6 repeats, or 1–9 with `--predictive`. The default is one run per
+For `compare-cfr`, choose 1–6 repeats, or 1–9 with `--predictive`. The default is one run per
 method. Multiple repeats add one discarded warmup per eligible method,
 then rotate the order each pass. Six repeats for six methods (42 solves)
 or nine for nine (90 solves) give each method every position once.
@@ -56,6 +108,8 @@ the round number `t`.
   how averaging differs in the published experiments.
 
 ## Read the JSON
+
+For `compare-cfr`, read the measurements on each run.
 
 - `isomorphism` requests suit sharing by default. Check `actual_suit_sharing`
   on each run. Locks or no interchangeable future cards mean physical storage.

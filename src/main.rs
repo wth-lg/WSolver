@@ -11,11 +11,18 @@ use std::{
 };
 use wsolver::{DEMO, MAX_INPUT_BYTES, estimate, from_json, preflop, solve, three};
 
-const USAGE: &str = "usage: wsolver demo | (solve|estimate|preflop|three) FILE
+fn usage() -> String {
+    format!(
+        "usage: wsolver demo | (solve|estimate|preflop|three) FILE
+       wsolver solve-compact FILE METHOD
        wsolver compare-cfr FILE [REPEATS] [--predictive]
        wsolver replay FILE
        wsolver analyze HISTORY REQUEST.json
        wsolver session HISTORY REQUESTS.json
+For solve-compact, use one of these exact method keys.
+{keys}
+Try wsolver solve-compact examples/river.json pcfr-plus
+The JSON includes private hands and strategies for the requested lines (default root).
 Compare six Compact methods at a street start. Add --predictive for PCFR+, PDCFR+ and Half.
 Use 1-6 repeats (1 by default) or 1-9 with --predictive. Multiple repeats add one warmup per method.
 Predictors over the memory limit are marked memory_limit and skipped.
@@ -32,7 +39,10 @@ Include the summary. Try wsolver replay examples/pokercraft.txt
 Check each JSON record's status for errors. All-ins require two dealt players and one board.
 Try wsolver replay examples/all-in.txt. Wagers above the effective stack cannot be graded.
 Hand amounts are in cents. Review lists observed heads-up postflop decisions in big blinds
-and explains omissions. Replay does not infer ranges or grade play.";
+and explains omissions. Replay does not infer ranges or grade play.",
+        keys = cfr_bench::keys()
+    )
+}
 
 fn read_input(path: &str) -> Result<Vec<u8>, String> {
     let reader: Box<dyn Read> = if path == "-" {
@@ -65,13 +75,13 @@ fn read_history(path: &str) -> Result<Vec<history::Record>, String> {
     Ok(history::replay(text))
 }
 
-fn run(args: &[String]) -> Result<String, String> {
-    match args {
+fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
+    let text = match args {
         [cmd] if cmd == "demo" => {
             serde_json::to_string_pretty(&solve(from_json(DEMO.as_bytes())?)?)
                 .map_err(|e| e.to_string())
         }
-        [cmd] if cmd == "--help" || cmd == "-h" => Ok(USAGE.into()),
+        [cmd] if cmd == "--help" || cmd == "-h" => Ok(usage()),
         [cmd, file, request] if cmd == "analyze" || cmd == "session" => {
             if file == "-" && request == "-" {
                 return Err("only one input can use stdin".into());
@@ -87,6 +97,9 @@ fn run(args: &[String]) -> Result<String, String> {
                 serde_json::to_string(&result).map_err(|e| e.to_string())
             }
         }
+        [cmd, path, method] if cmd == "solve-compact" => {
+            return cfr_bench::solve(path, method, out);
+        }
         [cmd, path, options @ ..] if cmd == "compare-cfr" => cfr_bench::compare(path, options),
         [cmd, path] => match cmd.as_str() {
             "solve" => run_file(path, solve),
@@ -94,10 +107,11 @@ fn run(args: &[String]) -> Result<String, String> {
             "preflop" => run_file(path, preflop),
             "three" => run_file(path, three),
             "replay" => serde_json::to_string(&read_history(path)?).map_err(|e| e.to_string()),
-            _ => Err(USAGE.into()),
+            _ => Err(usage()),
         },
-        _ => Err(USAGE.into()),
-    }
+        _ => Err(usage()),
+    }?;
+    out.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn main() -> ExitCode {
@@ -111,7 +125,12 @@ fn main() -> ExitCode {
             }
         };
     }
-    match run(&args).and_then(|s| writeln!(io::stdout().lock(), "{s}").map_err(|e| e.to_string())) {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    match run(&args, &mut out).and_then(|()| {
+        writeln!(out)
+            .and_then(|()| out.flush())
+            .map_err(|e| e.to_string())
+    }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("wsolver: {e}");
