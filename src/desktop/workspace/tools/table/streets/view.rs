@@ -1,5 +1,5 @@
 use super::{
-    Draw, Explorer, Frame, Holding, Page, Profile, Street,
+    Draw, Explorer, Frame, Holding, Page, Profile, Street, amount,
     setup::{TARGET, role},
 };
 use crate::desktop::paint::*;
@@ -135,26 +135,19 @@ impl Explorer {
                     TEXT,
                 );
                 let prize = self.draft.prizes;
-                let net_x = if prize {
-                    x + r.width() * 0.65
-                } else {
-                    r.right() - 12.
-                };
+                let column = |fraction| x + 12. + (r.width() - 24.) * fraction;
+                let chips = column(if prize { 0.35 } else { 0.50 });
+                let net_x = column(if prize { 0.55 } else { 1. });
                 label(ui, pos2(x + 12., y + 174.), "Seat", 14., MUTED);
-                right(ui, pos2(x + 174., y + 174.), "Final chips", 14., MUTED);
+                right(ui, pos2(chips, y + 174.), "Final chips", 14., MUTED);
                 right(ui, pos2(net_x, y + 174.), "Net chips", 14., MUTED);
                 if prize {
-                    right(
-                        ui,
-                        pos2(r.right() - 12., y + 174.),
-                        "Net prize EV",
-                        14.,
-                        MUTED,
-                    );
+                    right(ui, pos2(column(0.77), y + 174.), "Prize EV", 14., MUTED);
+                    right(ui, pos2(column(1.), y + 174.), "Net prize EV", 14., MUTED);
                 }
                 if let Some(net) = net {
-                    let step = ((r.height() - 285.) / (net.chips.len() - 1) as f32).min(44.);
-                    for (i, &delta) in net.chips.iter().enumerate() {
+                    let step = ((r.height() - 285.) / (net.len() - 1) as f32).min(44.);
+                    for (i, result) in net.iter().enumerate() {
                         let cy = y + 208. + i as f32 * step;
                         ui.painter().rect_filled(
                             rect(x, cy - step / 2. + 3., r.width(), step - 6.),
@@ -170,26 +163,31 @@ impl Explorer {
                         );
                         right(
                             ui,
-                            pos2(x + 174., cy),
-                            format_args!("{:.3}", self.stacks[i] as f64 + delta),
+                            pos2(chips, cy),
+                            amount(result.final_chips, 3, false),
                             15.,
                             TEXT,
                         );
                         let change = |x, value: f64| {
-                            if value.abs() < 0.0005 {
-                                return right(ui, pos2(x, cy), "0.000", 16., TEXT);
-                            }
+                            let color = if value < 0. {
+                                CORAL
+                            } else if value > 0. {
+                                MINT
+                            } else {
+                                TEXT
+                            };
+                            right(ui, pos2(x, cy), amount(value, 3, true), 15., color);
+                        };
+                        change(net_x, result.net_chips);
+                        if prize {
                             right(
                                 ui,
-                                pos2(x, cy),
-                                format_args!("{value:+.3}"),
-                                16.,
-                                if value < 0. { CORAL } else { MINT },
+                                pos2(column(0.77), cy),
+                                amount(result.prize_ev, 3, false),
+                                15.,
+                                TEXT,
                             );
-                        };
-                        change(net_x, delta);
-                        if prize {
-                            change(r.right() - 12., net.prizes[i]);
+                            change(column(1.), result.net_prize);
                         }
                     }
                 } else {
@@ -205,7 +203,7 @@ impl Explorer {
                     ui,
                     r.with_min_y(r.bottom() - 56.),
                     if prize {
-                        "Net prize EV measures the change from before the blinds. Each deal is valued from its final stacks, then averaged for this line."
+                        "Prize EV averages the payouts and remaining prize chances for this line. Net prize EV is the change from before the blinds."
                     } else if f.node == 0 {
                         "The blinds leave no decision. Uncalled chips return to the bettor. Choose Edit game to try deeper stacks."
                     } else {
@@ -272,10 +270,10 @@ impl Explorer {
         let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), top + h);
         label(ui, at(0., 0.), "Seat", 14., MUTED);
         for (p, title) in [
-            (0.35, "Bet"),
-            (0.45, "Left"),
+            (0.32, "Bet"),
+            (0.42, "Left"),
             (
-                0.62,
+                0.61,
                 if self.draft.prizes {
                     "Start EV"
                 } else {
@@ -319,32 +317,31 @@ impl Explorer {
                 14.,
                 color,
             );
-            right(ui, at(0.35, cy), n.bets()[i], 15., color);
-            right(ui, at(0.45, cy), left, 15., color);
+            right(ui, at(0.32, cy), n.bets()[i], 15., color);
+            right(ui, at(0.42, cy), left, 15., color);
             match &self.profile {
-                Profile::Chips(_) => right(ui, at(0.62, cy), self.stacks[i], 14., TEXT),
+                Profile::Chips(_) => right(ui, at(0.61, cy), self.stacks[i], 14., TEXT),
                 Profile::Prizes(report) => right(
                     ui,
-                    at(0.62, cy),
-                    format_args!("{:.3}", report.baseline[i]),
+                    at(0.61, cy),
+                    amount(report.baseline[i], 3, false),
                     14.,
                     TEXT,
                 ),
             }
-            right(
-                ui,
-                at(0.82, cy),
-                format_args!("{:+.4}", value.ev),
-                14.,
-                TEXT,
-            );
-            right(ui, at(1., cy), format_args!("{:.4}", value.gain), 14., GOLD);
+            right(ui, at(0.82, cy), amount(value.ev, 4, true), 14., TEXT);
+            let gain = if value.gain > 0. && value.gain < 0.00005 {
+                "<0.0001".to_owned()
+            } else {
+                amount(value.gain, 4, false)
+            };
+            right(ui, at(1., cy), gain, 14., GOLD);
         }
         paragraph(
             ui,
             r.with_min_y(top + 18. + seats as f32 * height),
             if self.draft.prizes {
-                "Bet and Left count chips. Start EV is the expected prize before blinds. Net EV is its average change. Gain is the extra prize value a seat could earn by playing its best response."
+                "Start EV is prize value before blinds. Net EV is its change. Gain is the most a seat can add by changing its play."
             } else {
                 "Net EV is the average chip change from the start. Gain is the extra value of a best response to the other seats."
             },
@@ -355,8 +352,14 @@ impl Explorer {
             ui,
             pos2(x, r.bottom() - 9.),
             if self.draft.prizes {
-                let [a, b, c] = self.draft.payouts.each_ref().map(|p| p.trim());
-                format!("Target {TARGET} prize units   ·   Payouts  {a} / {b} / {c}")
+                let ladder = self
+                    .draft
+                    .payouts()
+                    .iter()
+                    .map(|p| p.trim())
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                format!("Target {TARGET} · Payouts  {ladder}")
             } else {
                 format!("Target {TARGET} chips   ·   Selected boards only")
             },
@@ -605,22 +608,18 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
         "Limps allowed. {preflop} One bet per street. Flop {flop}, turn {turn}, river {river}. A zero checks that street through. Sizes above a stack are skipped."
     );
     let actions = format!(
-        "Frequency shows average play. Net EV is the change in {} from before blinds if you take the action and resume average play. Inspecting a hand keeps all ranges intact.",
+        "Bet and Left count chips. Net EV is the change in {} from before blinds if you take this action and resume average play. Inspecting a hand keeps all ranges intact.",
         study.draft.unit()
     );
     let last = if study.draft.prizes {
         (
             "Prize ICM",
-            "ICM estimates prizes from final stacks at this table only. If seats bust together, the larger starting stack places higher. Equal starting stacks split those prizes.",
+            "Only this table competes. ICM estimates prizes from stacks left in play. If players bust together, the larger starting stack places higher. Equal starting stacks split those prizes.",
         )
     } else {
         (
             "Changing hands",
-            if study.stacks.len() == 3 {
-                "Hand + line includes the chance of this hand and the actions so far. Try Prize ICM to compare the same decision with a payout ladder."
-            } else {
-                "Hand + line counts this hand, public cards and actions so far. All-ins can win only the pots they entered. Uncalled chips return to the bettor."
-            },
+            "Hand + line includes the hand, cards and actions so far. Try Prize ICM to compare this decision using tournament payouts.",
         )
     };
     heading(ui, r.min + vec2(0., 16.), "How this hand works", 22., TEXT);
