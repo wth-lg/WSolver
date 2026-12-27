@@ -1,4 +1,5 @@
 //! Review owns the current import and never writes to the Study setup or shelf.
+mod filter;
 mod grading;
 mod import;
 mod replay;
@@ -29,6 +30,7 @@ pub struct Table {
     source: Source,
     hands: Vec<Record>,
     selected: usize,
+    filter: filter::Filter,
     cursor: Cursor,
     grade: grading::Grader,
     draft: Option<import::Draft>,
@@ -41,6 +43,7 @@ impl Table {
             source: Source::Examples,
             hands: Vec::new(),
             selected: 0,
+            filter: filter::Filter::default(),
             cursor: Cursor::default(),
             grade: grading::Grader::default(),
             draft: None,
@@ -53,22 +56,34 @@ impl Table {
     fn load(&mut self, source: Source, text: &str) {
         self.source = source;
         self.hands = history::replay(text);
-        self.select(if source == Source::Examples {
+        self.filter = filter::Filter::load(&self.hands);
+        self.first();
+    }
+
+    fn first(&mut self) {
+        let index = if !self.filter.active() && self.source == Source::Examples {
             example().hand_index
         } else {
             0
-        });
+        };
+        if let Some(&hit) = self.filter.hits.get(index) {
+            self.select(hit);
+        } else {
+            self.grade.reset(false);
+            self.reveal = false;
+        }
     }
 
-    fn select(&mut self, index: usize) {
-        self.selected = index;
-        self.cursor = Cursor::default();
+    fn select(&mut self, hit: filter::Hit) {
+        self.selected = hit.index;
+        self.cursor = hit.cursor;
         self.reveal = false;
-        if self.demo() {
-            let review = self.hands[index].review.as_ref().unwrap();
+        if self.demo() && !self.filter.active() {
+            let review = self.hands[self.selected].review.as_ref().unwrap();
             self.cursor = Cursor::at(&review.decisions[example().decision_index]);
         }
-        self.grade.reset(self.demo());
+        self.grade
+            .reset(self.demo() && self.cursor.street == Street::River as usize);
     }
 
     fn demo(&self) -> bool {
@@ -84,6 +99,29 @@ impl Table {
             .with_max_x(right.left() - gap);
         panel(ui, left);
         self.list(ui, left.shrink(14.));
+        if self.filter.hits.is_empty() {
+            let r = body.with_min_x(center.left());
+            panel(ui, r);
+            let p = r.min + vec2(28., 42.);
+            heading(ui, p, "No matching hands", 21., TEXT);
+            paragraph(
+                ui,
+                r.shrink(28.).with_min_y(p.y + 26.),
+                "Try another hand number, table or hero holding, or clear all filters.",
+                MUTED,
+            );
+            if button(
+                ui,
+                rect(p.x, p.y + 76., 135., 36.),
+                "Clear filters",
+                Some(MINT),
+            ) {
+                self.filter.clear(&self.hands);
+                self.first();
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         let record = &self.hands[self.selected];
         let hand = match &record.outcome {
             Outcome::Replayed { hand } => hand,
@@ -146,28 +184,12 @@ impl Table {
     }
 
     fn list(&mut self, ui: &mut Ui, r: Rect) {
-        let top = r.min;
-        heading(ui, top + vec2(0., 14.), "Hands", 21., TEXT);
-        right(
-            ui,
-            r.right_top() + vec2(0., 14.),
-            self.hands.len(),
-            15.,
-            MUTED,
-        );
         let imported = self.source == Source::Imported;
-        label(
-            ui,
-            top + vec2(0., 43.),
-            if imported {
-                "Imported · in memory"
-            } else {
-                "Synthetic examples"
-            },
-            14.,
-            MUTED,
-        );
-        let list = r.with_min_y(r.top() + 64.).with_max_y(r.bottom() - 148.);
+        let (top, changed) = self.filter.header(ui, r, &self.hands, imported);
+        if changed {
+            self.first();
+        }
+        let list = r.with_min_y(top).with_max_y(r.bottom() - 148.);
         let mut child = ui.new_child(
             UiBuilder::new()
                 .id_salt(("review list", imported))
@@ -175,13 +197,19 @@ impl Table {
         );
         child.shrink_clip_rect(list);
         let mut choose = None;
-        ScrollArea::vertical().show_rows(&mut child, 71., self.hands.len(), |ui, rows| {
-            for i in rows {
+        let mut scroll = ScrollArea::vertical();
+        if std::mem::take(&mut self.filter.reset_scroll) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll.show_rows(&mut child, 71., self.filter.hits.len(), |ui, rows| {
+            for row_index in rows {
+                let result = self.filter.hits[row_index];
+                let i = result.index;
                 let item = &self.hands[i];
                 let (_, row) = ui.allocate_space(vec2(list.width() - 6., 71.));
                 let b = hit(ui, row, ("hand", i));
                 if b.clicked() {
-                    choose = Some(i);
+                    choose = Some(result);
                 }
                 let selected = self.selected == i;
                 ui.painter().rect_filled(
@@ -219,6 +247,7 @@ impl Table {
                     if id.len() > 11 { 13. } else { 15. },
                     if selected { MINT } else { TEXT },
                 );
+                let duplicate = self.filter.duplicate(i);
                 let (note, col) = match &item.outcome {
                     Outcome::Replayed { hand } => {
                         if let Some(cards) = hero_cards(hand) {
@@ -231,15 +260,22 @@ impl Table {
                                 cards,
                             );
                         }
-                        (
-                            format!(
-                                "{} seats  ·  ${:.2} / ${:.2}",
-                                hand.players.len(),
-                                hand.small_blind as f64 / 100.,
-                                hand.big_blind as f64 / 100.
-                            ),
-                            MUTED,
-                        )
+                        if duplicate {
+                            (format!("Line {}  ·  Duplicate", item.line), GOLD)
+                        } else {
+                            (
+                                format!(
+                                    "{} seats  ·  ${:.2} / ${:.2}",
+                                    hand.players.len(),
+                                    hand.small_blind as f64 / 100.,
+                                    hand.big_blind as f64 / 100.
+                                ),
+                                MUTED,
+                            )
+                        }
+                    }
+                    Outcome::Error { .. } if duplicate => {
+                        (format!("Line {} · Dup ID · Error", item.line), CORAL)
                     }
                     Outcome::Error { line_number, .. } => {
                         (format!("Line {line_number}  ·  Rejected"), CORAL)
