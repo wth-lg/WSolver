@@ -13,7 +13,10 @@ use std::{
 use wsolver::{
     Spot, Stop,
     navigation::{Method, Next, Solved, Tree},
-    postflop::{sharing::Mode, update::Schedule},
+    postflop::{
+        sharing::Mode,
+        update::{Method as TrainingMethod, Predictive, Schedule},
+    },
 };
 
 pub const LINE_UNAVAILABLE: &str = "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.";
@@ -56,14 +59,17 @@ impl Compact {
     }
 }
 
-pub fn schedule_name(schedule: Schedule) -> &'static str {
-    match schedule {
-        Schedule::Stock => "Stock",
-        Schedule::CfrPlus => "CFR+",
-        Schedule::DcfrPlus => "DCFR+",
-        Schedule::Dcfr => "DCFR",
-        Schedule::Hs15 => "HS-15",
-        Schedule::Hs30 => "HS-30",
+pub fn schedule_name(schedule: impl Into<TrainingMethod>) -> &'static str {
+    match schedule.into() {
+        TrainingMethod::Standard(Schedule::Stock) => "Stock",
+        TrainingMethod::Standard(Schedule::CfrPlus) => "CFR+",
+        TrainingMethod::Standard(Schedule::DcfrPlus) => "DCFR+",
+        TrainingMethod::Standard(Schedule::Dcfr) => "DCFR",
+        TrainingMethod::Standard(Schedule::Hs15) => "HS-15",
+        TrainingMethod::Standard(Schedule::Hs30) => "HS-30",
+        TrainingMethod::Predictive(Predictive::PcfrPlus) => "PCFR+",
+        TrainingMethod::Predictive(Predictive::PdcfrPlus) => "PDCFR+",
+        TrainingMethod::Predictive(Predictive::Half) => "Half",
     }
 }
 
@@ -740,9 +746,9 @@ mod tests {
         assert!(reopened.restore(&native).is_err());
         let study = reopened.solve().unwrap();
         assert_eq!(study.solved.solution().nodes[study.entry].line, setup.line);
-        assert!(
-            matches!(study.solved.method(), wsolver::navigation::Method::Compact(info) if matches!(info.schedule, Schedule::Hs15) && info.requested == Mode::Suits)
-        );
+        assert!(matches!(study.solved.method(), Method::Compact(info)
+                if matches!(info.schedule, TrainingMethod::Standard(Schedule::Hs15))
+                    && info.requested == Mode::Suits));
         let bytes = reopened.snapshot(&study.solved).unwrap();
         let restored = reopened.restore(&bytes).unwrap();
         assert!(restored.reopened);

@@ -1,7 +1,9 @@
 use super::{Solved, Tree, card_name, parse_board, parse_range};
+#[cfg(test)]
+use crate::postflop::update::Schedule;
 use crate::{
     Estimate, Solution,
-    postflop::{Progress, Trainer, sharing::Mode, update::Schedule},
+    postflop::{Progress, Trainer, sharing::Mode, update::Method as TrainingMethod},
 };
 use chop_solver::cells::Storage;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,11 +18,12 @@ pub enum Method {
 /// Compact training measurements for the returned checkpoint.
 #[derive(Clone, Copy, Debug)]
 pub struct CompactInfo {
-    pub schedule: Schedule,
+    /// The full training rule, including the specific predictor when used.
+    pub schedule: TrainingMethod,
     pub requested: Mode,
     /// Physical when no suit symmetry can be used, even if requested.
     pub storage: Mode,
-    /// Bytes used by the two learned arrays.
+    /// Bytes for regrets, strategy sums and any prediction table.
     pub payload_bytes: usize,
     /// Bytes those arrays would need without suit sharing.
     pub physical_payload_bytes: usize,
@@ -44,9 +47,9 @@ impl CompactInfo {
 }
 
 impl Tree {
-    /// Train this street once with the compact trainer. The sharing choice is
-    /// independent of the native `Spot::isomorphism` setting. The input spot
-    /// and decision indices stay with the returned solution.
+    /// Train this street once with a standard schedule or a local predictor.
+    /// Sharing is independent of the native `Spot::isomorphism` setting. The
+    /// input spot and decision indices stay with the returned solution.
     ///
     /// Starting-street locks force physical storage and constrain each player's
     /// best response. The measured gap includes only permitted deviations.
@@ -57,7 +60,7 @@ impl Tree {
     /// checkpoint. Use this method again to train a [Solved::next_spot].
     pub fn solve_compact(
         self,
-        schedule: Schedule,
+        schedule: impl Into<TrainingMethod>,
         sharing: Mode,
         cancel: &AtomicBool,
         notify: impl FnMut(Progress),
@@ -73,8 +76,9 @@ impl Tree {
             Mode::Physical => Trainer::new(spot.clone(), cancel),
             Mode::Suits => Trainer::with_suit_sharing(spot.clone(), cancel),
         }?;
+        let schedule = schedule.into();
         let storage = trainer.storage_mode();
-        let payload_bytes = trainer.payload_bytes();
+        let payload_bytes = schedule.learned_bytes(trainer.payload_bytes())?;
         let result = trainer.run_with_reports(schedule, cancel, notify)?;
         let outcome = result.outcome;
         let physical = outcome.layout.estimate();
@@ -84,7 +88,7 @@ impl Tree {
             requested: sharing,
             storage,
             payload_bytes,
-            physical_payload_bytes: physical.payload_bytes,
+            physical_payload_bytes: schedule.learned_bytes(physical.payload_bytes)?,
             estimated_bytes: outcome.estimated_bytes,
             progress,
         };

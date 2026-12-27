@@ -401,7 +401,8 @@ fn compact_continuation_keeps_both_hands_and_requested_method() {
     hand.advance().unwrap();
     hand.advance().unwrap();
     assert!(matches!(hand.solved.method(), Method::Compact(info)
-        if matches!(info.schedule, Schedule::Hs15) && info.requested == Mode::Suits));
+        if matches!(info.schedule, crate::postflop::update::Method::Standard(Schedule::Hs15))
+            && info.requested == Mode::Suits));
     hand.choose("check").unwrap();
     hand.advance().unwrap();
     assert_eq!(hand.view().cards, holes[0]);
