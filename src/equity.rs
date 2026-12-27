@@ -18,6 +18,7 @@ pub mod preflop;
 pub mod river;
 pub mod runouts;
 pub mod sweep;
+pub mod symmetry;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
