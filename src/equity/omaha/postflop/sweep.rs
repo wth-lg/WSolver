@@ -2,6 +2,7 @@ use super::{Estimate, Offset, Prepared};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod pass;
+pub(super) mod train;
 use pass::{Pass, Payoff};
 
 /// Net values from the start of the game, in ticks.
@@ -114,35 +115,75 @@ pub(super) fn evaluate(
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let mut rows = vec![Metric::default(); stats.rows];
-    let mut values = vec![0.; stats.cells];
-    let (left, right) = rows.split_at_mut(game.split.row);
-    let (a, b) = values.split_at_mut(game.split.cell);
-    let run = |seat: usize, base: Offset, rows: &mut [Metric], values: &mut [f64]| {
-        let mut pass = Pass::new(game, seat, base, rows, values, cancel);
-        let mut buffer = vec![0.; stats.depth[seat] * game.deals.worlds().len()];
-        pass.run(policy, &mut buffer)
-    };
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(stats.threads)
-        .stack_size(STACK)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let (oop, ip) = pool.install(|| {
-        rayon::join(
-            || run(0, Offset::default(), left, a),
-            || run(1, game.split, right, b),
-        )
-    });
+    let mut report = Report::empty(stats);
+    let result = pool(stats)?.install(|| Sweep::new(game, &mut report, cancel).run(policy, None));
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let seats = [oop?, ip?];
-    let gap_pct = 50. * (seats[0].gain + seats[1].gain) / f64::from(game.tree.root().pot());
-    Ok(Some(Report {
-        seats,
-        gap_pct,
-        rows,
-        values,
-    }))
+    report.finish(game, result?);
+    Ok(Some(report))
+}
+
+fn pool(stats: Estimate) -> Result<rayon::ThreadPool, String> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(stats.threads)
+        .stack_size(STACK)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn gap(game: &Prepared<'_>, seats: [Value; 2]) -> f64 {
+    50. * (seats[0].gain + seats[1].gain) / f64::from(game.tree.root().pot())
+}
+
+impl Report {
+    fn empty(stats: Estimate) -> Self {
+        Self {
+            seats: [Value::default(); 2],
+            gap_pct: 0.,
+            rows: vec![Metric::default(); stats.rows],
+            values: vec![0.; stats.cells],
+        }
+    }
+
+    fn finish(&mut self, game: &Prepared<'_>, seats: [Value; 2]) {
+        self.seats = seats;
+        self.gap_pct = gap(game, seats);
+    }
+}
+
+struct Sweep<'a> {
+    passes: [Pass<'a>; 2],
+    buffers: [Vec<f64>; 2],
+}
+
+impl<'a> Sweep<'a> {
+    fn new(game: &'a Prepared<'a>, report: &'a mut Report, cancel: &'a AtomicBool) -> Self {
+        let (left, right) = report.rows.split_at_mut(game.split.row);
+        let (a, b) = report.values.split_at_mut(game.split.cell);
+        Self {
+            passes: [
+                Pass::new(game, 0, Offset::default(), left, a, cancel),
+                Pass::new(game, 1, game.split, right, b, cancel),
+            ],
+            buffers: game
+                .stats()
+                .depth
+                .map(|n| vec![0.; n * game.deals.worlds().len()]),
+        }
+    }
+
+    fn run(
+        &mut self,
+        policy: &[f64],
+        discount: Option<train::Discount>,
+    ) -> Result<[Value; 2], &'static str> {
+        let [oop, ip] = &mut self.passes;
+        let [a, b] = &mut self.buffers;
+        let (x, y) = rayon::join(
+            || oop.run(policy, a, discount),
+            || ip.run(policy, b, discount),
+        );
+        Ok([x?, y?])
+    }
 }

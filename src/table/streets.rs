@@ -110,7 +110,7 @@ impl Position {
 #[derive(Debug)]
 pub struct Tree {
     nodes: Vec<Position>,
-    seats: usize,
+    pub(super) stacks: Box<[u32]>,
     button: usize,
 }
 
@@ -164,7 +164,7 @@ impl Tree {
         }
         Ok(Self {
             nodes,
-            seats,
+            stacks: game.stacks.clone().into_boxed_slice(),
             button: game.button,
         })
     }
@@ -227,13 +227,13 @@ impl<'a> Node<'a> {
 
     /// Current street only. These reset as soon as a new street begins.
     pub fn bets(self) -> &'a [u32] {
-        &self.position().round.bets[..self.tree.seats]
+        &self.position().round.bets[..self.tree.stacks.len()]
     }
 
     /// All payments to date including antes, folded money and unmatched bets.
     /// Subtract parent from child to find the exact price paid across a transition.
     pub fn committed(self) -> &'a [u32] {
-        &self.position().committed[..self.tree.seats]
+        &self.position().committed[..self.tree.stacks.len()]
     }
 
     pub fn choices(self) -> impl ExactSizeIterator<Item = (Action, Self)> {

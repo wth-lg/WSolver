@@ -16,14 +16,26 @@ pub(super) struct Drill {
 }
 
 impl Drill {
-    pub(super) fn new(report: &Report) -> Self {
+    pub(super) fn new(report: &Report, subset: Option<&[usize]>) -> Option<Self> {
+        let mut order: Vec<_> = report
+            .ranked
+            .iter()
+            .map(|r| r.request_index)
+            .filter(|i| subset.is_none_or(|items| items.contains(i)))
+            .collect();
+        if order.is_empty() {
+            return None;
+        }
         // Start with the last hand in the list. Keep its streets in order so
         // a river question can't give away the next card on a turn question.
-        let mut order: Vec<_> = report.ranked.iter().map(|r| r.request_index).collect();
         order.sort_by_key(|&i| {
             let row = &report.rows[i];
             (Reverse(row.hand_index), row.decision_index)
         });
+        Some(Self::start(order))
+    }
+
+    fn start(order: Vec<usize>) -> Self {
         Self {
             order,
             index: 0,
@@ -133,7 +145,7 @@ impl Drill {
             ) || matches!(key, Some(Key::Enter | Key::Space)) && !last
             {
                 if last {
-                    *self = Self::new(report);
+                    *self = Self::start(std::mem::take(&mut self.order));
                 } else {
                     self.index += 1;
                     self.picked = None;
