@@ -4,7 +4,7 @@
 //! and 1. Other seats have no cards or further action. They keep the chips
 //! left after funding the pot, but their prize equity can still change.
 //! This is equal-skill ICM without bounties. Price each settlement before
-//! averaging across hands and runouts.
+//! averaging across hands and runouts. For repeated lookups use [Table::cache].
 //!
 //! ```
 //! use wsolver::icm::postflop::Table;
@@ -19,7 +19,10 @@
 //! # Ok::<(), String>(())
 //! ```
 
+mod cache;
+
 use super::{Player, Tournament};
+pub use cache::{Cache, Cost, Limits};
 
 /// One seat in input order. Only `stack` is measured in chip ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
