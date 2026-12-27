@@ -241,8 +241,19 @@ impl Desk {
             self.limits.open(self.setup.limits);
         }
         let limits = self.setup.limits;
-        let summary = if matches!(&self.state, State::Ready(s) if s.study.stopped != wsolver::Stop::Target)
-        {
+        let missed =
+            matches!(&self.state, State::Ready(s) if s.study.stopped != wsolver::Stop::Target);
+        let summary = if let Some(compact) = limits.compact {
+            let schedule = model::schedule_name(compact.schedule());
+            if missed {
+                Some((format!("Compact · {schedule} · Provisional"), GOLD))
+            } else {
+                Some((
+                    format!("Compact · {schedule} · {} MiB", limits.max_memory_mb),
+                    MINT,
+                ))
+            }
+        } else if missed {
             Some(("Provisional strategy".to_owned(), GOLD))
         } else if !limits.is_default() {
             Some((
@@ -328,6 +339,11 @@ impl Desk {
             State::Running { started, input, .. } => {
                 let message = if **input != self.setup {
                     "Settings changed. This result will be discarded. Solve again when the current job finishes.".into()
+                } else if input.limits.compact.is_some() {
+                    format!(
+                        "Compact solver · {} s limit including setup. Only a fully measured strategy can be shown.",
+                        input.limits.max_seconds
+                    )
                 } else {
                     format!(
                         "The solver checks its {}-second limit after each iteration. Setup and reporting can add time.",
@@ -355,8 +371,10 @@ impl Desk {
         );
         let tip = if !self.parents.is_empty() && matches!(self.state, State::Failed(_)) {
             "Adjust bet sizes or solve settings here, or go back to the previous street to try a different card. Your earlier solution is still available."
+        } else if matches!(self.state, State::Failed(_)) && self.setup.limits.compact.is_some() {
+            "If the spot exceeds your budget, try Share equivalent in Solve settings, raise the memory limit or use fewer bet sizes."
         } else if matches!(self.state, State::Failed(_)) && !self.setup.limits.is_default() {
-            "If the tree exceeds your budget, try compact tables in Solve settings or fewer bet sizes. Estimate again before solving."
+            "If the tree exceeds your budget, try reduced tables in Solve settings or fewer bet sizes. Estimate again before solving."
         } else {
             "Use 3 to 5 cards, for example Qs 9h 4d. Suits are s, h, d and c. For ranges, try 22+, AJs+, KQo, 76s:0.5."
         };

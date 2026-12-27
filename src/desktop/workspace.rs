@@ -6,7 +6,7 @@ mod tools;
 
 use super::{Desk, Focus, Session, State, library, paint::*, saved::Shelf, solutions};
 use eframe::egui::*;
-use wsolver::Stop;
+use wsolver::{Stop, navigation::Method, postflop::sharing::Mode};
 
 #[derive(Default, PartialEq, Clone, Copy, Hash, Debug)]
 enum Page {
@@ -393,6 +393,15 @@ fn status(ui: &Ui, area: Rect, state: &State) {
     let end = area.right_center() + vec2(0., 9.);
     p.circle_filled(title + vec2(11., 0.), 4., col);
     let outcome = if matches!(study.stopped, Stop::Target) {
+        if let Method::Compact(info) = study.solved.method() {
+            right(
+                ui,
+                pos2(area.right() - 10., title.y),
+                format!("Compact · {}", super::model::schedule_name(info.schedule)),
+                12.,
+                MUTED,
+            );
+        }
         reason
     } else {
         right(ui, pos2(area.right() - 10., title.y), reason, 12., MUTED);
@@ -409,6 +418,10 @@ fn status(ui: &Ui, area: Rect, state: &State) {
         Stroke::new(1.7, MUTED),
     ));
     Popup::menu(&b).frame(Frame::new().inner_margin(17).corner_radius(12).fill(PANEL).stroke(Stroke::new(1.,LINE))).show(|ui|{
+        if let Method::Compact(info) = study.solved.method() {
+            compact_details(ui, info, study.solved.tree().spot().target_exploitability, &gap, reason, col);
+            return;
+        }
         let (_,r)=ui.allocate_space(vec2(272.,132.));
         let min=r.min;
         heading(ui,min+vec2(0.,9.),"Solve details",18.,TEXT);
@@ -417,4 +430,82 @@ fn status(ui: &Ui, area: Rect, state: &State) {
         label(ui,min+vec2(0.,42.),format!("{} iterations   ·   Est. {memory}",study.iterations),14.,TEXT);
         paragraph(ui,r.with_min_y(r.top()+66.),format!("{gap}. This estimates how much a player can gain by adjusting to the other strategy. Smaller is closer to equilibrium."), MUTED);
     });
+}
+
+fn compact_details(
+    ui: &mut Ui,
+    info: &wsolver::navigation::CompactInfo,
+    target: f32,
+    gap: &str,
+    reason: &str,
+    color: Color32,
+) {
+    let (_, r) = ui.allocate_space(vec2(350., 235.));
+    let schedule = super::model::schedule_name(info.schedule);
+    let pos = |y| r.min + vec2(0., y);
+    heading(
+        ui,
+        pos(9.),
+        format!("Compact solver · {schedule}"),
+        18.,
+        TEXT,
+    );
+    right(ui, r.right_top() + vec2(0., 9.), reason, 14., color);
+    let target = if !(0.001..1000.).contains(&target) {
+        format!("{target:.2e}")
+    } else {
+        target.to_string()
+    };
+    heading(
+        ui,
+        pos(42.),
+        format!("{gap}   ·   Target {target}%"),
+        15.,
+        color,
+    );
+    let progress = info.progress;
+    let unit = if progress.iterations == 1 {
+        "iteration"
+    } else {
+        "iterations"
+    };
+    label(
+        ui,
+        pos(67.),
+        format!(
+            "{} {unit}   ·   {:.3} s to checkpoint",
+            progress.iterations, progress.seconds
+        ),
+        14.,
+        TEXT,
+    );
+    let sharing = match (info.requested, info.storage) {
+        (Mode::Physical, _) => "Kept separate as requested",
+        (Mode::Suits, Mode::Physical) => "Requested, none eligible",
+        (Mode::Suits, Mode::Suits) => "Requested and used",
+    };
+    let memory = |bytes| super::limits::memory(bytes as f64 / 1048576.);
+    for (i, (name, value)) in [
+        ("Suit sharing", sharing.to_owned()),
+        ("Training tables", memory(info.payload_bytes)),
+        (
+            "Tables without sharing",
+            memory(info.physical_payload_bytes),
+        ),
+        ("Solver estimate", memory(info.estimated_bytes)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = 104. + i as f32 * 28.;
+        label(ui, pos(y), name, 14., MUTED);
+        right(ui, pos2(r.right(), pos(y).y), value, 14., TEXT);
+    }
+    label(
+        ui,
+        pos(224.),
+        "Includes reports. The app can use more memory.",
+        14.,
+        MUTED,
+    );
 }
