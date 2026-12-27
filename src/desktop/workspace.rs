@@ -1,4 +1,5 @@
 mod equity;
+mod home;
 mod review;
 mod tools;
 
@@ -9,6 +10,7 @@ use wsolver::Stop;
 #[derive(Default, PartialEq, Clone, Copy, Hash, Debug)]
 enum Page {
     #[default]
+    Home,
     Study,
     Practice,
     Library,
@@ -37,7 +39,19 @@ impl eframe::App for Desk {
         let bar = screen.with_max_y(screen.top() + top);
         let body = screen.shrink(gap).with_min_y(bar.bottom() + 6.);
         self.workspace.header(ui, bar, &mut self.state);
+        let busy = matches!(self.state, State::Running { .. });
+        let mut open = None;
         match self.workspace.page {
+            Page::Home => {
+                let (page, start) = home::show(ui, body, gap, &self.setup, &self.state);
+                if let Some(page) = page {
+                    self.workspace.visit(page, &mut self.state);
+                    ui.ctx().request_discard("Open workspace");
+                }
+                if library::first::show(ui, start, busy) {
+                    open = Some((library::CATCH.setup(), Some(&library::CATCH)));
+                }
+            }
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
             Page::Tools => self
                 .workspace
@@ -66,28 +80,59 @@ impl eframe::App for Desk {
                 calculator.show(ui, body, gap);
             }
             Page::Library => {
-                let busy = matches!(self.state, State::Running { .. });
-                if let Some((setup, lesson)) =
-                    library::show(ui, body, &mut self.workspace.shelf, busy)
-                {
-                    self.setup = setup;
-                    self.workspace.page = Page::Study;
-                    self.start(ui.ctx(), lesson);
-                }
+                open = library::show(ui, body, &mut self.workspace.shelf, busy);
             }
+        }
+        if let Some((setup, lesson)) = open {
+            self.setup = setup;
+            self.workspace.page = Page::Study;
+            self.start(ui.ctx(), lesson);
         }
         self.workspace.shelf.dialog(ui.ctx(), &self.setup);
     }
 }
 
+fn playable(state: &State) -> bool {
+    matches!(state, State::Ready(s) if !s.current().hands.is_empty())
+}
+
 impl Workspace {
+    fn visit(&mut self, page: Page, state: &mut State) {
+        self.page = page;
+        if page == Page::Library {
+            self.shelf.refresh();
+        }
+        if let State::Ready(s) = state
+            && s.practicing() != (page == Page::Practice)
+        {
+            s.toggle();
+        }
+    }
+
     fn header(&mut self, ui: &Ui, r: Rect, state: &mut State) {
         let p = ui.painter();
         let y = r.center().y;
-        brand(ui, pos2(r.left() + 22., y - 11.));
+        let mark = rect(r.left() + 11., y - 24., 154., 48.);
+        let home = hit(ui, mark, Page::Home);
+        home.widget_info(|| WidgetInfo::selected(Role::Tab, true, self.page == Page::Home, "Home"));
+        if home.clicked() {
+            self.visit(Page::Home, state);
+        }
+        let hot = home.hovered() || home.has_focus();
+        if hot {
+            p.rect_filled(mark, 9, PANEL);
+        }
+        brand(ui, pos2(r.left() + 22., y - 18.));
+        let color = if hot || self.page == Page::Home {
+            MINT
+        } else {
+            MUTED
+        };
+        icon(p, pos2(r.left() + 73., y + 13.), Page::Home, color);
+        heading(ui, pos2(r.left() + 84., y + 13.), "Home", 12., color);
         p.vline(r.left() + 174., y - 12. ..=y + 12., Stroke::new(1., LINE));
         p.hline(r.x_range(), r.bottom() - 3., Stroke::new(1., LINE));
-        let playable = matches!(state, State::Ready(s) if !s.current().hands.is_empty());
+        let playable = playable(state);
         if self.page == Page::Practice && !matches!(state, State::Ready(s) if s.practicing()) {
             self.page = Page::Study;
         }
@@ -157,15 +202,7 @@ impl Workspace {
                 p.text(tab.center(), Align2::CENTER_CENTER, name, bold(14.), color);
             }
             if !active && response.is_some_and(|b| b.clicked()) {
-                self.page = page;
-                if page == Page::Library {
-                    self.shelf.refresh();
-                }
-                if let State::Ready(s) = state
-                    && s.practicing() != (page == Page::Practice)
-                {
-                    s.toggle();
-                }
+                self.visit(page, state);
             }
         }
         if self.page == Page::Review {
@@ -184,7 +221,7 @@ impl Workspace {
                 14.,
                 MUTED,
             );
-        } else if self.page == Page::Tools {
+        } else if matches!(self.page, Page::Tools | Page::Home) {
             right(
                 ui,
                 pos2(r.right() - 24., y),
@@ -226,6 +263,16 @@ fn icon(p: &Painter, center: Pos2, page: Page, color: Color32) {
             for (x, h) in [(-7., 7.), (0., 15.), (7., 11.)] {
                 p.rect_filled(rect(at(x, 8.).x - 2., at(x, 8.).y - h, 4., h), 1, color);
             }
+        }
+        Page::Home => {
+            p.add(Shape::line(
+                vec![at(-6., 0.), at(0., -5.), at(6., 0.)],
+                line,
+            ));
+            p.add(Shape::line(
+                vec![at(-4., -1.), at(-4., 5.), at(4., 5.), at(4., -1.)],
+                line,
+            ));
         }
         Page::Study => {
             for x in [-5., 5.] {
