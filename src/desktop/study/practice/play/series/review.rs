@@ -41,7 +41,7 @@ pub(super) fn retry(
     label(
         ui,
         at + vec2(180., 0.),
-        "Same decision   ·   Your original score stays on the recap",
+        "Same decision   ·   Your recap and History stay unchanged",
         14.,
         MUTED,
     );
@@ -49,17 +49,35 @@ pub(super) fn retry(
     if key == Some(Key::Escape) || (button(ui, back, "Back to recap", None) && !repeating(ui)) {
         return true;
     }
-    if picked.is_some() {
-        if feedback(ui, r, row, false, *picked) {
+    let answer = row
+        .result
+        .as_ref()
+        .expect("Only graded boards offer retries");
+    if let Some(i) = *picked {
+        let start = result(ui, r, row, Some(i));
+        for (dy, title, index, loss) in [
+            (0., "Original", answer.picked, answer.grade.loss),
+            (84., "Retry", i, answer.loss(i)),
+        ] {
+            let at = start + vec2(0., dy);
+            heading(ui, at, title, 15., MUTED);
+            right(
+                ui,
+                pos2(r.right(), at.y),
+                format!("EV loss   {} bb", bb(loss.into())),
+                15.,
+                TEXT,
+            );
+            let choice = format!("{}  ·  {}", index + 1, answer.label(index));
+            value(ui, at + vec2(0., 30.), &choice, 290., TEXT);
+        }
+        let again = rect(start.x, start.y + 162., 300., 48.);
+        if button(ui, again, "Try again", Some(MINT)) && !repeating(ui) {
             *picked = None;
             ui.ctx().request_repaint();
         }
     } else {
-        let v = row
-            .result
-            .as_ref()
-            .expect("Only graded boards offer retries")
-            .view(row);
+        let v = answer.view(row);
         let controls = table(ui, r, &v, v.history.len());
         *picked = question(ui, controls, &v, key);
         if picked.is_some() {
@@ -69,7 +87,7 @@ pub(super) fn retry(
     false
 }
 
-pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool, retry: Option<usize>) -> bool {
+fn result(ui: &Ui, r: Rect, row: &Row, retry: Option<usize>) -> Pos2 {
     let p = r.min + vec2(0., 62.);
     let panel = r.with_min_y(p.y).with_max_y(p.y + 144.);
     ui.painter().rect_filled(panel, 14, WELL);
@@ -84,20 +102,18 @@ pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool, retry: Option<us
     let body = p + vec2(0., 180.);
     if let Ok(answer) = &row.result {
         let pick = retry.unwrap_or(answer.picked);
-        let loss = retry.map_or(answer.grade.loss, |i| {
-            answer.grade.best_ev - answer.values[i].ev
-        });
+        let loss = retry.map_or(answer.grade.loss, |i| answer.loss(i));
         let (title, color) = grade(loss);
         heading(ui, result, title, 23., color);
         let detail = format!("EV loss   {} bb", bb(loss.into()));
         value(ui, result + vec2(0., 38.), &detail, 280., TEXT);
         heading(ui, body, "Action", 16., MUTED);
-        let mix = right_x - 155.;
+        let mix = right_x - 218.;
         right(ui, pos2(mix, body.y), "Solver mix", 15., MUTED);
         right(
             ui,
             pos2(right_x - 32., body.y),
-            "Street EV (bb)",
+            "EV from street start (bb)",
             15.,
             MUTED,
         );
@@ -126,32 +142,6 @@ pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool, retry: Option<us
                 TEXT,
             );
         }
-        if retry.is_some() {
-            let start = pos2(result.x, body.y);
-            for (dy, title, i, amount) in [
-                (0., "Original", answer.picked, answer.grade.loss),
-                (84., "Retry", pick, loss),
-            ] {
-                let at = start + vec2(0., dy);
-                heading(ui, at, title, 15., MUTED);
-                right(
-                    ui,
-                    pos2(r.right(), at.y),
-                    format!("{} bb lost", bb(amount.into())),
-                    15.,
-                    TEXT,
-                );
-                value(
-                    ui,
-                    at + vec2(0., 30.),
-                    &format!("{}   {}", i + 1, answer.label(i)),
-                    290.,
-                    TEXT,
-                );
-            }
-            let again = rect(start.x, start.y + 162., 300., 48.);
-            return button(ui, again, "Try again", Some(MINT)) && !repeating(ui);
-        }
     } else if let Err(reason) = row.result {
         heading(ui, result, "Ungraded", 23., GOLD);
         label(
@@ -175,7 +165,12 @@ pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool, retry: Option<us
             MUTED,
         );
     }
-    let next = rect(right_x + 16., body.y + 40., 300., 50.);
+    pos2(result.x, body.y)
+}
+
+pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool) -> bool {
+    let start = result(ui, r, row, None);
+    let next = rect(start.x, start.y + 40., 300., 50.);
     let name = if last { "See recap" } else { "Next board" };
     let note = if last {
         "Review all five attempts."
@@ -248,6 +243,15 @@ pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>, step: &mut
         14.,
         MUTED,
     );
+    if n > 0 {
+        centered(
+            ui,
+            pos2(r.right() - 56., p.y + 102.),
+            "Click or press",
+            14.,
+            MUTED,
+        );
+    }
     let review = answers
         .filter(|(_, a)| a.grade.loss > CLOSE)
         .min_by(|(_, a), (_, b)| b.grade.loss.total_cmp(&a.grade.loss));
@@ -305,7 +309,7 @@ pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>, step: &mut
         }
     }
     let text = match review {
-        Some((i, _)) => format!("Try board {} again for the largest EV gap.", i + 1),
+        Some((i, _)) => format!("Board {} had the largest EV loss. Try it again.", i + 1),
         None if total > 0. => "All graded choices were within 0.01 bb of the top EV.".into(),
         None if n > 0 => "All graded choices matched the top EV.".into(),
         None => "No grades this time. Check the reasons above.".into(),

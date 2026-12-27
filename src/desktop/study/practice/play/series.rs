@@ -60,6 +60,11 @@ impl Answer {
         move_label(&priced(self.choices[i].action, self.price), i).0
     }
 
+    fn loss(&self, i: usize) -> f32 {
+        // Match Hand::choose before formatting or applying the Close threshold.
+        self.grade.best_ev - self.values[i].ev
+    }
+
     fn view<'a>(&'a self, row: &'a Row) -> View<'a> {
         View {
             phase: Phase::Hero,
@@ -292,7 +297,7 @@ impl Run {
                 let last = number == COUNT;
                 if stop {
                     self.step = Step::Recap;
-                } else if review::feedback(ui, r, &self.rows[number - 1], last, None) {
+                } else if review::feedback(ui, r, &self.rows[number - 1], last) {
                     if last {
                         self.step = Step::Recap;
                     } else {
