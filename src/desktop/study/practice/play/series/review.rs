@@ -61,7 +61,7 @@ pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool) -> bool {
             let area = rect(at.x, at.y - 20., right_x - at.x - 18., 41.);
             ui.painter().rect_filled(area, 8, WELL);
             if picked {
-                outline(ui, area, 8, color)
+                outline(ui, area, 8, color);
             }
             value(ui, at + vec2(14., 0.), name, 157., TEXT);
             if picked {
@@ -112,10 +112,20 @@ pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool) -> bool {
     paragraph(
         ui,
         rect(next.left(), next.bottom() + 70., next.width(), 100.),
-        "EV loss is the gap between your action and the highest average value in this model. Small gaps can change with more solving.",
+        if row.result.is_ok() {
+            "EV loss is the gap between your action and the highest average value in this model. Small gaps can change with more solving."
+        } else {
+            "Each board uses the same Study settings. To adjust them, return to Practice and open Study."
+        },
         MUTED,
     );
-    button(ui, next, name, Some(MINT)) && !repeating(ui)
+    // A quick failure puts Next board back under the same pointer.
+    button(ui, next, name, Some(MINT))
+        && !repeating(ui)
+        && !ui.input(|i| {
+            i.pointer.button_double_clicked(PointerButton::Primary)
+                || i.pointer.button_triple_clicked(PointerButton::Primary)
+        })
 }
 
 pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>) -> bool {
@@ -134,7 +144,7 @@ pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>) -> bool {
     );
     label(ui, p + vec2(0., 56.), summary, 16., MUTED);
     let loss = if n == 0 {
-        "No graded loss".to_owned()
+        "EV loss unavailable".to_owned()
     } else {
         format!("Total EV loss   {} bb", bb(total))
     };
@@ -206,15 +216,15 @@ pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>) -> bool {
         }
     }
     let review = answers
-        .filter(|(_, a)| a.grade.loss > 0.)
-        .max_by(|(_, a), (_, b)| a.grade.loss.total_cmp(&b.grade.loss));
+        .filter(|(_, a)| a.grade.loss > CLOSE)
+        .min_by(|(_, a), (_, b)| b.grade.loss.total_cmp(&a.grade.loss));
     let text = match review {
         Some((i, a)) => {
             let best = a
                 .values
                 .iter()
                 .find(|(_, ev)| *ev == a.grade.best_ev)
-                .unwrap();
+                .expect("Grade and actions share the same report row");
             format!(
                 "Review board {} first   ·   {} had the highest EV at {} bb.",
                 i + 1,
@@ -222,6 +232,7 @@ pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>) -> bool {
                 bb(best.1.into())
             )
         }
+        None if total > 0. => "All graded choices were within 0.01 bb of the top EV.".into(),
         None if n > 0 => "All graded choices matched the top EV.".into(),
         None => "No grades this time. Check the reasons above.".into(),
     };
@@ -235,7 +246,7 @@ pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>) -> bool {
     label(
         ui,
         r.left_bottom() - vec2(0., 24.),
-        "Loss compares model values. Close means within 0.01 bb. Boards can repeat.",
+        "Close means within 0.01 bb of the top EV. Boards can repeat.",
         14.,
         MUTED,
     );

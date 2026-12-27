@@ -1,4 +1,4 @@
-//! A single Study decision on each draw. Only public, answered rows survive a question.
+//! One fresh solve per attempt. The recap keeps only the cards shown and the feedback.
 mod review;
 use super::*;
 use chop_solver::cards::card_name;
@@ -11,7 +11,10 @@ pub(super) struct Run {
 }
 
 enum Step {
-    Working(thread::JoinHandle<Result<Question, Row>>, bool),
+    Working {
+        job: thread::JoinHandle<Result<Question, Row>>,
+        stopping: bool,
+    },
     Asking(Question),
     Feedback,
     Recap,
@@ -114,7 +117,12 @@ impl Run {
     fn next(&mut self, study: &Study, index: usize) {
         let source = study.solved.clone();
         match thread::Builder::new().spawn(move || Question::draw(&source, index)) {
-            Ok(worker) => self.step = Step::Working(worker, false),
+            Ok(worker) => {
+                self.step = Step::Working {
+                    job: worker,
+                    stopping: false,
+                }
+            }
             Err(_) => self
                 .rows
                 .push(Row::skipped(vec![], "Could not start the local solve.")),
@@ -137,8 +145,8 @@ impl Run {
             MUTED,
         );
         let stop = key == Some(Key::Escape)
-            || (!matches!(self.step, Step::Working(_, true))
-                && !matches!(self.step,Step::Feedback if number==COUNT)
+            || (!matches!(self.step, Step::Working { stopping: true, .. })
+                && self.rows.len() < COUNT
                 && button(
                     ui,
                     rect(r.right() - 132., r.top(), 132., 36.),
@@ -147,7 +155,7 @@ impl Run {
                 )
                 && !repeating(ui));
         match &mut self.step {
-            Step::Working(job, stopping) => {
+            Step::Working { job, stopping } => {
                 *stopping |= stop;
                 let message = if *stopping {
                     "Stopping after this solve · No grade"
@@ -170,7 +178,10 @@ impl Run {
                     ui.ctx().request_repaint_after(Duration::from_millis(40));
                     return false;
                 }
-                let Step::Working(job, stop) = std::mem::replace(&mut self.step, Step::Feedback)
+                let Step::Working {
+                    job,
+                    stopping: stop,
+                } = std::mem::replace(&mut self.step, Step::Feedback)
                 else {
                     unreachable!()
                 };
@@ -186,7 +197,7 @@ impl Run {
                         .push(Row::skipped(vec![], "The local solve could not finish.")),
                 }
                 if stop {
-                    self.step = Step::Recap
+                    self.step = Step::Recap;
                 }
             }
             Step::Asking(q) => {
