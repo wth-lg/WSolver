@@ -414,3 +414,54 @@ fn price(
 
     Ok(Some(net))
 }
+
+#[cfg(test)]
+#[test]
+fn turn_response_combines_both_hidden_rivers() {
+    use crate::table::{
+        Action::{Call, Check, RaiseTo},
+        Game, Menu,
+        deals::streets::exact,
+        streets::Postflop,
+        train::Options,
+    };
+    let game = Game {
+        stacks: vec![10, 10],
+        button: 0,
+        small_blind: 1,
+        big_blind: 2,
+        ante: 0,
+        raises: vec![],
+        allow_limps: true,
+    };
+    let post = Postflop {
+        turn: vec![Menu {
+            to: vec![],
+            all_in: true,
+        }],
+        ..Default::default()
+    };
+    let tree = Tree::new(&game, &post, 32).unwrap();
+    let cancel = AtomicBool::new(false);
+    let rivers = [("2c3d4h7s8s", 1.), ("2c3d4h7sKh", 1.)];
+    let deals = exact(&["AcAh", "KcKs"], &rivers, 1, &cancel)
+        .unwrap()
+        .unwrap();
+    let plan = Plan::new(&tree, &deals, 1, 8, &cancel).unwrap().unwrap();
+    let options = Options {
+        max_iterations: 1,
+        ..Default::default()
+    };
+    let report = plan.solve(options, &cancel).unwrap().unwrap();
+    let turn = tree
+        .replay(&[(0, Call), (1, Check), (1, RaiseTo(8))])
+        .unwrap();
+    let row = plan.row(turn.index(), 0).unwrap();
+    assert_eq!(row.index, plan.row(turn.index(), 1).unwrap().index);
+    let hand = report.row(row.index).unwrap();
+    assert_eq!(hand.reach(), 0.25);
+    assert_eq!(hand.action_ev.unwrap(), &[-2., 0.]);
+    // Against uniform play the button calls a shove for zero, or shoves
+    // after a check for one tick. Each line occurs half the time.
+    assert_eq!(report.seats[0].best_response_ev, 0.5);
+}
