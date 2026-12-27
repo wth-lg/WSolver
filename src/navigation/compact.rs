@@ -30,6 +30,19 @@ pub struct CompactInfo {
     pub progress: Progress,
 }
 
+impl CompactInfo {
+    pub(super) fn estimate(&self, tree_nodes: usize, budget_mb: usize) -> Estimate {
+        let mib = |bytes: usize| bytes as f64 / (1 << 20) as f64;
+        Estimate {
+            tree_nodes,
+            cells_mb: mib(self.payload_bytes),
+            total_mb: mib(self.estimated_bytes),
+            fits: self.estimated_bytes <= budget_mb << 20,
+            seconds_per_iteration: self.progress.seconds / f64::from(self.progress.iterations),
+        }
+    }
+}
+
 impl Tree {
     /// Train this street once with the compact trainer. The sharing choice is
     /// independent of the native `Spot::isomorphism` setting. The input spot
@@ -75,14 +88,7 @@ impl Tree {
             estimated_bytes: outcome.estimated_bytes,
             progress,
         };
-        let mib = |bytes: usize| bytes as f64 / (1 << 20) as f64;
-        let estimate = Estimate {
-            tree_nodes: physical.physical_nodes,
-            cells_mb: mib(payload_bytes),
-            total_mb: mib(info.estimated_bytes),
-            fits: info.estimated_bytes <= spot.max_memory_mb << 20,
-            seconds_per_iteration: progress.seconds / f64::from(progress.iterations),
-        };
+        let estimate = info.estimate(physical.physical_nodes, spot.max_memory_mb);
         let solution = Solution {
             stopped: outcome.stopped,
             iterations: progress.iterations,
@@ -104,7 +110,11 @@ impl Tree {
 
     // Uniformly tiny inputs may have been rescaled in the trainer's layout.
     // Distribution and play must see the caller's exact hands in every report.
-    fn check_compact_rows(&self, solution: &Solution, cancel: &AtomicBool) -> Result<(), String> {
+    pub(super) fn check_compact_rows(
+        &self,
+        solution: &Solution,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
         let board = parse_board(&self.spot.board)?;
         for (seat, text) in [&self.spot.oop_range, &self.spot.ip_range]
             .into_iter()
