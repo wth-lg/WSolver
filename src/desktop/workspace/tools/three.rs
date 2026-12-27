@@ -62,7 +62,7 @@ impl Draft {
         );
         field(
             rect(r.right() - stack, y, stack, 30.),
-            "Pot (bb)",
+            "Start pot (bb)",
             &mut self.pot,
             false,
         );
@@ -228,7 +228,7 @@ impl Three {
         paragraph(
             ui,
             r.with_min_y(r.bottom() - 64.),
-            "Use four cards to include all river runouts or five to study just the river. All seats share the same opening sizes. Stacks can cap bets at all-in. The tree budget is 128 MiB.",
+            "Enter four cards for the turn or five for the river. Each seat can win the starting pot. No prior side pots or tournament payouts. Bets near the effective stack go all-in. The tree budget is 128 MiB.",
             MUTED,
         );
     }

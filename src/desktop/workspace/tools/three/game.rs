@@ -140,13 +140,29 @@ fn number(text: &str, name: &str) -> Result<f32, String> {
         .ok_or_else(|| format!("Enter a number for {name}."))
 }
 
-fn bets(text: &str, street: &str) -> Result<Vec<f32>, String> {
-    let mut sizes = Vec::new();
+// The native three-player tree drops chip amounts at or below this
+// threshold and merges sizes closer than this. The smallest pot on either
+// street is the starting pot. Stack caps can still turn both bets into a shove.
+const CHIP_EPS: f32 = 0.001;
+
+fn bets(text: &str, street: &str, pot: f32) -> Result<Vec<f32>, String> {
+    let mut sizes = Vec::<f32>::new();
     for item in text.split(',') {
         let pct = number(item, street)?;
         if pct < 1. || sizes.len() == 2 || sizes.contains(&pct) {
             return Err(format!(
                 "Enter one or two different {street} of at least 1% each."
+            ));
+        }
+        let amount = pct / 100. * pot;
+        if !amount.is_finite()
+            || amount <= CHIP_EPS
+            || sizes
+                .iter()
+                .any(|&size| (size / 100. * pot - amount).abs() < CHIP_EPS)
+        {
+            return Err(format!(
+                "Choose {street} over {CHIP_EPS} bb and at least {CHIP_EPS} bb apart at the starting pot."
             ));
         }
         sizes.push(pct);
@@ -167,11 +183,23 @@ impl Draft {
         let mut hands = [Vec::new(), Vec::new(), Vec::new()];
         for (i, rows) in hands.iter_mut().enumerate() {
             spot.stacks[i] = number(&self.stacks[i], &format!("Seat {} stack", i + 1))?;
-            let combos = parse_range(&spot.ranges[i], &board)
-                .map_err(|e| format!("Seat {} range — {e}", i + 1))?;
+            if spot.stacks[i] > 0. && spot.stacks[i] <= CHIP_EPS {
+                return Err(format!(
+                    "Use zero for an all-in seat or a stack over {CHIP_EPS} bb for Seat {}.",
+                    i + 1
+                ));
+            }
+            let combos = parse_range(&spot.ranges[i], &board).map_err(|e| {
+                let error = if e.len() > 180 {
+                    "Use comma-separated hands such as KK,AKs:0.5."
+                } else {
+                    &e
+                };
+                format!("Seat {} range — {error}", i + 1)
+            })?;
             if combos.is_empty() {
                 return Err(format!(
-                    "Seat {} needs a hand that doesn’t share a board card.",
+                    "Give Seat {} a positive-weight hand that doesn’t share a board card.",
                     i + 1
                 ));
             }
@@ -188,10 +216,13 @@ impl Draft {
             }
         }
         spot.pot = number(&self.pot, "starting pot")?;
-        spot.river.bet = bets(&self.river, "river bets")?;
+        if spot.pot <= 0. {
+            return Err("Enter a positive starting pot in bb.".into());
+        }
+        spot.river.bet = bets(&self.river, "river bets", spot.pot)?;
         if board.len() == 4 {
             let mut turn = spot.river.clone();
-            turn.bet = bets(&self.turn, "turn bets")?;
+            turn.bet = bets(&self.turn, "turn bets", spot.pot)?;
             spot.turn = Some(turn);
         }
         spot.raise_cap = 0;

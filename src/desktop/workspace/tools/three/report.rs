@@ -125,9 +125,9 @@ impl Report {
             );
         }
         let note = if turn {
-            "Browse turn actions only. EV includes all rivers and bets."
+            "Browse turn actions only. EV includes river cards and play."
         } else {
-            "No prior side pots. Bets near the effective stack go all-in."
+            "No prior side pots. Bets at 95% of the effective stack or more merge into one all-in."
         };
         paragraph(ui, b.with_min_y(b.top() + 45. + w * 1.36), note, MUTED);
 
@@ -199,7 +199,7 @@ impl Report {
         paragraph(
             ui,
             table.with_min_y(y + 11.),
-            "Gain is the extra EV one seat could earn by changing play alone. A low mean doesn’t prove equilibrium.",
+            "Gain is what one seat can add alone, as a % of the starting pot. A low mean doesn’t prove equilibrium.",
             MUTED,
         );
     }
@@ -347,6 +347,7 @@ impl Report {
             20.,
             TEXT,
         );
+        right(ui, pos2(r.right(), y - 11.), &combo.cards, 16., TEXT);
         let status = if live {
             "Live hand"
         } else if !node.combos.iter().any(available) {
@@ -354,7 +355,7 @@ impl Report {
         } else if combo.reach <= 0. {
             "Hand never reaches this decision"
         } else {
-            "No reliable EV against these ranges"
+            "Too little compatible reach for EV"
         };
         label(
             ui,
@@ -408,7 +409,7 @@ impl Report {
         let note = if live {
             "EV is net of chips put in since the start of this spot."
         } else {
-            "Blockers or too little reach can leave a hand without EV."
+            "Cards may clash with other hands, or this line may be too rare."
         };
         label(ui, pos2(x, r.bottom() - 10.), note, 13., MUTED);
         None
