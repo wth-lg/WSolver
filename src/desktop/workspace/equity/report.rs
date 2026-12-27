@@ -11,7 +11,7 @@ const SEATS: [&str; 2] = ["First seat", "Second seat"];
 
 enum Game {
     Holdem(equity::Equity),
-    Omaha(omaha::Equity),
+    Omaha(omaha::Equity, [Vec<omaha::Selection>; 2]),
 }
 
 pub struct Report {
@@ -25,8 +25,16 @@ impl Report {
     pub fn holdem(data: equity::Equity) -> Self {
         Self::new(Game::Holdem(data))
     }
-    pub fn omaha(data: omaha::Equity) -> Self {
-        Self::new(Game::Omaha(data))
+    pub fn omaha(data: omaha::Equity) -> Result<Self, String> {
+        let choices = |player: &omaha::Player| {
+            player
+                .combos
+                .iter()
+                .map(|row| omaha::best_five(&data.board, row.hand.cards))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let best = [choices(&data.players[0])?, choices(&data.players[1])?];
+        Ok(Self::new(Game::Omaha(data, best)))
     }
     fn new(game: Game) -> Self {
         Self {
@@ -41,7 +49,7 @@ impl Report {
         let summary = r.with_max_y(r.top() + if gap < 15. { 157. } else { 172. });
         let data = [0, 1].map(|i| match &self.game {
             Game::Holdem(e) => (e.players[i].overall, e.players[i].combos.len()),
-            Game::Omaha(e) => (e.players[i].overall, e.players[i].combos.len()),
+            Game::Omaha(e, _) => (e.players[i].overall, e.players[i].combos.len()),
         });
         if let Some(seat) = overview(ui, summary, data, self.seat)
             && seat != self.seat
@@ -85,7 +93,7 @@ impl Report {
                 let len = group.partition_point(|c| class_index(c.hand.cards) == row.hand);
                 detail(ui, right, row, &group[..len], &mut self.selected);
             }
-            Game::Omaha(e) => {
+            Game::Omaha(e, choices) => {
                 let hands = &e.players[self.seat].combos;
                 heading(ui, left.min + vec2(0., 12.), "Omaha hands", 19., TEXT);
                 right_label(ui, left, 12., format!("{} live", hands.len()));
@@ -101,14 +109,23 @@ impl Report {
                     "Deal share counts weighted matchups after removing hands that share a card with the board or the other player.",
                     MUTED,
                 );
-                best(ui, right, &e.board, &hands[self.selected]);
+                best(
+                    ui,
+                    right,
+                    choices[self.seat][self.selected],
+                    &hands[self.selected],
+                );
             }
         }
     }
 }
 
 fn pct(value: f64) -> String {
-    format!("{:.2}%", value * 100.)
+    if value > 0. && value < 0.00005 {
+        "<0.01%".into()
+    } else {
+        format!("{:.2}%", value * 100.)
+    }
 }
 
 fn overview(ui: &Ui, r: Rect, players: [(Outcome, usize); 2], seat: usize) -> Option<usize> {
@@ -119,7 +136,7 @@ fn overview(ui: &Ui, r: Rect, players: [(Outcome, usize); 2], seat: usize) -> Op
     right(
         ui,
         r.right_top() + vec2(0., 10.),
-        "No betting   ·   Equity counts wins plus half of ties",
+        "Select a seat   ·   No betting   ·   Each tie earns half the pot",
         14.,
         MUTED,
     );
@@ -296,7 +313,11 @@ fn detail(ui: &mut Ui, r: Rect, group: &Row<usize>, hands: &[Row<Combo>], select
     label(
         ui,
         pos + vec2(70., 14.),
-        format!("{} live", hands.len()),
+        format!(
+            "{} {}",
+            hands.len(),
+            if hands.len() == 1 { "combo" } else { "combos" }
+        ),
         14.,
         MUTED,
     );
@@ -315,7 +336,7 @@ fn detail(ui: &mut Ui, r: Rect, group: &Row<usize>, hands: &[Row<Combo>], select
     label(
         ui,
         pos + vec2(0., 76.),
-        format!("{} of legal deals", pct(group.reach)),
+        format!("{} of deals after card removal", pct(group.reach)),
         14.,
         MUTED,
     );
@@ -383,33 +404,40 @@ fn combo_table<T>(
             .id_salt(("equity list", cards(&hands[0].hand).0)),
     );
     child.shrink_clip_rect(start);
-    ScrollArea::vertical().show_rows(&mut child,33.,hands.len(),|ui,visible|{
+    ScrollArea::vertical().show_rows(&mut child, 33., hands.len(), |ui, visible| {
         for i in visible {
-            let row=&hands[i];
-            let (hand,weight)=cards(&row.hand);
-            let (_,tile)=ui.allocate_space(vec2(width,33.));
-            let b=hit(ui,tile,("equity combo",i));
-            if b.clicked(){*selected=i;}
-            let p=ui.painter();
-            if *selected==i || b.hovered() || b.has_focus() {
-                p.rect_filled(tile,6,if *selected==i {rgb(33,69,74)}else{LINE});
+            let row = &hands[i];
+            let (hand, weight) = cards(&row.hand);
+            let (_, tile) = ui.allocate_space(vec2(width, 33.));
+            let b = hit(ui, tile, ("equity combo", i));
+            if b.clicked() {
+                *selected = i;
             }
-            let org=tile.left_center();
-            for (j,pair) in hand.as_chunks::<2>().0.iter().enumerate(){
-                combo(ui,rect(org.x+4.+j as f32*56.,org.y-15.,56.,30.),*pair);
+            let p = ui.painter();
+            if *selected == i || b.hovered() || b.has_focus() {
+                let fill = if *selected == i { rgb(33,69,74) } else { LINE };
+                p.rect_filled(tile, 6, fill);
             }
-            for (col,value) in [weight,row.reach,row.outcome.equity()].into_iter().enumerate() {
-                right(ui,org+vec2(xs[col+1],0.),pct(value),13.,if col==2{MINT}else{TEXT});
+            let org = tile.left_center();
+            for (j, pair) in hand.as_chunks::<2>().0.iter().enumerate() {
+                let slot = rect(org.x + 4. + j as f32 * 56., org.y - 15., 56., 30.);
+                combo(ui, slot, *pair);
             }
-            let name=hand.iter().copied().map(card_name).collect::<String>();
-            b.on_hover_text(format!("{name}   ·   Input weight {weight}\nDeal share counts weighted matchups after card removal."));
+            let values = [weight, row.reach, row.outcome.equity()];
+            for (col, value) in values.into_iter().enumerate() {
+                let color = if col == 2 { MINT } else { TEXT };
+                right(ui, org + vec2(xs[col+1],0.), pct(value), 13., color);
+            }
+            let name = hand.iter().copied().map(card_name).collect::<String>();
+            b.on_hover_text(format!(
+                "{name}   ·   Input weight {weight}\nDeal share counts weighted matchups after card removal."
+            ));
         }
     });
 }
 
-fn best(ui: &Ui, r: Rect, board: &[Card], row: &Row<omaha::Combo>) {
+fn best(ui: &Ui, r: Rect, choice: omaha::Selection, row: &Row<omaha::Combo>) {
     use omaha::Category::*;
-    let choice = omaha::best_five(board, row.hand.cards).expect("legal Omaha hand");
     let name = match choice.category {
         HighCard => "High card",
         OnePair => "One pair",

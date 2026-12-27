@@ -120,7 +120,7 @@ impl Calculator {
             thread::spawn(move || {
                 let options = Options::default();
                 let result = if plo {
-                    omaha::calculate(&board, [&oop, &ip], options).map(Report::omaha)
+                    omaha::calculate(&board, [&oop, &ip], options).and_then(Report::omaha)
                 } else {
                     equity::calculate(&board, [&oop, &ip], options).map(Report::holdem)
                 };
@@ -143,7 +143,9 @@ impl Calculator {
             self.editor = None;
         }
         panel(ui, left);
-        self.form(ui, left.shrink(16.));
+        ui.push_id(("equity setup", self.plo), |ui| {
+            self.form(ui, left.shrink(16.))
+        });
         self.poll(ui.ctx());
         if let Some(Ok(report)) = &mut self.result {
             report.show(ui, main, gap);
