@@ -1,7 +1,10 @@
 //! When every deal leads to a forced showdown, cache exact OOP half-pot
 //! counts in place of the runout index. The opening board still handles folds.
 use super::{Board, Layout, NodeKind, Runouts};
-use crate::{equity::runouts::Index, postflop::Node};
+use crate::{
+    equity::{river::Terminal, runouts::Index},
+    postflop::Node,
+};
 use chop_solver::{eval::evaluate, range::Combo};
 
 // Bound both pair comparisons and rank evaluations per board.
@@ -34,7 +37,7 @@ impl Tables {
 
 // A one-action node on a later street is a forced check. Follow the
 // actual children to get this line's commitments, even after a called shove.
-fn settlement(nodes: &[Node], mut id: usize) -> Option<[f32; 2]> {
+pub(super) fn settlement(nodes: &[Node], mut id: usize) -> Option<[f32; 2]> {
     loop {
         id = match &nodes[id].kind {
             NodeKind::Chance {
@@ -129,12 +132,11 @@ impl Showdown {
         &self,
         hero: usize,
         reach: &[f32],
-        pot: f32,
-        nodes: &[Node],
-        id: usize,
+        terminal: Terminal,
         out: &mut [f32],
     ) -> Result<(), &'static str> {
-        let total = settlement(nodes, id).expect("validated forced showdown");
+        let total = terminal.committed;
+        let net_pot = f64::from(terminal.pot) - f64::from(terminal.deduction);
         let own = f64::from(total[hero]);
         let other = f64::from(total[1 - hero]);
         if !reach.iter().all(|w| w.is_finite() && *w >= 0.) {
@@ -155,9 +157,9 @@ impl Showdown {
                     continue;
                 }
                 let won = f64::from(if hero == 0 { score } else { self.units - score });
-                // A win earns pot + other, a loss costs own. Keep the
-                // pot separate so equal commitments cancel exactly on ties.
-                let net = f64::from(pot) * won + (other * won - own * (units - won));
+                // Charge the winner's share of the fee, half on ties.
+                // Equal commitments cancel exactly on tied boards.
+                let net = net_pot * won + (other * won - own * (units - won));
                 sum += f64::from(w) * net;
             }
             *value = (sum / units) as f32;
