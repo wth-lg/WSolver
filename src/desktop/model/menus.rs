@@ -4,8 +4,7 @@ use serde_json::{Value, json};
 use wsolver::navigation::{Kind, Tree};
 
 pub const STREETS: [&str; 3] = ["Flop", "Turn", "River"];
-// A fourth row would overlap the feedback in the compact Practice view.
-pub const MAX_ACTIONS: usize = 3;
+pub const MAX_ACTIONS: usize = 5;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

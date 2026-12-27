@@ -2,7 +2,7 @@
 //! reproduce the ranges. Reports omit hand text, identities, cards and ranges.
 use super::{
     Record, Street,
-    analysis::{Convergence, Grade, Limits, Request, grade_until},
+    analysis::{ActionValue, Convergence, Grade, Limits, Request, grade_until},
     review::{Decision, Observed},
 };
 use chop_solver::tree::Kind;
@@ -54,6 +54,11 @@ pub enum Status {
     Graded {
         ev_loss_bb: f64,
         convergence: Convergence,
+        // Keep the solver's exact menu in memory for a second attempt.
+        #[serde(skip)]
+        actions: Vec<ActionValue>,
+        #[serde(skip)]
+        observed_index: usize,
     },
     MissedTarget {
         convergence: Convergence,
@@ -245,9 +250,16 @@ fn evaluate(decision: &Decision, request: &Request, limits: &Limits, deadline: I
     }
     match result.grade {
         // Widen before serialization so JSON rows sum at the same precision as the totals.
-        Grade::Graded { ev_loss_bb, .. } => Status::Graded {
+        Grade::Graded {
+            ev_loss_bb,
+            actions,
+            observed_index,
+            ..
+        } => Status::Graded {
             ev_loss_bb: f64::from(ev_loss_bb),
             convergence,
+            actions,
+            observed_index,
         },
         Grade::NoGrade { .. } => Status::Unsupported {
             reason: "recorded action unavailable or insufficient reach",

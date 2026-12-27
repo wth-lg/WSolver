@@ -127,9 +127,14 @@ pub(super) fn detail(ui: &Ui, r: Rect, row: &Row) {
 
 fn root(ui: &Ui, r: Rect, values: &Root, caption: &str) {
     let p = r.left_top();
+    let (ev_y, caption_y, first_y, step) = if values.actions.len() > 4 {
+        (28., 46., 64., 18.)
+    } else {
+        (33., 55., 77., 20.)
+    };
     for i in 0..2 {
         let text = format!("{} EV   {:.3} bb", ["OOP", "IP"][i], values.ev[i]);
-        let at = p + vec2(190. * i as f32, 33.);
+        let at = p + vec2(190. * i as f32, ev_y);
         ui.painter().text(
             at,
             Align2::LEFT_CENTER,
@@ -138,10 +143,10 @@ fn root(ui: &Ui, r: Rect, values: &Root, caption: &str) {
             TEXT,
         );
     }
-    label(ui, p + vec2(0., 55.), caption, 13., MUTED);
+    label(ui, p + vec2(0., caption_y), caption, 13., MUTED);
     for (i, (a, prob)) in values.actions.iter().enumerate() {
         let (name, color) = action(a, i);
-        let at = p + vec2(190. * (i % 2) as f32, 77. + 20. * (i / 2) as f32);
+        let at = p + vec2(190. * (i % 2) as f32, first_y + step * (i / 2) as f32);
         ui.painter().text(
             at,
             Align2::LEFT_CENTER,

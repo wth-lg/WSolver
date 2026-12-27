@@ -164,13 +164,19 @@ pub fn brand(ui: &Ui, origin: Pos2) {
 
 pub fn action(a: &Action, i: usize) -> (String, Color32) {
     let n = chips(a.amount);
+    let size_color = match i {
+        1 if a.kind == Kind::Bet => GOLD,
+        3 => rgb(194, 159, 255),
+        4 => rgb(189, 224, 102),
+        _ => CORAL,
+    };
     match a.kind {
         Kind::Check => ("Check".into(), MINT),
         Kind::Call => (format!("Call {n}"), MINT),
         Kind::Fold => ("Fold".into(), BLUE),
-        Kind::Bet => (format!("Bet {n}"), if i == 1 { GOLD } else { CORAL }),
-        Kind::AllIn => (format!("All-in {n}"), CORAL),
-        Kind::Raise => (format!("Raise {n}"), CORAL),
+        Kind::Bet => (format!("Bet {n}"), size_color),
+        Kind::AllIn => (format!("All-in {n}"), size_color),
+        Kind::Raise => (format!("Raise {n}"), size_color),
     }
 }
 

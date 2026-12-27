@@ -25,10 +25,10 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
         return Some(index);
     }
 
-    let step = (r.width() + 8.) / native.choices.len() as f32;
+    let buttons = r.with_min_y(y + 69.);
     for choice in &native.choices {
         let i = choice.column;
-        let area = rect(x + i as f32 * step, y + 69., step - 8., 44.);
+        let area = action_slot(buttons, i, native.choices.len(), 44., 6.);
         let a = &node.actions[i];
         let (mut name, color) = action(a, i);
         if a.kind == Kind::Raise {

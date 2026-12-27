@@ -180,11 +180,15 @@ fn line(node: &Decision) -> String {
     if node.path.is_empty() {
         "Street start".into()
     } else {
-        node.path
-            .iter()
-            .map(|(_, name)| name.as_str())
-            .collect::<Vec<_>>()
-            .join(" › ")
+        // Two actions per row keep exact raise amounts inside the decision selector.
+        let mut text = String::new();
+        for (i, (_, name)) in node.path.iter().enumerate() {
+            if i > 0 {
+                text.push_str(if i == 2 { "\n" } else { " › " });
+            }
+            text.push_str(name);
+        }
+        text
     }
 }
 
@@ -243,14 +247,14 @@ impl Editor {
         let y = r.top();
         heading(
             ui,
-            pos2(x, y + 26.),
+            pos2(x, y + 22.),
             format!("Lock   ·   {}", node.position),
             18.,
             TEXT,
         );
         let path = line(node);
         ui.painter().text(
-            pos2(x, y + 51.),
+            pos2(x, y + 52.),
             Align2::LEFT_CENTER,
             &path,
             fit(ui, &path, 14., 276.),
@@ -311,14 +315,16 @@ impl Editor {
         }
         label(ui, pos2(x, y + 185.), "Always choose (bb)", 13., MUTED);
         right(ui, pos2(x + 276., y + 185.), "Or mix (%)", 13., MUTED);
+        let step = (170. / node.actions.len() as f32).min(55.);
+        let height = (step - 4.).min(34.);
         for (i, a) in node.actions.iter().enumerate() {
             let (name, color) = action(a, i);
-            let top = y + 202. + (170. / node.actions.len() as f32).min(55.) * i as f32;
+            let top = y + 202. + step * i as f32;
             ui.painter()
-                .rect_filled(rect(x, top + 5., 4., 24.), 2, color);
+                .rect_filled(rect(x, top + 5., 4., height - 10.), 2, color);
             if button(
                 ui,
-                rect(x + 10., top, 150., 34.),
+                rect(x + 10., top, 150., height),
                 &format!("{name} only"),
                 None,
             ) {
@@ -329,11 +335,11 @@ impl Editor {
             }
             changed |= ui
                 .put(
-                    rect(x + 176., top, 100., 34.),
+                    rect(x + 176., top, 100., height),
                     TextEdit::singleline(&mut self.fields[i])
                         .id(ui.make_persistent_id(("mix", i)))
                         .font(FontId::proportional(16.))
-                        .margin(Margin::symmetric(9, 7)),
+                        .margin(Margin::symmetric(9, 5)),
                 )
                 .changed();
         }

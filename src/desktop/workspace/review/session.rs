@@ -1,6 +1,7 @@
 //! Requests identify a record and a review decision within this import.
 //! The worker borrows no editor state. It returns the queue with its report.
 mod panel;
+mod retry;
 
 use super::*;
 use history::{
@@ -43,6 +44,7 @@ pub(super) struct Queue {
     seconds: Option<f64>,
     job: Option<Job>,
     report: Option<Report>,
+    retry: Option<retry::Drill>,
     error: Option<String>,
     scroll_to: Option<usize>,
 }
@@ -74,6 +76,7 @@ impl Queue {
 
     pub fn invalidate(&mut self) {
         self.report = None;
+        self.retry = None;
         self.error = None;
     }
 
@@ -179,10 +182,11 @@ impl Queue {
 }
 
 impl Table {
-    pub(super) fn session(&mut self, ui: &Ui, bar: Rect) {
+    pub(super) fn session(&mut self, ui: &mut Ui, bar: Rect) {
         self.grade.poll();
         self.queue.poll();
         if self.draft.is_some() {
+            self.queue.retry = None;
             self.queue.open = false;
             return;
         }
@@ -194,9 +198,17 @@ impl Table {
         if !q.open {
             return;
         }
+        // Suppress the rest of Review, including the recorded action and any later cards.
+        if q.retry.is_some() {
+            ui.set_invisible();
+        }
         let modal = Modal::new(Id::unique("review session"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
-            .backdrop_color(Color32::from_black_alpha(185))
+            .backdrop_color(if q.retry.is_some() {
+                BG
+            } else {
+                Color32::from_black_alpha(185)
+            })
             .show(ui.ctx(), |ui| {
                 q.draw(ui, &self.hands, self.source, self.grade.busy())
             });
@@ -229,7 +241,7 @@ impl Table {
             q.inspected = Some(i);
             q.open = false;
         } else if modal.should_close() && !q.busy() {
-            q.open = false;
+            q.open = q.retry.take().is_some();
         }
     }
 }
