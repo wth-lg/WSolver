@@ -16,6 +16,7 @@ use wsolver::icm::{
     shove::{Limits, Spot, Utility},
 };
 
+const RANGE_BYTES: usize = 64 * 1024;
 type Reply = Result<Comparison, String>;
 
 struct Job {
@@ -27,8 +28,18 @@ struct Job {
 pub(super) struct PushFold {
     draft: Draft,
     job: Option<Job>,
-    result: Option<Reply>,
-    opened: bool,
+    screen: Screen,
+}
+
+#[derive(Default)]
+enum Screen {
+    #[default]
+    Initial,
+    Draft,
+    Running,
+    Cancelled,
+    Failed(String),
+    Ready(Box<Comparison>),
 }
 
 #[derive(Clone)]
@@ -105,6 +116,7 @@ impl Draft {
                 cancel,
             )
         };
+        // Solve sequentially so only one matrix of legal deals is resident.
         let chips = solve(Utility::Chips, targets[0])?;
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
@@ -116,6 +128,7 @@ impl Draft {
             spot.active.map(|i| i + 1),
             spot.posts.map(|p| risk - p),
             targets,
+            payouts[0] == payouts.get(stacks.len() - 1).copied().unwrap_or(0.),
         )
     }
 
@@ -133,7 +146,7 @@ impl Draft {
         let mut changed = false;
         let mut error = None;
         let mut field = |ui: &mut Ui, r: Rect, name: &str, text: &mut String, limit: usize| {
-            changed |= fields::input(ui, r, name, text, limit == 65536);
+            changed |= fields::input(ui, r, name, text, limit == RANGE_BYTES);
             if text.len() > limit {
                 *text = String::new();
                 error = Some(format!("{name} was cleared. The limit is {limit} bytes."));
@@ -190,7 +203,7 @@ impl Draft {
                 rect(x, y, w, 43. + space),
                 title,
                 &mut self.ranges[i],
-                65536,
+                RANGE_BYTES,
             );
             y += 68. + space;
         }
@@ -211,14 +224,17 @@ impl Draft {
         label(
             ui,
             pos2(x, y + 50.),
-            "Stop at both seats’ gain target.",
+            "Target gain per seat, per deal",
             13.,
             MUTED,
         );
         label(
             ui,
             pos2(x, y + 70.),
-            "One worker  ·  5 s per model",
+            format!(
+                "One worker  ·  {} s per model",
+                Limits::default().time.as_secs()
+            ),
             13.,
             MUTED,
         );
@@ -235,7 +251,7 @@ impl PushFold {
             reply,
             cancel: cancel.clone(),
         });
-        self.result = None;
+        self.screen = Screen::Running;
         let ctx = ctx.clone();
         thread::spawn(move || {
             let _ = tx.send(draft.solve(&cancel));
@@ -251,7 +267,10 @@ impl PushFold {
             Err(TryRecvError::Empty) => return,
         };
         if !job.cancel.load(Ordering::Relaxed) {
-            self.result = Some(reply);
+            self.screen = match reply {
+                Ok(result) => Screen::Ready(Box::new(result)),
+                Err(error) => Screen::Failed(error),
+            };
         }
         self.job = None;
     }
@@ -268,7 +287,7 @@ impl PushFold {
             if let Some(job) = &self.job {
                 job.cancel.store(true, Ordering::Relaxed);
             }
-            self.result = edit.err().map(Err);
+            self.screen = edit.err().map_or(Screen::Draft, Screen::Failed);
         }
         let run = r.with_min_y(r.bottom() - 40.);
         if let Some(job) = &self.job {
@@ -276,32 +295,31 @@ impl PushFold {
                 heading(ui, run.left_center(), "Stopping…", 15., GOLD);
             } else if button(ui, run, "Cancel", Some(GOLD)) {
                 job.cancel.store(true, Ordering::Relaxed);
+                self.screen = Screen::Cancelled;
             }
-        } else if !self.opened || button(ui, run, "Compare", Some(MINT)) {
-            self.opened = true;
+        } else if matches!(self.screen, Screen::Initial) || button(ui, run, "Compare", Some(MINT)) {
             self.start(ui.ctx());
             ui.ctx().request_repaint();
         }
-        let (title, message, color) = match &mut self.result {
-            Some(Ok(result)) => return result.show(ui, rest, gap),
-            Some(Err(error)) if error.len() > 130 => (
+        let (title, message, color) = match &mut self.screen {
+            Screen::Ready(result) => return result.show(ui, rest, gap),
+            Screen::Failed(error) if error.len() > 130 => (
                 "Check both ranges",
                 "Use commas between hands. Weights must be between zero and one.",
                 CORAL,
             ),
-            Some(Err(error)) => ("Check your inputs", error.as_str(), CORAL),
-            None if self
-                .job
-                .as_ref()
-                .is_some_and(|job| !job.cancel.load(Ordering::Relaxed)) =>
-            {
-                (
-                    "Comparing strategies…",
-                    "Solving for chips first, then tournament prizes on this Mac.",
-                    GOLD,
-                )
-            }
-            None => (
+            Screen::Failed(error) => ("Check your inputs", error.as_str(), CORAL),
+            Screen::Running => (
+                "Comparing strategies…",
+                "Solving for chips first, then tournament prizes on this Mac.",
+                GOLD,
+            ),
+            Screen::Cancelled => (
+                "Comparison cancelled",
+                "Choose Compare to start again with these inputs.",
+                GOLD,
+            ),
+            Screen::Initial | Screen::Draft => (
                 "Ready to compare",
                 "Choose Compare to solve both models with the current inputs.",
                 MINT,
@@ -318,7 +336,7 @@ impl PushFold {
             ),
             (
                 "Compare the same hand",
-                "Chip EV measures expected chip changes. ICM converts stack changes to expected prizes assuming equal skill. Fold costs the post.",
+                "Chip EV measures expected chip changes. ICM converts stack changes to expected prizes assuming equal skill. Folding costs the posted chips.",
             ),
             (
                 "Measure the result",

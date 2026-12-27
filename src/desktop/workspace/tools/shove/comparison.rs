@@ -9,6 +9,7 @@ pub(super) struct Comparison {
     prices: [f64; 2],
     targets: [f64; 2],
     rows: [Vec<Row>; 2],
+    flat: bool,
     caller: bool,
     search: String,
     selected: usize,
@@ -95,6 +96,7 @@ impl Comparison {
         seats: [usize; 2],
         prices: [f64; 2],
         targets: [f64; 2],
+        flat: bool,
     ) -> Result<Self, String> {
         let [a, b] = &reports;
         Ok(Self {
@@ -103,6 +105,7 @@ impl Comparison {
             seats,
             prices,
             targets,
+            flat,
             caller: true,
             search: String::new(),
             selected: 0,
@@ -178,7 +181,11 @@ impl Comparison {
         paragraph(
             ui,
             r.with_min_y(y + 118.),
-            "Gain is the extra chip or prize value per deal if just that seat changes strategy. Idle stacks can benefit too. Small gains do not prove equilibrium.",
+            if self.flat {
+                "Every seat earns the same prize. All mixes have zero prize gain, so the ICM frequencies express no preference."
+            } else {
+                "Gain is what a seat can earn per deal by changing strategy alone, in chips or prize units. Idle seats can benefit too. Small gains do not prove equilibrium."
+            },
             MUTED,
         );
     }
@@ -222,12 +229,18 @@ impl Comparison {
             .iter()
             .filter(|h| h.keys.iter().any(|k| k.starts_with(&query)))
             .collect();
-        label(ui, pos2(x, y + 94.), "Hand", 13., MUTED);
+        label(
+            ui,
+            pos2(x, y + 94.),
+            format!("Hands  {}", found.len()),
+            13.,
+            MUTED,
+        );
         let cols = [x + r.width() * 0.61, r.right() - 10.];
         for (cx, title) in cols.into_iter().zip(["Chips", "ICM"]) {
             right(ui, pos2(cx, y + 94.), title, 13., MUTED);
         }
-        let list = r.with_min_y(y + 109.).with_max_y(r.bottom() - 27.);
+        let list = r.with_min_y(y + 109.).with_max_y(r.bottom() - 45.);
         let mut child = ui.new_child(
             UiBuilder::new()
                 .id_salt(("push list", role, &query))
@@ -269,13 +282,39 @@ impl Comparison {
                 }
             }
         });
-        label(
-            ui,
-            pos2(x, r.bottom() - 9.),
-            format!("{} hands   ·   Largest shifts first", found.len()),
-            13.,
-            MUTED,
+        if found.len() <= 2 && !found.is_empty() {
+            paragraph(
+                ui,
+                list.with_min_y(list.bottom() - 78.),
+                if self.caller {
+                    "Each rate shows how often the hand calls after a shove. The rest of the time it folds."
+                } else {
+                    "Each rate shows how often the hand shoves. The rest of the time it folds."
+                },
+                MUTED,
+            );
+        }
+        ui.painter()
+            .hline(r.x_range(), r.bottom() - 37., Stroke::new(1., LINE));
+        let ev_y = r.bottom() - 15.;
+        label(ui, pos2(x, ev_y), "Seat EV", 13., MUTED);
+        ui.interact(
+            r.with_min_y(r.bottom() - 36.),
+            ui.make_persistent_id("seat ev"),
+            Sense::hover(),
+        )
+        .on_hover_text(
+            "Expected change per legal deal for this seat’s whole range, including opening folds.",
         );
+        for (j, model) in self.reports.iter().enumerate() {
+            right(
+                ui,
+                pos2(cols[j], ev_y),
+                number(model.ev[role]),
+                13.,
+                [MINT, GOLD][j],
+            );
+        }
         if let Some(row) = found.get(self.selected) {
             inspect(
                 ui,
@@ -363,7 +402,16 @@ fn inspect(ui: &Ui, r: Rect, row: &Row, hands: [&Hand; 2], seat: usize, caller: 
         right(ui, pos2(end, cy(1)), pct(h.reach), 14., TEXT);
         let values = h.ev.map(|[fold, play]| [fold, play, play - fold]);
         for j in 0..3 {
-            let text = values.map_or_else(|| "—".into(), |v| number(v[j]));
+            let text = values.map_or_else(
+                || "—".into(),
+                |v| {
+                    if j == 2 && v[j] > 0. {
+                        format!("+{}", number(v[j]))
+                    } else {
+                        number(v[j])
+                    }
+                },
+            );
             right(
                 ui,
                 pos2(end, cy(j + 2)),
@@ -376,7 +424,7 @@ fn inspect(ui: &Ui, r: Rect, row: &Row, hands: [&Hand; 2], seat: usize, caller: 
     let note = if hands.iter().any(|h| h.ev.is_none()) {
         "A dash means no legal deal reaches this hand. Shared cards block deals."
     } else {
-        "EV measures changes from before posts. Reach includes card blockers and earlier actions. A positive difference favors playing."
+        "EV starts before posts. ICM estimates prizes at equal skill. Reach counts how often this hand gets here after blockers and prior actions."
     };
     paragraph(ui, r.with_min_y(r.bottom() - 52.), note, MUTED);
 }
