@@ -1,13 +1,16 @@
 //! Guided three-seat study. The flop and turn are fixed. Only the river forks.
 mod view;
-use crate::desktop::paint::*;
-use eframe::egui::{Rect, Ui, vec2};
 
-use super::play::{describe, percent};
+use super::{
+    Screen,
+    play::{describe, percent},
+};
+use crate::desktop::paint::*;
 use chop_solver::{
     cards::{Card, card_name, parse_board},
     equity::combo_cards,
 };
+use eframe::egui::{Rect, Ui, vec2};
 use std::sync::atomic::{AtomicBool, Ordering};
 use wsolver::table::{
     Action, Game, Menu,
@@ -69,6 +72,7 @@ struct Holding {
 }
 
 struct Choice {
+    action: Action,
     child: usize,
     name: String,
     probability: f64,
@@ -227,6 +231,7 @@ impl Explorer {
                         .map(|(j, (action, child))| {
                             let probability = hand.strategy[j];
                             Choice {
+                                action,
                                 child: child.index(),
                                 name: name(node, actor, action),
                                 probability,
@@ -291,7 +296,12 @@ impl Explorer {
                     c.child,
                     f.river,
                     mass,
-                    format!("Seat {}   ·   {}", actor + 1, c.name),
+                    format!(
+                        "Step {}   ·   Seat {}   ·   {}",
+                        self.line.len(),
+                        actor + 1,
+                        c.name
+                    ),
                 );
             }
             Page::Draw(draws) => {
@@ -305,14 +315,19 @@ impl Explorer {
                     f.node,
                     Some(d.card),
                     mass,
-                    format!("River dealt   ·   {}", d.name),
+                    format!(
+                        "Step {}   ·   River dealt   ·   {}",
+                        self.line.len(),
+                        d.name
+                    ),
                 );
             }
             Page::Finish { .. } => {}
         }
     }
 }
-impl super::Screen<Explorer> {
+
+impl Screen<Explorer> {
     pub(super) fn streets(&mut self, ui: &Ui, row: Rect, area: Rect, gap: f32) -> bool {
         if matches!(self, Self::First) {
             *self = Self::launch(Explorer::solve);
@@ -339,7 +354,7 @@ impl super::Screen<Explorer> {
         label(
             ui,
             row.left_center() + vec2(290., 0.),
-            "Three seats   ·   Blinds 1 / 2   ·   Five selected rivers",
+            "Three seats   ·   Blinds 1 / 2   ·   Five weighted rivers",
             15.,
             MUTED,
         );

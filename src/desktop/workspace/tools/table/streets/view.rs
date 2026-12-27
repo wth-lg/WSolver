@@ -1,6 +1,7 @@
 use super::{Draw, Explorer, Frame, Holding, Page, STACKS, Street};
 use crate::desktop::paint::*;
 use eframe::egui::*;
+use wsolver::table::Action;
 
 const ROLES: [&str; 3] = ["Button", "Small blind", "Big blind"];
 const NUMBERS: [Key; 5] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
@@ -36,6 +37,19 @@ impl Explorer {
         }
         let x = r.left();
         let y = r.top();
+        if self.line.last().unwrap().river.is_some() {
+            let change = rect(left.center().x - 62., left.top() + 14., 124., 34.);
+            if button(ui, change, "Change river", None) {
+                let draw = self
+                    .line
+                    .iter()
+                    .rposition(|f| matches!(f.page, Page::Draw(_)))
+                    .unwrap();
+                self.line.truncate(draw + 1);
+                ui.ctx().request_discard("Return to the river draw");
+                return;
+            }
+        }
         if self.line.len() > 1 {
             let back = rect(r.right() - 186., y, 70., 33.);
             if button(ui, back, "Back", None) || key(ui, Key::ArrowLeft) {
@@ -72,7 +86,7 @@ impl Explorer {
             }
             Page::Draw(draws) => {
                 heading(ui, pos2(x, y + 16.), "Choose the river", 22., TEXT);
-                draw(ui, r, draws)
+                draw(ui, r, draws, f.mass.iter().any(|&p| p > 0.))
             }
             Page::Finish { net } => {
                 let live = node.live_mask();
@@ -166,10 +180,12 @@ impl Explorer {
         let x = r.left();
         let y = r.top();
         let draw = matches!(page, Page::Draw(_));
-        let street = if draw {
-            "Turn".to_string()
-        } else {
-            format!("{:?}", n.street())
+        let street = match n.board_len() {
+            0 => "Preflop",
+            3 => "Flop",
+            4 => "Turn",
+            _ if draw => "River draw",
+            _ => "River",
         };
         heading(ui, pos2(x, y + 13.), street, 22., TEXT);
         right(
@@ -179,17 +195,20 @@ impl Explorer {
             18.,
             MINT,
         );
-        let felt = rect(x, y + 43., r.width(), 118.);
+        let extra = (r.height() - 470.).clamp(0., 110.);
+        let felt = rect(x, y + 43., r.width(), 118. + extra * 0.36);
         ui.painter().rect_filled(felt, 12, rgb(18, 57, 58));
-        let cards = self.deals[0].board(Street::Turn);
+        let visible = &self.deals[0].board(Street::Turn)[..n.board_len().min(4)];
+        let width = (64. + extra * 0.16).min((felt.width() - 52.) / 5.);
         for i in 0..5 {
-            let slot = rect(
-                felt.center().x - 176. + i as f32 * 72.,
-                felt.top() + 15.,
-                64.,
-                86.,
-            );
-            if let Some(c) = cards[..n.board_len().min(4)].get(i).copied().or(*river) {
+            let center = felt.center() + vec2((i as f32 - 2.) * (width + 8.), -1.);
+            let slot = Rect::from_center_size(center, vec2(width, width * 1.33));
+            let face = if i == 4 {
+                *river
+            } else {
+                visible.get(i).copied()
+            };
+            if let Some(c) = face {
                 card(ui, slot, c);
             } else {
                 ui.painter().rect_filled(slot, 8, rgb(15, 48, 50));
@@ -198,28 +217,30 @@ impl Explorer {
                     .circle_filled(slot.center(), 3., rgb(57, 99, 98));
             }
         }
-        let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), y + h);
-        label(ui, at(0., 188.), "Seat", 14., MUTED);
+        let top = felt.bottom() + 27.;
+        let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), top + h);
+        label(ui, at(0., 0.), "Seat", 14., MUTED);
         for (p, title) in [
             (0.42, "Bet"),
             (0.56, "Left"),
             (0.79, "Net EV"),
             (1., "Gain"),
         ] {
-            right(ui, at(p, 188.), title, 14., MUTED);
+            right(ui, at(p, 0.), title, 14., MUTED);
         }
         for (i, value) in self.report.seats.iter().enumerate() {
             let active = !draw && n.actor() == Some(i);
             let left = STACKS[i] - n.committed()[i];
             let folded = n.live_mask() & (1 << i) == 0;
             let role = if folded {
-                "Folded"
+                ["BTN · Folded", "SB · Folded", "BB · Folded"][i]
             } else if left == 0 {
-                "All-in"
+                ["BTN · All-in", "SB · All-in", "BB · All-in"][i]
             } else {
                 ROLES[i]
             };
-            let cy = 220. + i as f32 * 43.;
+            let height = 43. + extra * 0.12;
+            let cy = 10. + (i as f32 + 0.5) * height;
             let color = if active {
                 MINT
             } else if folded {
@@ -227,7 +248,7 @@ impl Explorer {
             } else {
                 TEXT
             };
-            let band = rect(x, y + cy - 19., r.width(), 38.);
+            let band = rect(x, top + cy - height / 2. + 2., r.width(), height - 5.);
             ui.painter()
                 .rect_filled(band, 7, if active { rgb(24, 63, 64) } else { WELL });
             heading(
@@ -250,7 +271,7 @@ impl Explorer {
         }
         paragraph(
             ui,
-            r.with_min_y(y + 345.),
+            r.with_min_y(y + 345. + extra * 0.72),
             "Net EV is the average change in chips from the start. Gain is what a seat could add by responding optimally to the others’ average play.",
             MUTED,
         );
@@ -258,7 +279,7 @@ impl Explorer {
         label(
             ui,
             pos2(x, r.bottom() - 9.),
-            "Multiplayer gains are diagnostics only.",
+            "Gains measure improvement in this game only.",
             14.,
             MUTED,
         );
@@ -275,10 +296,12 @@ fn decision(
 ) -> Option<usize> {
     let x = r.left();
     let y = r.top();
-    let hx = x + 150.;
+    let extra = (r.height() - 470.).clamp(0., 110.);
+    let w = 61. + extra * 0.17;
+    let hx = x + 2. * w + 28.;
     heading(
         ui,
-        pos2(hx, y + 89.),
+        pos2(hx, y + 89. + extra * 0.04),
         format_args!("{} hand", ROLES[actor]),
         16.,
         TEXT,
@@ -287,7 +310,7 @@ fn decision(
         for (i, h) in hands.iter().enumerate() {
             if button(
                 ui,
-                rect(hx + i as f32 * 90., y + 105., 82., 32.),
+                rect(hx + i as f32 * 90., y + 105. + extra * 0.09, 82., 32.),
                 &h.name,
                 (*selected == i).then_some(BLUE),
             ) {
@@ -296,20 +319,33 @@ fn decision(
             }
         }
     } else {
-        heading(ui, pos2(hx, y + 120.), &hands[0].name, 18., BLUE);
+        heading(
+            ui,
+            pos2(hx, y + 120. + extra * 0.09),
+            &hands[0].name,
+            18.,
+            BLUE,
+        );
     }
     let hand = &hands[*selected];
     for (i, &c) in hand.cards.iter().enumerate() {
-        card(ui, rect(x + i as f32 * 69., y + 77., 61., 84.), c);
+        card(ui, rect(x + i as f32 * (w + 8.), y + 77., w, w * 1.37), c);
     }
-    label(ui, pos2(hx, y + 155.), &hand.reach, 14., MUTED);
-    let freq = r.right() - 119.;
+    label(
+        ui,
+        pos2(hx, y + 155. + extra * 0.16),
+        &hand.reach,
+        14.,
+        MUTED,
+    );
+    let y = y + extra * 0.34;
+    let freq = r.right() - 132.;
     label(ui, pos2(x, y + 198.), "Play an action", 15., TEXT);
     right(ui, pos2(freq, y + 198.), "Frequency", 14., MUTED);
     right(
         ui,
         pos2(r.right() - 12., y + 198.),
-        "EV (chips)",
+        "Net EV (chips)",
         14.,
         MUTED,
     );
@@ -325,10 +361,10 @@ fn decision(
                 format!("{}, {}, EV {} chips", c.name, c.frequency, c.value),
             )
         });
-        let color = match i {
-            _ if c.name == "Fold" => CORAL,
-            _ if c.name.starts_with("Call") || c.name == "Check" => MINT,
-            _ => GOLD,
+        let color = match c.action {
+            Action::Fold => CORAL,
+            Action::Call | Action::Check => MINT,
+            Action::RaiseTo(_) => GOLD,
         };
         ui.painter().rect_filled(area, 8, WELL);
         if resp.hovered() || resp.has_focus() {
@@ -354,7 +390,7 @@ fn decision(
     } else if hands.len() > 1 {
         "Switch hands to compare strategies. Only the action passes to the next player."
     } else {
-        "The acting hand is a view of this seat’s range. Earlier hand selections never fix the deal."
+        "This seat responds to the actions so far. It cannot see which hands you inspected."
     };
     paragraph(ui, r.with_min_y(r.bottom() - 80.), hint, BLUE);
     label(
@@ -367,15 +403,15 @@ fn decision(
     None
 }
 
-fn draw(ui: &Ui, r: Rect, draws: &[Draw]) -> Option<usize> {
+fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
     let x = r.left();
     let y = r.top();
-    paragraph(
-        ui,
-        r.with_min_y(y + 88.),
-        "Choose one of the five selected rivers. Each percentage includes the earlier actions and all compatible hands.",
-        TEXT,
-    );
+    let tip = if !reached {
+        "This line has zero reach. River chances are unavailable."
+    } else {
+        "Choose one of the five selected rivers. Each percentage includes the earlier actions and all compatible hands."
+    };
+    paragraph(ui, r.with_min_y(y + 88.), tip, TEXT);
     let w = r.width() / draws.len() as f32;
     for (i, d) in draws.iter().enumerate() {
         let tile = rect(x + i as f32 * w + 2., y + 154., w - 4., 188.);
@@ -416,7 +452,7 @@ fn draw(ui: &Ui, r: Rect, draws: &[Draw]) -> Option<usize> {
     paragraph(
         ui,
         r.with_min_y(r.bottom() - 80.),
-        "Weights set the starting mix. A blocked card rules out that deal. Go back after the draw to try another river.",
+        "Weights set the starting mix. A blocked card rules out that deal. Use Change river to compare the same line.",
         BLUE,
     );
     label(
@@ -434,10 +470,10 @@ fn guide(ui: &Ui, r: Rect) {
     for (i,(title,text)) in [
         ("One selected game","Three seats start with 10, 16 and 22 chips. Blinds are 1 and 2. There is no ante or rake. One fixed flop and turn lead to five weighted rivers. This selection affects play from the blinds."),
         ("Limited bets","Limp or raise to 4 before the flop. Each later street allows one bet of 2. Check around to see the next card."),
-        ("Reading the actions","Frequency is the average strategy. EV is the net change from the initial stack if you take that action and resume average play. Hand + line is the chance of reaching this spot with that hand."),
-        ("Changing hands","Hand choices inspect one player’s range. They do not reveal an opponent’s cards. River odds and final payouts average over deals consistent with the whole line.")
+        ("Reading the actions","Frequency is the average strategy. Net EV counts chips from the start if you take this action and resume average play. Hand + line counts both the hand and the previous actions."),
+        ("Changing hands","Only public actions pass to the next seat. Changing hands lets you inspect a range. Training targets a mean gain of 0.001 chips. Small gains don’t guarantee equilibrium in multiplayer.")
     ].into_iter().enumerate(){
-        let y=r.top()+62.+i as f32*103.;
+        let y=r.top()+62.+i as f32*((r.height()-58.)/4.);
         heading(ui,pos2(r.left(),y),title,16.,MINT);
         paragraph(ui,r.with_min_y(y+15.),text,TEXT);
     }
