@@ -1,4 +1,5 @@
 //! Library owns a snapshot. Only opening a physical board hands it back to Study.
+mod compare;
 mod filters;
 mod list;
 
@@ -50,6 +51,7 @@ fn example() -> Setup {
 
 struct Data {
     setup: Setup,
+    tree: Arc<wsolver::navigation::Tree>,
     copied: bool,
     catalog: Catalog,
     details: String,
@@ -102,6 +104,7 @@ impl Data {
             preview
         });
         Ok(Self {
+            tree: Arc::new(tree),
             ranges,
             setup,
             copied,
@@ -124,6 +127,7 @@ pub(super) struct Browser {
     result: Option<Result<Data, String>>,
     filters: filters::Filters,
     list: list::List,
+    comparison: Option<compare::View>,
 }
 
 impl Browser {
@@ -196,17 +200,22 @@ impl Browser {
         study: &Setup,
         busy: bool,
     ) -> Option<Setup> {
+        if self.comparison.is_some()
+            && let Some(Ok(data)) = &self.result
+        {
+            return compare::show(ui, r, data, &self.list.selected, busy, &mut self.comparison);
+        }
         let x = r.left() + 10.;
         let y = r.top() + 30.;
         heading(ui, pos2(x, y), "Flop reports", 27., TEXT);
-        let help = "Filter physical flops or pick a few. Open a board to replace Study and solve from the flop.";
+        let help = "Pick flops to compare, or open one to replace Study and solve it.";
         label(ui, pos2(x, y + 29.), help, 14., MUTED);
         let preset = rect(r.right() - 288., y - 10., 146., 38.);
         let copy = rect(r.right() - 132., y - 10., 122., 38.);
         if button(ui, preset, "Shove example", None) {
             self.replace(None);
         }
-        if button(ui, copy, "Copy Study", Some(MINT)) {
+        if button(ui, copy, "Copy Study", None) {
             self.replace(Some(study));
         }
         self.poll(ui.ctx());
@@ -225,6 +234,12 @@ impl Browser {
                 return None;
             }
         };
+        let compare = rect(r.right() - 418., y - 10., 120., 38.);
+        if button(ui, compare, "Compare", Some(MINT)) {
+            self.comparison = Some(compare::View::new(&data.tree));
+            ui.ctx().request_discard("Show comparison");
+            return None;
+        }
         let left = area.with_max_x(area.left() + (r.width() * 0.29).clamp(310., 360.));
         panel(ui, left);
         let side = left.shrink(16.);
@@ -242,16 +257,9 @@ impl Browser {
     }
 }
 
-fn source(ui: &Ui, r: Rect, data: &Data) {
+fn details(ui: &Ui, area: Rect, data: &Data) {
     let s = &data.setup;
-    let p = r.min;
-    let title = if data.copied {
-        "Study snapshot"
-    } else {
-        "Pot-sized shove"
-    };
-    heading(ui, p + vec2(0., 12.), title, 18., TEXT);
-    let b = hit(ui, rect(r.right() - 72., p.y, 72., 25.), "flop details");
+    let b = hit(ui, area, "flop details");
     ui.painter().rect_filled(
         b.rect,
         6,
@@ -277,6 +285,17 @@ fn source(ui: &Ui, r: Rect, data: &Data) {
             ui.label(data.ranges[i].trim_end());
         }
     });
+}
+
+fn source(ui: &Ui, r: Rect, data: &Data) {
+    let p = r.min;
+    let title = if data.copied {
+        "Study snapshot"
+    } else {
+        "Pot-sized shove"
+    };
+    heading(ui, p + vec2(0., 12.), title, 18., TEXT);
+    details(ui, rect(r.right() - 72., p.y, 72., 25.), data);
     let draw = |at: Pos2, text: &str, color| {
         let font = FontId::proportional(14.);
         let mut job = text::LayoutJob::simple_singleline(text.into(), font, color);
