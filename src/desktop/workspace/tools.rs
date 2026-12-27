@@ -50,7 +50,7 @@ impl Tools {
             (Tool::Preflop, "Preflop", 66.),
             (Tool::Shove, "Push / fold", 82.),
             (Tool::Table, "Table", 48.),
-            (Tool::Cash, "Cash river", 78.),
+            (Tool::Cash, "Cash games", 92.),
             (Tool::Three, "Three-way", 82.),
             (Tool::Omaha, "Omaha", 62.),
             (Tool::Lab, "Solver lab", 76.),
@@ -102,7 +102,10 @@ impl Tools {
                 ""
             }
             Tool::Three => "All seats contest the starting pot   ·   No rake or raises.",
-            Tool::Cash => "Fixed river   ·   No raises   ·   Blank bet means check only.",
+            Tool::Cash => {
+                self.cash.modes(ui, strip.with_min_x(x + gap));
+                ""
+            }
             Tool::Shove => "Two active seats. Ties restore both stacks.",
         };
         if !description.is_empty() {
@@ -124,7 +127,7 @@ impl Tools {
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
             Tool::Table => self.table.show(ui, body, gap),
-            Tool::Cash => self.cash.show(ui, body, gap),
+            Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),
             Tool::Omaha | Tool::OmahaRiver => {
                 self.omaha.show(ui, body, gap, self.active == Tool::Omaha)

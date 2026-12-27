@@ -131,14 +131,14 @@ pub(super) const TASKS: &[Task] = &[
     task(
         Calculator(Tool::Table),
         "Table",
-        "Explore preflop decisions or choose All streets for three seats.",
-        "preflop tournament bubble side pots three seats all streets multiway",
+        "Explore preflop or All streets with two to six seats in chips.",
+        "preflop tournament bubble side pots two three six seats all streets multiway",
     ),
     task(
         Calculator(Tool::Cash),
-        "Cash river",
-        "See how a fee changes a heads-up river decision.",
-        "rake fee heads up",
+        "Cash games",
+        "Try Quick river or choose From Study to compare hands with and without rake.",
+        "cash river rake fee heads up compact flop turn copy study",
     ),
     task(
         Calculator(Tool::Three),
