@@ -99,7 +99,7 @@ impl Lab {
         {
             editor.phase = match result {
                 Ok(solved) => Phase::Ready(Box::new(solved)),
-                Err(message) => Phase::Failed(message),
+                Err(message) => Phase::Failed(format!("Solve failed · {message}")),
             };
         }
     }

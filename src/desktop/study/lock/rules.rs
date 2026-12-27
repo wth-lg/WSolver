@@ -169,7 +169,7 @@ impl Editor {
         let clear = button(ui, rect(x + 180., y + 11., 96., 34.), "Clear all", None);
         let mut list = ui.new_child(UiBuilder::new().max_rect(rect(x, y + 60., 276., 302.)));
         let mut remove = None;
-        ScrollArea::vertical()
+        let scroll = ScrollArea::vertical()
             .id_salt(("pins", pinned.len()))
             .stick_to_bottom(true)
             .show(&mut list, |ui| {
@@ -199,7 +199,11 @@ impl Editor {
         paragraph(
             ui,
             rect(x, y + 378., 276., 42.),
-            "Amounts in bb. Only pins run together. Use the comparison to draft another.",
+            if scroll.content_size.y > scroll.inner_rect.height() {
+                "Scroll to review all pinned rules. Amounts in bb. Draft excluded."
+            } else {
+                "The solve uses only pinned rules. Bet and call amounts are in bb."
+            },
             MUTED,
         );
         let title = if pinned.len() == 1 {

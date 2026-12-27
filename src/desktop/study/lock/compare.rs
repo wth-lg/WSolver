@@ -6,6 +6,14 @@ pub(super) fn live(c: &ComboReport) -> bool {
     c.reach > 0. && c.ev.iter().all(|ev| ev.is_some_and(f32::is_finite))
 }
 
+fn iterations(n: u32) -> String {
+    if n == 1 {
+        "1 iteration".into()
+    } else {
+        format!("{n} iterations")
+    }
+}
+
 fn status(ui: &Ui, at: Pos2, name: &str, result: &Solution) {
     let (stop, color) = match result.stopped {
         Stop::Target => ("Target met", MINT),
@@ -22,7 +30,7 @@ fn status(ui: &Ui, at: Pos2, name: &str, result: &Solution) {
     label(
         ui,
         at + vec2(232., 0.),
-        format!("{stop}   ·   {} iterations", result.iterations),
+        format!("{stop}   ·   {}", iterations(result.iterations)),
         14.,
         color,
     );
@@ -148,9 +156,9 @@ impl Selection {
             ui,
             pos2(x, y + 357.),
             format!(
-                "Target {}% pot   ·   Up to {} iterations{time}",
+                "Target {}% pot   ·   Up to {}{time}",
                 chips(spot.target_exploitability),
-                spot.max_iterations
+                iterations(spot.max_iterations)
             ),
             13.,
             MUTED,
