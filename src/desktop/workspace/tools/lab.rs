@@ -17,6 +17,7 @@ const SCHEDULES: [Schedule; 3] = [Schedule::Stock, Schedule::Hs15, Schedule::Hs3
 pub(super) struct Lab {
     draft: Draft,
     schedule: usize,
+    share: bool,
     job: Option<Job>,
     trace: Trace,
     result: Option<Report>,
@@ -24,12 +25,6 @@ pub(super) struct Lab {
     details: bool,
     query: String,
     selected: usize,
-}
-
-impl Default for Draft {
-    fn default() -> Self {
-        Self::example(false)
-    }
 }
 
 impl Lab {
@@ -83,16 +78,14 @@ impl Lab {
                 job.stop();
             }
         } else if button(ui, run, "Run solver", Some(MINT)) {
-            self.start(
-                self.draft
-                    .configured()
-                    .and_then(|spot| Job::solve(ui.ctx().clone(), spot, SCHEDULES[self.schedule])),
-            );
+            self.start(self.draft.configured().and_then(|spot| {
+                Job::solve(ui.ctx().clone(), spot, SCHEDULES[self.schedule], self.share)
+            }));
             ui.ctx().request_repaint();
         }
         self.results(ui, body.with_min_x(left.right() + 14.));
         if self.details {
-            self.details = self.draft.details(ui.ctx());
+            self.details = self.model_details(ui.ctx());
         }
     }
 
@@ -103,19 +96,23 @@ impl Lab {
         let slot = |i: usize, y| rect(p.x + i as f32 * step, y, step - 6., 33.);
         heading(ui, p + vec2(0., 13.), "Solver lab", 21., TEXT);
         self.details |= button(ui, rect(r.right() - 84., p.y, 84., 28.), "Details", None);
-        for (i, name) in ["River bluff", "Flop shove", "Copy Study"]
-            .iter()
-            .enumerate()
-        {
-            let key = if i == 2 { "Study" } else { name };
-            let active = self.draft.source.starts_with(key).then_some(BLUE);
+        let copy = rect(r.right() - 192., p.y, 101., 28.);
+        let copied = self.draft.source.starts_with("Study");
+        if button(ui, copy, "Copy Study", copied.then_some(BLUE)) {
+            self.start(Job::copy(ui.ctx().clone(), study));
+            ui.ctx().request_discard("Copy Study setup");
+            return;
+        }
+        let examples = [
+            ("River bluff", Draft::default as fn() -> Draft),
+            ("Flop shove", Draft::flop),
+            ("Suited flop", Draft::suited),
+        ];
+        for (i, (name, load)) in examples.into_iter().enumerate() {
+            let active = (self.draft.source == name).then_some(BLUE);
             if button(ui, slot(i, p.y + 41.), name, active) {
-                if i == 2 {
-                    self.start(Job::copy(ui.ctx().clone(), study));
-                } else {
-                    self.reset();
-                    self.draft = Draft::example(i == 1);
-                }
+                self.reset();
+                self.draft = load();
                 ui.ctx().request_discard("Load lab setup");
                 return;
             }
@@ -153,7 +150,7 @@ impl Lab {
             label(ui, pos2(p.x + 47., y), value, 14., TEXT);
         }
         let y = r.bottom() - 238.;
-        heading(ui, pos2(p.x, y), "DCFR schedule", 15., TEXT);
+        heading(ui, pos2(p.x, y), "DCFR schedule & suit storage", 15., TEXT);
         let mut changed = false;
         let mut oversized = false;
         for (i, name) in ["Stock", "HS-15", "HS-30"].iter().enumerate() {
@@ -163,8 +160,15 @@ impl Lab {
                 changed = true;
             }
         }
-        let tip = "Stock is fixed. HS uses the round limit.";
-        label(ui, pos2(p.x, y + 69.), tip, 14., MUTED);
+        let half = (w + 6.) / 2.;
+        for (share, name) in [(false, "Separate suits"), (true, "Share suits")] {
+            let area = rect(p.x + if share { half } else { 0. }, y + 56., half - 6., 31.);
+            let active = (self.share == share).then_some(BLUE);
+            if button(ui, area, name, active) && self.share != share {
+                self.share = share;
+                changed = true;
+            }
+        }
         for (i, (name, field)) in [
             ("Max rounds", &mut d.rounds),
             ("Gap (% pot)", &mut d.target),
@@ -195,11 +199,9 @@ impl Lab {
             ui.ctx().request_discard("Changed lab settings");
         }
     }
-}
 
-impl Draft {
-    fn details(&self, ctx: &Context) -> bool {
-        let s = &self.spot;
+    fn model_details(&self, ctx: &Context) -> bool {
+        let s = &self.draft.spot;
         let frame = Frame::new().fill(PANEL).inner_margin(24).corner_radius(15);
         let modal = Modal::new(Id::unique("solver lab details")).frame(frame);
         let popup = modal.show(ctx, |ui| {
@@ -207,10 +209,20 @@ impl Draft {
             ui.set_width(560.);
             ui.heading("Street-start model");
             ui.label("The solver prepares runouts in a private thread pool. It can reuse those threads to split training across many possible next cards. Small branches and fixed rivers train on one thread.");
-            ui.label("Both players use f32 and every physical runout counts, with no suit merging, locks or rake.");
-            ui.label("Estimated memory covers the trainer’s logical buffers. The app also needs space for setup and other allocations.");
+            ui.label("Stock uses fixed discounts. HS schedules use the round limit. The lab uses f32, with no locks or rake.");
+            ui.label("Suits can share work only if swapping them preserves the board and both weighted ranges. Every card still counts. Grouping changes the order of f32 sums, so strategies and stopping rounds can differ.");
+            ui.label("Learned arrays store regrets and average strategies. The logical estimate includes these arrays and working buffers. Peak app memory can be higher.");
             ui.separator();
-            ScrollArea::vertical().max_height(340.).show(ui, |ui| {
+            ScrollArea::vertical().max_height(305.).show(ui, |ui| {
+                if let (Some(report), Some(memory)) = (&self.result, self.trace.memory) {
+                    let separate = report.outcome.layout.estimate().payload_bytes;
+                    let saved = bytes(separate - memory.learned);
+                    let learned = bytes(memory.learned);
+                    let separate = bytes(separate);
+                    ui.strong("Learned arrays in bytes");
+                    ui.label(format!("Separate suits  {separate}     This run  {learned}     Saved  {saved}"));
+                    ui.separator();
+                }
                 for (seat, range) in [("Out of position", &s.oop_range), ("In position", &s.ip_range)] {
                     ui.strong(seat);
                     if range.len() <= fields::INLINE_BYTES {
@@ -240,6 +252,16 @@ impl Draft {
         });
         !popup.should_close()
     }
+}
+
+fn bytes(n: usize) -> String {
+    let mut text = n.to_string();
+    let mut cut = text.len();
+    while cut > 3 {
+        cut -= 3;
+        text.insert(cut, ',');
+    }
+    text
 }
 
 fn sizes(m: &chop_solver::spot::Menu) -> String {
