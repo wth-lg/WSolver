@@ -13,26 +13,28 @@ signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required. Practice answers stay in
 memory unless you enable **Save on Mac**.
 
-This guide covers 0.11.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.12.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
 1. On **Home**, choose **Start lesson → Price the call**. Calling costs
    10 big blinds (bb) and makes a 30 bb pot. Choose **1 in 3**, the break-even
    win rate.
-2. Choose **How to read Study → Solve in Study**. Look at **Call 10**.
-   The model calls about half the time against this mix of bets.
+2. Choose **How to read Study → Solve in Study**. On the **Table**, you face
+   a 10 bb bet. **Call 10** shows the model calls about half the time.
+   Choose **Grid** to see the whole range.
 3. Choose **Practice → Call 10 → History → Progress** to
    [inspect your answer](docs/local-tools.md#read-practice-progress).
 
-WSolver 0.11.0 starts with **Classic** cards. Hearts and diamonds are red.
+WSolver starts with **Classic** cards. Hearts and diamonds are red.
 Clubs and spades are black. Choose **Home → Four colors** for blue
 diamonds and green clubs this session.
 
 ![Catch a bluff on Home in the latest WSolver release](https://github.com/wth-lg/WSolver/releases/latest/download/Home.png)
 
-Next, [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs)
-or [compare two suits](docs/local-tools.md#compare-hand-groups).
+Next, [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs),
+[compare two suits](docs/local-tools.md#compare-hand-groups) or
+[try two training methods](docs/local-tools.md#compare-training-methods).
 To [find a task](docs/local-tools.md#find-a-task), press **Command-K**.
 
 ## Build from source
@@ -45,6 +47,6 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.11.0, build 15).
+The script builds and verifies `target/WSolver.app` (0.12.0, build 16).
 For [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot)
 or [Rust examples](docs/local-tools.md#rust-examples), see the local guide.

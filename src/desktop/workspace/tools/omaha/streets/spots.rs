@@ -1,3 +1,4 @@
+use super::training::Training;
 use std::sync::atomic::AtomicBool;
 use wsolver::{
     equity::omaha::{
@@ -21,6 +22,7 @@ pub(super) struct Spot {
     pub title: &'static str,
     pub lesson: String,
     pub sizes: String,
+    pub training: Training,
     pub rounds: u32,
     pub target: f64,
     pub threads: usize,
@@ -70,6 +72,7 @@ impl Spot {
                 hands: ["QhQdJh3s", "QcJs9s8c,KsKh9h8d"].map(String::from),
                 sizes: "Only IP can bet, for the pot or the rest of IP’s stack if shorter. No raises.".into(),
                 rounds: 4096,
+                training: Training::default(),
                 target: TARGET,
                 threads: 2,
                 custom: false,
@@ -88,6 +91,7 @@ impl Spot {
                 hands: ["QsJs6d5d,AsAh8c7c", "QdJd6c5c,KsKh8d7d"].map(String::from),
                 sizes: "OOP can bet half pot on the flop. IP can bet pot on the turn, OOP on the river. No raises.".into(),
                 rounds: 256,
+                training: Training::default(),
                 target: TARGET,
                 threads: 2,
                 custom: false,
@@ -105,6 +109,7 @@ impl Spot {
                 hands: ["KhQhJcTc,AdAc6s5s", "9s8d7d7c,QdJs5c4c"].map(String::from),
                 sizes: "Either seat can bet half pot. One pot-sized raise, capped by the raiser’s stack.".into(),
                 rounds: 4096,
+                training: Training::default(),
                 target: TARGET,
                 threads: 2,
                 custom: false,
@@ -203,12 +208,22 @@ impl Spot {
             max_work: PREP_WORK,
         };
         let train = TrainOptions {
+            schedule: self.training.schedule,
             max_iterations: self.rounds,
             target_pct: Some(self.target),
             max_work: TRAIN_WORK,
             max_bytes: BYTES,
             ..Default::default()
         };
-        Explorer::solve(tree, plan, limits, train, cancel, |_| {})?.ok_or_else(|| "Stopped".into())
+        Explorer::solve_with_order(
+            tree,
+            plan,
+            limits,
+            train,
+            self.training.order,
+            cancel,
+            |_| {},
+        )?
+        .ok_or_else(|| "Stopped".into())
     }
 }

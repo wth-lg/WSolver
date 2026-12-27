@@ -1,6 +1,7 @@
 mod draft;
 mod editor;
 mod spots;
+mod training;
 mod view;
 
 use super::{Job, report::cards};
@@ -156,16 +157,12 @@ impl Panel {
                 return;
             }
         }
-        let game = self
-            .solved
-            .as_deref()
-            .filter(|_| ready)
-            .map(|(_, game)| game);
-        Self::setup(ui, r, &self.spot, game, &mut self.start_page);
-        if let Some(game) = game {
+        if let Some((source, game)) = self.solved.as_deref().filter(|_| ready) {
+            Self::setup(ui, r, source, Some(game), &mut self.start_page);
             self.view.show(ui, desk, gap, game);
             return;
         }
+        Self::setup(ui, r, &self.spot, None, &mut self.start_page);
         panel(ui, desk);
         let p = desk.min + vec2(28., 42.);
         let (title, detail) = match (&self.state, &self.error) {
@@ -308,6 +305,7 @@ impl Panel {
         );
         let y = r.bottom() - 104.;
         ui.painter().hline(r.x_range(), y, Stroke::new(1., LINE));
+        heading(ui, pos2(x, y + 17.), s.training.summary(), 14., TEXT);
         if let Some(xp) = game {
             let z = xp.solution();
             let (status, col) = match z.stopped {
@@ -316,38 +314,39 @@ impl Panel {
                 Stop::Deadline => ("Provisional · time limit", GOLD),
                 Stop::Terminal => ("No betting", TEXT),
             };
-            heading(ui, pos2(x, y + 21.), status, 14., col);
+            heading(ui, pos2(x, y + 41.), status, 14., col);
             right(
                 ui,
-                pos2(r.right(), y + 21.),
+                pos2(r.right(), y + 41.),
                 format!("{} rounds", z.iterations),
                 13.,
                 MUTED,
             );
             label(
                 ui,
-                pos2(x, y + 45.),
+                pos2(x, y + 65.),
                 format!("Gap {:.4}% of pot  ·  Goal {}%", z.report.gap_pct, s.target),
                 14.,
                 TEXT,
             );
-            paragraph(
+            label(
                 ui,
-                r.with_min_y(y + 60.),
-                "Gap is the average best-reply gain as a share of the starting pot.",
+                pos2(x, y + 89.),
+                "Gap = mean best-reply gain / starting pot",
+                13.,
                 MUTED,
             );
         } else {
             label(
                 ui,
-                pos2(x, y + 25.),
+                pos2(x, y + 45.),
                 format!("Up to {} rounds  ·  Workers {}", s.rounds, s.threads),
                 14.,
                 TEXT,
             );
             label(
                 ui,
-                pos2(x, y + 52.),
+                pos2(x, y + 72.),
                 format!("Target gap {}% of pot", s.target),
                 14.,
                 MUTED,

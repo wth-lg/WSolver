@@ -118,6 +118,112 @@ impl Schedule {
     }
 }
 
+/// Choose a compact training rule. Only predictive runs allocate a third
+/// f32 array alongside observed regrets and average strategy sums.
+#[derive(Clone, Copy, Debug)]
+pub enum Method {
+    Standard(Schedule),
+    Predictive(Predictive),
+}
+
+impl From<Schedule> for Method {
+    fn from(value: Schedule) -> Self {
+        Self::Standard(value)
+    }
+}
+
+impl From<Predictive> for Method {
+    fn from(value: Predictive) -> Self {
+        Self::Predictive(value)
+    }
+}
+
+/// Local predictions for the alternating compact trainer. At round `t`,
+/// normalize positive predictions `P` with uniform fallback, then apply locks.
+/// IP sees OOP's new prediction. For `n = t - 1` completed rounds and local
+/// counterfactual regret `r = action value - played node value`, update
+/// three initially zero arrays on the acting seat's pass.
+///
+/// - Observed regret `R' = max(0, k(n) R + r)`.
+/// - Next prediction `P' = max(0, k(t) R' + λ r)`.
+/// - Strategy sum `S' = (n/t)^γ S + own_reach × played_policy`.
+///
+/// The signal repeats immediate regret at this decision. A sequence-form
+/// loss prediction can instead use the current continuation policy.
+/// Measurements use the average of played policies before each update.
+#[derive(Clone, Copy, Debug)]
+pub enum Predictive {
+    /// Local PCFR+ with k = 1, λ = 1 and quadratic averaging.
+    PcfrPlus,
+    /// Local PDCFR+ with k(s) = s^2.3 / (s^2.3 + 1), λ = 1 and γ = 5.
+    /// See [Xu et al., Table 1 and HUNL settings](https://arxiv.org/html/2404.13891v2#S2.T1).
+    PdcfrPlus,
+    /// Experimental local half prediction with k = 1 and λ = 0.5.
+    /// Retain PCFR+'s quadratic averaging to isolate the prediction weight.
+    /// [Nguyen et al.](https://arxiv.org/html/2611.02521v1#A2.SS3) instead
+    /// track uniform and HS30 averages after both updates. Their matrix-game
+    /// result gives no rate guarantee for this poker variant.
+    Half,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Prediction {
+    observed: f32,
+    next: f32,
+    lambda: f32,
+    average: f32,
+}
+
+impl Predictive {
+    pub(super) fn coefficients(self, round: u32) -> Prediction {
+        let t = f64::from(round);
+        let n = t - 1.;
+        let keep = |s: f64| {
+            let weight = s.powf(2.3);
+            (weight / (weight + 1.)) as f32
+        };
+        let (observed, next, lambda, gamma) = match self {
+            Self::PcfrPlus => (1., 1., 1., 2),
+            Self::PdcfrPlus => (keep(n), keep(t), 1., 5),
+            Self::Half => (1., 1., 0.5, 2),
+        };
+        Prediction {
+            observed,
+            next,
+            lambda,
+            average: (n / t).powi(gamma) as f32,
+        }
+    }
+}
+
+impl Prediction {
+    pub(super) fn update(
+        self,
+        [regret, prediction, sum]: [&mut [f32]; 3],
+        own: &[f32],
+        policy: &[f32],
+        values: &[f32],
+        node: &mut [f32],
+    ) {
+        mix(policy, values, node);
+        let n = node.len();
+        for start in (0..policy.len()).step_by(n) {
+            let span = start..start + n;
+            let r = &mut regret[span.clone()];
+            let next = &mut prediction[span.clone()];
+            let s = &mut sum[span.clone()];
+            let p = &policy[span.clone()];
+            let q = &values[span];
+            for i in 0..n {
+                let delta = q[i] - node[i];
+                r[i] = (self.observed * r[i] + delta).max(0.);
+                next[i] = (self.next * r[i] + self.lambda * delta).max(0.);
+                s[i] = self.average * s[i] + own[i] * p[i];
+            }
+        }
+    }
+}
+
 fn columns(width: usize, len: usize) -> usize {
     assert!(width > 0 && len > 0 && len.is_multiple_of(width));
     len / width
@@ -342,4 +448,29 @@ fn second_round_discounts_the_first_policy_and_clips_only_plus() {
         assert_eq!(regret, expected);
         assert_eq!(sum, [1. + first_weight / 2., first_weight / 2.]);
     }
+}
+
+#[test]
+fn prediction_never_replaces_observed_regret() {
+    let mut regret = [0.; 2];
+    let mut prediction = [0.; 2];
+    let mut sum = [0.; 2];
+    for (t, values) in [(1, [0., 4.]), (2, [3., 2.])] {
+        let mut played = [0.; 2];
+        policy(1, &prediction, &mut played);
+        Predictive::PdcfrPlus.coefficients(t).update(
+            [&mut regret, &mut prediction, &mut sum],
+            &[0.25],
+            &played,
+            &values,
+            &mut [0.],
+        );
+    }
+    // Round one leaves R = [0, 2] and P = [0, 3]. Round two plays the
+    // second action, halves R and observes [1, 0] before forecasting again.
+    let power = 2_f64.powf(2.3);
+    let k = (power / (power + 1.)) as f32;
+    assert_eq!(regret, [1., 1.]);
+    assert_eq!(prediction, [k + 1., k]);
+    assert_eq!(sum, [0.125 / 32., 0.125 / 32. + 0.25]);
 }

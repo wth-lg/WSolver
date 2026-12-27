@@ -71,6 +71,15 @@ pub struct Holding<'a> {
     pub metrics: Hand<'a>,
 }
 
+/// Which strategies the two seats see during each training round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateOrder {
+    /// Both seats respond to the strategies from the start of the round.
+    Simultaneous,
+    /// IP responds to the OOP strategy just updated in this round.
+    Alternating,
+}
+
 /// Immutable ownership keeps the trained strategy paired with its original
 /// betting tree, exact chance plan and per-seat, per-street row indices.
 pub struct Explorer {
@@ -94,10 +103,36 @@ impl Explorer {
         cancel: &AtomicBool,
         notify: impl FnMut(Progress) + Send,
     ) -> Result<Option<Self>, String> {
+        Self::solve_with_order(
+            betting,
+            deals,
+            limits,
+            options,
+            UpdateOrder::Simultaneous,
+            cancel,
+            notify,
+        )
+    }
+
+    /// Like [Self::solve], with an explicit seat update order. Alternating
+    /// uses [Prepared::train_alternating] and its full work estimate.
+    pub fn solve_with_order(
+        betting: Betting,
+        deals: deals::Plan,
+        limits: Limits,
+        options: TrainOptions,
+        order: UpdateOrder,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress) + Send,
+    ) -> Result<Option<Self>, String> {
         let Some(game) = Prepared::new(&betting, &deals, limits, cancel)? else {
             return Ok(None);
         };
-        let Some(solution) = game.train(options, cancel, notify)? else {
+        let solution = match order {
+            UpdateOrder::Simultaneous => game.train(options, cancel, notify),
+            UpdateOrder::Alternating => game.train_alternating(options, cancel, notify),
+        }?;
+        let Some(solution) = solution else {
             return Ok(None);
         };
         let nodes = game.nodes;
