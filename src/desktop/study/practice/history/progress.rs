@@ -1,7 +1,6 @@
 use super::*;
 
 pub(super) struct Progress {
-    pub(super) active: bool,
     size: usize,
     selected: usize, // Zero is always the newest group.
 }
@@ -9,7 +8,6 @@ pub(super) struct Progress {
 impl Default for Progress {
     fn default() -> Self {
         Self {
-            active: false,
             size: 5,
             selected: 0,
         }
@@ -102,17 +100,6 @@ impl Group {
 impl Progress {
     pub(super) fn latest(&mut self) {
         self.selected = 0;
-    }
-
-    pub(super) fn tabs(&mut self, ui: &Ui, r: Rect) -> bool {
-        let old = self.active;
-        for (i, title) in ["Answers", "Progress"].into_iter().enumerate() {
-            let area = rect(r.left() + 196. + i as f32 * 98., r.top(), 95., 34.);
-            if select(ui, area, title, self.active == (i == 1)) {
-                self.active = i == 1;
-            }
-        }
-        self.active != old
     }
 
     pub(super) fn show(
@@ -309,34 +296,5 @@ impl Progress {
             );
             center(baseline + 33., &sample, FontId::proportional(12.), MUTED);
         }
-    }
-}
-
-fn select(ui: &Ui, r: Rect, name: &str, selected: bool) -> bool {
-    let response = hit(ui, r, ("progress", name));
-    response
-        .widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), selected, name));
-    ui.painter().rect_filled(r, 7, WELL);
-    highlight(ui, r, &response, selected);
-    ui.painter().text(
-        r.center(),
-        Align2::CENTER_CENTER,
-        name,
-        bold(14.),
-        if selected { MINT } else { TEXT },
-    );
-    response.clicked()
-}
-
-fn highlight(ui: &Ui, r: Rect, response: &Response, selected: bool) {
-    if selected {
-        ui.painter().rect_filled(r, 7, rgb(26, 55, 60));
-    }
-    if response.has_focus() {
-        outline(ui, r, 7, TEXT);
-    } else if selected {
-        outline(ui, r, 7, MINT);
-    } else if response.hovered() {
-        outline(ui, r, 7, MUTED);
     }
 }

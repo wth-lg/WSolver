@@ -26,6 +26,15 @@ pub(super) fn percent(freq: f64) -> String {
 }
 
 impl Lab {
+    pub(super) fn single_status(&self) -> (&'static str, Color32) {
+        match self.result.as_ref().map(|r| r.outcome.stopped) {
+            Some(Stop::Target) => ("Target met", MINT),
+            Some(Stop::Iterations) => ("Round limit · target missed", GOLD),
+            Some(Stop::Deadline) => ("Time limit · target missed", GOLD),
+            None => ("Training · provisional", BLUE),
+        }
+    }
+
     pub(super) fn results(&mut self, ui: &mut Ui, r: Rect) {
         let top = r.with_max_y(r.top() + r.height() * 0.52);
         let bottom = r.with_min_y(top.bottom() + 14.);
@@ -41,13 +50,8 @@ impl Lab {
                 "above the memory limit. Increase the limit or use smaller ranges.",
             );
             paragraph(ui, a.with_min_y(p.y + 48.), msg, TEXT);
-        } else if let Some(last) = self.trace.runs[0].points.last() {
-            let (status, color) = match self.result.as_ref().map(|r| r.outcome.stopped) {
-                Some(Stop::Target) => ("Target met", MINT),
-                Some(Stop::Iterations) => ("Round limit · target missed", GOLD),
-                Some(Stop::Deadline) => ("Time limit · target missed", GOLD),
-                None => ("Training · provisional", BLUE),
-            };
+        } else if let Some(last) = self.trace.runs[0].points.last().copied() {
+            let (status, color) = self.single_status();
             heading(ui, p + vec2(0., 12.), "Measured gap", 18., TEXT);
             right(ui, a.right_top() + vec2(0., 12.), status, 16., color);
             let gap = format!("{}%", number(last.exploitability_pct, 6));
@@ -64,14 +68,7 @@ impl Lab {
             let round = format!("Round  {}", last.iterations);
             label(ui, p + vec2(0., 119.), round, 15., TEXT);
             let chart = rect(p.x + 194., p.y + 37., a.width() - 194., a.height() - 163.);
-            plot(ui, chart, &self.trace.runs[..1], f64::from(target));
-            label(
-                ui,
-                chart.left_top() - vec2(0., 25.),
-                "Gap by round · log scale",
-                13.,
-                MUTED,
-            );
+            self.preview(ui, chart);
             let y = a.bottom() - 106.;
             let time = number(last.seconds, 4);
             let memory = self.trace.runs[0].memory.unwrap();
@@ -174,39 +171,6 @@ impl Lab {
                 "Experimental heads-up model · f32 · no rake or locks. Flop and turn training can run in parallel. Rivers use one thread.",
                 MUTED,
             );
-        }
-    }
-}
-
-pub(super) fn plot(ui: &Ui, r: Rect, runs: &[solve::Run], target: f64) {
-    let p = ui.painter();
-    p.rect_filled(r, 8, WELL);
-    let area = r.shrink(10.);
-    let scale = |n: f64| (n / target).ln_1p();
-    let mut max = target;
-    let mut rounds = 1;
-    for v in runs.iter().flat_map(|run| &run.points) {
-        max = max.max(v.exploitability_pct);
-        rounds = rounds.max(v.iterations);
-    }
-    let y = |v| area.bottom() - area.height() * (scale(v) / scale(max)) as f32;
-    p.hline(area.x_range(), y(target), Stroke::new(1., GOLD));
-    for (run, color) in runs.iter().zip([MINT, BLUE]) {
-        // Leave a rim of the first series visible where the two overlap.
-        let thick = runs.len() == 2 && color == MINT;
-        let stroke = Stroke::new(if thick { 4. } else { 2. }, color);
-        let mut prev = None;
-        for v in &run.points {
-            let x =
-                area.left() + area.width() * (v.iterations - 1) as f32 / (rounds - 1).max(1) as f32;
-            let at = pos2(x, y(v.exploitability_pct));
-            if let Some(from) = prev {
-                p.line_segment([from, at], stroke);
-            }
-            prev = Some(at);
-        }
-        if let Some(end) = prev {
-            p.circle_filled(end, if thick { 5.5 } else { 3.5 }, color);
         }
     }
 }
