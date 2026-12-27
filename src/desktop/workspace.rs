@@ -1,3 +1,5 @@
+mod equity;
+
 use super::{Desk, State, library, paint::*, saved::Shelf};
 use eframe::egui::*;
 use wsolver::Stop;
@@ -8,12 +10,14 @@ enum Page {
     Study,
     Practice,
     Library,
+    Equity,
 }
 
 #[derive(Default)]
 pub struct Workspace {
     page: Page,
     shelf: Shelf,
+    equity: Option<equity::Calculator>,
 }
 
 impl eframe::App for Desk {
@@ -29,6 +33,22 @@ impl eframe::App for Desk {
         self.workspace.header(ui, bar, &mut self.state);
         match self.workspace.page {
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
+            Page::Equity => {
+                let copy = button(
+                    ui,
+                    rect(bar.right() - 144., bar.center().y - 18., 124., 36.),
+                    "Use Study",
+                    None,
+                );
+                let calculator = self
+                    .workspace
+                    .equity
+                    .get_or_insert_with(|| equity::Calculator::new(&self.setup));
+                if copy {
+                    calculator.copy_study(&self.setup);
+                }
+                calculator.show(ui, body, gap);
+            }
             Page::Library => {
                 let busy = matches!(self.state, State::Running { .. });
                 if let Some((setup, lesson)) =
@@ -59,10 +79,11 @@ impl Workspace {
             (Page::Study, "Study"),
             (Page::Practice, "Practice"),
             (Page::Library, "Library"),
+            (Page::Equity, "Equity"),
         ];
-        let start = r.left() + 192.;
+        let start = r.left() + 182.;
         let status_end = pos2(r.right() - 200., y);
-        let step = ((status_end.x - 267. - start) / pages.len() as f32).min(112.);
+        let step = ((status_end.x - 228. - start) / pages.len() as f32).min(112.);
         for (i, (page, name)) in pages.into_iter().enumerate() {
             let tab = rect(start + i as f32 * step, y - 19., step - 4., 38.);
             let active = self.page == page;
@@ -96,9 +117,18 @@ impl Workspace {
                     MINT,
                 );
             }
-            if step >= 105. {
-                icon(p, tab.left_center() + vec2(20., 0.), page, color);
-                heading(ui, tab.left_center() + vec2(39., 0.), name, 15., color);
+            if step >= 102. {
+                let offset =
+                    (tab.width() - p.layout_no_wrap(name.into(), bold(15.), color).size().x - 27.)
+                        / 2.;
+                icon(p, tab.left_center() + vec2(offset + 9., 0.), page, color);
+                heading(
+                    ui,
+                    tab.left_center() + vec2(offset + 27., 0.),
+                    name,
+                    15.,
+                    color,
+                );
             } else {
                 p.text(tab.center(), Align2::CENTER_CENTER, name, bold(14.), color);
             }
@@ -114,7 +144,15 @@ impl Workspace {
                 }
             }
         }
-        if self.page == Page::Library {
+        if self.page == Page::Equity {
+            right(
+                ui,
+                pos2(r.right() - 162., y),
+                "Study stays unchanged",
+                14.,
+                MUTED,
+            );
+        } else if self.page == Page::Library {
             right(
                 ui,
                 pos2(r.right() - 24., y),
@@ -134,6 +172,11 @@ fn icon(p: &Painter, center: Pos2, page: Page, color: Color32) {
     let line = Stroke::new(1.7, color);
     let at = |x, y| center + vec2(x, y);
     match page {
+        Page::Equity => {
+            for (x, h) in [(-7., 7.), (0., 15.), (7., 11.)] {
+                p.rect_filled(rect(at(x, 8.).x - 2., at(x, 8.).y - h, 4., h), 1, color);
+            }
+        }
         Page::Study => {
             for x in [-5., 5.] {
                 for y in [-5., 5.] {
@@ -181,19 +224,19 @@ fn status(ui: &Ui, end: Pos2, state: &State) {
     } else {
         format!("{:.3}", study.gap)
     };
-    let area = rect(end.x - 267., end.y - 18., 267., 36.);
+    let area = rect(end.x - 228., end.y - 18., 228., 36.);
     let b = hit(ui, area, "solve details");
     let p = ui.painter();
     if b.hovered() || b.has_focus() {
         p.rect_filled(area, 8, PANEL);
     }
     p.circle_filled(area.left_center() + vec2(11., 0.), 4., col);
-    heading(ui, area.left_center() + vec2(24., 0.), reason, 14., col);
+    heading(ui, area.left_center() + vec2(21., 0.), reason, 13., col);
     right(
         ui,
         end - vec2(28., 0.),
         format!("Gap  {gap}% pot"),
-        14.,
+        13.,
         TEXT,
     );
     p.add(Shape::line(
