@@ -41,9 +41,9 @@ Return via [Library → Saved solutions → Reopen](docs/local-tools.md#reopen-a
 
 ## Try another hand
 
-- **Library → Flop reports** · [Find a flop](docs/local-tools.md#browse-flops) that both ranges can reach.
+- **Library → Flop reports** · [Compare how often players call a shove](docs/local-tools.md#browse-flops) across five flops.
 - **Study → Advanced sizes** · [Try a 9 bb bet and a 40% raise](docs/local-tools.md#save-a-decision-facing-a-raise).
-- **Review** · [Find a PokerCraft hand by ID](docs/local-tools.md#review-a-pokercraft-hand) or [retry a river fold](docs/local-tools.md#review-a-session).
+- **Review** · [Find a PokerCraft hand by ID](docs/local-tools.md#review-a-pokercraft-hand) or [open a graded fold in Study](docs/local-tools.md#open-a-graded-hand-in-study).
 - **Equity → Multiway** · [Estimate three players’ pot shares](docs/local-tools.md#sample-wide-ranges) before the flop.
 - **Tools → Table → Bubble** · [Compare chips and prizes](docs/local-tools.md#compare-chips-and-prizes) facing the same shove.
 

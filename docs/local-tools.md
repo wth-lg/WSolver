@@ -36,17 +36,29 @@ target, answers stay ungraded.
 
 ## Browse flops
 
-Open **Library → Flop reports → Shove example**. **Browse** lists all
-22,100 physical flops, counting different suits separately. Choose
-**Selected** to see the five picks. Together they cover **0.0150324%**
-of deals with these weighted ranges. The `2c Kh As` flop blocks every
-legal pair of hands, so its chance is zero.
+1. Choose **Library → Flop reports → Compare → Run comparison**. If you
+   changed the picks, choose **Shove example** before **Compare**.
+   At **Flop start**, WSolver solves four of the five boards. The fifth,
+   `2c Kh As`, blocks every legal pair of hands. Together the picks cover
+   **0.0150324%** of deals with these ranges.
+2. Change **Flop start** to **OOP All-in 10** and choose **Run comparison**
+   again. Read **Call 10** in **Weighted mix**. Facing the shove on these
+   flops, the player in position calls **0.820%** of the time.
 
-Choose **Open** beside `2c 3d 4h` to replace Study and solve that flop.
-To try your own ranges, set up a flop in Study and choose **Copy Study**
-in Flop reports. Filter by cards or texture and pick up to 32 boards.
-Picks stay in memory. The [Rust example](#count-flops-before-betting)
-compares strategies across boards.
+Why so rarely? On `2c 9s Th` and `4c 6s Ts`, the player almost always calls,
+but the opponent hardly ever shoves. Most shoves come on `2c 3d 4h` and
+`2c 3c As`. Averaging the four call rates equally gives a misleading
+**50.26%**. WSolver weights each flop by its deal chance times the
+chance of reaching the decision there.
+
+The boards share a 60-second budget per run. **Stop after board**
+lets the current solve finish. Only complete rows that met the target
+count toward the mix and EV. Choose **Open** beside `2c 3d 4h` to replace
+Study and solve that flop again facing the shove.
+
+Use **Edit picks** to return to all 22,100 physical flops. **Copy Study**
+uses your own flop setup. Filter by cards or texture and pick up to 32
+boards. Picks stay in memory. You can also [run the comparison in Rust](#count-flops-before-betting).
 
 ## Compare ranges
 
@@ -133,6 +145,23 @@ to see who collected the pot. Unreported opponent cards stay unknown.
    under those assumptions, without rake.
 3. Choose **Reveal result**. Hero’s recorded net was **+$0.54** after
    $0.06 rake. Imports replace the current list and stay in memory.
+
+## Open a graded hand in Study
+
+1. In **Review**, select sample hand **#103**. If the samples are missing,
+   **Examples** restores them, replacing the hand list and clearing the queue.
+   Leave the sample river ranges in place and choose **Grade decision**.
+2. Choose **Open in Study → Replace Study**. This discards unsaved Study
+   edits and runs a fresh solve with your chosen ranges and no rake.
+   Study keeps the river line **OOP Check → IP Bet 9** and stops just
+   before the recorded fold. You face a 9 bb call into 27 bb.
+3. Select **88** in the grid, then **8♥ 8♦** in **Hand detail** to match
+   the recorded cards. Calling has **9.184 bb** more EV than folding
+   under these assumptions.
+
+Review keeps the grade and [session queue](#review-a-session) in memory.
+The hand record and player names stay in Review. If Study cannot match
+the line and prices, **Study unavailable** explains why.
 
 ## Review a session
 

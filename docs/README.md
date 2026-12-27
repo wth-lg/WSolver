@@ -179,9 +179,15 @@ The [Rust table examples](local-tools.md#settle-a-preflop-table) also test
 fixed replies on fresh deals. Their standard errors describe sampling
 uncertainty for those replies. A stronger reply may exist.
 
-[Library → Flop reports](local-tools.md#browse-flops) weights physical
-boards using both ranges. The [Rust comparison](local-tools.md#count-flops-before-betting)
-also accounts for how often play reaches the decision on each board.
+[Library → Flop reports → Compare](local-tools.md#browse-flops) and the
+[Rust comparison](local-tools.md#count-flops-before-betting) weight each
+complete board by its deal probability and how often play reaches the
+chosen decision. A frequent call can carry little weight on a board where
+the opponent rarely bets.
+
+From an [individual Review grade](local-tools.md#open-a-graded-hand-in-study),
+**Open in Study** solves the same decision again with the chosen ranges
+and no rake. Select the exact cards to compare the action values.
 
 To try the study loop locally, [start the lesson](../README.md#mac-quick-start)
 and play the river in **Practice**. Return to **Study** and choose **River start**
