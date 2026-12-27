@@ -8,6 +8,8 @@ use chop_solver::{
 use rayon::prelude::*;
 use std::{cmp::Ordering, collections::BTreeMap};
 
+pub mod river;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     HighCard,
