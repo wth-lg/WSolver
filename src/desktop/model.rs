@@ -13,7 +13,10 @@ use std::{
 use wsolver::{
     Spot, Stop,
     navigation::{Method, Next, Solved, Tree},
-    postflop::{sharing::Mode, update::Schedule},
+    postflop::{
+        sharing::Mode,
+        update::{Method as TrainingMethod, Predictive, Schedule},
+    },
 };
 
 pub const LINE_UNAVAILABLE: &str = "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.";
@@ -26,7 +29,7 @@ pub enum Storage {
     I16,
 }
 
-/// Only compact setups store a discount schedule. Unmarked spots use Native.
+/// Only compact setups store a training method. Unmarked spots use Native.
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Compact {
     #[serde(rename = "stock")]
@@ -41,29 +44,41 @@ pub enum Compact {
     DcfrPlus,
     #[serde(rename = "dcfr")]
     Dcfr,
+    #[serde(rename = "pcfr-plus")]
+    PcfrPlus,
+    #[serde(rename = "pdcfr-plus")]
+    PdcfrPlus,
+    #[serde(rename = "half")]
+    Half,
 }
 
 impl Compact {
-    pub fn schedule(self) -> Schedule {
+    pub fn schedule(self) -> TrainingMethod {
         match self {
-            Self::Stock => Schedule::Stock,
-            Self::Hs15 => Schedule::Hs15,
-            Self::Hs30 => Schedule::Hs30,
-            Self::CfrPlus => Schedule::CfrPlus,
-            Self::DcfrPlus => Schedule::DcfrPlus,
-            Self::Dcfr => Schedule::Dcfr,
+            Self::Stock => TrainingMethod::Standard(Schedule::Stock),
+            Self::Hs15 => TrainingMethod::Standard(Schedule::Hs15),
+            Self::Hs30 => TrainingMethod::Standard(Schedule::Hs30),
+            Self::CfrPlus => TrainingMethod::Standard(Schedule::CfrPlus),
+            Self::DcfrPlus => TrainingMethod::Standard(Schedule::DcfrPlus),
+            Self::Dcfr => TrainingMethod::Standard(Schedule::Dcfr),
+            Self::PcfrPlus => TrainingMethod::Predictive(Predictive::PcfrPlus),
+            Self::PdcfrPlus => TrainingMethod::Predictive(Predictive::PdcfrPlus),
+            Self::Half => TrainingMethod::Predictive(Predictive::Half),
         }
     }
 }
 
-pub fn schedule_name(schedule: Schedule) -> &'static str {
-    match schedule {
-        Schedule::Stock => "Stock",
-        Schedule::CfrPlus => "CFR+",
-        Schedule::DcfrPlus => "DCFR+",
-        Schedule::Dcfr => "DCFR",
-        Schedule::Hs15 => "HS-15",
-        Schedule::Hs30 => "HS-30",
+pub fn schedule_name(schedule: impl Into<TrainingMethod>) -> &'static str {
+    match schedule.into() {
+        TrainingMethod::Standard(Schedule::Stock) => "Stock",
+        TrainingMethod::Standard(Schedule::CfrPlus) => "CFR+",
+        TrainingMethod::Standard(Schedule::DcfrPlus) => "DCFR+",
+        TrainingMethod::Standard(Schedule::Dcfr) => "DCFR",
+        TrainingMethod::Standard(Schedule::Hs15) => "HS-15",
+        TrainingMethod::Standard(Schedule::Hs30) => "HS-30",
+        TrainingMethod::Predictive(Predictive::PcfrPlus) => "PCFR+",
+        TrainingMethod::Predictive(Predictive::PdcfrPlus) => "PDCFR+",
+        TrainingMethod::Predictive(Predictive::Half) => "Half",
     }
 }
 
@@ -723,6 +738,9 @@ mod tests {
             ("cfr-plus", "CFR+"),
             ("dcfr-plus", "DCFR+"),
             ("dcfr", "DCFR"),
+            ("pcfr-plus", "PCFR+"),
+            ("pdcfr-plus", "PDCFR+"),
+            ("half", "Half"),
         ] {
             let method: Compact = serde_json::from_value(json!(key)).unwrap();
             assert_eq!(schedule_name(method.schedule()), name);
@@ -740,9 +758,9 @@ mod tests {
         assert!(reopened.restore(&native).is_err());
         let study = reopened.solve().unwrap();
         assert_eq!(study.solved.solution().nodes[study.entry].line, setup.line);
-        assert!(
-            matches!(study.solved.method(), wsolver::navigation::Method::Compact(info) if matches!(info.schedule, Schedule::Hs15) && info.requested == Mode::Suits)
-        );
+        assert!(matches!(study.solved.method(), Method::Compact(info)
+                if matches!(info.schedule, TrainingMethod::Standard(Schedule::Hs15))
+                    && info.requested == Mode::Suits));
         let bytes = reopened.snapshot(&study.solved).unwrap();
         let restored = reopened.restore(&bytes).unwrap();
         assert!(restored.reopened);

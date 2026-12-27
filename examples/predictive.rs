@@ -1,29 +1,39 @@
 //! Run `cargo run --locked --release --example predictive`.
-//! Compare local predictors on a suited turn. Gap is the mean unilateral
+//! Reopen results on a suited turn. Keep the original spot, local predictor
+//! and requested sharing alongside the report. Gap is the mean unilateral
 //! gain against the measured average strategies as a percentage of the pot.
 use wsolver::{
     Spot, from_json,
-    postflop::{Trainer, update::Predictive},
+    navigation::{Method, Tree},
+    postflop::{sharing::Mode, update::Predictive},
 };
 
 fn main() -> Result<(), String> {
     let mut spot: Spot = from_json(include_bytes!("turn.json"))?;
     spot.board = "Qs 9s 4s 2s".into();
-    let cancel = false.into();
+    let tree = || Tree::new(spot.clone());
+    let requested = Mode::Suits;
     for method in [
         Predictive::PcfrPlus,
         Predictive::PdcfrPlus,
         Predictive::Half,
     ] {
-        let trainer = Trainer::with_suit_sharing(spot.clone(), &cancel)?;
-        let mode = trainer.storage_mode();
-        let peak = trainer.estimated_bytes_for(method, true);
-        let report = trainer.run_with_reports(method, &cancel, |_| {})?;
-        let result = report.outcome;
-        assert_eq!(result.estimated_bytes, peak);
+        let bytes = tree()?
+            .solve_compact(method, requested, &false.into(), |_| {})?
+            .compact_snapshot()?;
+        let saved = tree()?.restore_compact(&bytes, method, requested)?;
+        let Method::Compact(info) = saved.method() else {
+            unreachable!()
+        };
         println!(
-            "{method:?}  {mode:?}  {peak} logical bytes  {} rounds  gap {:.6}%  {:?}",
-            result.progress.iterations, result.progress.exploitability_pct, result.stopped
+            "{:?}  {:?}  {} learned bytes  {} logical bytes  {} rounds  gap {:.6}%  {:?}",
+            info.schedule,
+            info.storage,
+            info.payload_bytes,
+            info.estimated_bytes,
+            info.progress.iterations,
+            info.progress.exploitability_pct,
+            saved.solution().stopped
         );
     }
     Ok(())

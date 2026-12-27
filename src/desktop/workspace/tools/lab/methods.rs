@@ -3,60 +3,104 @@ use results::number;
 use solve::Run;
 use wsolver::{Stop, postflop::sharing::Mode};
 
-pub(super) struct Methods(pub [Schedule; 2]);
+const METHODS: [Method; 9] = [
+    Method::Standard(Schedule::Stock),
+    Method::Standard(Schedule::Hs15),
+    Method::Standard(Schedule::Hs30),
+    Method::Standard(Schedule::CfrPlus),
+    Method::Standard(Schedule::DcfrPlus),
+    Method::Standard(Schedule::Dcfr),
+    Method::Predictive(Predictive::PcfrPlus),
+    Method::Predictive(Predictive::PdcfrPlus),
+    Method::Predictive(Predictive::Half),
+];
+
+pub(super) struct Methods(pub [Method; 2]);
 
 impl Default for Methods {
     fn default() -> Self {
-        Self([Schedule::Stock, Schedule::DcfrPlus])
+        Self([Schedule::Stock.into(), Schedule::DcfrPlus.into()])
     }
 }
 
 impl Methods {
     pub fn controls(&mut self, ui: &mut Ui, r: Rect, pair: bool) -> bool {
-        let previous = self.0.map(schedule_name);
-        if pair {
-            let width = (r.width() - 6.) / 2.;
-            for (i, title) in ["First method", "Second method"].into_iter().enumerate() {
-                let x = r.left() + i as f32 * (width + 6.);
-                label(ui, pos2(x, r.top() + 12.), title, 14., MUTED);
-                let area = rect(x, r.top() + 28., width, 34.);
-                let mut row = ui.new_child(UiBuilder::new().max_rect(area));
-                row.visuals_mut().widgets.inactive.weak_bg_fill = WELL;
-                row.spacing_mut().interact_size.y = area.height();
-                ComboBox::from_id_salt(title)
-                    .width(width)
-                    .selected_text(RichText::new(previous[i]).strong().size(15.))
-                    .show_ui(&mut row, |ui| {
-                        for method in SCHEDULES {
-                            let name = schedule_name(method);
-                            ui.add_enabled_ui(name != schedule_name(self.0[1 - i]), |ui| {
-                                if ui.selectable_label(name == previous[i], name).clicked() {
-                                    self.0[i] = method;
-                                }
-                            });
-                        }
-                    });
-            }
+        let previous = self.0.map(method_name);
+        let count = if pair { 2 } else { 1 };
+        let width = if pair {
+            (r.width() - 64.) / 2.
         } else {
-            let step = (r.width() + 6.) / 3.;
-            for (i, method) in SCHEDULES.into_iter().enumerate() {
-                let name = schedule_name(method);
-                let active = (previous[0] == name).then_some(BLUE);
-                let cell = rect(
-                    r.left() + (i % 3) as f32 * step,
-                    r.top() + 37. * (i / 3) as f32,
-                    step - 6.,
-                    32.,
-                );
-                if button(ui, cell, name, active) {
-                    if name == previous[1] {
-                        self.0.swap(0, 1);
+            r.width()
+        };
+        if pair
+            && button(
+                ui,
+                rect(r.left() + width + 5., r.top(), 54., 34.),
+                "Swap",
+                None,
+            )
+        {
+            self.0.swap(0, 1);
+        }
+        for i in 0..count {
+            let area = rect(r.left() + i as f32 * (width + 64.), r.top(), width, 34.);
+            let mut row = ui.new_child(UiBuilder::new().max_rect(area));
+            row.visuals_mut().widgets.inactive.weak_bg_fill = WELL;
+            row.spacing_mut().interact_size.y = area.height();
+            let salt = ("Lab method", i);
+            // ComboBox hashes its salt once before making its persistent widget ID.
+            let open = ComboBox::is_open(ui.ctx(), row.make_persistent_id(IdSalt::new(salt)));
+            let menu = ComboBox::from_id_salt(salt)
+                .width(width)
+                .height(295.)
+                .selected_text(RichText::new(previous[i]).strong().size(15.))
+                .show_ui(&mut row, |ui| {
+                    for method in METHODS {
+                        if matches!(method, Method::Predictive(Predictive::PcfrPlus)) {
+                            ui.separator();
+                            ui.colored_label(MINT, "Local forecasts");
+                        }
+                        let name = method_name(method);
+                        let selected = name == previous[i];
+                        let choice = ui.selectable_label(selected, RichText::new(name).size(15.));
+                        if selected && !open {
+                            choice.request_focus();
+                        }
+                        if choice.clicked() {
+                            if name == previous[1 - i] {
+                                self.0.swap(0, 1);
+                            } else {
+                                self.0[i] = method;
+                            }
+                            ui.close();
+                            return true;
+                        }
                     }
-                    self.0[0] = method;
-                }
+                    false
+                });
+            if menu.inner == Some(true) {
+                menu.response.request_focus();
             }
         }
-        self.0.map(schedule_name) != previous
+        let active = self.0[..count]
+            .iter()
+            .any(|m| matches!(m, Method::Predictive(_)));
+        let color = if active { MINT } else { MUTED };
+        label(
+            ui,
+            r.min + vec2(0., 46.),
+            "PCFR+, PDCFR+ and Half are local forecasts.",
+            13.,
+            color,
+        );
+        label(
+            ui,
+            r.min + vec2(0., 63.),
+            "Learned tables +50%  ·  Half is experimental",
+            13.,
+            color,
+        );
+        self.0.map(method_name) != previous
     }
 }
 
@@ -66,7 +110,7 @@ impl Lab {
         let r = area.shrink(18.);
         let p = r.min;
         let runs = &self.trace.runs;
-        let names = self.methods.0.map(schedule_name);
+        let names = self.methods.0.map(method_name);
         heading(ui, p + vec2(0., 12.), "Compare methods", 21., TEXT);
         if let Some(error) = &self.error {
             paragraph(ui, r.with_min_y(p.y + 50.), error, CORAL);
@@ -166,7 +210,7 @@ impl Lab {
     }
 }
 
-fn column(ui: &Ui, r: Rect, method: Schedule, run: &Run, i: usize) {
+fn column(ui: &Ui, r: Rect, method: Method, run: &Run, i: usize) {
     ui.painter().rect_filled(r, 10, WELL);
     let r = r.shrink(13.);
     let p = r.min;
@@ -174,7 +218,7 @@ fn column(ui: &Ui, r: Rect, method: Schedule, run: &Run, i: usize) {
     heading(
         ui,
         p + vec2(0., 10.),
-        format!("{}  ·  {}", i + 1, schedule_name(method)),
+        format!("{}  ·  {}", i + 1, method_name(method)),
         18.,
         color,
     );
@@ -195,20 +239,29 @@ fn column(ui: &Ui, r: Rect, method: Schedule, run: &Run, i: usize) {
             ui,
             r.with_min_y(p.y + 47.),
             match method {
-                Schedule::Stock => {
+                Method::Standard(Schedule::Stock) => {
                     "The reference method. Later rounds count more in the average strategy."
                 }
-                Schedule::Dcfr => {
+                Method::Standard(Schedule::Dcfr) => {
                     "Discounts earlier play using a different weighting curve from Stock."
                 }
-                Schedule::Hs15 | Schedule::Hs30 => {
+                Method::Standard(Schedule::Hs15 | Schedule::Hs30) => {
                     "Adjusts the weight of past play as the planned round limit approaches. HS-30 discounts early play more strongly."
                 }
-                Schedule::CfrPlus => {
+                Method::Standard(Schedule::CfrPlus) => {
                     "Resets negative regrets to zero. Each round’s weight grows in proportion to its round number."
                 }
-                Schedule::DcfrPlus => {
+                Method::Standard(Schedule::DcfrPlus) => {
                     "Resets negative regrets to zero and discounts earlier positive regrets."
+                }
+                Method::Predictive(Predictive::PcfrPlus) => {
+                    "Uses the latest regret here to forecast the next update. Later rounds carry more weight."
+                }
+                Method::Predictive(Predictive::PdcfrPlus) => {
+                    "Discounts past regrets and forecasts the next update. Recent play gets more weight."
+                }
+                Method::Predictive(Predictive::Half) => {
+                    "Experimental PCFR+ variant. It halves the forecast signal and keeps the same table size as PCFR+."
                 }
             },
             MUTED,
@@ -270,11 +323,22 @@ fn column(ui: &Ui, r: Rect, method: Schedule, run: &Run, i: usize) {
             Mode::Suits => "Shared",
             Mode::Physical => "Separate",
         };
-        label(ui, at(104.), format!("{storage} suits"), 14., MUTED);
+        label(
+            ui,
+            at(104.),
+            format!("{storage} suits  ·  Est. {} bytes", bytes(m.estimate)),
+            14.,
+            MUTED,
+        );
         label(
             ui,
             at(125.),
-            format!("Learned arrays  {} bytes", bytes(m.learned)),
+            match m.physical {
+                Some(p) if p != m.learned => {
+                    format!("Learned  {} of {} bytes", bytes(m.learned), bytes(p))
+                }
+                _ => format!("Learned arrays  {} bytes", bytes(m.learned)),
+            },
             14.,
             MUTED,
         );
