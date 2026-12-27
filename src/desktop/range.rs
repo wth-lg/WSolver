@@ -89,7 +89,13 @@ impl RangeEditor {
         let mut next = self
             .text
             .split(',')
-            .filter(|token| token.split(':').next().unwrap_or_default().trim() != name)
+            .filter(|token| {
+                token
+                    .split_once(':')
+                    .map_or(*token, |(hand, _)| hand)
+                    .trim()
+                    != name
+            })
             .collect::<Vec<_>>()
             .join(",");
         if percent != 0
@@ -129,7 +135,7 @@ impl RangeEditor {
         label(
             ui,
             pos2(x, y + 46.),
-            "Pairs run diagonally. Suited hands (s) are above, offsuit hands (o) below.",
+            "Pairs on the diagonal. Above it, s = same suit. Below it, o = different suits.",
             14.,
             MUTED,
         );
@@ -186,18 +192,20 @@ impl RangeEditor {
                 let d = (p - grid.min) / 35.;
                 (d.y as usize).min(12) * 13 + (d.x as usize).min(12)
             });
+        // A fast stroke can move and release between consecutive frames.
+        let ending = self.last.is_some() && ui.input(|s| s.pointer.any_released());
         if let Some(i) = hover
+            && self.last != Some(i)
             && (response.is_pointer_button_down_on()
                 || response.clicked()
-                || response.secondary_clicked())
+                || response.secondary_clicked()
+                || ending)
         {
-            if self.last != Some(i) {
-                let erase =
-                    response.secondary_clicked() || ui.input(|s| s.pointer.secondary_down());
-                self.stroke(i, if erase { 0 } else { self.brush });
-                ui.ctx().request_repaint();
-            }
-        } else {
+            let erase = ui.input(|s| s.pointer.secondary_down() || s.pointer.secondary_released());
+            self.stroke(i, if erase { 0 } else { self.brush });
+            ui.ctx().request_repaint();
+        }
+        if hover.is_none() || !response.is_pointer_button_down_on() {
             self.last = None;
         }
         for (i, count) in cells.iter().enumerate() {
@@ -326,8 +334,8 @@ impl RangeEditor {
         }
         paragraph(
             ui,
-            rect(x, y + 184., w, 47.),
-            "Click or drag across hands to set their weight. Right-drag to erase.",
+            rect(x, y + 180., w, 54.),
+            "Click or drag to paint. Right-drag to erase. At 50%, each combo counts as half.",
             MUTED,
         );
         p.hline(r.x_range(), y + 238., Stroke::new(1., LINE));
@@ -368,6 +376,33 @@ impl RangeEditor {
             rect(x, y + 468., w, 60.),
             "Paste a range or name exact cards like AhKh. Use 77:0.5 to include sevens at half weight. Later entries take priority.",
             MUTED,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn painting_preserves_exact_weights_even_on_blocked_combos() {
+        let original = "22+, KhKs:0.123456789, QsQc:0.987654321";
+        let mut setup = Setup {
+            oop: original.into(),
+            ..Setup::default()
+        };
+        let mut draft = RangeEditor::new(Seat::First, &mut setup);
+        draft.paint(0, 100);
+        draft.apply(&mut setup);
+        assert_eq!(setup.oop, original);
+
+        draft.paint(0, 0);
+        draft.paint(1, 25);
+        draft.apply(&mut setup);
+        assert!(setup.oop.starts_with(original));
+        assert_eq!(
+            parse_range(&setup.oop, &[]).unwrap(),
+            parse_range(&format!("{original},AA:0,AKs:0.25"), &[]).unwrap()
         );
     }
 }

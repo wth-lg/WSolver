@@ -296,7 +296,9 @@ fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) {
     inner.shrink_clip_rect(r.shrink(3.));
     let area = inner.max_rect();
     let edit = if multi {
-        TextEdit::multiline(value).desired_rows(1).char_limit(8192)
+        TextEdit::multiline(value)
+            .desired_rows(1)
+            .char_limit(wsolver::MAX_INPUT_BYTES)
     } else {
         TextEdit::singleline(value).char_limit(64)
     };
