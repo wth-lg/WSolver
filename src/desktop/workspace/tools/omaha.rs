@@ -5,13 +5,57 @@ use crate::desktop::{fields, paint::*};
 use eframe::egui::*;
 use report::Report;
 use solve::{Draft, Example, Game};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, TryRecvError},
+};
+
+struct Job<T> {
+    rx: Receiver<Result<T, String>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl<T: Send + 'static> Job<T> {
+    fn spawn(
+        ctx: Context,
+        work: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::Builder::new()
+            .name("omaha".into())
+            .spawn(move || {
+                let _ = tx.send(work(&flag));
+                ctx.request_repaint();
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self { rx, cancel })
+    }
+
+    fn poll(&self) -> Option<Result<T, String>> {
+        match self.rx.try_recv() {
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("The Omaha worker stopped unexpectedly.".into()))
+            }
+            Ok(result) => Some(result),
+        }
+    }
+}
+
+impl<T> Drop for Job<T> {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Omaha {
     draft: Draft,
     screen: Screen,
-    job: Option<Receiver<Result<Game, String>>>,
+    job: Option<Job<Game>>,
 }
 
 #[derive(Default)]
@@ -137,13 +181,9 @@ impl Draft {
 impl Omaha {
     fn start(&mut self, ctx: Context) {
         let draft = self.draft.clone();
-        let (tx, rx) = mpsc::sync_channel(1);
-        match std::thread::Builder::new().spawn(move || {
-            let _ = tx.send(draft.solve());
-            ctx.request_repaint();
-        }) {
-            Ok(_) => {
-                self.job = Some(rx);
+        match Job::spawn(ctx, move |_| draft.solve()) {
+            Ok(job) => {
+                self.job = Some(job);
                 self.screen = Screen::Running;
             }
             Err(e) => self.screen = Screen::Error(e.to_string()),
@@ -151,11 +191,8 @@ impl Omaha {
     }
 
     fn poll(&mut self) {
-        let Some(job) = &self.job else { return };
-        let result = match job.try_recv() {
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("The Omaha worker stopped unexpectedly.".into()),
-            Ok(result) => result,
+        let Some(result) = self.job.as_ref().and_then(Job::poll) else {
+            return;
         };
         self.job = None;
         // An edit or a new example supersedes the answer, but the
