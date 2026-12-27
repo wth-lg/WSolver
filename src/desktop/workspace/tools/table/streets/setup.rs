@@ -13,7 +13,14 @@ use wsolver::table::{
 };
 
 pub(super) const TARGET: f64 = 0.001;
-const PLACES: [&str; 3] = ["1st prize", "2nd prize", "3rd prize"];
+const PLACES: [&str; 6] = [
+    "1st prize",
+    "2nd prize",
+    "3rd prize",
+    "4th prize",
+    "5th prize",
+    "6th prize",
+];
 
 pub(super) fn role(seats: usize, i: usize) -> (&'static str, &'static str) {
     match (seats, i) {
@@ -40,7 +47,7 @@ pub(super) struct Draft {
     pub(super) sizes: [String; 4],
     rounds: String,
     pub(super) prizes: bool,
-    pub(super) payouts: [String; 3],
+    payouts: [String; 6],
 }
 
 impl Default for Draft {
@@ -55,7 +62,7 @@ impl Default for Draft {
             sizes: ["4", "2", "2", "2"].map(String::from),
             rounds: "256".into(),
             prizes: false,
-            payouts: ["60", "40", "0"].map(String::from),
+            payouts: ["60", "40", "0", "0", "0", "0"].map(String::from),
         }
     }
 }
@@ -85,23 +92,30 @@ impl Draft {
         if self.prizes { "prize units" } else { "chips" }
     }
 
-    pub(super) fn ladder(&self) -> Result<Option<[f64; 3]>, String> {
-        if !self.prizes {
-            return Ok(None);
+    fn set_seats(&mut self, seats: usize) {
+        // Removed places stay unpaid if the user expands the table again.
+        self.payouts[self.seats.min(seats)..].fill_with(|| "0".into());
+        self.seats = seats;
+    }
+
+    pub(super) fn payouts(&self) -> &[String] {
+        &self.payouts[..self.seats]
+    }
+
+    pub(super) fn ladder(&self) -> Result<Vec<f64>, String> {
+        let mut ladder = Vec::with_capacity(self.seats);
+        for (i, amount) in self.payouts().iter().enumerate() {
+            let prize = number(amount, PLACES[i], 0, 9999)? as f64;
+            if ladder.last().is_some_and(|&last| prize > last) {
+                return Err(format!(
+                    "{} cannot exceed {}. Equal prizes are allowed.",
+                    PLACES[i],
+                    PLACES[i - 1]
+                ));
+            }
+            ladder.push(prize);
         }
-        if self.seats != 3 {
-            return Err(
-                "Prize ICM requires three seats. Choose Chips to play another size.".into(),
-            );
-        }
-        let mut ladder = [0.; 3];
-        for (i, amount) in self.payouts.iter().enumerate() {
-            ladder[i] = number(amount, PLACES[i], 0, 9999)? as f64;
-        }
-        if ladder[0] < ladder[1] || ladder[1] < ladder[2] {
-            return Err("Enter prizes from highest to lowest. Equal prizes are allowed.".into());
-        }
-        Ok(Some(ladder))
+        Ok(ladder)
     }
 
     pub(super) fn solve(self, cancel: &AtomicBool) -> Result<Explorer, String> {
@@ -234,6 +248,7 @@ impl Panel {
                 stacks: ["6", "8", "4", "2", "2", "2"].map(String::from),
                 rivers: "Jd, Kd:2, Kc, Td, 6d".into(),
                 rounds: "64".into(),
+                prizes: self.draft.prizes,
                 ..Draft::default()
             };
             self.screen = Screen::Edited;
@@ -287,10 +302,7 @@ impl Panel {
                 &count.to_string(),
                 (count == d.seats).then_some(BLUE),
             ) {
-                d.seats = count;
-                if count != 3 {
-                    d.prizes = false;
-                }
+                d.set_seats(count);
                 self.screen = Screen::Edited;
                 ui.ctx().request_discard("Change seat count");
             }
@@ -406,15 +418,7 @@ impl Panel {
         heading(ui, pos2(x, y + 17.), "Solve for", 19., TEXT);
         let previous = d.prizes;
         for (prizes, title, offset) in [(false, "Chips", 252.), (true, "Prize ICM", 122.)] {
-            if prizes && d.seats != 3 {
-                right(
-                    ui,
-                    pos2(b.right(), y + 17.),
-                    "ICM · 3 seats only",
-                    14.,
-                    MUTED,
-                );
-            } else if button(
+            if button(
                 ui,
                 rect(b.right() - offset, y, 122., 35.),
                 title,
@@ -425,13 +429,13 @@ impl Panel {
             }
         }
         if d.prizes {
-            let width = (b.width() + 10.) / 3.;
-            for (i, title) in PLACES.iter().enumerate() {
+            let width = (b.width() + 8.) / d.seats as f32;
+            for (i, title) in PLACES[..d.seats].iter().enumerate() {
                 let left = x + i as f32 * width;
                 label(ui, pos2(left, y + 54.), title, 14., MUTED);
                 field(
                     ui,
-                    rect(left, y + 68., width - 10., 35.),
+                    rect(left, y + 66., width - 8., 35.),
                     title,
                     &mut d.payouts[i],
                 );
@@ -439,10 +443,19 @@ impl Panel {
             label(
                 ui,
                 pos2(x, y + 121.),
-                "Only these three compete. Enter 0–9999, highest first.",
+                "Only this table. Whole prizes 0–9999, highest first.",
                 14.,
                 MUTED,
             );
+            if let Ok(ladder) = d.ladder() {
+                right(
+                    ui,
+                    pos2(b.right(), y + 121.),
+                    format_args!("Prize pool  {}", ladder.iter().sum::<f64>()),
+                    14.,
+                    MINT,
+                );
+            }
         } else {
             paragraph(
                 ui,
@@ -482,7 +495,7 @@ impl Panel {
         paragraph(
             ui,
             b.with_min_y(y + 43.),
-            "Up to 64 hand and river combinations before blockers. Three workers share 32 MiB for planning and 32 MiB for training.",
+            "Up to 64 hand and river combinations before blockers and 5,000 nodes. Plan and solve each get 32 MiB and 500M work units.",
             MUTED,
         );
         let note = b.with_min_y(b.bottom() - 89.).with_max_y(b.bottom() - 41.);
@@ -494,6 +507,8 @@ impl Panel {
                 note,
                 if self.saved.as_ref().is_some_and(|s| s.draft.same_game(d)) {
                     "Solve to compare this line. Cancel keeps the last result."
+                } else if d.seats > 3 {
+                    "If the game is too large, try shorter stacks or turn off a bet. Solving starts a new line."
                 } else {
                     "These boards shape play from the blinds. Solving this setup starts a new line."
                 },

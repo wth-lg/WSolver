@@ -1,4 +1,7 @@
-//! Compare independent Compact solves. Retain only measurements between runs.
+//! Run a single Compact method or compare independent solves.
+mod solve;
+pub(super) use solve::solve;
+
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -7,21 +10,33 @@ use wsolver::{
     postflop::{
         Trainer,
         sharing::Mode,
-        update::{Method, Predictive, Schedule},
+        update::{
+            Method,
+            Predictive::{Half, PcfrPlus, PdcfrPlus},
+            Schedule,
+        },
     },
 };
 
-const METHODS: &[(Method, &str)] = &[
-    (Method::Standard(Schedule::Stock), "Stock"),
-    (Method::Standard(Schedule::Hs15), "HS-15"),
-    (Method::Standard(Schedule::Hs30), "HS-30"),
-    (Method::Standard(Schedule::CfrPlus), "CFR+"),
-    (Method::Standard(Schedule::DcfrPlus), "DCFR+"),
-    (Method::Standard(Schedule::Dcfr), "DCFR"),
-    (Method::Predictive(Predictive::PcfrPlus), "PCFR+"),
-    (Method::Predictive(Predictive::PdcfrPlus), "PDCFR+"),
-    (Method::Predictive(Predictive::Half), "Half"),
+const METHODS: &[(Method, &str, &str)] = &[
+    (Method::Standard(Schedule::Stock), "Stock", "stock"),
+    (Method::Standard(Schedule::Hs15), "HS-15", "hs-15"),
+    (Method::Standard(Schedule::Hs30), "HS-30", "hs-30"),
+    (Method::Standard(Schedule::CfrPlus), "CFR+", "cfr-plus"),
+    (Method::Standard(Schedule::DcfrPlus), "DCFR+", "dcfr-plus"),
+    (Method::Standard(Schedule::Dcfr), "DCFR", "dcfr"),
+    (Method::Predictive(PcfrPlus), "PCFR+", "pcfr-plus"),
+    (Method::Predictive(PdcfrPlus), "PDCFR+", "pdcfr-plus"),
+    (Method::Predictive(Half), "Half", "half"),
 ];
+
+pub(super) fn keys() -> String {
+    METHODS
+        .iter()
+        .map(|&(_, _, key)| key)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 #[derive(Serialize)]
 struct Run {
@@ -170,7 +185,7 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
         let offset = round.saturating_sub(warmups);
         for position in 0..methods.len() {
             let index = (position + offset) % methods.len();
-            let (method, name) = methods[index];
+            let (method, name, _) = methods[index];
             let slot = (round >= warmups).then_some(position + 1);
             measure(&mut samples[index], &spot, method, slot)
                 .map_err(|e| format!("Compact {name}: {e}"))?;
@@ -180,7 +195,7 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
     let methods: Vec<_> = methods
         .iter()
         .zip(&samples)
-        .map(|((_, name), series)| summary(name, series))
+        .map(|((_, name, _), series)| summary(name, series))
         .collect();
     // Identify the exact supplied bytes without echoing the ranges or locks.
     let checksum = input.iter().fold(0xcbf29ce484222325_u64, |hash, &byte| {
