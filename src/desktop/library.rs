@@ -1,4 +1,4 @@
-use super::{model::Setup, paint::*};
+use super::{model::Setup, paint::*, saved::Shelf};
 use eframe::egui::*;
 
 pub struct Lesson {
@@ -69,7 +69,22 @@ static LESSONS: [Lesson; 4] = [
     },
 ];
 
-pub fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<(Setup, &'static Lesson)> {
+pub fn show(
+    ui: &mut Ui,
+    body: Rect,
+    shelf: &mut Shelf,
+    busy: bool,
+) -> Option<(Setup, Option<&'static Lesson>)> {
+    let inner = body.shrink(10.);
+    let split = inner.left() + inner.width() * 0.62;
+    let lesson = guides(ui, inner.with_max_x(split), busy);
+    let saved = shelf.list(ui, inner.with_min_x(split + 22.), busy);
+    lesson
+        .map(|(setup, guide)| (setup, Some(guide)))
+        .or_else(|| saved.map(|setup| (setup, None)))
+}
+
+fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<(Setup, &'static Lesson)> {
     heading(ui, r.left_top() + vec2(0., 19.), "Guided spots", 27., TEXT);
     label(
         ui,

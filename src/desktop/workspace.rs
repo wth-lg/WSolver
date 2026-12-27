@@ -31,16 +31,8 @@ impl eframe::App for Desk {
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
             Page::Library => {
                 let busy = matches!(self.state, State::Running { .. });
-                let inner = body.shrink(10.);
-                let split = inner.left() + inner.width() * 0.62;
-                let lesson = library::guides(ui, inner.with_max_x(split), busy);
-                let saved = self
-                    .workspace
-                    .shelf
-                    .list(ui, inner.with_min_x(split + 22.), busy);
-                if let Some((setup, lesson)) = lesson
-                    .map(|(s, l)| (s, Some(l)))
-                    .or_else(|| saved.map(|s| (s, None)))
+                if let Some((setup, lesson)) =
+                    library::show(ui, body, &mut self.workspace.shelf, busy)
                 {
                     self.setup = setup;
                     self.workspace.page = Page::Study;
@@ -63,15 +55,16 @@ impl Workspace {
         if self.page == Page::Practice && !playable {
             self.page = Page::Study;
         }
-        for (i, (page, name)) in [
+        let pages = [
             (Page::Study, "Study"),
             (Page::Practice, "Practice"),
             (Page::Library, "Library"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let tab = rect(r.left() + 192. + i as f32 * 112., y - 19., 108., 38.);
+        ];
+        let start = r.left() + 192.;
+        let status_end = pos2(r.right() - 200., y);
+        let step = ((status_end.x - 267. - start) / pages.len() as f32).min(112.);
+        for (i, (page, name)) in pages.into_iter().enumerate() {
+            let tab = rect(start + i as f32 * step, y - 19., step - 4., 38.);
             let active = self.page == page;
             let enabled = page != Page::Practice || playable;
             let response = enabled.then(|| hit(ui, tab, page));
@@ -97,10 +90,18 @@ impl Workspace {
                 p.rect_filled(tab, 9, PANEL);
             }
             if active {
-                p.rect_filled(rect(tab.left() + 8., r.bottom() - 5., 92., 3.), 1, MINT);
+                p.rect_filled(
+                    rect(tab.left() + 8., r.bottom() - 5., tab.width() - 16., 3.),
+                    1,
+                    MINT,
+                );
             }
-            icon(p, tab.left_center() + vec2(20., 0.), page, color);
-            heading(ui, tab.left_center() + vec2(39., 0.), name, 15., color);
+            if step >= 105. {
+                icon(p, tab.left_center() + vec2(20., 0.), page, color);
+                heading(ui, tab.left_center() + vec2(39., 0.), name, 15., color);
+            } else {
+                p.text(tab.center(), Align2::CENTER_CENTER, name, bold(14.), color);
+            }
             if !active && response.is_some_and(|b| b.clicked()) {
                 self.page = page;
                 if page == Page::Library {
@@ -122,7 +123,7 @@ impl Workspace {
                 MUTED,
             );
         } else {
-            status(ui, pos2(r.right() - 200., y), state);
+            status(ui, status_end, state);
             self.shelf
                 .save_button(ui, rect(r.right() - 128., y - 18., 108., 36.));
         }
