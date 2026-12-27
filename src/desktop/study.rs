@@ -134,10 +134,19 @@ impl Session {
             bold(28.),
             TEXT,
         );
+        let board = &self.study.board;
+        let left = x + (5 - board.len()) as f32 * 31.;
+        label(ui, pos2(left, top + 84.), "Board", 14., MUTED);
+        for (i, c) in board.iter().enumerate() {
+            card(ui, rect(left + i as f32 * 62., top + 108., 54., 76.), *c);
+        }
+        let divider = x + 348.;
+        p.vline(divider, top + 81. ..=top + 190., Stroke::new(1., LINE));
+        label(ui, pos2(x + w - 137., top + 84.), "Your hand", 14., MINT);
         for (i, c) in hand.cards.iter().enumerate() {
             card(
                 ui,
-                rect(center - 85. + i as f32 * 91., top + 78., 79., 108.),
+                rect(x + w - 137. + i as f32 * 74., top + 102., 63., 88.),
                 *c,
             );
         }
@@ -186,9 +195,9 @@ impl Session {
                     TEXT,
                 );
                 action_table(ui, rect(x, top + 256., w, 160.), node, hand);
-                let best = hand.ev.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let best = ev_text(hand.best_ev());
                 let note = format!(
-                    "This strategy plays your action {:.1}% of the time. The best EV is {best:.3} bb. EV loss measures how much your choice gives up on average.",
+                    "This strategy plays your action {:.1}% of the time. The best EV is {best} bb. EV loss measures how much your choice gives up on average.",
                     hand.frequency[i] * 100.
                 );
                 paragraph(ui, rect(x, top + 410., w, 52.), note, MUTED);
@@ -374,6 +383,15 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize) {
     );
 }
 
+fn ev_text(ev: f32) -> String {
+    let rounded = format!("{ev:.3}");
+    if rounded == "-0.000" {
+        "0.000".into()
+    } else {
+        rounded
+    }
+}
+
 fn action_table(ui: &Ui, r: Rect, node: &Decision, hand: &Hand) {
     let x = r.left();
     let y = r.top();
@@ -387,20 +405,7 @@ fn action_table(ui: &Ui, r: Rect, node: &Decision, hand: &Hand) {
         let f = hand.frequency[i];
         heading(ui, pos2(x, mid), name, 14., col);
         right(ui, pos2(freq, mid), format!("{:.1}%", f * 100.), 15., TEXT);
-        right(
-            ui,
-            pos2(r.right(), mid),
-            format!(
-                "{:.3}",
-                if hand.ev[i].abs() < 0.0005 {
-                    0.
-                } else {
-                    hand.ev[i]
-                }
-            ),
-            15.,
-            TEXT,
-        );
+        right(ui, pos2(r.right(), mid), ev_text(hand.ev[i]), 15., TEXT);
         let track = rect(x, mid + 14., r.width(), 4.);
         ui.painter().rect_filled(track, 2, LINE);
         ui.painter()

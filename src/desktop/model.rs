@@ -46,8 +46,7 @@ impl Setup {
         Ok(cards)
     }
 
-    fn spot(&self) -> Result<Spot, String> {
-        let count = self.cards()?.len();
+    fn spot(&self, count: usize) -> Result<Spot, String> {
         let number = |s: &str, name: &str| {
             s.trim()
                 .parse::<f32>()
@@ -104,7 +103,8 @@ impl Setup {
     }
 
     pub fn solve(&self) -> Result<Study, String> {
-        let (estimate, result) = solve_with_estimate(self.spot()?)?;
+        let board = self.cards()?;
+        let (estimate, result) = solve_with_estimate(self.spot(board.len())?)?;
         // Two requested bets can become the same all-in. Each remaining bet
         // has a matching call, whose amount is the actual price to continue.
         let mut decisions = Vec::new();
@@ -129,6 +129,7 @@ impl Setup {
             decisions.push(Decision::new(title, node)?);
         }
         Ok(Study {
+            board,
             decisions,
             stopped: result.stopped,
             gap: result.exploitability_pct,
@@ -149,6 +150,7 @@ pub fn chips(value: f32) -> String {
 }
 
 pub struct Study {
+    pub board: Vec<Card>,
     pub decisions: Vec<Decision>,
     pub stopped: Stop,
     pub gap: f64,
@@ -173,8 +175,12 @@ pub struct Hand {
 }
 
 impl Hand {
+    pub fn best_ev(&self) -> f32 {
+        self.ev.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+    }
+
     pub fn loss(&self, action: usize) -> f32 {
-        self.ev.iter().copied().fold(f32::NEG_INFINITY, f32::max) - self.ev[action]
+        self.best_ev() - self.ev[action]
     }
 
     pub fn cell(&self) -> usize {
