@@ -17,7 +17,7 @@ pub(super) struct Practice {
     deal: Option<Deal>,
     play: Option<play::Table>,
     drill: Option<drill::Drill>,
-    dialog: Option<drill::Focus>,
+    dialog: Option<drill::Dialog>,
     typing: bool,
     history: History,
     answered: usize,
@@ -161,7 +161,7 @@ impl Practice {
                 return;
             }
             if button(ui, control, "Drill", None) && !repeating(ui) {
-                self.dialog = Some(drill::Focus::default());
+                self.dialog = Some(drill::Dialog::open());
                 return;
             }
         }

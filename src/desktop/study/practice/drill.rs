@@ -1,9 +1,26 @@
+mod disk;
 mod panel;
+mod presets;
 
 use super::*;
 
-#[derive(Clone, Copy)]
-pub(super) struct Focus {
+#[derive(Default)]
+pub(super) struct Dialog {
+    focus: Focus,
+    presets: presets::Presets,
+}
+
+impl Dialog {
+    pub(super) fn open() -> Self {
+        let mut dialog = Self::default();
+        dialog.presets.reload();
+        dialog
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Focus {
     current: bool,
     seat: Option<usize>,
     facing: Option<bool>,
@@ -114,7 +131,10 @@ impl Practice {
         if let Some(original) = drill.paused.take() {
             self.deal = Some(original);
         } else if drill.number == drill.focus.size {
-            self.dialog = Some(drill.focus);
+            self.dialog = Some(Dialog {
+                focus: drill.focus,
+                ..Default::default()
+            });
         } else if let Some((node, hand)) = drill.focus.draw(study, current, random_unit()) {
             drill.number += 1;
             drill.node = node;
@@ -124,15 +144,16 @@ impl Practice {
 
     // The dialog edits the next set's focus, or offers the same focus again.
     pub(super) fn show_dialog(&mut self, ui: &Ui, study: &Study, current: usize) {
-        let Some(focus) = &mut self.dialog else {
+        let Some(dialog) = &mut self.dialog else {
             return;
         };
-        let modal = panel::show(ui, study, current, focus, self.drill.as_ref());
+        let modal = panel::show(ui, study, current, dialog, self.drill.as_ref());
+        let focus = dialog.focus;
         if modal.inner
             && let Some((node, hand)) = focus.draw(study, current, random_unit())
         {
             self.drill = Some(Drill {
-                focus: *focus,
+                focus,
                 node,
                 number: 1,
                 grades: vec![],
@@ -140,6 +161,9 @@ impl Practice {
             });
             self.deal = Some(Deal::new(hand));
         } else if modal.should_close() {
+            if dialog.presets.back() {
+                return;
+            }
             if self.drill.take().is_some() {
                 self.next(&study.decisions[current]);
             }
