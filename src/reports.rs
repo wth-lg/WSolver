@@ -16,6 +16,7 @@ use std::time::Instant;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Budget<'a> {
+    /// Child exploitability target as a percentage of its starting pot.
     pub target_pct: f32,
     pub max_iterations: u32,
     /// Per child, also limited by the report's remaining time.
@@ -51,7 +52,7 @@ pub struct Showdown {
     pub equity: [f64; 2],
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Root {
     /// Chip values from the start of the child, OOP then IP.
     pub ev: [f64; 2],
@@ -145,6 +146,8 @@ impl Options<'_> {
 /// Run on a background thread. Cards run serially, with at most one active
 /// worker pool. Return false from the callback before a card to cancel it
 /// and every later card. An in-flight evaluation can overrun the deadline.
+/// The total upper bound on showdown evaluations must fit the default
+/// [equity::Options] limit. Each strategy solve has its own [Budget].
 pub fn runouts(
     parent: &Solved,
     line: &[impl AsRef<str>],
@@ -165,14 +168,14 @@ pub fn runouts(
             showdown: None,
             status: Status::TimeLimit,
         };
-        if cancelled
-            || !proceed(Progress {
+        if !cancelled && remaining() > 0. {
+            cancelled = !proceed(Progress {
                 completed,
                 total,
                 card,
-            })
-        {
-            cancelled = true;
+            });
+        }
+        if cancelled {
             row.status = Status::Cancelled;
         } else if remaining() > 0. {
             row.status =
@@ -224,6 +227,7 @@ fn evaluate(
     }
     strategy::solve(spot, &result, options.threads, budget)
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
