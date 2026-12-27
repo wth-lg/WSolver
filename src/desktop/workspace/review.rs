@@ -3,6 +3,7 @@ mod filter;
 mod grading;
 mod import;
 mod replay;
+mod session;
 
 use crate::{
     desktop::{model::chips, paint::*},
@@ -15,6 +16,7 @@ use crate::{
 use chop_solver::cards::parse_card;
 use eframe::egui::*;
 use replay::Cursor;
+use std::sync::Arc;
 
 const EXAMPLES: &str = include_str!("../../../examples/replay.txt");
 const ALL_INS: &str = include_str!("../../../examples/all-in.txt");
@@ -28,7 +30,8 @@ enum Source {
 
 pub struct Table {
     source: Source,
-    hands: Vec<Record>,
+    hands: Arc<[Record]>,
+    queue: session::Queue,
     selected: usize,
     filter: filter::Filter,
     cursor: Cursor,
@@ -41,7 +44,8 @@ impl Table {
     pub fn new() -> Self {
         let mut table = Self {
             source: Source::Examples,
-            hands: Vec::new(),
+            hands: Arc::default(),
+            queue: session::Queue::default(),
             selected: 0,
             filter: filter::Filter::default(),
             cursor: Cursor::default(),
@@ -55,7 +59,8 @@ impl Table {
 
     fn load(&mut self, source: Source, text: &str) {
         self.source = source;
-        self.hands = history::replay(text);
+        self.queue.reset();
+        self.hands = history::replay(text).into();
         self.filter = filter::Filter::load(&self.hands);
         self.first();
     }
@@ -75,6 +80,7 @@ impl Table {
     }
 
     fn select(&mut self, hit: filter::Hit) {
+        self.queue.inspected = None;
         self.selected = hit.index;
         self.cursor = hit.cursor;
         self.reveal = false;
@@ -92,6 +98,7 @@ impl Table {
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, bar: Rect) {
         self.import(ui, bar);
+        self.session(ui, bar);
         // A rejected drop opens the import dialog even with filters open.
         if self.draft.is_some() {
             self.filter.dismiss();
@@ -167,6 +174,7 @@ impl Table {
             &mut self.reveal,
         );
         if next != self.cursor {
+            self.queue.inspected = None;
             if next.street != self.cursor.street {
                 self.grade
                     .reset(self.demo() && next.street == Street::River as usize);
@@ -182,8 +190,11 @@ impl Table {
             right.shrink(16.),
             hand,
             review,
-            self.cursor,
-            self.demo(),
+            filter::Hit {
+                index: self.selected,
+                cursor: self.cursor,
+            },
+            &mut self.queue,
         );
     }
 
@@ -203,7 +214,12 @@ impl Table {
         let mut choose = None;
         let mut scroll = ScrollArea::vertical();
         if std::mem::take(&mut self.filter.reset_scroll) {
-            scroll = scroll.vertical_scroll_offset(0.);
+            let row = self
+                .filter
+                .hits
+                .partition_point(|h| h.index < self.selected);
+            scroll =
+                scroll.vertical_scroll_offset(row as f32 * (71. + ui.spacing().item_spacing.y));
         }
         scroll.show_rows(&mut child, 71., self.filter.hits.len(), |ui, rows| {
             for row_index in rows {
