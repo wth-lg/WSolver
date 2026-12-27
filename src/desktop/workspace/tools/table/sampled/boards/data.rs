@@ -42,6 +42,7 @@ pub(super) struct Row {
     pub cards: Vec<Card>,
     pub name: String,
     pub chance: [f64; 2],
+    pub multiple: [bool; 2],
 }
 
 type WeightedBoards = Vec<(String, f32)>;
@@ -151,13 +152,17 @@ impl Selection {
                 .condition(&tree, &line, &boards, 4, stop)
                 .map_err(|error| {
                     if error.starts_with("No training support") {
-                        "A possible hand has no training sample for an action on this line.".into()
+                        "A possible hand has no training sample on this line. Go back to Edit setup and train more batches or fewer hands.".into()
                     } else {
                         error
                     }
                 })?
                 .ok_or("Stopped")?;
             add(&post.scenarios, 1)?;
+            let mut cards = rows(&cards, |i| vec![i as Card]);
+            // Surface changes from blockers ahead of the many unaffected cards.
+            let change = |r: &Row| (r.chance[1] - r.chance[0]).abs();
+            cards.sort_by(|a, b| change(b).total_cmp(&change(a)));
             Ok(Comparison {
                 board,
                 post,
@@ -165,13 +170,15 @@ impl Selection {
                     .iter()
                     .map(|values| rows(values, |i| combo_cards(i).to_vec()))
                     .collect(),
-                cards: rows(&cards, |i| vec![i as Card]),
+                cards,
             })
         })
     }
 }
 
 fn rows(values: &[[f64; 2]], cards: impl Fn(usize) -> Vec<Card>) -> Vec<Row> {
+    // Rounding to 1.0 need not mean certainty when another outcome has tiny mass.
+    let multiple = [0, 1].map(|c| values.iter().filter(|v| v[c] > 0.).nth(1).is_some());
     let mut rows = Vec::new();
     for (i, &chance) in values.iter().enumerate() {
         if chance[0] > 0. {
@@ -181,6 +188,7 @@ fn rows(values: &[[f64; 2]], cards: impl Fn(usize) -> Vec<Card>) -> Vec<Row> {
                 cards,
                 name,
                 chance,
+                multiple,
             });
         }
     }

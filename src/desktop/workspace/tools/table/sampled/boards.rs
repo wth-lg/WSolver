@@ -9,6 +9,7 @@ use wsolver::table::{Game, Node};
 
 pub(super) struct Panel {
     pub open: bool,
+    demo: bool,
     input: Selection,
     screen: Screen<Comparison>,
     seat: usize,
@@ -22,9 +23,10 @@ impl Drop for Panel {
 }
 
 impl Panel {
-    pub fn new(open: bool) -> Self {
+    pub fn new(demo: bool) -> Self {
         Self {
-            open,
+            open: demo,
+            demo,
             input: Selection::default(),
             screen: Screen::First,
             seat: 0,
@@ -33,6 +35,7 @@ impl Panel {
     }
 
     pub fn reset_line(&mut self) {
+        self.demo = false;
         self.screen = Screen::First;
         self.pages = [0; 2];
     }
@@ -94,6 +97,7 @@ impl Profile {
         let b = main.shrink(16.);
         let (changed, run) = edit(ui, a, &mut view.input);
         if changed {
+            view.demo = false;
             view.screen = Screen::Edited;
         }
         if run {
@@ -112,7 +116,7 @@ impl Profile {
             view.pages[0] = 0;
         }
         match &view.screen {
-            Screen::Ready(result) => result.show(ui, b, view.seat, &mut view.pages),
+            Screen::Ready(result) => result.show(ui, b, view.seat, &mut view.pages, view.demo),
             state => {
                 heading(
                     ui,
@@ -140,7 +144,7 @@ impl Profile {
                 paragraph(
                     ui,
                     b.with_min_y(b.top() + 220.),
-                    "Missing training support? Go back to the hand, edit setup and train more batches with fewer hands. The current training sample stays intact while you change boards.",
+                    "Each candidate combines a board with one hand per seat. Folded cards still count. You can change the board without retraining.",
                     MUTED,
                 );
             }
@@ -266,14 +270,15 @@ fn seats(ui: &Ui, r: Rect, node: Node<'_>, game: &Game, selected: &mut usize) ->
         paragraph(
             ui,
             r.with_min_y(note),
-            "Inspecting a seat only changes the display. The card odds always include every possible hand.",
+            "Choosing a seat changes only the display. These odds cannot tell you what a player holds or how to act.",
             MUTED,
         );
     }
     changed
 }
+
 impl Comparison {
-    fn show(&self, ui: &mut Ui, r: Rect, seat: usize, pages: &mut [usize; 2]) {
+    fn show(&self, ui: &mut Ui, r: Rect, seat: usize, pages: &mut [usize; 2], demo: bool) {
         let x = r.left();
         let y = r.top();
         for (i, &c) in self.board.iter().enumerate() {
@@ -325,10 +330,25 @@ impl Comparison {
             &self.cards,
             &mut pages[1],
         );
+        if demo {
+            heading(
+                ui,
+                pos2(x, r.bottom() - 143.),
+                "Why Kc becomes more likely",
+                17.,
+                GOLD,
+            );
+            paragraph(
+                ui,
+                r.with_min_y(r.bottom() - 122.),
+                "Seat 2 folds 7c2d more often than KcKs in this short sample. After a fold, fewer deals put the king of clubs in Seat 2’s hand.",
+                TEXT,
+            );
+        }
         paragraph(
             ui,
             r.with_min_y(r.bottom() - 63.),
-            "Both columns use these boards. After also counts every action. Folded cards stay hidden and block draws. Training assumed no bets after preflop. These odds describe possible deals, not what anyone holds.",
+            "Line reach is the chance of these actions on the chosen boards. Before counts weighted legal deals. After also weighs every action. Folded cards stay hidden and block draws. Training assumes no bets after preflop.",
             MUTED,
         );
     }
@@ -360,14 +380,23 @@ fn list(ui: &mut Ui, r: Rect, title: &str, rows: &[Row], page: &mut usize) {
             card(ui, rect(x + 6. + j as f32 * 25., cy - 15., 22., 29.), c);
         }
         label(ui, pos2(x + 61., cy), &row.name, 13., TEXT);
-        let [old, new] = row.chance;
-        right(ui, pos2(before, cy), play::percent(old, false), 14., MUTED);
-        right(ui, pos2(after, cy), play::percent(new, false), 14., MINT);
+        let chance = |column: usize, detail: bool| {
+            let p = row.chance[column];
+            if p > 0. && !row.multiple[column] {
+                "100%".into()
+            } else if p >= 1. {
+                if detail { ">99.9999%" } else { ">99.99%" }.into()
+            } else {
+                play::percent(p, detail)
+            }
+        };
+        right(ui, pos2(before, cy), chance(0, false), 14., MUTED);
+        right(ui, pos2(after, cy), chance(1, false), 14., MINT);
         let precision = format!(
             "{}   ·   {}  →  {}",
             row.name,
-            play::percent(old, true),
-            play::percent(new, true)
+            chance(0, true),
+            chance(1, true)
         );
         ui.interact(band, ui.make_persistent_id(i), Sense::hover())
             .on_hover_text(precision);
