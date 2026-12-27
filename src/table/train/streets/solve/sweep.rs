@@ -1,4 +1,4 @@
-use super::{Flow, Job, Metric, Plan, SCALE, Schedule, Seat, Step};
+use super::{Flow, Job, Metric, Payoffs, SCALE, Schedule, Seat, Step};
 use crate::table::MAX_SIZES;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,13 +12,14 @@ struct Discount {
 impl Schedule {
     pub(super) fn sweep(
         &self,
-        plan: &Plan,
+        payoffs: &Payoffs,
         jobs: &mut [Job],
         policy: &mut [f64],
         buffers: &mut [Vec<Flow>],
         round: Option<u32>,
         cancel: &AtomicBool,
     ) -> Option<()> {
+        let plan = payoffs.plan;
         // Freeze the whole policy before any job mutates its own regrets.
         for &step in &self.steps {
             let Step::Back { node, cell, .. } = step else {
@@ -64,7 +65,7 @@ impl Schedule {
             .zip(buffers.par_iter_mut())
             .try_for_each(|(batch, flow)| {
                 for job in batch {
-                    job.visit(plan, &self.steps, policy, flow, discount, cancel)?;
+                    job.visit(payoffs, &self.steps, policy, flow, discount, cancel)?;
                 }
                 Some(())
             })
@@ -91,13 +92,14 @@ impl Sum {
 impl Job {
     fn visit(
         &mut self,
-        plan: &Plan,
+        payoffs: &Payoffs,
         steps: &[Step],
         policy: &[f64],
         flow: &mut [Flow],
         discount: Option<Discount>,
         cancel: &AtomicBool,
     ) -> Option<()> {
+        let plan = payoffs.plan;
         let n = plan.scenarios.len();
         for (f, w) in flow.iter_mut().zip(plan.scenarios) {
             f.own = 1.;
@@ -122,7 +124,13 @@ impl Job {
                 }
                 Step::Leaf { node, slot } => {
                     for (w, f) in flow[slot * n..][..n].iter_mut().enumerate() {
-                        f.ev = f.mass * plan.net(node, w).unwrap()[self.seat] as f64;
+                        let i = plan.payoff(node, w).unwrap().start + self.seat;
+                        let value = if payoffs.prizes.is_empty() {
+                            plan.net[i] as f64
+                        } else {
+                            payoffs.prizes[i]
+                        };
+                        f.ev = f.mass * value;
                         f.best = f.ev;
                     }
                 }
