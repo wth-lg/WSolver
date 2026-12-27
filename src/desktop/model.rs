@@ -5,7 +5,10 @@ use chop_solver::{
 };
 use serde_json::json;
 use std::thread;
-use wsolver::{Spot, Stop, solve_with_estimate};
+use wsolver::{
+    Spot, Stop,
+    navigation::{Next, Solved, Tree},
+};
 
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,22 +76,11 @@ impl Setup {
         }
         bets.sort_by(f32::total_cmp);
         let threshold = 0.95_f32;
-        let mut lines = vec![vec![], vec!["check".to_owned()]];
-        for pct in &bets {
-            // The engine snaps near-stack bets to all-in before matching lines.
-            let amount = pct / 100. * pot;
-            let amount = if amount >= threshold * stack {
-                stack
-            } else {
-                amount
-            };
-            lines.push(vec![format!("bet:{amount}")]);
-        }
         let current = json!({"bet":bets,"allin":false});
         let later = json!({"bet":[50],"allin":false});
         let mut spec = json!({
             "board": self.board, "pot": pot, "stack": stack, "oop_range": self.oop, "ip_range": self.ip,
-            "river": later, "raise_cap": 0, "allin_threshold": threshold, "lines": lines,
+            "river": later, "raise_cap": 0, "allin_threshold": threshold,
             "threads": threads, "target_exploitability": target,
             "max_iterations": 2000, "max_seconds": 15, "max_memory_mb": 1536
         });
@@ -126,30 +118,15 @@ impl Setup {
 
     pub fn solve(&self) -> Result<Study, String> {
         let board = self.cards()?;
-        let (estimate, result) = solve_with_estimate(self.spot(board.len())?)?;
-        // Two requested bets can become the same all-in. Each remaining bet
-        // has a matching call, whose amount is the actual price to continue.
-        let mut decisions = Vec::new();
-        let mut last_call = None;
-        for node in result.nodes {
-            let title = if node.line.is_empty() {
-                "First to act".into()
-            } else if node.line[0] == "check" {
-                "After check".into()
-            } else {
-                let call = node
-                    .actions
-                    .iter()
-                    .find(|a| a.kind == Kind::Call)
-                    .ok_or("No call offered")?;
-                if last_call == Some(call.amount) {
-                    continue;
-                }
-                last_call = Some(call.amount);
-                format!("Facing {} bb", chips(call.amount))
-            };
-            decisions.push(Decision::new(title, node)?);
-        }
+        let tree = Tree::new(self.spot(board.len())?)?;
+        let estimate = wsolver::estimate(tree.spot().clone())?;
+        let solved = tree.solve()?;
+        let result = solved.solution();
+        let decisions = result
+            .nodes
+            .iter()
+            .map(|node| Decision::new(solved.tree(), node))
+            .collect::<Result<_, _>>()?;
         Ok(Study {
             board,
             decisions,
@@ -157,21 +134,21 @@ impl Setup {
             gap: result.exploitability_pct,
             iterations: result.iterations,
             mib: estimate.total_mb,
+            solved,
         })
     }
 }
 
 pub fn chips(value: f32) -> String {
-    if value > 0. && value < 0.01 {
-        return value.to_string();
+    if value > 0. && value < 0.001 {
+        format!("{value:e}")
+    } else {
+        value.to_string()
     }
-    format!("{value:.2}")
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_string()
 }
 
 pub struct Study {
+    pub solved: Solved,
     pub board: Vec<Card>,
     pub decisions: Vec<Decision>,
     pub stopped: Stop,
@@ -181,7 +158,10 @@ pub struct Study {
 }
 
 pub struct Decision {
-    pub title: String,
+    pub path: Vec<(usize, String)>,
+    pub pot: f32,
+    pub behind: f32,
+    pub opponent_reach: f32,
     pub position: &'static str,
     pub actions: Vec<Action>,
     pub hands: Vec<Hand>,
@@ -243,7 +223,34 @@ pub fn class(i: usize) -> String {
 }
 
 impl Decision {
-    fn new(title: String, node: NodeReport) -> Result<Self, String> {
+    pub fn amounts(&self) -> String {
+        format!(
+            "Pot {} bb   ·   {} bb behind",
+            chips(self.pot),
+            chips(self.behind)
+        )
+    }
+    fn new(tree: &Tree, node: &NodeReport) -> Result<Self, String> {
+        let mut index = 0;
+        let mut path = Vec::new();
+        let mut paid = [0.; 2];
+        for step in &node.line {
+            let parent = &tree.decisions()[index];
+            let choice = parent.choice(step)?;
+            let Next::Decision(child) = choice.next else {
+                return Err("The requested line ends the street.".into());
+            };
+            index = child;
+            paid[parent.player] = choice.action.amount;
+            let seat = ["OOP", "IP"][parent.player];
+            let (name, _) = super::paint::action(&choice.action, choice.column);
+            path.push((child, format!("{seat} {name}")));
+        }
+        // Native amounts are street totals. Show the additional cost of a call.
+        let mut actions = node.actions.clone();
+        if let Some(call) = actions.iter_mut().find(|a| a.kind == Kind::Call) {
+            call.amount -= paid[node.player];
+        }
         let mut hands = Vec::new();
         let mut cells: Vec<_> = (0..169)
             .map(|_| Cell {
@@ -252,8 +259,8 @@ impl Decision {
             })
             .collect();
         let mut mix = vec![0.; node.actions.len()];
-        for combo in node.combos {
-            let Some(ev) = combo.ev.into_iter().collect::<Option<Vec<_>>>() else {
+        for combo in &node.combos {
+            let Some(ev) = combo.ev.iter().copied().collect::<Option<Vec<_>>>() else {
                 continue;
             };
             if combo.reach <= 0. || ev.iter().any(|v| !v.is_finite()) {
@@ -264,7 +271,7 @@ impl Decision {
                     parse_card(&combo.cards[..2])?,
                     parse_card(&combo.cards[2..])?,
                 ],
-                frequency: combo.strategy,
+                frequency: combo.strategy.clone(),
                 ev,
                 weight: combo.reach,
             };
@@ -285,13 +292,16 @@ impl Decision {
             }
         }
         Ok(Self {
-            title,
+            path,
+            pot: tree.spot().pot + paid[0] + paid[1],
+            behind: tree.spot().stack - paid[node.player],
+            opponent_reach: node.opponent_reach,
             position: if node.player == 0 {
                 "Out of position"
             } else {
                 "In position"
             },
-            actions: node.actions,
+            actions,
             hands,
             cells,
             mix,
@@ -324,8 +334,12 @@ mod tests {
             ..Setup::default()
         };
         let study = input.solve().unwrap();
-        assert_eq!(study.decisions.len(), 3);
-        assert_eq!(study.decisions[2].title, "Facing 5 bb");
+        assert_eq!(study.decisions.len(), 4);
+        let tree = study.solved.tree();
+        let direct = tree.decision(&["allin"]).unwrap();
+        let checked = tree.decision(&["check", "allin"]).unwrap();
+        assert_ne!(direct.index, checked.index);
+        assert_eq!(study.decisions[checked.index].pot, 15.);
         let root = &study.decisions[0];
         assert_eq!(root.hands.len(), 2);
         assert!(root.cells[0].indices.is_empty());
@@ -339,7 +353,9 @@ mod tests {
             ..input
         };
         let study = near_shove.solve().unwrap();
-        assert_eq!(study.decisions[2].title, "Facing 9.4 bb");
-        assert_eq!(study.decisions[3].title, "Facing 10 bb");
+        let tree = study.solved.tree();
+        assert!(tree.decision(&["bet:9.4"]).is_ok());
+        assert!(tree.decision(&["allin"]).is_ok());
+        assert!(tree.decision(&["bet:9.5"]).is_err());
     }
 }

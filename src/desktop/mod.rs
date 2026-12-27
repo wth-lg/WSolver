@@ -108,8 +108,8 @@ impl Desk {
         self.state = if **input != self.setup {
             State::Editing
         } else {
-            match result {
-                Ok(study) => State::Ready(Box::new(Session::new(study, *lesson))),
+            match result.and_then(|study| Session::new(study, *lesson)) {
+                Ok(session) => State::Ready(Box::new(session)),
                 Err(error) => State::Failed(error),
             }
         };

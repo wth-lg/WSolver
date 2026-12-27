@@ -1,6 +1,7 @@
+mod path;
 use super::{
     library::Lesson,
-    model::{Decision, Hand, Study, class},
+    model::{Decision, Hand, Study, chips, class},
     paint::*,
 };
 use eframe::egui::*;
@@ -22,16 +23,20 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(study: Study, lesson: Option<&'static Lesson>) -> Self {
-        let node = lesson.map_or(0, |guide| guide.node);
+    pub fn new(study: Study, lesson: Option<&'static Lesson>) -> Result<Self, String> {
+        let node = study
+            .solved
+            .tree()
+            .decision(lesson.map_or(&[][..], |guide| guide.line))?
+            .index;
         let selected = study.decisions[node].example();
-        Self {
+        Ok(Self {
             study,
             node,
             lesson,
             selected,
             mode: Mode::Study,
-        }
+        })
     }
 
     pub fn current(&self) -> &Decision {
@@ -72,40 +77,23 @@ impl Session {
         panel(ui, grid);
         panel(ui, detail);
         let r = grid.shrink(if gap < 15. { 13. } else { 18. });
-        heading(
-            ui,
-            r.left_top() + vec2(0., 14.),
-            "Range strategy",
-            20.,
-            TEXT,
-        );
-        let choices = &self.study.decisions;
-        let width = (r.width() + 6.) / choices.len() as f32;
-        for (i, node) in choices.iter().enumerate() {
-            let tab = rect(r.left() + i as f32 * width, r.top() + 42., width - 6., 34.);
-            if button(ui, tab, &node.title, (i == self.node).then_some(MINT)) {
-                self.node = i;
-                self.selected = node.example();
-            }
+        if let Some(index) = path::show(ui, r, self) {
+            self.node = index;
+            self.selected = self.current().example();
+            ui.ctx().request_discard("Changed decision");
+            return;
         }
-        let node = &choices[self.node];
-        right(
-            ui,
-            r.right_top() + vec2(0., 14.),
-            format!("{} to act", node.position),
-            14.,
-            MINT,
-        );
+        let node = &self.study.decisions[self.node];
         if node.hands.is_empty() {
             paragraph(
                 ui,
                 r.with_min_y(r.center().y),
-                "No live combos reach this decision. Choose another line.",
+                "No live combos reach this decision. Choose an earlier step.",
                 MUTED,
             );
             return;
         }
-        let matrix = r.with_min_y(r.top() + 94.).with_max_y(r.bottom() - 78.);
+        let matrix = r.with_min_y(r.top() + 126.).with_max_y(r.bottom() - 68.);
         let selected = node.hands[self.selected].cell();
         if let Some(index) = hand_grid(ui, matrix, node, selected) {
             self.selected = index;
@@ -116,7 +104,8 @@ impl Session {
             detail.shrink(18.),
             node,
             &mut self.selected,
-            self.lesson.filter(|l| l.node == self.node),
+            self.lesson
+                .filter(|l| self.study.solved.tree().decisions()[self.node].line == l.line),
         );
     }
 
@@ -129,7 +118,17 @@ impl Session {
         let top = main.center().y - 263.;
         let x = center - w / 2.;
         let p = ui.painter();
-        let title = format!("{}   /   {} to act", node.title, node.position);
+        let path = node
+            .path
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>()
+            .join("  ›  ");
+        let title = if path.is_empty() {
+            format!("{} to act", node.position)
+        } else {
+            format!("{path}   /   {} to act", node.position)
+        };
         p.text(
             pos2(center, top),
             Align2::CENTER_CENTER,
@@ -143,6 +142,13 @@ impl Session {
             "What would you play?",
             bold(28.),
             TEXT,
+        );
+        p.text(
+            pos2(center, top + 208.),
+            Align2::CENTER_CENTER,
+            node.amounts(),
+            FontId::proportional(14.),
+            MUTED,
         );
         let board = &self.study.board;
         let left = x + (5 - board.len()) as f32 * 31.;
@@ -279,6 +285,23 @@ fn hand_grid(ui: &Ui, r: Rect, node: &Decision, selected: usize) -> Option<usize
     picked
 }
 
+fn fit(ui: &Ui, name: &str, size: f32, width: f32) -> FontId {
+    let measured = ui
+        .painter()
+        .layout_no_wrap(name.into(), bold(size), TEXT)
+        .size()
+        .x;
+    bold(size * (width / measured).min(1.))
+}
+
+fn reach(weight: f32) -> String {
+    if weight > 0. && weight < 0.001 {
+        "<0.1%".into()
+    } else {
+        format!("{:.1}%", weight * 100.)
+    }
+}
+
 fn legend(ui: &Ui, r: Rect, node: &Decision) {
     let w = r.width() / node.mix.len() as f32;
     for (i, f) in node.mix.iter().enumerate() {
@@ -286,19 +309,27 @@ fn legend(ui: &Ui, r: Rect, node: &Decision) {
         let x = r.left() + w * i as f32;
         let y = r.top() + 12.;
         ui.painter().rect_filled(rect(x, y - 5., 10., 10.), 3, col);
-        heading(
-            ui,
+        let text = format!("{name}  {:.1}%", f * 100.);
+        ui.painter().text(
             pos2(x + 16., y),
-            format!("{name}  {:.1}%", f * 100.),
-            if w < 144. { 12. } else { 14. },
+            Align2::LEFT_CENTER,
+            &text,
+            fit(ui, &text, if w < 144. { 12. } else { 14. }, w - 20.),
             TEXT,
         );
     }
     label(
         ui,
         r.left_bottom() - vec2(0., 12.),
-        "s = suited    o = offsuit",
+        "s = suited   o = offsuit",
         13.,
+        MUTED,
+    );
+    ui.painter().text(
+        r.center_bottom() + vec2(12., -12.),
+        Align2::CENTER_CENTER,
+        format!("Opp. reach  {}", reach(node.opponent_reach)),
+        FontId::proportional(13.),
         MUTED,
     );
     right(
@@ -366,7 +397,7 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Opti
     label(
         ui,
         pos2(meta, y + 47. + h * 0.72),
-        format!("Weight  {:.0}%", 100. * hand.weight),
+        format!("Reach  {}", reach(hand.weight)),
         13.,
         MUTED,
     );
@@ -409,7 +440,13 @@ fn action_table(ui: &Ui, r: Rect, node: &Decision, hand: &Hand) {
         let (name, col) = action(a, i);
         let mid = y + 40. + i as f32 * 43.;
         let f = hand.frequency[i];
-        heading(ui, pos2(x, mid), name, 14., col);
+        ui.painter().text(
+            pos2(x, mid),
+            Align2::LEFT_CENTER,
+            &name,
+            fit(ui, &name, 14., freq - x - 66.),
+            col,
+        );
         right(ui, pos2(freq, mid), format!("{:.1}%", f * 100.), 15., TEXT);
         right(ui, pos2(r.right(), mid), ev_text(hand.ev[i]), 15., TEXT);
         let track = rect(x, mid + 14., r.width(), 4.);
