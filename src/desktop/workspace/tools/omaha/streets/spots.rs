@@ -116,7 +116,7 @@ impl Spot {
     pub fn counts(&self) -> String {
         let [a, b] = self.blocked.each_ref().map(|v| v.len());
         let blocked = self.blocked.iter().flatten().filter(|&&x| x).count();
-        format!("{a} OOP / {b} IP   ·   {blocked} blocked")
+        format!("{a} OOP / {b} IP   ·   {blocked} fully blocked")
     }
 
     fn betting(&self) -> Result<Betting, String> {
@@ -132,7 +132,7 @@ impl Spot {
             );
         }
         // Even before indexing hands, a sweep visits each node and world for both seats.
-        // The worker enforces the full bill including cells, scratch and goal checks.
+        // The worker checks the full cost including cells, scratch and goal checks.
         let tree = self.betting()?;
         let visits = 2 * tree.tree().node_count() as u64 * worlds as u64;
         if visits > PREP_WORK {

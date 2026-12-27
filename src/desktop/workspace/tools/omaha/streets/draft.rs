@@ -89,6 +89,20 @@ fn chips(value: &str) -> Result<u32, String> {
 }
 
 impl Draft {
+    pub fn wide_river() -> Self {
+        let mut draft = Self::from(&Spot::new(Street::River));
+        draft.board = "Ah7h2c3dKc".into();
+        draft.hands = [
+            "KhQhJcTc:0.6, AdAc6s5s, QcJs9s8c:0.25, 7s7dJhTh:0.8, AsKsKd6h, 5d4h3c2h:0.4, 9d9h8d8s:0.7, QsTs6c4s:0.35",
+            "9s8d7d7c, QdJs5c4c:0.4, AsAcJdJc:0.2, 5h4hTh9h, 7s6s5s3h:0.75, KdKh8s6d:0.5",
+        ].map(String::from);
+        draft.pot = "30".into();
+        draft.stacks = ["70".into(), "46".into()];
+        draft.sizes[2] = ["50".into(), "40".into(), "75".into()];
+        draft.rounds = "1024".into();
+        draft
+    }
+
     pub fn board(&self) -> Result<Vec<Card>, String> {
         if self.board.len() <= 64
             && self.board.is_ascii()

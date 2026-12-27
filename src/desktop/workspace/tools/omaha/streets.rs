@@ -229,7 +229,9 @@ impl Panel {
             .unwrap();
         let first = if pages > 1 {
             let y = p(top).y;
-            if *page > 0 && button(ui, rect(x, y - 13., 48., 26.), "Prev", None) {
+            if *page == 0 {
+                heading(ui, pos2(x, y), "Inputs", 14., TEXT);
+            } else if button(ui, rect(x, y - 13., 48., 26.), "Prev", None) {
                 *page -= 1;
             }
             if *page + 1 < pages && button(ui, rect(x + 108., y - 13., 48., 26.), "Next", None) {

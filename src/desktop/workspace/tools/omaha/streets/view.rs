@@ -178,6 +178,48 @@ impl View {
         ui.painter().galley(pos2(x + 52., y), line, TEXT);
     }
 
+    fn hand_page(&mut self, ui: &Ui, r: Rect, hands: &[Holding<'_>]) -> usize {
+        let (x, y) = (r.left(), r.top());
+        let pages = hands.len().div_ceil(4);
+        let mut page = self.selected / 4;
+        if page > 0
+            && button(
+                ui,
+                rect(r.right() - 202., y + 34., 93., 28.),
+                "Prev hands",
+                None,
+            )
+        {
+            page -= 1;
+            self.selected = page * 4;
+        }
+        if page + 1 < pages
+            && button(
+                ui,
+                rect(r.right() - 100., y + 34., 100., 28.),
+                "Next hands",
+                None,
+            )
+        {
+            page += 1;
+            self.selected = page * 4;
+        }
+        let first = page * 4;
+        label(
+            ui,
+            pos2(x, y + 49.),
+            format!(
+                "Hand {} of {}   ·   Input weight {:?}   ·   Share on this line",
+                self.selected + 1,
+                hands.len(),
+                hands[self.selected].combo.weight
+            ),
+            14.,
+            MUTED,
+        );
+        first
+    }
+
     fn play(
         &mut self,
         ui: &Ui,
@@ -204,45 +246,7 @@ impl View {
         );
         let wide = hands.len() > 2;
         let first = if wide {
-            let pages = hands.len().div_ceil(4);
-            let mut page = self.selected / 4;
-            if page > 0
-                && button(
-                    ui,
-                    rect(r.right() - 202., y + 34., 93., 28.),
-                    "Prev hands",
-                    None,
-                )
-            {
-                page -= 1;
-                self.selected = page * 4;
-            }
-            if page + 1 < pages
-                && button(
-                    ui,
-                    rect(r.right() - 100., y + 34., 100., 28.),
-                    "Next hands",
-                    None,
-                )
-            {
-                page += 1;
-                self.selected = page * 4;
-            }
-            let first = page * 4;
-            label(
-                ui,
-                pos2(x, y + 49.),
-                format!(
-                    "Hands {}–{} of {}   ·   Share now   ·   Selected weight {:?}",
-                    first + 1,
-                    (first + 4).min(hands.len()),
-                    hands.len(),
-                    hands[self.selected].combo.weight
-                ),
-                14.,
-                MUTED,
-            );
-            first
+            self.hand_page(ui, r, hands)
         } else {
             let guide = match (actions.len(), seat, hands.len()) {
                 (1, 0, _) => "Check to pass the action to IP.",

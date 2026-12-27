@@ -112,10 +112,20 @@ impl Draft {
                 changed = true;
             }
         }
+        if button(
+            ui,
+            rect(r.right() - 100., r.top() + 39., 100., 30.),
+            "Wide river",
+            None,
+        ) {
+            *self = Draft::wide_river();
+            ui.ctx().request_discard("Load wide river example");
+            changed = true;
+        }
         label(
             ui,
             p(53.),
-            "Choose an example or change the board to switch streets.",
+            "Change the board to switch streets or try 8 vs 6 hands.",
             13.,
             MUTED,
         );
@@ -153,6 +163,17 @@ impl Draft {
             let height = 54. + extra * 0.23;
             let top = y + 68. + i as f32 * (height + 33.);
             label(ui, pos2(x, top), name, 14., TEXT);
+            let text = &self.hands[i];
+            if text.len() <= 4096 && !text.trim().is_empty() {
+                let count = text.split(',').count();
+                right(
+                    ui,
+                    pos2(r.right(), top),
+                    format!("{count} / 64 hands"),
+                    13.,
+                    MUTED,
+                );
+            }
             changed |= fields::input(
                 ui,
                 rect(x, top + 12., w, height),
@@ -164,7 +185,7 @@ impl Draft {
         paragraph(
             ui,
             r.with_min_y(y + 230. + extra * 0.46),
-            "Paste 1–64 hands per seat, like QhQdJh3s:0.5,AsAh8c7c. Use commas. Weights run from above 0 to 1 and default to 1.",
+            "Paste 1–64 hands per seat, like QhQdJh3s:0.5, AsAh8c7c. Use commas and scroll for longer lists. Weights must be above 0 and at most 1. The default is 1.",
             MUTED,
         );
         changed
