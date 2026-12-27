@@ -1,4 +1,4 @@
-//! Exact profile evaluation for heads-up pot-limit Omaha high.
+//! Discounted CFR training and exact profile evaluation for heads-up pot-limit Omaha high.
 //!
 //! Build a [Betting] and a [deals::Plan] starting on the same street.
 //! [Prepared] borrows both. A strategy is a flat slice in [Row::cells] order.
@@ -7,6 +7,9 @@
 
 mod index;
 mod sweep;
+
+pub use crate::postflop::update::Schedule;
+pub use sweep::train::{Progress, Solution, Stop, TrainEstimate, TrainOptions};
 
 use super::deals::{self, Group, Key, Seat, Street};
 use crate::pot_limit::{Game, Node, Tree};
@@ -212,5 +215,19 @@ fn a_call_must_face_the_whole_betting_range() -> Result<(), String> {
     );
     assert_eq!(report.seats[0].ev, -1.25);
     assert_eq!(report.seats[0].best_response_ev, 0.);
+
+    // From uniform play, round two folds here. The first half-fold
+    // contribution keeps (2/3)^3 of its weight under Stock.
+    let options = TrainOptions {
+        max_iterations: 2,
+        target_pct: None,
+        ..Default::default()
+    };
+    let solved = layout.train(options, &stop, |_| {})?.unwrap();
+    assert!((solved.strategy[row.cells.start] - 31. / 35.).abs() < 1e-14);
+    assert_eq!(
+        solved.report,
+        layout.evaluate(&solved.strategy, &stop)?.unwrap()
+    );
     Ok(())
 }
