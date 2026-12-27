@@ -8,6 +8,7 @@ mod lock;
 mod path;
 mod practice;
 mod table;
+mod tree;
 use super::{
     library::Lesson,
     model::{Decision, Hand, Study, chips, class, display_chips},
@@ -28,6 +29,7 @@ pub(super) enum Focus {
 pub struct Session {
     pub study: Study,
     node: usize,
+    tree: Option<tree::Browser>,
     lesson: Option<&'static Lesson>,
     selected: usize,
     show_table: bool,
@@ -47,6 +49,7 @@ impl Session {
         Self {
             study,
             node,
+            tree: None,
             lesson,
             show_table: lesson.is_some(),
             selected,
@@ -100,6 +103,7 @@ impl Session {
     }
 
     pub fn toggle(&mut self) {
+        self.tree = None;
         self.ev_map = None;
         self.breakdown = None;
         self.comparison = None;
@@ -117,7 +121,10 @@ impl Session {
         panel(ui, grid);
         panel(ui, detail);
         let r = grid.shrink(if gap < 15. { 13. } else { 18. });
-        if let Some(index) = path::show(ui, r, self) {
+        if let Some(index) = self
+            .browse_tree(ui, r, reporting)
+            .or_else(|| path::show(ui, r, self))
+        {
             self.ev_map = None;
             self.breakdown = None;
             self.comparison = None;
