@@ -17,6 +17,17 @@ Or press **Command-K** outside text fields and dialogs, type the same words
 and press **Enter**. The up and down arrows move between results. **Esc**
 closes Find. It searches built-in tasks on this Mac.
 
+## Switch between Table and Grid
+
+Guided lessons open in **Table**. In **Catch a bluff**, the pot holds
+20 bb after the bet. You have 30 bb behind and need 10 bb to call.
+Use **Next** or **Previous** to see another live hand. Watch **Hand detail**
+change with your cards.
+
+Choose **Grid** to browse the whole range. Switch back to **Table** to
+follow the selected hand on the same line without solving again.
+Ordinary solves and reopened solutions start in **Grid**.
+
 ## Compare hand groups
 
 Under **Library → Guided spots**, **Essentials** includes **Catch a bluff**,
@@ -138,6 +149,32 @@ and retries. Only graded answers count toward the average. A dot means
 zero loss and a dash means no graded answers. Different pots and hands
 can change the average.
 
+## Compare training methods
+
+1. Choose **Tools → Solver lab → Compare methods → River bluff**.
+   Keep **Stock** first, **DCFR+** second and **Separate suits**.
+   Set **Max rounds** to `1500` and **Gap (% pot)** to `0.01`.
+2. Choose **Run both**. Each method starts fresh on the same game with
+   its own time limit. The gap averages the two players’ possible gains
+   if each changed strategy alone. A smaller gap leaves less room to improve.
+3. Read **OOP opening**. How often does the first player bet 10 bb
+   across all legal deals? Here’s one run per method on an Apple Silicon
+   Mac with 0.12.0.
+
+| Method | Round | Gap (% pot) | Result | Bet 10 | Wall |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Stock | 1,500 | 0.023306% | Round limit · missed | 74.99% | 1.13 ms |
+| DCFR+ | 1,380 | 0.009857% | Target met | 74.98% | 0.89 ms |
+
+The opening frequencies nearly agree. Only DCFR+ met the target, so
+treat the Stock result as provisional. To see how a single hand plays,
+choose **Single solve → Run solver**. With Stock, `3s3d` bets 49.98%.
+
+**Wall** includes setup. The methods run one after the other. Timings
+vary and a different spot can favor another method. Use
+[compare-cfr](compare-cfr.md) to repeat all six in rotating order.
+The [CFR research guide](cfr-research.md) explains how to compare results.
+
 ## Compare suit storage
 
 1. Open **Tools → Solver lab → Suited flop**. Use **Stock** and
@@ -160,7 +197,7 @@ includes working buffers. Peak app memory can be higher. Some spots save
 nothing. Every legal card still counts, but grouping can reorder `f32`
 addition and change the strategy or stopping round.
 
-The experimental lab shows the opening mix for one hand at a time.
+In the experimental lab, **Single solve** shows one hand’s opening mix.
 **Copy Study** takes a private copy of an `f32` setup. It starts at the
 beginning of the street and ignores the selected line. The lab uses
 heads-up Hold’em with no rake or locks. It leaves Study and Practice
@@ -194,14 +231,19 @@ Try the [Rust example](#try-the-compact-trainer-and-suit-maps) for the figures.
 
 ## Browse flops
 
-1. Choose **Library → Flop reports → Compare → Run comparison**. If you
-   changed the picks, choose **Shove example** before **Compare**.
+1. Choose **Library → Flop reports**. If you changed the picks, choose
+   **Shove example**. Once the list loads, choose **Compare → Run comparison**.
    At **Flop start**, WSolver solves four of the five boards. The fifth,
    `2c Kh As`, blocks every legal pair of hands. Together the picks cover
    **0.0150324%** of deals with these ranges.
 2. Change **Flop start** to **OOP All-in 10** and choose **Run comparison**
    again. Read **Call 10** in **Weighted mix**. Facing the shove on these
    flops, the player in position calls **0.820%** of the time.
+3. Choose **Suits**. The call rate is **1.120%** on rainbow flops
+   and **0.212%** on two-tone flops. Choose **View** beside **Two-tone**
+   to inspect the two boards, then **Back**. Try **Pairing** or
+   **High card** to regroup the same results without solving again.
+   Choose **Boards** for the full list.
 
 Why so rarely? On `2c 9s Th` and `4c 6s Ts`, the player almost always calls,
 but the opponent hardly ever shoves. Most shoves come on `2c 3d 4h` and
@@ -520,13 +562,13 @@ for confirmation.
    about half the time. You can inspect the decision or try **Practice**
    without solving again.
 
-Native uses v1 snapshots. Compact uses v2 for Stock, HS-15 and HS-30.
+Native uses v1 snapshots. Compact uses v2 for all six training methods.
 Each stores a street report with the setup. A missed target stays
 provisional, including in Practice. **Solve spot** starts fresh because
 the report contains no training state.
 
-In 0.11.0, fresh Native river solves in Study and **What if?** price
-actions using the reported strategy and double-precision weights.
+Since 0.11.0, fresh Native river solves in Study and **What if?** have
+priced actions using the reported strategy and double-precision weights.
 This corrects missing or inaccurate values when your cards block nearly
 every opposing hand. Older saved reports keep their original values.
 Choose **Solve spot** to recalculate them. Training and the raw
@@ -574,23 +616,38 @@ sizes. An extra all-in uses one of the available choices.
 
 ## Choose a Study solver
 
-Open **Library → Catch a bluff → Solve settings**. Both methods use
+Open **Library → Catch a bluff → Solve settings**. Both solvers use
 the current ranges and sizes. The default limits are 1,536 MiB, 2,000
 iterations and 15 seconds.
 
-- **Native** offers **Estimate** before training. **Reduced · i16** saves
-  memory at the cost of precision.
+- **Native** is the default. It offers **Estimate** before training.
+  **Reduced · i16** saves memory at the cost of precision.
 - Try **Compact solver → Stock → Share equivalent → Apply → Solve spot**.
   Look for **Compact · Stock** and a call frequency near 50%. Compact
   uses `f32` and checks memory when you solve. Click the gap for the
   estimate and actual suit sharing. **Save spot** keeps the setup,
   schedule and suit settings so you can solve again.
 
+Under **Compact solver → Training schedule**, choose one method per solve.
+**Apply** keeps your line and clears the old result. Choose **Solve spot**
+to run the new method.
+
+- **Stock** is the Compact default. It uses DCFR with the current round
+  number for compatibility with Chop (α = 1.5, β = 0, γ = 3).
+- **DCFR** is the reference version. It counts rounds completed before
+  this update (α = 1.5, β = 0, γ = 2).
+- **HS-15** and **HS-30** change the weights over the planned run.
+  Changing the round limit affects even the first rounds.
+- **CFR+** and **DCFR+** reset negative accumulated regrets to zero.
+  DCFR+ also discounts past regrets and favors recent play more heavily.
+
+[Compare two methods in Solver lab](#compare-training-methods) to see
+how these choices affect the same spot.
+
 **Share equivalent** can reuse work when swapping suits preserves the
 board and both weighted ranges. Native shares eligible rivers. Compact
 can share turns and rivers. **Keep separate** computes them individually.
-Compact also offers **HS-15** and **HS-30**. These schedules change the
-weight of earlier rounds. A larger target gap can stop training sooner.
+A larger target gap can stop training sooner.
 For a closer estimate, lower the target and allow more time and rounds.
 
 The gap measures exploitability as a percentage of the starting pot.
@@ -674,14 +731,31 @@ To try a smaller bet, choose **Turn → Edit game**. In the **Turn** row
 change **IP bet** to `50`. Choose **Solve game → Check**. The second
 player can now bet 50 chips into 100.
 
+### Try a wider Omaha range
+
+1. In **Explore streets → Edit game**, choose **Wide river**. Eight
+   hands face six. Only 33 of the 48 pairs can share the board without
+   repeating a card.
+2. Choose **Training method** to set one of the [six methods](#choose-a-study-solver)
+   and the seat order. With the default **Stock** and **Simultaneous**,
+   both players update from the same strategies. With **Alternating**,
+   OOP updates first and IP responds to that change in the same round.
+   This takes extra work.
+3. Try **DCFR+ → Alternating → Apply → Solve game**. Check the method,
+   seat order and gap below the inputs. Choose **Next hands**, pick a
+   hand and compare **This hand** with **Range**. The shares reflect
+   card removal and play on the current line.
+
 Use three to five board cards, 1–9,999 whole chips for the pot and each
-stack, and one or two exact hands per seat. Append a weight above 0 and
-at most 1, as in `QhQdJh3s:0.5`, or leave it off for full weight.
+stack, and 1–64 distinct four-card hands per seat. Separate hands with
+commas, as in `QhQdJh3s:0.5, AsAh8c7c`. Weights must be above 0 and
+at most 1. An omitted weight means 1.
 
 Each street allows one opening percentage per seat and up to one raise.
 Enter 1–100 whole percent or 0 to disable a size. Raises use the pot
-after calling. Sizes round down and cap at the stack. The game must fit
-128 betting nodes, 48 MiB of training memory and 200 million work units.
+after calling. Sizes round down and cap at the stack. Choose one or two
+workers and 1–100,000 rounds. The full request must fit 128 betting
+nodes, 48 MiB of training memory and 200 million work units.
 See the [Rust examples](#test-an-omaha-strategy) for training options.
 
 ## Sample wide ranges
@@ -932,7 +1006,7 @@ target/release/wsolver three examples/three.json
 
 Edit a copy of a sample. WSolver uses the native
 [chop-solver 0.7.0](https://docs.rs/chop-solver/0.7.0/chop_solver/) spot
-and result types. The heads-up postflop solver runs discounted CFR (DCFR)
+and result types. The heads-up `solve` command runs discounted CFR (DCFR)
 on the selected betting tree. It deals all remaining public cards, with
 equivalent suits grouped by default. The result applies to the given
 ranges and actions. There is no rake.
@@ -1300,6 +1374,8 @@ Those timings exclude setup and the pairwise check.
 ### Try the compact trainer and suit maps
 
 ```sh
+cargo run --release --locked --example cfr_methods
+cargo run --release --locked -- compare-cfr examples/river.json
 cargo run --release --locked --example shared_solve
 cargo run --release --locked --example compact_solve
 cargo run --release --locked --example compact_reports
@@ -1309,6 +1385,13 @@ cargo run --release --locked --example compare_sizes
 cargo run --release --locked --example suit_orbits
 cargo run --release --locked --example shared_layout
 ```
+
+[`cfr_methods`](../examples/cfr_methods.rs) gives each of the six Compact
+methods 80 rounds on the same turn. Read the gap, each player’s gain in
+chips, learned bytes and elapsed time. [`compare-cfr`](compare-cfr.md)
+uses the limits in your JSON file. The river example allows 20,000 rounds
+per method. Set `max_iterations` to 1500 and `isomorphism` to `false`
+in a copy to match the [lab exercise](#compare-training-methods).
 
 [`shared_solve`](../examples/shared_solve.rs) repeats the
 [Solver lab comparison](#compare-suit-storage) with

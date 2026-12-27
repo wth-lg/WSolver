@@ -1,9 +1,11 @@
-use super::{Draw, Explorer, Frame, Holding, Page, Profile, Street, setup::TARGET};
+use super::{
+    Draw, Explorer, Frame, Holding, Page, Profile, Street,
+    setup::{TARGET, role},
+};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::Action;
 
-const ROLES: [&str; 3] = ["Button", "Small blind", "Big blind"];
 const NUMBERS: [Key; 5] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
 
 fn key(ui: &Ui, k: Key) -> bool {
@@ -87,7 +89,7 @@ impl Explorer {
                     r,
                     hands,
                     selected,
-                    actor,
+                    role(self.stacks.len(), actor).0,
                     f.node == 0 && self.example,
                     self.draft.prizes,
                 )
@@ -124,11 +126,11 @@ impl Explorer {
                     ui,
                     r.with_min_y(y + 92.),
                     if fold {
-                        "Everyone else folded. The last player takes the pot, including any uncalled chips."
+                        "Everyone else folded. Uncalled chips return to the bettor. The remaining player takes the pot."
                     } else if f.river.is_none() {
                         "No more betting. Final stacks average over the remaining compatible boards and hands. Only live hands can win."
                     } else {
-                        "Only live hands can win. These results average the compatible deals after the actions and cards you chose."
+                        "Final stacks average the deals that fit this line. Tied winners split each pot. The first winner left of the button gets the first odd chip."
                     },
                     TEXT,
                 );
@@ -151,10 +153,14 @@ impl Explorer {
                     );
                 }
                 if let Some(net) = net {
+                    let step = ((r.height() - 285.) / (net.chips.len() - 1) as f32).min(44.);
                     for (i, &delta) in net.chips.iter().enumerate() {
-                        let cy = y + 208. + i as f32 * 44.;
-                        ui.painter()
-                            .rect_filled(rect(x, cy - 19., r.width(), 38.), 7, WELL);
+                        let cy = y + 208. + i as f32 * step;
+                        ui.painter().rect_filled(
+                            rect(x, cy - step / 2. + 3., r.width(), step - 6.),
+                            7,
+                            WELL,
+                        );
                         heading(
                             ui,
                             pos2(x + 12., cy),
@@ -200,6 +206,8 @@ impl Explorer {
                     r.with_min_y(r.bottom() - 56.),
                     if prize {
                         "Net prize EV measures the change from before the blinds. Each deal is valued from its final stacks, then averaged for this line."
+                    } else if f.node == 0 {
+                        "The blinds leave no decision. Uncalled chips return to the bettor. Choose Edit game to try deeper stacks."
                     } else {
                         "Choose Back to change the last action or Start over to try a different line."
                     },
@@ -279,18 +287,20 @@ impl Explorer {
         ] {
             right(ui, at(p, 0.), title, 14., MUTED);
         }
+        let seats = self.stacks.len();
+        let height = (180. / seats as f32).min(43.) + extra * 0.10;
         for (i, value) in self.profile.report().seats.iter().enumerate() {
             let active = !draw && n.actor() == Some(i);
             let left = self.stacks[i] - n.committed()[i];
             let folded = n.live_mask() & (1 << i) == 0;
-            let role = if folded {
-                ["BTN · Folded", "SB · Folded", "BB · Folded"][i]
+            let (position, short) = role(seats, i);
+            let label = if folded {
+                format!("{short} · Folded")
             } else if left == 0 {
-                ["BTN · All-in", "SB · All-in", "BB · All-in"][i]
+                format!("{short} · All-in")
             } else {
-                ROLES[i]
+                position.to_owned()
             };
-            let height = 43. + extra * 0.12;
             let cy = 10. + (i as f32 + 0.5) * height;
             let color = if active {
                 MINT
@@ -305,7 +315,7 @@ impl Explorer {
             heading(
                 ui,
                 at(0., cy),
-                format_args!("{}   {role}", i + 1),
+                format_args!("{}   {label}", i + 1),
                 14.,
                 color,
             );
@@ -332,11 +342,11 @@ impl Explorer {
         }
         paragraph(
             ui,
-            r.with_min_y(y + 342. + extra * 0.72),
+            r.with_min_y(top + 18. + seats as f32 * height),
             if self.draft.prizes {
                 "Bet and Left count chips. Start EV is the expected prize before blinds. Net EV is its average change. Gain is the extra prize value a seat could earn by playing its best response."
             } else {
-                "Net EV is the average change in chips from the start. Gain is what a seat could add by responding optimally to the others’ average play."
+                "Net EV is the average chip change from the start. Gain is the extra value of a best response to the other seats."
             },
             MUTED,
         );
@@ -361,7 +371,7 @@ fn decision(
     r: Rect,
     hands: &[Holding],
     selected: &mut usize,
-    actor: usize,
+    position: &str,
     root: bool,
     prizes: bool,
 ) -> Option<usize> {
@@ -373,7 +383,7 @@ fn decision(
     heading(
         ui,
         pos2(hx, y + 89. + extra * 0.04),
-        format_args!("{} hand", ROLES[actor]),
+        format_args!("{position} hand"),
         16.,
         TEXT,
     );
@@ -576,13 +586,23 @@ fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
 }
 
 fn guide(ui: &Ui, r: Rect, study: &Explorer) {
-    let [a, b, c] = study.stacks;
+    let stacks = study
+        .stacks
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(" / ");
     let [raise, flop, turn, river] = study.draft.sizes.each_ref().map(|s| s.trim());
+    let preflop = if raise == "0" {
+        "No preflop raises.".to_owned()
+    } else {
+        format!("One preflop raise to {raise}.")
+    };
     let game = format!(
-        "Seats start with {a}, {b} and {c} chips. Blinds are 1 and 2. No ante or rake. The fixed flop, turn and selected rivers affect play from the blinds."
+        "Starting chips in seat order are {stacks}. Blinds are 1 and 2. No ante or rake. The fixed flop, turn and selected rivers affect play from the blinds."
     );
     let bets = format!(
-        "Preflop allows limps and one raise to {raise}. Opening bets are {flop} on the flop, {turn} on the turn and {river} on the river. Sizes above a stack are skipped."
+        "Limps allowed. {preflop} One bet per street. Flop {flop}, turn {turn}, river {river}. A zero checks that street through. Sizes above a stack are skipped."
     );
     let actions = format!(
         "Frequency shows average play. Net EV is the change in {} from before blinds if you take the action and resume average play. Inspecting a hand keeps all ranges intact.",
@@ -596,7 +616,11 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
     } else {
         (
             "Changing hands",
-            "Hand + line includes the chance of this hand and the actions so far. Try Prize ICM to compare the same decision with a payout ladder.",
+            if study.stacks.len() == 3 {
+                "Hand + line includes the chance of this hand and the actions so far. Try Prize ICM to compare the same decision with a payout ladder."
+            } else {
+                "Hand + line counts this hand, public cards and actions so far. All-ins can win only the pots they entered. Uncalled chips return to the bettor."
+            },
         )
     };
     heading(ui, r.min + vec2(0., 16.), "How this hand works", 22., TEXT);
