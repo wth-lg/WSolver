@@ -1,4 +1,5 @@
 pub(super) mod first;
+mod matchups;
 mod sets;
 
 use super::{model::Setup, paint::*, saved::Shelf};
@@ -90,11 +91,13 @@ pub fn show(
 ) -> Option<(Setup, Option<&'static Lesson>)> {
     let inner = body.shrink(10.);
     let split = inner.left() + inner.width() * 0.62;
-    let lesson = guides(ui, inner.with_max_x(split), busy);
+    let left = inner.with_max_x(split);
+    let matchup = matchups::show(ui, left, busy);
+    let lesson = guides(ui, left, busy);
     let saved = shelf.list(ui, inner.with_min_x(split + 22.), busy);
     lesson
         .map(|guide| (guide.setup(), Some(guide)))
-        .or_else(|| saved.map(|setup| (setup, None)))
+        .or_else(|| matchup.or(saved).map(|setup| (setup, None)))
 }
 
 static THEMES: [(&str, &[&Lesson; 4]); 3] = [
@@ -152,17 +155,6 @@ fn selector(ui: &Ui, r: Rect, theme: &mut usize) {
 
 fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
     heading(ui, r.left_top() + vec2(0., 19.), "Guided spots", 27., TEXT);
-    label(
-        ui,
-        r.left_top() + vec2(215., 19.),
-        if busy {
-            "Solve in progress"
-        } else {
-            "Pick a spot to solve on this Mac."
-        },
-        14.,
-        if busy { GOLD } else { MUTED },
-    );
     let start = button(
         ui,
         rect(r.right() - 128., r.top(), 128., 37.),
