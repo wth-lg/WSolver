@@ -1,0 +1,200 @@
+//! Match only public betting actions and the player's own dealt cards.
+mod controls;
+
+use super::*;
+use chop_solver::cards::{card_name, rank, rank_char, suit};
+use history::{Action, Kind};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Records {
+    #[default]
+    All,
+    Errors,
+    Duplicates,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Check,
+    Bet,
+    Fold,
+    Call,
+    Raise,
+    AllIn,
+}
+
+impl Step {
+    fn matches(self, a: &Action) -> bool {
+        match self {
+            Self::Check => matches!(a.kind, Kind::Check),
+            Self::Bet => matches!(a.kind, Kind::Bet),
+            Self::Fold => matches!(a.kind, Kind::Fold),
+            Self::Call => matches!(a.kind, Kind::Call),
+            Self::Raise => matches!(a.kind, Kind::Raise { .. }),
+            Self::AllIn => {
+                a.all_in && matches!(a.kind, Kind::Bet | Kind::Raise { .. } | Kind::Call)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct Criteria {
+    records: Records,
+    street: Option<Street>,
+    line: Vec<Step>,
+    hero: bool,
+}
+
+impl Criteria {
+    // Return the first contiguous match, keeping the original action index
+    // (including any earlier blind posts). Never span a street boundary.
+    fn target(&self, hand: &Hand) -> Option<Cursor> {
+        for (street, frame) in hand.streets.iter().enumerate() {
+            if self.street.is_some_and(|s| s != frame.street) {
+                continue;
+            }
+            if self.line.is_empty() {
+                return Some(Cursor { street, action: 0 });
+            }
+            for (start, actions) in frame.actions.windows(self.line.len()).enumerate() {
+                let action = start + self.line.len() - 1;
+                if (!self.hero || Some(frame.actions[action].seat) == hand.hero)
+                    && self.line.iter().zip(actions).all(|(s, a)| s.matches(a))
+                {
+                    return Some(Cursor { street, action });
+                }
+            }
+        }
+        None
+    }
+}
+
+#[derive(Default)]
+struct Key {
+    duplicate: bool,
+    table: String,
+    holding: String,
+}
+
+impl Key {
+    fn new(record: &Record, duplicate: bool) -> Self {
+        let mut key = Self {
+            duplicate,
+            ..Default::default()
+        };
+        if let Outcome::Replayed { hand } = &record.outcome {
+            key.table = hand.table.to_lowercase();
+            if let Some(mut cards) = hero_cards(hand) {
+                cards.sort_unstable();
+                let [b, a] = cards.map(card_name);
+                let [low, high] = cards.map(|c| rank_char(rank(c)));
+                let ranks = format!("{high}{low}");
+                let suffix = if high == low {
+                    ""
+                } else if suit(cards[0]) == suit(cards[1]) {
+                    "s"
+                } else {
+                    "o"
+                };
+                key.holding =
+                    format!("{a} {b} {a}{b} {b}{a} {ranks} {ranks}{suffix}").to_ascii_lowercase();
+            }
+        }
+        key
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Hit {
+    pub index: usize,
+    pub cursor: Cursor,
+}
+
+#[derive(Default)]
+pub(super) struct Filter {
+    keys: Vec<Key>,
+    pub hits: Vec<Hit>,
+    query: String,
+    labels: Vec<String>,
+    criteria: Criteria,
+    draft: Option<Criteria>,
+    reset_editor: bool,
+    pub reset_scroll: bool,
+}
+
+impl Filter {
+    pub fn load(records: &[Record]) -> Self {
+        let mut counts = HashMap::new();
+        for id in records.iter().filter_map(|r| r.id.as_deref()) {
+            *counts.entry(id).or_insert(0) += 1;
+        }
+        let keys = records
+            .iter()
+            .map(|r| Key::new(r, r.id.as_deref().is_some_and(|id| counts[id] > 1)))
+            .collect();
+        let mut filter = Self {
+            keys,
+            reset_editor: true,
+            ..Default::default()
+        };
+        filter.refresh(records);
+        filter
+    }
+
+    pub fn clear(&mut self, records: &[Record]) {
+        self.draft = None;
+        self.query.clear();
+        self.labels.clear();
+        self.reset_editor = true;
+        self.criteria = Criteria::default();
+        self.refresh(records);
+    }
+
+    pub fn duplicate(&self, index: usize) -> bool {
+        self.keys[index].duplicate
+    }
+
+    pub fn active(&self) -> bool {
+        !self.query.trim().is_empty() || self.criteria != Criteria::default()
+    }
+
+    fn refresh(&mut self, records: &[Record]) {
+        let query = self.query.trim().to_lowercase();
+        let number = query.strip_prefix('#').unwrap_or(&query);
+        let cards = query.split_whitespace().collect::<String>();
+        self.hits.clear();
+        self.reset_scroll = true;
+        for (index, (record, key)) in records.iter().zip(&self.keys).enumerate() {
+            if !query.is_empty()
+                && !record
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| !number.is_empty() && id.contains(number))
+                && !key.table.contains(&query)
+                && !key.holding.split_ascii_whitespace().any(|s| s == cards)
+            {
+                continue;
+            }
+            if self.criteria.records == Records::Duplicates && !key.duplicate {
+                continue;
+            }
+            let cursor = match &record.outcome {
+                Outcome::Replayed { hand } if self.criteria.records != Records::Errors => {
+                    let Some(target) = self.criteria.target(hand) else {
+                        continue;
+                    };
+                    target
+                }
+                Outcome::Error { .. }
+                    if self.criteria.street.is_none() && self.criteria.line.is_empty() =>
+                {
+                    Cursor::default()
+                }
+                _ => continue,
+            };
+            self.hits.push(Hit { index, cursor });
+        }
+    }
+}

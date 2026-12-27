@@ -1,0 +1,300 @@
+use super::*;
+
+const SEARCH_LIMIT: usize = 96;
+const STEPS: [Step; 6] = [
+    Step::Check,
+    Step::Bet,
+    Step::Fold,
+    Step::Call,
+    Step::Raise,
+    Step::AllIn,
+];
+
+impl Step {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Check => "Check",
+            Self::Bet => "Bet",
+            Self::Fold => "Fold",
+            Self::Call => "Call",
+            Self::Raise => "Raise",
+            Self::AllIn => "All-in",
+        }
+    }
+}
+
+fn line_text(line: &[Step]) -> String {
+    line.iter().map(Step::name).collect::<Vec<_>>().join(" › ")
+}
+
+impl Filter {
+    pub fn dismiss(&mut self) {
+        self.draft = None;
+    }
+
+    fn search(&mut self, ui: &mut Ui, r: Rect) -> bool {
+        let id = ui.make_persistent_id("review search");
+        if std::mem::take(&mut self.reset_editor) {
+            TextEdit::store_state(ui.ctx(), id, Default::default());
+        }
+        // Reject a multiline paste before it reaches the text layout or undo buffer.
+        if ui.memory(|m| m.has_focus(id)) {
+            ui.input_mut(|input| {
+                input.events.retain(|event| match event {
+                    Event::Paste(s) | Event::Text(s) => {
+                        s.len() <= 4 * SEARCH_LIMIT
+                            && !s.contains(['\r', '\n'])
+                            && s.chars().count() <= SEARCH_LIMIT
+                    }
+                    _ => true,
+                })
+            });
+        }
+        ui.painter().rect_filled(r, 7, WELL);
+        let response = ui.put(
+            r.shrink2(vec2(9., 3.)),
+            TextEdit::singleline(&mut self.query)
+                .id(id)
+                .char_limit(SEARCH_LIMIT)
+                .frame(Frame::NONE)
+                .margin(0)
+                .font(FontId::proportional(14.))
+                .desired_width(r.width() - 18.)
+                .align(Align2::LEFT_CENTER)
+                .hint_text("ID, table or hero cards"),
+        );
+        outline(ui, r, 7, if response.has_focus() { MINT } else { LINE });
+        response
+            .on_hover_text("Search #103, Spruce, 8h 8d or 88")
+            .changed()
+    }
+
+    pub fn header(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        records: &[Record],
+        imported: bool,
+    ) -> (f32, bool) {
+        let x = r.left();
+        let y = r.top();
+        heading(ui, pos2(x, y + 15.), "Hands", 21., TEXT);
+        let filtered = self.criteria != Criteria::default();
+        if button(
+            ui,
+            rect(r.right() - 73., y, 73., 31.),
+            "Filter",
+            filtered.then_some(MINT),
+        ) {
+            self.draft = Some(self.criteria.clone());
+        }
+        let mut changed = self.search(ui, rect(x, y + 40., r.width(), 34.));
+        let mut clear =
+            self.active() && editor_link(ui, pos2(r.right(), y + 94.), "Clear", "review clear");
+        if let Some(mut draft) = self.draft.take() {
+            let modal = Modal::new(Id::unique("review filters"))
+                .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
+                .backdrop_color(Color32::from_black_alpha(185))
+                .show(ui.ctx(), |ui| draft.show(ui));
+            match modal.inner {
+                Some(true) if draft != self.criteria => {
+                    self.labels = draft.labels();
+                    self.criteria = draft;
+                    changed = true;
+                }
+                Some(false) => clear = self.active(),
+                None if !modal.should_close() => self.draft = Some(draft),
+                _ => {}
+            }
+        }
+        if clear {
+            self.clear(records);
+            changed = true;
+        } else if changed {
+            self.refresh(records);
+        }
+        if changed {
+            ui.ctx().request_repaint();
+        }
+        let count = if self.active() {
+            format!("{} of {}", self.hits.len(), records.len())
+        } else if imported {
+            format!("{} imported · In memory", records.len())
+        } else {
+            format!("{} examples", records.len())
+        };
+        label(ui, pos2(x, y + 94.), count, 14., MUTED);
+        let mut top = y + 114.;
+        for text in &self.labels {
+            fit(ui, rect(x, top - 4., r.width(), 20.), text, 13., MINT);
+            top += 20.;
+        }
+        (top, changed)
+    }
+}
+
+fn options<T: Copy + PartialEq, const N: usize>(
+    ui: &Ui,
+    r: Rect,
+    choice: &mut T,
+    items: [(T, &str); N],
+) {
+    let step = (r.width() + 6.) / N as f32;
+    for (i, (value, title)) in items.into_iter().enumerate() {
+        if button(
+            ui,
+            rect(r.left() + step * i as f32, r.top(), step - 6., r.height()),
+            title,
+            (*choice == value).then_some(MINT),
+        ) {
+            *choice = value;
+        }
+    }
+}
+
+impl Criteria {
+    fn labels(&self) -> Vec<String> {
+        let mut tags = vec![];
+        match self.records {
+            Records::All => {}
+            Records::Duplicates => tags.push("Duplicates".to_owned()),
+            Records::Errors => tags.push("Errors".to_owned()),
+        }
+        if let Some(street) = self.street {
+            tags.push(format!("{street:?}"));
+        }
+        if self.hero {
+            tags.push("Hero last".into());
+        }
+        [tags.join(" · "), line_text(&self.line)]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    fn show(&mut self, ui: &mut Ui) -> Option<bool> {
+        let height = if self.records == Records::Errors {
+            196.
+        } else {
+            422.
+        };
+        let (_, r) = ui.allocate_space(vec2(500., height));
+        let bottom = r.bottom() - 36.;
+        let x = r.left();
+        let y = r.top();
+        let row = |offset| rect(x, y + offset, r.width(), 34.);
+        heading(ui, pos2(x, y + 13.), "Filter hands", 22., TEXT);
+        options(
+            ui,
+            row(44.),
+            &mut self.records,
+            [
+                (Records::All, "All records"),
+                (Records::Errors, "Errors"),
+                (Records::Duplicates, "Duplicate IDs"),
+            ],
+        );
+        if self.records == Records::Errors {
+            self.line.clear();
+            self.hero = false;
+            self.street = None;
+            paragraph(
+                ui,
+                r.with_min_y(y + 101.),
+                "Rejected records have no replay. Search by hand number and check the source line to distinguish records.",
+                MUTED,
+            );
+        } else {
+            heading(ui, pos2(x, y + 108.), "Street reached", 15., TEXT);
+            options(
+                ui,
+                row(128.),
+                &mut self.street,
+                [
+                    (None, "Any street"),
+                    (Some(Street::Preflop), "Preflop"),
+                    (Some(Street::Flop), "Flop"),
+                    (Some(Street::Turn), "Turn"),
+                    (Some(Street::River), "River"),
+                ],
+            );
+            heading(ui, pos2(x, y + 192.), "Action line", 15., TEXT);
+            let line = row(213.);
+            ui.painter().rect_filled(line, 7, WELL);
+            if self.line.is_empty() {
+                label(
+                    ui,
+                    line.left_center() + vec2(12., 0.),
+                    "Choose up to four actions in order",
+                    14.,
+                    MUTED,
+                );
+            } else {
+                heading(
+                    ui,
+                    line.left_center() + vec2(12., 0.),
+                    line_text(&self.line),
+                    15.,
+                    MINT,
+                );
+                if editor_link(
+                    ui,
+                    pos2(line.right() - 6., line.center().y),
+                    "Undo",
+                    "undo step",
+                ) {
+                    self.line.pop();
+                    if self.line.is_empty() {
+                        self.hero = false;
+                    }
+                }
+            }
+            let step = (r.width() + 6.) / STEPS.len() as f32;
+            for (i, s) in STEPS.into_iter().enumerate() {
+                let name = s.name();
+                let b = rect(x + i as f32 * step, y + 255., step - 6., 34.);
+                if self.line.len() == 4 {
+                    ui.painter()
+                        .text(b.center(), Align2::CENTER_CENTER, name, bold(14.), MUTED);
+                } else if button(ui, b, name, None) {
+                    self.line.push(s);
+                }
+            }
+            if !self.line.is_empty() {
+                label(ui, pos2(x, y + 316.), "Final action by", 14., TEXT);
+                options(
+                    ui,
+                    rect(x + 140., y + 300., 360., 32.),
+                    &mut self.hero,
+                    [(false, "Any player"), (true, "Hero")],
+                );
+            }
+            paragraph(
+                ui,
+                rect(x, y + 341., r.width(), 40.),
+                "Search includes later actions on the same street. Replay opens on the final step of the first matching sequence.",
+                MUTED,
+            );
+        }
+        if button(ui, rect(x, bottom, 115., 36.), "Reset all", None) {
+            return Some(false);
+        }
+        if button(
+            ui,
+            rect(r.right() - 222., bottom, 100., 36.),
+            "Cancel",
+            None,
+        ) {
+            ui.close();
+        }
+        if button(
+            ui,
+            rect(r.right() - 112., bottom, 112., 36.),
+            "Apply",
+            Some(MINT),
+        ) {
+            return Some(true);
+        }
+        None
+    }
+}
