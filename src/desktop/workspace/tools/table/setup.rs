@@ -1,4 +1,7 @@
-use super::play::Study;
+use super::{
+    play::Study,
+    prizes::{Payouts, Settings},
+};
 use crate::desktop::{fields, paint::*};
 use eframe::egui::*;
 use std::sync::atomic::AtomicBool;
@@ -72,6 +75,14 @@ impl Draft {
                 range: "QdQs,7s4s".into(),
             });
         }
+        if i == 2 {
+            seats = ["6h6c", "7c2d", "AsKd"]
+                .map(|hand| Player {
+                    stack: "10".into(),
+                    range: hand.into(),
+                })
+                .into();
+        }
         Self {
             preset: Some(i),
             seats,
@@ -81,8 +92,8 @@ impl Draft {
             ante: "0".into(),
             limps: three,
             raises: if three { "all / all" } else { "all" }.into(),
-            rounds: if three { "2000" } else { "20000" }.into(),
-            target: "0.001".into(),
+            rounds: if i == 0 { "20000" } else { "2000" }.into(),
+            target: if i == 2 { "0.000000001" } else { "0.001" }.into(),
         }
     }
 
@@ -103,7 +114,7 @@ impl Draft {
             .any(|x| x.len() > 512)
     }
 
-    pub fn solve(self, cancel: &AtomicBool) -> Result<Study, String> {
+    pub fn solve(self, payouts: Option<&str>, cancel: &AtomicBool) -> Result<Study, String> {
         let game = Game {
             stacks: self
                 .seats
@@ -141,10 +152,12 @@ impl Draft {
             .ok()
             .filter(|v| v.is_finite() && *v >= 0.)
             .ok_or("Enter a finite, nonnegative mean gain target.")?;
-        let options = train::Options {
-            max_iterations: rounds,
-            target_ticks: Some(target),
-            ..Default::default()
+        let settings = Settings {
+            rounds,
+            target,
+            payouts: payouts
+                .map(|p| Payouts::parse(p, self.seats.len()))
+                .transpose()?,
         };
         let tree = Tree::new(&game, 32_768)?;
         // Even one live deal requires a forward pass and three hand scans per seat.
@@ -155,14 +168,21 @@ impl Draft {
             return Err("Too much work even for one deal. Reduce rounds or raises.".into());
         }
         let ranges: Vec<_> = self.seats.iter().map(|p| p.range.as_str()).collect();
-        let table = deals::exact(&ranges, options.threads, cancel)
+        let table = deals::exact(&ranges, train::Options::default().threads, cancel)
             .map_err(|e| e.to_string())?
             .ok_or("Stopped")?;
-        let report = train::solve(&tree, &table, options, cancel)?.ok_or("Stopped")?;
-        Study::new(game, tree, report, &ranges, &table, options)
+        let (report, baseline) = settings.solve(&tree, &table, cancel)?;
+        Study::new(game, tree, report, &ranges, &table, settings, baseline)
     }
 
-    pub fn edit(&mut self, ui: &mut Ui, body: Rect, gap: f32, error: Option<&str>) -> (bool, bool) {
+    pub fn edit(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        gap: f32,
+        error: Option<&str>,
+        payouts: &mut Payouts,
+    ) -> (bool, bool) {
         let left = body.with_max_x(body.center().x - gap / 2.);
         let right_panel = body.with_min_x(left.right() + gap);
         panel(ui, left);
@@ -201,12 +221,13 @@ impl Draft {
         }
         for (off, name) in [
             (0., "Seat"),
-            (50., "Stack"),
+            (50., "Stack (chips)"),
             (148., "Hands before the deal"),
         ] {
             label(ui, pos2(x + off, top + 53.), name, 14., MUTED);
         }
-        let step = ((a.height() - 124.) / 9.).min(46.);
+        let footer = if payouts.enabled { 116. } else { 56. };
+        let step = ((a.height() - 68. - footer) / 9.).min(46.);
         for (i, player) in self.seats.iter_mut().enumerate() {
             let y = top + 68. + i as f32 * step;
             heading(ui, pos2(x + 8., y + 15.), i + 1, 15., TEXT);
@@ -231,12 +252,36 @@ impl Draft {
                 false,
             );
         }
-        paragraph(
-            ui,
-            a.with_min_y(a.bottom() - 47.),
-            "Stacks include blinds and ante. Start with one distinct hand per seat, like AcAh against KcKs. Add weights with AcAh,7c2d:0.5.",
-            MUTED,
-        );
+        if payouts.enabled {
+            let y = a.bottom() - footer;
+            label(
+                ui,
+                pos2(x, y + 13.),
+                "Prizes by place   ·   Highest first, unpaid places default to 0",
+                14.,
+                MUTED,
+            );
+            changed |= fields::input(
+                ui,
+                rect(x, y + 26., a.width(), 31.),
+                "Prizes",
+                &mut payouts.text,
+                false,
+            );
+            paragraph(
+                ui,
+                a.with_min_y(y + 66.),
+                "ICM assumes equal skill. Chip share is the chance of first place. Players out together rank by starting stack. Tied stacks share prizes.",
+                MUTED,
+            );
+        } else {
+            paragraph(
+                ui,
+                a.with_min_y(a.bottom() - 47.),
+                "Stacks include blinds and ante. Start with one distinct hand per seat, like AcAh against KcKs. Add weights with AcAh,7c2d:0.5.",
+                MUTED,
+            );
+        }
 
         let x = b.left();
         heading(ui, pos2(x, top + 15.), "Blinds & betting", 19., TEXT);
@@ -260,7 +305,7 @@ impl Draft {
             0.,
             127.,
             b.width(),
-            "Raise to  ·  totals exclude ante",
+            "Raise to  ·  total chips excluding ante",
             &mut self.raises,
         );
         field(0., 258., 2. * w + 8., "Max rounds", &mut self.rounds);
@@ -268,7 +313,11 @@ impl Draft {
             2. * w + 16.,
             258.,
             2. * w + 8.,
-            "Mean gain target (chips)",
+            if payouts.enabled {
+                "Mean gain target (prizes)"
+            } else {
+                "Mean gain target (chips)"
+            },
             &mut self.target,
         );
         if button(
