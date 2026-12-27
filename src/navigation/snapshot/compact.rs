@@ -21,6 +21,9 @@ const MODEL: u16 = 1;
 fn key(schedule: Schedule, requested: Mode) -> [u8; 2] {
     let discount = match schedule {
         Schedule::Stock => 0,
+        Schedule::CfrPlus => 1,
+        Schedule::DcfrPlus => 2,
+        Schedule::Dcfr => 3,
         Schedule::Hs15 => 15,
         Schedule::Hs30 => 30,
     };
