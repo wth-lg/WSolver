@@ -55,6 +55,10 @@ pub enum Outcome {
     Cancelled(Progress),
 }
 
+// A power-of-two unit keeps even the smallest f32 input weight normal
+// when split across actions. Ratios cancel the scale, and products use f64.
+const REACH_UNIT: f32 = f32::MIN_POSITIVE;
+
 pub struct Trainer {
     tree: Tree,
     plan: Plan,
@@ -118,15 +122,15 @@ impl Trainer {
             .collect();
         for (dst, hands) in states[0].reach.iter_mut().zip(plan.combos()) {
             for (w, h) in dst.iter_mut().zip(hands) {
-                *w = h.weight;
+                *w = h.weight / REACH_UNIT;
             }
         }
         let mut mass = vec![Mass::default(); width];
         plan.masses(0, &states[0].reach[1], &mut mass[..sizes[0]])?;
-        let deals = plan.combos()[0]
+        let deals = states[0].reach[0]
             .iter()
             .zip(&mass)
-            .map(|(h, m)| f64::from(h.weight) * live(m))
+            .map(|(&w, m)| f64::from(w) * live(m))
             .sum();
         Ok(Self {
             tree,
@@ -261,7 +265,7 @@ impl Trainer {
                 .map(|(i, h)| ComboReport {
                     cards: name(h),
                     weight: h.weight,
-                    reach: s.reach[hero][i],
+                    reach: s.reach[hero][i] * REACH_UNIT,
                     strategy: s.policy.chunks_exact(n).map(|a| a[i] as f32).collect(),
                     ev: s
                         .action

@@ -81,7 +81,7 @@ fn interruption_and_limits() {
 #[test]
 fn fractional_raise_shove_and_rare_live_opponent() {
     let mut spot = bluff();
-    spot.oop_range = "KhKs,KsKd:1e-20".into();
+    spot.oop_range = "KhKs,KsKd:1e-45".into();
     spot.ip_range = "KhQd,KsQd".into();
     spot.river_ip = None;
     spot.river.bet.clear();
