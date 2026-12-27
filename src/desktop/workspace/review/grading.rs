@@ -10,7 +10,7 @@ use std::{
 };
 use wsolver::Stop;
 
-type Reply = Result<Analysis, String>;
+type Reply = Result<(Analysis, Option<study::Offer>), String>;
 
 #[derive(Default)]
 pub(super) struct Grader {
@@ -87,7 +87,11 @@ impl Grader {
         let ctx = ctx.clone();
         let snapshot = d.clone();
         thread::spawn(move || {
-            let _ = tx.send(analysis::grade(&snapshot, &assumptions));
+            let result = analysis::grade(&snapshot, &assumptions).map(|analysis| {
+                let offer = study::Offer::new(&analysis);
+                (analysis, offer)
+            });
+            let _ = tx.send(result);
             ctx.request_repaint();
         });
     }
@@ -100,7 +104,7 @@ impl Grader {
         review: &Review,
         hit: filter::Hit,
         queue: &mut session::Queue,
-    ) {
+    ) -> Option<&mut study::Offer> {
         let cursor = hit.cursor;
         let x = r.left();
         let y = r.top();
@@ -119,7 +123,7 @@ impl Grader {
                 .find(|o| o.street == frame.street)
                 .map(|o| o.reason);
             replay::seats(ui, r.with_min_y(y + 49.), hand, frame, reason);
-            return;
+            return None;
         };
         let action = &frame.actions[cursor.action];
         let name = replay::describe(action, hand.big_blind);
@@ -253,8 +257,11 @@ impl Grader {
             }
         }
         let body = r.with_min_y(y + 308.);
-        match &self.result {
-            Some(Ok(result)) => report(ui, body, result),
+        match &mut self.result {
+            Some(Ok((result, offer))) => {
+                report(ui, body, result);
+                return offer.as_mut();
+            }
             Some(Err(e)) => {
                 heading(ui, body.min + vec2(0., 11.), "Check ranges", 17., CORAL);
                 paragraph(ui, body.with_min_y(body.top() + 34.), e, MUTED);
@@ -275,6 +282,7 @@ impl Grader {
                 );
             }
         }
+        None
     }
 }
 

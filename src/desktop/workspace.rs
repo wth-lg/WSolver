@@ -74,11 +74,14 @@ impl eframe::App for Desk {
                 .tools
                 .get_or_insert_default()
                 .show(ui, body, gap),
-            Page::Review => self
-                .workspace
-                .review
-                .get_or_insert_with(review::Table::new)
-                .show(ui, body, gap, bar),
+            Page::Review => {
+                open = self
+                    .workspace
+                    .review
+                    .get_or_insert_with(review::Table::new)
+                    .show(ui, body, gap, bar, busy || self.report.is_some())
+                    .map(|setup| (setup, None));
+            }
             Page::Equity => {
                 let copy = button(
                     ui,
