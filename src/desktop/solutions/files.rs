@@ -1,8 +1,8 @@
 //! Fixed slots in the private Solutions directory. A file holds a version,
 //! checksum, creation time, length-prefixed Saved JSON and a solver snapshot.
-//! Only the validated name, board and file identity stay in the listing.
+//! The listing previews the setup. Reopening checks the report against it.
 use super::super::{
-    model::{Setup, Study},
+    model::{Setup, Study, schedule_name},
     store::{self, Saved},
 };
 use chop_solver::cards::Card;
@@ -28,10 +28,17 @@ const INVALID: &str =
 const ACCESS: &str = "Check access to the WSolver Solutions folder on this Mac.";
 
 #[derive(Clone)]
+pub(super) struct Preview {
+    pub name: String,
+    pub cards: Vec<Card>,
+    pub solver: String,
+}
+
+#[derive(Clone)]
 pub(super) struct Entry {
     pub slot: usize,
     pub size: usize,
-    pub preview: Option<(String, Vec<Card>)>,
+    pub preview: Option<Preview>,
     pub revision: Option<u64>,
 }
 
@@ -144,7 +151,15 @@ fn scan(dir: &Path) -> Vec<Entry> {
                 if let Ok((saved, _)) = decode(&bytes)
                     && let Ok(cards) = saved.setup.cards()
                 {
-                    entry.preview = Some((saved.name, cards));
+                    let solver = match saved.setup.limits.compact {
+                        Some(c) => format!("Compact {}", schedule_name(c.schedule())),
+                        None => "Native".into(),
+                    };
+                    entry.preview = Some(Preview {
+                        name: saved.name,
+                        cards,
+                        solver,
+                    });
                 }
             }
             Err(_) => {}
@@ -171,7 +186,7 @@ pub(super) fn reopen(entry: &Entry) -> Result<(Setup, Study), String> {
     let bytes = current(&dir, entry)?;
     let (saved, snapshot) = decode(&bytes)?;
     let study = saved.setup.restore(snapshot).map_err(|_| INVALID)?;
-    // A different window may have removed this entry during estimation.
+    // Another window may have changed this entry during validation.
     current(&dir, entry)?;
     Ok((saved.setup, study))
 }
@@ -209,7 +224,7 @@ pub(super) fn save(saved: Saved, solved: &Solved) -> Result<(), String> {
     if entries
         .iter()
         .filter_map(|e| e.preview.as_ref())
-        .any(|(n, _)| n.to_lowercase() == name)
+        .any(|p| p.name.to_lowercase() == name)
     {
         return Err("That solution name is taken. Choose another name.".into());
     }
