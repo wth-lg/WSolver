@@ -4,7 +4,7 @@ use crate::{
     navigation::{Choice, Next},
 };
 
-/// Cash river rules. The starting pot is gross, with nothing taken yet.
+/// Cash postflop rules. The starting pot is gross, with nothing taken yet.
 /// On a fold or showdown, take the smaller of the cap and the percentage
 /// of `pot + 2 * min(committed)`. Uncalled chips return in full. Tied
 /// hands split the remainder. There is no rounding to whole chips.
@@ -40,22 +40,27 @@ impl Rake {
         let mut t = Terminal::new(pot, committed);
         t.committed[player] = c.action.amount;
         t.folder = (c.next == Next::Fold).then_some(player);
-        let [a, b] = t.committed;
-        let matched = f64::from(pot) + 2. * f64::from(a.min(b));
-        t.deduction = (matched * self.rate) as f32;
-        if let Some(cap) = self.cap {
-            t.deduction = t.deduction.min(cap);
-        }
-        // Rounding the full pot to the evaluator's f32 can exceed it at 100%.
-        if f64::from(t.deduction) > matched {
-            t.deduction = t.deduction.next_down();
-        }
+        t.deduction = self.deduction(pot, t.committed);
         t
+    }
+
+    pub(crate) fn deduction(self, pot: f32, [a, b]: [f32; 2]) -> f32 {
+        if self.rate == 0. || self.cap == Some(0.) {
+            return 0.;
+        }
+        let matched = f64::from(pot) + 2. * f64::from(a.min(b));
+        let fee = ((matched * self.rate) as f32).min(self.cap.unwrap_or(f32::INFINITY));
+        // Rounding the full pot to the evaluator's f32 can exceed it at 100%.
+        if f64::from(fee) > matched {
+            fee.next_down()
+        } else {
+            fee
+        }
     }
 }
 
 /// Estimates for one average profile, OOP then IP. Values and gains are
-/// in chips from street start, after rake. Reach and terminal deductions
+/// in chips from spot start, after rake. Reach and terminal deductions
 /// use f32, so small differences can reflect floating-point error.
 #[derive(Clone, Copy, Debug)]
 pub struct RakedProgress {
@@ -63,7 +68,7 @@ pub struct RakedProgress {
     pub seconds: f64,
     pub ev: [f64; 2],
     pub best_response_ev: [f64; 2],
-    /// Each player's gain from deviating alone against the other's average.
+    /// Gain from a unilateral deviation against the other's average, subject to locks.
     pub gain: [f64; 2],
     /// Mean of both gains as a percentage of the gross starting pot.
     pub mean_gain_pct: f64,
