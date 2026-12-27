@@ -1,4 +1,4 @@
-use super::{Answer, CLOSE, Grade, Journal, LIMIT, chips};
+use super::{Answer, CLOSE, Grade, Journal, LIMIT, Saving, chips};
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -10,10 +10,12 @@ use std::{
     time::SystemTime,
 };
 
-const MAX_BYTES: u64 = 64 * 1024;
+const SUMMARY_BYTES: usize = 64 * 1024;
+// At most 200 records with four public actions and five choices each.
+const MAX_BYTES: usize = 512 * 1024;
 // Chop caps both the initial pot and each stack at this amount.
 // The largest possible swing spans the pot and both stacks.
-const MAX_CHIPS: f32 = 1e7;
+pub(super) const MAX_CHIPS: f32 = 1e7;
 const INVALID: &str =
     "Cannot read practice.json. The file is unchanged. Check its format and reopen WSolver.";
 const FAILED: &str =
@@ -25,7 +27,77 @@ const CHANGED: &str =
 #[serde(deny_unknown_fields)]
 struct Archive {
     version: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    save_details: Option<bool>,
     answers: Vec<Answer>,
+}
+
+impl Archive {
+    fn decode(bytes: &[u8]) -> Result<(Saving, Vec<Answer>), &'static str> {
+        // Serde accepts positional arrays for structs. Only named records can
+        // grant consent. Decode the original bytes too, to reject duplicate keys.
+        let json: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+        let rows = json["answers"].as_array().ok_or(INVALID)?;
+        if rows.len() > LIMIT || !rows.iter().all(serde_json::Value::is_object) {
+            return Err(INVALID);
+        }
+        let mode = match json["version"].as_u64() {
+            Some(1)
+                if bytes.len() <= SUMMARY_BYTES
+                    && json.get("save_details").is_none()
+                    && rows.iter().all(|row| row.get("details").is_none()) =>
+            {
+                Saving::Summaries
+            }
+            Some(2) if json["save_details"] == true => Saving::Details,
+            _ => return Err(INVALID),
+        };
+        for details in rows.iter().filter_map(|row| row.get("details")) {
+            if details.get("compact").is_none() {
+                return Err(INVALID);
+            }
+            for (field, max) in [
+                ("line", 4),
+                ("choices", crate::desktop::model::menus::MAX_ACTIONS),
+            ] {
+                let moves = details[field].as_array().ok_or(INVALID)?;
+                if moves.len() > max || !moves.iter().all(|m| m["action"].is_object()) {
+                    return Err(INVALID);
+                }
+            }
+        }
+        let file: Self = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+        if !file.answers.iter().all(valid) {
+            return Err(INVALID);
+        }
+        Ok((mode, file.answers))
+    }
+
+    fn encode(mode: Saving, rows: &[Answer]) -> Result<Vec<u8>, &'static str> {
+        let mut answers = rows.to_vec();
+        let (version, save_details, limit) = match mode {
+            Saving::Summaries => {
+                for a in &mut answers {
+                    a.details = None;
+                }
+                (1, None, SUMMARY_BYTES)
+            }
+            Saving::Details => (2, Some(true), MAX_BYTES),
+        };
+        if answers.len() > LIMIT || !answers.iter().all(valid) {
+            return Err(FAILED);
+        }
+        let bytes = serde_json::to_vec(&Self {
+            version,
+            save_details,
+            answers,
+        })
+        .map_err(|_| FAILED)?;
+        if bytes.len() > limit {
+            return Err(FAILED);
+        }
+        Ok(bytes)
+    }
 }
 
 fn valid(answer: &Answer) -> bool {
@@ -45,6 +117,7 @@ fn valid(answer: &Answer) -> bool {
             .copied()
             .all(|c| c < 52 && !std::mem::replace(&mut seen[c as usize], true))
         && choice
+        && answer.details.as_ref().is_none_or(|d| d.valid(answer))
         && match answer.grade {
             Grade::Best | Grade::Missed => true,
             Grade::Close(loss) => (0.0..=CLOSE).contains(&loss),
@@ -63,14 +136,14 @@ fn directory() -> Result<PathBuf, &'static str> {
 fn read(path: &Path) -> Result<Option<Vec<u8>>, &'static str> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Ok(m) if m.is_file() && m.len() <= MAX_BYTES => {}
+        Ok(m) if m.is_file() && m.len() <= MAX_BYTES as u64 => {}
         _ => return Err(INVALID),
     }
     let mut bytes = Vec::new();
     File::open(path)
-        .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
         .map_err(|_| INVALID)?;
-    if bytes.len() as u64 > MAX_BYTES {
+    if bytes.len() > MAX_BYTES {
         return Err(INVALID);
     }
     Ok(Some(bytes))
@@ -80,27 +153,17 @@ fn load() -> Result<Journal, &'static str> {
     let Some(bytes) = read(&directory()?.join("practice.json"))? else {
         return Ok(Journal::default());
     };
-    // Serde accepts positional arrays for structs. Only named records can
-    // indicate opt-in. Decode the original bytes to reject duplicate keys too.
-    let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    let rows = json["answers"].as_array().ok_or(INVALID)?;
-    if rows.len() > LIMIT || !rows.iter().all(serde_json::Value::is_object) {
-        return Err(INVALID);
-    }
-    let file: Archive = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    if file.version != 1 || !file.answers.iter().all(valid) {
-        return Err(INVALID);
-    }
+    let (mode, answers) = Archive::decode(&bytes)?;
     Ok(Journal {
-        answers: file.answers,
-        saved: Some(bytes),
+        answers,
+        saved: Some((mode, bytes)),
         error: None,
     })
 }
 
 fn update(
     previous: Option<&[u8]>,
-    answers: Option<&[Answer]>,
+    answers: Option<(Saving, &[Answer])>,
 ) -> Result<Option<Vec<u8>>, &'static str> {
     let dir = directory()?;
     let mut builder = DirBuilder::new();
@@ -125,18 +188,11 @@ fn update(
     if read(&path)?.as_deref() != previous {
         return Err(CHANGED);
     }
-    let Some(rows) = answers else {
+    let Some((mode, rows)) = answers else {
         fs::remove_file(path).map_err(|_| FAILED)?;
         return Ok(None);
     };
-    let file = Archive {
-        version: 1,
-        answers: rows.to_vec(),
-    };
-    let bytes = serde_json::to_vec(&file).map_err(|_| FAILED)?;
-    if bytes.len() as u64 > MAX_BYTES || !rows.iter().all(valid) {
-        return Err(FAILED);
-    }
+    let bytes = Archive::encode(mode, rows)?;
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -163,13 +219,20 @@ impl Journal {
         })
     }
 
-    pub(super) fn persist(&mut self, enabled: bool) -> bool {
+    pub(super) fn mode(&self) -> Option<Saving> {
+        self.saved.as_ref().map(|(mode, _)| *mode)
+    }
+
+    pub(super) fn persist(&mut self, mode: Option<Saving>) -> bool {
+        if self.error.is_some() {
+            return false;
+        }
         match update(
-            self.saved.as_deref(),
-            enabled.then_some(self.answers.as_slice()),
+            self.saved.as_ref().map(|(_, bytes)| bytes.as_slice()),
+            mode.map(|m| (m, self.answers.as_slice())),
         ) {
             Ok(bytes) => {
-                self.saved = bytes;
+                self.saved = mode.zip(bytes);
                 self.error = None;
                 true
             }

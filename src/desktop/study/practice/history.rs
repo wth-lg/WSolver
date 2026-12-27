@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 const LIMIT: usize = 200;
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Grade {
     Best,
@@ -22,17 +22,19 @@ pub(super) enum Grade {
 
 impl Grade {
     pub(super) fn new(hand: &Hand, choice: usize, graded: bool) -> Self {
+        Self::from_values(hand.ev.iter().copied(), choice, graded)
+    }
+
+    fn from_values(values: impl Iterator<Item = f32> + Clone, choice: usize, graded: bool) -> Self {
         if !graded {
             return Self::Missed;
         }
-        let loss = hand.loss(choice);
-        let best = hand.best_ev();
+        let best = values.clone().fold(f32::NEG_INFINITY, f32::max);
+        let loss = best - values.clone().nth(choice).expect("valid choice");
         if loss <= CLOSE
-            && hand
-                .ev
-                .iter()
+            && values
                 .enumerate()
-                .any(|(i, &ev)| i != choice && best - ev <= CLOSE)
+                .any(|(i, ev)| i != choice && best - ev <= CLOSE)
         {
             Self::Close(loss)
         } else if loss == 0. {
@@ -69,13 +71,15 @@ struct Answer {
     choice: String,
     grade: Grade,
     #[serde(skip)]
-    live: Option<Arc<Attempt>>,
+    live: Option<Attempt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<Box<details::Snapshot>>,
 }
 
+#[derive(Clone)]
 struct Attempt {
     study: Arc<()>,
     node: usize,
-    snapshot: details::Snapshot,
 }
 
 impl Answer {
@@ -106,8 +110,14 @@ impl Answer {
 pub(super) struct Journal {
     answers: Vec<Answer>,
     // An existing, validated file represents consent to keep saving.
-    saved: Option<Vec<u8>>,
+    saved: Option<(Saving, Vec<u8>)>,
     pub(super) error: Option<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+enum Saving {
+    Summaries,
+    Details,
 }
 
 #[derive(Clone, Copy)]
@@ -164,16 +174,16 @@ impl History {
                 ip: study.solved.tree().decisions()[index].player == 1,
                 choice: move_with(&node.actions[choice], choice, chips).0,
                 grade,
-                live: Some(Arc::new(Attempt {
+                live: Some(Attempt {
                     study: self.study.clone(),
                     node: index,
-                    snapshot: details::Snapshot::new(study, index, hand, choice),
-                })),
+                }),
+                details: Some(Box::new(details::Snapshot::new(study, index, hand, choice))),
             },
         );
         journal.answers.truncate(LIMIT);
-        if journal.saved.is_some() && journal.error.is_none() {
-            journal.persist(true);
+        if let Some(mode) = journal.mode() {
+            journal.persist(Some(mode));
         }
     }
 
@@ -198,8 +208,8 @@ impl History {
                 let (_, r) = ui.allocate_space(size);
                 if let Some(i) = self.review {
                     let answer = &journal.answers[i];
-                    if let Some(attempt) = &answer.live {
-                        attempt.snapshot.show(ui, r, answer);
+                    if let Some(snapshot) = &answer.details {
+                        snapshot.show(ui, r, answer);
                         return None;
                     }
                 }
@@ -303,13 +313,13 @@ impl History {
             {
                 match command {
                     Confirm::Enable => {
-                        journal.persist(true);
+                        journal.persist(Some(Saving::Summaries));
                     }
                     Confirm::Stop => {
-                        journal.persist(false);
+                        journal.persist(None);
                     }
                     Confirm::Clear => {
-                        if !saved || journal.persist(false) {
+                        if !saved || journal.persist(None) {
                             journal.answers.clear();
                             self.filters = filters::Filters::default();
                         }
@@ -458,11 +468,11 @@ impl History {
                     15.,
                     TEXT,
                 );
-                let Some(attempt) = &a.live else {
+                if a.details.is_none() {
                     label(ui, pos2(end - 169., y), "Summary", 14., MUTED);
                     right(ui, pos2(end, y), "Review only", 14., MUTED);
                     continue;
-                };
+                }
                 let child = ui.new_child(UiBuilder::new().id_salt(i).max_rect(row));
                 if button(&child, rect(end - 169., y - 16., 76., 32.), "Details", None)
                     && !repeating(ui)
@@ -472,7 +482,8 @@ impl History {
                     ui.ctx().request_discard("Review practice answer");
                 }
                 // Resolve the cards only in the original solve and decision.
-                if Arc::ptr_eq(&attempt.study, &self.study)
+                if let Some(attempt) = &a.live
+                    && Arc::ptr_eq(&attempt.study, &self.study)
                     && attempt.node == index
                     && let Some(hand) = node.hands.iter().position(|h| h.cards == a.hand)
                 {
