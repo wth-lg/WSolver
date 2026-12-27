@@ -47,14 +47,16 @@ const ABSENT: u16 = u16::MAX;
 
 struct Hand {
     cards: [Card; 2],
-    row: [u16; 2],
+    row: u16,
 }
 
-/// The sorted union of both ranges. An identical combo shares one record.
+/// Rank each distinct combo once. Each seat has a compact sweep in strength
+/// order and a mapping to the opposing row for the identical combo.
 pub struct Plan {
     ranges: [Box<[Combo]>; 2],
-    hands: Box<[Hand]>,
-    tier_sizes: Box<[u16]>,
+    hands: [Box<[Hand]>; 2],
+    mirror: [Box<[u16]>; 2],
+    tier_sizes: Box<[[u16; 2]]>,
 }
 
 impl Plan {
@@ -79,25 +81,35 @@ impl Plan {
                 rows[combo_index(a, b)][side] = i as u16;
             }
         }
-        let mut hands = Vec::new();
+        let mut ranked = Vec::new();
         for (i, row) in rows.into_iter().enumerate() {
             if row != [ABSENT; 2] {
                 let [a, b] = combo_cards(i);
-                hands.push((
-                    evaluate(&[a, b, c, d, e, f, g]),
-                    Hand { cards: [a, b], row },
-                ));
+                ranked.push((evaluate(&[a, b, c, d, e, f, g]), [a, b], row));
             }
         }
-        hands.sort_unstable_by_key(|h| h.0);
-        let tier_sizes = hands
-            .chunk_by(|a, b| a.0 == b.0)
-            .map(|tier| tier.len() as u16)
-            .collect();
+        ranked.sort_unstable_by_key(|h| h.0);
+        let mut hands = ranges.each_ref().map(|r| Vec::with_capacity(r.len()));
+        let mut mirror = ranges.each_ref().map(|r| vec![ABSENT; r.len()]);
+        let mut tier_sizes = Vec::new();
+        for tier in ranked.chunk_by(|a, b| a.0 == b.0) {
+            let mut counts = [0; 2];
+            for &(_, cards, rows) in tier {
+                for (seat, row) in rows.into_iter().enumerate() {
+                    if row != ABSENT {
+                        counts[seat] += 1;
+                        hands[seat].push(Hand { cards, row });
+                        mirror[seat][row as usize] = rows[1 - seat];
+                    }
+                }
+            }
+            tier_sizes.push(counts);
+        }
         Ok(Self {
             ranges: ranges.map(Vec::into_boxed_slice),
-            hands: hands.into_iter().map(|(_, h)| h).collect(),
-            tier_sizes,
+            hands: hands.map(Vec::into_boxed_slice),
+            mirror: mirror.map(Vec::into_boxed_slice),
+            tier_sizes: tier_sizes.into_boxed_slice(),
         })
     }
 
@@ -109,7 +121,8 @@ impl Plan {
     /// Heap payload retained by this plan, excluding allocator overhead.
     pub fn heap_bytes(&self) -> usize {
         self.combos().into_iter().map(size_of_val).sum::<usize>()
-            + size_of_val(&*self.hands)
+            + self.hands.iter().map(|h| size_of_val(&**h)).sum::<usize>()
+            + self.mirror.iter().map(|m| size_of_val(&**m)).sum::<usize>()
             + size_of_val(&*self.tier_sizes)
     }
 
@@ -162,10 +175,10 @@ impl Plan {
         self.update(hero, reach, out, |weights, all, out| {
             if let Some(seat) = folder {
                 let payoff = if seat == hero { loss } else { win };
-                for h in &self.hands {
-                    if let Some(value) = out.get_mut(h.row[hero] as usize) {
-                        *value += payoff * all.available(h.cards, h.weight(1 - hero, weights));
-                    }
+                for ((h, &row), value) in self.ranges[hero].iter().zip(&self.mirror[hero]).zip(out)
+                {
+                    let same = weights.get(row as usize).copied().unwrap_or(0.);
+                    *value += payoff * all.available(h.cards, f64::from(same));
                 }
             } else {
                 self.showdown(hero, weights, all, |i, m| {
@@ -180,7 +193,7 @@ impl Plan {
         hero: usize,
         reach: &[f32],
         out: &mut [T],
-        mut run: impl FnMut(&[f32], Sums, &mut [T]),
+        mut run: impl FnMut(&[f32], &Sums, &mut [T]),
     ) -> Result<(), &'static str> {
         if hero > 1
             || out.len() != self.ranges[hero].len()
@@ -188,24 +201,25 @@ impl Plan {
         {
             return Err("expected a valid seat and one entry per combo");
         }
+        // Nonnegative finite f32s are ordered by their bit patterns. A sign
+        // bit, infinity or NaN makes the maximum invalid. Accept either zero.
         let (mut low, mut high) = (u32::MAX, 0);
         for &w in reach {
-            if !w.is_finite() || w < 0. {
-                return Err("reach must be finite and nonnegative");
-            }
-            if w > 0. {
-                let exp = w.to_bits() >> 23;
-                low = low.min(exp);
-                high = high.max(exp);
-            }
+            let bits = w.to_bits();
+            low = low.min(if w == 0. { u32::MAX } else { bits });
+            high = high.max(if w == 0. { 0 } else { bits });
+        }
+        if high > f32::MAX.to_bits() {
+            return Err("reach must be finite and nonnegative");
         }
         out.fill(T::default());
+        if high == 0 {
+            return Ok(());
+        }
+        let (low, high) = (low >> 23, high >> 23);
         let mut apply = |weights: &[f32]| {
-            let mut all = Sums::EMPTY;
-            for (h, &w) in self.ranges[1 - hero].iter().zip(weights) {
-                all.add(h.cards, f64::from(w));
-            }
-            run(weights, all, out);
+            let all = Sums::from_reach(&self.ranges[1 - hero], weights);
+            run(weights, &all, out);
         };
         // A band needs 24 significand bits + 18 exponent steps + 11 bits
         // for at most 1081 additions. Blocker subtraction is exact in f64.
@@ -227,39 +241,42 @@ impl Plan {
         Ok(())
     }
 
-    fn showdown(&self, hero: usize, reach: &[f32], all: Sums, mut emit: impl FnMut(usize, Mass)) {
-        let mut weaker = Sums::EMPTY;
-        let mut rest = &self.hands[..];
-        for &count in &self.tier_sizes {
-            let (tier, tail) = rest.split_at(count as usize);
-            rest = tail;
-            let mut through = weaker;
-            for h in tier {
-                through.add(h.cards, h.weight(1 - hero, reach));
+    fn showdown(&self, hero: usize, reach: &[f32], all: &Sums, mut emit: impl FnMut(usize, Mass)) {
+        let mut through = Sums::EMPTY;
+        let mut heroes = &self.hands[hero][..];
+        let wins: &mut [f64] = if heroes.len() <= 52 {
+            &mut [0.; 52]
+        } else {
+            &mut [0.; COMBOS]
+        };
+        let mut opponents = &self.hands[1 - hero][..];
+        let mirror = &self.mirror[hero];
+        for count in &self.tier_sizes {
+            let (tier, tail) = heroes.split_at(count[hero] as usize);
+            heroes = tail;
+            let (other, tail) = opponents.split_at(count[1 - hero] as usize);
+            opponents = tail;
+            // Save only the current tier's wins before admitting ties.
+            for (h, win) in tier.iter().zip(wins.iter_mut()) {
+                *win = through.available(h.cards, 0.);
             }
-            for h in tier {
-                if h.row[hero] != ABSENT {
-                    let same = h.weight(1 - hero, reach);
-                    let win = weaker.available(h.cards, 0.);
-                    let unbeaten = through.available(h.cards, same);
-                    emit(
-                        h.row[hero] as usize,
-                        Mass {
-                            win,
-                            tie: unbeaten - win,
-                            loss: all.available(h.cards, same) - unbeaten,
-                        },
-                    );
-                }
+            for h in other {
+                through.add(h.cards, f64::from(reach[h.row as usize]));
             }
-            weaker = through;
+            for (h, &win) in tier.iter().zip(wins.iter()) {
+                let i = h.row as usize;
+                let same = f64::from(reach.get(mirror[i] as usize).copied().unwrap_or(0.));
+                let unbeaten = through.available(h.cards, same);
+                emit(
+                    i,
+                    Mass {
+                        win,
+                        tie: unbeaten - win,
+                        loss: all.available(h.cards, same) - unbeaten,
+                    },
+                );
+            }
         }
-    }
-}
-
-impl Hand {
-    fn weight(&self, side: usize, reach: &[f32]) -> f64 {
-        f64::from(reach.get(self.row[side] as usize).copied().unwrap_or(0.))
     }
 }
 
@@ -274,6 +291,29 @@ impl Sums {
         total: 0.,
         blocked: [0.; 52],
     };
+
+    fn from_reach(range: &[Combo], weights: &[f32]) -> Self {
+        let mut all = Self::EMPTY;
+        if weights.len() < 52 {
+            for (h, &w) in range.iter().zip(weights) {
+                all.add(h.cards, f64::from(w));
+            }
+        } else {
+            // Consecutive hands often share a card. Independent partial sums
+            // avoid a chain of dependent updates to the same blocker.
+            let mut lanes = [Self::EMPTY; 4];
+            for (i, (h, &w)) in range.iter().zip(weights).enumerate() {
+                lanes[i % 4].add(h.cards, f64::from(w));
+            }
+            for lane in &lanes {
+                all.total += lane.total;
+                for (sum, &v) in all.blocked.iter_mut().zip(&lane.blocked) {
+                    *sum += v;
+                }
+            }
+        }
+        all
+    }
 
     fn add(&mut self, cards: [Card; 2], w: f64) {
         self.total += w;

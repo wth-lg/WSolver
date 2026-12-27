@@ -1,6 +1,10 @@
 //! Versioned study inputs. Readers see the last complete rename. Writers
 //! lock a separate file so replacing the JSON never drops the shared lock.
 use super::model::Setup;
+use chop_solver::{
+    cards::{card_name, parse_board},
+    range::parse_range,
+};
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -60,12 +64,66 @@ fn read(path: &Path) -> Result<Vec<Saved>, String> {
     for spot in &archive.spots {
         if !valid_name(&spot.name)
             || !names.insert(spot.name.to_lowercase())
-            || spot.setup.validate().is_err()
+            || validate_stored(&spot.setup).is_err()
         {
             return Err("A saved name or setup is invalid. Check spots.json.".into());
         }
     }
     Ok(archive.spots)
+}
+
+// Older archives had no combined Study limit. Validate equivalent values
+// in a compact copy. Edits, conditional deletes and writes use the original.
+fn validate_stored(setup: &Setup) -> Result<(), String> {
+    if setup.check_size().is_ok() {
+        return setup.validate();
+    }
+    let board = parse_board(&setup.board)?;
+    if !(3..=5).contains(&board.len()) {
+        return Err("Expected a flop, turn or river.".into());
+    }
+    let mut check = setup.clone();
+    // Padding on otherwise valid amounts and boards can itself exceed the cap.
+    check.board = board
+        .iter()
+        .copied()
+        .map(card_name)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let amount = |s: &str| {
+        s.trim()
+            .parse::<f32>()
+            .map(|n| n.to_string())
+            .map_err(|e| e.to_string())
+    };
+    check.pot = amount(&setup.pot)?;
+    check.stack = amount(&setup.stack)?;
+    check.target = amount(&setup.target)?;
+    check.threads = setup
+        .threads
+        .trim()
+        .parse::<usize>()
+        .map_err(|e| e.to_string())?
+        .to_string();
+    check.bets = setup
+        .bets
+        .splitn(3, ',')
+        .map(amount)
+        .collect::<Result<Vec<_>, _>>()?
+        .join(",");
+    // The public line is resolved on open, not during setup validation.
+    check.line.clear();
+    for range in [&mut check.oop, &mut check.ip] {
+        *range = parse_range(range, &board)?
+            .into_iter()
+            .map(|combo| {
+                let [a, b] = combo.cards.map(card_name);
+                format!("{a}{b}:{}", combo.weight)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+    }
+    check.validate()
 }
 
 fn valid_name(name: &str) -> bool {
