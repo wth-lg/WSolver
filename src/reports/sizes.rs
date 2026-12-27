@@ -117,9 +117,7 @@ pub struct Report<M = Schedule> {
     pub verdict: Verdict,
 }
 
-const BUDGET_ERROR: &str = "Report and solve budgets must be positive and at most 3600 seconds.";
-
-fn validate(spot: &Spot, seconds: f64) -> Result<Street, String> {
+fn validate(spot: &Spot, seconds: f64, allow_zero: bool) -> Result<Street, String> {
     if !spot.after.is_empty()
         || !spot.locks.is_empty()
         || spot.root_values
@@ -128,8 +126,16 @@ fn validate(spot: &Spot, seconds: f64) -> Result<Street, String> {
         return Err("Use a street start with f32 storage, no locks and root_values off.".into());
     }
     spot.validate()?;
-    if !(0.0..=3600.).contains(&seconds) || spot.max_seconds.is_some_and(|t| t > 3600.) {
-        return Err(BUDGET_ERROR.into());
+    if !(0.0..=3600.).contains(&seconds)
+        || (!allow_zero && seconds == 0.)
+        || spot.max_seconds.is_some_and(|t| t > 3600.)
+    {
+        return Err(if allow_zero {
+            "Use 0 to 3600 seconds for the report and a positive solve budget up to 3600 seconds."
+        } else {
+            "Report and solve budgets must be positive and at most 3600 seconds."
+        }
+        .into());
     }
     if spot.lines.iter().any(|line| line.len() > MAX_DECISIONS)
         || [&spot.board, &spot.oop_range, &spot.ip_range]
@@ -347,10 +353,7 @@ pub fn compare<M: Copy + Into<Method>>(
             "Choose 1 to {MAX_SIZES} finite opening percentages of at least 1%."
         ));
     }
-    if options.max_seconds == 0. {
-        return Err(BUDGET_ERROR.into());
-    }
-    let street = validate(template, options.max_seconds)?;
+    let street = validate(template, options.max_seconds, false)?;
     let reference = openings(&Tree::new(template.clone())?, seat)?;
     let mut rows: Vec<Row> = Vec::with_capacity(percentages.len() + 1);
     for percent in std::iter::once(None).chain(percentages.iter().copied().map(Some)) {

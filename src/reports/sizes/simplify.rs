@@ -4,7 +4,8 @@ use super::*;
 use crate::navigation::Kind;
 
 /// Estimated street-start value lost by restricting the selected seat, in bb.
-/// Includes the numerical margin. Removing only our actions cannot improve
+/// For value intervals [L, U], the endpoints are `L_wide - U_reduced - margin`
+/// and `U_wide - L_reduced + margin`. Removing only our actions cannot improve
 /// our equilibrium value, so the lower endpoint is at least zero.
 #[derive(Debug, Clone, Copy)]
 pub struct Loss {
@@ -51,6 +52,7 @@ pub struct Simplification<M = Schedule> {
     /// Original spot first, then every proper subset in increasing bit-mask
     /// order. Bit zero is the first editable action in native order.
     pub rows: Vec<Reduction>,
+    /// Total elapsed time including validation and construction of the reference tree.
     pub seconds: f64,
     pub suggestion: Suggestion,
 }
@@ -119,9 +121,14 @@ fn assess(rows: &mut [Reduction], limit: f64, margin: f64) -> Suggestion {
 /// ```
 /// use std::sync::atomic::AtomicBool;
 /// use wsolver::reports::sizes::{simplify, Options, Seat, Suggestion};
-/// let spot = wsolver::from_json(wsolver::DEMO.as_bytes())?;
+/// let mut spot: wsolver::Spot = wsolver::from_json(wsolver::DEMO.as_bytes())?;
+/// let mut ip = spot.river.clone();
+/// ip.bet.clear(); // A check leads to showdown.
+/// spot.river_ip = Some(ip);
+/// spot.river.bet = vec![50., 100., 150., 300.];
 /// let report = simplify(&spot, Seat::Oop, 0.1, Options::default(),
 ///                       &AtomicBool::new(false), |_, _| {})?;
+/// # assert!(matches!(report.suggestion, Suggestion::Smaller(_)));
 /// if let Suggestion::Smaller(i) = report.suggestion {
 ///     let row = &report.rows[i];
 ///     println!("{:?} costs at most an estimated {} bb", row.choices, row.loss_bb.unwrap().upper);
@@ -141,7 +148,7 @@ pub fn simplify<M: Copy + Into<Method>>(
     if !max_loss_bb.is_finite() || max_loss_bb < 0. {
         return Err("Choose a finite nonnegative loss tolerance in bb.".into());
     }
-    let street = validate(template, options.max_seconds)?;
+    let street = validate(template, options.max_seconds, true)?;
     let reference = openings(&Tree::new(template.clone())?, seat)?;
     let allin = clear_openings(&mut template.clone(), street, seat)?.allin;
     let fixed = |a: &Action| a.kind == Kind::Check || (a.kind == Kind::AllIn && allin);
