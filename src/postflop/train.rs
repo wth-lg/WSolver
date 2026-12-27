@@ -94,6 +94,16 @@ fn prepare(spot: &mut Spot) -> Result<(), String> {
         if !text.contains(':') {
             continue;
         }
+        // The native parser drops zeros. Distinguish an explicit exclusion
+        // from a nonzero decimal too small to survive parsing as f32.
+        for (_, raw) in text.split(',').filter_map(|item| item.split_once(':')) {
+            let mantissa = raw.split(['e', 'E']).next().unwrap();
+            if raw.trim().parse::<f32>() == Ok(0.)
+                && mantissa.bytes().any(|b| matches!(b, b'1'..=b'9'))
+            {
+                return Err("range weight is too small for f32, rescale the range".into());
+            }
+        }
         let hands = parse_range(text, &board)?;
         let max = hands.iter().map(|h| h.weight).fold(0., f32::max);
         if hands.iter().any(|h| h.weight / max < 1e-12) {
@@ -113,7 +123,8 @@ fn prepare(spot: &mut Spot) -> Result<(), String> {
 impl Trainer {
     /// Compile a street start with pot >= 1e-6 and positive parsed weights
     /// within a factor of 1e12 per seat. A range whose maximum is below 1e-6
-    /// is rescaled to unit maximum in the returned layout.
+    /// is rescaled to unit maximum in the returned layout. Nonzero weights
+    /// that parse as zero are rejected.
     ///
     /// The time budget starts here (default 60 seconds, maximum 3600).
     /// Setup polls between phases. Runouts also poll cancellation between boards.
@@ -122,8 +133,12 @@ impl Trainer {
             start: Instant::now(),
             limit: spot.max_seconds.unwrap_or(60.),
         };
+        if !(clock.limit > 0. && clock.limit <= 3600.) {
+            return Err("max_seconds must be positive and at most 3600".into());
+        }
         clock.check(cancel)?;
         prepare(&mut spot)?;
+        clock.check(cancel)?;
         let layout = Layout::new(spot)?;
         clock.check(cancel)?;
         let ranges = layout.ranges();
@@ -193,6 +208,8 @@ impl Trainer {
     /// round one, every ten rounds and the cap. On timeout return only the last
     /// measured root and progress, or an error if none exists. Cancellation
     /// discards the run. Callbacks run synchronously and should return promptly.
+    /// Reject payout or gain discrepancies above 0.001% of the pot. This
+    /// consistency check does not adjust the measured gap or stopping target.
     pub fn run(
         mut self,
         schedule: Schedule,
@@ -260,15 +277,16 @@ impl Trainer {
         let mut best_response_ev = [0.; 2];
         let mut gain = [0.; 2];
         let pot = f64::from(self.layout.tree().spot().pot);
+        let tolerance = 1e-5 * pot;
         for hero in 0..2 {
             ev[hero] = self.pass(hero, Pass::Profile, cancel)?.0;
             (best_response_ev[hero], gain[hero]) = self.pass(hero, Pass::Best, cancel)?;
             let residual = best_response_ev[hero] - ev[hero] - gain[hero];
-            if !residual.is_finite() || residual.abs() > 1e-5 * pot {
+            if !residual.is_finite() || residual.abs() > tolerance {
                 return Err("best-response and profile values disagree at f32 precision");
             }
         }
-        if (ev[0] + ev[1] - pot).abs() > 1e-5 * pot {
+        if (ev[0] + ev[1] - pot).abs() > tolerance {
             return Err("profile payouts do not balance at f32 precision");
         }
         self.clock.check(cancel)?;
