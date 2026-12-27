@@ -13,7 +13,7 @@ signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required. Practice answers stay in
 memory unless you enable **Save on Mac**.
 
-This guide covers 0.12.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.13.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -33,7 +33,8 @@ diamonds and green clubs this session.
 ![Catch a bluff on Home in the latest WSolver release](https://github.com/wth-lg/WSolver/releases/latest/download/Home.png)
 
 Next, [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs),
-[compare two suits](docs/local-tools.md#compare-hand-groups) or
+[compare two suits](docs/local-tools.md#compare-hand-groups),
+[read an EV map](docs/local-tools.md#read-the-ev-map) or
 [try two training methods](docs/local-tools.md#compare-training-methods).
 To [find a task](docs/local-tools.md#find-a-task), press **Command-K**.
 
@@ -47,6 +48,6 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.12.0, build 16).
+The script builds and verifies `target/WSolver.app` (0.13.0, build 17).
 For [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot)
 or [Rust examples](docs/local-tools.md#rust-examples), see the local guide.
