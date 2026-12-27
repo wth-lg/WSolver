@@ -60,6 +60,12 @@ impl Sampling {
 
 impl Fields {
     fn parse(&self) -> Result<sample::Options, String> {
+        if [&self.target, &self.attempts, &self.seed, &self.workers]
+            .iter()
+            .any(|s| s.len() > INLINE_BYTES)
+        {
+            return Err("Clear the oversized field and enter a whole number.".into());
+        }
         let budget = |value: &str, name: &str| {
             value
                 .trim()
@@ -102,16 +108,33 @@ impl Fields {
             15.,
             MUTED,
         );
-        for (i,(title, text, tip)) in [
-            ("Target deals", &mut self.target,"More accepted deals narrow the sampling bound."),
-            ("Attempt limit", &mut self.attempts,"Stop here even if too few deals were accepted."),
-            ("Seed", &mut self.seed,"Repeat the seed to reproduce the same draws. A different seed can shift the estimate."),
-            ("Workers", &mut self.workers,"Use 1 to 64 local workers. The same seed gives the same result across worker counts."),
-        ].into_iter().enumerate() {
+        let fields = [
+            (
+                "Target deals",
+                &mut self.target,
+                "More accepted deals narrow the sampling bound.",
+            ),
+            (
+                "Attempt limit",
+                &mut self.attempts,
+                "Stop here even if too few deals were accepted.",
+            ),
+            (
+                "Seed",
+                &mut self.seed,
+                "The same seed repeats the draws. A new seed can shift the estimate.",
+            ),
+            (
+                "Workers",
+                &mut self.workers,
+                "Use 1 to 64 local workers. Changing this keeps the same draws.",
+            ),
+        ];
+        for (i, (title, text, tip)) in fields.into_iter().enumerate() {
             let y = p.y + 84. + i as f32 * 58.;
-            heading(ui, pos2(p.x,y+18.), title, 14., TEXT);
-            input(ui, rect(p.x+110.,y,195.,37.),title,text,false);
-            paragraph(ui,rect(p.x+320.,y-3.,265.,52.),tip,MUTED);
+            heading(ui, pos2(p.x, y + 18.), title, 14., TEXT);
+            input(ui, rect(p.x + 110., y, 195., 37.), title, text, false);
+            paragraph(ui, rect(p.x + 320., y - 3., 265., 52.), tip, MUTED);
         }
         let options = self.parse();
         let note = match &options {
@@ -149,7 +172,7 @@ impl Fields {
     }
 }
 
-pub(super) fn stats(ui: &Ui, r: Rect, data: &sample::Report, threads: usize) -> Rect {
+pub(super) fn stats(ui: &Ui, r: Rect, data: &sample::Report, threads: usize) -> (Rect, usize) {
     let p = r.left_top();
     let partial = data.stopped == sample::Stop::ProposalLimit;
     let title = if partial {
@@ -199,37 +222,25 @@ pub(super) fn stats(ui: &Ui, r: Rect, data: &sample::Report, threads: usize) -> 
     label(
         ui,
         pos2(p.x, bottom + 66.),
-        "Collisions skip deals with shared cards. Fewer accepted deals make the bound wider.",
+        "Shared cards cause collisions. Fewer accepted deals widen the sampling bound.",
         14.,
         MUTED,
     );
     label(
         ui,
         pos2(p.x, bottom + 89.),
-        "This assumes independent draws. The bound applies to each seat separately.",
+        "With independent draws, expect at least 95% of runs this close to exact for one seat.",
         14.,
         MUTED,
     );
-    r.with_min_y(p.y + 55.).with_max_y(bottom - 7.)
-}
-
-pub(super) fn pct(value: f64, report: &sample::Report) -> String {
-    // Use the leading decimal place of the sampling error in percentage points.
-    let points = report.margin_95() * 100.;
-    let places = if points >= 1. {
+    // Keep at most two decimal places and drop one for each tenfold rise
+    // in sampling error. Rounding short runs to whole percents hides small shifts.
+    let digits = if points >= 10. {
         0
-    } else if points >= 0.1 {
+    } else if points >= 1. {
         1
     } else {
         2
     };
-    let percent = value * 100.;
-    let unit = [1., 0.1, 0.01][places];
-    if percent > 0. && percent < unit {
-        format!("<{unit}%")
-    } else if percent < 100. && percent > 100. - unit {
-        format!(">{:.*}%", places, 100. - unit)
-    } else {
-        format!("{percent:.places$}%")
-    }
+    (r.with_min_y(p.y + 55.).with_max_y(bottom - 7.), digits)
 }

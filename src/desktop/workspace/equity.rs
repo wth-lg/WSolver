@@ -37,6 +37,7 @@ enum Game {
 enum Answer {
     Pair(Box<Report>),
     Multiway(table::Summary),
+    ExactLimit(u128),
     Cancelled,
 }
 

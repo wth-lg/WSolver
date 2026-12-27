@@ -81,11 +81,7 @@ impl Draft {
         }
         let estimate = multiway::estimate(&self.board, &ranges)?;
         if estimate.candidate_deals > MAX_DEALS as u128 {
-            return Err(format!(
-                "{} candidate deals exceed the {} limit. Choose Sample above to estimate these same ranges, or narrow them to specific hands like AcAh for an exact result.",
-                count(estimate.candidate_deals),
-                count(MAX_DEALS as u128)
-            ));
+            return Ok(Answer::ExactLimit(estimate.candidate_deals));
         }
         let options = multiway::Options {
             max_deals: MAX_DEALS,
@@ -227,6 +223,13 @@ impl Calculator {
         let sampling = self.sampling.enabled;
         let first = rect(r.right() - 285., p.y, 138., 34.);
         let second = rect(r.right() - 139., p.y, 139., 34.);
+        right(
+            ui,
+            first.left_center() - vec2(12., 0.),
+            if sampling { "Example" } else { "Examples" },
+            14.,
+            MUTED,
+        );
         if sampling {
             if button(ui, first, "Broad preflop", None) {
                 self.table = Draft {
@@ -241,7 +244,6 @@ impl Calculator {
                 self.invalidate(true);
             }
         } else {
-            right(ui, r.right_top() - vec2(298., -17.), "Examples", 14., MUTED);
             if button(ui, first, "AA vs KK vs QQ", None) {
                 self.table = Draft::preflop();
                 self.invalidate(true);
@@ -286,6 +288,39 @@ impl Calculator {
         let body = r.with_min_y(p.y + 102.);
         if let Some(Ok(Answer::Multiway(data))) = &self.result {
             data.show(ui, body);
+            return;
+        }
+        if let Some(Ok(Answer::ExactLimit(candidates))) = &self.result {
+            let area = body
+                .shrink2(vec2(24., 0.))
+                .with_min_y(body.center().y - 98.);
+            heading(ui, area.min, "Exact limit reached", 22., GOLD);
+            paragraph(
+                ui,
+                area.with_min_y(area.top() + 35.),
+                format!(
+                    "This table has {} candidate deals. Exact counts up to {}. Narrow the ranges or add board cards to reduce the work.",
+                    count(*candidates),
+                    count(MAX_DEALS as u128)
+                ),
+                TEXT,
+            );
+            paragraph(
+                ui,
+                area.with_min_y(area.top() + 110.),
+                "Sample estimates the same table from random deals. Your board and ranges stay in place.",
+                MUTED,
+            );
+            if button(
+                ui,
+                rect(area.left(), area.top() + 166., 196., 40.),
+                "Sample these ranges",
+                Some(GOLD),
+            ) {
+                self.sampling.enabled = true;
+                self.invalidate(true);
+                ui.ctx().request_discard("Requested an estimate");
+            }
             return;
         }
         let (title, note, color) = match &self.result {
@@ -362,36 +397,35 @@ fn count(value: u128) -> String {
     out
 }
 
-fn pct(p: f64) -> String {
-    if p > 0. && p < 0.000001 {
-        "<0.0001%".into()
+fn pct(p: f64, places: usize) -> String {
+    let percent = p * 100.;
+    let unit = 10_f64.powi(-(places as i32));
+    if percent > 0. && percent < unit {
+        format!("<{unit}%")
+    } else if places < 4 && percent < 100. && percent > 100. - unit {
+        format!(">{:.*}%", places, 100. - unit)
     } else {
-        format!("{:.4}%", p * 100.)
+        format!("{percent:.places$}%")
     }
 }
 
 impl Summary {
     fn show(&self, ui: &Ui, r: Rect) {
-        let (board, players, area) = match &self.run {
+        let (board, players, r, places) = match &self.run {
             Run::Exact(estimate, report) => {
                 exact_counts(ui, r, estimate, report);
                 (
                     &report.board,
                     &report.players,
                     r.with_max_y(r.bottom() - 123.),
+                    4,
                 )
             }
-            Run::Sample(report, threads) => (
-                &report.board,
-                &report.players,
-                sampling::stats(ui, r, report, *threads),
-            ),
+            Run::Sample(report, threads) => {
+                let (area, digits) = sampling::stats(ui, r, report, *threads);
+                (&report.board, &report.players, area, digits)
+            }
         };
-        let percent = |v| match &self.run {
-            Run::Exact(..) => pct(v),
-            Run::Sample(report, _) => sampling::pct(v, report),
-        };
-        let r = area;
         let left = r.left();
         let right_edge = r.right();
         let n = players.len();
@@ -467,7 +501,7 @@ impl Summary {
             ui.painter().text(
                 pos2(equity, y),
                 Align2::RIGHT_CENTER,
-                percent(value),
+                pct(value, places),
                 bold(if step > 50. { 18. } else { 16. }),
                 COLORS[i],
             );
@@ -475,7 +509,7 @@ impl Summary {
                 .into_iter()
                 .zip([player.win, player.tie, player.tie_share])
             {
-                right(ui, pos2(x, y), percent(value), 15., TEXT);
+                right(ui, pos2(x, y), pct(value, places), 15., TEXT);
             }
         }
     }
