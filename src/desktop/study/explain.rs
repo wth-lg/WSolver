@@ -1,4 +1,5 @@
 //! Inspect live holdings against the opponent's range on this line.
+mod check;
 mod comparison;
 mod odds;
 use super::*;
@@ -20,6 +21,7 @@ pub(super) struct Explanation {
     selection: (usize, usize),
     primary: EquityJob,
     comparison: Option<comparison::View>,
+    check: Option<check::View>,
 }
 
 struct EquityJob {
@@ -83,6 +85,7 @@ impl Session {
                 selection: (self.node, self.selected),
                 primary: EquityJob::start(ui.ctx(), &self.study, self.node, self.selected),
                 comparison: None,
+                check: None,
             });
         }
         let Some(view) = &mut self.explanation else {
@@ -100,6 +103,15 @@ impl Session {
             .backdrop_color(Color32::from_black_alpha(190))
             .show(ui.ctx(), |ui| {
                 let (_, r) = ui.allocate_space(vec2(846., 578.));
+                if let Some(check) = &mut view.check {
+                    return check.show(
+                        ui,
+                        r,
+                        &self.study,
+                        view.selection,
+                        view.primary.answer.is_some(),
+                    );
+                }
                 let bar = r.min;
                 let comparing = view.comparison.is_some();
                 if button(
@@ -161,6 +173,15 @@ impl Session {
                 for (i, c) in self.study.board.iter().enumerate() {
                     card(ui, rect(p.x + 458. + 53. * i as f32, p.y, 46., 66.), *c);
                 }
+                if check::control(
+                    ui,
+                    rect(p.x + 728., p.y + 14., 118., 38.),
+                    "Check method",
+                    Some(GOLD),
+                ) {
+                    view.check = Some(check::View::new(&self.study));
+                    ui.ctx().request_discard("Compare methods");
+                }
                 price(ui, rect(p.x, p.y + 88., 410., 182.), &self.study, self.node);
                 equity(
                     ui,
@@ -177,7 +198,14 @@ impl Session {
                 false
             });
         if modal.inner || modal.should_close() {
-            self.explanation = None;
+            if let Some(check) = &view.check {
+                if check.cancel() {
+                    return;
+                }
+                view.check = None;
+            } else {
+                self.explanation = None;
+            }
             ui.ctx().request_discard("Closed explanation");
         }
     }
