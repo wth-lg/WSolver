@@ -7,6 +7,7 @@
 
 mod count;
 pub mod flops;
+pub mod sizes;
 mod strategy;
 
 use crate::{
