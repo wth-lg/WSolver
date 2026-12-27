@@ -127,6 +127,48 @@ impl Tree {
     /// has at most nine passes over the seats (initial price plus eight
     /// increases), with at most seven choices per decision.
     pub fn new(game: &Game, post: &Postflop, max_nodes: usize) -> Result<Self, &'static str> {
+        Self::build(game, post, None, max_nodes)
+    }
+
+    /// Replay a complete preflop line and build only the betting tree that follows.
+    /// The line must leave a decision on the first configured postflop street.
+    /// Node zero is that decision. [Self::replay] takes actions from there, and
+    /// [Self::new]'s node budget applies only to this subtree.
+    ///
+    /// Chips and prize changes remain relative to stacks before antes and blinds.
+    /// Replay computes no line probability. For training, supply a normalized
+    /// joint distribution of complete deals conditional on the line and known
+    /// board, including the private cards of folded seats.
+    ///
+    /// ```
+    /// use wsolver::table::{Action::*, Game, Menu, streets::{Postflop, Tree}};
+    /// let game = Game {
+    ///     stacks: vec![12, 8, 15], button: 0, small_blind: 1, big_blind: 2, ante: 1,
+    ///     raises: vec![Menu { to: vec![4], all_in: false }], allow_limps: true,
+    /// };
+    /// let post = Postflop { turn: vec![Menu::default()], ..Postflop::default() };
+    /// let line = [(0, RaiseTo(4)), (1, Fold), (2, Call)];
+    /// let tree = Tree::after_preflop(&game, &post, &line, 3)?;
+    /// assert_eq!(tree.root().committed(), &[5, 2, 5]);
+    /// let end = tree.replay(&[(2, Check), (0, Check)])?;
+    /// assert_eq!(&end.settle(&[3, 9, 1])?.net[..3], &[7, -2, -5]);
+    /// # Ok::<(), &'static str>(())
+    /// ```
+    pub fn after_preflop(
+        game: &Game,
+        post: &Postflop,
+        line: &[(usize, Action)],
+        max_nodes: usize,
+    ) -> Result<Self, &'static str> {
+        Self::build(game, post, Some(line), max_nodes)
+    }
+
+    fn build(
+        game: &Game,
+        post: &Postflop,
+        preflop: Option<&[(usize, Action)]>,
+        max_nodes: usize,
+    ) -> Result<Self, &'static str> {
         check_budget(max_nodes)?;
         let round = game.initial()?;
         for (_, menus) in post.rounds() {
@@ -145,6 +187,26 @@ impl Tree {
         };
         for (i, paid) in root.committed[..seats].iter_mut().enumerate() {
             *paid = game.ante + round.bets[i];
+        }
+        if let Some(line) = preflop {
+            for &(seat, action) in line {
+                if root.street != Street::Preflop || root.round.actor.is_none() {
+                    return Err("line continues after preflop betting ended");
+                }
+                if root.round.actor.map(usize::from) != Some(seat) {
+                    return Err("seat is not next to act");
+                }
+                root = root
+                    .children(game, post, seat)
+                    .find(|child| child.round.incoming == Some(action))
+                    .ok_or("action unavailable at this node")?;
+            }
+            if root.round.actor.is_none() {
+                return Err("line leaves no postflop decision");
+            }
+            if root.street == Street::Preflop {
+                return Err("preflop line is incomplete");
+            }
         }
         let mut nodes = vec![root];
         let mut index = 0;
