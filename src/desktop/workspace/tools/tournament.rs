@@ -1,5 +1,6 @@
 //! The exact engine is called on input and seat changes only. A rejected edit replaces
 //! the previous table, including its comparison.
+mod bounty;
 mod large;
 
 use super::*;
@@ -12,7 +13,16 @@ const LIST_BYTES: usize = 100;
 pub(super) struct Tournament {
     exact: Exact,
     large: Option<large::Field>,
-    show_large: bool,
+    bounty: Option<bounty::Panel>,
+    view: View,
+}
+
+#[derive(Default)]
+enum View {
+    #[default]
+    Exact,
+    Large,
+    Bounties,
 }
 
 struct Exact {
@@ -74,37 +84,53 @@ fn calculate(stacks: &str, prizes: &str, seats: &mut [usize; 2]) -> Result<Table
 
 impl Tournament {
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
-        if self.show_large {
-            self.show_large = self
+        let open = match self.view {
+            View::Exact => return self.exact.show(ui, body, gap, &mut self.view),
+            View::Large => self
                 .large
                 .get_or_insert_with(large::Field::new)
-                .show(ui, body, gap);
-        } else {
-            self.exact.show(ui, body, gap, &mut self.show_large);
+                .show(ui, body, gap),
+            View::Bounties => self.bounty.get_or_insert_default().show(ui, body, gap),
+        };
+        if !open {
+            self.view = View::Exact;
         }
     }
 }
 
 impl Exact {
-    fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, show_large: &mut bool) {
+    fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, view: &mut View) {
         let setup = body.with_max_y(body.top() + 74. + gap);
         panel(ui, setup);
         let area = setup.shrink(14.);
         let w = (area.width() - 214. - 2. * gap) / 2.;
         let x = area.left();
         let y = area.top();
-        if button(
-            ui,
-            rect(area.right() - 214., area.bottom() - 34., 98., 34.),
-            "Large field",
-            Some(MINT),
-        ) {
-            *show_large = true;
-            ui.ctx().request_discard("Open large field");
+        let tools = area.right() - 214.;
+        let h = (area.height() - 5.) / 2.;
+        if button(ui, rect(tools, y, 98., h), "Bounties", Some(GOLD)) {
+            *view = View::Bounties;
+            ui.ctx().request_discard("Open bounties");
         }
         if button(
             ui,
-            rect(area.right() - 110., area.bottom() - 34., 110., 34.),
+            rect(tools + 104., y, 110., h),
+            "Large field",
+            Some(MINT),
+        ) {
+            *view = View::Large;
+            ui.ctx().request_discard("Open large field");
+        }
+        label(
+            ui,
+            pos2(tools + 6., area.bottom() - h / 2.),
+            "Use commas",
+            14.,
+            MUTED,
+        );
+        if button(
+            ui,
+            rect(tools + 104., area.bottom() - h, 110., h),
             "Reset example",
             None,
         ) {
@@ -131,13 +157,6 @@ impl Exact {
         } else if stacks == Ok(true) || prizes == Ok(true) {
             self.table = calculate(&self.stacks, &self.prizes, &mut self.seats);
         }
-        label(
-            ui,
-            pos2(area.right() - 214., y + 9.),
-            "Separate values with commas",
-            14.,
-            MUTED,
-        );
         let body = body.with_min_y(setup.bottom() + gap);
         let table = match &mut self.table {
             Ok(table) => table,
