@@ -10,7 +10,7 @@ fn main() -> Result<(), String> {
         "oop_range":"AsAd:0.5,KhKc,8d8s:0.4", "ip_range":"AhAc:0.8,TsTd:0.5,8d8h",
         "turn":{"bet":[50,400], "raise":[50]}, "raise_cap":1,
         "river":{"bet":[50], "allin":false},
-        "target_exploitability":0.1, "max_iterations":40,
+        "target_exploitability":0.1, "max_iterations":500,
         "locks":[
             {"line":[], "strategy":{"check":0.5,"bet:5":0.5}},
             {"line":["check"], "strategy":{"bet:5":0.75,"check":0.25}},
@@ -43,6 +43,18 @@ fn main() -> Result<(), String> {
     println!(
         "One turn solve returned {} decisions.",
         solved.solution().nodes.len()
+    );
+    let river = solved.next_spot(&line, chop_solver::cards::parse_card("8d")?)?;
+    println!("{}  pot {}  stack {}", river.board, river.pot, river.stack);
+    println!("OOP {}\nIP  {}", river.oop_range, river.ip_range);
+    // The last card blocks both pairs of eights. Each remaining original
+    // weight is multiplied by the player's own two action probabilities.
+    assert_eq!(river.oop_range, "KhKc:0.125,AsAd:0.0625");
+    assert_eq!(river.ip_range, "TsTd:0.1875,AhAc:0.3");
+    let result = wsolver::solve(river)?;
+    println!(
+        "Fresh river solve stopped at {:?} after {} iterations.",
+        result.stopped, result.iterations
     );
     Ok(())
 }

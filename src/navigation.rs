@@ -6,8 +6,9 @@
 
 use crate::{Solution, Spot};
 use chop_solver::{
-    cards::parse_board,
-    range::parse_range,
+    cards::{Card, card_name, parse_board},
+    range::{Combo, parse_range},
+    spot::Menu,
     tree::{Builder, NO_CARD, Node, Street},
 };
 
@@ -32,6 +33,8 @@ pub enum Next {
 
 #[derive(Debug)]
 pub struct Choice {
+    /// Strategy column in the matching report.
+    pub column: usize,
     /// Append this exact token to the decision line. Shoves use "allin".
     pub key: String,
     /// Native chip amount committed on this street after acting (raise-to).
@@ -41,6 +44,8 @@ pub struct Choice {
 
 #[derive(Debug)]
 pub struct Decision {
+    /// Index in the tree and in the matching solution reports.
+    pub index: usize,
     /// Empty at the root. Sized keys use round-trip chip amounts.
     pub line: Vec<String>,
     /// 0 for out of position, 1 for in position.
@@ -170,11 +175,12 @@ impl Tree {
             return Err(TOO_WIDE.into());
         }
         self.decisions.push(Decision {
+            index,
             line,
             player: *player as usize,
             choices: Vec::new(),
         });
-        for (&action, child) in actions.iter().zip(children) {
+        for (column, (&action, child)) in actions.iter().zip(children).enumerate() {
             let key = match action.kind {
                 Kind::Bet => format!("bet:{}", action.amount),
                 Kind::Raise => format!("raise:{}", action.amount),
@@ -191,15 +197,20 @@ impl Tree {
                 }
                 Node::Fold { .. } => Next::Fold,
                 Node::Showdown { .. } => Next::Showdown,
-                Node::Chance { .. } if facing_shove => Next::Showdown,
+                // The native tree also runs out the board at or below its
+                // 0.001-chip minimum, even after two forced checks.
+                Node::Chance { .. } if facing_shove || self.spot.stack <= 1e-3 => Next::Showdown,
                 Node::Chance { .. } => Next::Deal {
                     pot: self.spot.pot + action.amount + action.amount,
                     stack: self.spot.stack - action.amount,
                 },
             };
-            self.decisions[index]
-                .choices
-                .push(Choice { key, action, next });
+            self.decisions[index].choices.push(Choice {
+                column,
+                key,
+                action,
+                next,
+            });
         }
         Ok(index)
     }
@@ -246,5 +257,146 @@ impl Solved {
 
     pub fn solution(&self) -> &Solution {
         &self.solution
+    }
+
+    /// Build a fresh subgame after a call or check-through, including the
+    /// final action in `line`. Pass a native card ID (0..52). The ranges keep
+    /// their unnormalized reach. Solving again can change the strategy.
+    /// Starting-street locks and report requests end with the street.
+    /// The new spot retains the applicable betting menus and solve limits.
+    pub fn next_spot(&self, line: &[impl AsRef<str>], card: Card) -> Result<Spot, String> {
+        let (last, prefix) = line.split_last().ok_or("select a call or check-through")?;
+        let end = self.tree.decision(prefix)?;
+        let choice = end.choice(last.as_ref())?;
+        let (pot, stack) = match choice.next {
+            Next::Deal { pot, stack } => (pot, stack),
+            Next::Decision(_) => return Err("another decision is required before dealing".into()),
+            Next::Fold => return Err("a fold ends the hand".into()),
+            Next::Showdown => {
+                return Err("no more betting after a showdown or called all-in".into());
+            }
+        };
+        let mut spot = self.tree.spot.clone();
+        let board = parse_board(&spot.board)?;
+        if card >= 52 || board.contains(&card) {
+            return Err("choose an unused card from the deck".into());
+        }
+        // The last two actions belong to different players. Each report's
+        // reach already includes the input weight and earlier own actions.
+        let (previous, path) = prefix.split_last().ok_or("missing prior action")?;
+        let other = self.tree.decision(path)?;
+        [spot.oop_range, spot.ip_range] = self.reached(
+            [(end, choice), (other, other.choice(previous.as_ref())?)],
+            card,
+        )?;
+        spot.board.push(' ');
+        spot.board.push_str(&card_name(card));
+        spot.pot = pot;
+        spot.stack = stack;
+        spot.lines.clear();
+        spot.locks.clear();
+        spot.flop = None;
+        spot.flop_ip = None;
+        let ip_aggressor = choice.action.kind == Kind::Call && end.player == 0;
+        if board.len() == 3 {
+            let turn = spot.turn.as_mut().ok_or("missing turn menu")?;
+            start_menu(turn, &mut spot.turn_ip, ip_aggressor);
+        } else {
+            spot.turn = None;
+            spot.turn_ip = None;
+            start_menu(&mut spot.river, &mut spot.river_ip, ip_aggressor);
+        }
+        spot.validate()?;
+        Ok(spot)
+    }
+
+    fn reached(
+        &self,
+        actions: [(&Decision, &Choice); 2],
+        card: Card,
+    ) -> Result<[String; 2], String> {
+        let mut ranges = [Vec::new(), Vec::new()];
+        for (node, choice) in actions {
+            let report = &self.solution.nodes[node.index];
+            for c in &report.combos {
+                let weight = c.reach * c.strategy[choice.column];
+                if weight == 0. {
+                    continue;
+                }
+                let cards: [Card; 2] = parse_board(&c.cards)?
+                    .try_into()
+                    .map_err(|_| "expected two hole cards")?;
+                if !cards.contains(&card) {
+                    ranges[node.player].push(Combo { cards, weight });
+                }
+            }
+        }
+        let live = |p: usize| {
+            ranges[p]
+                .iter()
+                .filter(|a| {
+                    ranges[1 - p]
+                        .iter()
+                        .any(|b| !a.overlaps(b) && a.weight * b.weight > 0.)
+                })
+                .map(|c| {
+                    let [a, b] = c.cards.map(card_name);
+                    format!("{a}{b}:{}", c.weight)
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let oop = live(0);
+        if oop.is_empty() {
+            return Err("no compatible hands reach this line and card".into());
+        }
+        Ok([oop, live(1)])
+    }
+}
+
+// A fresh root has no previous aggressor. Preserve the normal IP bets if
+// the previous IP aggression selects a different OOP leading menu.
+fn start_menu(oop: &mut Menu, ip: &mut Option<Menu>, ip_aggressor: bool) {
+    if let Some(donk) = oop.donk.take()
+        && ip_aggressor
+    {
+        ip.get_or_insert_with(|| oop.clone());
+        oop.bet = donk;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_exact_reached_lines_continue() {
+        let spot = crate::from_json(
+            br#"{
+            "board":"Qs 9h 4d 2c", "pot":10, "stack":40,
+            "oop_range":"AsAd:0.5,8d8h", "ip_range":"AhAc",
+            "turn":{"bet":[50]}, "river":{"bet":[],"allin":false},
+            "target_exploitability":1, "max_iterations":2,
+            "locks":[
+                {"line":[], "strategy":{"check":1}},
+                {"line":["check"], "strategy":{"bet:5":0.75,"check":0.25}},
+                {"line":["check","bet:5"], "strategy":{"call":0.5,"fold":0.5}}
+            ]
+        }"#,
+        )
+        .unwrap();
+        let solved = Tree::new(spot).unwrap().solve().unwrap();
+        let card = chop_solver::cards::parse_card("8d").unwrap();
+        let river = solved.next_spot(&["check", "bet:5", "call"], card).unwrap();
+        assert_eq!((river.pot, river.stack), (20., 35.));
+        assert_eq!(river.oop_range, "AsAd:0.25");
+        assert_eq!(river.ip_range, "AhAc:0.75");
+        assert!(
+            solved
+                .next_spot(&["check", "bet:5.1", "call"], card)
+                .is_err()
+        );
+        assert!(solved.next_spot(&["bet:5", "call"], card).is_err());
+        assert!(solved.next_spot(&["allin", "call"], card).is_err());
     }
 }
