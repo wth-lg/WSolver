@@ -223,20 +223,45 @@ fn pip(ui: &Ui, center: Pos2, s: u8, d: f32, color: Color32) {
     }
 }
 
-fn suit_color(card: Card) -> Color32 {
-    [
-        rgb(10, 130, 102),
-        rgb(36, 105, 201),
-        rgb(216, 51, 78),
-        rgb(25, 35, 52),
-    ][suit(card) as usize]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Deck {
+    #[default]
+    Classic,
+    FourColor,
+}
+
+impl Deck {
+    fn id() -> Id {
+        Id::unique("card deck")
+    }
+
+    pub fn current(ui: &Ui) -> Self {
+        ui.data(|d| d.get_temp(Self::id())).unwrap_or_default()
+    }
+
+    pub fn select(self, ui: &Ui) {
+        ui.data_mut(|d| d.insert_temp(Self::id(), self));
+        ui.ctx()
+            .request_discard("Repaint cards with the selected deck");
+    }
+
+    // Rank and pip inks on a light card face and on a dark inline row.
+    fn inks(self, suit: u8) -> (Color32, Color32) {
+        match (self, suit) {
+            (Self::Classic, 1 | 2) => (rgb(193, 29, 52), rgb(255, 112, 125)),
+            (Self::FourColor, 0) => (rgb(10, 130, 102), MINT),
+            (Self::FourColor, 1) => (rgb(36, 105, 201), BLUE),
+            (Self::FourColor, 2) => (rgb(216, 51, 78), CORAL),
+            _ => (rgb(25, 35, 52), TEXT),
+        }
+    }
 }
 
 pub fn card(ui: &Ui, r: Rect, c: Card) {
     let p = ui.painter();
     p.rect_filled(r.translate(vec2(0., 3.)), 7, Color32::from_black_alpha(70));
     p.rect_filled(r, 7, rgb(248, 250, 254));
-    let col = suit_color(c);
+    let (col, _) = Deck::current(ui).inks(suit(c));
     p.text(
         r.center_top() + vec2(0., r.height() * 0.29),
         Align2::CENTER_CENTER,
@@ -254,14 +279,10 @@ pub fn card(ui: &Ui, r: Rect, c: Card) {
 }
 
 pub fn combo(ui: &Ui, r: Rect, cards: [Card; 2]) {
+    let deck = Deck::current(ui);
     for (i, c) in cards.into_iter().enumerate() {
         let mid = r.center() + vec2(if i == 0 { -14. } else { 14. }, 0.);
-        let col = match suit(c) {
-            0 => MINT,
-            1 => BLUE,
-            2 => CORAL,
-            _ => TEXT,
-        };
+        let (_, col) = deck.inks(suit(c));
         ui.painter().text(
             mid - vec2(6., 0.),
             Align2::CENTER_CENTER,
