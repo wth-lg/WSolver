@@ -4,6 +4,7 @@
 
 pub mod deals;
 mod settlement;
+pub mod train;
 pub use settlement::Settlement;
 
 pub const MAX_SEATS: usize = 9;
