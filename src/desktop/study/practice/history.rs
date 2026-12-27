@@ -1,0 +1,443 @@
+mod disk;
+
+use super::*;
+use chop_solver::cards::Card;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+const LIMIT: usize = 200;
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Grade {
+    Best,
+    Close(f32),
+    Lower(f32),
+    Missed,
+}
+
+impl Grade {
+    pub(super) fn new(hand: &Hand, choice: usize, graded: bool) -> Self {
+        if !graded {
+            return Self::Missed;
+        }
+        let loss = hand.loss(choice);
+        let best = hand.best_ev();
+        if loss <= CLOSE
+            && hand
+                .ev
+                .iter()
+                .enumerate()
+                .any(|(i, &ev)| i != choice && best - ev <= CLOSE)
+        {
+            Self::Close(loss)
+        } else if loss == 0. {
+            Self::Best
+        } else {
+            Self::Lower(loss)
+        }
+    }
+
+    pub(super) fn loss(self) -> Option<f32> {
+        match self {
+            Self::Best => Some(0.),
+            Self::Close(loss) | Self::Lower(loss) => Some(loss),
+            Self::Missed => None,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    board: Vec<Card>,
+    hand: [Card; 2],
+    ip: bool,
+    choice: String,
+    grade: Grade,
+    #[serde(skip)]
+    live: Option<(Arc<()>, usize)>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Journal {
+    answers: Vec<Answer>,
+    // An existing, validated file represents consent to keep saving.
+    saved: Option<Vec<u8>>,
+    pub(super) error: Option<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+enum Confirm {
+    Enable,
+    Stop,
+    Clear,
+}
+
+#[derive(Default)]
+pub(super) struct History {
+    pub(super) open: bool,
+    study: Arc<()>,
+    confirm: Option<Confirm>,
+    reset_scroll: bool,
+}
+
+impl History {
+    pub(super) fn open(&mut self) {
+        self.open = true;
+        self.reset_scroll = true;
+    }
+
+    pub(super) fn record(
+        &self,
+        journal: &mut Journal,
+        study: &Study,
+        index: usize,
+        hand: &Hand,
+        choice: usize,
+        grade: Grade,
+    ) {
+        let node = &study.decisions[index];
+        journal.answers.insert(
+            0,
+            Answer {
+                board: study.board.clone(),
+                hand: hand.cards,
+                ip: study.solved.tree().decisions()[index].player == 1,
+                choice: move_label(&node.actions[choice], choice).0,
+                grade,
+                live: Some((self.study.clone(), index)),
+            },
+        );
+        journal.answers.truncate(LIMIT);
+        if journal.saved.is_some() && journal.error.is_none() {
+            journal.persist(true);
+        }
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        journal: &mut Journal,
+        node: &Decision,
+        index: usize,
+    ) -> Option<usize> {
+        let modal = Modal::new(Id::unique("practice history"))
+            .frame(
+                Frame::new()
+                    .inner_margin(24)
+                    .corner_radius(16)
+                    .fill(PANEL)
+                    .stroke(Stroke::new(1., LINE)),
+            )
+            .backdrop_color(Color32::from_black_alpha(190))
+            .show(ui.ctx(), |ui| {
+                let size = (ui.ctx().content_rect().size() - Vec2::splat(100.)).min(vec2(1000., 710.));
+                let (_, r) = ui.allocate_space(size);
+                self.controls(ui, r, journal);
+                summary(ui, r, &journal.answers);
+                let tip = "Retry deals the same cards on this line. Other lines and earlier solves are review only.";
+                label(ui, r.left_bottom() - vec2(0., 10.), tip, 14., MUTED);
+                let table = r.with_min_y(r.top() + 208.).with_max_y(r.bottom() - 37.);
+                self.rows(ui, table, journal, node, index)
+            });
+        if modal.should_close() || modal.inner.is_some() {
+            self.open = false;
+        }
+        if !self.open {
+            self.confirm = None;
+            ui.ctx().request_discard("Return to practice");
+        }
+        modal.inner
+    }
+
+    fn controls(&mut self, ui: &Ui, r: Rect, journal: &mut Journal) {
+        let saved = journal.saved.is_some();
+        let at = r.min + vec2(0., 17.);
+        let info = r.min + vec2(0., 49.);
+        let control = |offset, width| rect(r.right() - offset, r.top(), width, 34.);
+        if let Some(command) = self.confirm {
+            let (question, note, accept) = match command {
+                Confirm::Enable => (
+                    "Save Practice history on this Mac?",
+                    "Save current and future answers, including cards, choices and grades. No names or ranges.",
+                    "Enable saving",
+                ),
+                Confirm::Stop => (
+                    "Stop saving and delete the saved copy?",
+                    "Your answers stay in this window until you quit or clear history.",
+                    "Stop and delete",
+                ),
+                Confirm::Clear => (
+                    "Clear Practice history?",
+                    if saved {
+                        "Delete the saved copy and stop saving. Your session totals stay the same."
+                    } else {
+                        "Clear the list in this window. Your session totals stay the same."
+                    },
+                    "Clear answers",
+                ),
+            };
+            heading(ui, at, question, 21., TEXT);
+            label(ui, info, note, 14., MUTED);
+            if button(ui, control(254., 90.), "Cancel", None) {
+                self.confirm = None;
+            } else if button(
+                ui,
+                control(154., 154.),
+                accept,
+                Some(if matches!(command, Confirm::Enable) {
+                    MINT
+                } else {
+                    CORAL
+                }),
+            ) && !repeating(ui)
+            {
+                match command {
+                    Confirm::Enable => {
+                        journal.persist(true);
+                    }
+                    Confirm::Stop => {
+                        journal.persist(false);
+                    }
+                    Confirm::Clear => {
+                        if !saved || journal.persist(false) {
+                            journal.answers.clear();
+                        }
+                    }
+                }
+                self.confirm = None;
+            }
+            return;
+        }
+
+        heading(ui, at, "Practice history", 23., TEXT);
+        let (mode, color) = match (saved, journal.error) {
+            (true, Some(_)) => ("Saving paused", GOLD),
+            (true, None) => ("Saved on this Mac", MINT),
+            (false, _) => ("In memory only", MUTED),
+        };
+        heading(ui, at + vec2(204., 0.), mode, 14., color);
+        if let Some(error) = journal.error {
+            label(ui, info, error, 14., CORAL);
+        } else {
+            label(
+                ui,
+                info,
+                format!(
+                    "Last {LIMIT} answers across studies. Reset session keeps this list. Only graded answers count toward loss."
+                ),
+                14.,
+                MUTED,
+            );
+        }
+        let (title, command) = if saved {
+            ("Stop saving", Confirm::Stop)
+        } else {
+            ("Save on Mac", Confirm::Enable)
+        };
+        if button(ui, control(358., 126.), title, None) {
+            self.confirm = Some(command);
+        }
+        if button(ui, control(222., 122.), "Clear history", None) {
+            self.confirm = Some(Confirm::Clear);
+        }
+        if button(ui, control(90., 90.), "Done", None) {
+            self.open = false;
+        }
+    }
+
+    fn rows(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        journal: &Journal,
+        node: &Decision,
+        index: usize,
+    ) -> Option<usize> {
+        let x = r.left() + 12.;
+        let y = r.top() + 12.;
+        let end = r.right() - 22.;
+        for (offset, title) in [
+            (0., "Street"),
+            (104., "Board"),
+            (285., "Your hand"),
+            (388., "Choice · bb"),
+            (550., "Grade"),
+        ] {
+            label(ui, pos2(x + offset, y), title, 13., MUTED);
+        }
+        right(ui, pos2(end - 129., y), "EV loss · bb", 13., MUTED);
+        let list = r.with_min_y(y + 20.);
+        if journal.answers.is_empty() {
+            heading(
+                ui,
+                list.left_center() + vec2(4., -14.),
+                "Play a hand to start your history",
+                19.,
+                TEXT,
+            );
+            label(
+                ui,
+                list.left_center() + vec2(4., 15.),
+                "Answers appear here after you choose an action.",
+                15.,
+                MUTED,
+            );
+            return None;
+        }
+        let mut child = ui.new_child(UiBuilder::new().id_salt("answers").max_rect(list));
+        child.shrink_clip_rect(list);
+        let mut retry = None;
+        let mut scroll = ScrollArea::vertical();
+        if std::mem::take(&mut self.reset_scroll) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll.show_rows(&mut child, 56., journal.answers.len(), |ui, visible| {
+            for i in visible {
+                let a = &journal.answers[i];
+                let (_, row) = ui.allocate_space(vec2(list.width() - 10., 56.));
+                let y = row.center().y;
+                ui.painter().rect_filled(row, 8, WELL);
+                let street = ["Flop", "Turn", "River"][a.board.len() - 3];
+                heading(ui, pos2(x, y - 10.), street, 15., TEXT);
+                label(
+                    ui,
+                    pos2(x, y + 10.),
+                    if a.ip {
+                        "In position"
+                    } else {
+                        "Out of position"
+                    },
+                    13.,
+                    MUTED,
+                );
+                for (j, c) in a.board.iter().enumerate() {
+                    card(ui, rect(x + 104. + j as f32 * 29., y - 18., 25., 35.), *c);
+                }
+                combo(ui, rect(x + 285., y - 16., 64., 32.), a.hand);
+                ui.painter().text(
+                    pos2(x + 388., y),
+                    Align2::LEFT_CENTER,
+                    &a.choice,
+                    fit(ui, &a.choice, 15., 150.),
+                    TEXT,
+                );
+                let (title, col) = match a.grade {
+                    Grade::Best => ("Best EV", MINT),
+                    Grade::Close(_) => ("Close", MINT),
+                    Grade::Lower(_) => ("Lower EV", GOLD),
+                    Grade::Missed => ("Ungraded", MUTED),
+                };
+                heading(ui, pos2(x + 550., y), title, 14., col);
+                right(
+                    ui,
+                    pos2(end - 129., y),
+                    a.grade.loss().map_or_else(|| "—".into(), |v| bb(v.into())),
+                    15.,
+                    TEXT,
+                );
+                // Only the original session can own this token. Resolve the cards
+                // afresh so a row never supplies a hand index to another solve.
+                if let Some((study, n)) = &a.live
+                    && Arc::ptr_eq(study, &self.study)
+                    && *n == index
+                    && let Some(hand) = node.hands.iter().position(|h| h.cards == a.hand)
+                {
+                    let child = ui.new_child(UiBuilder::new().id_salt(i).max_rect(row));
+                    if button(&child, rect(end - 92., y - 16., 92., 32.), "Retry", None)
+                        && !repeating(ui)
+                    {
+                        retry = Some(hand);
+                    }
+                } else {
+                    right(ui, pos2(end, y), "Review only", 14., MUTED);
+                }
+            }
+        });
+        retry
+    }
+}
+
+#[derive(Default)]
+struct Stats {
+    graded: usize,
+    total: f64,
+}
+impl Stats {
+    fn avg(&self) -> String {
+        if self.graded == 0 {
+            "—".into()
+        } else {
+            format!("{} bb", bb(self.total / self.graded as f64))
+        }
+    }
+}
+fn summary(ui: &Ui, r: Rect, answers: &[Answer]) {
+    let mut seats = [Stats::default(), Stats::default()];
+    let mut all = Stats::default();
+    for a in answers {
+        if let Some(loss) = a.grade.loss() {
+            for stat in [&mut all, &mut seats[usize::from(a.ip)]] {
+                stat.graded += 1;
+                stat.total += f64::from(loss);
+            }
+        }
+    }
+    let total = if all.graded == 0 {
+        "—".into()
+    } else {
+        format!("{} bb", bb(all.total))
+    };
+    let items = [
+        (
+            "Graded",
+            format!("{} of {}", all.graded, answers.len()),
+            MINT,
+        ),
+        (
+            "Missed target",
+            (answers.len() - all.graded).to_string(),
+            if answers.len() > all.graded {
+                GOLD
+            } else {
+                TEXT
+            },
+        ),
+        ("Total EV loss", total, TEXT),
+        ("Per graded answer", all.avg(), TEXT),
+    ];
+    let w = (r.width() + 10.) / 4.;
+    for (i, (title, value, col)) in items.into_iter().enumerate() {
+        let p = r.min + vec2(i as f32 * w, 74.);
+        ui.painter()
+            .rect_filled(Rect::from_min_size(p, vec2(w - 10., 73.)), 9, WELL);
+        label(ui, p + vec2(14., 19.), title, 14., MUTED);
+        ui.painter().text(
+            p + vec2(14., 47.),
+            Align2::LEFT_CENTER,
+            &value,
+            fit(ui, &value, 22., w - 36.),
+            col,
+        );
+    }
+    for (i, s) in seats.iter().enumerate() {
+        let p = r.min + vec2(i as f32 * 2. * w + 12., 174.);
+        heading(
+            ui,
+            p,
+            ["Out of position", "In position"][i],
+            15.,
+            [BLUE, MINT][i],
+        );
+        label(
+            ui,
+            p + vec2(124., 0.),
+            format!("{} graded    ·    Avg loss  {}", s.graded, s.avg()),
+            14.,
+            TEXT,
+        );
+    }
+    ui.painter()
+        .hline(r.x_range(), r.top() + 198., Stroke::new(1., LINE));
+}

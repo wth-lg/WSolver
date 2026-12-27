@@ -1,143 +1,51 @@
 # WSolver
 
-[Download the latest WSolver for Apple Silicon](https://github.com/wth-lg/WSolver/releases/latest).
-Under **Assets**, choose the Apple Silicon app ZIP. Unzip it in Finder and
-open **WSolver.app**. Keep **examples** and **docs** beside the app for the
-[local command-line tools](docs/local-tools.md).
+[Download the latest WSolver for Apple Silicon](https://github.com/wth-lg/WSolver/releases/latest)
+· [Mac examples and Terminal commands](docs/local-tools.md)
+· [Poker research guide](docs/README.md)
 
-Study, practice and review hands offline without Rust or an account.
-This guide covers 0.2.0. If the latest release is older, use its bundled guide.
+Study, practice and review Hold’em hands offline without Rust or an account.
+Under **Assets**, choose the Apple Silicon app ZIP. Unzip it in Finder and
+open **WSolver.app**. Keep **examples** and **docs** beside the app.
+This guide covers 0.3.0. For an earlier download, use the guide in its ZIP.
+
 The app is signed ad hoc, without an Apple Developer ID or notarization.
 macOS may block the first launch.
 
 ## Mac quick start
 
-1. Open **Library** → **Catch a bluff**. In this heads-up Hold’em lesson,
-   queens face a bet of 10 big blinds (bb) into 10 bb on the river.
-   You beat a bluff but lose to three kings.
-2. Choose **Practice**. Click **Fold** or **Call 10**, or press the number
-   on the action. Each answer shows how often the solver plays each action
-   and its expected payoff (EV). Here **Close** means both actions are
-   within 0.01 bb of the best EV.
-3. **EV loss** is the difference between the best EV and your choice.
-   The session tracks answers, grades and total EV cost. Only solves that
-   meet the target count toward the grade and cost.
-   Press Space or Return for another deal. Hands can repeat because the
-   deal reflects how often each hand reaches the decision.
+1. For an optional lesson, choose **Library → Start here → Price the call**.
+   You have queens. Calling costs 10 big blinds (bb) with 20 bb already
+   in the pot. How often do you need to win? Try an answer, then pick
+   **1 in 3** to continue. Your 10 bb call makes a 30 bb pot.
+2. Choose **How to read Study → Solve in Study**, or skip the lesson with
+   **Library → Catch a bluff**. Both open the same river decision. One
+   third is your break-even win rate. The percentage beside **Call 10**
+   tells you how often the model calls, about half the time here.
+3. In **Practice**, choose **Fold** or **Call 10**. Expected value (EV)
+   is the average payoff. **EV loss** is what you give up compared with
+   the best action. Here **Close** means the two EVs are within 0.01 bb.
+   Only solves that meet the target count toward your grade and cost.
+   Press Space or Return to deal again.
 
-![Practice in WSolver 0.1.0 on the Mac](https://github.com/wth-lg/WSolver/releases/download/v0.1.0/Practice.png)
+In Study, [set up your own hand](docs/local-tools.md#set-up-a-different-spot)
+or [save a decision](docs/local-tools.md#save-a-decision-facing-a-raise)
+with **Save spot**. Library stores the setup and line of play. Opening it
+solves again. Practice answers and solver results stay out of the file.
 
-## Save a decision facing a raise
+![Practice in WSolver 0.2.0 on the Mac](https://github.com/wth-lg/WSolver/releases/download/v0.2.0/Practice.png)
 
-1. Return to **Study** with **Catch a bluff** open. Choose **Advanced sizes**.
-   Under **OOP** (the first player), replace **Bets** with `50` for half
-   the pot. Under **IP** (the second player), enter `3` in **Raise to**.
-   Leave the raise cap at 1 and both all-in switches off.
-2. Choose **Apply** → **Solve spot**. Select **Bet 5 bb** → **Raise to 15 bb**.
-   The raise is a total of 15 bb. The first player already put in 5 bb,
-   so **Call 10 bb** adds 10 to the 30 bb pot. Select a colored square and
-   a card combination to compare the EV of folding and calling.
-3. Before calling, choose **Save spot**, enter a unique name and press Return.
-   In **Library**, search by name or board and choose **Open**. WSolver
-   solves the saved setup again at the same decision. Practice answers and
-   solver results stay out of the file.
+## Try another question
 
-**River start** returns to the first decision. Editing the setup clears the
-line. If the saved line is unavailable, **Solve from start** keeps the setup.
-
-Older simple setups still open. For a setup over the 1 MiB Study limit,
-use **Edit copy** to shorten it. An older app may reject the whole archive
-after you save a custom sizing menu or a line of actions. Back up
-`~/Library/Application Support/WSolver/spots.json` before switching versions.
-If the file is unreadable, WSolver leaves it unchanged. Restore a valid copy
-and choose **Refresh**. Guided lessons remain available. **Delete** asks
-for confirmation.
-
-## Compare hands, review play and value tournament chips
-
-- **Equity** → **Preflop** → **Example** compares `AsAh` with `KdKc`.
-  The aces have 81.26% equity across all possible boards. **Use Study**
-  copies the Hold’em board and starting ranges before any actions.
-  In **Omaha 4** → **Example**, each high hand uses exactly two hole cards
-  and three board cards. All three modes split ties and ignore betting.
-- In **Review** → **Examples**, open **Filter**. Select **River**, then
-  **Bet** → **Fold** → **Apply**. Only hand #103 matches. At Pine’s fold,
-  choose **Grade decision**. Calling beats folding by about 9.18 bb with
-  the sample ranges. For your own hands, supply both street-start ranges.
-  Grading covers supported heads-up postflop decisions. For several hands,
-  try the [Terminal session report](docs/local-tools.md#rank-decisions-in-terminal).
-- **Tools** → **Preflop** → **Load example** → **Solve preflop** starts
-  with kings and 20 bb. Choose **Respond** to see who shoves over a raise
-  to 2.5 bb, then **Face shove** to compare calling 17.5 bb with folding.
-  This two-player model ends before the flop.
-- In **Tools**, choose **Reset example** under **Tournament ICM** for
-  stacks `50,30,20` and prizes `60,40`.
-  Seat 1 risks 30 chips against seat 2. With no ties or dead chips, it needs
-  a 58.57% win rate to break even in prize money. The independent chip model
-  (ICM) assumes equal skill. It values stacks without using cards.
-- **Tools** → **Push / fold** → **Example** → **Compare** shows how prizes
-  change a decision. With stacks `8,6,6` and prizes `60,40`, `AcKc` facing
-  `QdQh` gains about 0.55 chips by calling instead of folding, but gives up
-  about 4.82 in expected prizes. The third player sits out.
-
-Review accepts a subset of single-board English PokerStars USD no-limit
-Hold’em cash histories (UTF-8, up to 1 MiB). All-ins require two dealt
-players. Side pots are unsupported. Choose **Import hands**, paste the
-text and select **Load hands**. Dropping a file onto Review loads it
-immediately. Imports replace the current list and stay in memory on this Mac.
-
-## Set up a different spot
-
-Click the board or **Pick cards**. Choose **Clear**, then pick `Ah 7h 2s`
-in order for a flop. Add `4d` for the turn or let WSolver draw from the
-unused cards. Click a card on the board to remove it. You can also type
-the board directly into the setup panel.
-
-Choose **Paint range** beside either seat. Start with an example or paste
-comma-separated hands into **Range text**. Pick a percentage and drag over
-the grid. Use **Erase** or drag with the right mouse button to remove hands.
-
-- Pairs sit on the diagonal. `AKs` means matching suits and `AKo` means
-  different suits. Painting a square sets the weight for the whole class.
-- Live combos exclude cards on the board. At 50%, four live combinations
-  count as two weighted combinations. Use `AcKc:0.5` to weight just one.
-- Later entries take priority. Erasing aces from `22+` can leave
-  `22+,AA:0` in the text. Other hands keep their exact weights.
-
-**Apply** saves the edit to the setup and clears the previous strategy
-when the spot changes. **Cancel** or Escape discards the draft. Choose
-**Solve spot** to calculate a new strategy or **Example** to start over.
-
-To see card removal in **Study**, set the board to `Qs 9h 4d 2c 6s`.
-Enter `AsAd,KhKc:0.5` under **Out of position** and `AsAh,TsTd:0.5`
-under **In position**. Choose **Solve spot** and select **AA** at the start.
-
-**Deal share** shows 40% for `AsAd`. The shared ace of spades rules out
-`AsAh`, leaving only `TsTd` (weight 0.5). The kings pair with either hand
-(0.5 + 0.25). That gives `AsAd` 0.5 of the 1.25 total weight. Later, Study
-averages and Practice deals also reflect both players’ previous actions.
-
-Study and Practice cover heads-up no-limit Hold’em from the flop, turn
-or river. **Simple** offers one or two bet sizes, half-pot bets on later
-streets and no raises. **Advanced sizes** lets each seat use different
-bets and raise multiples on each street, with up to two raises per street.
-Sizes reaching the threshold (95% of chips behind by default) become all-ins.
-Each decision allows **three actions total**. Check leaves room for two
-bets. Fold and call leave room for one raise. An extra all-in counts too.
-
-In **Study** → **Solve settings**, choose **Estimate** to preview the tree
-without training. Set the memory, iteration and time limits here. They
-default to 1,536 MiB, 2,000 iterations and 15 seconds. If the tree is too
-large, try fewer bet sizes or **Compact** tables, which trade precision for
-memory. Choose **Apply** → **Solve spot**. The solve checks the budget
-and reports the same estimate it used for that check.
-
-Click the gap to see iterations and estimated memory. The gap measures
-exploitability as a percentage of the starting pot. A time or iteration
-stop means the target was missed. Time is checked between iterations.
-Setup and final evaluation can add time. The app uses memory beyond the
-tree budget.
-See the [poker research guide](docs/README.md) for background.
+- **What changes on the river?** In **Library → Play a draw**, check back
+  and [deal the ace of spades](docs/local-tools.md#deal-a-river-in-study).
+- **Which cards help?** Use [Equity → Breakdown](docs/local-tools.md#count-a-draw-once)
+  to see why a straight draw and a flush draw can share cards.
+- **Which decision cost the most?** Choose **Review → Session → Load sample queue → Grade session**.
+  [Inspect the biggest loss](docs/local-tools.md#review-a-session) in hand #103.
+- **What does the house take?** Study solves heads-up Hold’em without rake.
+  [Tools → Cash river](docs/local-tools.md#compare-river-fees) uses a separate
+  trainer to compare the same river with and without a fee.
 
 ## Build from source
 
@@ -152,10 +60,13 @@ open target/WSolver.app
 For a terminal launch, run `cargo run --release --locked` without arguments.
 The script bundles the same executable and a Dock icon, signs the app ad hoc
 and verifies the signature. Distribution signing and notarization are separate.
-The bundle uses the stable Cargo version (`0.2.0`) and a separate positive
-integer build number (`6`) from `[package.metadata.macos]` in Cargo.toml.
+The bundle uses the stable Cargo version (`0.3.0`) and a separate positive
+integer build number (`7`) from `[package.metadata.macos]` in Cargo.toml.
 The app stays at `target/WSolver.app` even if you set `CARGO_TARGET_DIR`.
 The commands below assume the default Cargo output directory.
+
+<details>
+<summary>Command-line demo, input formats and solver limits</summary>
 
 ## Run the command-line demo
 
@@ -273,3 +184,5 @@ unfinished estimates. Check the measured gap before studying them.
   stdin and drain stdout and stderr. Terminate and reap that child to
   cancel. Consume stdout only after a successful exit. Invalid inputs
   produce an error on stderr and a nonzero exit.
+
+</details>

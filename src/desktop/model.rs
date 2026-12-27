@@ -6,7 +6,7 @@ use chop_solver::{
     tree::{Action, Kind},
 };
 use serde_json::json;
-use std::thread;
+use std::{sync::Arc, thread};
 use wsolver::{
     Spot, Stop,
     navigation::{Next, Solved, Tree},
@@ -290,7 +290,7 @@ impl Setup {
             gap: result.exploitability_pct,
             iterations: result.iterations,
             mib: solved.estimate().total_mb,
-            solved,
+            solved: Arc::new(solved),
         })
     }
 }
@@ -305,7 +305,7 @@ pub fn chips(value: f32) -> String {
 
 pub struct Study {
     pub entry: usize,
-    pub solved: Solved,
+    pub solved: Arc<Solved>,
     pub board: Vec<Card>,
     pub decisions: Vec<Decision>,
     pub stopped: Stop,
