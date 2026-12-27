@@ -1,8 +1,24 @@
 use super::*;
+use wsolver::reports::sizes::Measurement;
 
 fn request(row: &Row) -> String {
     row.percent
         .map_or_else(|| "Current".into(), |p| format!("{p}%"))
+}
+
+// Keep full chip amounts in the detail view even when columns are narrow.
+fn compact_amount(value: f32) -> String {
+    let s = chips(value);
+    if s.len() > 9 {
+        format!("{value:.4e}")
+    } else {
+        s
+    }
+}
+
+fn short_request(row: &Row) -> String {
+    row.percent
+        .map_or_else(|| "Current".into(), |p| format!("{}%", compact_amount(p)))
 }
 
 fn choices(row: &Row) -> String {
@@ -22,6 +38,53 @@ fn failure(issue: &Issue) -> &str {
     }
 }
 
+fn openings(ui: &Ui, p: Pos2, row: &Row) {
+    let above = p - vec2(0., 9.);
+    let below = p + vec2(0., 10.);
+    match row.choices.as_slice() {
+        [_, a, b] if chips(a.amount).len() <= 6 => {
+            let first = action_with(a, 1, chips).0;
+            let (second, tint) = action_with(b, 2, compact_amount);
+            label(ui, above, format!("Check · {first}"), 13., TEXT);
+            label(ui, below, second, 14., tint);
+        }
+        actions if actions.len() > 2 => {
+            label(
+                ui,
+                p,
+                format!("Check + {} bets", actions.len() - 1),
+                14.,
+                TEXT,
+            );
+        }
+        actions => {
+            for (j, a) in actions.iter().enumerate() {
+                let (s, c) = action_with(a, j, compact_amount);
+                label(ui, if j == 0 { above } else { below }, s, 14., c);
+            }
+        }
+    }
+}
+
+fn interval(ui: &Ui, track: Rect, scale: [f64; 2], m: &Measurement, value: f64, color: Color32) {
+    let [low, high] = scale;
+    let y = track.center().y;
+    let tick = |amount: f64| {
+        let fraction = if high > low {
+            ((amount - low) / (high - low)) as f32
+        } else {
+            0.5
+        };
+        pos2(lerp(track.x_range(), fraction), y - 9.)
+    };
+    let painter = ui.painter();
+    painter.hline(track.x_range(), y - 9., Stroke::new(2., LINE));
+    painter.line_segment([tick(m.lower), tick(m.upper)], Stroke::new(5., BLUE));
+    painter.circle_filled(tick(value), 4., color);
+    let range = format!("{} – {}", number(m.lower, 5), number(m.upper, 5));
+    label(ui, pos2(track.left() - 5., y + 10.), range, 12., TEXT);
+}
+
 pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report) -> Option<usize> {
     let seat = report.seat as usize;
     let name = ["OOP", "IP"][seat];
@@ -32,10 +95,10 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report) -> Option<usize> {
         Verdict::Separated(i) => {
             let row = &report.rows[i];
             let leader = match row.choices.as_slice() {
-                [_, bet] => action_with(bet, 1, chips).0,
-                _ => "Current menu".into(),
+                [_, bet] => action_with(bet, 1, compact_amount).0,
+                _ => format!("{} menu", short_request(row)),
             };
-            (format!("{leader} leads among these menus"), MINT)
+            (format!("{leader} leads in this test"), MINT)
         }
     };
     heading(ui, r.min + vec2(0., 12.), title, 18., tint);
@@ -96,57 +159,21 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report) -> Option<usize> {
                 if i % 2 == 0 {
                     ui.painter().rect_filled(tile, 6, WELL);
                 }
-                let mut title = request(row);
-                if title.len() > 10 {
-                    title = format!("Size {i}");
-                }
+                let title = short_request(row);
                 let mut top = y;
                 if row.same_as.is_some() {
                     top -= 9.;
                     label(ui, pos2(x + 8., y + 10.), "Reused", 13., MUTED);
                 }
                 heading(ui, pos2(x + 8., top), title, 14., color);
-                if row.choices.len() > 2 {
-                    label(
-                        ui,
-                        pos2(x + 95., y),
-                        format!("Check + {} bets", row.choices.len() - 1),
-                        14.,
-                        TEXT,
-                    );
-                } else {
-                    for (j, a) in row.choices.iter().enumerate() {
-                        let (s, c) = action_with(a, j, chips);
-                        label(ui, pos2(x + 95., y - 9. + 19. * j as f32), s, 14., c);
-                    }
-                }
+                openings(ui, pos2(x + 95., y), row);
                 match &row.result {
                     Ok(m) => {
                         let p = m.progress;
                         let v = p.ev[seat];
                         heading(ui, pos2(x + 224., y), number(v, 5), 14., color);
-                        let left = x + 316.;
-                        let end = target - 16.;
-                        let scale = |n| {
-                            if high > low {
-                                ((n - low) / (high - low)) as f32
-                            } else {
-                                0.5
-                            }
-                        };
-                        let tick = |n| pos2(lerp(left..=end, scale(n)), y - 9.);
-                        ui.painter()
-                            .hline(left..=end, y - 9., Stroke::new(2., LINE));
-                        ui.painter()
-                            .line_segment([tick(m.lower), tick(m.upper)], Stroke::new(5., BLUE));
-                        ui.painter().circle_filled(tick(v), 4., color);
-                        label(
-                            ui,
-                            pos2(x + 311., y + 10.),
-                            format!("{} – {}", number(m.lower, 5), number(m.upper, 5)),
-                            12.,
-                            TEXT,
-                        );
+                        let track = tile.with_min_x(x + 316.).with_max_x(target - 16.);
+                        interval(ui, track, [low, high], m, v, color);
                         let (state, c) = match m.stopped {
                             Stop::Target => ("Met", MINT),
                             Stop::Iterations => ("Round cap", GOLD),
@@ -163,7 +190,13 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report) -> Option<usize> {
                     }
                     Err(issue) => {
                         label(ui, pos2(x + 224., y - 9.), "Unmeasured", 14., GOLD);
-                        let msg: String = failure(issue).chars().take(40).collect();
+                        let msg = match issue {
+                            Issue::Failed(e) if e.contains("max_memory_mb") => {
+                                "Memory limit exceeded"
+                            }
+                            Issue::Failed(_) => "Solve failed · View for details",
+                            _ => failure(issue),
+                        };
                         label(ui, pos2(x + 224., y + 10.), msg, 12., MUTED);
                     }
                 }
@@ -175,68 +208,126 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report) -> Option<usize> {
     label(
         ui,
         r.left_bottom() + vec2(0., -32.),
-        format!("Dots show {name} EV from the start. Lines span the approximate value interval."),
+        if low.is_finite() {
+            format!(
+                "Dots show {name} EV from the start. Blue lines show approximate value intervals."
+            )
+        } else {
+            "No measured games. Choose View to see what stopped each solve.".into()
+        },
         14.,
         TEXT,
     );
     label(
         ui,
         r.left_bottom() + vec2(0., -9.),
-        format!(
-            "A lead must clear every other menu by {} bb. View a row to try it.",
-            number(report.tolerance, 6)
-        ),
+        if report.verdict == Verdict::Incomplete {
+            "Every distinct game must meet the gap target before we compare values.".into()
+        } else {
+            format!(
+                "A lead must clear every other menu by {} bb. Choose View for details.",
+                number(report.tolerance, 6)
+            )
+        },
         14.,
         MUTED,
     );
     detail
 }
 
+fn explain(ui: &mut Ui, report: &Report, i: usize) {
+    let row = &report.rows[i];
+    if i != 0 && !report.rows[0].choices.is_empty() {
+        ui.label(format!("Current (bb)    {}", choices(&report.rows[0])));
+    }
+    if !row.choices.is_empty() {
+        ui.colored_label(MINT, format!("This game (bb)    {}", choices(row)));
+    }
+    if let Some(j) = row.same_as {
+        ui.label(format!(
+            "Same legal game as {}. Its result was reused.",
+            request(&report.rows[j])
+        ));
+    }
+    ui.separator();
+    let m = match &row.result {
+        Ok(m) => m,
+        Err(issue) => {
+            let msg = failure(issue).replace("max_memory_mb", "the memory limit");
+            ui.colored_label(GOLD, format!("Unmeasured · {msg}"));
+            return;
+        }
+    };
+    let p = m.progress;
+    let seat = report.seat as usize;
+    let v = p.ev[seat];
+    let name = ["OOP", "IP"][seat];
+    ui.heading(format!("{name} EV from the start    {} bb", number(v, 8)));
+    if i != 0
+        && let Ok(reference) = &report.rows[0].result
+    {
+        let delta = v - reference.progress.ev[seat];
+        ui.label(format!(
+            "Change in measured EV from current    {delta:+.8} bb"
+        ));
+    }
+    ui.label(format!(
+        "Approximate value    {} to {} bb",
+        number(m.lower, 8),
+        number(m.upper, 8)
+    ));
+    ui.label("The low end is the pot minus the other player's best response. The high end is your best response. Both use the measured strategies and finite precision.");
+    let (stop, color) = match m.stopped {
+        Stop::Target => ("Target met", MINT),
+        Stop::Iterations => ("Round cap · target missed", GOLD),
+        Stop::Deadline => ("Time cap · target missed", GOLD),
+    };
+    ui.colored_label(
+        color,
+        format!(
+            "{stop}    ·    Gap {}% of pot    ·    Round {}",
+            number(p.exploitability_pct, 7),
+            p.iterations
+        ),
+    );
+    let mode = match m.storage {
+        Mode::Suits => "Shared suits",
+        Mode::Physical => "Separate suits",
+    };
+    ui.label(format!(
+        "{mode}    ·    {} learned bytes    ·    {} logical bytes (est.)",
+        bytes(m.payload_bytes),
+        bytes(m.estimated_bytes)
+    ));
+    ui.label(format!(
+        "{:.3} s at measurement. Peak app memory can be higher.",
+        p.seconds
+    ));
+    ui.label("Run this menu again in Solver lab to inspect OOP hands. Study stays unchanged.");
+}
+
 pub(super) fn details(ctx: &Context, report: &Report, i: usize) -> (bool, bool) {
     let row = &report.rows[i];
-    let seat = report.seat as usize;
-    let name = ["OOP", "IP"][seat];
+    let name = ["OOP", "IP"][report.seat as usize];
     let mut load = false;
     let frame = Frame::new().fill(PANEL).inner_margin(24).corner_radius(15);
-    let modal=Modal::new(Id::unique("Size detail")).frame(frame).show(ctx,|ui| {
-        ui.set_width(510.);
-        ui.spacing_mut().item_spacing.y=9.;
-        ui.heading(format!("{name} opening   ·   {}",request(row)));
-        ScrollArea::vertical().max_height(405.).show(ui,|ui| {
-            if i!=0 && !report.rows[0].choices.is_empty(){
-                ui.label(format!("Current (bb)    {}",choices(&report.rows[0])));
-            }
-            if !row.choices.is_empty(){ui.colored_label(MINT,format!("This game (bb)    {}",choices(row)));}
-            if let Some(j)=row.same_as {
-                ui.label(format!("Same legal game as {}. Its result was reused.",request(&report.rows[j])));
-            }
-            ui.separator();
-            match &row.result {
-                Ok(m)=>{
-                    let p=m.progress;
-                    let v=p.ev[seat];
-                    ui.heading(format!("{name} EV from the start    {} bb",number(v,8)));
-                    if i!=0 && let Ok(reference)=&report.rows[0].result {
-                        ui.label(format!("Change in profile EV from current    {:+.8} bb",v-reference.progress.ev[seat]));
-                    }
-                    ui.label(format!("Approximate value    {} to {} bb",number(m.lower,8),number(m.upper,8)));
-                    ui.label("The low end is the pot minus the other player's best response. The high end is your best response. Both use the measured strategies and finite precision.");
-                    let stop=match m.stopped{
-                        Stop::Target=>"Target met",
-                        Stop::Iterations=>"Round cap · target missed",
-                        Stop::Deadline=>"Time cap · target missed",
-                    };
-                    ui.colored_label(if m.stopped==Stop::Target{MINT}else{GOLD},format!("{stop}    ·    Gap {}% of pot    ·    {} rounds",number(p.exploitability_pct,7),p.iterations));
-                    ui.label(format!("{:.3} s at measurement    ·    {} learned    ·    {} logical estimate",p.seconds,bytes(m.payload_bytes),bytes(m.estimated_bytes)));
-                    ui.label("The estimate excludes process overhead. Run this menu again in Solver lab to inspect individual hands. Study stays unchanged.");
+    let modal = Modal::new(Id::unique("Size detail"))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(510.);
+            ui.spacing_mut().item_spacing.y = 9.;
+            ui.heading(format!("{name} opening   ·   {}", request(row)));
+            ScrollArea::vertical()
+                .max_height(405.)
+                .show(ui, |ui| explain(ui, report, i));
+            ui.horizontal(|ui| {
+                if row.result.is_ok() && ui.button("Use in single solve").clicked() {
+                    load = true;
                 }
-                Err(issue)=>{ui.colored_label(GOLD,format!("Unmeasured · {}",failure(issue)));}
-            }
+                if ui.button("Close").clicked() {
+                    ui.close();
+                }
+            });
         });
-        ui.horizontal(|ui|{
-            if row.result.is_ok() && ui.button("Use in single solve").clicked(){load=true;}
-            if ui.button("Close").clicked(){ui.close();}
-        });
-    });
     (modal.should_close() || load, load)
 }

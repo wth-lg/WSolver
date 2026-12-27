@@ -101,7 +101,7 @@ impl Lab {
         label(
             ui,
             p + vec2(244., 46.),
-            "Bet sizes (% pot)   ·   Up to 8",
+            format!("Bet sizes (% pot)   ·   Up to {MAX_SIZES}   ·   Enter to run"),
             14.,
             MUTED,
         );
@@ -143,7 +143,7 @@ impl Lab {
             ui,
             p + vec2(0., 116.),
             format!(
-                "{fixed} keeps its menu. Both players adapt. Bets at {threshold}% of the stack or more go all-in."
+                "{fixed} keeps its menu. Both players adapt. All-in threshold {threshold}% of stack."
             ),
             14.,
             MUTED,
@@ -180,14 +180,11 @@ impl Lab {
             label(
                 ui,
                 r.min + vec2(0., 50.),
-                "Latest measurements by request   ·   Provisional until the report returns",
+                "Provisional rounds. A step in progress can finish after the time limit.",
                 14.,
                 MUTED,
             );
             for (i, check) in checks.iter().enumerate() {
-                let Some(p) = check else {
-                    continue;
-                };
                 let y = r.top() + 82. + i as f32 * 30.;
                 let request = if i == 0 {
                     "Current".into()
@@ -195,6 +192,16 @@ impl Lab {
                     format!("Request {i}")
                 };
                 heading(ui, pos2(r.left(), y), request, 15., TEXT);
+                let Some(p) = check else {
+                    label(
+                        ui,
+                        pos2(r.left() + 132., y),
+                        "No measurement yet",
+                        14.,
+                        MUTED,
+                    );
+                    continue;
+                };
                 label(
                     ui,
                     pos2(r.left() + 132., y),
@@ -240,7 +247,7 @@ impl Lab {
             let steps = [
                 (
                     "What changes when you bet more?",
-                    "Run comparison to test the current menu against one opening size at a time. Each game keeps its raises, later streets and any separate all-in option.",
+                    "Run comparison to test one opening size at a time against the current menu. Raise rules, later streets and any separate all-in option stay the same.",
                 ),
                 (
                     "Read the starting value",
