@@ -9,6 +9,7 @@ use rayon::prelude::*;
 use std::{cmp::Ordering, collections::BTreeMap};
 
 pub mod deals;
+pub mod postflop;
 pub mod river;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

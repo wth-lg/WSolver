@@ -187,12 +187,7 @@ impl Shelf {
                             ui.memory_mut(|m| m.request_focus(id));
                         }
                         let area = rect(x, y + 132., r.width(), 32.);
-                        if setup.limits.compact.is_some() {
-                            *include = false;
-                            heading(ui, area.left_center(), "Compact solver · Setup only", 15., TEXT);
-                            paragraph(ui, area.with_min_y(area.bottom()+4.).with_max_y(area.bottom()+50.),
-                                "Opening this spot solves it again with the saved schedule and suit settings. Choose Native to save results.", MUTED);
-                        } else if solution_option(ui, area, include, study) {
+                        if solution_option(ui, area, include, study) {
                             draft.error = None;
                         }
                         (if *include { "Save solution" } else { "Save" }, MINT)
@@ -391,7 +386,7 @@ impl Shelf {
 
 fn solution_option(ui: &mut Ui, area: Rect, include: &mut bool, study: Option<&Study>) -> bool {
     let mut changed = false;
-    if study.is_some() {
+    if let Some(study) = study {
         let mut row = ui.new_child(
             UiBuilder::new()
                 .max_rect(area)
@@ -403,6 +398,12 @@ fn solution_option(ui: &mut Ui, area: Rect, include: &mut bool, study: Option<&S
             .font(bold(15.))
             .color(TEXT);
         changed = row.checkbox(include, title).changed();
+        let (status, color) = if study.stopped == wsolver::Stop::Target {
+            ("Target met", MINT)
+        } else {
+            ("Provisional", GOLD)
+        };
+        right(ui, area.right_center(), status, 14., color);
     } else {
         *include = false;
         label(
