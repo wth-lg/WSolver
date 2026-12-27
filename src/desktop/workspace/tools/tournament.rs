@@ -1,12 +1,21 @@
-//! The engine is called on input and seat changes only. A rejected edit replaces
+//! The exact engine is called on input and seat changes only. A rejected edit replaces
 //! the previous table, including its comparison.
+mod large;
+
 use super::*;
 use wsolver::icm;
 
 // Ten nine-digit amounts plus separators fit in two compact lines.
 const LIST_BYTES: usize = 100;
 
+#[derive(Default)]
 pub(super) struct Tournament {
+    exact: Exact,
+    large: Option<large::Field>,
+    show_large: bool,
+}
+
+struct Exact {
     stacks: String,
     prizes: String,
     seats: [usize; 2],
@@ -19,7 +28,7 @@ struct Table {
     risk: Result<icm::AllIn, String>,
 }
 
-impl Default for Tournament {
+impl Default for Exact {
     fn default() -> Self {
         let stacks = "50,30,20".to_owned();
         let prizes = "60,40".to_owned();
@@ -65,6 +74,19 @@ fn calculate(stacks: &str, prizes: &str, seats: &mut [usize; 2]) -> Result<Table
 
 impl Tournament {
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        if self.show_large {
+            self.show_large = self
+                .large
+                .get_or_insert_with(large::Field::new)
+                .show(ui, body, gap);
+        } else {
+            self.exact.show(ui, body, gap, &mut self.show_large);
+        }
+    }
+}
+
+impl Exact {
+    fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, show_large: &mut bool) {
         let setup = body.with_max_y(body.top() + 74. + gap);
         panel(ui, setup);
         let area = setup.shrink(14.);
@@ -73,7 +95,16 @@ impl Tournament {
         let y = area.top();
         if button(
             ui,
-            rect(area.right() - 124., area.bottom() - 34., 124., 34.),
+            rect(area.right() - 214., area.bottom() - 34., 98., 34.),
+            "Large field",
+            Some(MINT),
+        ) {
+            *show_large = true;
+            ui.ctx().request_discard("Open large field");
+        }
+        if button(
+            ui,
+            rect(area.right() - 110., area.bottom() - 34., 110., 34.),
             "Reset example",
             None,
         ) {
