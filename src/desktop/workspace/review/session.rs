@@ -296,8 +296,14 @@ impl Table {
             }
             q.inspected = Some(i);
             q.open = false;
-        } else if modal.should_close() && !q.busy() && q.preview.take().is_none() {
-            q.open = q.retry.take().is_some() || q.view.back();
+        } else if modal.should_close() && !q.busy() {
+            if let Some(preview) = &mut q.preview {
+                if !preview.back() {
+                    q.preview = None;
+                }
+            } else {
+                q.open = q.retry.take().is_some() || q.view.back();
+            }
         }
     }
 }
