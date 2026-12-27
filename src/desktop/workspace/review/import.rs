@@ -96,7 +96,7 @@ impl Draft {
         paragraph(
             ui,
             rect(p.x, p.y + 41., r.width(), 58.),
-            "English PokerStars USD no-limit Hold’em cash hands only. All-ins need two players and one board. Nothing is saved.",
+            "English USD no-limit Hold’em cash. PokerStars or PokerCraft (HD/RC) with no fees beyond rake. One board. All-ins need two players. Nothing is saved.",
             MUTED,
         );
         let field = rect(p.x, p.y + 96., r.width(), 90.);

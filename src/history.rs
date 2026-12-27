@@ -1,9 +1,10 @@
-//! Local PokerStars USD cash histories. Hands use cents. Review uses big blinds.
+//! Local PokerStars and PokerCraft dollar cash histories. Hands use cents. Review uses big blinds.
 //! Only reconciled records contain a hand and review.
 pub mod analysis;
 pub mod batch;
 mod betting;
 mod parse;
+mod pokercraft;
 pub mod review;
 
 use serde::Serialize;
@@ -125,6 +126,17 @@ type Parsed<T> = Result<T, &'static str>;
 
 /// Import independently so an invalid block cannot change a neighboring hand.
 pub fn replay(input: &str) -> Vec<Record> {
+    if input.len() > wsolver::MAX_INPUT_BYTES {
+        return vec![Record {
+            line: 1,
+            id: None,
+            review: None,
+            outcome: Outcome::Error {
+                line_number: 1,
+                message: "history exceeds 1 MiB",
+            },
+        }];
+    }
     let mut records = Vec::new();
     let mut block = Vec::new();
     for (index, raw) in input.lines().enumerate() {
@@ -132,7 +144,9 @@ pub fn replay(input: &str) -> Vec<Record> {
         if line.is_empty() {
             continue;
         }
-        if line.starts_with("PokerStars ") && !block.is_empty() {
+        if !block.is_empty()
+            && (line.starts_with("PokerStars ") || line.starts_with("Poker Hand #"))
+        {
             records.push(parse::record(&block));
             block.clear();
         }
