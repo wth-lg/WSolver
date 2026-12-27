@@ -197,19 +197,36 @@ fn amount(ui: &Ui, p: Pos2, name: &str, amount: f32) {
     );
 }
 
+struct CallPrice {
+    cost: f32,
+    share: f64,
+    ends_betting: bool,
+}
+
+fn call_price(study: &Study, index: usize) -> Option<CallPrice> {
+    let node = &study.decisions[index];
+    let column = node.actions.iter().position(|a| a.kind == Kind::Call)?;
+    let cost = node.actions[column].amount;
+    Some(CallPrice {
+        cost,
+        share: f64::from(cost) / f64::from(node.pot + cost),
+        ends_betting: study.solved.tree().decisions()[index].choices[column].next == Next::Showdown,
+    })
+}
+
 fn price(ui: &Ui, r: Rect, study: &Study, index: usize) {
     ui.painter().rect_filled(r, 12, WELL);
     let node = &study.decisions[index];
     let native = &study.solved.tree().decisions()[index];
     let p = r.min + vec2(18., 25.);
     amount(ui, p, "Pot now", node.pot);
-    let (title, note) = if let Some(i) = node.actions.iter().position(|a| a.kind == Kind::Call) {
-        let cost = node.actions[i].amount;
+    let (title, note) = if let Some(call) = call_price(study, index) {
+        let cost = call.cost;
         let pot = node.pot + cost;
         amount(ui, p + vec2(130., 0.), "Extra to call", cost);
         amount(ui, p + vec2(260., 0.), "Pot if called", pot);
-        let share = percent(f64::from(cost) / f64::from(pot));
-        if native.choices[i].next == Next::Showdown {
+        let share = percent(call.share);
+        if call.ends_betting {
             (
                 format!("Break-even share   {share}"),
                 format!(
