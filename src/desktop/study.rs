@@ -1,3 +1,4 @@
+mod breakdown;
 mod compare;
 mod deal;
 mod explain;
@@ -29,6 +30,7 @@ pub struct Session {
     experiment: lock::Lab,
     explanation: Option<explain::Explanation>,
     picker: Option<deal::Picker>,
+    breakdown: Option<breakdown::Breakdown>,
     comparison: Option<Result<compare::Comparison, String>>,
 }
 
@@ -45,6 +47,7 @@ impl Session {
             experiment: lock::Lab::default(),
             explanation: None,
             picker: None,
+            breakdown: None,
             comparison: None,
         }
     }
@@ -89,6 +92,7 @@ impl Session {
     }
 
     pub fn toggle(&mut self) {
+        self.breakdown = None;
         self.comparison = None;
         self.explanation = None;
         self.practice.toggle(&self.study.decisions[self.node]);
@@ -105,6 +109,7 @@ impl Session {
         panel(ui, detail);
         let r = grid.shrink(if gap < 15. { 13. } else { 18. });
         if let Some(index) = path::show(ui, r, self) {
+            self.breakdown = None;
             self.comparison = None;
             self.explanation = None;
             self.node = index;
@@ -136,7 +141,7 @@ impl Session {
             self.selected = index;
         }
         legend(ui, r.with_min_y(matrix.bottom() + 14.), node);
-        let note = details(
+        let (note, space) = details(
             ui,
             detail.shrink(18.),
             node,
@@ -156,6 +161,7 @@ impl Session {
             return;
         }
         self.explain(ui, note);
+        self.hand_groups(ui, r, space);
         self.experiment.show(
             ui,
             detail.shrink(18.),
@@ -254,9 +260,15 @@ fn legend(ui: &Ui, r: Rect, node: &Decision) {
     } else {
         action_mix(ui, r, node);
     }
+    let narrow = r.width() < 510.;
     let line = ui.painter().text(
-        r.center_bottom() + vec2(12., -12.),
-        Align2::CENTER_CENTER,
+        r.right_bottom()
+            - if narrow {
+                vec2(0., 21.)
+            } else {
+                vec2(131., 12.)
+            },
+        Align2::RIGHT_CENTER,
         format!("Line  {}", reach(node.line_probability)),
         FontId::proportional(13.),
         MUTED,
@@ -269,7 +281,7 @@ fn legend(ui: &Ui, r: Rect, node: &Decision) {
     let count = node.hands.len();
     right(
         ui,
-        r.right_bottom() - vec2(0., 12.),
+        r.right_bottom() - vec2(0., if narrow { 5. } else { 12. }),
         if count == 1 {
             "1 live combo".into()
         } else {
@@ -342,7 +354,7 @@ fn details(
     node: &Decision,
     selected: &mut usize,
     lesson: Option<&Lesson>,
-) -> Rect {
+) -> (Rect, Rect) {
     let x = r.left();
     let y = r.top();
     let cell = node.hands[*selected].cell();
@@ -434,11 +446,14 @@ fn details(
         lesson.map_or("Pick a hand, then try Practice. A mix is harder to predict. EV is the average payoff in bb.", |l| l.focus),
         MUTED,
     );
-    note
+    let space = r
+        .with_min_y(table_top + 36. + node.actions.len() as f32 * 43.)
+        .with_max_y(note.top() - 8.);
+    (note, space)
 }
 
-fn ev_text(ev: f32) -> String {
-    let rounded = format!("{ev:.3}");
+fn ev_text(ev: impl Into<f64>) -> String {
+    let rounded = format!("{:.3}", ev.into());
     if rounded == "-0.000" {
         "0.000".into()
     } else {
