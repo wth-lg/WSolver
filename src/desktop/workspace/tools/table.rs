@@ -1,5 +1,6 @@
 mod play;
 mod prizes;
+mod sampled;
 mod setup;
 
 use crate::desktop::paint::*;
@@ -16,34 +17,34 @@ use std::{
     time::Duration,
 };
 
-struct Job {
+struct Job<T> {
     cancel: Arc<AtomicBool>,
-    handle: JoinHandle<Result<Study, String>>,
+    handle: JoinHandle<Result<T, String>>,
 }
 
 #[derive(Default)]
 pub(super) struct Table {
     draft: Draft,
     payouts: Payouts,
-    screen: Screen,
+    screen: Screen<Study>,
+    wide: sampled::Wide,
+    sampling: bool,
     editing: bool,
 }
 
 #[derive(Default)]
-enum Screen {
+enum Screen<T> {
     #[default]
     First,
-    Running(Job),
-    Ready(Box<Study>),
+    Running(Job<T>),
+    Ready(Box<T>),
     Edited,
     Error(String),
 }
 
 impl Drop for Table {
     fn drop(&mut self) {
-        if let Screen::Running(job) = &self.screen {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
+        self.screen.stop();
     }
 }
 
@@ -62,33 +63,37 @@ impl Table {
             _ => None,
         };
         let draft = self.draft.clone();
+        self.screen = Screen::launch(move |flag| {
+            let mut study = draft.solve(prizes.as_deref(), flag)?;
+            if let Some(position) = resume {
+                study.resume(position)?;
+            }
+            Ok(study)
+        });
+        self.editing = false;
+    }
+}
+
+impl<T: Send + 'static> Screen<T> {
+    fn launch(task: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
-        self.screen = match thread::Builder::new()
+        match thread::Builder::new()
             .name("preflop table".into())
-            .spawn(move || {
-                let mut study = draft.solve(prizes.as_deref(), &flag)?;
-                if let Some(position) = resume {
-                    study.resume(position)?;
-                }
-                Ok(study)
-            }) {
+            .spawn(move || task(&flag))
+        {
             Ok(handle) => Screen::Running(Job { cancel, handle }),
             Err(_) => Screen::Error("Could not start the table worker. Try again.".into()),
-        };
-        self.editing = matches!(self.screen, Screen::Error(_));
+        }
     }
 
-    fn poll(&mut self) {
-        if matches!(&self.screen, Screen::First) {
-            self.start(false);
-        }
-        if matches!(&self.screen, Screen::Running(job) if job.handle.is_finished()) {
-            let Screen::Running(job) = std::mem::take(&mut self.screen) else {
+    fn running(&mut self, ui: &Ui, row: Rect, area: Rect, title: &str) -> bool {
+        if matches!(self, Screen::Running(job) if job.handle.is_finished()) {
+            let Screen::Running(job) = std::mem::take(self) else {
                 unreachable!()
             };
             let result = job.handle.join();
-            self.screen = if job.cancel.load(Ordering::Relaxed) {
+            *self = if job.cancel.load(Ordering::Relaxed) {
                 Screen::Error("Stopped. Edit your setup or run it again.".into())
             } else {
                 match result {
@@ -100,25 +105,10 @@ impl Table {
                     Err(_) => Screen::Error("Table study stopped unexpectedly.".into()),
                 }
             };
-            self.editing = matches!(self.screen, Screen::Error(_));
         }
-    }
-
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
-        self.poll();
-        let ui = &mut ui.new_child(UiBuilder::new().id_salt("preflop table").max_rect(body));
-        let row = body.with_max_y(body.top() + 34.);
-        let area = body.with_min_y(row.bottom() + gap);
         let end = row.with_min_x(row.right() - 124.);
-        label(
-            ui,
-            pos2(row.left() + 648., row.center().y),
-            "Betting ends preflop.",
-            14.,
-            MUTED,
-        );
-        if let Screen::Running(job) = &self.screen {
-            heading(ui, row.left_center(), "Building exact study…", 17., TEXT);
+        if let Screen::Running(job) = self {
+            heading(ui, row.left_center(), title, 17., TEXT);
             if job.cancel.load(Ordering::Relaxed) {
                 label(ui, end.left_center(), "Stopping…", 15., GOLD);
             } else if button(ui, end, "Cancel", Some(GOLD)) {
@@ -140,8 +130,53 @@ impl Table {
                 MUTED,
             );
             ui.ctx().request_repaint_after(Duration::from_millis(32));
+            return true;
+        }
+
+        false
+    }
+
+    fn stop(&self) {
+        if let Self::Running(job) = self {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Table {
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        let ui = &mut ui.new_child(UiBuilder::new().id_salt("preflop table").max_rect(body));
+        let row = body.with_max_y(body.top() + 34.);
+        let area = body.with_min_y(row.bottom() + gap);
+        let end = row.with_min_x(row.right() - 124.);
+
+        if self.sampling {
+            if self.wide.show(ui, row, area, gap) {
+                self.sampling = false;
+                ui.ctx().request_discard("Return to exact table");
+            }
             return;
         }
+        if matches!(self.screen, Screen::First) {
+            self.start(false);
+        }
+        if self.screen.running(ui, row, area, "Building exact study…") {
+            return;
+        }
+        self.editing |= matches!(self.screen, Screen::Error(_));
+        let wide = rect(row.left() + 630., row.top(), 126., 34.);
+        if button(ui, wide, "Wide ranges", None) {
+            self.sampling = true;
+            ui.ctx().request_discard("Open sampled table");
+            return;
+        }
+        label(
+            ui,
+            wide.right_center() + vec2(10., 0.),
+            "Preflop only",
+            14.,
+            MUTED,
+        );
         for (i, title) in ["Shove or fold", "Unequal stacks", "Bubble"]
             .into_iter()
             .enumerate()
@@ -196,7 +231,8 @@ impl Table {
             } else {
                 None
             };
-            let (changed, run) = self.draft.edit(ui, area, gap, error, &mut self.payouts);
+            let training = setup::Training::Exact(&mut self.payouts);
+            let (changed, run) = self.draft.edit(ui, area, gap, error, training);
             if changed {
                 self.draft.preset = None;
                 self.screen = Screen::Edited;
