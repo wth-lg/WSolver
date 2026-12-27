@@ -18,6 +18,7 @@ pub(super) struct Grader {
     result: Option<Reply>,
     job: Option<Receiver<Reply>>,
     retired: bool,
+    demo: bool,
     defaults: bool,
     reset_editors: bool,
 }
@@ -30,6 +31,7 @@ impl Grader {
 
     pub fn reset(&mut self, demo: bool) {
         self.invalidate();
+        self.demo = demo;
         self.defaults = demo;
         self.reset_editors = true;
         self.ranges = if demo {
@@ -40,7 +42,18 @@ impl Grader {
         };
     }
 
-    fn poll(&mut self) {
+    pub fn restore(&mut self, a: &Assumptions) {
+        if self.ranges[0] != a.oop_range || self.ranges[1] != a.ip_range {
+            self.ranges = [a.oop_range.clone(), a.ip_range.clone()];
+            self.defaults = false;
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn poll(&mut self) {
         let Some(rx) = &self.job else { return };
         let result = match rx.try_recv() {
             Ok(value) => value,
@@ -85,16 +98,21 @@ impl Grader {
         r: Rect,
         hand: &Hand,
         review: &Review,
-        cursor: Cursor,
-        demo: bool,
+        hit: filter::Hit,
+        queue: &mut session::Queue,
     ) {
-        self.poll();
+        let cursor = hit.cursor;
         let x = r.left();
         let y = r.top();
         let w = r.width();
         heading(ui, pos2(x, y + 15.), "Decision analysis", 20., TEXT);
         let frame = &hand.streets[cursor.street];
-        let Some(d) = review.decisions.iter().find(|d| Cursor::at(d) == cursor) else {
+        let Some((index, d)) = review
+            .decisions
+            .iter()
+            .enumerate()
+            .find(|(_, d)| Cursor::at(d) == cursor)
+        else {
             let reason = review
                 .omissions
                 .iter()
@@ -119,13 +137,17 @@ impl Grader {
             15.,
             TEXT,
         );
+        let queued = queue.index(hit.index, index).is_some();
         if self.defaults {
             right(ui, pos2(r.right(), y + 88.), "Sample", 13., GOLD);
-        } else if demo
+        } else if self.demo
             && d.street == Street::River
             && editor_link(ui, pos2(r.right(), y + 88.), "Reset", "review ranges")
         {
             self.reset(true);
+            if queued {
+                queue.invalidate();
+            }
         }
         let reset_editors = std::mem::take(&mut self.reset_editors);
         for (i, (title, seat, role)) in [
@@ -181,6 +203,9 @@ impl Grader {
             if rejected || response.changed() {
                 self.defaults = false;
                 self.invalidate();
+                if queued {
+                    queue.invalidate();
+                }
                 if rejected || self.ranges[i].len() > LIMIT {
                     self.ranges[i].clear();
                     self.result =
@@ -189,7 +214,11 @@ impl Grader {
             }
         }
         let btn = rect(x, y + 251., w, 39.);
-        if self.job.is_some() {
+        if queue.busy() {
+            if button(ui, btn, "Session in progress…", None) {
+                queue.open = true;
+            }
+        } else if self.busy() {
             ui.painter().rect_filled(btn, 8, WELL);
             ui.painter().text(
                 btn.center(),
@@ -202,9 +231,26 @@ impl Grader {
                 bold(14.),
                 MINT,
             );
-        } else if button(ui, btn, "Grade decision", Some(MINT)) {
-            self.start(ui.ctx(), d);
-            ui.ctx().request_repaint();
+        } else {
+            if button(
+                ui,
+                btn.with_max_x(btn.center().x - 4.),
+                "Grade decision",
+                Some(MINT),
+            ) {
+                self.start(ui.ctx(), d);
+                ui.ctx().request_repaint();
+            }
+            let title = if queued {
+                "Update queue"
+            } else {
+                "Queue decision"
+            };
+            if button(ui, btn.with_min_x(btn.center().x + 4.), title, None)
+                && let Err(e) = queue.save(hit.index, index, &self.ranges)
+            {
+                self.result = Some(Err(e));
+            }
         }
         let body = r.with_min_y(y + 308.);
         match &self.result {
