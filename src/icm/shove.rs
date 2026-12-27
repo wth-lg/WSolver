@@ -3,6 +3,9 @@
 //! All values are changes from before posting. ICM with idle seats can be
 //! general-sum. Measured unilateral gains describe this profile only.
 
+mod bounty;
+pub use bounty::BountyReport;
+
 use chop_solver::{
     equity::{BOARDS, combo_index, equities},
     range::{Combo, parse_range},
@@ -101,23 +104,41 @@ struct Prices {
     win: [f64; 2],
     loss: [f64; 2],
     scale: f64,
+    check_units: bool,
+}
+
+impl Prices {
+    fn units(&self, value: f64, mass: f64) -> Result<f64, String> {
+        let amount = value / mass * self.scale;
+        // A positive gain rounded to zero would incorrectly meet a zero target.
+        if self.check_units && value != 0. && !amount.is_normal() {
+            return Err("bounty result is out of range in prize units".into());
+        }
+        Ok(amount)
+    }
 }
 
 impl Spot<'_> {
-    fn prices(&self) -> Result<Prices, String> {
+    fn risk(&self) -> Result<f64, String> {
         let [a, b] = self.active;
         if a == b || a >= self.stacks.len() || b >= self.stacks.len() {
             return Err("select two distinct active seats".into());
         }
+        let risk = self.stacks[a].min(self.stacks[b]);
+        if self.posts.iter().any(|&p| !(p >= 0. && p < risk)) {
+            return Err("posts must be nonnegative and below the smaller active stack".into());
+        }
+        Ok(risk)
+    }
+
+    fn prices(&self) -> Result<Prices, String> {
+        let risk = self.risk()?;
+        let [a, b] = self.active;
         let prizes = match self.utility {
             Utility::Chips => &[1.][..],
             Utility::Icm(p) => p,
         };
         let field = super::calculate(self.stacks, prizes)?;
-        let risk = self.stacks[a].min(self.stacks[b]);
-        if self.posts.iter().any(|&p| !(p >= 0. && p < risk)) {
-            return Err("posts must be nonnegative and below the smaller active stack".into());
-        }
         // Normalize before multiplying by board counts or range weights.
         // With only a first-place premium, every transfer is linear in chips.
         let floor = field.payouts[self.stacks.len() - 1];
@@ -162,6 +183,7 @@ impl Spot<'_> {
             win: transfer(risk)?,
             loss: transfer(-risk)?,
             scale,
+            check_units: false,
         })
     }
 }
@@ -277,18 +299,28 @@ impl Policy {
         (ev, gain)
     }
 
-    fn report(&self, combos: &[Combo], fold: f64, mass: f64, scale: f64) -> Vec<Hand> {
+    fn report(
+        &self,
+        combos: &[Combo],
+        fold: f64,
+        mass: f64,
+        prices: &Prices,
+    ) -> Result<Vec<Hand>, String> {
         combos
             .iter()
             .enumerate()
             .map(|(i, &combo)| {
                 let v = self.values[i];
-                Hand {
+                Ok(Hand {
                     combo,
                     reach: v.reach / mass,
                     frequency: self.average[i],
-                    ev: (v.reach > 0.).then(|| [fold * scale, v.play / v.reach * scale]),
-                }
+                    ev: if v.reach > 0. {
+                        Some([fold * prices.scale, prices.units(v.play, v.reach)?])
+                    } else {
+                        None
+                    },
+                })
             })
             .collect()
     }
@@ -300,6 +332,15 @@ impl Policy {
 /// At most 1326² deals (24 bytes each), plus linear buffers and the shared
 /// preflop table. No sampling or allocations during training.
 pub fn solve(spot: Spot<'_>, limits: Limits, cancel: &AtomicBool) -> Result<Report, String> {
+    train(spot, limits, cancel, || spot.prices()).map(|(report, _)| report)
+}
+
+fn train(
+    spot: Spot<'_>,
+    limits: Limits,
+    cancel: &AtomicBool,
+    prices: impl FnOnce() -> Result<Prices, String>,
+) -> Result<(Report, Prices), String> {
     let start = Instant::now();
     if !(1..=100_000).contains(&limits.iterations)
         || limits.time.is_zero()
@@ -314,7 +355,7 @@ pub fn solve(spot: Spot<'_>, limits: Limits, cancel: &AtomicBool) -> Result<Repo
     if spot.ranges.iter().any(|r| r.len() > 65536) {
         return Err("each range is limited to 65536 bytes".into());
     }
-    let prices = spot.prices()?;
+    let prices = prices()?;
     let open = parse_range(spot.ranges[0], &[])?;
     let reply = parse_range(spot.ranges[1], &[])?;
     let pairs = deals(&open, &reply, &prices)?;
@@ -341,8 +382,8 @@ pub fn solve(spot: Spot<'_>, limits: Limits, cancel: &AtomicBool) -> Result<Repo
             call_values(&pairs, &shove.average, &mut call.values);
             let (a, ga) = shove.measure(prices.fold[0]);
             let (b, gb) = call.measure(prices.steal[1]);
-            let units = |x: f64| x / mass * prices.scale;
-            let gain = [units(ga), units(gb)];
+            let units = |x: f64| prices.units(x, mass);
+            let gain = [units(ga)?, units(gb)?];
             let gap = gain[0].max(gain[1]);
             if finished || gap <= limits.target {
                 let folded: f64 = shove
@@ -351,14 +392,14 @@ pub fn solve(spot: Spot<'_>, limits: Limits, cancel: &AtomicBool) -> Result<Repo
                     .zip(&shove.average)
                     .map(|(v, &p)| v.reach * (1. - p))
                     .sum();
-                return Ok(Report {
+                let report = Report {
                     units: match spot.utility {
                         Utility::Chips => Units::Chips,
                         Utility::Icm(_) => Units::Prize,
                     },
-                    shove: shove.report(&open, prices.fold[0], mass, prices.scale),
-                    call: call.report(&reply, prices.steal[1], mass, prices.scale),
-                    ev: [units(a), units(b + folded * prices.fold[1])],
+                    shove: shove.report(&open, prices.fold[0], mass, &prices)?,
+                    call: call.report(&reply, prices.steal[1], mass, &prices)?,
+                    ev: [units(a)?, units(b + folded * prices.fold[1])?],
                     gain,
                     gap,
                     stop: stop.unwrap_or(if gap <= limits.target {
@@ -368,7 +409,8 @@ pub fn solve(spot: Spot<'_>, limits: Limits, cancel: &AtomicBool) -> Result<Repo
                     }),
                     iterations: t,
                     elapsed: start.elapsed(),
-                });
+                };
+                return Ok((report, prices));
             }
         }
         t += 1;
