@@ -1,4 +1,4 @@
-use super::{Board, Outcome, Progress, Schedule, Trainer};
+use super::{Board, Method, Outcome, Progress, Trainer};
 use chop_solver::{
     cards::card_name,
     solve::{ComboReport, NodeReport},
@@ -29,7 +29,8 @@ pub(super) struct Reports {
 }
 
 impl Trainer {
-    /// Logical peak including two snapshots and compatible-mass scratch.
+    /// Standard run including two snapshots and compatible-mass scratch.
+    /// Use [Self::estimated_bytes_for] for a predictive run.
     /// Same exclusions as [Self::estimated_bytes].
     pub fn estimated_bytes_with_reports(&self) -> usize {
         let widths = self.initial.each_ref().map(Vec::len);
@@ -56,24 +57,18 @@ impl Trainer {
     /// reach into zero in the f32 report. Rescale the input range in that case.
     pub fn run_with_reports(
         mut self,
-        schedule: Schedule,
+        method: impl Into<Method>,
         cancel: &AtomicBool,
         notify: impl FnMut(Progress),
     ) -> Result<ReportedOutcome, String> {
-        self.clock.check(cancel)?;
-        let bytes = self.estimated_bytes_with_reports();
-        if bytes > self.layout.tree().spot().max_memory_mb << 20 {
-            return Err(format!(
-                "compact training with reports needs {bytes} bytes, above max_memory_mb"
-            ));
-        }
-        self.estimated_bytes = bytes;
+        let method = method.into();
+        self.prepare_run(method, true, cancel)?;
         let mut reports = Reports {
             completed: self.snapshot(cancel)?,
             pending: self.snapshot(cancel)?,
             mass: vec![0.; self.initial[0].len().max(self.initial[1].len())],
         };
-        let outcome = self.run_inner(schedule, cancel, notify, Some(&mut reports))?;
+        let outcome = self.run_inner(method, cancel, notify, Some(&mut reports))?;
         Ok(ReportedOutcome {
             outcome,
             nodes: reports.completed,
@@ -181,7 +176,7 @@ fn facing_a_check_raise_charges_the_prior_bet_and_removes_blockers() {
     let cancel = AtomicBool::new(false);
     let reports = Trainer::new(spot, &cancel)
         .unwrap()
-        .run_with_reports(Schedule::Stock, &cancel, |_| {})
+        .run_with_reports(super::Schedule::Stock, &cancel, |_| {})
         .unwrap();
     let decision = reports
         .outcome
