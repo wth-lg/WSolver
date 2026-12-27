@@ -1,8 +1,8 @@
 # Which CFR research helps you study a hand?
 
-**It’s worth comparing CFR methods on the same spot.** Look for the one that reaches
-your target gap sooner and fits in memory. Fewer rounds can still take more time. A river
-and a wide flop can favor different rules.
+**Start with Stock, then compare on your own spot.** In a [nine-method Mac comparison](compact-experiment.md),
+all three predictors reached the target sooner than Stock on a small river.
+On a turn with raises, Stock took less time and used less memory for its tables.
 
 Take [queens facing a pot-sized bet](README.md#why-queens-sometimes-call). If two runs
 disagree on how often to call, compare the values of calling and folding. Near a tie,
@@ -101,7 +101,7 @@ Choose one in [Compact Study](local-tools.md#choose-a-study-solver) or run two i
 [Solver lab](local-tools.md#compare-training-methods).
 
 For DCFR+, WSolver follows [Xu et al., Table 1](https://arxiv.org/html/2404.13891v2#S2.T1) and keeps `n^1.5 / (n^1.5 + 1)` of old regret.
-The [authors’ Python code](https://github.com/rpSebastian/PDCFRPlus/blob/d81089530a2a14dc3318984c828393ebcea139ee/pdcfrplus/cfr/dcfr_plus.py#L9) uses `n^1.5 + 1.5` in the denominator. At the start of round
+The [authors’ Python code](https://github.com/rpSebastian/PDCFRPlus/blob/d81089530a2a14dc3318984c828393ebcea139ee/pdcfrplus/cfr/dcfr_plus.py#L10) uses `n^1.5 + 1.5` in the denominator. At the start of round
 two, WSolver keeps 50% and that code keeps 40%.
 
 ### What does Compact predict?
@@ -109,7 +109,7 @@ two, WSolver keeps 50% and that code keeps 40%.
 Run [`compare-cfr`](compare-cfr.md) with `--predictive` to add three local rules.
 With queens facing a bet, the forecast asks whether calling will again do
 better or worse than your current mix on the next training pass. It uses the
-last counterfactual regret at this decision. It has no read on the bettor.
+last counterfactual regret at this decision. It never predicts the bettor’s cards.
 
 [Compact updates](https://github.com/wth-lg/WSolver/blob/84c70ebf2c74a0561ceeea44036e074b8a2b4620/src/postflop/update.rs#L193-L239)
 two separate scores for each action. Start both at zero. In round `t` (starting
@@ -121,15 +121,16 @@ counterfactual value minus the value of the mix just played.
    scores in proportion to their size, or play uniformly if all are zero,
    then apply locks. The extra signal stays out of the observed total.
 
-[Out of position updates first](https://github.com/wth-lg/WSolver/blob/84c70ebf2c74a0561ceeea44036e074b8a2b4620/src/postflop/train.rs#L447-L491).
-The second seat sees the first seat’s new mix. Each seat adds the policy it
-actually played to its average, weighted by its own reach. Scaling the old
-sum by `(n/t)^γ` before each addition gives round `t` weight `t^γ`.
+[The out-of-position player updates first](https://github.com/wth-lg/WSolver/blob/84c70ebf2c74a0561ceeea44036e074b8a2b4620/src/postflop/train.rs#L447-L491).
+The second player sees the first player’s new mix. Each player averages the
+strategies they actually played, weighted by the chance their own choices
+would bring them here. Scaling the old sum by `(n/t)^γ` before each addition
+gives round `t` relative weight `t^γ`.
 
 | [Local rule](https://github.com/wth-lg/WSolver/blob/84c70ebf2c74a0561ceeea44036e074b8a2b4620/src/postflop/update.rs#L157-L182) | Keep factor `k(s)` | Signal `λ` | Average exponent `γ` | When to try it |
 | --- | --- | ---: | ---: | --- |
 | PCFR+ | 1 | 1 | 2 | Start here to try a full forecast without discounting past regret. |
-| PDCFR+ | `s^2.3 / (s^2.3 + 1)` | 1 | 5 | Try [Xu’s settings](https://arxiv.org/html/2404.13891v2#S2.T1) to give recent play more weight. |
+| PDCFR+ | `s^2.3 / (s^2.3 + 1)` | 1 | 5 | Try [Xu’s settings](https://arxiv.org/html/2404.13891v2#S5.SS2) to give recent play more weight. |
 | Half | 1 | 0.5 | 2 | Compare with PCFR+ to isolate a weaker forecast. |
 
 Half is experimental. It keeps PCFR+’s quadratic average of played policies.
@@ -204,6 +205,7 @@ weigh the potential gain against the cost of a wrong model.
 
 ## How to compare fairly on this Mac
 
+The [Compact comparison](compact-experiment.md#repeat-the-comparison) shows how to run all nine methods.
 The [alpha experiment](mac-experiment.md) timed separate Chop builds on one spot per street.
 It predates Compact. Both variable schedules passed earlier on the flop. Stock had the
 lowest river median. Compact checks after round one, every tenth round and at the limit.
