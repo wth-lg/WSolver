@@ -1,10 +1,12 @@
-//! Compare Hold'em turn or river cards after a completed betting line.
+//! Hold'em chance reports. See [flops] for preflop ranges.
+//! [runouts] compares turn or river cards after a completed betting line.
 //!
 //! Probabilities and exact showdown equities condition on the parent reports,
 //! even if the parent missed its target. Optional strategies are fresh solves
 //! at the next street's root. They can differ from the parent's continuation.
 
 mod count;
+pub mod flops;
 mod strategy;
 
 use crate::{
