@@ -2,11 +2,11 @@ use super::{Plan, Report, Tree};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 impl Report {
-    // In-process identity, never serialized. Actions alone miss antes, odd-chip
-    // order and short calls that change terminal payoffs on an identical line.
+    // In-process identity, never serialized. Identical actions can leave
+    // different stacks behind or change payouts through antes and odd-chip order.
     pub(in crate::table::sampled) fn identity_for(&self, tree: &Tree) -> u64 {
         let mut tag = DefaultHasher::new();
-        (tree.button, tree.ante, tree.seats).hash(&mut tag);
+        (tree.button, tree.ante, &tree.stacks).hash(&mut tag);
         for s in &tree.states {
             (
                 s.bets,
@@ -45,37 +45,48 @@ impl Report {
     }
 
     pub(super) fn validate(&self, plan: &Plan, ranges: &[Vec<(u16, f32)>]) -> Result<(), String> {
-        if self.decisions.len() != plan.branches.len() {
-            return Err("The profile has a different number of decisions.".into());
-        }
-        for (d, b) in self.decisions.iter().zip(&plan.branches) {
-            let node = plan.tree.node(b.node).unwrap();
-            if d.node != b.node
-                || d.actor != b.actor
-                || d.hands.len() != b.hands
-                || d.actions.len() != b.len
+        self.validate_profile(plan.tree, ranges)
+    }
+
+    // Conditioning needs the same checks without allocating a training plan.
+    pub(in crate::table::sampled) fn validate_profile(
+        &self,
+        tree: &Tree,
+        ranges: &[Vec<(u16, f32)>],
+    ) -> Result<(), String> {
+        let mismatch = "The profile has a different number of decisions.";
+        let mut decisions = self.decisions.iter();
+        for i in 0..tree.node_count() {
+            let node = tree.node(i).unwrap();
+            let Some(actor) = node.actor() else { continue };
+            let d = decisions.next().ok_or(mismatch)?;
+            let len = node.choices().len();
+            if d.node != i
+                || d.actor != actor
+                || d.hands.len() != ranges[actor].len()
+                || d.actions.len() != len
                 || !node.choices().map(|(a, _)| a).eq(d.actions.iter().copied())
             {
-                return Err(format!(
-                    "Decision {} does not match the training tree.",
-                    b.node
-                ));
+                return Err(format!("Decision {} does not match the training tree.", i));
             }
-            for (h, &(id, _)) in d.hands.iter().zip(&ranges[b.actor]) {
+            for (h, &(id, _)) in d.hands.iter().zip(&ranges[actor]) {
                 let p = &h.strategy;
                 if h.combo != id
-                    || p.len() != b.len
+                    || p.len() != len
                     || p.iter().any(|x| !(0.0..=1.0).contains(x))
                     || (p.iter().sum::<f64>() - 1.).abs() > 1e-12
                 {
                     return Err(format!(
                         "Invalid combo or action probabilities at node {}.",
-                        b.node
+                        i
                     ));
                 }
             }
         }
-        if self.identity != self.identity_for(plan.tree) {
+        if decisions.next().is_some() {
+            return Err(mismatch.into());
+        }
+        if self.identity != self.identity_for(tree) {
             return Err("Use the original tree and unmodified training report.".into());
         }
         Ok(())

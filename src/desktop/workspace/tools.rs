@@ -21,6 +21,7 @@ pub(super) enum Tool {
     Three,
     Omaha,
     OmahaRiver,
+    OmahaLesson,
     Lab,
 }
 
@@ -40,6 +41,9 @@ pub(super) struct Tools {
 impl Tools {
     pub(super) fn select(&mut self, tool: Tool) {
         self.active = tool;
+        if tool == Tool::OmahaLesson {
+            self.omaha.lesson.focus_prompt = true;
+        }
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
@@ -62,8 +66,9 @@ impl Tools {
                 strip.height(),
             );
             let response = hit(ui, tab, ("tool", name));
-            let active =
-                self.active == tool || (tool == Tool::Omaha && self.active == Tool::OmahaRiver);
+            let active = self.active == tool
+                || (tool == Tool::Omaha
+                    && matches!(self.active, Tool::OmahaRiver | Tool::OmahaLesson));
             response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
             if response.clicked() && !active {
                 self.select(tool);
@@ -88,16 +93,24 @@ impl Tools {
             Tool::Preflop => "HU chip EV in bb. No limps, flats, postflop or ICM.",
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
             Tool::Table => self.table.caption(),
-            Tool::Omaha | Tool::OmahaRiver => {
-                for (tool, name, offset, width) in [
-                    (Tool::Omaha, "Explore streets", 0., 125.),
-                    (Tool::OmahaRiver, "Quick river", 133., 102.),
+            Tool::Omaha | Tool::OmahaRiver | Tool::OmahaLesson => {
+                // Keep the two other destinations in the space beside the tool tabs.
+                let mut left = x + gap;
+                for (tool, name, width) in [
+                    (Tool::Omaha, "Explore streets", 125.),
+                    (Tool::OmahaLesson, "Try Omaha", 102.),
+                    (Tool::OmahaRiver, "Quick river", 102.),
                 ] {
-                    let r = rect(x + gap + offset, strip.top(), width, strip.height());
-                    if button(ui, r, name, (tool == self.active).then_some(MINT)) {
+                    if self.active == tool {
+                        continue;
+                    }
+                    let r = rect(left, strip.top(), width, strip.height());
+                    if omaha::lesson::action(ui, r, name, tool == Tool::OmahaLesson) {
                         self.select(tool);
                         ui.ctx().request_discard("Switch Omaha mode");
+                        return;
                     }
+                    left += width + 8.;
                 }
                 ""
             }
@@ -132,6 +145,7 @@ impl Tools {
             Tool::Omaha | Tool::OmahaRiver => {
                 self.omaha.show(ui, body, gap, self.active == Tool::Omaha)
             }
+            Tool::OmahaLesson => self.omaha.lesson.show(ui, body, gap),
             Tool::Lab => self.lab.get_or_insert_default().show(ui, body, study),
         }
     }

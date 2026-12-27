@@ -1,10 +1,27 @@
 use chop_solver::{cards::Card, eval::evaluate};
 use std::cmp::Ordering;
-use wsolver::{equity::Outcome, navigation::Solved};
+use wsolver::{
+    equity::Outcome,
+    navigation::{
+        Solved,
+        distribution::{Distribution, Hand},
+    },
+};
 
 pub(super) struct Odds {
     pub hands: usize,
     pub outcome: Outcome,
+}
+
+// The board is already excluded. Fixing hero leaves only the opponent's
+// own reach among compatible hands. Marginals would count blockers twice.
+pub(super) fn compatible<'a>(
+    deals: &'a Distribution<'_>,
+    hero: [Card; 2],
+) -> impl Iterator<Item = &'a Hand> {
+    deals.hands[1 - deals.decision.player]
+        .iter()
+        .filter(move |other| other.reach > 0. && !hero.iter().any(|&c| other.combo.holds(c)))
 }
 
 pub(super) fn calculate(
@@ -21,15 +38,10 @@ pub(super) fn calculate(
     cards[..board.len()].copy_from_slice(board);
     let mut hands = 0;
     let mut total = Outcome::default();
-    for other in &deals.hands[1 - deals.decision.player] {
+    for other in compatible(&deals, hero) {
         if cancelled() {
             return Err("Closed".into());
         }
-        if other.reach == 0. || hero.iter().any(|&c| other.combo.holds(c)) {
-            continue;
-        }
-        // The board is already excluded. Fixing hero leaves only the opponent's
-        // own reach among compatible hands. Marginals would count blockers twice.
         hands += 1;
         let mut tally = Outcome::default();
         runouts(
