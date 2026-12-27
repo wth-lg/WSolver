@@ -1,9 +1,11 @@
 mod play;
+mod prizes;
 mod setup;
 
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use play::Study;
+use prizes::Payouts;
 use setup::Draft;
 use std::{
     sync::{
@@ -22,6 +24,7 @@ struct Job {
 #[derive(Default)]
 pub(super) struct Table {
     draft: Draft,
+    payouts: Payouts,
     screen: Screen,
     editing: bool,
 }
@@ -45,19 +48,31 @@ impl Drop for Table {
 }
 
 impl Table {
-    fn start(&mut self) {
-        if self.draft.too_long() {
+    fn start(&mut self, reprice: bool) {
+        let prizes = self.payouts.enabled.then_some(&self.payouts.text);
+        if self.draft.too_long() || prizes.is_some_and(|p| p.len() > 512) {
+            self.editing = true;
             self.screen =
                 Screen::Error("Use up to 16 KiB per range and 512 bytes per setting.".into());
             return;
         }
+        let prizes = prizes.cloned();
+        let resume = match &self.screen {
+            Screen::Ready(study) if reprice => Some(study.position()),
+            _ => None,
+        };
         let draft = self.draft.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         self.screen = match thread::Builder::new()
             .name("preflop table".into())
-            .spawn(move || draft.solve(&flag))
-        {
+            .spawn(move || {
+                let mut study = draft.solve(prizes.as_deref(), &flag)?;
+                if let Some(position) = resume {
+                    study.resume(position)?;
+                }
+                Ok(study)
+            }) {
             Ok(handle) => Screen::Running(Job { cancel, handle }),
             Err(_) => Screen::Error("Could not start the table worker. Try again.".into()),
         };
@@ -66,7 +81,7 @@ impl Table {
 
     fn poll(&mut self) {
         if matches!(&self.screen, Screen::First) {
-            self.start();
+            self.start(false);
         }
         if matches!(&self.screen, Screen::Running(job) if job.handle.is_finished()) {
             let Screen::Running(job) = std::mem::take(&mut self.screen) else {
@@ -97,8 +112,8 @@ impl Table {
         let end = row.with_min_x(row.right() - 124.);
         label(
             ui,
-            pos2(row.left() + 279., row.center().y),
-            "After preflop, live hands go to showdown without betting, even with chips left.",
+            pos2(row.left() + 648., row.center().y),
+            "Betting ends preflop.",
             14.,
             MUTED,
         );
@@ -127,8 +142,16 @@ impl Table {
             ui.ctx().request_repaint_after(Duration::from_millis(32));
             return;
         }
-        for (i, title) in ["Shove or fold", "Unequal stacks"].into_iter().enumerate() {
-            let tile = rect(row.left() + i as f32 * 134., row.top(), 126., 34.);
+        for (i, title) in ["Shove or fold", "Unequal stacks", "Bubble"]
+            .into_iter()
+            .enumerate()
+        {
+            let tile = rect(
+                row.left() + i as f32 * 134.,
+                row.top(),
+                if i == 2 { 88. } else { 126. },
+                34.,
+            );
             if button(
                 ui,
                 tile,
@@ -136,8 +159,29 @@ impl Table {
                 (self.draft.preset == Some(i)).then_some(BLUE),
             ) {
                 self.draft = Draft::preset(i);
-                self.start();
+                self.payouts = Payouts {
+                    enabled: i == 2,
+                    ..Default::default()
+                };
+                self.start(false);
                 ui.ctx().request_discard("Load table study");
+                return;
+            }
+        }
+        for (prizes, title, offset, width) in [
+            (false, "Chips", 385., 82.),
+            (true, "Prizes · ICM", 473., 132.),
+        ] {
+            let selected = self.payouts.enabled == prizes;
+            let tile = rect(row.left() + offset, row.top(), width, 34.);
+            if button(ui, tile, title, selected.then_some(MINT)) && !selected {
+                self.payouts.enabled = prizes;
+                if self.editing {
+                    self.screen = Screen::Edited;
+                } else {
+                    self.start(true);
+                }
+                ui.ctx().request_discard("Change table objective");
                 return;
             }
         }
@@ -152,14 +196,14 @@ impl Table {
             } else {
                 None
             };
-            let (changed, run) = self.draft.edit(ui, area, gap, error);
+            let (changed, run) = self.draft.edit(ui, area, gap, error, &mut self.payouts);
             if changed {
                 self.draft.preset = None;
                 self.screen = Screen::Edited;
                 ui.ctx().request_discard("Discard old table strategy");
             }
             if run {
-                self.start();
+                self.start(false);
                 ui.ctx().request_discard("Train preflop table");
             }
         } else if let Screen::Ready(study) = &mut self.screen {
