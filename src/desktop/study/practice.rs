@@ -1,6 +1,7 @@
 mod drill;
 mod history;
 mod play;
+mod range;
 mod table;
 
 use history::{Grade, History, Journal};
@@ -16,6 +17,7 @@ const CLOSE: f32 = 0.01;
 pub(super) struct Practice {
     deal: Option<Deal>,
     play: Option<play::Table>,
+    range: Option<range::Exercise>,
     drill: Option<drill::Drill>,
     dialog: Option<drill::Dialog>,
     typing: bool,
@@ -66,6 +68,11 @@ fn weighted<T>(items: impl Iterator<Item = (T, f64)> + Clone, fraction: f64) -> 
     last // Multiplication can round up to the end of the final interval.
 }
 
+fn on_target(study: &Study) -> bool {
+    study.stopped == Stop::Target
+        && study.gap <= f64::from(study.solved.tree().spot().target_exploitability)
+}
+
 fn sample(hands: &[Hand], fraction: f64) -> Option<usize> {
     weighted(
         hands.iter().enumerate().map(|(i, h)| (i, h.deal_share)),
@@ -79,6 +86,7 @@ impl Practice {
     }
 
     pub(super) fn toggle(&mut self, node: &Decision) {
+        self.range = None;
         self.typing = false;
         self.drill = None;
         self.dialog = None;
@@ -92,6 +100,13 @@ impl Practice {
     }
 
     pub(super) fn show(&mut self, ui: &Ui, main: Rect, study: &Study, index: usize) {
+        if let Some(exercise) = &mut self.range {
+            if exercise.show(ui, study, index) {
+                self.range = None;
+                ui.ctx().request_discard("Return to the same practice hand");
+            }
+            return;
+        }
         if let Some(table) = &mut self.play {
             if table.show(ui, study, index) {
                 self.play = None;
@@ -113,8 +128,7 @@ impl Practice {
         let Some(deal) = self.deal else { return };
         let node = &study.decisions[index];
         let hand = &node.hands[deal.hand];
-        let graded = study.stopped == Stop::Target
-            && study.gap <= f64::from(study.solved.tree().spot().target_exploitability);
+        let graded = on_target(study);
         panel(ui, main);
         let compact = main.height() < 660.;
         let r = main.shrink(if compact { 18. } else { 24. });
@@ -139,12 +153,15 @@ impl Practice {
             }
         } else {
             let play = rect(control.left() - 108., reset.top(), 100., 32.);
+            let range = rect(play.left() - 138., reset.top(), 130., 32.);
+            let narrow = range.left() - r.left() < 390.;
             let mut summary = format!("{} answered   ·   {} graded", self.answered, self.graded);
             if self.graded > 0 && (!deal.retry || deal.choice.is_some()) {
-                summary.push_str(&format!("   ·   EV cost  {} bb", bb(self.loss)));
+                summary.push_str(if narrow { "\n" } else { "   ·   " });
+                summary.push_str(&format!("EV cost  {} bb", bb(self.loss)));
             }
             let mut x = r.left();
-            if !compact {
+            if !compact && !narrow {
                 heading(ui, pos2(x, y), "Session", 16., TEXT);
                 x += 74.;
             }
@@ -152,9 +169,14 @@ impl Practice {
                 pos2(x, y),
                 Align2::LEFT_CENTER,
                 &summary,
-                fit(ui, &summary, 14., play.left() - x - 8.),
+                fit(ui, &summary, 14., range.left() - x - 8.),
                 MUTED,
             );
+            if button(ui, range, "Range exercise", None) && !repeating(ui) {
+                self.range = Some(range::Exercise::new(node));
+                ui.ctx().request_discard("Practice this range");
+                return;
+            }
             if button(ui, play, "Play hand", Some(MINT)) && !repeating(ui) {
                 self.play = Some(play::Table::new(study, current));
                 ui.ctx().request_discard("Deal a new practice hand");
