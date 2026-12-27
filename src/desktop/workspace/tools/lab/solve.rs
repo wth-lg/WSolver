@@ -12,7 +12,7 @@ use std::{
 };
 use wsolver::{
     Spot,
-    postflop::{Outcome, Progress, Trainer, update::Schedule},
+    postflop::{Outcome, Progress, Trainer, sharing::Mode, update::Schedule},
 };
 
 pub(super) struct Draft {
@@ -24,17 +24,28 @@ pub(super) struct Draft {
     pub memory: String,
 }
 
+impl Default for Draft {
+    fn default() -> Self {
+        let spot = wsolver::from_json(wsolver::DEMO.as_bytes()).unwrap();
+        Self::new("River bluff", spot).unwrap()
+    }
+}
+
 impl Draft {
-    pub fn example(flop: bool) -> Self {
-        let (source, json) = if flop {
-            (
-                "Flop shove",
-                include_str!("../../../../../examples/flop.json"),
-            )
-        } else {
-            ("River bluff", wsolver::DEMO)
-        };
-        Self::new(source, wsolver::from_json(json.as_bytes()).unwrap()).unwrap()
+    pub fn flop() -> Self {
+        let spot = wsolver::from_json(include_bytes!("../../../../../examples/flop.json")).unwrap();
+        Self::new("Flop shove", spot).unwrap()
+    }
+
+    pub fn suited() -> Self {
+        // Same teaching spot as examples/shared_solve.rs.
+        let mut spot = Self::flop().spot;
+        spot.board = "Qs 9s 4s".into();
+        spot.oop_range = "AA:0.5,JTs".into();
+        spot.ip_range = "KQs,KK".into();
+        spot.river.bet.push(50.);
+        spot.turn = Some(spot.river.clone());
+        Self::new("Suited flop", spot).unwrap()
     }
 
     fn new(source: &'static str, spot: Spot) -> Result<Self, String> {
@@ -75,9 +86,16 @@ impl Draft {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Memory {
+    pub mode: Mode,
+    pub learned: usize,
+    pub estimate: usize,
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Trace {
-    pub bytes: Option<usize>,
+    pub memory: Option<Memory>,
     pub target: f32,
     pub points: Vec<Progress>,
 }
@@ -141,11 +159,24 @@ impl Job {
         })
     }
 
-    pub fn solve(ctx: Context, spot: Spot, schedule: Schedule) -> Result<Self, String> {
+    pub fn solve(
+        ctx: Context,
+        spot: Spot,
+        schedule: Schedule,
+        share: bool,
+    ) -> Result<Self, String> {
         Self::start(ctx, move |cancel, trace| {
             trace.lock().unwrap().target = spot.target_exploitability;
-            let trainer = Trainer::new(spot, cancel)?;
-            trace.lock().unwrap().bytes = Some(trainer.estimated_bytes());
+            let trainer = if share {
+                Trainer::with_suit_sharing(spot, cancel)
+            } else {
+                Trainer::new(spot, cancel)
+            }?;
+            trace.lock().unwrap().memory = Some(Memory {
+                mode: trainer.storage_mode(),
+                learned: trainer.payload_bytes(),
+                estimate: trainer.estimated_bytes(),
+            });
             // Keep the first and latest checkpoints as the chart thins out.
             let mut stride = 10;
             let result = trainer.run(schedule, cancel, |p| {
