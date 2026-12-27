@@ -2,11 +2,12 @@
 //! [Hand::view] is safe to display. Only a committed choice returns a [Grade].
 //! Later streets are fresh solves of the public reached ranges.
 
+pub mod fresh;
 mod random;
 
 use crate::{
     Stop,
-    navigation::{Action, Choice, Next, Solved, Tree},
+    navigation::{Action, Choice, Method, Next, Solved, Tree},
 };
 use chop_solver::{
     cards::{Card, parse_board},
@@ -96,6 +97,19 @@ fn check_target(solved: &Solved) -> Result<(), &'static str> {
         return Err("The solve missed its accuracy target. No grade is available.");
     }
     Ok(())
+}
+
+fn solve_like(parent: &Solved, spot: crate::Spot) -> Result<Solved, &'static str> {
+    let solved = Tree::new(spot)
+        .and_then(|tree| match parent.method() {
+            Method::Native => tree.solve(),
+            Method::Compact(info) => {
+                tree.solve_compact(info.schedule, info.requested, &false.into(), |_| {})
+            }
+        })
+        .map_err(|_| "Cannot solve this board. Check solve limits and range precision.")?;
+    check_target(&solved)?;
+    Ok(solved)
 }
 
 impl Hand {
@@ -290,10 +304,7 @@ impl Hand {
             .solved
             .next_spot(&line, card)
             .map_err(|_| "No usable reached ranges for this line and card.")?;
-        let solved = Tree::new(spot)
-            .and_then(Tree::solve)
-            .map_err(|_| "Cannot solve this street. Check solve limits and range precision.")?;
-        check_target(&solved)?;
+        let solved = solve_like(&self.solved, spot)?;
         let root = solved
             .distribution(0)
             .map_err(|_| "Invalid reached ranges.")?
@@ -366,4 +377,33 @@ fn raised_turn_keeps_the_deal_and_solves_both_public_ranges() {
     hand.advance().unwrap();
     assert_eq!(hand.view().cards, holes[0]);
     assert!(matches!(hand.view().phase, Phase::Showdown{opponent,..} if opponent==holes[1]));
+}
+
+#[test]
+fn compact_continuation_keeps_both_hands_and_requested_method() {
+    use crate::postflop::{sharing::Mode, update::Schedule};
+    let spot = crate::from_json(
+        br#"{
+        "board":"Qs 9h 4d 2c", "pot":10, "stack":40,
+        "oop_range":"AsAd:0.5,8d8h", "ip_range":"AhAc",
+        "turn":{"bet":[],"allin":false}, "river":{"bet":[],"allin":false},
+        "target_exploitability":1,"max_iterations":20,"threads":1
+    }"#,
+    )
+    .unwrap();
+    let solved = Tree::new(spot)
+        .unwrap()
+        .solve_compact(Schedule::Hs15, Mode::Suits, &false.into(), |_| {})
+        .unwrap();
+    let mut hand = Hand::new(Arc::new(solved), 0, 42).unwrap();
+    let holes = hand.holes;
+    hand.choose("check").unwrap();
+    hand.advance().unwrap();
+    hand.advance().unwrap();
+    assert!(matches!(hand.solved.method(), Method::Compact(info)
+        if matches!(info.schedule, Schedule::Hs15) && info.requested == Mode::Suits));
+    hand.choose("check").unwrap();
+    hand.advance().unwrap();
+    assert_eq!(hand.view().cards, holes[0]);
+    assert!(matches!(hand.view().phase, Phase::Showdown{opponent,..} if opponent == holes[1]));
 }
