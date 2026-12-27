@@ -1,25 +1,19 @@
 mod path;
+mod practice;
 use super::{
     library::Lesson,
     model::{Decision, Hand, Study, chips, class},
     paint::*,
 };
 use eframe::egui::*;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-#[derive(Clone, Copy)]
-enum Mode {
-    Study,
-    Question,
-    Answer(usize),
-}
+use practice::Practice;
 
 pub struct Session {
     pub study: Study,
     node: usize,
     lesson: Option<&'static Lesson>,
     selected: usize,
-    mode: Mode,
+    practice: Practice,
 }
 
 impl Session {
@@ -31,7 +25,7 @@ impl Session {
             node,
             lesson,
             selected,
-            mode: Mode::Study,
+            practice: Practice::default(),
         }
     }
 
@@ -44,32 +38,16 @@ impl Session {
     }
 
     pub fn practicing(&self) -> bool {
-        !matches!(self.mode, Mode::Study)
-    }
-
-    fn deal(&mut self) {
-        let count = self.current().hands.len();
-        if count > 1 {
-            let tick = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .subsec_nanos();
-            self.selected = (self.selected + 1 + tick as usize % (count - 1)) % count;
-        }
-        self.mode = Mode::Question;
+        self.practice.active()
     }
 
     pub fn toggle(&mut self) {
-        if self.practicing() {
-            self.mode = Mode::Study;
-        } else {
-            self.deal();
-        }
+        self.practice.toggle(&self.study.decisions[self.node]);
     }
 
     pub fn show(&mut self, ui: &Ui, main: Rect, gap: f32) {
         if self.practicing() {
-            self.practice(ui, main);
+            self.practice.show(ui, main, &self.study, self.node);
             return;
         }
         let detail = main.with_min_x(main.right() - (main.width() * 0.35).clamp(286., 376.));
@@ -106,130 +84,6 @@ impl Session {
             &mut self.selected,
             self.lesson.filter(|_| self.node == self.study.entry),
         );
-    }
-
-    fn practice(&mut self, ui: &Ui, main: Rect) {
-        panel(ui, main);
-        let node = self.current();
-        let hand = &node.hands[self.selected];
-        let w = (main.width() - 100.).min(530.);
-        let center = main.center().x;
-        let top = main.center().y - 263.;
-        let x = center - w / 2.;
-        let p = ui.painter();
-        let path = node
-            .path
-            .iter()
-            .map(|(_, name)| name.as_str())
-            .collect::<Vec<_>>()
-            .join("  ›  ");
-        let title = if path.is_empty() {
-            format!("{} to act", node.position)
-        } else {
-            format!("{path}   /   {} to act", node.position)
-        };
-        p.text(
-            pos2(center, top),
-            Align2::CENTER_CENTER,
-            title,
-            bold(16.),
-            MINT,
-        );
-        p.text(
-            pos2(center, top + 41.),
-            Align2::CENTER_CENTER,
-            "What would you play?",
-            bold(28.),
-            TEXT,
-        );
-        p.text(
-            pos2(center, top + 208.),
-            Align2::CENTER_CENTER,
-            node.amounts(),
-            FontId::proportional(14.),
-            MUTED,
-        );
-        let board = &self.study.board;
-        let left = x + (5 - board.len()) as f32 * 31.;
-        label(ui, pos2(left, top + 84.), "Board", 14., MUTED);
-        for (i, c) in board.iter().enumerate() {
-            card(ui, rect(left + i as f32 * 62., top + 108., 54., 76.), *c);
-        }
-        let divider = x + 348.;
-        p.vline(divider, top + 81. ..=top + 190., Stroke::new(1., LINE));
-        label(ui, pos2(x + w - 137., top + 84.), "Your hand", 14., MINT);
-        for (i, c) in hand.cards.iter().enumerate() {
-            card(
-                ui,
-                rect(x + w - 137. + i as f32 * 74., top + 102., 63., 88.),
-                *c,
-            );
-        }
-        match self.mode {
-            Mode::Study => unreachable!(),
-            Mode::Question => {
-                let width = (w + 12.) / node.actions.len() as f32;
-                let mut answer = None;
-                for (i, a) in node.actions.iter().enumerate() {
-                    let (name, col) = action(a, i);
-                    if button(
-                        ui,
-                        rect(x + i as f32 * width, top + 235., width - 12., 50.),
-                        &name,
-                        Some(col),
-                    ) {
-                        answer = Some(i);
-                    }
-                }
-                p.text(
-                    pos2(center, top + 330.),
-                    Align2::CENTER_CENTER,
-                    "Pick an action to reveal its frequency and expected value in bb.",
-                    FontId::proportional(15.),
-                    MUTED,
-                );
-                if let Some(i) = answer {
-                    self.mode = Mode::Answer(i);
-                }
-            }
-            Mode::Answer(i) => {
-                let (name, color) = action(&node.actions[i], i);
-                heading(
-                    ui,
-                    pos2(x, top + 224.),
-                    format!("You chose {name}"),
-                    18.,
-                    color,
-                );
-                let loss = hand.loss(i);
-                right(
-                    ui,
-                    pos2(x + w, top + 224.),
-                    format!("EV loss  {loss:.3} bb"),
-                    18.,
-                    TEXT,
-                );
-                action_table(ui, rect(x, top + 256., w, 160.), node, hand);
-                let best = ev_text(hand.best_ev());
-                let note = format!(
-                    "This strategy plays your action {:.1}% of the time. The best EV is {best} bb. EV loss measures how much your choice gives up on average.",
-                    hand.frequency[i] * 100.
-                );
-                paragraph(ui, rect(x, top + 410., w, 52.), note, MUTED);
-                if button(
-                    ui,
-                    rect(x, top + 483., w, 44.),
-                    if node.hands.len() > 1 {
-                        "Next hand"
-                    } else {
-                        "Retry hand"
-                    },
-                    Some(MINT),
-                ) {
-                    self.deal();
-                }
-            }
-        }
     }
 }
 
