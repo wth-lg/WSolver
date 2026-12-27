@@ -22,8 +22,9 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
 
     let start = ["Flop start", "Turn start", "River start"][session.study.board.len() - 3];
     let mut left = x;
-    for (index, name) in
-        std::iter::once((0, start)).chain(node.path.iter().map(|(i, s)| (*i, s.as_str())))
+    for (depth, (index, name)) in std::iter::once((0, start))
+        .chain(node.path.iter().map(|(i, s)| (*i, s.as_str())))
+        .enumerate()
     {
         if index != 0 {
             label(ui, pos2(left + 6., y + 45.), "›", 19., MUTED);
@@ -39,6 +40,7 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
                 .x
                 + 18.;
             if button(ui, rect(left, y + 31., w, 28.), name, None) {
+                focus_after_key(ui, ("follow", node.path[depth].0));
                 return Some(index);
             }
             left += w;
@@ -60,6 +62,8 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
             }
             Next::Decision(child) => {
                 if follow(ui, area, &name, color, child) {
+                    let parent = node.path.last().map_or(start, |(_, name)| name.as_str());
+                    focus_after_key(ui, parent);
                     return Some(child);
                 }
                 continue;
@@ -85,6 +89,14 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
         );
     }
     None
+}
+
+// The activated control disappears. Focus its reverse action on the next frame.
+fn focus_after_key(ui: &Ui, target: impl AsIdSalt) {
+    if ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space)) {
+        let id = ui.make_persistent_id(target);
+        ui.memory_mut(|m| m.request_focus(id));
+    }
 }
 
 fn follow(ui: &Ui, area: Rect, name: &str, color: Color32, child: usize) -> bool {
