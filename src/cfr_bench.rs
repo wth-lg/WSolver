@@ -4,16 +4,23 @@ use serde_json::{Value, json};
 use std::time::Instant;
 use wsolver::{
     Spot, Stop, from_json,
-    postflop::{Trainer, sharing::Mode, update::Schedule},
+    postflop::{
+        Trainer,
+        sharing::Mode,
+        update::{Method, Predictive, Schedule},
+    },
 };
 
-const METHODS: &[(Schedule, &str)] = &[
-    (Schedule::Stock, "Stock"),
-    (Schedule::Hs15, "HS-15"),
-    (Schedule::Hs30, "HS-30"),
-    (Schedule::CfrPlus, "CFR+"),
-    (Schedule::DcfrPlus, "DCFR+"),
-    (Schedule::Dcfr, "DCFR"),
+const METHODS: &[(Method, &str)] = &[
+    (Method::Standard(Schedule::Stock), "Stock"),
+    (Method::Standard(Schedule::Hs15), "HS-15"),
+    (Method::Standard(Schedule::Hs30), "HS-30"),
+    (Method::Standard(Schedule::CfrPlus), "CFR+"),
+    (Method::Standard(Schedule::DcfrPlus), "DCFR+"),
+    (Method::Standard(Schedule::Dcfr), "DCFR"),
+    (Method::Predictive(Predictive::PcfrPlus), "PCFR+"),
+    (Method::Predictive(Predictive::PdcfrPlus), "PDCFR+"),
+    (Method::Predictive(Predictive::Half), "Half"),
 ];
 
 #[derive(Serialize)]
@@ -25,11 +32,33 @@ struct Run {
     gains_chips: [f64; 2],
     wall_seconds: f64,
     actual_suit_sharing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prediction_bytes: Option<usize>,
     payload_bytes: usize,
     estimated_bytes: usize,
 }
 
-fn measure(spot: Spot, schedule: Schedule, position: usize) -> Result<Run, String> {
+enum Series {
+    Runs(Vec<Run>),
+    OverBudget {
+        required_bytes: usize,
+        allowed_bytes: usize,
+        prediction_bytes: usize,
+    },
+}
+
+fn measure(
+    series: &mut Series,
+    spot: &Spot,
+    method: Method,
+    position: Option<usize>,
+) -> Result<(), String> {
+    // The spot and storage plan are fixed across repeats, including warmup.
+    let Series::Runs(runs) = series else {
+        return Ok(());
+    };
+    let spot = spot.clone();
+    let allowed_bytes = spot.max_memory_mb << 20;
     let cancel = false.into();
     let start = Instant::now();
     let trainer = if spot.isomorphism {
@@ -38,10 +67,28 @@ fn measure(spot: Spot, schedule: Schedule, position: usize) -> Result<Run, Strin
         Trainer::new(spot, &cancel)?
     };
     let actual_suit_sharing = trainer.storage_mode() == Mode::Suits;
-    let payload_bytes = trainer.payload_bytes();
-    let result = trainer.run(schedule, &cancel, |_| {})?;
+    let prediction_bytes = if let Method::Predictive(_) = method {
+        let required_bytes = trainer.estimated_bytes_for(method, false);
+        let prediction_bytes = required_bytes - trainer.estimated_bytes();
+        if required_bytes > allowed_bytes {
+            *series = Series::OverBudget {
+                required_bytes,
+                allowed_bytes,
+                prediction_bytes,
+            };
+            return Ok(());
+        }
+        Some(prediction_bytes)
+    } else {
+        None
+    };
+    let payload_bytes = trainer.payload_bytes() + prediction_bytes.unwrap_or(0);
+    let result = trainer.run(method, &cancel, |_| {})?;
     let wall_seconds = start.elapsed().as_secs_f64();
-    Ok(Run {
+    let Some(position) = position else {
+        return Ok(());
+    };
+    runs.push(Run {
         position,
         stopped: result.stopped,
         iterations: result.progress.iterations,
@@ -49,12 +96,37 @@ fn measure(spot: Spot, schedule: Schedule, position: usize) -> Result<Run, Strin
         gains_chips: result.progress.gain,
         wall_seconds,
         actual_suit_sharing,
+        prediction_bytes,
         payload_bytes,
         estimated_bytes: result.estimated_bytes,
-    })
+    });
+    Ok(())
 }
 
-fn summary(method: &str, runs: &[Run]) -> Value {
+fn summary(method: &str, series: &Series) -> Value {
+    let runs = match series {
+        Series::Runs(runs) => runs,
+        Series::OverBudget {
+            required_bytes,
+            allowed_bytes,
+            prediction_bytes,
+        } => {
+            return json!({
+                "method": method,
+                "status": "memory_limit",
+                "required_bytes": required_bytes,
+                "allowed_bytes": allowed_bytes,
+                "prediction_bytes": prediction_bytes,
+                "runs": [],
+                "target_hits": 0,
+                "median_target_seconds": null,
+                "median_gap_pct": null,
+                "min_wall_seconds": null,
+                "median_wall_seconds": null,
+                "max_wall_seconds": null,
+            });
+        }
+    };
     let hits = runs.iter().filter(|r| r.stopped == Stop::Target).count();
     let mut times: Vec<_> = runs.iter().map(|r| r.wall_seconds).collect();
     times.sort_unstable_by(f64::total_cmp);
@@ -75,38 +147,40 @@ fn summary(method: &str, runs: &[Run]) -> Value {
 }
 
 pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
+    let (args, methods) = match args {
+        [counts @ .., flag] if flag == "--predictive" => (counts, METHODS),
+        _ => (args, &METHODS[..6]),
+    };
     let repeats = match args {
         [] => 1,
         [n] if n.bytes().all(|b| b.is_ascii_digit()) => n.parse::<usize>().unwrap_or(0),
         _ => 0,
     };
-    if !(1..=6).contains(&repeats) {
-        return Err("compare-cfr FILE [REPEATS] expects one repeat count from 1 to 6".into());
+    if !(1..=methods.len()).contains(&repeats) {
+        return Err("compare-cfr FILE [REPEATS] [--predictive] expects 1 to 6 repeats, or 1 to 9 with --predictive".into());
     }
     let input = super::read_input(path)?;
     let spot: Spot = from_json(&input)?;
     let warmups = usize::from(repeats > 1);
-    let mut samples: Vec<_> = METHODS
+    let mut samples: Vec<_> = methods
         .iter()
-        .map(|_| Vec::with_capacity(repeats))
+        .map(|_| Series::Runs(Vec::with_capacity(repeats)))
         .collect();
     for round in 0..warmups + repeats {
         let offset = round.saturating_sub(warmups);
-        for position in 0..METHODS.len() {
-            let index = (position + offset) % METHODS.len();
-            let (schedule, name) = METHODS[index];
-            let run = measure(spot.clone(), schedule, position + 1)
+        for position in 0..methods.len() {
+            let index = (position + offset) % methods.len();
+            let (method, name) = methods[index];
+            let slot = (round >= warmups).then_some(position + 1);
+            measure(&mut samples[index], &spot, method, slot)
                 .map_err(|e| format!("Compact {name}: {e}"))?;
-            if round >= warmups {
-                samples[index].push(run);
-            }
         }
     }
 
-    let methods: Vec<_> = METHODS
+    let methods: Vec<_> = methods
         .iter()
-        .zip(samples)
-        .map(|((_, name), runs)| summary(name, &runs))
+        .zip(&samples)
+        .map(|((_, name), series)| summary(name, series))
         .collect();
     // Identify the exact supplied bytes without echoing the ranges or locks.
     let checksum = input.iter().fold(0xcbf29ce484222325_u64, |hash, &byte| {
