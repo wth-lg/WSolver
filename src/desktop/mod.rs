@@ -1,11 +1,14 @@
 mod editor;
+mod library;
 mod model;
 mod paint;
 mod range;
 mod study;
+mod workspace;
 
 use editor::Editor;
 use eframe::egui::*;
+use library::Lesson;
 use model::Setup;
 use paint::*;
 use range::{RangeEditor, Seat};
@@ -15,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use study::Session;
-use wsolver::Stop;
+use workspace::Workspace;
 
 pub fn launch() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -35,6 +38,7 @@ pub fn launch() -> eframe::Result {
 enum State {
     Editing,
     Running {
+        lesson: Option<&'static Lesson>,
         started: Instant,
         input: Box<Setup>,
         rx: Receiver<Result<model::Study, String>>,
@@ -44,6 +48,7 @@ enum State {
 }
 
 pub struct Desk {
+    workspace: Workspace,
     example: Setup,
     setup: Setup,
     editor: Option<Editor>,
@@ -55,20 +60,22 @@ impl Desk {
         theme(ctx);
         let example = Setup::default();
         let mut desk = Self {
+            workspace: Workspace::default(),
             setup: example.clone(),
             example,
             editor: None,
             state: State::Editing,
         };
-        desk.start(ctx);
+        desk.start(ctx, None);
         desk
     }
 
-    fn start(&mut self, ctx: &Context) {
+    fn start(&mut self, ctx: &Context, lesson: Option<&'static Lesson>) {
         let (tx, rx) = mpsc::channel();
         let input = self.setup.clone();
         let ctx = ctx.clone();
         self.state = State::Running {
+            lesson,
             started: Instant::now(),
             input: Box::new(input.clone()),
             rx,
@@ -80,7 +87,10 @@ impl Desk {
     }
 
     fn poll(&mut self, ctx: &Context) {
-        let State::Running { rx, input, .. } = &self.state else {
+        let State::Running {
+            rx, input, lesson, ..
+        } = &self.state
+        else {
             return;
         };
         let result = match rx.try_recv() {
@@ -97,70 +107,10 @@ impl Desk {
             State::Editing
         } else {
             match result {
-                Ok(study) => State::Ready(Box::new(Session::new(study))),
+                Ok(study) => State::Ready(Box::new(Session::new(study, *lesson))),
                 Err(error) => State::Failed(error),
             }
         };
-    }
-
-    fn header(&mut self, ui: &Ui, r: Rect) {
-        let y = r.center().y;
-        brand(ui, pos2(r.left() + 24., y - 11.));
-        label(ui, pos2(r.left() + 179., y), "Heads-up Hold’em", 15., MUTED);
-        let State::Ready(session) = &mut self.state else {
-            return;
-        };
-        let study = &session.study;
-        let (reason, col) = match study.stopped {
-            Stop::Target => ("Target met", MINT),
-            Stop::Iterations => ("Iteration limit", GOLD),
-            Stop::Deadline => ("Time limit", GOLD),
-        };
-        let x = r.right() - 684.;
-        ui.painter().circle_filled(pos2(x, y), 4., col);
-        heading(ui, pos2(x + 12., y), reason, 14., col);
-        label(
-            ui,
-            pos2(x + 117., y),
-            if study.gap > 0. && study.gap < 0.001 {
-                "Gap  <0.001% pot".into()
-            } else {
-                format!("Gap  {:.3}% pot", study.gap)
-            },
-            14.,
-            TEXT,
-        );
-        ui.interact(rect(x + 116., y - 18., 130., 36.), Id::unique("gap"), Sense::hover())
-            .on_hover_text("Exploitability is the average gain available by adjusting to the other player. Smaller is closer to equilibrium.");
-        let memory = if study.mib < 0.01 {
-            format!("{:.1} KiB", study.mib * 1024.)
-        } else if study.mib >= 100. {
-            format!("{:.0} MiB", study.mib)
-        } else {
-            format!("{:.2} MiB", study.mib)
-        };
-        right(
-            ui,
-            pos2(r.right() - 222., y),
-            format!("{} iterations   ·   Est. {memory}", study.iterations),
-            14.,
-            MUTED,
-        );
-        let practice = session.practicing();
-        if (practice || !session.current().hands.is_empty())
-            && button(
-                ui,
-                rect(r.right() - 200., y - 19., 180., 38.),
-                if practice {
-                    "Back to study"
-                } else {
-                    "Practice this spot"
-                },
-                Some(MINT),
-            )
-        {
-            session.toggle();
-        }
     }
 
     fn controls(&mut self, ui: &mut Ui, r: Rect) {
@@ -181,7 +131,7 @@ impl Desk {
             )
         {
             self.setup.clone_from(&self.example);
-            self.start(ui.ctx());
+            self.start(ui.ctx(), None);
         }
         let busy = matches!(self.state, State::Running { .. });
         let prior = self.setup.clone();
@@ -211,29 +161,15 @@ impl Desk {
             "Solve spot",
             (!matches!(self.state, State::Ready(_))).then_some(MINT),
         ) {
-            self.start(ui.ctx());
+            self.start(ui.ctx(), None);
         }
     }
-}
 
-impl eframe::App for Desk {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.poll(ui.ctx());
-        let screen = ui.max_rect();
-        ui.painter().rect_filled(screen, 0, BG);
-        let small = screen.width() < 1150. || screen.height() < 760.;
-        let gap = if small { 12. } else { 18. };
-        let top = if small { 60. } else { 68. };
-        let content = screen.shrink(gap);
-        let left = rect(
-            content.left(),
-            screen.top() + top + 6.,
-            (screen.width() * 0.238).clamp(266., 326.),
-            content.height() + gap - top - 6.,
-        );
-        let main = Rect::from_min_max(left.right_top() + vec2(gap, 0.), content.max);
+    fn spot_view(&mut self, ui: &mut Ui, content: Rect, gap: f32) {
+        let width = ((content.width() + gap * 2.) * 0.238).clamp(266., 326.);
+        let left = content.with_max_x(content.left() + width);
+        let main = content.with_min_x(left.right() + gap);
         self.controls(ui, left);
-        self.header(ui, screen.with_max_y(screen.top() + top));
         let (title, body, color) = match &mut self.state {
             State::Ready(session) => {
                 session.show(ui, main, gap);
