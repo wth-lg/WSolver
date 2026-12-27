@@ -125,7 +125,12 @@ impl Table {
                 .get(&edit.index)
                 .map_or_else(|| edit.mark != Mark::default(), |mark| mark != &edit.mark);
         match modal.inner {
-            Some(true) => self.filter.marks.apply(edit),
+            Some(true) => {
+                self.filter.marks.apply(edit);
+                if !self.filter.keep_selection(&self.hands, self.selected) {
+                    self.first();
+                }
+            }
             Some(false) => (),
             None if close && !edit.discard && !dirty => (),
             None => {

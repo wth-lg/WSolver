@@ -37,6 +37,12 @@ impl Filter {
         if std::mem::take(&mut self.reset_editor) {
             TextEdit::store_state(ui.ctx(), id, Default::default());
         }
+        Self::query_field(ui, r, id, &mut self.query, "ID, table or hero cards")
+            .on_hover_text("Search #103, Spruce, 8h 8d or 88")
+            .changed()
+    }
+
+    fn query_field(ui: &mut Ui, r: Rect, id: Id, query: &mut String, hint: &str) -> Response {
         // Reject a multiline paste before it reaches the text layout or undo buffer.
         if ui.memory(|m| m.has_focus(id)) {
             ui.input_mut(|input| {
@@ -53,7 +59,7 @@ impl Filter {
         ui.painter().rect_filled(r, 7, WELL);
         let response = ui.put(
             r.shrink2(vec2(9., 3.)),
-            TextEdit::singleline(&mut self.query)
+            TextEdit::singleline(query)
                 .id(id)
                 .char_limit(SEARCH_LIMIT)
                 .frame(Frame::NONE)
@@ -61,12 +67,10 @@ impl Filter {
                 .font(FontId::proportional(14.))
                 .desired_width(r.width() - 18.)
                 .align(Align2::LEFT_CENTER)
-                .hint_text("ID, table or hero cards"),
+                .hint_text(hint),
         );
         outline(ui, r, 7, if response.has_focus() { MINT } else { LINE });
         response
-            .on_hover_text("Search #103, Spruce, 8h 8d or 88")
-            .changed()
     }
 
     pub fn header(
@@ -86,6 +90,7 @@ impl Filter {
             "Filter",
             filtered.then_some(MINT),
         ) {
+            TextEdit::store_state(ui.ctx(), Id::unique("note search"), Default::default());
             self.draft = Some(self.criteria.clone());
         }
         let mut changed = self.search(ui, rect(x, y + 40., r.width(), 34.));
@@ -95,7 +100,7 @@ impl Filter {
             let modal = Modal::new(Id::unique("review filters"))
                 .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
                 .backdrop_color(Color32::from_black_alpha(185))
-                .show(ui.ctx(), |ui| draft.show(ui));
+                .show(ui.ctx(), |ui| draft.show(ui, &self.marks.tags));
             match modal.inner {
                 Some(true) if draft != self.criteria => {
                     self.labels = draft.labels();
@@ -152,6 +157,18 @@ fn options<T: Copy + PartialEq, const N: usize>(
     }
 }
 
+impl Scope {
+    fn label(&self) -> String {
+        match self {
+            Self::Any => "Any hand".into(),
+            Self::Marked => "Marked".into(),
+            Self::Note => "Has a note".into(),
+            Self::Tagged => "Has tags".into(),
+            Self::Tag(name) => format!("Tag · {name}"),
+        }
+    }
+}
+
 impl Criteria {
     fn labels(&self) -> Vec<String> {
         let mut tags = vec![];
@@ -166,17 +183,52 @@ impl Criteria {
         if self.hero {
             tags.push("Hero last".into());
         }
-        [tags.join(" · "), line_text(&self.line)]
+        let mut marks = vec![];
+        if self.scope != Scope::Any {
+            marks.push(self.scope.label());
+        }
+        if !self.note.is_empty() {
+            marks.push("Note search".into());
+        }
+        [tags.join(" · "), line_text(&self.line), marks.join(" · ")]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect()
     }
 
-    fn show(&mut self, ui: &mut Ui) -> Option<bool> {
+    fn marks(&mut self, ui: &mut Ui, r: Rect, tags: &[annotations::Tag]) {
+        heading(ui, r.left_top() + vec2(0., 9.), "Notes & tags", 15., TEXT);
+        let mut child =
+            ui.new_child(UiBuilder::new().max_rect(rect(r.left(), r.top() + 27., 214., 34.)));
+        child.spacing_mut().interact_size.y = 34.;
+        ComboBox::from_id_salt("match marks")
+            .width(214.)
+            .truncate()
+            .selected_text(RichText::new(self.scope.label()).size(14.).color(TEXT))
+            .show_ui(&mut child, |ui| {
+                let choices = [Scope::Any, Scope::Marked, Scope::Note, Scope::Tagged];
+                for choice in choices
+                    .into_iter()
+                    .chain(tags.iter().map(|t| Scope::Tag(t.name.clone())))
+                {
+                    let title = RichText::new(choice.label()).size(14.);
+                    ui.selectable_value(&mut self.scope, choice, title);
+                }
+            });
+        Filter::query_field(
+            ui,
+            rect(r.left() + 226., r.top() + 27., 274., 34.),
+            Id::unique("note search"),
+            &mut self.note,
+            "Note contains…",
+        );
+    }
+
+    fn show(&mut self, ui: &mut Ui, tags: &[annotations::Tag]) -> Option<bool> {
         let height = if self.records == Records::Errors {
             196.
         } else {
-            422.
+            504.
         };
         let (_, r) = ui.allocate_space(vec2(500., height));
         let bottom = r.bottom() - 36.;
@@ -195,6 +247,8 @@ impl Criteria {
             ],
         );
         if self.records == Records::Errors {
+            self.scope = Scope::Any;
+            self.note.clear();
             self.line.clear();
             self.hero = false;
             self.street = None;
@@ -275,6 +329,7 @@ impl Criteria {
                 "Search includes later actions on the same street. Replay opens on the final step of the first matching sequence.",
                 MUTED,
             );
+            self.marks(ui, r.with_min_y(y + 386.), tags);
         }
         if button(ui, rect(x, bottom, 115., 36.), "Reset all", None) {
             return Some(false);
@@ -293,6 +348,7 @@ impl Criteria {
             "Apply",
             Some(MINT),
         ) {
+            self.note = self.note.trim().to_owned();
             return Some(true);
         }
         None
