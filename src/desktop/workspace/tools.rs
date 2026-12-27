@@ -32,7 +32,11 @@ impl Tools {
         label(
             ui,
             tab.right_center() + vec2(gap, 0.),
-            "See how chips translate into prizes and what changes in an all-in.",
+            if body.width() >= 1120. {
+                "Compare chip stacks with expected prizes. In an all-in, each seat risks the smaller stack."
+            } else {
+                "Explore prize value. In an all-in, each seat risks the smaller stack."
+            },
             15.,
             MUTED,
         );

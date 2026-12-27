@@ -3,6 +3,9 @@
 use super::*;
 use wsolver::icm;
 
+// Ten nine-digit amounts plus separators fit in two compact lines.
+const LIST_BYTES: usize = 100;
+
 pub(super) struct Tournament {
     stacks: String,
     prizes: String,
@@ -68,20 +71,6 @@ impl Tournament {
         let w = (area.width() - 214. - 2. * gap) / 2.;
         let x = area.left();
         let y = area.top();
-        let a = edit(
-            ui,
-            rect(x, y, w, area.height()),
-            "Stacks",
-            "All 2–10 seats",
-            &mut self.stacks,
-        );
-        let b = edit(
-            ui,
-            rect(x + w + gap, y, w, area.height()),
-            "Prizes",
-            "Highest first · Rest pay zero",
-            &mut self.prizes,
-        );
         if button(
             ui,
             rect(area.right() - 124., area.bottom() - 34., 124., 34.),
@@ -89,9 +78,26 @@ impl Tournament {
             None,
         ) {
             *self = Self::default();
-        } else if a.is_err() || b.is_err() {
-            self.table = Err("Input cleared. Use one line of up to 160 bytes per list, with commas between values.".into());
-        } else if a == Ok(true) || b == Ok(true) {
+        }
+        let stacks = edit(
+            ui,
+            rect(x, y, w, area.height()),
+            "Stacks",
+            "All remaining seats · 2–10",
+            &mut self.stacks,
+        );
+        let prizes = edit(
+            ui,
+            rect(x + w + gap, y, w, area.height()),
+            "Prizes",
+            "Highest first · Rest pay zero",
+            &mut self.prizes,
+        );
+        if stacks.is_err() || prizes.is_err() {
+            self.table = Err(format!(
+                "Input cleared. Use one line of up to {LIST_BYTES} bytes per list, with commas between values."
+            ));
+        } else if stacks == Ok(true) || prizes == Ok(true) {
             self.table = calculate(&self.stacks, &self.prizes, &mut self.seats);
         }
         label(
@@ -102,29 +108,27 @@ impl Tournament {
             MUTED,
         );
         let body = body.with_min_y(setup.bottom() + gap);
-        let Ok(table) = &mut self.table else {
-            panel(ui, body);
-            let r = body.shrink(24.);
-            heading(
-                ui,
-                r.min + vec2(0., 15.),
-                "Check the tournament",
-                20.,
-                CORAL,
-            );
-            paragraph(
-                ui,
-                r.with_min_y(r.top() + 48.),
-                self.table.as_ref().err().unwrap(),
-                TEXT,
-            );
-            paragraph(
-                ui,
-                r.with_min_y(r.top() + 93.),
-                "Use a positive stack for every remaining seat. Prizes must start with the largest amount and cannot be negative.",
-                MUTED,
-            );
-            return;
+        let table = match &mut self.table {
+            Ok(table) => table,
+            Err(message) => {
+                panel(ui, body);
+                let r = body.shrink(24.);
+                heading(
+                    ui,
+                    r.min + vec2(0., 15.),
+                    "Check the tournament",
+                    20.,
+                    CORAL,
+                );
+                paragraph(ui, r.with_min_y(r.top() + 48.), message, TEXT);
+                paragraph(
+                    ui,
+                    r.with_min_y(r.top() + 93.),
+                    "Use a positive stack for every remaining seat. Prizes must start with the largest amount and cannot be negative.",
+                    MUTED,
+                );
+                return;
+            }
         };
         let w = body.width() - 2. * gap;
         let left = body.with_max_x(body.left() + w * 0.37);
@@ -163,7 +167,22 @@ impl Tournament {
         );
         match &table.risk {
             Ok(risk) => comparison(ui, side, risk),
-            Err(error) => paragraph(ui, side.with_min_y(side.top() + 50.), error, CORAL),
+            Err(error) => {
+                heading(
+                    ui,
+                    side.min + vec2(0., 64.),
+                    "Comparison unavailable",
+                    17.,
+                    GOLD,
+                );
+                paragraph(ui, side.with_min_y(side.top() + 92.), error, TEXT);
+                paragraph(
+                    ui,
+                    side.with_min_y(side.top() + 165.),
+                    "Check the prize amounts and stack sizes. The table still shows the values before the all-in.",
+                    MUTED,
+                );
+            }
         }
     }
 }
@@ -171,29 +190,42 @@ impl Tournament {
 // Reject oversized paste events before egui lays out the field. A character
 // limit on TextEdit could turn a partial paste into another valid tournament.
 fn edit(ui: &mut Ui, r: Rect, title: &str, hint: &str, text: &mut String) -> Result<bool, ()> {
-    const LIMIT: usize = 160;
     heading(ui, r.left_top() + vec2(0., 9.), title, 15., TEXT);
     right(ui, r.right_top() + vec2(0., 9.), hint, 14., MUTED);
     let id = ui.make_persistent_id(("tournament", title));
-    let rejected = ui.memory(|m|m.has_focus(id)) && ui.input_mut(|input|{
-        let n = input.events.len();
-        input.events.retain(|e| !matches!(e,Event::Paste(s)|Event::Text(s) if s.len()>LIMIT || s.contains(['\r','\n'])));
-        n != input.events.len()
-    });
+    let rejected = ui.memory(|m| m.has_focus(id))
+        && ui.input_mut(|input| {
+            let n = input.events.len();
+            input.events.retain_mut(|event| {
+                let (Event::Paste(value) | Event::Text(value)) = event else {
+                    return true;
+                };
+                if value.len() > LIST_BYTES {
+                    return false;
+                }
+                // Copying a whole line from a text editor can include its line ending.
+                value.truncate(value.trim_end_matches(['\r', '\n']).len());
+                !value.contains(['\r', '\n'])
+            });
+            n != input.events.len()
+        });
     let field = r.with_min_y(r.top() + 24.);
     ui.painter().rect_filled(field, 7, WELL);
+    let size = if text.len() > 38 { 12.5 } else { 16. };
     let response = ui.put(
-        field.shrink2(vec2(10., 3.)),
-        TextEdit::singleline(text)
+        field.shrink2(vec2(8., 1.)),
+        TextEdit::multiline(text)
+            .desired_rows(1)
+            .return_key(None)
             .id(id)
-            .font(FontId::proportional(16.))
+            .font(FontId::proportional(size))
             .frame(Frame::NONE)
             .margin(0)
             .align(Align2::LEFT_CENTER)
-            .desired_width(field.width() - 20.),
+            .desired_width(field.width() - 16.),
     );
     outline(ui, field, 7, if response.has_focus() { MINT } else { LINE });
-    if rejected || text.len() > LIMIT {
+    if rejected || text.len() > LIST_BYTES {
         text.clear();
         return Err(());
     }
@@ -205,7 +237,7 @@ fn number(x: f64, precision: usize) -> String {
         return "0".into();
     }
     if !(0.01..1_000_000.).contains(&x.abs()) {
-        return format!("{x:.2e}");
+        return format!("{x:.precision$e}");
     }
     format!("{x:.precision$}")
         .trim_end_matches('0')
@@ -230,6 +262,7 @@ fn meter(ui: &Ui, r: Rect, p: f64, color: Color32) {
             .rect_filled(r.with_max_x(r.left() + r.width() * p as f32), 3, color);
     }
 }
+
 fn standings(ui: &Ui, r: Rect, players: &[icm::Player], seats: &mut [usize; 2]) {
     let x = r.left();
     let y = r.top();
@@ -250,7 +283,7 @@ fn standings(ui: &Ui, r: Rect, players: &[icm::Player], seats: &mut [usize; 2]) 
         14.,
         MUTED,
     );
-    let columns = [x + w * 0.37, x + w * 0.60, r.right() - 56.];
+    let columns = [x + w * 0.39, x + w * 0.62, r.right() - 56.];
     label(ui, pos2(x + 7., y + 72.), "Seat", 13., MUTED);
     for (end, title) in columns.into_iter().zip(["Chips", "Prize EV", "Pool share"]) {
         right(ui, pos2(end, y + 72.), title, 13., MUTED);
@@ -287,7 +320,14 @@ fn standings(ui: &Ui, r: Rect, players: &[icm::Player], seats: &mut [usize; 2]) 
         }
         let cy = row.center().y - if step >= 40. { 4. } else { 1. };
         label(ui, pos2(x + 7., cy), &seat, 14., col);
-        right(ui, pos2(columns[0], cy), number(player.stack, 2), 14., col);
+        let stack = number(player.stack, 2);
+        right(
+            ui,
+            pos2(columns[0], cy),
+            &stack,
+            if stack.len() > 8 { 13. } else { 14. },
+            col,
+        );
         right(
             ui,
             pos2(columns[1], cy),
@@ -365,10 +405,10 @@ fn standings(ui: &Ui, r: Rect, players: &[icm::Player], seats: &mut [usize; 2]) 
             );
         }
     }
-    let note = if player.prize_share.is_some() {
-        "Prize EV is the average payout. Losing chips can cost more prize value than winning the same chips adds."
-    } else {
+    let note = if player.prize_share.is_none() {
         "The prize pool is zero, so each seat earns zero and its pool share is undefined."
+    } else {
+        "Prize EV is your average payout. A chip can be worth more to a short stack than to the chip leader."
     };
     paragraph(ui, r.with_min_y(r.bottom() - 53.), note, MUTED);
 }
@@ -413,13 +453,12 @@ fn finishes(ui: &Ui, r: Rect, table: &Table, seat: usize) {
     }
     let top = y + 87. + step * p.finish.len() as f32;
     if r.bottom() - top >= 138. {
-        let paid: f64 = p
-            .finish
-            .iter()
-            .zip(&table.prizes)
-            .filter(|(_, v)| **v > 0.)
-            .map(|(prob, _)| prob)
-            .sum();
+        let paid_places = table.prizes.partition_point(|&prize| prize > 0.);
+        let paid = if paid_places == p.finish.len() {
+            1.
+        } else {
+            p.finish[..paid_places].iter().sum()
+        };
         label(ui, pos2(x, top + 33.), "Paid finish", 15., TEXT);
         right(ui, pos2(r.right(), top + 33.), percent(paid), 16., MINT);
     }
@@ -430,6 +469,7 @@ fn finishes(ui: &Ui, r: Rect, table: &Table, seat: usize) {
         MUTED,
     );
 }
+
 fn comparison(ui: &Ui, r: Rect, risk: &icm::AllIn) {
     let x = r.left();
     let y = r.top();
@@ -490,7 +530,7 @@ fn comparison(ui: &Ui, r: Rect, risk: &icm::AllIn) {
         paragraph(
             ui,
             r.with_min_y(y + 258.),
-            "Every seat earns the same prize, win or lose. Every win rate keeps that value. Break-even, risk premium and bubble factor are undefined.",
+            "Every seat earns the same prize, win or lose. Any win rate keeps that value. Break-even, risk premium and bubble factor are undefined. This model uses no cards or ranges.",
             TEXT,
         );
         return;
@@ -538,7 +578,7 @@ fn comparison(ui: &Ui, r: Rect, risk: &icm::AllIn) {
     let text = if premium == 0. {
         "Equal gains and losses mean no premium. A 50% flip preserves prize value. No cards or ranges enter this model."
     } else {
-        "The premium is the extra percentage points above a 50% flip needed to keep prize value. ICM uses no cards or ranges and predicts no win rate."
+        "The premium is the extra win rate above a 50% flip, in percentage points. ICM uses no cards or ranges and cannot predict your win rate."
     };
     paragraph(ui, r.with_min_y(y + 135.), text, MUTED);
 }
