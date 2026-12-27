@@ -11,7 +11,10 @@ use chop_solver::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::Instant;
 use wsolver::{Solution, Stop};
+
+const MAX_SECONDS: u32 = 15;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +33,23 @@ pub struct Assumptions {
     pub target_exploitability: Option<f64>,
     pub max_iterations: Option<u32>,
     pub threads: Option<usize>,
+}
+
+#[derive(Serialize)]
+pub struct Limits {
+    pub target_exploitability: f64,
+    pub max_iterations: u32,
+    pub threads: usize,
+}
+
+impl Assumptions {
+    pub fn limits(&self) -> Limits {
+        Limits {
+            target_exploitability: self.target_exploitability.unwrap_or(0.1),
+            max_iterations: self.max_iterations.unwrap_or(2000),
+            threads: self.threads.unwrap_or(1),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -126,10 +146,20 @@ fn validate_hand(d: &Decision, ranges: &Assumptions) -> Result<(), String> {
 /// Solve only the selected street and its possible continuations. The caller
 /// supplies both ranges before any action on the street.
 pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String> {
+    grade_until(d, assumptions, None)
+}
+
+pub(super) fn grade_until(
+    d: &Decision,
+    assumptions: &Assumptions,
+    deadline: Option<Instant>,
+) -> Result<Analysis, String> {
     validate_hand(d, assumptions)?;
-    let target = assumptions.target_exploitability.unwrap_or(0.1);
-    let iterations = assumptions.max_iterations.unwrap_or(2000);
-    let threads = assumptions.threads.unwrap_or(1);
+    let Limits {
+        target_exploitability: target,
+        max_iterations: iterations,
+        threads,
+    } = assumptions.limits();
     if !target.is_finite() || target <= 0. {
         return Err("target_exploitability must be positive (percent of pot)".into());
     }
@@ -160,7 +190,7 @@ pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String
         "lines": d.study_lines().ok_or("unsupported prior action")?,
         "raise_cap": raise_count.clamp(1, 2), "allin_threshold": 1.0,
         "threads": threads, "target_exploitability": target, "max_iterations": iterations,
-        "max_seconds": 15, "max_memory_mb": 1024, "river": later
+        "max_seconds": MAX_SECONDS, "max_memory_mb": 1024, "river": later
     });
     if d.street == Street::Flop {
         spot["turn"] = later;
@@ -179,6 +209,13 @@ pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String
     } else if raise_count > 2 {
         Err("analysis supports at most two raises per street".into())
     } else {
+        if let Some(end) = deadline {
+            let remaining = end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("session budget exhausted".into());
+            }
+            spot["max_seconds"] = json!(remaining.as_secs_f64().min(f64::from(MAX_SECONDS)));
+        }
         wsolver::solve(serde_json::from_value(spot.clone()).map_err(|e| e.to_string())?)
     };
     let grade = match solved {
