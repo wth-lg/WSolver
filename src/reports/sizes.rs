@@ -2,6 +2,9 @@
 //! All values are chips from the start of the spot, even for IP, whose
 //! opening decision comes after a check. Both players adapt in each game.
 
+mod simplify;
+pub use simplify::{Loss, Reduction, Simplification, Suggestion, simplify};
+
 use crate::{
     Spot, Stop,
     navigation::{Action, MAX_DECISIONS, Tree},
@@ -11,7 +14,7 @@ use crate::{
         update::{Method, Schedule},
     },
 };
-use chop_solver::{cards::parse_board, cells::Storage};
+use chop_solver::{cards::parse_board, cells::Storage, spot::Menu};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Instant,
@@ -114,12 +117,9 @@ pub struct Report<M = Schedule> {
     pub verdict: Verdict,
 }
 
-fn validate(spot: &Spot, sizes: &[f32], seconds: f64) -> Result<Street, String> {
-    if !(1..=MAX_SIZES).contains(&sizes.len()) || sizes.iter().any(|p| !p.is_finite() || *p < 1.) {
-        return Err(format!(
-            "Choose 1 to {MAX_SIZES} finite opening percentages of at least 1%."
-        ));
-    }
+const BUDGET_ERROR: &str = "Report and solve budgets must be positive and at most 3600 seconds.";
+
+fn validate(spot: &Spot, seconds: f64) -> Result<Street, String> {
     if !spot.after.is_empty()
         || !spot.locks.is_empty()
         || spot.root_values
@@ -128,8 +128,8 @@ fn validate(spot: &Spot, sizes: &[f32], seconds: f64) -> Result<Street, String> 
         return Err("Use a street start with f32 storage, no locks and root_values off.".into());
     }
     spot.validate()?;
-    if !(seconds > 0. && seconds <= 3600.) || spot.max_seconds.is_some_and(|t| t > 3600.) {
-        return Err("Report and solve budgets must be positive and at most 3600 seconds.".into());
+    if !(0.0..=3600.).contains(&seconds) || spot.max_seconds.is_some_and(|t| t > 3600.) {
+        return Err(BUDGET_ERROR.into());
     }
     if spot.lines.iter().any(|line| line.len() > MAX_DECISIONS)
         || [&spot.board, &spot.oop_range, &spot.ip_range]
@@ -152,7 +152,7 @@ fn openings(tree: &Tree, seat: Seat) -> Result<Vec<Action>, String> {
     Ok(node.choices.iter().map(|c| c.action).collect())
 }
 
-fn replace(spot: &mut Spot, street: Street, seat: Seat, percent: f32) -> Result<(), String> {
+fn clear_openings(spot: &mut Spot, street: Street, seat: Seat) -> Result<&mut Menu, String> {
     let (oop, ip) = match street {
         Street::Flop => (spot.flop.as_mut(), &mut spot.flop_ip),
         Street::Turn => (spot.turn.as_mut(), &mut spot.turn_ip),
@@ -165,12 +165,31 @@ fn replace(spot: &mut Spot, street: Street, seat: Seat, percent: f32) -> Result<
         Seat::Oop => oop,
         Seat::Ip => ip,
     };
-    menu.bet = vec![percent];
+    menu.bet.clear();
     menu.bet_chips.clear();
     menu.bet_geometric = false;
-
     spot.lines.clear();
-    Ok(())
+    Ok(menu)
+}
+
+fn revised(spot: &mut Spot, template: &Spot, seat: Seat) -> Result<Vec<Action>, String> {
+    let tree = Tree::new(spot.clone())?;
+    spot.lines.extend(
+        template
+            .lines
+            .iter()
+            .filter(|line| tree.decision(line).is_ok())
+            .cloned(),
+    );
+    openings(&tree, seat)
+}
+
+fn same_menu(a: &[Action], b: &[Action]) -> bool {
+    a.len() == b.len() && a.iter().all(|action| b.contains(action))
+}
+
+fn tolerance(spot: &Spot) -> f64 {
+    1e-5 * (f64::from(spot.pot) + 2. * f64::from(spot.stack))
 }
 
 type RootMix = Vec<(Action, f64)>;
@@ -246,6 +265,35 @@ fn measure(
     Ok((measurement, root_mix(&outcome)))
 }
 
+fn remaining(start: Instant, seconds: f64, cancel: &AtomicBool) -> Result<f64, Issue> {
+    let left = seconds - start.elapsed().as_secs_f64();
+    if cancel.load(Ordering::Relaxed) {
+        Err(Issue::Cancelled)
+    } else if left <= 0. {
+        Err(Issue::Budget)
+    } else {
+        Ok(left)
+    }
+}
+
+fn run(
+    spot: &Spot,
+    seat: Seat,
+    options: Options<impl Into<Method>>,
+    start: Instant,
+    cancel: &AtomicBool,
+    notify: impl FnMut(Progress),
+) -> Result<(Measurement, RootMix), Issue> {
+    let mut run = spot.clone();
+    let left = remaining(start, options.max_seconds, cancel)?;
+    run.max_seconds = Some(left.min(run.max_seconds.unwrap_or(60.)));
+    let outcome = measure(run, seat, options, cancel, notify);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Issue::Cancelled);
+    }
+    outcome.map_err(Issue::Failed)
+}
+
 fn verdict(rows: &[Row], tolerance: f64) -> Verdict {
     let mut games = Vec::new();
     for (i, row) in rows.iter().enumerate() {
@@ -292,61 +340,45 @@ pub fn compare<M: Copy + Into<Method>>(
     mut notify: impl FnMut(usize, Progress),
 ) -> Result<Report<M>, String> {
     let start = Instant::now();
-    let remaining = || options.max_seconds - start.elapsed().as_secs_f64();
-    let street = validate(template, percentages, options.max_seconds)?;
+    if !(1..=MAX_SIZES).contains(&percentages.len())
+        || percentages.iter().any(|p| !p.is_finite() || *p < 1.)
+    {
+        return Err(format!(
+            "Choose 1 to {MAX_SIZES} finite opening percentages of at least 1%."
+        ));
+    }
+    if options.max_seconds == 0. {
+        return Err(BUDGET_ERROR.into());
+    }
+    let street = validate(template, options.max_seconds)?;
     let reference = openings(&Tree::new(template.clone())?, seat)?;
     let mut rows: Vec<Row> = Vec::with_capacity(percentages.len() + 1);
     for percent in std::iter::once(None).chain(percentages.iter().copied().map(Some)) {
         let mut spot = template.clone();
         if let Some(p) = percent {
-            replace(&mut spot, street, seat, p)?;
+            clear_openings(&mut spot, street, seat)?.bet.push(p);
         }
         let mut choices = Vec::new();
         let mut same_as = None;
         let result = (|| {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Issue::Cancelled);
-            }
-            if remaining() <= 0. {
-                return Err(Issue::Budget);
-            }
+            remaining(start, options.max_seconds, cancel)?;
             choices = match percent {
                 None => reference.clone(),
-                Some(_) => {
-                    let tree = Tree::new(spot.clone()).map_err(Issue::Failed)?;
-                    spot.lines.extend(
-                        template
-                            .lines
-                            .iter()
-                            .filter(|line| tree.decision(line).is_ok())
-                            .cloned(),
-                    );
-                    openings(&tree, seat).map_err(Issue::Failed)?
-                }
+                Some(_) => revised(&mut spot, template, seat).map_err(Issue::Failed)?,
             };
             if percent.is_some() && choices.len() == 1 {
                 return Err(Issue::Failed("No legal opening for this size.".into()));
             }
             // All other menus and raise rules are fixed. Identical native
             // openings therefore lead to identical continuation games.
-            same_as = rows.iter().position(|r| {
-                r.choices.len() == choices.len() && choices.iter().all(|a| r.choices.contains(a))
-            });
+            same_as = rows.iter().position(|r| same_menu(&r.choices, &choices));
             if let Some(i) = same_as {
                 let row = &rows[i];
                 return row.result.clone().map(|m| (m, row.root_mix.clone()));
             }
-            let mut run = spot.clone();
-            let seconds = remaining().min(run.max_seconds.unwrap_or(60.));
-            if seconds <= 0. {
-                return Err(Issue::Budget);
-            }
-            run.max_seconds = Some(seconds);
-            let outcome = measure(run, seat, options, cancel, |p| notify(rows.len(), p));
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Issue::Cancelled);
-            }
-            outcome.map_err(Issue::Failed)
+            run(&spot, seat, options, start, cancel, |p| {
+                notify(rows.len(), p)
+            })
         })();
         let (result, root_mix) = match result {
             Ok((measured, mix)) => (Ok(measured), mix),
@@ -361,7 +393,7 @@ pub fn compare<M: Copy + Into<Method>>(
             result,
         });
     }
-    let tolerance = 1e-5 * (f64::from(template.pot) + 2. * f64::from(template.stack));
+    let tolerance = tolerance(template);
     Ok(Report {
         seat,
         options,
