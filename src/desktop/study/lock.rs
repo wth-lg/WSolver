@@ -107,12 +107,27 @@ impl Lab {
     pub(super) fn show(&mut self, ui: &Ui, r: Rect, study: &Study, node: usize, selected: usize) {
         let original = &study.decisions[node];
         let hand = &original.hands[selected];
-        if button(
-            ui,
-            rect(r.right() - 94., r.top() - 2., 94., 32.),
-            "What if?",
-            None,
+        let area = rect(r.right() - 94., r.top() - 2., 94., 32.);
+        if matches!(
+            study.solved.method(),
+            wsolver::navigation::Method::Compact(_)
         ) {
+            let help = hit(ui, area, "What if?");
+            outline(ui, area, 8, LINE);
+            ui.painter().text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                "What if?",
+                bold(14.),
+                MUTED,
+            );
+            Popup::menu(&help).show(|ui| {
+                ui.set_width(250.);
+                ui.label("To lock a strategy, choose Native in Solve settings. Apply the change and solve again.");
+            });
+            return;
+        }
+        if button(ui, area, "What if?", None) {
             self.editor = Some(Editor {
                 node,
                 selected,
