@@ -169,11 +169,13 @@ in the betting line or prices.
 ## Retry a Practice mistake
 
 1. After [explaining the eights](#open-a-graded-hand-in-study), choose
-   **Close → Practice**. You get a fresh hand at that decision. Try
-   **Fold** and check the grade.
+   **Close → Practice**. Practice draws a random hand at the same
+   decision, so you may get different cards. Try **Fold**. If the grade
+   isn’t **Lower EV**, choose **Next hand** and try again.
 2. In **History**, set **All streets** to **River**, **All positions** to
    **Out of position** and **All grades** to **Lower EV**. Choose
-   **Largest loss**. Totals and averages follow the filters.
+   **Largest loss**. Totals and averages follow the filters. If the list
+   is empty, **Reset filters** shows answers of every grade.
 3. Choose **Retry** to play the same cards again with the answer hidden.
    Only the current decision in the same solve allows a retry. Other rows
    say **Review only**. After answering, use **History → Reset filters**
@@ -730,14 +732,16 @@ These experimental Rust examples run locally from source.
 ```sh
 cargo run --release --locked --example compact_solve
 cargo run --release --locked --example suit_orbits
+cargo run --release --locked --example shared_layout
 ```
 
 [`compact_solve`](../examples/compact_solve.rs) runs
 `wsolver::postflop::Trainer` on the heads-up flop and river samples. Compare the
 root frequencies and gap for `Stock`, `Hs15` and `Hs30`. On the flop,
 `Hs15` and `Hs30` reach the 200-iteration limit above the 0.2% pot target.
-Training runs serially over physical runouts. A private pool prepares
-the runouts. The trainer excludes locks, rake and prior actions.
+The compact trainer visits physical runouts. Its private thread pool
+prepares the boards and can split larger chance branches across workers.
+Small branches stay serial. The trainer excludes locks, rake and prior actions.
 
 [`suit_orbits`](../examples/suit_orbits.rs) uses
 `wsolver::equity::symmetry::Symmetry` on `Qs 9s 4s 2s`. Here,
@@ -746,6 +750,14 @@ removed. `inverse_rows` maps each physical hand to the corresponding
 representative row for check-down equity. The map checks the board and
 weighted ranges. Any locks, strategies and reach weights must also
 respect the suit swap before you reuse a value.
+
+[`shared_layout`](../examples/shared_layout.rs) uses
+`wsolver::postflop::sharing::Plan` on `As 8s 3s`. Grouping equivalent
+turn cards leaves 23 representatives for 49 cards. The regret and strategy
+sum arrays together would use 15,461,568 bytes with physical cards or
+4,457,536 bytes with suit sharing. The planner reports its own storage
+separately. This example projects array sizes without running the trainer
+or measuring peak memory.
 
 ### Compare river training schedules
 
