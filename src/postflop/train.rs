@@ -44,8 +44,8 @@ pub struct Outcome {
     pub stopped: Stop,
     pub progress: Progress,
     pub layout: Layout,
-    /// One column per root choice in layout.tree().decisions()[0], each in
-    /// layout.ranges()[0] order. Unreachable rows have no effect on EV.
+    /// One column per root choice in `layout.tree().decisions()[0]`, each in
+    /// `layout.ranges()[0]` order. Unreachable rows have no effect on EV.
     pub root_policy: Vec<f32>,
     pub estimated_bytes: usize,
 }
