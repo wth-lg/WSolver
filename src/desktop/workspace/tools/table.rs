@@ -2,6 +2,7 @@ mod play;
 mod prizes;
 mod sampled;
 mod setup;
+mod streets;
 
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -28,8 +29,17 @@ pub(super) struct Table {
     payouts: Payouts,
     screen: Screen<Study>,
     wide: sampled::Wide,
-    sampling: bool,
+    explorer: Screen<streets::Explorer>,
+    mode: Mode,
     editing: bool,
+}
+
+#[derive(Default, PartialEq)]
+enum Mode {
+    #[default]
+    Preflop,
+    Wide,
+    Streets,
 }
 
 #[derive(Default)]
@@ -45,10 +55,19 @@ enum Screen<T> {
 impl Drop for Table {
     fn drop(&mut self) {
         self.screen.stop();
+        self.explorer.stop();
     }
 }
 
 impl Table {
+    pub(super) fn caption(&self) -> &'static str {
+        if self.mode == Mode::Streets {
+            "Selected boards   ·   No rake"
+        } else {
+            "Restricted preflop   ·   No rake"
+        }
+    }
+
     fn start(&mut self, reprice: bool) {
         let prizes = self.payouts.enabled.then_some(&self.payouts.text);
         if self.draft.too_long() || prizes.is_some_and(|p| p.len() > 512) {
@@ -144,9 +163,16 @@ impl Table {
         let area = body.with_min_y(row.bottom() + gap);
         let end = row.with_min_x(row.right() - 124.);
 
-        if self.sampling {
+        if self.mode == Mode::Streets {
+            if self.explorer.streets(ui, row, area, gap) {
+                self.mode = Mode::Preflop;
+                ui.ctx().request_discard("Return to preflop");
+            }
+            return;
+        }
+        if self.mode == Mode::Wide {
             if self.wide.show(ui, row, area, gap) {
-                self.sampling = false;
+                self.mode = Mode::Preflop;
                 ui.ctx().request_discard("Return to exact table");
             }
             return;
@@ -164,19 +190,18 @@ impl Table {
             return;
         }
         self.editing |= matches!(self.screen, Screen::Error(_));
-        let wide = rect(row.left() + 630., row.top(), 126., 34.);
+        let wide = rect(row.left() + 626., row.top(), 116., 34.);
         if button(ui, wide, "Wide ranges", None) {
-            self.sampling = true;
+            self.mode = Mode::Wide;
             ui.ctx().request_discard("Open sampled table");
             return;
         }
-        label(
-            ui,
-            wide.right_center() + vec2(10., 0.),
-            "Preflop only",
-            14.,
-            MUTED,
-        );
+        let streets = rect(wide.right() + 8., row.top(), 114., 34.);
+        if button(ui, streets, "All streets", Some(GOLD)) {
+            self.mode = Mode::Streets;
+            ui.ctx().request_discard("Open all streets");
+            return;
+        }
         for (i, title) in ["Shove or fold", "Unequal stacks", "Bubble"]
             .into_iter()
             .enumerate()

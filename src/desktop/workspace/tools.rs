@@ -81,7 +81,7 @@ impl Tools {
             Tool::Tournament => "All-in risk is limited to the smaller stack.",
             Tool::Preflop => "HU chip EV in bb. No limps, flats, postflop or ICM.",
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
-            Tool::Table => "Restricted preflop   ·   No rake",
+            Tool::Table => self.table.caption(),
             Tool::Omaha => "PLO4 high  ·  Heads-up, no raises or rake.",
             Tool::Three => "All seats contest the starting pot   ·   No rake or raises.",
             Tool::Cash => "Fixed river   ·   No raises   ·   Blank bet means check only.",
