@@ -160,10 +160,10 @@ general-sum game, so a small mean does not guarantee convergence.
    The raise is a total of 15 bb. The first player already put in 5 bb,
    so **Call 10 bb** adds 10 to the 30 bb pot. Select a colored square and
    a card combination to compare the EV of folding and calling.
-3. Before calling, choose **Save spot**, enter a unique name and press Return.
-   In **Library**, search by name or board and choose **Open**. WSolver
-   solves the saved setup again at the same decision. Practice answers and
-   solver results stay out of the file.
+3. Before calling, choose **Save spot** and enter a unique name. Leave
+   **Include solved results** unchecked and choose **Save**. In **Library**,
+   find the name under **Saved spots** and choose **Open**. WSolver runs
+   a fresh solve and returns to the same decision.
 
 **River start** returns to the first decision. Editing the setup clears the
 line. If the saved line is unavailable, **Solve from start** keeps the setup.
@@ -175,6 +175,22 @@ after you save a custom sizing menu or a line of actions. Back up
 If the file is unreadable, WSolver leaves it unchanged. Restore a valid copy
 and choose **Refresh**. Guided lessons remain available. **Delete** asks
 for confirmation.
+
+## Reopen a saved solution
+
+To keep the original strategy, choose **Save spot** in Study, enter a
+name, check **Include solved results** and choose **Save solution**.
+Go to **Library → Saved solutions → Reopen**. For the queens lesson,
+look for **Reopened** and the same call frequency, then try **Practice**.
+
+The report covers the selected street only. You can inspect it without
+solving again. A missed target stays provisional, including in Practice.
+**Solve spot** starts fresh because the report contains no training state.
+
+WSolver keeps up to 16 solutions in separate, unencrypted files private
+to your Mac account in `~/Library/Application Support/WSolver/Solutions`.
+Each report snapshot can be up to 8 MiB, plus the setup. To free a slot,
+choose **Delete** and confirm with **Delete solution**.
 
 ## Set up a different spot
 
@@ -396,6 +412,7 @@ cargo run --release --locked --example preflop_table
 cargo run --release --locked --example table_values
 cargo run --release --locked --example table_samples
 cargo run --release --locked --example table_study
+cargo run --release --locked --example table_sampled
 ```
 
 In `preflop_table`, stacks are 5, 10 and 15 chips. The button shoves
@@ -419,6 +436,10 @@ rake. The example allows 1,000 nodes. The library limit is 262,144.
   specified line without choosing a strategy.
 - `table_study` trains the [heads-up shove game](#play-a-preflop-table)
   and reports action frequencies, values and gains. Rust seats start at 0.
+- [`table_sampled`](../examples/table_sampled.rs) trains on fresh batches of
+  random deals for three wider ranges. At each displayed decision, coverage
+  counts hands seen when opponents could reach that point. A fallback row
+  has no such observations. This run measures neither payoffs nor gains.
 
 Exact Table allows up to 65,536 candidate hand pairs heads-up. For
 three or more seats the caps are 20 million candidate boards and
@@ -480,6 +501,17 @@ cargo run --release --locked --example hand_features
 The [first hand](../examples/hand_features.rs) matches the [draw in Equity](#count-a-draw-once).
 Read `Shared` to see which cards complete both draws.
 
+### Count flops before betting
+
+```sh
+cargo run --release --locked --example flops
+```
+
+[`flops`](../examples/flops.rs) weights all 22,100 flops using both Hold’em
+ranges. Blocked boards have zero probability. Coverage is the chance of
+matching the filter, such as a pair with three different suits. Individual
+probabilities within that selection assume the filter already matched.
+
 ### Follow a Hold’em line and compare rivers
 
 ```sh
@@ -508,10 +540,10 @@ cargo run --release --locked --example reopen
 cargo run --release --locked --example play_hand
 ```
 
-These are Rust APIs. `reopen` pairs a matching input spot with a snapshot
-of the public report and restores it without solving again. The snapshot
-holds no training state. It requires a street start without locks or
-`root_values`.
+`reopen` demonstrates the Rust snapshot API behind [Saved solutions](#reopen-a-saved-solution).
+It restores a public report in memory given the matching input spot.
+It requires a street start without locks or `root_values` and saves no
+training state.
 
 `play_hand` scripts a turn call, keeps the opponent’s hidden cards
 fixed and solves the river afresh. Winning the hand can still mean

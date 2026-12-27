@@ -32,8 +32,9 @@ macOS may block the first launch.
 To skip the lesson, choose **Resume Study** on **Home**.
 [Set up a hand](docs/local-tools.md#set-up-a-different-spot) or
 [save a decision](docs/local-tools.md#save-a-decision-facing-a-raise).
-**Save spot** stores the setup and line of play in **Library**. Opening
-the spot solves it again.
+**Save spot** keeps the setup and line for a fresh solve. To keep this
+strategy too, check **Include solved results** and choose **Save solution**.
+Return via [Library → Saved solutions → Reopen](docs/local-tools.md#reopen-a-saved-solution).
 
 ![Queens facing a 10 bb bet in WSolver 0.4.0 Practice](https://github.com/wth-lg/WSolver/releases/download/v0.4.0/Practice.png)
 

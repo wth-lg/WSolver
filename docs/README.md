@@ -160,7 +160,7 @@ These examples do not establish feature parity or identify GTO Wizard’s algori
 
 | Study task | GTO Wizard documents | WSolver 0.5.0 |
 | --- | --- | --- |
-| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Library saves setups and lines. **Home → Resume Study → [Compare ranges](local-tools.md#compare-ranges)** shows how blockers change the mix of legal deals. Equity’s Hold’em breakdown shows made hands and overlapping draws. |
+| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Library can solve a saved setup again or reopen the original strategy under [Saved solutions](local-tools.md#reopen-a-saved-solution). **Home → Resume Study → [Compare ranges](local-tools.md#compare-ranges)** shows how blockers change the mix of legal deals. Equity’s Hold’em breakdown shows made hands and overlapping draws. |
 | Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | Study solves heads-up Hold’em without rake, with locks and [up to five actions per decision](local-tools.md#set-up-a-different-spot). Dealing another card starts a fresh solve. Tools → Cash river uses a separate serial trainer with optional capped rake and Stock or HS-15 discounts. |
 | Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | **Home → Start lesson** teaches pot odds. [Practice drills](local-tools.md#practice-a-decision) draw 5, 10 or 20 questions from one decision or a whole street and recap EV loss on first attempts. |
 | Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Review filters supported English PokerStars USD no-limit Hold’em cash hands. **[Results](local-tools.md#read-recorded-results)** charts recorded net in dollars and big blinds. [Session](local-tools.md#review-a-session) and CLI `session` rank heads-up postflop choices by modeled EV loss. **Retry graded** reuses those values in Review. |
@@ -177,8 +177,9 @@ by exact enumeration or seeded sampling. A sampling bound describes
 uncertainty in one seat’s equity. It says nothing about strategy quality.
 The [Rust table examples](local-tools.md#settle-a-preflop-table) distinguish
 side-pot payouts for a fixed line from training against all allowed lines.
-[Report snapshots and hand play](local-tools.md#reopen-a-report-or-play-a-hand)
-are separate Rust APIs.
+The Rust examples also show [weighted flop coverage](local-tools.md#count-flops-before-betting)
+and sampled preflop training without a measured gain. [Hand play](local-tools.md#reopen-a-report-or-play-a-hand)
+uses a separate Rust API.
 
 To try the study loop locally, [start the lesson](../README.md#mac-quick-start)
 and play the river in **Practice**. Return to **Study** and choose **River start**
