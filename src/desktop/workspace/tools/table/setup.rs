@@ -1,11 +1,17 @@
 use super::{
     play::Study,
     prizes::{Payouts, Settings},
+    sampled::Budget,
 };
 use crate::desktop::{fields, paint::*};
 use eframe::egui::*;
 use std::sync::atomic::AtomicBool;
 use wsolver::table::{Game, MAX_SEATS, Menu, Tree, deals, train};
+
+pub(super) enum Training<'a> {
+    Exact(&'a mut Payouts),
+    Sampled(&'a mut Budget),
+}
 
 #[derive(Clone)]
 struct Player {
@@ -97,6 +103,20 @@ impl Draft {
         }
     }
 
+    pub fn wide() -> Self {
+        Self {
+            seats: [11, 16, 21]
+                .map(|stack| Player {
+                    stack: stack.to_string(),
+                    range: "66+,A9+,KTs+,76s:0.5".into(),
+                })
+                .into(),
+            ante: "1".into(),
+            raises: "5, all / all".into(),
+            ..Self::preset(1)
+        }
+    }
+
     pub fn too_long(&self) -> bool {
         self.seats
             .iter()
@@ -114,8 +134,8 @@ impl Draft {
             .any(|x| x.len() > 512)
     }
 
-    pub fn solve(self, payouts: Option<&str>, cancel: &AtomicBool) -> Result<Study, String> {
-        let game = Game {
+    pub fn game(&self) -> Result<Game, String> {
+        Ok(Game {
             stacks: self
                 .seats
                 .iter()
@@ -137,7 +157,15 @@ impl Draft {
             } else {
                 self.raises.split('/').map(menu).collect::<Result<_, _>>()?
             },
-        };
+        })
+    }
+
+    pub fn ranges(&self) -> Vec<&str> {
+        self.seats.iter().map(|p| p.range.as_str()).collect()
+    }
+
+    pub fn solve(self, payouts: Option<&str>, cancel: &AtomicBool) -> Result<Study, String> {
+        let game = self.game()?;
         let rounds = self
             .rounds
             .trim()
@@ -167,7 +195,7 @@ impl Draft {
         {
             return Err("Too much work even for one deal. Reduce rounds or raises.".into());
         }
-        let ranges: Vec<_> = self.seats.iter().map(|p| p.range.as_str()).collect();
+        let ranges = self.ranges();
         let table = deals::exact(&ranges, train::Options::default().threads, cancel)
             .map_err(|e| e.to_string())?
             .ok_or("Stopped")?;
@@ -181,7 +209,7 @@ impl Draft {
         body: Rect,
         gap: f32,
         error: Option<&str>,
-        payouts: &mut Payouts,
+        mut training: Training<'_>,
     ) -> (bool, bool) {
         let left = body.with_max_x(body.center().x - gap / 2.);
         let right_panel = body.with_min_x(left.right() + gap);
@@ -226,7 +254,9 @@ impl Draft {
         ] {
             label(ui, pos2(x + off, top + 53.), name, 14., MUTED);
         }
-        let footer = if payouts.enabled { 116. } else { 56. };
+        let sampled = matches!(training, Training::Sampled(_));
+        let prizes = matches!(&training, Training::Exact(p) if p.enabled);
+        let footer = if prizes { 116. } else { 56. };
         let step = ((a.height() - 68. - footer) / 9.).min(46.);
         for (i, player) in self.seats.iter_mut().enumerate() {
             let y = top + 68. + i as f32 * step;
@@ -252,7 +282,9 @@ impl Draft {
                 false,
             );
         }
-        if payouts.enabled {
+        if let Training::Exact(ref mut payouts) = training
+            && payouts.enabled
+        {
             let y = a.bottom() - footer;
             label(
                 ui,
@@ -278,7 +310,11 @@ impl Draft {
             paragraph(
                 ui,
                 a.with_min_y(a.bottom() - 47.),
-                "Stacks include blinds and ante. Start with one distinct hand per seat, like AcAh against KcKs. Add weights with AcAh,7c2d:0.5.",
+                if sampled {
+                    "Stacks include posts. Use classes like 66+, suited hands like KTs or weighted combos like AcAh:0.5."
+                } else {
+                    "Stacks include blinds and ante. Start with one distinct hand per seat, like AcAh against KcKs. Add weights with AcAh,7c2d:0.5."
+                },
                 MUTED,
             );
         }
@@ -308,18 +344,19 @@ impl Draft {
             "Raise to  ·  total chips excluding ante",
             &mut self.raises,
         );
-        field(0., 258., 2. * w + 8., "Max rounds", &mut self.rounds);
-        field(
-            2. * w + 16.,
-            258.,
-            2. * w + 8.,
-            if payouts.enabled {
+        if let Training::Sampled(budget) = training {
+            field(0., 258., w, "Batches", &mut budget.batches);
+            field(w + 8., 258., w, "Tries / batch", &mut budget.size);
+            field(2. * w + 16., 258., 2. * w + 8., "Seed", &mut budget.seed);
+        } else {
+            field(0., 258., 2. * w + 8., "Max rounds", &mut self.rounds);
+            let target = if prizes {
                 "Mean gain target (prizes)"
             } else {
                 "Mean gain target (chips)"
-            },
-            &mut self.target,
-        );
+            };
+            field(2. * w + 16., 258., 2. * w + 8., target, &mut self.target);
+        }
         if button(
             ui,
             rect(b.right() - 113., top + 97., 113., 26.),
@@ -338,7 +375,11 @@ impl Draft {
         paragraph(
             ui,
             b.with_min_y(top + 303.),
-            "Up to 32,768 nodes, 65,536 heads-up pairs or 20M boards for 3–9 seats. Training limits · 4 workers, 128 MiB, 500M work units. To fit, reduce hands, raises or rounds.",
+            if sampled {
+                "Fresh hands and boards per batch. At most 20M tries, 4,096 nodes and 2B work units. Training uses 4 workers and up to 128 MiB. No betting after preflop."
+            } else {
+                "Up to 32,768 nodes, 65,536 heads-up pairs or 20M boards for 3–9 seats. Training limits · 4 workers, 128 MiB, 500M work units. To fit, reduce hands, raises or rounds."
+            },
             MUTED,
         );
         if let Some(message) = error {
@@ -349,9 +390,10 @@ impl Draft {
                 CORAL,
             );
         }
+        let run = if sampled { "Train ranges" } else { "Run study" };
         (
             changed,
-            button(ui, b.with_min_y(b.bottom() - 39.), "Run study", Some(MINT)),
+            button(ui, b.with_min_y(b.bottom() - 39.), run, Some(MINT)),
         )
     }
 }
