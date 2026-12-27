@@ -1,6 +1,6 @@
-use super::{fields, solve::Run};
+use super::{fields, solve::Run, study::Stats};
 use crate::desktop::{
-    model::{class, class_index},
+    model::{chips, class, class_index, display_chips},
     paint::*,
 };
 use chop_solver::{
@@ -8,12 +8,13 @@ use chop_solver::{
     solve::{ComboReport, NodeReport},
 };
 use eframe::egui::*;
-use wsolver::Stop;
+use wsolver::{Stop, navigation::Kind};
 
 const MODELS: [(&str, Color32); 2] = [("No rake", BLUE), ("Fee rule", MINT)];
 
 pub(super) struct Comparison {
     pub rule: String,
+    pub compact: Option<Stats>,
     runs: [Run; 2],
     hands: [Vec<Hand>; 2],
     node: usize,
@@ -87,6 +88,7 @@ impl Comparison {
         }
         let mut result = Self {
             rule,
+            compact: None,
             runs,
             hands,
             node: 0,
@@ -116,23 +118,12 @@ impl Comparison {
 
     pub fn show(&mut self, ui: &mut Ui, summary: Rect, detail: Rect) {
         self.summary(ui, summary);
-        let count = self.runs[0].nodes.len();
-        let step = (detail.width() + 6.) / count as f32;
-        for (i, node) in self.runs[0].nodes.iter().enumerate() {
-            let tile = rect(
-                detail.left() + i as f32 * step,
-                detail.top(),
-                step - 6.,
-                34.,
-            );
-            if button(ui, tile, &decision(node), (i == self.node).then_some(MINT)) && i != self.node
-            {
-                self.node = i;
-                self.search.clear();
-                self.filter();
-                ui.ctx().request_discard("Switch river decision");
-                break;
-            }
+        let next = self.navigation(ui, detail);
+        if next != self.node {
+            self.node = next;
+            self.search.clear();
+            self.filter();
+            ui.ctx().request_discard("Switch cash decision");
         }
         let body = detail.with_min_y(detail.top() + 48.);
         let list = body.with_max_x(body.left() + body.width() * 0.24);
@@ -215,7 +206,11 @@ impl Comparison {
                     GOLD,
                 );
             }
-            actions(ui, table, nodes, index, &hands[index]);
+            let paid = self
+                .compact
+                .as_ref()
+                .map_or(0., |s| s.lines[self.node].paid);
+            actions(ui, table, nodes, index, &hands[index], paid);
         } else {
             paragraph(
                 ui,
@@ -224,6 +219,54 @@ impl Comparison {
                 GOLD,
             );
         }
+    }
+
+    fn navigation(&self, ui: &Ui, detail: Rect) -> usize {
+        let count = self.runs[0].nodes.len();
+        if let Some(stats) = &self.compact {
+            let line = &stats.lines[self.node];
+            let node = &self.runs[0].nodes[self.node];
+            let seat = ["OOP", "IP"][node.player];
+            let prev = rect(detail.right() - 148., detail.top(), 80., 34.);
+            if button(ui, prev, "Previous", None) {
+                return (self.node + count - 1) % count;
+            }
+            if button(
+                ui,
+                rect(prev.right() + 6., prev.top(), 62., 34.),
+                "Next",
+                None,
+            ) {
+                return (self.node + 1) % count;
+            }
+            let text = format!(
+                "Decision {} / {count}    ·    {seat} to act    ·    {} bb committed",
+                self.node + 1,
+                display_chips(line.paid)
+            );
+            heading(ui, detail.min + vec2(0., 8.), text, 15., MINT);
+            let trail = if line.path.is_empty() {
+                "Street start"
+            } else {
+                &line.path
+            };
+            label(ui, detail.min + vec2(0., 30.), trail, 14., TEXT);
+            return self.node;
+        }
+        let step = (detail.width() + 6.) / count as f32;
+        for (i, node) in self.runs[0].nodes.iter().enumerate() {
+            let tile = rect(
+                detail.left() + i as f32 * step,
+                detail.top(),
+                step - 6.,
+                34.,
+            );
+            if button(ui, tile, &decision(node), (i == self.node).then_some(MINT)) && i != self.node
+            {
+                return i;
+            }
+        }
+        self.node
     }
 
     fn summary(&self, ui: &Ui, r: Rect) {
@@ -303,7 +346,7 @@ impl Comparison {
     }
 }
 
-fn actions(ui: &Ui, r: Rect, nodes: [&NodeReport; 2], index: usize, hand: &Hand) {
+fn actions(ui: &Ui, r: Rect, nodes: [&NodeReport; 2], index: usize, hand: &Hand, paid: f32) {
     let hands = nodes.map(|n| &n.combos[index]);
     let h = (r.height() * 0.23).clamp(49., 72.);
     for (i, c) in hand.cards.iter().enumerate() {
@@ -325,14 +368,17 @@ fn actions(ui: &Ui, r: Rect, nodes: [&NodeReport; 2], index: usize, hand: &Hand)
     label(
         ui,
         pos2(x, r.top() + h * 0.76),
-        "Action EV from river start, in bb",
+        format!(
+            "EV from spot start (bb)   ·   Hand weight {}",
+            chips(hands[0].weight)
+        ),
         14.,
         MUTED,
     );
     let top = r.top() + h + 25.;
     let col = |f: f32| r.left() + f * r.width();
-    let freq = [0.35, 0.68];
-    let ev = [0.535, 0.865];
+    let freq = [0.40, 0.70];
+    let ev = [0.56, 0.865];
     label(ui, pos2(r.left(), top), "Action (bb)", 13., MUTED);
     for (i, (model, color)) in MODELS.into_iter().enumerate() {
         right(ui, pos2(col(freq[i]), top), model, 13., color);
@@ -342,8 +388,20 @@ fn actions(ui: &Ui, r: Rect, nodes: [&NodeReport; 2], index: usize, hand: &Hand)
     let span = (r.bottom() - top - 44.) / nodes[0].actions.len() as f32;
     for (k, a) in nodes[0].actions.iter().enumerate() {
         let y = top + 12. + (k as f32 + 0.5) * span;
-        let (name, color) = action(a, k);
-        label(ui, pos2(r.left(), y), name, 14., color);
+        let (mut name, color) = study_action(a, k);
+        match a.kind {
+            Kind::Call => name = format!("Call {}", display_chips(a.amount - paid)),
+            Kind::Raise => name = format!("Raise to {}", display_chips(a.amount)),
+            Kind::AllIn if paid > 0. => name = format!("All-in to {}", display_chips(a.amount)),
+            _ => {}
+        }
+        let width = ui
+            .painter()
+            .layout_no_wrap(name.clone(), FontId::proportional(14.), color)
+            .size()
+            .x;
+        let size = 14. * ((col(freq[0]) - r.left() - 68.) / width).min(1.);
+        label(ui, pos2(r.left(), y), name, size, color);
         for (i, hand) in hands.iter().enumerate() {
             let x = col(freq[i]);
             if let Some(v) = hand.ev[k].filter(|_| live(hand)) {
