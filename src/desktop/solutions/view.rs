@@ -9,7 +9,13 @@ use eframe::egui::*;
 enum Update {
     List(Vec<Entry>),
     Study(Box<(Setup, Study)>),
-    Drill(Box<(Study, Entry)>),
+    Drill(Box<SavedDrill>),
+}
+
+struct SavedDrill {
+    session: Session,
+    slot: usize,
+    source: files::Preview,
 }
 
 #[derive(Default)]
@@ -19,7 +25,8 @@ pub(in crate::desktop) struct View {
     pending: Option<(&'static str, Job<Update>)>,
     error: Option<String>,
     confirm: Option<Entry>,
-    drill: Option<Box<(Session, Entry)>>,
+    drill: Option<Box<SavedDrill>>,
+    focus_slot: Option<usize>,
 }
 
 impl View {
@@ -46,17 +53,11 @@ impl View {
         self.error = None;
         match result {
             Ok(Update::Study(study)) => return Some(*study),
-            Ok(Update::Drill(pair)) => {
-                let (study, entry) = *pair;
-                match Session::saved_drill(study) {
-                    Ok(session) => {
-                        self.drill = Some(Box::new((session, entry)));
-                        ui.memory_mut(|m| {
-                            m.request_focus(ui.make_persistent_id(("practice choice", 0usize)))
-                        });
-                    }
-                    Err(e) => self.error = Some(e),
-                }
+            Ok(Update::Drill(drill)) => {
+                self.drill = Some(drill);
+                ui.memory_mut(|m| {
+                    m.request_focus(ui.make_persistent_id(("practice choice", 0usize)))
+                });
             }
             Ok(Update::List(rows)) => self.rows = rows,
             Err(e) => self.error = Some(e),
@@ -65,19 +66,20 @@ impl View {
     }
 
     pub fn practice_study(&self) -> Option<&Study> {
-        self.drill.as_ref().map(|d| &d.0.study)
+        self.drill.as_ref().map(|d| &d.session.study)
     }
 
     pub fn back(&mut self) {
-        self.drill = None;
+        self.focus_slot = self.drill.take().map(|drill| drill.slot);
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, busy: bool, limits: &mut limits::Panel) {
         if let Some(drill) = &mut self.drill {
-            let (session, entry) = drill.as_mut();
             let side = body.with_max_x(body.left() + 266.);
-            source(ui, side, entry, session);
-            session.show(ui, body.with_min_x(side.right() + 12.), 12., false);
+            source(ui, side, drill);
+            drill
+                .session
+                .show(ui, body.with_min_x(side.right() + 12.), 12., false);
             return;
         }
         let size = vec2(body.width().min(1300.), body.height());
@@ -105,14 +107,16 @@ impl View {
             (*status, MINT)
         } else if let Some(error) = &self.error {
             (error.as_str(), CORAL)
-        } else if busy {
+        } else if !matches.iter().any(|entry| entry.preview.is_some()) {
             (
-                "Wait for Study to finish before reopening or practising.",
-                GOLD,
+                "Search by name or board. Refresh to check files on this Mac.",
+                MUTED,
             )
+        } else if busy {
+            ("Wait for Study to finish before opening a solution.", GOLD)
         } else {
             (
-                "Drill here deals five questions at the saved decision. Study stays unchanged. Reopen loads the result into Study.",
+                "Drill here starts five questions on the saved line. Study stays unchanged. Reopen loads the result into Study.",
                 MUTED,
             )
         };
@@ -178,12 +182,17 @@ impl View {
                                 if let Some(job) = prior {
                                     let _ = job.recv();
                                 }
-                                let pair = files::reopen(&selected)?;
-                                Ok(if drill {
-                                    Update::Drill(Box::new((pair.1, selected)))
-                                } else {
-                                    Update::Study(Box::new(pair))
-                                })
+                                let (setup, study) = files::reopen(&selected)?;
+                                if !drill {
+                                    return Ok(Update::Study(Box::new((setup, study))));
+                                }
+                                Ok(Update::Drill(Box::new(SavedDrill {
+                                    session: Session::saved_drill(study)?,
+                                    slot: selected.slot,
+                                    source: selected
+                                        .preview
+                                        .expect("only listed solutions can open"),
+                                })))
                             });
                             self.pending = Some(("Checking saved results…", load));
                         }
@@ -205,6 +214,11 @@ impl View {
                             }
                         }
                     }
+                    // Restore focus after reading the row responses, which clear it on outside clicks.
+                    if self.focus_slot == Some(entry.slot) {
+                        self.focus_slot = None;
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Drill here")));
+                    }
                 });
             }
         });
@@ -223,58 +237,67 @@ impl View {
     }
 }
 
-fn source(ui: &mut Ui, area: Rect, entry: &Entry, session: &Session) {
-    let preview = entry.preview.as_ref().expect("checked solution");
-    let study = &session.study;
+fn source(ui: &mut Ui, area: Rect, drill: &SavedDrill) {
+    let preview = &drill.source;
+    let study = &drill.session.study;
     let spot = study.solved.tree().spot();
     panel(ui, area);
     let r = area.shrink(18.);
-    let mut left = ui.new_child(UiBuilder::new().max_rect(r));
-    left.label(
-        RichText::new(format!("Saved solution   ·   File {:02}", entry.slot))
-            .color(MINT)
-            .size(14.),
-    );
-    left.add_space(6.);
-    left.label(RichText::new(&preview.name).font(bold(21.)));
-    left.add_space(12.);
-    left.label(RichText::new(&preview.decision).size(16.));
-    left.add_space(12.);
-    left.separator();
-    left.add_space(12.);
-    left.label(RichText::new(solver(preview.method)).font(bold(16.)));
-    left.label(
-        RichText::new(format!(
-            "{}   ·   {} rounds",
-            preview.street, study.iterations
-        ))
-        .size(14.)
-        .color(MUTED),
-    );
-    left.add_space(12.);
-    for (key, value) in [
-        ("Starting pot", format!("{} bb", chips(spot.pot))),
-        ("Stack", format!("{} bb", chips(spot.stack))),
-        (
-            "Target gap",
-            format!("{}%", chips(spot.target_exploitability)),
-        ),
-        ("Locks", spot.locks.len().to_string()),
-    ] {
-        left.horizontal(|ui| {
-            ui.label(RichText::new(key).color(MUTED).size(14.));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(value).size(14.));
+    let mut sidebar = ui.new_child(UiBuilder::new().max_rect(r));
+    ScrollArea::vertical().show(&mut sidebar, |left| {
+        left.label(
+            RichText::new(format!("Saved solution   ·   File {:02}", drill.slot))
+                .color(MINT)
+                .size(14.),
+        );
+        left.add_space(6.);
+        left.label(RichText::new(&preview.name).font(bold(18.)));
+        left.add_space(12.);
+        left.label(
+            RichText::new(format!("{}   ·   Saved line", preview.street))
+                .size(14.)
+                .color(MUTED),
+        );
+        left.label(RichText::new(&preview.decision).size(16.));
+        let count = drill.session.current().hands.len();
+        let draws = if count == 1 {
+            "One playable hand. It repeats.".into()
+        } else {
+            format!("{count} playable hands. Draws can repeat.")
+        };
+        left.label(RichText::new(draws).size(14.).color(MUTED));
+        left.add_space(12.);
+        left.separator();
+        left.add_space(12.);
+        left.label(RichText::new(solver(preview.method)).font(bold(16.)));
+        left.add_space(12.);
+        for (key, value) in [
+            ("Starting pot", format!("{} bb", chips(spot.pot))),
+            ("Stack", format!("{} bb", chips(spot.stack))),
+            (
+                "Target gap",
+                format!("{}%", chips(spot.target_exploitability)),
+            ),
+            ("Rounds", study.iterations.to_string()),
+            ("Locks", spot.locks.len().to_string()),
+        ] {
+            left.horizontal(|ui| {
+                ui.label(RichText::new(key).color(MUTED).size(14.));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(value).size(14.));
+                });
             });
-        });
-    }
-    left.add_space(18.);
-    left.label(RichText::new("Your Study stays open").font(bold(16.)));
-    left.label(
-        RichText::new("Choose Study to return to your work. Leaving Practice ends this session.")
+        }
+        left.add_space(18.);
+        left.label(RichText::new("Your Study stays open").font(bold(16.)));
+        left.label(
+            RichText::new(
+                "Choose Study to return to your work. Leaving Practice ends this session.",
+            )
             .size(14.)
             .color(MUTED),
-    );
+        );
+    });
 }
 
 fn preview(ui: &mut Ui, row: Rect, entry: &Entry) {
