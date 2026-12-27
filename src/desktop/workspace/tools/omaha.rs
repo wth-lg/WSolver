@@ -1,5 +1,6 @@
 mod report;
 mod solve;
+mod streets;
 
 use crate::desktop::{fields, paint::*};
 use eframe::egui::*;
@@ -56,6 +57,7 @@ pub(super) struct Omaha {
     draft: Draft,
     screen: Screen,
     job: Option<Job<Game>>,
+    streets: streets::Panel,
 }
 
 #[derive(Default)]
@@ -156,7 +158,7 @@ impl Draft {
         label(
             ui,
             pos2(x, r.bottom() - 62.),
-            "Work limit  ·  200M pair-size visits",
+            "No raises or rake  ·  200M pair-size visits",
             13.,
             MUTED,
         );
@@ -205,8 +207,11 @@ impl Omaha {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, explore: bool) {
         self.poll();
+        if explore {
+            return self.streets.show(ui, body, gap);
+        }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("omaha river").max_rect(body));
         let form = body.with_max_x(body.left() + (body.width() * 0.296).clamp(296., 366.));
         panel(ui, form);
