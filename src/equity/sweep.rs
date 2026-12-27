@@ -5,6 +5,7 @@
 use super::{COMBOS, Card, Combo, combo_cards, combo_index, evaluate, river::Terminal};
 
 const NONE: u16 = u16::MAX;
+const CARD_SLOTS: usize = 64;
 
 struct Hand {
     cards: [Card; 2],
@@ -135,9 +136,9 @@ impl Board {
         self.hands.iter().map(|h| size_of_val(&**h)).sum::<usize>() + size_of_val(&*self.tiers)
     }
 
-    /// Peak live stack buffer payload on the single-band path (four lanes
-    /// plus their sum). Excludes local scalars, spills and caller I/O.
-    pub const NORMAL_SCRATCH_BYTES: usize = size_of::<[Sums; 5]>();
+    /// Compact v2 reserves five sets of 52 card sums and one total each.
+    /// Excludes local scalars, spills and caller I/O.
+    pub const NORMAL_SCRATCH_BYTES: usize = 5 * 53 * size_of::<f64>();
 
     /// Maximum live stack buffer payload including the skewed-reach fallback.
     pub const SCRATCH_BYTES: usize = Self::NORMAL_SCRATCH_BYTES + size_of::<Band>();
@@ -198,7 +199,26 @@ impl Board {
         }
         // At most 1326 terms: 24 bits per f32 + 11 for additions leave
         // 18 exponent steps for exact inclusion-exclusion in a 53-bit sum.
-        if (hi >> 23) - (lo >> 23) <= 18 {
+        let single_band = (hi >> 23) - (lo >> 23) <= 18;
+        if let Some(chips) = pay.fold
+            && chips == 0.
+        {
+            // A zero payoff needs no blocker sums. Only live, single-band
+            // products can be negative zero (bands add into positive zero).
+            let live = &self.hands[hero];
+            if single_band && live.len() == out.len() {
+                out.fill(chips as f32);
+            } else {
+                out.fill(0.);
+                if single_band && chips.is_sign_negative() {
+                    for h in live {
+                        out[h.row as usize] = -0.;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        if single_band {
             if out.len() != self.hands[hero].len() {
                 out.fill(0.);
             }
@@ -248,25 +268,18 @@ impl Board {
         let mut us = &self.hands[hero][..];
         let mut them = &self.hands[1 - hero][..];
         let mut all = Sums::default();
-        if them.len() < 52 {
-            for h in them {
-                all.add(h, reach);
-            }
+        // Only folds and paid losses need the full opponent mass.
+        let total = if pay.fold.is_some() || pay.loss != 0. {
+            all.accumulate(them, reach)
         } else {
-            let mut lanes = [Sums::default(); 4];
-            for (i, h) in them.iter().enumerate() {
-                lanes[i % 4].add(h, reach);
-            }
-            for lane in &lanes {
-                all.total += lane.total;
-                for (x, y) in all.card.iter_mut().zip(&lane.card) {
-                    *x += y;
-                }
-            }
-        }
+            0.
+        };
         if let Some(chips) = pay.fold {
             for h in us {
-                emit(h.row as usize, chips * all.available(h, h.twin_mass(reach)));
+                emit(
+                    h.row as usize,
+                    chips * all.available(total, h, h.twin_mass(reach)),
+                );
             }
             return;
         }
@@ -275,29 +288,34 @@ impl Board {
         // tier, so only through and all need identical-hand correction.
         let mut below = Sums::default();
         let mut through = Sums::default();
+        let mut through_total = 0.;
         for counts in &self.tiers {
             let (ours, rest) = us.split_at(counts[hero] as usize);
             us = rest;
             let (opps, rest) = them.split_at(counts[1 - hero] as usize);
             them = rest;
+            let below_total = through_total;
             for h in opps {
-                through.add(h, reach);
+                through_total += through.add(h, reach);
             }
             for h in ours {
                 let twin = h.twin_mass(reach);
-                let wins = below.available(h, 0.);
-                let unbeaten = through.available(h, twin);
-                let losses = all.available(h, twin) - unbeaten;
+                let wins = below.available(below_total, h, 0.);
+                let unbeaten = through.available(through_total, h, twin);
+                let losses = if pay.loss == 0. {
+                    0.
+                } else {
+                    all.available(total, h, twin) - unbeaten
+                };
                 emit(
                     h.row as usize,
                     wins * pay.win + (unbeaten - wins) * pay.tie + losses * pay.loss,
                 );
             }
             // Only these cards changed. Carry their totals into the next tier.
-            below.total = through.total;
             for h in opps {
-                for c in h.cards {
-                    below.card[c as usize] = through.card[c as usize];
+                for c in h.blockers() {
+                    below.card[c] = through.card[c];
                 }
             }
         }
@@ -350,6 +368,12 @@ impl Pay {
 }
 
 impl Hand {
+    // Rows validates 0..52. Padding to 64 lets the compiler prove both
+    // indices in bounds without a branch for each blocker.
+    fn blockers(&self) -> [usize; 2] {
+        self.cards.map(|c| usize::from(c) & (CARD_SLOTS - 1))
+    }
+
     fn twin_mass(&self, reach: &[f32]) -> f64 {
         f64::from(reach.get(self.twin as usize).copied().unwrap_or(0.))
     }
@@ -357,32 +381,68 @@ impl Hand {
 
 #[derive(Clone, Copy)]
 struct Sums {
-    card: [f64; 52],
-    total: f64,
+    card: [f64; CARD_SLOTS],
 }
+
+const _: () = assert!(size_of::<[(Sums, f64); 4]>() <= Board::NORMAL_SCRATCH_BYTES);
 
 impl Default for Sums {
     fn default() -> Self {
         Self {
-            card: [0.; 52],
-            total: 0.,
+            card: [0.; CARD_SLOTS],
         }
     }
 }
 
 impl Sums {
-    fn add(&mut self, h: &Hand, reach: &[f32]) {
-        let w = f64::from(reach[h.row as usize]);
-        self.total += w;
-        for c in h.cards {
-            self.card[c as usize] += w;
+    #[inline(always)]
+    fn accumulate(&mut self, them: &[Hand], reach: &[f32]) -> f64 {
+        let mut total = 0.;
+        if them.len() < 52 {
+            for h in them {
+                total += self.add(h, reach);
+            }
+        } else {
+            // Four independent sums, including self. Within an exponent
+            // band all additions are exact, so lane order is immaterial.
+            let mut lanes = [Sums::default(); 3];
+            let mut sums = [0.; 3];
+            let (groups, tail) = them.as_chunks::<4>();
+            for [a, b, c, d] in groups {
+                total += self.add(a, reach);
+                sums[0] += lanes[0].add(b, reach);
+                sums[1] += lanes[1].add(c, reach);
+                sums[2] += lanes[2].add(d, reach);
+            }
+            for h in tail {
+                total += self.add(h, reach);
+            }
+            for (lane, sum) in lanes.iter().zip(sums) {
+                total += sum;
+                for (x, y) in self.card.iter_mut().zip(&lane.card) {
+                    *x += y;
+                }
+            }
         }
+        total
     }
 
-    fn available(&self, h: &Hand, twin: f64) -> f64 {
+    // Return the weight so the caller can keep the running total in a register.
+    fn add(&mut self, h: &Hand, reach: &[f32]) -> f64 {
+        let w = f64::from(reach[h.row as usize]);
+        if w == 0. {
+            return 0.;
+        }
+        for c in h.blockers() {
+            self.card[c] += w;
+        }
+        w
+    }
+
+    fn available(&self, total: f64, h: &Hand, twin: f64) -> f64 {
         // Identical hole cards intersect both blockers, always in the tie tier.
-        let [a, b] = h.cards;
-        self.total - self.card[a as usize] - self.card[b as usize] + twin
+        let [a, b] = h.blockers();
+        total - self.card[a] - self.card[b] + twin
     }
 }
 
