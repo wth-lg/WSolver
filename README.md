@@ -10,11 +10,15 @@ river bet. How often do you need to win to call?
 Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 **WSolver.app**. Keep **examples** and **docs** beside the app. The app is
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
-block the first launch. No account is required. Practice details and range
-scores stay in memory. Saving answer summaries is off by default. Turn on
-**Save on Mac** in Practice history to keep them locally.
+block the first launch. No account is required.
 
-This guide covers 0.16.0. For earlier versions, use the guide in the ZIP.
+Practice history stays in memory by default. To keep up to 200 answers,
+open **Practice → History**. Choose **Save on Mac** for summaries or
+**Save details** to include the line and action values.
+[Check what gets saved](docs/local-tools.md#save-practice-history)
+before confirming. Range scores stay in memory.
+
+This guide covers 0.17.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -36,6 +40,13 @@ diamonds and green clubs this session.
 
 ## Try another decision
 
+- Which turn bet can you drop? In **Tools → Solver lab → Compare sizes**,
+  try [Simplify sizes](docs/local-tools.md#simplify-sizes) from both seats.
+- In **Tools → Push / fold → Bounties**, try the
+  [KO example](docs/local-tools.md#call-with-ace-king). Does ace-king call
+  against queens?
+- In **Tools → Omaha**, choose [Try Omaha](docs/local-tools.md#try-omaha).
+  Can you make a flush with four spades on the board?
 - [Walk the betting tree](docs/local-tools.md#walk-the-betting-tree) and
   [copy each player’s range](docs/local-tools.md#copy-ranges) after a bet.
 - [Review a rare decision](docs/local-tools.md#review-a-rare-decision)
@@ -65,7 +76,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.16.0, build 20).
+The script builds and verifies `target/WSolver.app` (0.17.0, build 21).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

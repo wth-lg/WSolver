@@ -354,7 +354,6 @@ pub(super) fn preview(
     tree: &wsolver::navigation::Tree,
     cards: usize,
 ) -> Result<[String; 2], String> {
-    use crate::desktop::model::display_chips;
     use wsolver::navigation::{Decision, Kind};
     let spot = tree.spot();
     let (oop, ip) = match cards {
@@ -367,7 +366,7 @@ pub(super) fn preview(
         node.choices
             .iter()
             .map(|c| {
-                let mut label = action_with(&c.action, c.column, display_chips).0;
+                let mut label = study_action(&c.action, c.column).0;
                 if c.action.kind == Kind::AllIn {
                     label.push_str(if fixed { " (fixed)" } else { " (from bet)" });
                 }

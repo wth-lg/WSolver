@@ -377,8 +377,7 @@ fn openings(ui: &mut Ui, r: Rect, names: [&str; 2], runs: &[Run; 2]) {
             for j in rows {
                 let (_, tile) = ui.allocate_space(vec2(area.width() - 10., step));
                 let y = tile.center().y;
-                let (name, tint) = action(&opening.mix[j].0, j);
-                heading(ui, pos2(tile.left(), y), name, 14., tint);
+                opening_label(ui, pos2(tile.left(), y), &opening.mix[j].0, j, 14.);
                 for (i, result) in results.iter().enumerate() {
                     let x = tile.left() + 145. + i as f32 * width;
                     let Some(run) = result else {
