@@ -1,3 +1,4 @@
+mod cfr_bench;
 mod desktop;
 pub mod history;
 
@@ -11,9 +12,11 @@ use std::{
 use wsolver::{DEMO, MAX_INPUT_BYTES, estimate, from_json, preflop, solve, three};
 
 const USAGE: &str = "usage: wsolver demo | (solve|estimate|preflop|three) FILE
+       wsolver compare-cfr FILE [REPEATS]
        wsolver replay FILE
        wsolver analyze HISTORY REQUEST.json
        wsolver session HISTORY REQUESTS.json
+Compare all six Compact methods at a street start. Use 1 run each (default) or 2-6 with warmup.
 Use - for stdin. Try wsolver replay examples/replay.txt
 For a local no-rake solve, run wsolver analyze examples/replay.txt examples/analyze.json
 Try wsolver session examples/replay.txt examples/session.json for a ranked, no-rake report.
@@ -82,6 +85,7 @@ fn run(args: &[String]) -> Result<String, String> {
                 serde_json::to_string(&result).map_err(|e| e.to_string())
             }
         }
+        [cmd, path, repeats @ ..] if cmd == "compare-cfr" => cfr_bench::compare(path, repeats),
         [cmd, path] => match cmd.as_str() {
             "solve" => run_file(path, solve),
             "estimate" => run_file(path, estimate),

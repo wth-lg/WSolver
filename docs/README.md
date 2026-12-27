@@ -138,6 +138,8 @@ Other Rust engines offer different ways to retain results or control a solve.
 
 ## What recent research changes
 
+[Which CFR methods are worth comparing on a Mac?](cfr-research.md)
+
 [Li and Huang at ICLR 2025](https://proceedings.iclr.cc/paper_files/paper/2025/hash/8c1b5863a6b0f925617b917bb2f55be0-Abstract-Conference.html) estimate values to prune actions and group information sets.
 That changes the choices or distinctions available to a player. Measure the resulting strategy
 against the original game. [Zhang, McAleer and Sandholm at AAAI 2026](https://doi.org/10.1609/aaai.v40i20.38784) instead vary discount
