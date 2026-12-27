@@ -187,7 +187,12 @@ impl Shelf {
                             ui.memory_mut(|m| m.request_focus(id));
                         }
                         let area = rect(x, y + 132., r.width(), 32.);
-                        if solution_option(ui, area, include, study) {
+                        if setup.limits.compact.is_some() {
+                            *include = false;
+                            heading(ui, area.left_center(), "Compact solver · Setup only", 15., TEXT);
+                            paragraph(ui, area.with_min_y(area.bottom()+4.).with_max_y(area.bottom()+50.),
+                                "Opening this spot solves it again with the saved schedule and suit settings. Choose Native to save results.", MUTED);
+                        } else if solution_option(ui, area, include, study) {
                             draft.error = None;
                         }
                         (if *include { "Save solution" } else { "Save" }, MINT)
