@@ -9,6 +9,7 @@ use crate::{
     },
     postflop::{
         Node, NodeKind,
+        locks::Fixed,
         sharing::{Cursor, Edge, Plan},
         update::{self, Discount},
     },
@@ -100,6 +101,7 @@ struct Walk<'a, const SHARED: bool> {
     hero: usize,
     pass: Pass,
     nodes: &'a [Node],
+    locks: &'a [Fixed],
     cursor: Option<Cursor<'a>>,
     runouts: &'a Runouts,
     pot: f32,
@@ -137,6 +139,7 @@ impl Trainer {
             hero,
             pass,
             nodes: self.layout.nodes(),
+            locks: &self.layout.locks,
             cursor: self.sharing.as_ref().map(Plan::root),
             runouts: &self.runouts,
             pot: self.layout.tree().spot().pot,
@@ -261,6 +264,11 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                     }
                     return Ok(gain);
                 }
+                let fixed = if board == Runouts::ROOT && !self.locks.is_empty() {
+                    Fixed::at(self.locks, id)
+                } else {
+                    None
+                };
                 let (own, mut children) = cells.split(*own_cells);
                 let source = match self.pass {
                     Pass::Train(_) => &*own.regret,
@@ -271,6 +279,9 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                     // The opponent's probability enters terminal values through
                     // reach. Sum the children without weighting a second time.
                     update::policy_reach(source, reach[*player], policy);
+                    if let Some(lock) = fixed {
+                        lock.apply(policy, reach[*player], true)?;
+                    }
                     let (value, scratch) = rest.split_at_mut(n);
                     out.fill(0.);
                     for (action, row) in actions
@@ -290,6 +301,9 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                 }
 
                 update::policy(n, source, policy);
+                if let Some(lock) = fixed {
+                    lock.apply(policy, reach[hero], false)?;
+                }
                 let (values, rest) = rest.split_at_mut(*own_cells);
                 let (row, scratch) = rest.split_at_mut(n);
                 for (column, action) in actions.iter().enumerate() {
@@ -327,10 +341,23 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                                 out[i] = out[i].max(q[i]);
                             }
                         }
+                        // Fixed hands mix best continuations at their prescribed
+                        // frequencies. Only descendants can contribute a gain.
+                        if let Some(lock) = fixed {
+                            update::mix(policy, values, row);
+                            for i in 0..n {
+                                if lock.covers(i) {
+                                    out[i] = row[i];
+                                }
+                            }
+                        }
                         // Local losses against best continuations telescope to
                         // BR minus profile EV without subtracting two large EVs.
                         for (p, q) in policy.chunks_exact(n).zip(values.chunks_exact(n)) {
                             for i in 0..n {
+                                if fixed.is_some_and(|lock| lock.covers(i)) {
+                                    continue;
+                                }
                                 gain += f64::from(reach[hero][i])
                                     * f64::from(p[i])
                                     * (f64::from(out[i]) - f64::from(q[i]));

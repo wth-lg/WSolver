@@ -5,6 +5,7 @@
 //! but never merges cards or strategy rows in this layout.
 
 mod layout;
+mod locks;
 pub mod sharing;
 mod train;
 pub mod update;
@@ -64,7 +65,7 @@ pub enum NodeKind {
 pub struct Estimate {
     /// Count each occurrence on each physical runout, including terminals.
     pub physical_nodes: usize,
-    /// Stored nodes, action branches and starting-decision index.
+    /// Stored nodes, action branches, starting-decision index and fixed policies.
     pub template_bytes: usize,
     /// Number of f32 elements in EACH of the regret and average arrays.
     pub cells: usize,
