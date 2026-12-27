@@ -2,6 +2,7 @@
 //! The worker borrows no editor state. It returns the queue with its report.
 mod panel;
 mod retry;
+mod selection;
 
 use super::*;
 use history::{
@@ -15,6 +16,33 @@ use std::sync::{
 };
 
 const SAMPLE: &[u8] = include_bytes!("../../../../examples/session.json");
+
+const CAPACITY: usize = 32;
+
+fn request(hand_index: usize, decision_index: usize, ranges: &[String; 2]) -> Request {
+    let [oop_range, ip_range] = ranges.clone();
+    Request {
+        hand_index,
+        decision_index,
+        assumptions: Assumptions {
+            oop_range,
+            ip_range,
+            target_exploitability: None,
+            threads: None,
+            max_iterations: None,
+        },
+    }
+}
+
+fn check_ranges(ranges: &[String; 2]) -> Result<(), String> {
+    if ranges
+        .iter()
+        .any(|s| s.trim().is_empty() || s.len() > 16 * 1024)
+    {
+        return Err("Enter both street-start ranges, up to 16 KiB each.".into());
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 struct Progress {
@@ -45,6 +73,7 @@ pub(super) struct Queue {
     job: Option<Job>,
     report: Option<Report>,
     retry: Option<retry::Drill>,
+    preview: Option<selection::Preview>,
     error: Option<String>,
     scroll_to: Option<usize>,
 }
@@ -86,12 +115,7 @@ impl Queue {
         decision_index: usize,
         ranges: &[String; 2],
     ) -> Result<(), String> {
-        if ranges
-            .iter()
-            .any(|s| s.trim().is_empty() || s.len() > 16 * 1024)
-        {
-            return Err("Enter both street-start ranges, up to 16 KiB each.".into());
-        }
+        check_ranges(ranges)?;
         self.open = true;
         let item = if let Some(i) = self.index(hand_index, decision_index) {
             let a = &mut self.requests[i].assumptions;
@@ -102,22 +126,12 @@ impl Queue {
             a.ip_range.clone_from(&ranges[1]);
             i
         } else {
-            if self.requests.len() == 32 {
+            if self.requests.len() == CAPACITY {
                 self.error = Some("Session full. Remove a decision before adding another.".into());
                 return Ok(());
             }
-            let [oop_range, ip_range] = ranges.clone();
-            self.requests.push(Request {
-                hand_index,
-                decision_index,
-                assumptions: Assumptions {
-                    oop_range,
-                    ip_range,
-                    target_exploitability: None,
-                    threads: None,
-                    max_iterations: None,
-                },
-            });
+            self.requests
+                .push(request(hand_index, decision_index, ranges));
             self.requests.len() - 1
         };
         self.invalidate();
@@ -187,6 +201,7 @@ impl Table {
         self.queue.poll();
         if self.draft.is_some() {
             self.queue.retry = None;
+            self.queue.preview = None;
             self.queue.open = false;
             return;
         }
@@ -199,18 +214,40 @@ impl Table {
             return;
         }
         // Suppress the rest of Review, including the recorded action and any later cards.
-        if q.retry.is_some() {
+        let private = q.retry.is_some() || q.preview.is_some();
+        if private {
             ui.set_invisible();
         }
         let modal = Modal::new(Id::unique("review session"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
-            .backdrop_color(if q.retry.is_some() {
+            .backdrop_color(if private {
                 BG
             } else {
                 Color32::from_black_alpha(185)
             })
             .show(ui.ctx(), |ui| {
-                q.draw(ui, &self.hands, self.source, self.grade.busy())
+                if let Some(mut preview) = q.preview.take() {
+                    match preview.show(ui, &self.hands, &self.filter, q, &self.grade.ranges) {
+                        Some(true) => {
+                            let start = q.requests.len();
+                            q.requests.extend(preview.requests());
+                            q.invalidate();
+                            q.scroll_to = Some(start);
+                        }
+                        Some(false) => (),
+                        None => q.preview = Some(preview),
+                    }
+                    None
+                } else {
+                    q.draw(
+                        ui,
+                        &self.hands,
+                        self.source,
+                        self.grade.busy(),
+                        &self.filter,
+                        self.cursor,
+                    )
+                }
             });
         if let Some(i) = modal.inner {
             let request = &q.requests[i];
@@ -240,7 +277,7 @@ impl Table {
             }
             q.inspected = Some(i);
             q.open = false;
-        } else if modal.should_close() && !q.busy() {
+        } else if modal.should_close() && !q.busy() && q.preview.take().is_none() {
             q.open = q.retry.take().is_some();
         }
     }
