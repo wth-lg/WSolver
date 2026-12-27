@@ -4,7 +4,7 @@ mod solve;
 
 use crate::desktop::{
     fields,
-    model::{Setup, chips},
+    model::{Setup, chips, schedule_name},
     paint::*,
 };
 use eframe::egui::*;
@@ -12,7 +12,14 @@ use solve::{Draft, Job, Reply, Report, Trace};
 use std::time::Duration;
 use wsolver::postflop::update::Schedule;
 
-const SCHEDULES: [Schedule; 3] = [Schedule::Stock, Schedule::Hs15, Schedule::Hs30];
+const SCHEDULES: [Schedule; 6] = [
+    Schedule::Stock,
+    Schedule::Hs15,
+    Schedule::Hs30,
+    Schedule::CfrPlus,
+    Schedule::DcfrPlus,
+    Schedule::Dcfr,
+];
 
 #[derive(Default)]
 pub(super) struct Lab {
@@ -152,7 +159,7 @@ impl Lab {
         ];
         for (i, (name, load)) in examples.into_iter().enumerate() {
             let active = (self.draft.source == name).then_some(BLUE);
-            if button(ui, slot(i, p.y + 41.), name, active) {
+            if button(ui, slot(i, p.y + 36.), name, active) {
                 self.reset();
                 self.draft = load();
                 ui.ctx().request_discard("Load lab setup");
@@ -162,25 +169,25 @@ impl Lab {
         let d = &mut self.draft;
         let s = &d.spot;
         let street = ["Flop start", "Turn start", "River start"][d.board.len() - 3];
-        heading(ui, p + vec2(0., 98.), street, 15., MINT);
-        right(ui, pos2(r.right(), p.y + 98.), d.source, 14., TEXT);
-        let h = ((r.height() - 520.) * 0.16 + 54.).clamp(54., 80.);
+        heading(ui, p + vec2(0., 86.), street, 15., MINT);
+        right(ui, pos2(r.right(), p.y + 86.), d.source, 14., TEXT);
+        let h = ((r.height() - 520.) * 0.16 + 50.).clamp(50., 80.);
         for (i, &c) in d.board.iter().enumerate() {
             let x = p.x + i as f32 * (h * 0.74 + 7.);
-            card(ui, rect(x, p.y + 117., h * 0.74, h), c);
+            card(ui, rect(x, p.y + 102., h * 0.74, h), c);
         }
-        let y = p.y + 117. + h;
+        let y = p.y + 102. + h;
         let amounts = format!(
             "Pot  {} bb     ·     Stack  {} bb",
             chips(s.pot),
             chips(s.stack)
         );
-        label(ui, pos2(p.x, y + 24.), amounts, 15., TEXT);
+        label(ui, pos2(p.x, y + 19.), amounts, 15., TEXT);
         for (i, (seat, range)) in [("OOP", &s.oop_range), ("IP", &s.ip_range)]
             .iter()
             .enumerate()
         {
-            let y = y + 54. + i as f32 * 24.;
+            let y = y + 45. + i as f32 * 22.;
             heading(ui, pos2(p.x, y), seat, 14., MUTED);
             let preview = range.trim_start();
             let mut value: String = preview.chars().take(24).collect();
@@ -191,20 +198,22 @@ impl Lab {
             }
             label(ui, pos2(p.x + 47., y), value, 14., TEXT);
         }
-        let y = r.bottom() - 238.;
-        heading(ui, pos2(p.x, y), "DCFR schedule & suit storage", 15., TEXT);
+        let y = r.bottom() - 277.;
+        heading(ui, pos2(p.x, y), "Method & suit storage", 15., TEXT);
         let mut changed = false;
         let mut oversized = false;
-        for (i, name) in ["Stock", "HS-15", "HS-30"].iter().enumerate() {
+        for (i, method) in SCHEDULES.into_iter().enumerate() {
+            let name = schedule_name(method);
             let active = (self.schedule == i).then_some(BLUE);
-            if button(ui, slot(i, y + 17.), name, active) && self.schedule != i {
+            let cell = slot(i % 3, y + 17. + 39. * (i / 3) as f32);
+            if button(ui, cell, name, active) && self.schedule != i {
                 self.schedule = i;
                 changed = true;
             }
         }
         let half = (w + 6.) / 2.;
         for (share, name) in [(false, "Separate suits"), (true, "Share suits")] {
-            let area = rect(p.x + if share { half } else { 0. }, y + 56., half - 6., 31.);
+            let area = rect(p.x + if share { half } else { 0. }, y + 95., half - 6., 31.);
             let active = (self.share == share).then_some(BLUE);
             if button(ui, area, name, active) && self.share != share {
                 self.share = share;
@@ -219,7 +228,7 @@ impl Lab {
         .into_iter()
         .enumerate()
         {
-            let area = slot(i, y + 114.);
+            let area = slot(i, y + 153.);
             label(ui, area.left_top() - vec2(0., 13.), name, 13., MUTED);
             changed |= fields::input(ui, area, name, field, false);
             if field.len() > 48 {
@@ -232,7 +241,7 @@ impl Lab {
             s.max_seconds.unwrap_or(60.),
             s.threads
         );
-        label(ui, pos2(p.x, y + 170.), limits, 14., MUTED);
+        label(ui, pos2(p.x, y + 209.), limits, 14., MUTED);
         if changed {
             self.reset();
             if oversized {
@@ -251,7 +260,7 @@ impl Lab {
             ui.set_width(560.);
             ui.heading("Street-start model");
             ui.label("The solver prepares runouts in a private thread pool. It can reuse those threads to split training across many possible next cards. Small branches and fixed rivers train on one thread.");
-            ui.label("Stock uses fixed discounts. HS schedules use the round limit. The lab uses f32, with no locks or rake.");
+            ui.label("Stock and DCFR discount earlier rounds differently. HS uses the planned round limit. CFR+ and DCFR+ reset negative regrets to zero. The lab uses f32, with no locks or rake.");
             ui.label("Suits can share work only if swapping them preserves the board and both weighted ranges. Every card still counts. Grouping changes the order of f32 sums, so strategies and stopping rounds can differ.");
             ui.label("Learned arrays store regrets and average strategies. The logical estimate includes these arrays and working buffers. Peak app memory can be higher.");
             ui.separator();
