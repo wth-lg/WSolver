@@ -44,11 +44,12 @@ impl Rake {
         t
     }
 
+    pub(crate) fn enabled(self) -> bool {
+        self.rate != 0. && self.cap != Some(0.)
+    }
+
     #[inline]
     pub(crate) fn deduction(self, pot: f32, [a, b]: [f32; 2]) -> f32 {
-        if self.rate == 0. || self.cap == Some(0.) {
-            return 0.;
-        }
         let matched = f64::from(pot) + 2. * f64::from(a.min(b));
         let fee = ((matched * self.rate) as f32).min(self.cap.unwrap_or(f32::INFINITY));
         // Rounding the full pot to the evaluator's f32 can exceed it at 100%.
@@ -115,7 +116,7 @@ impl Trainer {
     // Measure the house independently of rounded player values. A terminal's
     // probability includes both players' reach and excludes overlapping cards.
     pub(super) fn expected_rake(&mut self, rake: Rake) -> Result<f64, String> {
-        if rake.rate == 0. || rake.cap == Some(0.) {
+        if !rake.enabled() {
             return Ok(0.);
         }
         let mut total = 0.;

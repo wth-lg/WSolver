@@ -111,7 +111,7 @@ impl Cells<'_> {
     }
 }
 
-struct Walk<'a, const SHARED: bool> {
+struct Walk<'a, const SHARED: bool, const CASH: bool> {
     threads: usize,
     hero: usize,
     pass: Pass,
@@ -135,22 +135,25 @@ impl Trainer {
         cancel: &AtomicBool,
         reports: Option<&mut Reports>,
     ) -> Result<(f64, f64), &'static str> {
-        if self.sharing.is_some() {
-            self.traverse::<true>(hero, pass, cancel, reports)
-        } else {
-            self.traverse::<false>(hero, pass, cancel, reports)
-        }
+        // Specialize once per pass. Keep cursor lookups and terminal
+        // pricing out of the ordinary physical traversal.
+        let traverse = match (self.sharing.is_some(), self.rake.enabled()) {
+            (false, false) => Self::traverse::<false, false>,
+            (false, true) => Self::traverse::<false, true>,
+            (true, false) => Self::traverse::<true, false>,
+            (true, true) => Self::traverse::<true, true>,
+        };
+        traverse(self, hero, pass, cancel, reports)
     }
 
-    // Specialize once per pass so physical decisions pay no cursor lookup.
-    fn traverse<const SHARED: bool>(
+    fn traverse<const SHARED: bool, const CASH: bool>(
         &mut self,
         hero: usize,
         pass: Pass,
         cancel: &AtomicBool,
         reports: Option<&mut Reports>,
     ) -> Result<(f64, f64), &'static str> {
-        let mut walk = Walk::<SHARED> {
+        let mut walk = Walk::<SHARED, CASH> {
             threads: self.layout.tree().spot().threads,
             hero,
             pass,
@@ -189,7 +192,7 @@ fn dot(reach: &[f32], values: &[f32]) -> f64 {
         .sum()
 }
 
-impl<'a, const SHARED: bool> Walk<'a, SHARED> {
+impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
     fn frame(&self) -> Option<Cursor<'a>> {
         if SHARED { self.cursor } else { None }
     }
@@ -209,6 +212,9 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
         out: &mut [f32],
     ) -> Result<(Terminal, f64), &'static str> {
         let mut terminal = Terminal::new(self.pot, total);
+        if !CASH {
+            return Ok((terminal, 0.));
+        }
         terminal.deduction = self.rake.deduction(self.pot, total);
         let mut fee = 0.;
         if terminal.deduction > 0. && self.hero == 0 && matches!(self.pass, Pass::Profile) {
@@ -518,9 +524,9 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    fn run<const SHARED: bool>(
+    fn run<const SHARED: bool, const CASH: bool>(
         self,
-        mut walk: Walk<'_, SHARED>,
+        mut walk: Walk<'_, SHARED, CASH>,
         id: usize,
         reach: [&[f32]; 2],
         jobs: usize,
