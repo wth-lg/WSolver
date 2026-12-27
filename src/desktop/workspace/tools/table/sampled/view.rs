@@ -129,7 +129,7 @@ impl Profile {
         paragraph(
             ui,
             r.with_min_y(y + 78.),
-            "Each nonempty batch trains one round. Exact counts every outcome. Sampled draws fresh hands and boards. Frequencies can vary by seed. No EV or accuracy test.",
+            "Each nonempty batch trains one round. Exact counts every outcome. Sampled draws hands and boards. Evaluate compares strategies on separate deals.",
             MUTED,
         );
     }
