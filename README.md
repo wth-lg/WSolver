@@ -10,10 +10,10 @@ river bet. How often do you need to win to call?
 Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 **WSolver.app**. Keep **examples** and **docs** beside the app. The app is
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
-block the first launch. No account is required. Practice answers stay in
-memory unless you enable **Save on Mac**.
+block the first launch. No account is required. Single-hand Practice answers stay
+in memory unless you enable **Save on Mac**. Range scores stay in memory.
 
-This guide covers 0.13.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.14.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -21,7 +21,7 @@ This guide covers 0.13.0. For earlier versions, use the guide in the ZIP.
    10 big blinds (bb) and makes a 30 bb pot. Choose **1 in 3**, the break-even
    win rate.
 2. Choose **How to read Study → Solve in Study**. On the **Table**, you face
-   a 10 bb bet. **Call 10** shows the model calls about half the time.
+   a 10 bb bet. The model calls about half the time. Look for **Call 10**.
    Choose **Grid** to see the whole range.
 3. Choose **Practice → Call 10 → History → Progress** to
    [inspect your answer](docs/local-tools.md#read-practice-progress).
@@ -32,7 +32,13 @@ diamonds and green clubs this session.
 
 ![Catch a bluff on Home in the latest WSolver release](https://github.com/wth-lg/WSolver/releases/latest/download/Home.png)
 
-Next, [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs),
+Try a flop in [Library → Matchups](docs/local-tools.md#choose-a-cash-matchup).
+In [Practice → Range exercise](docs/local-tools.md#practice-a-whole-range),
+play every hand class and see which decisions cost the most.
+Or [follow a six-seat side pot](docs/local-tools.md#follow-a-side-pot)
+and switch from chips to tournament prizes.
+
+You can also [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs),
 [compare two suits](docs/local-tools.md#compare-hand-groups),
 [read an EV map](docs/local-tools.md#read-the-ev-map) or
 [try two training methods](docs/local-tools.md#compare-training-methods).
@@ -48,6 +54,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.13.0, build 17).
-For [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot)
-or [Rust examples](docs/local-tools.md#rust-examples), see the local guide.
+The script builds and verifies `target/WSolver.app` (0.14.0, build 18).
+See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
+[`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
+and [Rust examples](docs/local-tools.md#rust-examples).

@@ -17,6 +17,20 @@ Or press **Command-K** outside text fields and dialogs, type the same words
 and press **Enter**. The up and down arrows move between results. **Esc**
 closes Find. It searches built-in tasks on this Mac.
 
+## Choose a cash matchup
+
+In **Library → Matchups**, pick a button open, a small-blind three-bet
+or a blind-versus-blind limp. These 40 bb cash examples use editable
+starting ranges and no rake. The solver starts on the flop. It takes
+the preflop actions and ranges as given.
+
+1. Choose **Blind vs blind → Paired → Big blind after a check**.
+   The small blind adds 0.5 bb to match the big blind. Each player
+   has put in 1 bb, leaving 39 bb behind and 2 bb in the pot.
+2. Choose **Solve in Study**. On `9s 9d 4c`, the small blind has checked.
+   As the big blind, you can check or bet 1 bb, half the pot.
+3. Wait for **Target met**, then try the [Range exercise](#practice-a-whole-range).
+
 ## Switch between Table and Grid
 
 Guided lessons open in **Table**. In **Catch a bluff**, the pot holds
@@ -111,6 +125,33 @@ The recap flags the largest graded EV loss above 0.01 bb. A stopped
 attempt, an unreachable decision or a missed target gets no grade.
 **Stop drill** waits for the current solve. The drill stays out of History
 and session totals.
+
+## Practice a whole range
+
+1. From the [paired flop](#choose-a-cash-matchup), choose **Practice →
+   Range exercise**. To try the same play for all four live classes, press
+   **2** for **Bet 1**, **F** for **Fill remaining**, then **S** for
+   **Score range**. You just bet half the pot with every hand.
+2. Compare **All deals** with **A4s only**. In this run the solver bet
+   78.5% overall and 70.8% with ace-four suited. Betting every hand
+   cost **0.001562 bb** overall. Press **N** or **P** to review classes
+   by how much each added to that cost.
+3. Press **R** for **Retry range**. With **Check** selected, click
+   **+ Mix** beside **Bet 1**. Keep the even split or adjust the slider.
+   Click **A4s** to apply it, then press **2**, **F**, **S** again.
+
+**Range cost** compares your play with the best reported action for
+each exact hand, holding the opponent’s strategy fixed. **Loss** shows
+the cost of always taking that action within the selected class.
+Each hand counts in proportion to its share of legal deals after
+the small blind checks. Hands that share a card cannot face each other.
+A4s accounted for 28.8% of legal deals, so its 0.002662 bb
+average loss added about 0.000767 bb to the total.
+
+Range scores stay out of session totals and **History**, even with
+**Save on Mac** enabled. **Target missed** blocks scoring. Choose
+**Back to Practice → Study → Solve settings**, increase the iteration
+or time limit, then choose **Apply → Solve spot**.
 
 ## Practice a decision
 
@@ -830,8 +871,9 @@ diagnostics without a general convergence guarantee. See the
 
 ## Play all streets
 
-In **Tools → Table → All streets**, play for chips with 2–6 seats.
-**Prize ICM** requires exactly three. Both use the boards you specify.
+In **Tools → Table → All streets**, choose 2–6 seats for **Chips** or
+**Prize ICM**. From the blinds onward, the model uses only the boards
+and weights you enter.
 
 1. Start with the default three seats. With aces on the button,
    choose **Raise to 4**. Switch between kings and queens in the small
@@ -864,11 +906,15 @@ the button raises aces to 4 about **90.43%** of the time.
 Choose **Try Prize ICM → Solve game** with prizes of 60, 40 and 0.
 Now the button chooses **Call 2** more than **99.99%** of the time.
 
-Only these three seats compete. The independent chip model (ICM) assumes
-equal skill and values each final stack distribution before averaging.
-**Net EV** measures the change from the expected prize before blinds.
-Both runs stop at 256 rounds above target. Choose **Try chips → Solve game**
-to return to the chip game.
+Both runs stop at 256 rounds above target. **Try chips → Solve game**
+returns to the same hand and line if you keep the seats, stacks, ranges,
+boards and bet sizes unchanged.
+
+Only players at this table compete. Enter whole prizes highest first,
+including zeros for unpaid places. The independent chip model (ICM)
+assumes equal skill and values each final stack distribution before
+averaging. **Net EV** measures the change from expected prize before
+the blinds. See the [six-seat showdown](#follow-a-side-pot).
 
 ### Edit the three-seat game
 
@@ -900,6 +946,15 @@ Sizes above the stack are skipped. Allow 1–512 rounds. If the game exceeds
    Seat 4 makes three jacks and wins the main pot. Only Seats 1–3
    paid into the 6-chip side pot. Seat 1 wins it with aces and finishes
    with 8 chips, including 2 left behind.
+4. At showdown, choose **Try Prize ICM**. Keep payouts of
+   `60 / 40 / 0 / 0 / 0 / 0` and choose **Solve game**. On the same
+   `Jd` line, Seat 4’s **Prize EV** is 38.182 prize units, up 29.131
+   from before the blinds. This forecast uses the remaining stacks.
+   **Try chips → Solve game** brings back the chip view.
+
+Check the stop reason below the seats. The chip run met its mean gain
+target in 32 rounds. The prize run stopped at its 64-round limit with
+mean gain of 0.00157 prize units, above the 0.001 target.
 
 ## Train wide preflop ranges
 
@@ -1113,6 +1168,22 @@ unfinished estimates. Check the measured gap before studying them.
   `exploitability_pct` is their mean. A small mean can hide a larger
   individual gain. DCFR has no general convergence guarantee in this game.
   Three-player spots do not accept locks.
+
+### Inspect a Compact strategy
+
+From the extracted Mac folder, run the bundled solver in Terminal.
+**Keep the JSON private.** It includes hands, weights and strategies.
+
+```sh
+./WSolver.app/Contents/MacOS/wsolver solve-compact examples/river.json pcfr-plus
+```
+
+In `nodes[1]`, queens face `bet:10`. Read `actions` in order, then
+match them to `strategy` and `ev`. In this run PCFR+ called 49.99% of
+the time. Check `stopped` for `target` before using the result.
+Compact needs exact action keys and a street start. See the
+[method keys and queens walkthrough](compare-cfr.md#solve-one-method-and-inspect-queens)
+for legal-deal probabilities and best-response limits.
 
 ### Set limits and integrate
 
