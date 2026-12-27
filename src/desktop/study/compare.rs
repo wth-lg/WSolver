@@ -15,6 +15,25 @@ struct Holding {
     made: features::Hand,
 }
 
+impl Holding {
+    fn matches(&self, query: &str) -> bool {
+        use crate::desktop::model::class_index;
+        let (first, second) = self.name.split_at(2);
+        match query.len() {
+            0 => true,
+            1 => first.starts_with(query) || second.starts_with(query),
+            2 => {
+                first == query
+                    || second == query
+                    || class(class_index(self.combo.cards)).starts_with(query)
+            }
+            3 => class(class_index(self.combo.cards)) == query,
+            4 => self.name == query || (query.starts_with(second) && query.ends_with(first)),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Group {
     label: &'static str,
@@ -34,6 +53,7 @@ struct Focus {
     index: usize,
     blocked: Vec<usize>,
     mix: Vec<f64>,
+    shift: Option<(String, f64, f64)>,
     grid_index: Option<usize>,
 }
 
@@ -42,6 +62,8 @@ pub(super) struct Comparison {
     hands: [Vec<Holding>; 2],
     groups: Vec<Group>,
     group: usize,
+    query: String,
+    shown: [Vec<usize>; 2],
     focus: Focus,
 }
 
@@ -98,6 +120,7 @@ impl Comparison {
             .position(|h| h.combo.cards.iter().any(|&c| used[c as usize]))
             .unwrap_or(0);
         let focus = Focus::new(&deals, &study.decisions[index], &hands, other, first)?;
+        let shown = all.indices.clone();
         let groups = std::iter::once(all)
             .chain(groups.into_values().rev())
             .collect();
@@ -106,6 +129,8 @@ impl Comparison {
             hands,
             groups,
             group: 0,
+            query: String::new(),
+            shown,
             focus,
         })
     }
@@ -126,6 +151,7 @@ impl Focus {
             .filter_map(|(i, h)| combo.overlaps(&h.combo).then_some(i))
             .collect();
         let mut grid_index = None;
+        let mut shift = None;
         let mix = if seat == deals.decision.player {
             // Study omits hands with unavailable EVs. Native row indices can differ.
             grid_index = node.hands.iter().position(|h| h.cards == combo.cards);
@@ -138,6 +164,21 @@ impl Focus {
                     .collect()
             })
         } else {
+            // Fixing one seat leaves only the actor's own reach among
+            // compatible hands. Find one hand whose share increases most.
+            let live = deals.hands[1 - seat]
+                .iter()
+                .filter(|h| h.probability > 0. && !h.combo.overlaps(&combo));
+            let total: f64 = live.clone().map(|h| h.reach).sum();
+            let gain =
+                |h: &wsolver::navigation::distribution::Hand| h.reach / total - h.probability;
+            shift = live.max_by(|a, b| gain(a).total_cmp(&gain(b))).map(|h| {
+                (
+                    h.combo.cards.map(card_name).concat(),
+                    h.probability,
+                    h.reach / total,
+                )
+            });
             deals
                 .actions_given(combo.cards)
                 .ok_or("This holding cannot reach the decision.")?
@@ -151,6 +192,7 @@ impl Focus {
             blocked,
             mix,
             grid_index,
+            shift,
         })
     }
 }
@@ -158,14 +200,14 @@ impl Focus {
 impl Session {
     pub(super) fn compare(&mut self, ui: &Ui, r: Rect) {
         let node = &self.study.decisions[self.node];
-        if node.line_probability > 0.
+        let opened = node.line_probability > 0.
             && button(
                 ui,
                 rect(r.left(), r.bottom() - 27., 142., 29.),
                 "Compare ranges",
                 None,
-            )
-        {
+            );
+        if opened {
             self.comparison = Some(Comparison::new(&self.study, self.node));
         }
         let Some(state) = self.comparison.as_mut() else {
@@ -184,7 +226,7 @@ impl Session {
                 let (_, area) = ui.allocate_space(vec2(918., 572.));
                 let mut jump = None;
                 match state {
-                    Ok(view) => match view.show(ui, area, &self.study, self.node) {
+                    Ok(view) => match view.show(ui, area, &self.study, self.node, opened) {
                         Ok(index) => jump = index,
                         Err(message) => *state = Err(message),
                     },

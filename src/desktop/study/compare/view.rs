@@ -27,6 +27,7 @@ impl Comparison {
         r: Rect,
         study: &Study,
         index: usize,
+        opened: bool,
     ) -> Result<Option<usize>, String> {
         let node = &study.decisions[index];
         let x = r.left();
@@ -41,15 +42,16 @@ impl Comparison {
             "Provisional"
         };
         let context = format!(
-            "{} to act   ·   {}   ·   {status}",
+            "{} ({}) to act   ·   {}   ·   {status}",
+            node.position,
             SEAT[self.actor],
             node.amounts()
         );
-        right(
-            ui,
+        ui.painter().text(
             pos2(r.right(), y + 15.),
-            context,
-            15.,
+            Align2::RIGHT_CENTER,
+            &context,
+            fit(ui, &context, 15., 530.),
             if study.stopped == Stop::Target {
                 TEXT
             } else {
@@ -79,40 +81,61 @@ impl Comparison {
             .hline(r.x_range(), y + 68., Stroke::new(1., LINE));
 
         let mut pick = None;
-        let group_area = rect(x, y + 78., 448., 0.);
+        let heading_at = pos2(x, y + 90.);
         let step = 29.;
-        for (i, (name, dx)) in [("Made hand", 8.), ("OOP share", 167.), ("IP share", 318.)]
-            .into_iter()
-            .enumerate()
+        for (i, (name, dx)) in [
+            ("Filter by hand", 8.),
+            ("OOP share", 167.),
+            ("IP share", 318.),
+        ]
+        .into_iter()
+        .enumerate()
         {
             heading(
                 ui,
-                group_area.min + vec2(dx, 12.),
+                heading_at + vec2(dx, 0.),
                 name,
                 14.,
                 [TEXT, MINT, GOLD][i],
             );
         }
         let top = y + 105.;
-        let mut reveal = false;
+        let mut filter_changed = self.search(ui, r.left_bottom() + vec2(122., -37.));
         for (i, group) in self.groups.iter().enumerate() {
             let area = rect(x, top + i as f32 * step, 448., step - 2.);
             if category(ui, area, i, group, self.group == i) {
                 self.group = i;
-                reveal = true;
-                for seat in [1 - self.actor, self.actor] {
-                    if let Some(&id) = group.indices[seat].first() {
-                        pick = Some((seat, id));
-                        break;
-                    }
+                filter_changed = true;
+            }
+        }
+        if filter_changed {
+            let query: String = self
+                .query
+                .chars()
+                .map(|c| match c.to_ascii_lowercase() {
+                    lower @ ('c' | 'd' | 'h' | 's' | 'o') => lower,
+                    _ => c.to_ascii_uppercase(),
+                })
+                .collect();
+            for seat in [1 - self.actor, self.actor] {
+                let indices = &self.groups[self.group].indices[seat];
+                self.shown[seat] = indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| self.hands[seat][i].matches(&query))
+                    .collect();
+                if pick.is_none()
+                    && let Some(&id) = self.shown[seat].first()
+                {
+                    pick = Some((seat, id));
                 }
             }
         }
         let list_y = top + self.groups.len() as f32 * step + 11.;
-        let group = &self.groups[self.group];
+
         for seat in 0..2 {
             let area = rect(x + seat as f32 * 229., list_y, 219., y + 511. - list_y);
-            if let Some(id) = self.holdings(ui, area, seat, &group.indices[seat], reveal) {
+            if let Some(id) = self.holdings(ui, area, seat, opened, filter_changed) {
                 pick = Some((seat, id));
             }
         }
@@ -124,13 +147,22 @@ impl Comparison {
 
         let panel = rect(x + 465., y + 81., 453., 430.);
         ui.painter().rect_filled(panel, 13, WELL);
+        if self.shown.iter().all(Vec::is_empty) {
+            paragraph(
+                ui,
+                panel.shrink(22.),
+                "No match in this group. Try All hands or search by card (As), class (AKs) or exact holding (AsAd).",
+                TEXT,
+            );
+            return Ok(None);
+        }
         let h = &self.hands[self.focus.seat][self.focus.index];
-        self.inspector(ui, panel.shrink(16.), node, h, pick.is_some());
+        self.inspector(ui, panel.shrink(16.), node, h, opened || pick.is_some());
         label(
             ui,
-            pos2(x + 124., r.bottom() - 18.),
-            "Shares include both ranges, prior actions and card removal.",
-            14.,
+            pos2(x + 381., r.bottom() - 18.),
+            "Shares use all deals on this line.",
+            13.,
             MUTED,
         );
         if let Some(grid) = self.focus.grid_index {
@@ -154,15 +186,38 @@ impl Comparison {
         Ok(None)
     }
 
+    fn search(&mut self, ui: &mut Ui, p: Pos2) -> bool {
+        let r = Rect::from_min_size(p, vec2(166., 37.));
+        ui.painter().rect_filled(r, 8, WELL);
+        let input = ui.put(
+            r.shrink2(vec2(8., 4.)),
+            TextEdit::singleline(&mut self.query)
+                .font(FontId::proportional(14.))
+                .frame(Frame::NONE)
+                .margin(0)
+                .hint_text("Find As, KK or AsAd")
+                .char_limit(5)
+                .align(Align2::LEFT_CENTER),
+        );
+        outline(ui, r, 8, if input.has_focus() { MINT } else { LINE });
+        if button(ui, rect(r.right() + 7., p.y, 70., 37.), "Clear", None) {
+            self.query.clear();
+            return true;
+        }
+        input.changed()
+    }
+
     fn holdings(
         &self,
         ui: &mut Ui,
         r: Rect,
         seat: usize,
-        ids: &[usize],
-        reset: bool,
+        opened: bool,
+        filtered: bool,
     ) -> Option<usize> {
-        let name = format!("{}   ·   {} combos", SEAT[seat], ids.len());
+        let ids = &self.shown[seat];
+        let noun = if ids.len() == 1 { "combo" } else { "combos" };
+        let name = format!("{}   ·   {} {noun}", SEAT[seat], ids.len());
         heading(ui, r.left_top() + vec2(5., 12.), name, 14., COLOR[seat]);
         let body = r.with_min_y(r.top() + 31.);
         ui.painter().rect_filled(body, 9, WELL);
@@ -183,8 +238,14 @@ impl Comparison {
         );
         child.shrink_clip_rect(body);
         let mut scroll = ScrollArea::vertical();
-        if reset {
-            scroll = scroll.vertical_scroll_offset(0.);
+        if opened || filtered {
+            let first = if opened && self.focus.seat == seat {
+                self.focus.index
+            } else {
+                0
+            };
+            scroll = scroll
+                .vertical_scroll_offset(first as f32 * (32. + child.spacing().item_spacing.y));
         }
         let mut chosen = None;
         scroll.show_rows(&mut child, 32., ids.len(), |ui, visible| {
@@ -252,13 +313,27 @@ impl Comparison {
         };
         label(ui, p + vec2(108., 41.), made, 14., MUTED);
         let other_hands = &self.hands[other];
+        let noun = if other_hands.len() == 1 {
+            "hand"
+        } else {
+            "hands"
+        };
         let summary = format!(
-            "Blocks {} of {} live {} hands",
+            "Blocks {} of {} live {} {noun}",
             focus.blocked.len(),
             other_hands.len(),
             SEAT[other]
         );
         heading(ui, p + vec2(0., 83.), summary, 15., TEXT);
+        if focus.blocked.len() > 4 {
+            right(
+                ui,
+                r.right_top() + vec2(0., 83.),
+                "Scroll for more",
+                13.,
+                MUTED,
+            );
+        }
         let block = rect(p.x, p.y + 100., r.width(), 64.);
         if focus.blocked.is_empty() {
             label(
@@ -344,7 +419,7 @@ impl Comparison {
             .zip(&focus.mix)
             .enumerate()
         {
-            let y = 229. + i as f32 * 34.;
+            let y = 225. + i as f32 * 27.;
             let (name, color) = action(a, i);
             ui.painter().text(
                 p + vec2(0., y),
@@ -365,6 +440,16 @@ impl Comparison {
                 )
             };
             right(ui, p + vec2(r.width(), y), text, 14., ink);
+            let area = rect(p.x, p.y + y - 13., r.width(), 26.);
+            ui.interact(
+                area,
+                ui.make_persistent_id(("probability", i)),
+                Sense::hover(),
+            )
+            .on_hover_text(format!(
+                "Probability on this line   {base}\nGiven {}   {given}",
+                h.name
+            ));
         }
         let hint = if fixed_actor {
             format!(
@@ -372,8 +457,16 @@ impl Comparison {
                 SEAT[other]
             )
         } else {
+            let example = match &focus.shift {
+                Some((name, before, after)) if share(*before) != share(*after) => format!(
+                    "{name} rises from {} to {} of {actor} hands.",
+                    share(*before),
+                    share(*after)
+                ),
+                _ => "The mix depends on which hands remain possible.".to_string(),
+            };
             format!(
-                "{actor} cannot see {}. Removing incompatible hands changes the mix of deals. Each hand keeps its strategy. Changes are in percentage points (pp).",
+                "{actor} cannot see {}. {example} Each hand keeps its strategy. Changes are in percentage points (pp).",
                 h.name
             )
         };
