@@ -1,5 +1,7 @@
 //! Inspect a frozen preflop line. The private hand picker never enters the deal calculation.
 mod data;
+mod turn;
+use turn::Turn;
 
 use super::{super::play, Profile, Screen};
 use crate::desktop::{fields, paint::*};
@@ -10,6 +12,7 @@ use wsolver::table::{Game, Node};
 pub(super) struct Panel {
     pub open: bool,
     demo: bool,
+    turn: Option<Turn>,
     input: Selection,
     screen: Screen<Comparison>,
     seat: usize,
@@ -26,6 +29,7 @@ impl Panel {
     pub fn new(demo: bool) -> Self {
         Self {
             open: demo,
+            turn: None,
             demo,
             input: Selection::default(),
             screen: Screen::First,
@@ -58,7 +62,58 @@ impl Profile {
         ) {
             return;
         }
-        if button(ui, row.with_max_x(row.left() + 132.), "Back to hand", None) {
+        let back = row.with_max_x(row.left() + 132.);
+        let left = area.with_max_x(area.left() + (area.width() * 0.422).min(500.));
+        let main = area.with_min_x(left.right() + gap);
+        let a = left.shrink(16.);
+        let b = main.shrink(16.);
+        if let Some(turn) = &mut view.turn
+            && let Screen::Ready(result) = &view.screen
+        {
+            if turn.screen.running(
+                ui,
+                row,
+                area,
+                "Training turn and river…",
+                "Using the selected deals with preflop fixed",
+            ) {
+                return;
+            }
+            if button(ui, back, "Back to board", None) {
+                view.turn = None;
+                ui.ctx().request_discard("Resume board inspection");
+                return;
+            }
+            if turn.show(ui, row, area, gap) {
+                return;
+            }
+            panel(ui, left);
+            panel(ui, main);
+            turn.edit(ui, a, &self.game, &self.line, result);
+            if seats(
+                ui,
+                a.with_min_y(a.top() + 192.),
+                node,
+                &self.game,
+                &mut view.seat,
+            ) {
+                view.pages[0] = 0;
+            }
+            if let Screen::Error(message) = &turn.screen {
+                heading(ui, b.min + vec2(0., 16.), "Check the turn setup", 21., TEXT);
+                paragraph(ui, b.with_min_y(b.top() + 50.), message, CORAL);
+                paragraph(
+                    ui,
+                    b.with_min_y(b.top() + 150.),
+                    "Try fewer rounds for a large solve. Back to board keeps the hands and actions from your preflop sample.",
+                    MUTED,
+                );
+            } else {
+                result.show(ui, b, view.seat, &mut view.pages, false);
+            }
+            return;
+        }
+        if button(ui, back, "Back to hand", None) {
             view.open = false;
             ui.ctx().request_discard("Resume preflop line");
             return;
@@ -70,6 +125,19 @@ impl Profile {
             19.,
             TEXT,
         );
+        panel(ui, left);
+        panel(ui, main);
+        let (changed, run) = edit(ui, a, &mut view.input);
+        if changed {
+            view.demo = false;
+            view.screen = Screen::Edited;
+        }
+        if run {
+            self.boards.screen = self.boards.input.compare(self);
+            self.boards.pages = [0; 2];
+            ui.ctx().request_discard("Refresh board comparison");
+            return;
+        }
         let mut at = self.tree.root();
         let mut steps = Vec::new();
         for &(seat, action) in &self.line {
@@ -83,29 +151,36 @@ impl Profile {
             at = at.play(seat, action).unwrap();
         }
         let line = steps.join("   /   ");
-        let trail = row.with_min_x(row.left() + 295.);
+        let mut trail = row.with_min_x(row.left() + 295.);
+        if let Screen::Ready(result) = &view.screen {
+            if result.board.len() == 3 {
+                right(
+                    ui,
+                    row.right_center(),
+                    "Pick rivers to play the turn",
+                    14.,
+                    BLUE,
+                );
+                trail.max.x -= 210.;
+            } else {
+                if button(
+                    ui,
+                    row.with_min_x(row.right() - 134.),
+                    "Play turn",
+                    Some(MINT),
+                ) {
+                    view.turn = Some(Turn::new(&self.game, node));
+                    ui.ctx().request_discard("Set up turn betting");
+                    return;
+                }
+                trail.max.x -= 146.;
+            }
+        }
         ui.put(
             trail,
             Label::new(RichText::new(line).size(14.).color(MUTED)).truncate(),
         );
 
-        let left = area.with_max_x(area.left() + (area.width() * 0.422).min(500.));
-        let main = area.with_min_x(left.right() + gap);
-        panel(ui, left);
-        panel(ui, main);
-        let a = left.shrink(16.);
-        let b = main.shrink(16.);
-        let (changed, run) = edit(ui, a, &mut view.input);
-        if changed {
-            view.demo = false;
-            view.screen = Screen::Edited;
-        }
-        if run {
-            self.boards.screen = self.boards.input.compare(self);
-            self.boards.pages = [0; 2];
-            ui.ctx().request_discard("Refresh board comparison");
-            return;
-        }
         if seats(
             ui,
             a.with_min_y(a.top() + 192.),
@@ -348,9 +423,22 @@ impl Comparison {
         paragraph(
             ui,
             r.with_min_y(r.bottom() - 63.),
-            "Line reach is the chance of these actions on the chosen boards. Before counts weighted legal deals. After also weighs every action. Folded cards stay hidden and block draws. Training assumes no bets after preflop.",
+            "Line reach is the chance of these actions on the chosen boards. Before counts weighted legal deals. After also weighs every action. Folded cards stay hidden and block draws. Preflop training assumed no later bets.",
             MUTED,
         );
+    }
+}
+
+impl Row {
+    fn percent(&self, column: usize, detail: bool) -> String {
+        let p = self.chance[column];
+        if p > 0. && !self.multiple[column] {
+            "100%".into()
+        } else if p >= 1. {
+            if detail { ">99.9999%" } else { ">99.99%" }.into()
+        } else {
+            play::percent(p, detail)
+        }
     }
 }
 
@@ -380,16 +468,7 @@ fn list(ui: &mut Ui, r: Rect, title: &str, rows: &[Row], page: &mut usize) {
             card(ui, rect(x + 6. + j as f32 * 25., cy - 15., 22., 29.), c);
         }
         label(ui, pos2(x + 61., cy), &row.name, 13., TEXT);
-        let chance = |column: usize, detail: bool| {
-            let p = row.chance[column];
-            if p > 0. && !row.multiple[column] {
-                "100%".into()
-            } else if p >= 1. {
-                if detail { ">99.9999%" } else { ">99.99%" }.into()
-            } else {
-                play::percent(p, detail)
-            }
-        };
+        let chance = |column, detail| row.percent(column, detail);
         right(ui, pos2(before, cy), chance(0, false), 14., MUTED);
         right(ui, pos2(after, cy), chance(1, false), 14., MINT);
         let precision = format!(

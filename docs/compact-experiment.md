@@ -6,6 +6,9 @@ On the [river](../examples/river.json), kings or threes can bet the pot
 against queens. Try PDCFR+ here. It took 30 rounds against Stock’s
 3,350. The three predictors’ timing ranges overlapped on this tiny tree.
 
+See [the 36-spot Mac experiment](compact-mac.md) for the held-out results
+and a flop you can repeat with reports.
+
 ## Time to a 0.01% gap
 
 The gap measures how much the two players could gain on average by each

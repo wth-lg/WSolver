@@ -6,7 +6,8 @@ On a turn with raises, Stock took less time and used less memory for its tables.
 
 Take [queens facing a pot-sized bet](README.md#why-queens-sometimes-call). If two runs
 disagree on how often to call, compare the values of calling and folding. Near a tie,
-a big change in frequency can cost very little.
+a big change in frequency can cost very little. For a raise where even the
+highest-value action changes, [check a rare river in Study](compare-cfr.md#check-method-in-study).
 
 ## What a small gap tells you
 
