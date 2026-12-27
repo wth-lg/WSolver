@@ -32,10 +32,17 @@ pub(super) fn controls(ui: &Ui, r: Rect, table: &mut bool, selected: &mut usize,
     if count == 1 {
         return;
     }
-    let span = (r.width() - bar.width() - 10.).min(272.);
-    let prev = rect(r.right() - span, bar.top(), 78., 32.);
-    let next = rect(r.right() - 56., bar.top(), 56., 32.);
-    for (area, name, offset) in [(prev, "Previous", count - 1), (next, "Next", 1)] {
+    let span = (r.width() - 220.).min(272.);
+    let compact = span < 238.;
+    let back = if compact { "Prev" } else { "Previous" };
+    let prev = rect(
+        r.right() - span,
+        bar.top(),
+        if compact { 48. } else { 78. },
+        32.,
+    );
+    let next = rect(r.right() - 48., bar.top(), 48., 32.);
+    for (area, name, offset) in [(prev, back, count - 1), (next, "Next", 1)] {
         let response = hit(ui, area, ("browse", name));
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name} hand")));
         p.rect_filled(area, 8, rgb(34, 44, 60));
@@ -54,7 +61,11 @@ pub(super) fn controls(ui: &Ui, r: Rect, table: &mut bool, selected: &mut usize,
             *selected = (*selected + offset) % count;
         }
     }
-    let text = format!("Hand {} of {count}", *selected + 1);
+    let text = if compact {
+        format!("{} / {count}", *selected + 1)
+    } else {
+        format!("Hand {} of {count}", *selected + 1)
+    };
     let font = fit(ui, &text, 14., next.left() - prev.right() - 8.);
     p.text(
         prev.right_center().lerp(next.left_center(), 0.5),

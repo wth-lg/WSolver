@@ -8,7 +8,7 @@ use super::{
     Layout, NodeKind,
     locks::Fixed,
     sharing::{Mode, Plan},
-    update::{self, Schedule},
+    update::{self, Method},
 };
 use crate::{
     Spot, Stop,
@@ -24,6 +24,9 @@ use std::{
     time::Instant,
 };
 use walk::Pass;
+
+#[cfg(test)]
+use update::Schedule;
 
 /// One complete average-profile measurement. All pairs are OOP, IP.
 #[derive(Clone, Copy, Debug)]
@@ -50,10 +53,11 @@ pub struct Outcome {
     /// One column per root choice in `layout.tree().decisions()[0]`, each in
     /// `layout.ranges()[0]` order. Unreachable rows have no effect on EV.
     pub root_policy: Vec<f32>,
+    /// Logical peak for the selected method, including reports if requested.
     pub estimated_bytes: usize,
 }
 
-/// Experimental alternating DCFR. One private pool builds runouts and
+/// Alternating full-width CFR. One private pool builds runouts and
 /// visits substantial chance branches. Small games stay serial in training.
 /// Locks apply to starting-street decisions only. No rake, prior actions
 /// or reduced-precision storage.
@@ -67,6 +71,7 @@ pub struct Trainer {
     initial: [Vec<f32>; 2],
     mass: f64,
     regrets: Vec<f32>,
+    prediction: Option<Vec<f32>>,
     sums: Vec<f32>,
     scratch: Vec<f32>,
     root_policy: Vec<f32>,
@@ -272,6 +277,7 @@ impl Trainer {
             estimated_bytes,
             clock,
             regrets: vec![0.; cells],
+            prediction: None,
             sums: vec![0.; cells],
             scratch: vec![0.; scratch],
             root_policy: vec![0.; root],
@@ -295,26 +301,66 @@ impl Trainer {
         (self.regrets.len() + self.sums.len()) * size_of::<f32>()
     }
 
-    /// Logical upper bound for template, starting combos, plans, strategy
-    /// arrays, root output, reach and traversal buffers including sweep scratch.
+    /// Standard run without reports. Includes template, starting combos,
+    /// plans, strategy arrays, root output, reach and traversal buffers
+    /// including sweep scratch.
     /// Excludes input/navigation, builder temporaries, thread and allocator overhead.
     pub fn estimated_bytes(&self) -> usize {
         self.estimated_bytes
     }
 
-    /// Visit OOP then IP, using updated regrets immediately. Measure after
+    /// Logical peak for the selected storage mode, method and optional reports.
+    /// A predictive run adds one f32 per stored hand-action cell to the
+    /// standard estimate. Same exclusions as [Self::estimated_bytes].
+    pub fn estimated_bytes_for(&self, method: impl Into<Method>, reports: bool) -> usize {
+        let base = if reports {
+            self.estimated_bytes_with_reports()
+        } else {
+            self.estimated_bytes()
+        };
+        match method.into() {
+            Method::Standard(_) => base,
+            Method::Predictive(_) => base.saturating_add(size_of_val(self.regrets.as_slice())),
+        }
+    }
+
+    fn prepare_run(
+        &mut self,
+        method: Method,
+        reports: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        self.clock.check(cancel)?;
+        let bytes = self.estimated_bytes_for(method, reports);
+        if bytes > self.layout.tree().spot().max_memory_mb << 20 {
+            let detail = if reports { " with reports" } else { "" };
+            return Err(format!(
+                "compact training{detail} needs {bytes} bytes, above max_memory_mb"
+            ));
+        }
+        self.estimated_bytes = bytes;
+        if matches!(method, Method::Predictive(_)) {
+            self.prediction = Some(vec![0.; self.regrets.len()]);
+        }
+        Ok(())
+    }
+
+    /// Accept a [schedule](update::Schedule) or a [local predictor](update::Predictive).
+    /// Visit OOP then IP, using the updated policy immediately. Measure after
     /// round one, every ten rounds and the cap. On timeout return only the last
     /// measured root and progress, or an error if none exists. Cancellation
     /// discards the run. Callbacks run synchronously and should return promptly.
     /// Reject payout or gain discrepancies above 0.001% of the pot. This
     /// consistency check does not adjust the measured gap or stopping target.
     pub fn run(
-        self,
-        schedule: Schedule,
+        mut self,
+        method: impl Into<Method>,
         cancel: &AtomicBool,
         notify: impl FnMut(Progress),
     ) -> Result<Outcome, String> {
-        self.run_inner(schedule, cancel, notify, None)
+        let method = method.into();
+        self.prepare_run(method, false, cancel)?;
+        self.run_inner(method, cancel, notify, None)
     }
 
     fn normalize_reach(&mut self) -> Result<(), String> {
@@ -337,7 +383,7 @@ impl Trainer {
 
     fn run_inner(
         mut self,
-        schedule: Schedule,
+        method: Method,
         cancel: &AtomicBool,
         mut notify: impl FnMut(Progress),
         mut reports: Option<&mut Reports>,
@@ -351,7 +397,7 @@ impl Trainer {
         let mut last = None;
         let mut stopped = Stop::Iterations;
         for t in 1..=cap {
-            let mut round = || self.round(t, schedule, cancel, reports.as_deref_mut());
+            let mut round = || self.round(t, method, cancel, reports.as_deref_mut());
             let step = match &pool {
                 Some(pool) => pool.install(round),
                 None => round(),
@@ -401,14 +447,17 @@ impl Trainer {
     fn round(
         &mut self,
         iterations: u32,
-        schedule: Schedule,
+        method: Method,
         cancel: &AtomicBool,
         mut reports: Option<&mut Reports>,
     ) -> Result<Option<Progress>, &'static str> {
         let cap = self.layout.tree().spot().max_iterations;
-        let discount = schedule.discount(iterations, cap)?;
+        let train = match method {
+            Method::Standard(schedule) => Pass::Train(schedule.discount(iterations, cap)?),
+            Method::Predictive(rule) => Pass::Predict(rule.coefficients(iterations)),
+        };
         for hero in 0..2 {
-            self.pass(hero, Pass::Train(discount), cancel, None)?;
+            self.pass(hero, train, cancel, None)?;
         }
         if iterations != 1 && !iterations.is_multiple_of(10) && iterations != cap {
             return Ok(None);
