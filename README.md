@@ -1,11 +1,12 @@
 # WSolver
 
-[Download WSolver 0.1.0 for Apple Silicon](https://github.com/wth-lg/WSolver/releases/tag/v0.1.0).
+[Download the latest WSolver for Apple Silicon](https://github.com/wth-lg/WSolver/releases/latest).
 Under **Assets**, choose the Apple Silicon app ZIP. Unzip it in Finder and
 open **WSolver.app**. Keep **examples** and **docs** beside the app for the
 [local command-line tools](docs/local-tools.md).
 
 Study, practice and review hands offline without Rust or an account.
+This guide covers 0.2.0. If the latest release is older, use its bundled guide.
 The app is signed ad hoc, without an Apple Developer ID or notarization.
 macOS may block the first launch.
 
@@ -24,7 +25,7 @@ macOS may block the first launch.
    Press Space or Return for another deal. Hands can repeat because the
    deal reflects how often each hand reaches the decision.
 
-![WSolver Practice on the Mac](https://github.com/wth-lg/WSolver/releases/download/v0.1.0/Practice.png)
+![Practice in WSolver 0.1.0 on the Mac](https://github.com/wth-lg/WSolver/releases/download/v0.1.0/Practice.png)
 
 ## Save a decision facing a raise
 
@@ -59,15 +60,25 @@ for confirmation.
   copies the Hold’em board and starting ranges before any actions.
   In **Omaha 4** → **Example**, each high hand uses exactly two hole cards
   and three board cards. All three modes split ties and ignore betting.
-- **Review** → **Examples** opens synthetic hand #103 at Pine’s river fold.
-  Choose **Grade decision**. With the sample ranges, calling beats folding
-  by about 9.18 bb. For your own hands, enter both ranges at the start of
-  the street. Only supported heads-up postflop decisions can be graded.
+- In **Review** → **Examples**, open **Filter**. Select **River**, then
+  **Bet** → **Fold** → **Apply**. Only hand #103 matches. At Pine’s fold,
+  choose **Grade decision**. Calling beats folding by about 9.18 bb with
+  the sample ranges. For your own hands, supply both street-start ranges.
+  Grading covers supported heads-up postflop decisions. For several hands,
+  try the [Terminal session report](docs/local-tools.md#rank-decisions-in-terminal).
+- **Tools** → **Preflop** → **Load example** → **Solve preflop** starts
+  with kings and 20 bb. Choose **Respond** to see who shoves over a raise
+  to 2.5 bb, then **Face shove** to compare calling 17.5 bb with folding.
+  This two-player model ends before the flop.
 - In **Tools**, choose **Reset example** under **Tournament ICM** for
   stacks `50,30,20` and prizes `60,40`.
   Seat 1 risks 30 chips against seat 2. With no ties or dead chips, it needs
   a 58.57% win rate to break even in prize money. The independent chip model
   (ICM) assumes equal skill. It values stacks without using cards.
+- **Tools** → **Push / fold** → **Example** → **Compare** shows how prizes
+  change a decision. With stacks `8,6,6` and prizes `60,40`, `AcKc` facing
+  `QdQh` gains about 0.55 chips by calling instead of folding, but gives up
+  about 4.82 in expected prizes. The third player sits out.
 
 Review accepts a subset of single-board English PokerStars USD no-limit
 Hold’em cash histories (UTF-8, up to 1 MiB). All-ins require two dealt
@@ -97,6 +108,15 @@ the grid. Use **Erase** or drag with the right mouse button to remove hands.
 when the spot changes. **Cancel** or Escape discards the draft. Choose
 **Solve spot** to calculate a new strategy or **Example** to start over.
 
+To see card removal in **Study**, set the board to `Qs 9h 4d 2c 6s`.
+Enter `AsAd,KhKc:0.5` under **Out of position** and `AsAh,TsTd:0.5`
+under **In position**. Choose **Solve spot** and select **AA** at the start.
+
+**Deal share** shows 40% for `AsAd`. The shared ace of spades rules out
+`AsAh`, leaving only `TsTd` (weight 0.5). The kings pair with either hand
+(0.5 + 0.25). That gives `AsAd` 0.5 of the 1.25 total weight. Later, Study
+averages and Practice deals also reflect both players’ previous actions.
+
 Study and Practice cover heads-up no-limit Hold’em from the flop, turn
 or river. **Simple** offers one or two bet sizes, half-pot bets on later
 streets and no raises. **Advanced sizes** lets each seat use different
@@ -105,11 +125,18 @@ Sizes reaching the threshold (95% of chips behind by default) become all-ins.
 Each decision allows **three actions total**. Check leaves room for two
 bets. Fold and call leave room for one raise. An extra all-in counts too.
 
-Each Study solve has a 1,536 MiB tree budget, 2,000 iterations and a
-15-second training deadline checked between iterations. Setup and final
-evaluation can take longer. The gap is exploitability as a percentage of
-the starting pot. Click the gap to see iterations and estimated memory.
-A time or iteration limit means the target was missed.
+In **Study** → **Solve settings**, choose **Estimate** to preview the tree
+without training. Set the memory, iteration and time limits here. They
+default to 1,536 MiB, 2,000 iterations and 15 seconds. If the tree is too
+large, try fewer bet sizes or **Compact** tables, which trade precision for
+memory. Choose **Apply** → **Solve spot**. The solve checks the budget
+and reports the same estimate it used for that check.
+
+Click the gap to see iterations and estimated memory. The gap measures
+exploitability as a percentage of the starting pot. A time or iteration
+stop means the target was missed. Time is checked between iterations.
+Setup and final evaluation can add time. The app uses memory beyond the
+tree budget.
 See the [poker research guide](docs/README.md) for background.
 
 ## Build from source
@@ -125,8 +152,8 @@ open target/WSolver.app
 For a terminal launch, run `cargo run --release --locked` without arguments.
 The script bundles the same executable and a Dock icon, signs the app ad hoc
 and verifies the signature. Distribution signing and notarization are separate.
-The bundle uses the stable Cargo version (`0.1.0`) and a separate positive
-integer build number (`5`) from `[package.metadata.macos]` in Cargo.toml.
+The bundle uses the stable Cargo version (`0.2.0`) and a separate positive
+integer build number (`6`) from `[package.metadata.macos]` in Cargo.toml.
 The app stays at `target/WSolver.app` even if you set `CARGO_TARGET_DIR`.
 The commands below assume the default Cargo output directory.
 
@@ -205,6 +232,8 @@ unfinished estimates. Check the measured gap before studying them.
 - [Preflop](examples/preflop.json) models opening or folding, facing a
   shove or fold, then calling or folding. It uses a fixed equity table.
   Stacks include posted chips. The starting pot is posted plus dead money.
+  The sample stops at 1,000 iterations before reaching its target. The
+  Mac example allows 2,000 iterations.
 - [Three players](examples/three.json) supports turn and river spots with
   individual stacks. Players act in array order. All can win the initial
   pot. `gains_pct` gives each player's possible gain, and
@@ -214,11 +243,11 @@ unfinished estimates. Check the measured gap before studying them.
 
 ## Set limits and integrate
 
-- Each job gets a private Rayon pool. Set `threads` to 1–64 (default 2),
-  `max_iterations` to 1–100,000 and `max_seconds` to a positive value up
-  to 3,600 (default 60). The engine checks time after each iteration.
+- The CLI’s native solves use a private Rayon pool. Set `threads` to 1–64
+  (default 2), `max_iterations` to 1–100,000 and `max_seconds` to a positive
+  value up to 3,600 (default 60). Time is checked after each iteration.
   Setup, a full iteration, best-response checks and reporting can overrun
-  the deadline. Engine `seconds` excludes WSolver's preliminary estimate.
+  the deadline. Engine `seconds` excludes WSolver’s tree check.
 - Heads-up `estimate` reports `tree_nodes`, `total_mb` and `fits` without
   training. `seconds_per_iteration` is the engine's rough two-thread
   projection. `solve` rejects trees that fail the estimate. The budget

@@ -1,3 +1,4 @@
+mod deal;
 mod lock;
 mod path;
 mod practice;
@@ -16,6 +17,7 @@ pub struct Session {
     selected: usize,
     practice: Practice,
     experiment: lock::Lab,
+    picker: Option<deal::Picker>,
 }
 
 impl Session {
@@ -29,6 +31,7 @@ impl Session {
             selected,
             practice: Practice::default(),
             experiment: lock::Lab::default(),
+            picker: None,
         }
     }
 

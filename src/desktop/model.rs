@@ -13,6 +13,7 @@ use wsolver::{
 };
 
 pub const LINE_UNAVAILABLE: &str = "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.";
+const LATER_BET_PERCENT: u8 = 50;
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -208,7 +209,7 @@ impl Setup {
         }
         bets.sort_by(f32::total_cmp);
         let current = json!({"bet":bets,"allin":false});
-        let later = json!({"bet":[50],"allin":false});
+        let later = json!({"bet":[LATER_BET_PERCENT],"allin":false});
         spec["raise_cap"] = 0.into();
         spec["allin_threshold"] = json!(0.95_f32);
         spec["river"] = later.clone();
@@ -242,6 +243,29 @@ impl Setup {
 
     pub fn validate(&self) -> Result<(), String> {
         self.tree().map(drop)
+    }
+
+    /// Only the new street's inputs go into Library. Keep the exact weighted
+    /// combo strings from the solved line, including the closing check or call.
+    pub fn next_street(&self, parent: &Study, line: &[String], card: Card) -> Result<Self, String> {
+        let spot = parent.solved.next_spot(line, card)?;
+        let mut menus = self.menus.clone();
+        if let Some(menus) = &mut menus {
+            menus.set_start(parent.board.len() + 1 - 3);
+        }
+        Ok(Self {
+            board: spot.board,
+            pot: chips(spot.pot),
+            stack: chips(spot.stack),
+            oop: spot.oop_range,
+            ip: spot.ip_range,
+            bets: LATER_BET_PERCENT.to_string(),
+            menus,
+            threads: spot.threads.to_string(),
+            target: chips(spot.target_exploitability),
+            limits: self.limits,
+            line: Vec::new(),
+        })
     }
 
     pub fn solve(&self) -> Result<Study, String> {
@@ -480,6 +504,38 @@ impl Decision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_river_keeps_both_reached_ranges_and_only_the_remaining_sizes() {
+        let mut sizes = menus::Menus::new(1, "50");
+        let river = sizes.streets[2].as_mut().unwrap();
+        river[0].bets = "25".into();
+        river[1].bets = "75".into();
+        let setup = Setup {
+            board: "Qh 9h 4d 2c".into(),
+            oop: "AhAc,KK:0.5".into(),
+            ip: "JJ,ATs".into(),
+            menus: Some(Box::new(sizes)),
+            line: vec!["check".into(), "bet:6".into()],
+            ..Setup::default()
+        };
+        let parent = setup.solve().unwrap();
+        let card = chop_solver::cards::parse_card("As").unwrap();
+        let mut line = setup.line.clone();
+        line.push("call".into());
+        let expected = parent.solved.next_spot(&line, card).unwrap();
+        let child = setup.next_street(&parent, &line, card).unwrap();
+        let restored: Setup = serde_json::from_value(json!(child)).unwrap();
+        assert!(restored.line.is_empty());
+        let study = restored.solve().unwrap();
+        let spot = study.solved.tree().spot();
+        assert_eq!((spot.pot, spot.stack), (24., 30.));
+        assert_eq!(spot.oop_range, expected.oop_range);
+        assert_eq!(spot.ip_range, expected.ip_range);
+        assert!(spot.turn.is_none() && spot.turn_ip.is_none());
+        assert_eq!(spot.river.bet, [25.]);
+        assert_eq!(spot.river_ip.as_ref().unwrap().bet, [75.]);
+    }
 
     #[test]
     fn saved_limits_reach_the_solver_and_default_saves_keep_their_shape() {

@@ -126,13 +126,17 @@ pub(super) struct Filter {
 
 impl Filter {
     pub fn load(records: &[Record]) -> Self {
+        // Match batch grading's numeric identity while keeping every source row.
+        fn number(r: &Record) -> Option<&str> {
+            r.id.as_deref().map(|id| id.trim_start_matches('0'))
+        }
         let mut counts = HashMap::new();
-        for id in records.iter().filter_map(|r| r.id.as_deref()) {
+        for id in records.iter().filter_map(number) {
             *counts.entry(id).or_insert(0) += 1;
         }
         let keys = records
             .iter()
-            .map(|r| Key::new(r, r.id.as_deref().is_some_and(|id| counts[id] > 1)))
+            .map(|r| Key::new(r, number(r).is_some_and(|id| counts[id] > 1)))
             .collect();
         let mut filter = Self {
             keys,
