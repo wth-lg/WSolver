@@ -101,6 +101,7 @@ fn prepare(spot: &mut Spot) -> Result<[Vec<f32>; 2], String> {
     }
     let board = parse_board(&spot.board)?;
     let mut original = [Vec::new(), Vec::new()];
+    let mut min_pair = 1_f64;
     for (weights, text) in original
         .iter_mut()
         .zip([&mut spot.oop_range, &mut spot.ip_range])
@@ -120,9 +121,8 @@ fn prepare(spot: &mut Spot) -> Result<[Vec<f32>; 2], String> {
         }
         let hands = parse_range(text, &board)?;
         let max = hands.iter().map(|h| h.weight).fold(0., f32::max);
-        if hands.iter().any(|h| h.weight / max < 1e-12) {
-            return Err("keep positive weights within a factor of 1e12 in each range".into());
-        }
+        let min = hands.iter().map(|h| h.weight).fold(max, f32::min);
+        min_pair *= f64::from(min / max);
         if max < 1e-6 {
             // Division can lose a bit. Keep exact input weights for reports.
             *weights = hands.iter().map(|h| h.weight).collect();
@@ -133,14 +133,47 @@ fn prepare(spot: &mut Spot) -> Result<[Vec<f32>; 2], String> {
             }
         }
     }
+    // Bound every starting pair, even if the two minima block each other.
+    // Each layout maximum is at least 1e-6, so layout products stay at
+    // least ~1e-36. Square the old f32 limit in f64 to keep boundary inputs.
+    if min_pair < f64::from(1e-12_f32).powi(2) {
+        return Err("combined weight skew exceeds 1e24 across the two ranges".into());
+    }
     Ok(original)
 }
 
 impl Trainer {
-    /// Compile a street start with pot >= 1e-6 and positive parsed weights
-    /// within a factor of 1e12 per seat. A range whose maximum is below 1e-6
-    /// is rescaled to unit maximum in the returned layout. Nonzero weights
-    /// that parse as zero are rejected.
+    // The v2 reader must reconstruct the same scaled layout and original
+    // weights without allocating a trainer or building runout tables.
+    pub(crate) fn prepare_layout(
+        mut spot: Spot,
+        check: impl FnOnce() -> Result<(), &'static str>,
+    ) -> Result<(Layout, [Vec<f32>; 2]), String> {
+        let mut initial = prepare(&mut spot)?;
+        check()?;
+        let layout = Layout::new(spot)?;
+        for (weights, range) in initial.iter_mut().zip(layout.ranges()) {
+            if weights.is_empty() {
+                *weights = range.iter().map(|h| h.weight).collect();
+            }
+        }
+        Ok((layout, initial))
+    }
+
+    pub(crate) fn normalize_weights(initial: &mut [Vec<f32>; 2]) {
+        for weights in initial {
+            let max = weights.iter().copied().fold(0., f32::max);
+            for w in weights {
+                *w /= max;
+            }
+        }
+    }
+
+    /// Compile a street start with pot >= 1e-6. The product of both seats'
+    /// minimum positive weights relative to their respective maxima must be
+    /// at least about 1e-24. This bounds starting weights, not later action
+    /// probabilities. A range with maximum below 1e-6 is rescaled to unit
+    /// maximum in the layout. Nonzero weights that parse as zero are rejected.
     ///
     /// The time budget starts here (default 60 seconds, maximum 3600).
     /// Setup polls between phases. Runouts also poll cancellation between boards.
@@ -156,7 +189,7 @@ impl Trainer {
         Self::build(spot, cancel, Mode::Suits)
     }
 
-    fn build(mut spot: Spot, cancel: &AtomicBool, mode: Mode) -> Result<Self, String> {
+    fn build(spot: Spot, cancel: &AtomicBool, mode: Mode) -> Result<Self, String> {
         let clock = Clock {
             start: Instant::now(),
             limit: spot.max_seconds.unwrap_or(60.),
@@ -165,9 +198,7 @@ impl Trainer {
             return Err("max_seconds must be positive and at most 3600".into());
         }
         clock.check(cancel)?;
-        let mut initial = prepare(&mut spot)?;
-        clock.check(cancel)?;
-        let layout = Layout::new(spot)?;
+        let (layout, initial) = Self::prepare_layout(spot, || clock.check(cancel))?;
         clock.check(cancel)?;
         let sharing = if mode == Mode::Suits && layout.board().len() < 5 {
             let plan = Plan::new(&layout, mode)?;
@@ -215,11 +246,6 @@ impl Trainer {
             return Err(format!(
                 "compact training needs {estimated_bytes} bytes, above max_memory_mb"
             ));
-        }
-        for (weights, range) in initial.iter_mut().zip(ranges) {
-            if weights.is_empty() {
-                *weights = range.iter().map(|h| h.weight).collect();
-            }
         }
         clock.check(cancel)?;
         let mut seconds = spot.max_seconds;
@@ -283,12 +309,7 @@ impl Trainer {
     }
 
     fn normalize_reach(&mut self) -> Result<(), String> {
-        for weights in &mut self.initial {
-            let max = weights.iter().copied().fold(0., f32::max);
-            for w in weights {
-                *w /= max;
-            }
-        }
+        Self::normalize_weights(&mut self.initial);
         let ranges = self.layout.ranges();
         let mut mass = 0.;
         for (a, &x) in ranges[0].iter().zip(&self.initial[0]) {
