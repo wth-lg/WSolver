@@ -51,7 +51,7 @@ impl Session {
         self.practice.toggle(&self.study.decisions[self.node]);
     }
 
-    pub fn show(&mut self, ui: &Ui, main: Rect, gap: f32) {
+    pub fn show(&mut self, ui: &Ui, main: Rect, gap: f32, reporting: bool) {
         if self.practicing() {
             self.practice.show(ui, main, &self.study, self.node);
             return;
@@ -94,6 +94,18 @@ impl Session {
             &mut self.selected,
             self.lesson.filter(|_| self.node == self.study.entry),
         );
+        if reporting {
+            if self.picker.is_none() {
+                right(
+                    ui,
+                    detail.right_top() + vec2(-18., 32.),
+                    "Stopping…",
+                    13.,
+                    MUTED,
+                );
+            }
+            return;
+        }
         self.experiment.show(
             ui,
             detail.shrink(18.),
