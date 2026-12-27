@@ -40,7 +40,7 @@ struct Grid {
     cells: Vec<Cell>,
     count: usize,
     supplied: usize,
-    play: f64,
+    mix: Vec<f64>,
 }
 
 fn cards(s: &str) -> Result<[Card; 2], String> {
@@ -62,7 +62,8 @@ impl Grid {
             opponents.push((cards(&c.cards)?, f64::from(c.reach) * f64::from(p)));
         }
         let mut cells: Vec<Cell> = (0..169).map(|_| Cell::default()).collect();
-        let (mut count, mut total, mut play) = (0, 0., 0.);
+        let (mut count, mut total) = (0, 0.);
+        let mut mix = vec![0.; node.actions.len()];
         for c in &node.combos {
             if c.reach <= 0. || c.ev.iter().any(Option::is_none) {
                 continue;
@@ -88,19 +89,24 @@ impl Grid {
                 .collect();
             let cell = &mut cells[class_index(hand)];
             cell.actions.resize(actions.len(), Action::default());
-            for (sum, a) in cell.actions.iter_mut().zip(&actions) {
+            for ((sum, a), frequency) in cell.actions.iter_mut().zip(&actions).zip(&mut mix) {
+                *frequency += mass * a.frequency;
                 sum.frequency += mass * a.frequency;
                 sum.ev += mass * a.ev;
             }
             cell.mass += mass;
             count += 1;
             total += mass;
-            play += mass * actions.last().unwrap().frequency;
             cell.hands.push(Hand {
                 cards: hand,
                 weight: c.weight,
                 actions,
             });
+        }
+        if total > 0. {
+            for frequency in &mut mix {
+                *frequency /= total;
+            }
         }
         for cell in &mut cells {
             for a in &mut cell.actions {
@@ -112,7 +118,7 @@ impl Grid {
             cells,
             count,
             supplied: node.combos.len(),
-            play: if total > 0. { play / total } else { 0. },
+            mix,
         })
     }
 
@@ -262,17 +268,17 @@ impl Results {
         heading(
             ui,
             pos2(main.left(), legend),
-            format!("{play}  {}", pct(grid.play)),
+            format!("{play}  {}", pct(*grid.mix.last().unwrap())),
             15.,
             MINT,
         );
-        if self.step == 0 && !s.opener_may_fold {
+        if grid.mix.len() == 1 {
             right(ui, pos2(main.right(), legend), "Forced open", 15., GOLD);
         } else {
             right(
                 ui,
                 pos2(main.right(), legend),
-                format!("Fold  {}", pct(1. - grid.play)),
+                format!("Fold  {}", pct(grid.mix[0])),
                 15.,
                 BLUE,
             );
