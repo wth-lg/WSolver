@@ -1,0 +1,230 @@
+mod report;
+mod solve;
+
+use crate::desktop::{fields, paint::*};
+use eframe::egui::*;
+use report::Report;
+use solve::{Draft, Example, Game};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+#[derive(Default)]
+pub(super) struct Omaha {
+    draft: Draft,
+    screen: Screen,
+    job: Option<Receiver<Result<Game, String>>>,
+}
+
+#[derive(Default)]
+enum Screen {
+    #[default]
+    Example,
+    Edited,
+    Running,
+    Error(String),
+    Solved(Box<Report>),
+}
+
+impl Draft {
+    fn edit(&mut self, ui: &mut Ui, r: Rect) -> Option<Screen> {
+        let x = r.left();
+        let half = (r.width() - 10.) / 2.;
+        let col = x + half + 10.;
+        let extra = (r.height() - 524.).clamp(0., 160.) / 10.;
+        for (at, title, example) in [
+            (x, "Pot bluff", Example::Bluff),
+            (col, "Capped bets", Example::Capped),
+        ] {
+            if button(
+                ui,
+                rect(at, r.top(), half, 32.),
+                title,
+                (self.example == Some(example)).then_some(BLUE),
+            ) {
+                *self = Self::example(example);
+                ui.ctx().request_discard("Load Omaha river example");
+                return Some(Screen::Example);
+            }
+        }
+        let mut changed = false;
+        let mut error = None;
+        let mut field = |area: Rect, name: &str, text: &mut String, multi: bool| {
+            label(ui, area.min - vec2(0., 12.), name, 13., MUTED);
+            changed |= fields::input(ui, area, name, text, multi);
+            let max = if multi { fields::INLINE_BYTES } else { 48 };
+            if text.len() > max {
+                *text = String::new();
+                error = Some(Screen::Error(format!(
+                    "{name} cleared. Use up to {max} bytes."
+                )));
+                ui.ctx().request_discard("Reject oversized Omaha input");
+            }
+        };
+        let mut y = r.top() + 55.;
+        field(
+            rect(x, y, r.width(), 30.),
+            "River board  ·  5 cards",
+            &mut self.board,
+            false,
+        );
+        y += 53. + extra;
+        for (i, name) in [
+            "OOP hands  ·  out of position, acts first",
+            "IP hands  ·  in position, acts second",
+        ]
+        .iter()
+        .enumerate()
+        {
+            field(
+                rect(x, y, r.width(), 48. + extra),
+                name,
+                &mut self.ranges[i],
+                true,
+            );
+            y += 71. + 2. * extra;
+        }
+        for ((a, left), (b, right)) in [
+            (
+                ("Start pot (chips)", &mut self.pot),
+                ("Eff. stack (chips)", &mut self.stack),
+            ),
+            (
+                ("Bets (% pot)", &mut self.bets),
+                ("Threads", &mut self.threads),
+            ),
+            (
+                ("Gap target (% pot)", &mut self.target),
+                ("Max rounds", &mut self.rounds),
+            ),
+        ] {
+            field(rect(x, y, half, 30.), a, left, false);
+            field(rect(col, y, half, 30.), b, right, false);
+            y += 53. + extra;
+        }
+        label(ui, pos2(x, y - 12.), "Who can bet?", 13., MUTED);
+        for (at, title, ip) in [(x, "IP only", true), (col, "Either seat", false)] {
+            let active = self.ip_only == ip;
+            if button(ui, rect(at, y, half, 32.), title, active.then_some(BLUE)) && !active {
+                self.ip_only = ip;
+                changed = true;
+                ui.ctx().request_discard("Change opening bets");
+            }
+        }
+        label(
+            ui,
+            pos2(x, r.bottom() - 62.),
+            "Work limit  ·  200M pair-size visits",
+            13.,
+            MUTED,
+        );
+        if changed {
+            // Work settings change the solve, but the lesson still describes this spot.
+            self.example = self.example.filter(|&id| {
+                let original = Self::example(id);
+                self.board == original.board
+                    && self.ranges == original.ranges
+                    && self.pot == original.pot
+                    && self.stack == original.stack
+                    && self.bets == original.bets
+                    && self.ip_only == original.ip_only
+            });
+            ui.ctx().request_discard("Clear Omaha strategy");
+            return Some(error.unwrap_or(Screen::Edited));
+        }
+        error
+    }
+}
+
+impl Omaha {
+    fn start(&mut self, ctx: Context) {
+        let draft = self.draft.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        match std::thread::Builder::new().spawn(move || {
+            let _ = tx.send(draft.solve());
+            ctx.request_repaint();
+        }) {
+            Ok(_) => {
+                self.job = Some(rx);
+                self.screen = Screen::Running;
+            }
+            Err(e) => self.screen = Screen::Error(e.to_string()),
+        }
+    }
+
+    fn poll(&mut self) {
+        let Some(job) = &self.job else { return };
+        let result = match job.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("The Omaha worker stopped unexpectedly.".into()),
+            Ok(result) => result,
+        };
+        self.job = None;
+        // An edit or a new example supersedes the answer, but the
+        // previous job keeps the worker slot until it finishes.
+        if matches!(self.screen, Screen::Running) {
+            self.screen = match result {
+                Ok(game) => Screen::Solved(Box::new(Report::new(game))),
+                Err(e) => Screen::Error(e),
+            };
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        self.poll();
+        let ui = &mut ui.new_child(UiBuilder::new().id_salt("omaha river").max_rect(body));
+        let form = body.with_max_x(body.left() + (body.width() * 0.296).clamp(296., 366.));
+        panel(ui, form);
+        let inner = form.shrink(14.);
+        if let Some(state) = self.draft.edit(ui, inner) {
+            self.screen = state;
+        }
+        let run = inner.with_min_y(inner.bottom() - 42.);
+        if self.job.is_some() {
+            let text = if matches!(self.screen, Screen::Running) {
+                "Solving…"
+            } else {
+                "Finishing previous solve…"
+            };
+            ui.painter()
+                .text(run.center(), Align2::CENTER_CENTER, text, bold(15.), MINT);
+        } else if matches!(self.screen, Screen::Example)
+            || button(ui, run, "Solve river", Some(MINT))
+        {
+            self.start(ui.ctx().clone());
+            ui.ctx().request_discard("Start Omaha solve");
+        }
+
+        let desk = body.with_min_x(form.right() + gap);
+        let (title, description, color) = match &mut self.screen {
+            Screen::Solved(report) => return report.show(ui, desk, gap),
+            Screen::Edited => (
+                "Ready to study",
+                "Choose Solve river to compare checking and betting, then follow a bet to see the reply.",
+                TEXT,
+            ),
+            Screen::Error(e) => ("Check your setup", e.as_str(), CORAL),
+            _ => (
+                "Solving the river…",
+                "The solver checks both players’ best replies every 32 rounds and at the round limit.",
+                MINT,
+            ),
+        };
+        panel(ui, desk);
+        let r = desk.shrink(26.);
+        heading(ui, r.min + vec2(0., 14.), title, 20., color);
+        paragraph(
+            ui,
+            r.with_min_y(r.top() + 46.).with_max_y(r.top() + 144.),
+            description,
+            TEXT,
+        );
+        for (i,(name,hint)) in [
+            ("Four cards per hand","Separate hands with commas. QhQdJh3s:0.5 gives that hand half weight. The best five must use exactly two private cards and three board cards."),
+            ("Opening bets","Enter up to three percentages, such as 33,75,100. Bets cannot exceed the pot or the effective stack. With IP only, OOP checks first."),
+            ("Work budget","Up to 1,024 hands per seat after board removal and 65,536 candidate pairs. A visit counts one pair and one bet size for a seat. Use fewer hands, sizes or rounds to reduce work."),
+        ].into_iter().enumerate(){
+            let y=r.top()+160.+i as f32*105.;
+            heading(ui,pos2(r.left(),y),name,16.,MINT);
+            paragraph(ui,r.with_min_y(y+18.).with_max_y(y+90.),hint,MUTED);
+        }
+    }
+}
