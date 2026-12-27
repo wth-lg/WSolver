@@ -196,7 +196,7 @@ impl<'a> Pass<'a> {
             }
             let value = value.total();
             if let Some(d) = self.discount {
-                // Both sides still read the pre-update strategy. The action
+                // This seat still uses its own pre-update policy. The action
                 // totals already contain chance and all opposing reach.
                 for (a, cell) in q.iter().enumerate() {
                     self.learning[start + a].update(

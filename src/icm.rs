@@ -2,6 +2,7 @@
 //! Each next place goes to a remaining seat in proportion to its chips.
 //! The model assumes equal skill and uses no hand or betting information.
 
+pub mod field;
 pub mod shove;
 
 #[derive(Debug)]

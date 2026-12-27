@@ -35,7 +35,7 @@ fn category(category: Category) -> &'static str {
     }
 }
 
-fn decimal(value: f64, places: usize) -> String {
+pub(super) fn decimal(value: f64, places: usize) -> String {
     if value != 0. && (value.abs() < 10f64.powi(-(places as i32)) || value.abs() >= 10000.) {
         format!("{value:.3e}")
     } else {
@@ -43,7 +43,7 @@ fn decimal(value: f64, places: usize) -> String {
     }
 }
 
-fn pct(p: f64) -> String {
+pub(super) fn pct(p: f64) -> String {
     if p > 0. && p < 0.00005 {
         "<0.01%".into()
     } else if p < 1. && p > 0.99995 {
@@ -53,7 +53,7 @@ fn pct(p: f64) -> String {
     }
 }
 
-fn cards(ui: &Ui, at: Pos2, w: f32, hand: &[Card], used: &[Card]) {
+pub(super) fn cards(ui: &Ui, at: Pos2, w: f32, hand: &[Card], used: &[Card]) {
     for (i, &c) in hand.iter().enumerate() {
         let tile = rect(at.x + i as f32 * (w + 7.), at.y, w, w * 1.36);
         card(ui, tile, c);
