@@ -1,4 +1,5 @@
 //! A confirmed handoff sends the public setup and a one-time card selection to Study.
+mod annotations;
 mod filter;
 mod grading;
 mod import;
@@ -44,6 +45,8 @@ pub struct Table {
     cursor: Cursor,
     grade: grading::Grader,
     draft: Option<import::Draft>,
+    editor: Option<annotations::Editor>,
+    pending: Option<(Source, String)>,
     reveal: bool,
 }
 
@@ -59,6 +62,8 @@ impl Table {
             cursor: Cursor::default(),
             grade: grading::Grader::default(),
             draft: None,
+            editor: None,
+            pending: None,
             reveal: false,
         };
         table.load(Source::Examples, EXAMPLES);
@@ -66,6 +71,14 @@ impl Table {
     }
 
     fn load(&mut self, source: Source, text: &str) {
+        if !self.filter.marks.rows.is_empty() {
+            self.pending = Some((source, text.to_owned()));
+            return;
+        }
+        self.replace(source, text);
+    }
+
+    fn replace(&mut self, source: Source, text: &str) {
         self.source = source;
         self.queue.reset();
         self.hands = history::replay(text).into();
@@ -127,6 +140,8 @@ impl Table {
             .with_max_x(right.left() - gap);
         panel(ui, left);
         self.list(ui, left.shrink(14.));
+        self.edit_notes(ui.ctx());
+        self.confirm_replace(ui.ctx());
         self.show_results(ui.ctx());
         if self.filter.hits.is_empty() {
             let r = body.with_min_x(center.left());
@@ -136,7 +151,7 @@ impl Table {
             paragraph(
                 ui,
                 r.shrink(28.).with_min_y(p.y + 26.),
-                "Try another hand number, table or hero holding, or clear all filters.",
+                "Try another search, change Filter or clear all filters.",
                 MUTED,
             );
             if button(
@@ -224,7 +239,12 @@ impl Table {
         if changed {
             self.first();
         }
-        let results = rect(r.left(), r.bottom() - 188., r.width(), 36.);
+        let mut results = rect(r.left(), r.bottom() - 188., r.width(), 36.);
+        if !self.filter.hits.is_empty() && self.hands[self.selected].review.is_some() {
+            let split = r.right() - 70.;
+            self.notes_button(ui, results.with_max_x(split - 6.));
+            results.set_left(split);
+        }
         if button(ui, results, "Results", None) {
             self.results = Some(results::Results::new(&self.hands, &self.filter.hits));
         }
@@ -276,12 +296,24 @@ impl Table {
                     }
                     _ => format!("Hand {} · Line {}", i + 1, item.line),
                 };
+                let mark = self.filter.marks.rows.get(&i);
+                let hint = if mark.is_some() {
+                    format!("{hint} · Marked")
+                } else {
+                    hint
+                };
+                b.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &hint));
                 b.on_hover_text(hint);
                 let inner = row.shrink(10.);
                 let id = hand_id(item);
+                let mut title = inner;
+                if let Some(mark) = mark {
+                    mark.bookmark(ui, inner.min + vec2(0., 4.));
+                    title.min.x += 17.;
+                }
                 fit(
                     ui,
-                    inner
+                    title
                         .with_max_x(inner.right() - 57.)
                         .with_max_y(inner.top() + 23.),
                     &id,
