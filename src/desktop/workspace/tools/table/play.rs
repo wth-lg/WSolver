@@ -1,0 +1,574 @@
+use crate::desktop::paint::*;
+use chop_solver::{
+    cards::card_name,
+    equity::{combo_cards, combo_index},
+    range::parse_range,
+};
+use eframe::egui::*;
+use wsolver::table::{
+    Action, Game, MAX_SEATS, Node, Tree, deals,
+    train::{Options, Report, Stop, Unavailable},
+};
+
+struct Holding {
+    id: u16,
+    name: String,
+}
+
+struct Choice {
+    action: Action,
+    name: String,
+    probability: f32,
+    frequency: String,
+    ev: String,
+}
+
+pub(super) struct Study {
+    game: Game,
+    tree: Tree,
+    report: Report,
+    hands: Vec<Vec<Holding>>,
+    selected: [usize; MAX_SEATS],
+    line: Vec<(usize, Action)>,
+    current: usize,
+    history: String,
+    reach: Result<String, &'static str>,
+    choices: Vec<Choice>,
+    counts: String,
+    rounds: String,
+    mean: String,
+    values: Vec<[String; 2]>,
+}
+
+fn chips(n: f64) -> String {
+    if n != 0. && n.abs() < 0.000001 {
+        format!("{n:.2e}")
+    } else if n.abs() >= 10_000_000. {
+        format!("{n:.0}")
+    } else if n.abs() >= 1000. {
+        format!("{n:.2}")
+    } else {
+        format!("{n:.6}")
+    }
+}
+
+fn percent(p: f64) -> String {
+    if p > 0. && p < 0.000001 {
+        format!("{:.2e}%", 100. * p)
+    } else {
+        format!("{:.4}%", 100. * p)
+    }
+}
+
+fn describe(a: Action, bet: u32, stack: u32, price: u32) -> String {
+    match a {
+        Action::Fold => "Fold".into(),
+        Action::Check => "Check".into(),
+        Action::RaiseTo(to) if to == stack => format!("Shove to {to}"),
+        Action::RaiseTo(to) => format!("Raise to {to}"),
+        Action::Call if price >= stack => format!("Call {} all-in", stack - bet),
+        Action::Call => format!("Call {}", price - bet),
+    }
+}
+
+impl Study {
+    pub fn new(
+        game: Game,
+        tree: Tree,
+        report: Report,
+        ranges: &[&str],
+        table: &deals::Table,
+        options: Options,
+    ) -> Result<Self, String> {
+        let mut hands = Vec::new();
+        for (seat, range) in ranges.iter().enumerate() {
+            let mut list = Vec::new();
+            for combo in parse_range(range, &[]).map_err(|e| e.to_string())? {
+                let [a, b] = combo.cards;
+                let id = combo_index(a, b) as u16;
+                let [a, b] = combo_cards(id as usize).map(card_name);
+                list.push(Holding {
+                    id,
+                    name: format!("{a}{b}"),
+                });
+            }
+            // Keep blocked hands inspectable, after the live choices.
+            let decision = report.decisions.iter().find(|d| d.actor == seat);
+            list.sort_unstable_by_key(|h| {
+                (
+                    decision
+                        .is_some_and(|d| d.hands.binary_search_by_key(&h.id, |x| x.combo).is_err()),
+                    h.id,
+                )
+            });
+            hands.push(list);
+        }
+        let counts = format!(
+            "{} deals   ·   {} boards per deal   ·   {} nodes",
+            table.deals().len(),
+            table.boards_per_deal,
+            tree.node_count()
+        );
+        let rounds = format!("{} / {} rounds", report.iterations, options.max_iterations);
+        let target = options
+            .target_ticks
+            .expect("the setup requires a mean target");
+        let mean = format!(
+            "Mean gain   {} chips     ·     Target  {target:?}",
+            chips(report.mean_gain)
+        );
+        let values = report
+            .seats
+            .iter()
+            .map(|v| [chips(v.ev), chips(v.gain)])
+            .collect();
+        let mut study = Self {
+            game,
+            tree,
+            report,
+            hands,
+            selected: [0; MAX_SEATS],
+            line: Vec::new(),
+            counts,
+            rounds,
+            mean,
+            values,
+            current: 0,
+            history: String::new(),
+            reach: Ok(String::new()),
+            choices: Vec::new(),
+        };
+        study.refresh();
+        Ok(study)
+    }
+
+    // Only the active holding needs formatted action rows. A hand change
+    // never modifies the public history or conditions another seat's policy.
+    fn refresh(&mut self) {
+        let node = self
+            .tree
+            .replay(&self.line)
+            .expect("only legal actions enter the line");
+        self.current = node.index();
+        self.history = if let Some(&(seat, a)) = self.line.last() {
+            let prev = self.tree.replay(&self.line[..self.line.len() - 1]).unwrap();
+            let last = describe(
+                a,
+                prev.bets()[seat],
+                self.game.stacks[seat] - self.game.ante,
+                *prev.bets().iter().max().unwrap(),
+            );
+            format!(
+                "Step {}   ·   Seat {}   ·   {last}",
+                self.line.len(),
+                seat + 1
+            )
+        } else {
+            "Start of hand   ·   Blinds and antes posted".into()
+        };
+
+        self.choices.clear();
+        let Some(seat) = node.actor() else {
+            return;
+        };
+        let id = self.hands[seat][self.selected[seat]].id;
+        let hand = match self.report.hand(self.current, id) {
+            Ok(h) => h,
+            Err(why) => {
+                self.reach = Err(if why == Unavailable::NoCompatibleDeal {
+                    "This hand blocks every compatible deal."
+                } else {
+                    "This hand has no reach on this line."
+                });
+                return;
+            }
+        };
+        let Some(values) = &hand.action_ev else {
+            self.reach = Err("No conditional values for this hand.");
+            return;
+        };
+        self.reach = Ok(format!(
+            "Hand + line   {}     ·     Own reach   {}",
+            percent(hand.reach()),
+            percent(hand.own_reach)
+        ));
+        let price = *node.bets().iter().max().unwrap();
+        for ((action, _), (&p, &value)) in node.choices().zip(hand.strategy.iter().zip(values)) {
+            let name = describe(
+                action,
+                node.bets()[seat],
+                self.game.stacks[seat] - self.game.ante,
+                price,
+            );
+            self.choices.push(Choice {
+                action,
+                name,
+                probability: p as f32,
+                frequency: percent(p),
+                ev: chips(value),
+            });
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, preset: Option<usize>) {
+        let left = body.with_max_x(body.left() + body.width() * 0.462);
+        let right_panel = body.with_min_x(left.right() + gap);
+        panel(ui, left);
+        panel(ui, right_panel);
+        let node = self.tree.node(self.current).unwrap();
+        self.seats(ui, left.shrink(16.), node, preset);
+        let r = right_panel.shrink(16.);
+        let top = r.top();
+        if !self.line.is_empty() {
+            if button(ui, rect(r.right() - 160., top, 74., 32.), "Back", None) {
+                self.line.pop();
+                self.refresh();
+                ui.ctx().request_discard("Step back");
+                return;
+            }
+            if button(ui, rect(r.right() - 78., top, 78., 32.), "Start", None) {
+                self.line.clear();
+                self.refresh();
+                ui.ctx().request_discard("Restart line");
+                return;
+            }
+        }
+        label(ui, pos2(r.left(), top + 48.), &self.history, 14., MUTED);
+        let Some(seat) = node.actor() else {
+            terminal(ui, r, node, self.game.ante);
+            return;
+        };
+        heading(
+            ui,
+            pos2(r.left(), top + 16.),
+            format_args!("Seat {} to act", seat + 1),
+            22.,
+            TEXT,
+        );
+        let old = self.selected[seat];
+        picker(
+            ui,
+            r.with_min_y(top + 70.),
+            seat,
+            &self.hands[seat],
+            &mut self.selected[seat],
+        );
+        if old != self.selected[seat] {
+            self.refresh();
+            ui.ctx().request_discard("Inspect holding");
+            return;
+        }
+        match &self.reach {
+            Err(reason) => {
+                heading(ui, pos2(r.left(), top + 167.), reason, 16., GOLD);
+                label(
+                    ui,
+                    pos2(r.left(), top + 198.),
+                    "Choose another hand to see actions and values.",
+                    14.,
+                    MUTED,
+                );
+                return;
+            }
+            Ok(reach) => label(ui, pos2(r.left(), top + 148.), reach, 14., MUTED),
+        }
+        let y = top + 185.;
+        label(ui, pos2(r.left() + 10., y), "Play an action", 14., MUTED);
+        right(ui, pos2(r.right() - 139., y), "Frequency", 14., MUTED);
+        right(ui, pos2(r.right() - 11., y), "Net EV", 14., MUTED);
+        let h = ((r.height() - 249.) / self.choices.len() as f32).min(58.);
+        for (i, row) in self.choices.iter().enumerate() {
+            let area = rect(r.left(), y + 15. + h * i as f32, r.width(), h - 4.);
+            if choice(ui, area, row) {
+                self.line.push((seat, row.action));
+                self.refresh();
+                ui.ctx().request_discard("Play public action");
+                return;
+            }
+        }
+        let info = y + 15. + h * self.choices.len() as f32 + 14.;
+        if r.bottom() - info >= 116. {
+            heading(
+                ui,
+                pos2(r.left(), info + 8.),
+                "How to read this hand",
+                15.,
+                TEXT,
+            );
+            paragraph(
+                ui,
+                r.with_min_y(info + 26.),
+                "Hand + line includes the deal and all earlier actions. Own reach includes only this seat’s earlier choices. Each EV assumes average play after that action.",
+                MUTED,
+            );
+        }
+        paragraph(
+            ui,
+            r.with_min_y(r.bottom() - 42.),
+            "Only the action passes to the next seat. Frequencies use the acting hand against all compatible deals on this line.",
+            MUTED,
+        );
+    }
+
+    fn seats(&self, ui: &Ui, r: Rect, node: Node<'_>, preset: Option<usize>) {
+        let g = &self.game;
+        let count = g.stacks.len();
+        let pot: u64 = node.bets().iter().map(|&b| u64::from(b + g.ante)).sum();
+        let x = r.left();
+        let top = r.top();
+        let title = if node.actor().is_some() {
+            "Pot"
+        } else {
+            "Posted"
+        };
+        heading(
+            ui,
+            pos2(x, top + 15.),
+            format_args!("{title}  {pot}"),
+            21.,
+            TEXT,
+        );
+        right(
+            ui,
+            pos2(r.right(), top + 6.),
+            format_args!("Blinds {} / {}", g.small_blind, g.big_blind),
+            14.,
+            MUTED,
+        );
+        right(
+            ui,
+            pos2(r.right(), top + 25.),
+            format_args!("Ante {}", g.ante),
+            14.,
+            MUTED,
+        );
+        let at = |part: f32, y: f32| pos2(x + part * (r.width() - 6.), y);
+        label(ui, pos2(x + 6., top + 55.), "Seat", 14., MUTED);
+        for (name, f) in [
+            ("Bet", 0.38),
+            ("Left", 0.56),
+            ("Net EV", 0.78),
+            ("Gain", 1.),
+        ] {
+            right(ui, at(f, top + 55.), name, 14., MUTED);
+        }
+        let sb = (g.button + usize::from(count > 2)) % count;
+        let step = ((r.height() - 257.) / count as f32).min(48.);
+        for (i, [ev, gain]) in self.values.iter().enumerate() {
+            let bet = node.bets()[i];
+            let left = g.stacks[i] - bet - g.ante;
+            let active = node.actor() == Some(i);
+            let folded = node.live_mask() & (1 << i) == 0;
+            let role = if folded {
+                "Folded"
+            } else if left == 0 {
+                "All-in"
+            } else if i == g.button {
+                if count == 2 { "BTN / SB" } else { "BTN" }
+            } else if i == sb {
+                "SB"
+            } else if i == (sb + 1) % count {
+                "BB"
+            } else {
+                ""
+            };
+            let y = top + 70. + (i as f32 + 0.5) * step;
+            let band = rect(x, y - step / 2., r.width(), step - 2.);
+            ui.painter()
+                .rect_filled(band, 6, if active { rgb(23, 61, 63) } else { WELL });
+            let col = if active {
+                MINT
+            } else if folded {
+                MUTED
+            } else {
+                TEXT
+            };
+            heading(
+                ui,
+                pos2(x + 6., y),
+                format_args!("{}   {role}", i + 1),
+                13.,
+                col,
+            );
+            right(ui, at(0.38, y), bet, 13., col);
+            right(ui, at(0.56, y), left, 13., col);
+            right(ui, at(0.78, y), ev, 13., TEXT);
+            right(ui, at(1., y), gain, 13., GOLD);
+        }
+        let y = top + 80. + count as f32 * step;
+        paragraph(
+            ui,
+            r.with_min_y(y),
+            "Bets exclude antes. Net EV is the average chip change from the start. Gain is how much a seat could add by playing its best response to everyone else’s average strategy.",
+            MUTED,
+        );
+        if let Some(i) = preset
+            && self.line.is_empty()
+        {
+            let tip = if i == 0 {
+                "Try shoving with each hand. The big blind sees the same bet and responds to the full range of shoves."
+            } else {
+                "Try Shove to 5, Call 4, then Shove to 15. Call all-in to see how the main pot and side pot split."
+            };
+            paragraph(ui, r.with_min_y(y + 68.), tip, BLUE);
+        }
+        let report = &self.report;
+        let (status, color) = match report.stopped {
+            Stop::Target => ("Mean target met", MINT),
+            Stop::Iterations => ("Round limit · target missed", GOLD),
+            Stop::Terminal => ("Forced finish", TEXT),
+        };
+        let y = r.bottom() - 98.;
+        heading(ui, pos2(x, y), status, 16., color);
+        right(ui, pos2(r.right(), y), &self.rounds, 14., TEXT);
+        label(ui, pos2(x, y + 29.), &self.mean, 15., TEXT);
+        label(
+            ui,
+            pos2(x, y + 54.),
+            if count > 2 {
+                "Multi-seat gains are diagnostics only."
+            } else {
+                "Average policy   ·   One chip per tick"
+            },
+            14.,
+            MUTED,
+        );
+        label(ui, pos2(x, y + 87.), &self.counts, 13., MUTED);
+    }
+}
+fn picker(ui: &mut Ui, r: Rect, seat: usize, hands: &[Holding], selected: &mut usize) {
+    let x = r.left() + 103.;
+    label(ui, pos2(x, r.top() + 6.), "Acting hand", 14., MUTED);
+    if hands.len() == 1 {
+        heading(ui, pos2(x, r.top() + 36.), &hands[0].name, 18., BLUE);
+    } else if hands.len() <= 4 {
+        for (i, hand) in hands.iter().enumerate() {
+            let tile = rect(x + i as f32 * 84., r.top() + 21., 78., 32.);
+            if button(ui, tile, &hand.name, (i == *selected).then_some(BLUE)) {
+                *selected = i;
+            }
+        }
+    } else {
+        let mut row = ui.new_child(UiBuilder::new().max_rect(rect(x, r.top() + 22., 170., 32.)));
+        ComboBox::from_id_salt(("table holding", seat))
+            .width(150.)
+            .height(240.)
+            .show_index(&mut row, selected, hands.len(), |i| &hands[i].name);
+    }
+    let id = hands[*selected].id;
+    for (i, c) in combo_cards(id as usize).into_iter().enumerate() {
+        card(ui, rect(r.left() + 45. * i as f32, r.top(), 39., 53.), c);
+    }
+}
+
+fn choice(ui: &Ui, r: Rect, row: &Choice) -> bool {
+    let Choice {
+        action,
+        name,
+        probability,
+        frequency,
+        ev,
+    } = row;
+    let response = hit(ui, r, ("table action", name));
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            Role::Button,
+            true,
+            format!("{name}, {frequency}, net EV {ev}"),
+        )
+    });
+    ui.painter().rect_filled(r, 7, WELL);
+    let col = match action {
+        Action::Fold => CORAL,
+        Action::RaiseTo(_) => GOLD,
+        _ => MINT,
+    };
+    if response.hovered() || response.has_focus() {
+        outline(ui, r, 7, col);
+    }
+    let y = r.center().y;
+    heading(ui, pos2(r.left() + 10., y), name, 14., col);
+    let bar = rect(r.left() + 176., y - 4., r.width() - 405., 8.);
+    ui.painter().rect_filled(bar, 4, LINE);
+    ui.painter().rect_filled(
+        bar.with_max_x(bar.left() + probability * bar.width()),
+        4,
+        col,
+    );
+    right(ui, pos2(r.right() - 139., y), frequency, 14., TEXT);
+    right(ui, pos2(r.right() - 11., y), ev, 14., TEXT);
+    response.clicked()
+}
+
+fn terminal(ui: &Ui, r: Rect, node: Node<'_>, ante: u32) {
+    let live = node.live_mask();
+    let folded = live.count_ones() == 1;
+    let origin = r.min + vec2(0., 16.);
+    if folded {
+        heading(
+            ui,
+            origin,
+            format_args!("Seat {} wins", live.trailing_zeros() + 1),
+            21.,
+            TEXT,
+        );
+    } else {
+        heading(ui, origin, "Showdown", 21., TEXT);
+    }
+    let note = if folded {
+        "Everyone else folded. The winner takes the pot."
+    } else {
+        "Betting ends here. The live hands run out all five cards, even with chips left. No single board is assumed."
+    };
+    paragraph(ui, r.with_min_y(r.top() + 80.), note, MUTED);
+
+    // Folded chips contribute, but only live stacks split the pot into layers.
+    let mut amounts = [0; MAX_SEATS];
+    let paid = &mut amounts[..node.bets().len()];
+    let (mut high, mut second) = (0, 0);
+    for (i, &bet) in node.bets().iter().enumerate() {
+        paid[i] = bet + ante;
+        if paid[i] > paid[high] {
+            second = paid[high];
+            high = i;
+        } else if i != high {
+            second = second.max(paid[i]);
+        }
+    }
+    let excess = paid[high] - second;
+    paid[high] = second;
+    let mut floor = 0;
+    let mut y = r.top() + 147.;
+    while let Some(level) = paid
+        .iter()
+        .enumerate()
+        .filter(|(i, b)| live & (1 << i) != 0 && **b > floor)
+        .map(|(_, b)| *b)
+        .min()
+    {
+        let sum: u64 = paid
+            .iter()
+            .map(|&b| u64::from(b.min(level).saturating_sub(floor)))
+            .sum();
+        let name = if floor == 0 { "Main pot" } else { "Side pot" };
+        heading(ui, pos2(r.left(), y), name, 16., TEXT);
+        right(
+            ui,
+            pos2(r.right(), y),
+            format_args!("{sum} chips"),
+            16.,
+            MINT,
+        );
+        y += 30.;
+        floor = level;
+    }
+    if excess > 0 {
+        label(
+            ui,
+            pos2(r.left(), y),
+            format_args!("{excess} uncalled chips returned to seat {}", high + 1),
+            15.,
+            GOLD,
+        );
+    }
+}
