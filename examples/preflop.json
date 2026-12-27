@@ -1,0 +1,11 @@
+{
+  "stack": 20,
+  "open": 2.5,
+  "responder_posted": 1,
+  "dead": 0.5,
+  "opener_range": "KhKs",
+  "responder_range": "AcAh,7d2c",
+  "opener_may_fold": false,
+  "target_exploitability": 0.05,
+  "max_iterations": 1000
+}

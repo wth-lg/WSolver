@@ -1,0 +1,10 @@
+{
+  "board": "Kd 3h Ad 6h 6c",
+  "ranges": ["AA,KK", "AK,AQ", "QQ,JJ"],
+  "pot": 20,
+  "stacks": [60, 25, 90],
+  "river": { "bet": [50], "allin": false },
+  "target_exploitability": 0.1,
+  "max_iterations": 100,
+  "lines": [[], ["check"], ["check", "check"]]
+}

@@ -1,0 +1,12 @@
+{
+  "board": "Kc Td 7h 4s 2c",
+  "oop_range": "KhKs,3d3s",
+  "ip_range": "QhQs",
+  "pot": 10,
+  "stack": 30,
+  "river": { "bet": [100], "allin": false },
+  "raise_cap": 0,
+  "target_exploitability": 0.01,
+  "max_iterations": 20000,
+  "lines": [[], ["bet:10"]]
+}

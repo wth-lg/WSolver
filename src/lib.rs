@@ -1,0 +1,186 @@
+//! Bounded local DCFR jobs. Each job owns its input and its Rayon workers.
+//!
+//! ```
+//! let spot: wsolver::Spot = wsolver::from_json(wsolver::DEMO.as_bytes())?;
+//! let result = wsolver::solve(spot)?;
+//! assert_eq!(result.stopped, wsolver::Stop::Target);
+//! assert!(result.exploitability_pct <= 0.01);
+//! let queens = &result.nodes[1].combos[0];
+//! assert!((queens.strategy[1] - 0.5).abs() < 0.02);
+//! # Ok::<(), String>(())
+//! ```
+use chop_solver::{cards::parse_board, range::parse_range, spot::Menu};
+use rayon::{ThreadPool, ThreadPoolBuilder};
+use serde::de::DeserializeOwned;
+
+pub use chop_solver::{
+    preflop::{PreflopSolution, PreflopSpot},
+    solve::{Estimate, Solution, Stop},
+    spot::Spot,
+    three::{ThreeSpot, solve::ThreeSolution},
+};
+
+pub const DEMO: &str = include_str!("../examples/river.json");
+pub const MAX_INPUT_BYTES: usize = 1 << 20;
+
+/// Decode one native spot. Reject typos even in optional fields like resource limits.
+pub fn from_json<T: DeserializeOwned>(input: &[u8]) -> Result<T, String> {
+    if input.len() > MAX_INPUT_BYTES {
+        return Err("spot exceeds 1 MiB".into());
+    }
+    let mut decoder = serde_json::Deserializer::from_slice(input);
+    let mut unknown = None;
+    let spot = serde_ignored::deserialize(&mut decoder, |path| {
+        unknown.get_or_insert_with(|| path.to_string());
+    })
+    .map_err(|e| e.to_string())?;
+    decoder.end().map_err(|e| e.to_string())?;
+    if let Some(field) = unknown {
+        return Err(format!("unknown field {field}"));
+    }
+    Ok(spot)
+}
+
+fn pool(threads: usize, seconds: &mut Option<f64>) -> Result<ThreadPool, String> {
+    if !(1..=64).contains(&threads) {
+        return Err("threads must be between 1 and 64".into());
+    }
+    let limit = *seconds.get_or_insert(60.0);
+    if !(limit > 0.0 && limit <= 3600.0) {
+        return Err("max_seconds must be positive and at most 3600".into());
+    }
+    ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn check_memory(mb: usize) -> Result<(), String> {
+    if !(1..=4096).contains(&mb) {
+        return Err("max_memory_mb must be between 1 and 4096".into());
+    }
+    Ok(())
+}
+
+fn check_steps<'a>(steps: impl Iterator<Item = &'a String>) -> Result<(), String> {
+    for step in steps {
+        if let Some((_, amount)) = step.trim().split_once(':')
+            && !amount
+                .parse::<f32>()
+                .is_ok_and(|x| x.is_finite() && x > 0.0)
+        {
+            return Err(format!("expected a positive action amount in {step:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn check_metric(pct: f64) -> Result<(), String> {
+    if !pct.is_finite() {
+        return Err("could not measure exploitability, check range weights and pot size".into());
+    }
+    Ok(())
+}
+
+// The native estimator enumerates even trees that exceed the allocation cap.
+// Bound its work before expanding runouts, ignoring pruning by stack and suits.
+fn street_paths(oop: &Menu, ip: Option<&Menu>, cap: u32, facing: bool) -> usize {
+    let ip = ip.unwrap_or(oop);
+    let bets = |m: &Menu| {
+        m.bet.len().max(m.donk.as_ref().map_or(0, Vec::len))
+            + m.bet_chips.len()
+            + usize::from(m.bet_geometric)
+    };
+    let raises = |m: &Menu| m.raise.len() + m.raise_chips.len() + m.raise_x.len();
+    let r = raises(oop).max(raises(ip));
+    let responses = (0..cap).fold(1, |n, _| 1 + r * n);
+    1 + (bets(oop) + bets(ip)).max(usize::from(facing)) * responses
+}
+
+fn size(spot: &Spot) -> Result<Estimate, String> {
+    check_memory(spot.max_memory_mb)?;
+    spot.validate()?;
+    check_steps(spot.lines.iter().flatten())?;
+    for lock in &spot.locks {
+        check_steps(lock.line.iter().chain(lock.strategy.keys()))?;
+    }
+    let board = parse_board(&spot.board)?;
+    let oop = parse_range(&spot.oop_range, &board)?;
+    let ip = parse_range(&spot.ip_range, &board)?;
+    if !oop.iter().any(|a| {
+        ip.iter()
+            .any(|b| !a.overlaps(b) && a.weight * b.weight > 0.0)
+    }) {
+        return Err("no pair of hands can be dealt together on this board".into());
+    }
+    let mut paths = 1usize;
+    for (street, menu, ip, runouts) in [
+        (3, spot.flop.as_ref(), spot.flop_ip.as_ref(), 49),
+        (4, spot.turn.as_ref(), spot.turn_ip.as_ref(), 48),
+        (5, Some(&spot.river), spot.river_ip.as_ref(), 1),
+    ] {
+        if let Some(menu) = menu {
+            let facing = board.len() == street && !spot.after.is_empty();
+            let choices = street_paths(menu, ip, spot.raise_cap, facing);
+            paths = paths.saturating_mul(runouts * choices);
+        }
+    }
+    if paths > 100_000_000 {
+        return Err("too many paths to estimate safely, reduce sizes or raise_cap".into());
+    }
+    let mut estimate = chop_solver::solve::estimate(spot)?;
+    // The native budget check runs at decisions. Include the final terminals too.
+    let max_nodes = if board.len() == 3 {
+        50_000_000
+    } else {
+        500_000
+    };
+    estimate.fits &=
+        estimate.tree_nodes <= max_nodes && estimate.total_mb <= spot.max_memory_mb as f64;
+    Ok(estimate)
+}
+
+/// Size a heads-up postflop tree without training or allocating the strategy arrays.
+pub fn estimate(mut spot: Spot) -> Result<Estimate, String> {
+    pool(spot.threads, &mut spot.max_seconds)?.install(|| size(&spot))
+}
+
+/// Solve a heads-up flop, turn or river spot. Return the root by default.
+pub fn solve(mut spot: Spot) -> Result<Solution, String> {
+    pool(spot.threads, &mut spot.max_seconds)?.install(|| {
+        let estimate = size(&spot)?;
+        if !estimate.fits {
+            return Err(format!(
+                "tree exceeds the {} MiB budget or node limit ({} nodes, {:.3} MiB)",
+                spot.max_memory_mb, estimate.tree_nodes, estimate.total_mb
+            ));
+        }
+        if spot.lines.is_empty() {
+            spot.lines.push(vec![]);
+        }
+        let solution = chop_solver::solve::solve(&spot)?;
+        check_metric(solution.exploitability_pct)?;
+        Ok(solution)
+    })
+}
+
+/// Heads-up open, shove or fold, then call or fold.
+pub fn preflop(mut spot: PreflopSpot) -> Result<PreflopSolution, String> {
+    let solution = pool(spot.threads, &mut spot.max_seconds)?
+        .install(|| chop_solver::preflop::solve_preflop(&spot))?;
+    check_metric(solution.exploitability_pct)?;
+    Ok(solution)
+}
+
+/// Three-player turn or river. The reported percentage is the mean unilateral gain.
+pub fn three(mut spot: ThreeSpot) -> Result<ThreeSolution, String> {
+    check_memory(*spot.max_memory_mb.get_or_insert(1024))?;
+    if spot.lines.is_empty() {
+        spot.lines.push(vec![]);
+    }
+    check_steps(spot.lines.iter().flatten())?;
+    let solution = pool(spot.threads, &mut spot.max_seconds)?
+        .install(|| chop_solver::three::solve::solve_three(&spot))?;
+    check_metric(solution.exploitability_pct)?;
+    Ok(solution)
+}
