@@ -29,7 +29,7 @@ pub(super) struct Table {
     payouts: Payouts,
     screen: Screen<Study>,
     wide: sampled::Wide,
-    explorer: Screen<streets::Explorer>,
+    explorer: streets::Panel,
     mode: Mode,
     editing: bool,
 }

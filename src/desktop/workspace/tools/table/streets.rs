@@ -1,4 +1,5 @@
 //! Guided three-seat study. The flop and turn are fixed. Only the river forks.
+mod setup;
 mod view;
 
 use super::{
@@ -7,31 +8,26 @@ use super::{
 };
 use crate::desktop::paint::*;
 use chop_solver::{
-    cards::{Card, card_name, parse_board},
+    cards::{Card, card_name},
     equity::combo_cards,
 };
 use eframe::egui::{Rect, Ui, vec2};
+use setup::Draft;
 use std::sync::atomic::{AtomicBool, Ordering};
 use wsolver::table::{
-    Action, Game, Menu,
-    deals::streets::{Key, Scenario, Street, exact},
-    streets::{Node, Postflop, Tree},
+    Action,
+    deals::streets::{Key, Scenario, Street},
+    streets::{Node, Tree},
     train::{
         Options, Stop,
         streets::{Plan, Report},
     },
 };
 
-const STACKS: [u32; 3] = [10, 16, 22];
-const BOARDS: [(&str, f32); 5] = [
-    ("2c3d4h7s8s", 1.),
-    ("2c3d4h7sKd", 2.),
-    ("2c3d4h7sKc", 1.),
-    ("2c3d4h7s9d", 2.),
-    ("2c3d4h7sQh", 1.),
-];
-
-pub(super) struct Explorer {
+struct Explorer {
+    stacks: [u32; 3],
+    draft: Draft,
+    example: bool,
     tree: Tree,
     deals: Vec<Scenario>,
     rivers: Vec<(Card, f32)>,
@@ -87,10 +83,10 @@ struct Draw {
     frequency: String,
 }
 
-fn name(node: Node, seat: usize, action: Action) -> String {
+fn name(start: u32, node: Node, seat: usize, action: Action) -> String {
     let price = *node.bets().iter().max().unwrap();
     let bet = node.bets()[seat];
-    let stack = STACKS[seat] - node.committed()[seat] + bet;
+    let stack = start - node.committed()[seat] + bet;
     if let Action::RaiseTo(n) = action
         && price == 0
     {
@@ -101,43 +97,23 @@ fn name(node: Node, seat: usize, action: Action) -> String {
 }
 
 impl Explorer {
-    pub(super) fn solve(cancel: &AtomicBool) -> Result<Self, String> {
-        let game = Game {
-            stacks: STACKS.to_vec(),
-            button: 0,
-            small_blind: 1,
-            big_blind: 2,
-            ante: 0,
-            raises: vec![Menu {
-                to: vec![4],
-                all_in: false,
-            }],
-            allow_limps: true,
-        };
-        let bet = vec![Menu {
-            to: vec![2],
-            all_in: false,
-        }];
-        let post = Postflop {
-            flop: bet.clone(),
-            turn: bet.clone(),
-            river: bet,
-        };
-        let tree = Tree::new(&game, &post, 5000)?;
-        let options = Options {
-            threads: 3,
-            max_iterations: 256,
-            target_ticks: Some(0.001),
-            max_memory_mb: 32,
-        };
-        let deals = exact(
-            &["AcAh", "KcKs,QdQs:0.5", "9s9c"],
-            &BOARDS,
+    fn train(
+        draft: Draft,
+        stacks: [u32; 3],
+        tree: Tree,
+        deals: Vec<Scenario>,
+        rivers: Vec<(Card, f32)>,
+        options: Options,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        let plan = Plan::new(
+            &tree,
+            &deals,
             options.threads,
+            options.max_memory_mb,
             cancel,
         )?
         .ok_or("Stopped")?;
-        let plan = Plan::new(&tree, &deals, options.threads, 32, cancel)?.ok_or("Stopped")?;
         let report = plan.solve(options, cancel)?.ok_or("Stopped")?;
         let mut first = Vec::with_capacity(tree.node_count() + 1);
         let mut keys = Vec::with_capacity(plan.stats().rows);
@@ -151,10 +127,6 @@ impl Explorer {
             }
         }
         first.push(keys.len());
-        let mut rivers = Vec::new();
-        for (board, weight) in BOARDS {
-            rivers.push((parse_board(board)?[4], weight));
-        }
         let stop = match report.stopped {
             Stop::Target => "Target met",
             Stop::Iterations => "Round limit",
@@ -166,6 +138,9 @@ impl Explorer {
         );
         let mass = deals.iter().map(|s| s.probability).collect();
         let mut study = Self {
+            stacks,
+            example: draft == Draft::default(),
+            draft,
             tree,
             deals,
             rivers,
@@ -233,7 +208,7 @@ impl Explorer {
                             Choice {
                                 action,
                                 child: child.index(),
-                                name: name(node, actor, action),
+                                name: name(self.stacks[actor], node, actor, action),
                                 probability,
                                 frequency: percent(probability, false),
                                 value: hand
@@ -327,12 +302,29 @@ impl Explorer {
     }
 }
 
-impl Screen<Explorer> {
-    pub(super) fn streets(&mut self, ui: &Ui, row: Rect, area: Rect, gap: f32) -> bool {
-        if matches!(self, Self::First) {
-            *self = Self::launch(Explorer::solve);
+#[derive(Default)]
+pub(super) struct Panel {
+    screen: Screen<Explorer>,
+    draft: Draft,
+    // Keep the last playable line intact until its replacement succeeds.
+    saved: Option<Box<Explorer>>,
+}
+
+impl Panel {
+    pub(super) fn stop(&self) {
+        self.screen.stop();
+    }
+
+    fn start(&mut self) {
+        let draft = self.draft.clone();
+        self.screen = Screen::launch(move |cancel| draft.solve(cancel));
+    }
+
+    pub(super) fn streets(&mut self, ui: &mut Ui, row: Rect, area: Rect, gap: f32) -> bool {
+        if matches!(self.screen, Screen::First) {
+            self.start();
         }
-        if self.running(
+        if self.screen.running(
             ui,
             row,
             area,
@@ -341,6 +333,10 @@ impl Screen<Explorer> {
         ) {
             return false;
         }
+        let Screen::Ready(study) = &mut self.screen else {
+            return self.edit(ui, row, area, gap);
+        };
+        self.saved = None;
         if button(ui, row.with_max_x(row.left() + 145.), "Preflop table", None) {
             return true;
         }
@@ -354,37 +350,26 @@ impl Screen<Explorer> {
         label(
             ui,
             row.left_center() + vec2(290., 0.),
-            "Three seats   ·   Blinds 1 / 2   ·   Five weighted rivers",
+            format_args!(
+                "Three seats   ·   Blinds 1 / 2   ·   Rivers in play  {}",
+                study.rivers.len()
+            ),
             15.,
             MUTED,
         );
-        match self {
-            Self::Ready(study) => study.show(ui, row, area, gap),
-            Self::Error(error) => {
-                panel(ui, area);
-                let inner = area.shrink(24.);
-                heading(ui, inner.min + vec2(0., 14.), "Study stopped", 20., TEXT);
-                paragraph(
-                    ui,
-                    inner.with_min_y(inner.top() + 48.),
-                    if error.starts_with("Stopped.") {
-                        "Start again when you’re ready."
-                    } else {
-                        error.as_str()
-                    },
-                    MUTED,
-                );
-                if button(
-                    ui,
-                    rect(inner.left(), inner.top() + 120., 150., 36.),
-                    "Try again",
-                    Some(MINT),
-                ) {
-                    *self = Self::launch(Explorer::solve);
-                    ui.ctx().request_discard("Retry street study");
-                }
+        if button(
+            ui,
+            rect(row.right() - 266., row.top(), 120., 34.),
+            "Edit game",
+            Some(MINT),
+        ) {
+            self.draft = study.draft.clone();
+            if let Screen::Ready(old) = std::mem::replace(&mut self.screen, Screen::Edited) {
+                self.saved = Some(old);
             }
-            _ => {}
+            ui.ctx().request_discard("Edit all streets");
+        } else {
+            study.show(ui, row, area, gap);
         }
         false
     }
