@@ -59,7 +59,7 @@ impl Flop {
         } else {
             Suits::Rainbow
         };
-        let mut connected = (ranks & 0x100f).count_ones();
+        let mut connected = (ranks & 0x100f).count_ones(); // Ace through five.
         for start in 0..9 {
             connected = connected.max((ranks & (31 << start)).count_ones());
         }
@@ -185,9 +185,10 @@ fn symmetries(ranges: &[Vec<Combo>; 2]) -> Vec<[u8; 4]> {
     permutations
 }
 
-/// Enumerate flop chance using the standard range parser (16 KiB per seat).
+/// Enumerate flop chance using the standard range parser (1 MiB combined).
 /// Counts are exact for the parsed f32 weights, then rounded to f64 for reporting.
-/// Use 1–64 threads in a private pool. Cancellation returns Ok(None), never a partial catalog.
+/// The private pool accepts 1–64 workers, with at most eight counting tasks.
+/// Cancellation returns Ok(None), never a partial catalog.
 pub fn calculate(
     ranges: [&str; 2],
     threads: usize,
@@ -196,10 +197,10 @@ pub fn calculate(
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
+    if ranges[0].len() + ranges[1].len() > crate::MAX_INPUT_BYTES {
+        return Err("Flop ranges exceed 1 MiB.".into());
+    }
     let parse = |seat: usize, text: &str| {
-        if text.len() > 16 * 1024 {
-            return Err(format!("Seat {seat}: range exceeds 16 KiB."));
-        }
         let hands = parse_range(text, &[]).map_err(|e| format!("Seat {seat}: {e}"))?;
         if hands.is_empty() {
             return Err(format!("Seat {seat}: no positive-weight hands."));

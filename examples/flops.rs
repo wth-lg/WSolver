@@ -50,19 +50,18 @@ fn main() -> Result<(), String> {
             paired.boards.len(),
             100. * paired.coverage
         );
-        if let Some(group) = paired.groups().into_iter().find(|g| g.coverage > 0.) {
-            println!(
-                "  {} and suit equivalents: {} members, {:.6}% of rainbow pairs",
-                group.boards[0].cards.map(card_name).join(" "),
-                group.boards.len(),
-                100. * group.coverage / paired.coverage
-            );
-        }
         if let Some((row, p)) = paired.conditional().next() {
+            let group = paired
+                .groups()
+                .into_iter()
+                .find(|g| g.boards.contains(&row))
+                .unwrap();
             println!(
-                "  {} given rainbow pairs: {:.6}%",
+                "  {} given rainbow pairs: {:.6}% alone, {:.6}% with suit equivalents (group size {})",
                 row.cards.map(card_name).join(" "),
-                100. * p
+                100. * p,
+                100. * group.coverage / paired.coverage,
+                group.boards.len(),
             );
         }
         if ranges == SHARED {
