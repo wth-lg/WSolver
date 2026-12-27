@@ -20,6 +20,7 @@ pub(super) enum Tool {
     Cash,
     Three,
     Omaha,
+    OmahaRiver,
     Lab,
 }
 
@@ -51,7 +52,7 @@ impl Tools {
             (Tool::Table, "Table", 48.),
             (Tool::Cash, "Cash river", 78.),
             (Tool::Three, "Three-way", 82.),
-            (Tool::Omaha, "Omaha river", 96.),
+            (Tool::Omaha, "Omaha", 62.),
             (Tool::Lab, "Solver lab", 76.),
         ] {
             let tab = rect(
@@ -61,9 +62,10 @@ impl Tools {
                 strip.height(),
             );
             let response = hit(ui, tab, ("tool", name));
-            let active = self.active == tool;
+            let active =
+                self.active == tool || (tool == Tool::Omaha && self.active == Tool::OmahaRiver);
             response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
-            if response.clicked() {
+            if response.clicked() && !active {
                 self.select(tool);
                 ui.ctx().request_discard("Switch tools");
             }
@@ -86,22 +88,36 @@ impl Tools {
             Tool::Preflop => "HU chip EV in bb. No limps, flats, postflop or ICM.",
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
             Tool::Table => self.table.caption(),
-            Tool::Omaha => "PLO4 high  ·  Heads-up, no raises or rake.",
+            Tool::Omaha | Tool::OmahaRiver => {
+                for (tool, name, offset, width) in [
+                    (Tool::Omaha, "Explore streets", 0., 125.),
+                    (Tool::OmahaRiver, "Quick river", 133., 102.),
+                ] {
+                    let r = rect(x + gap + offset, strip.top(), width, strip.height());
+                    if button(ui, r, name, (tool == self.active).then_some(MINT)) {
+                        self.select(tool);
+                        ui.ctx().request_discard("Switch Omaha mode");
+                    }
+                }
+                ""
+            }
             Tool::Three => "All seats contest the starting pot   ·   No rake or raises.",
             Tool::Cash => "Fixed river   ·   No raises   ·   Blank bet means check only.",
             Tool::Shove => "Two active seats. Ties restore both stacks.",
         };
-        let caption = ui.painter().layout(
-            description.into(),
-            FontId::proportional(if strip.width() < 1120. { 14. } else { 15. }),
-            MUTED,
-            strip.right() - x - gap,
-        );
-        ui.painter().galley(
-            pos2(x + gap, strip.center().y - caption.size().y / 2.),
-            caption,
-            MUTED,
-        );
+        if !description.is_empty() {
+            let caption = ui.painter().layout(
+                description.into(),
+                FontId::proportional(if strip.width() < 1120. { 14. } else { 15. }),
+                MUTED,
+                strip.right() - x - gap,
+            );
+            ui.painter().galley(
+                pos2(x + gap, strip.center().y - caption.size().y / 2.),
+                caption,
+                MUTED,
+            );
+        }
         let body = body.with_min_y(strip.bottom() + gap);
         match self.active {
             Tool::Tournament => self.tournament.show(ui, body, gap),
@@ -110,7 +126,9 @@ impl Tools {
             Tool::Table => self.table.show(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap),
             Tool::Three => self.three.show(ui, body, gap),
-            Tool::Omaha => self.omaha.show(ui, body, gap),
+            Tool::Omaha | Tool::OmahaRiver => {
+                self.omaha.show(ui, body, gap, self.active == Tool::Omaha)
+            }
             Tool::Lab => self.lab.get_or_insert_default().show(ui, body, study),
         }
     }
