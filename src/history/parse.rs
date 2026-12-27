@@ -329,16 +329,13 @@ impl Hand {
             return Err("actions, total pot, collections and rake do not balance");
         }
         let board = &self.streets.last().unwrap().board;
-        if lines.site == Site::PokerCraft
-            && !board.is_empty()
-            && !lines.peek().starts_with("Board ")
-        {
-            return Err("missing PokerCraft summary board");
-        }
         if lines.peek().starts_with("Board ")
-            && (board.is_empty() || lines.next()? != format!("Board [{}]", board.join(" ")))
+            || (lines.site == Site::PokerCraft && !board.is_empty())
         {
-            return Err("summary board differs from play");
+            let summary = lines.next()?;
+            if board.is_empty() || summary != format!("Board [{}]", board.join(" ")) {
+                return Err("summary board differs from play");
+            }
         }
         let mut seen = [false; 11];
         while !lines.rest.is_empty() {

@@ -33,6 +33,7 @@ pub(super) fn stakes(game: &str) -> Parsed<(&str, &str)> {
 // Keep the original physical lines for errors and never infer hidden cards.
 pub(super) fn deals(lines: &mut Lines<'_>, players: &mut [Player]) -> Parsed<Option<u8>> {
     let mut seen = [false; 11];
+    let named_hero = players.iter().find(|p| p.name == "Hero").map(|p| p.seat);
     let mut hero = None;
     while let Some(deal) = lines.peek().strip_prefix("Dealt to ") {
         lines.next()?;
@@ -55,6 +56,9 @@ pub(super) fn deals(lines: &mut Lines<'_>, players: &mut [Player]) -> Parsed<Opt
         if let Some(cards) = cards {
             if hero.is_some() {
                 return Err("multiple private hands in PokerCraft deal");
+            }
+            if named_hero.is_some_and(|seat| seat != player.seat) {
+                return Err("dealt cards conflict with the Hero seat");
             }
             player.reveal(cards, lines)?;
             hero = Some(player.seat);
@@ -93,7 +97,6 @@ pub(super) fn rake(text: &str) -> Parsed<i64> {
     Ok(rake)
 }
 
-#[cfg(test)]
 #[test]
 fn preserves_the_prefix_and_isolates_a_fee_error() {
     use super::{Outcome, replay};
