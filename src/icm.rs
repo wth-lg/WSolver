@@ -2,6 +2,8 @@
 //! Each next place goes to a remaining seat in proportion to its chips.
 //! The model assumes equal skill and uses no hand or betting information.
 
+pub mod shove;
+
 #[derive(Debug)]
 pub struct Player {
     pub stack: f64,
