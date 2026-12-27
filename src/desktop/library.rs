@@ -236,9 +236,12 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
         } else if last.map(|n| n + 1) == Some(i) {
             right(ui, pos2(body.right(), y + 7.), "Try next", 13., color);
         }
-        let h = (body.height() * 0.26).clamp(48., 70.);
+        let gap = 7.;
+        let max_width = (body.width() - 4. * gap) / 5.;
+        let h = (body.height() * 0.26).clamp(48., 70.).min(max_width / 0.72);
+        let w = h * 0.72;
         for j in 0..5 {
-            let slot = rect(x + j as f32 * (h * 0.72 + 7.), y + 27., h * 0.72, h);
+            let slot = rect(x + j as f32 * (w + gap), y + 27., w, h);
             if let Some(c) = board.get(j) {
                 card(ui, slot, *c);
             } else {
