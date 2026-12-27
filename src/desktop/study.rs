@@ -5,8 +5,8 @@ mod path;
 mod practice;
 use super::{
     library::Lesson,
-    model::{Decision, Hand, Study, chips, class},
-    paint::*,
+    model::{Decision, Hand, Study, chips, class, display_chips},
+    paint::{study_action as action, *},
 };
 use eframe::egui::*;
 use practice::Practice;

@@ -107,7 +107,11 @@ impl Selection {
         label(
             ui,
             pos2(x, y + 95.),
-            format!("{} to act   ·   Pot {} bb", node.position, chips(node.pot)),
+            format!(
+                "{} to act   ·   Pot {} bb",
+                node.position,
+                display_chips(node.pot)
+            ),
             14.,
             MUTED,
         );

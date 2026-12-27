@@ -303,6 +303,22 @@ pub fn chips(value: f32) -> String {
     }
 }
 
+// Labels only. Keep chips() round-trip safe for setup fields and saved answers.
+pub fn display_chips(value: f32) -> String {
+    // Snap at most two f32 steps and less than half a fourth decimal place.
+    // This is well below half the native spacing between actions (0.001 bb).
+    for scale in [1., 10., 100., 1000., 10000.] {
+        let rounded = ((f64::from(value) * scale).round() / scale) as f32;
+        if rounded > 0.
+            && value.to_bits().abs_diff(rounded.to_bits()) <= 2
+            && (value - rounded).abs() < 0.00005
+        {
+            return chips(rounded);
+        }
+    }
+    chips(value)
+}
+
 pub struct Study {
     pub entry: usize,
     pub solved: Arc<Solved>,
@@ -389,8 +405,8 @@ impl Decision {
     pub fn amounts(&self) -> String {
         format!(
             "Pot {} bb   ·   {} bb behind",
-            chips(self.pot),
-            chips(self.behind)
+            display_chips(self.pot),
+            display_chips(self.behind)
         )
     }
     fn new(solved: &Solved, node: &NodeReport) -> Result<Self, String> {
@@ -407,7 +423,7 @@ impl Decision {
             index = child;
             paid[parent.player] = choice.action.amount;
             let seat = ["OOP", "IP"][parent.player];
-            let (name, _) = super::paint::action(&choice.action, choice.column);
+            let (name, _) = super::paint::study_action(&choice.action, choice.column);
             path.push((child, format!("{seat} {name}")));
         }
         // Native amounts are street totals. Show the additional cost of a call.
@@ -504,6 +520,18 @@ impl Decision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chip_labels_keep_action_keys_and_small_prices_distinct() {
+        let bet = 12_f32 * (120. / 100.);
+        assert_eq!(chips(bet), "14.400001");
+        assert_eq!(display_chips(bet), "14.4");
+        assert_eq!(display_chips(12. + bet + bet), "40.8");
+        assert_eq!(display_chips(2.4 * 3.), "7.2");
+        for amount in [1e-9, 0.0011, 7.20001, 14.4011, 1000.0001] {
+            assert_eq!(display_chips(amount), chips(amount));
+        }
+    }
 
     #[test]
     fn saved_river_keeps_both_reached_ranges_and_only_the_remaining_sizes() {

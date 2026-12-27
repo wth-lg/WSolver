@@ -32,7 +32,7 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
         let a = &node.actions[i];
         let (mut name, color) = action(a, i);
         if a.kind == Kind::Raise {
-            name = format!("Raise to {} bb", chips(a.amount));
+            name = format!("Raise to {} bb", display_chips(a.amount));
         } else if !matches!(a.kind, Kind::Check | Kind::Fold) {
             name.push_str(" bb");
         }
@@ -48,14 +48,14 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
                 continue;
             }
             Next::Fold => format!("{} wins", ["IP", "OOP"][native.player]),
-            Next::Showdown => format!("Showdown  ·  {} bb", chips(node.pot + a.amount)),
+            Next::Showdown => format!("Showdown  ·  {} bb", display_chips(node.pot + a.amount)),
             Next::Deal { pot, stack } => {
                 let street = if session.study.board.len() == 3 {
                     "turn"
                 } else {
                     "river"
                 };
-                let caption = format!("Deal {street}  ·  {} bb", chips(pot));
+                let caption = format!("Deal {street}  ·  {} bb", display_chips(pot));
                 let pressed = link(ui, area, color, ("deal", session.node, i));
                 pressed.widget_info(|| {
                     WidgetInfo::labeled(Role::Button, true, format!("{name}, {caption}"))

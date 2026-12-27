@@ -1,4 +1,4 @@
-use super::model::chips;
+use super::model::{chips, display_chips};
 use chop_solver::{
     cards::{Card, rank, rank_char, suit},
     tree::{Action, Kind},
@@ -163,7 +163,15 @@ pub fn brand(ui: &Ui, origin: Pos2) {
 }
 
 pub fn action(a: &Action, i: usize) -> (String, Color32) {
-    let n = chips(a.amount);
+    action_with(a, i, chips)
+}
+
+pub fn study_action(a: &Action, i: usize) -> (String, Color32) {
+    action_with(a, i, display_chips)
+}
+
+pub fn action_with(a: &Action, i: usize, amount: fn(f32) -> String) -> (String, Color32) {
+    let n = amount(a.amount);
     let size_color = match i {
         1 if a.kind == Kind::Bet => GOLD,
         3 => rgb(194, 159, 255),
