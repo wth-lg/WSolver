@@ -5,6 +5,7 @@ use wsolver::icm::shove::{Hand, Report, Stop};
 
 pub(super) struct Comparison {
     reports: [Report; 2],
+    outcomes: Option<bounty::Outcomes>,
     seats: [usize; 2],
     prices: [f64; 2],
     targets: [f64; 2],
@@ -22,24 +23,24 @@ struct Row {
     shift: f64,
 }
 
-fn rows(chips: &[Hand], prizes: &[Hand]) -> Result<Vec<Row>, String> {
-    if chips.len() != prizes.len() {
+fn rows(first: &[Hand], second: &[Hand]) -> Result<Vec<Row>, String> {
+    if first.len() != second.len() {
         return Err("The two models returned different ranges.".into());
     }
-    let mut list = Vec::with_capacity(chips.len());
-    for (index, (c, p)) in chips.iter().zip(prizes).enumerate() {
-        if c.combo != p.combo {
+    let mut list = Vec::with_capacity(first.len());
+    for (index, (a, b)) in first.iter().zip(second).enumerate() {
+        if a.combo != b.combo {
             return Err("The two models returned different hands.".into());
         }
-        let [a, b] = c.combo.cards.map(card_name);
-        let name = format!("{a}{b}");
+        let [hi, lo] = a.combo.cards.map(card_name);
+        let name = format!("{hi}{lo}");
         let keys = [
             name.to_ascii_lowercase(),
-            format!("{b}{a}").to_ascii_lowercase(),
-            class(class_index(c.combo.cards)).to_ascii_lowercase(),
+            format!("{lo}{hi}").to_ascii_lowercase(),
+            class(class_index(a.combo.cards)).to_ascii_lowercase(),
         ];
-        let shift = if c.ev.is_some() && p.ev.is_some() {
-            (c.frequency - p.frequency).abs()
+        let shift = if a.ev.is_some() && b.ev.is_some() {
+            (a.frequency - b.frequency).abs()
         } else {
             -1.
         };
@@ -73,7 +74,7 @@ fn pct(p: f64) -> String {
     }
 }
 
-fn number(n: f64) -> String {
+pub(super) fn number(n: f64) -> String {
     if n == 0. {
         "0".into()
     } else if n.abs() < 0.0001 || n.abs() >= 1000. {
@@ -93,6 +94,7 @@ fn play(h: &Hand) -> String {
 impl Comparison {
     pub(super) fn new(
         reports: [Report; 2],
+        outcomes: Option<bounty::Outcomes>,
         seats: [usize; 2],
         prices: [f64; 2],
         targets: [f64; 2],
@@ -102,6 +104,7 @@ impl Comparison {
         Ok(Self {
             rows: [rows(&a.shove, &b.shove)?, rows(&a.call, &b.call)?],
             reports,
+            outcomes,
             seats,
             prices,
             targets,
@@ -112,22 +115,54 @@ impl Comparison {
         })
     }
 
+    pub(super) fn toggle(&mut self, ui: &Ui, r: Rect) {
+        if let Some(outcomes) = &mut self.outcomes
+            && button(
+                ui,
+                r,
+                if outcomes.open {
+                    "Show hands"
+                } else {
+                    "Show outcomes"
+                },
+                None,
+            )
+        {
+            outcomes.open = !outcomes.open;
+        }
+    }
+
+    fn labels(&self) -> [&'static str; 2] {
+        self.outcomes
+            .as_ref()
+            .map_or(["Chips", "ICM prizes"], |v| ["ICM prizes", v.name()])
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let top = body.with_max_y(body.top() + 176. + gap);
         let lower = body.with_min_y(top.bottom() + gap);
         let list = lower.with_max_x(lower.left() + lower.width() * 0.4);
         let detail = lower.with_min_x(list.right() + gap);
-        for r in [top, list, detail] {
-            panel(ui, r);
-        }
+        panel(ui, top);
         self.summary(ui, top.shrink(14.));
+        if let Some(outcomes) = &self.outcomes
+            && outcomes.open
+        {
+            return outcomes.show(ui, lower, self.seats);
+        }
+        panel(ui, list);
+        panel(ui, detail);
         self.hands(ui, list.shrink(14.), detail.shrink(14.));
     }
 
     fn summary(&self, ui: &Ui, r: Rect) {
         let x = r.left();
         let y = r.top();
-        heading(ui, pos2(x, y + 11.), "Range strategy", 19., TEXT);
+        if let Some(outcomes) = &self.outcomes {
+            heading(ui, pos2(x, y + 11.), outcomes.title(self.seats), 17., TEXT);
+        } else {
+            heading(ui, pos2(x, y + 11.), "Range strategy", 19., TEXT);
+        }
         right(
             ui,
             pos2(r.right(), y + 11.),
@@ -153,7 +188,13 @@ impl Comparison {
         for (i, model) in self.reports.iter().enumerate() {
             let cy = y + 69. + i as f32 * 28.;
             let color = [MINT, GOLD][i];
-            heading(ui, pos2(x, cy), ["Chips", "ICM prizes"][i], 15., color);
+            if let Some(outcomes) = &self.outcomes
+                && i == 1
+            {
+                heading(ui, pos2(x, cy), outcomes.profile(), 15., color);
+            } else {
+                heading(ui, pos2(x, cy), self.labels()[i], 15., color);
+            }
             let values = [
                 frequency(&model.shove),
                 frequency(&model.call),
@@ -177,6 +218,10 @@ impl Comparison {
                 13.,
                 ink,
             );
+        }
+        if let Some(outcomes) = &self.outcomes {
+            paragraph(ui, r.with_min_y(y + 118.), outcomes.note(self.flat), MUTED);
+            return;
         }
         paragraph(
             ui,
@@ -237,7 +282,11 @@ impl Comparison {
             MUTED,
         );
         let cols = [x + r.width() * 0.61, r.right() - 10.];
-        for (cx, title) in cols.into_iter().zip(["Chips", "ICM"]) {
+        for (cx, title) in cols.into_iter().zip(
+            self.outcomes
+                .as_ref()
+                .map_or(["Chips", "ICM"], |v| ["ICM", v.name()]),
+        ) {
             right(ui, pos2(cx, y + 94.), title, 13., MUTED);
         }
         let list = r.with_min_y(y + 109.).with_max_y(r.bottom() - 45.);
@@ -247,10 +296,15 @@ impl Comparison {
                 .max_rect(list),
         );
         child.shrink_clip_rect(list);
-        ScrollArea::vertical().show_rows(&mut child, 32., found.len(), |ui, visible| {
+        // Fit whole rows at rest, including below the knockout controls.
+        let spacing = child.spacing().item_spacing.y;
+        let available = list.height() + spacing;
+        let rows = (available / (32. + spacing)).round().max(1.);
+        let height = available / rows - spacing;
+        ScrollArea::vertical().show_rows(&mut child, height, found.len(), |ui, visible| {
             for i in visible {
                 let row = found[i];
-                let (_, tile) = ui.allocate_space(vec2(list.width() - 6., 32.));
+                let (_, tile) = ui.allocate_space(vec2(list.width() - 6., height));
                 let b = hit(ui, tile, ("hand", row.index));
                 b.widget_info(|| {
                     WidgetInfo::selected(Role::RadioButton, true, self.selected == i, &row.name)
@@ -282,7 +336,10 @@ impl Comparison {
                 }
             }
         });
-        if found.len() <= 2 && !found.is_empty() {
+        if !found.is_empty()
+            && found.len() <= 2
+            && list.height() > found.len() as f32 * (height + spacing) + 78.
+        {
             paragraph(
                 ui,
                 list.with_min_y(list.bottom() - 78.),
@@ -323,6 +380,7 @@ impl Comparison {
                 hands.map(|h| &h[row.index]),
                 self.seats[role],
                 self.caller,
+                self.labels(),
             );
         } else {
             paragraph(
@@ -335,7 +393,15 @@ impl Comparison {
     }
 }
 
-fn inspect(ui: &Ui, r: Rect, row: &Row, hands: [&Hand; 2], seat: usize, caller: bool) {
+fn inspect(
+    ui: &Ui,
+    r: Rect,
+    row: &Row,
+    hands: [&Hand; 2],
+    seat: usize,
+    caller: bool,
+    models: [&str; 2],
+) {
     let x = r.left();
     let y = r.top();
     let action = if caller { "Call" } else { "Shove" };
@@ -382,13 +448,7 @@ fn inspect(ui: &Ui, r: Rect, row: &Row, hands: [&Hand; 2], seat: usize, caller: 
     for (i, h) in hands.iter().enumerate() {
         let color = [MINT, GOLD][i];
         let end = cols[i];
-        right(
-            ui,
-            pos2(end, y + 77.),
-            ["Chips", "ICM prizes"][i],
-            15.,
-            color,
-        );
+        right(ui, pos2(end, y + 77.), models[i], 15., color);
         right(ui, pos2(end, cy(0)), play(h), 16., color);
         let bar = rect(end - r.width() * 0.245, cy(0) + 12., r.width() * 0.245, 4.);
         ui.painter().rect_filled(bar, 2, LINE);
