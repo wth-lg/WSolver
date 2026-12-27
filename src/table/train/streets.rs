@@ -3,7 +3,11 @@
 //! board split them. At a best response sum over each row's scenarios before
 //! choosing an action. Accumulate a strategy sum once per row.
 //!
-//! There is no training state here. Selected boards condition even preflop play.
+//! Selected boards condition even preflop play. [Plan::solve] trains only
+//! this finite game, with no rake or tournament adjustments.
+
+mod solve;
+pub use solve::{Hand, Report};
 
 use super::plan::STACK;
 use crate::table::{
