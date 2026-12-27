@@ -1,0 +1,14 @@
+{
+  "board": "Ks 7d 2c",
+  "oop_range": "7s7h,6h5h",
+  "ip_range": "AhKh",
+  "pot": 10,
+  "stack": 10,
+  "flop": { "bet": [100] },
+  "flop_ip": { "bet": [], "allin": false },
+  "turn": { "bet": [], "allin": false },
+  "river": { "bet": [], "allin": false },
+  "target_exploitability": 0.2,
+  "max_iterations": 200,
+  "lines": [[], ["allin"]]
+}

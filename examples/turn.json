@@ -1,0 +1,16 @@
+{
+  "board": "Qs 9h 4d 2c",
+  "oop_range": "AQ,KQs,99,44:0.5,JTs,87s,A5s,TT,KK,JJ,ATs,QJs,KQo",
+  "ip_range": "QJs,TT,88,AJs,KQ,76s,A9s,AA,QQ,99,22,JT,AKs",
+  "pot": 10,
+  "stack": 30,
+  "turn": { "bet": [66], "raise": [75], "allin": false },
+  "river": { "bet": [66], "raise": [75], "allin": false },
+  "raise_cap": 1,
+  "target_exploitability": 0.15,
+  "max_iterations": 250,
+  "threads": 4,
+  "max_seconds": 30,
+  "max_memory_mb": 1024,
+  "lines": [[], ["check"]]
+}
