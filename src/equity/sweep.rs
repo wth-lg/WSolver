@@ -22,22 +22,29 @@ pub struct Board {
     river: bool,
 }
 
-impl Board {
-    /// Supply three to five distinct public cards and two nonempty ranges
-    /// with unique physical hands. Ranges may contain cards on this board.
-    /// A runout that kills every deal is valid and has all-zero values.
-    pub fn new(board: &[Card], ranges: [&[Combo]; 2]) -> Result<Self, &'static str> {
-        if !(3..=5).contains(&board.len()) {
-            return Err("expected three to five board cards");
+pub(super) fn board_mask(board: &[Card]) -> Result<u64, &'static str> {
+    if !(3..=5).contains(&board.len()) {
+        return Err("expected three to five board cards");
+    }
+    let mut dead = 0u64;
+    for &card in board {
+        if card >= 52 || dead & (1 << card) != 0 {
+            return Err("invalid or repeated board card");
         }
-        let mut dead = 0u64;
-        for &card in board {
-            if card >= 52 || dead & (1 << card) != 0 {
-                return Err("invalid or repeated board card");
-            }
-            dead |= 1 << card;
-        }
+        dead |= 1 << card;
+    }
 
+    Ok(dead)
+}
+
+// Validate and index starting hands once for a batch of physical runouts.
+pub(super) struct Rows {
+    lengths: [usize; 2],
+    by_combo: [[u16; 2]; COMBOS],
+}
+
+impl Rows {
+    pub(super) fn new(ranges: [&[Combo]; 2]) -> Result<Self, &'static str> {
         let lengths = ranges.map(<[_]>::len);
         let mut rows = [[NONE; 2]; COMBOS];
         for (seat, range) in ranges.into_iter().enumerate() {
@@ -57,8 +64,30 @@ impl Board {
             }
         }
 
+        Ok(Self {
+            lengths,
+            by_combo: rows,
+        })
+    }
+}
+
+impl Board {
+    /// Supply three to five distinct public cards and two nonempty ranges
+    /// with unique physical hands. Ranges may contain cards on this board.
+    /// A runout that kills every deal is valid and has all-zero values.
+    pub fn new(board: &[Card], ranges: [&[Combo]; 2]) -> Result<Self, &'static str> {
+        Self::from_rows(board, &Rows::new(ranges)?)
+    }
+
+    pub(super) fn heap_bound(hands: usize, tiers: usize) -> usize {
+        hands * size_of::<Hand>() + tiers * size_of::<[u16; 2]>()
+    }
+
+    pub(super) fn from_rows(board: &[Card], rows: &Rows) -> Result<Self, &'static str> {
+        let dead = board_mask(board)?;
+        let lengths = rows.lengths;
         let mut ranked = Vec::new();
-        for (id, pair) in rows.into_iter().enumerate() {
+        for (id, &pair) in rows.by_combo.iter().enumerate() {
             if pair == [NONE; 2] {
                 continue;
             }
