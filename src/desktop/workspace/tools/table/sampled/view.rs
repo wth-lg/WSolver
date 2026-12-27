@@ -108,7 +108,7 @@ impl Profile {
         let report = &self.report;
         let y = r.bottom() - 151.;
         let title = if report.accepted == 0 {
-            "No deals"
+            "No accepted deals"
         } else {
             "Training sample"
         };
@@ -122,7 +122,7 @@ impl Profile {
         label(ui, pos2(x, y + 30.), deals, 15., TEXT);
         let batches = report.iterations + report.empty_batches;
         let rounds = format!(
-            "{batches} batches × {} tries   ·   {} rounds",
+            "Batches {batches}   ·   Tries each {}   ·   Rounds {}",
             report.batch_size, report.iterations
         );
         label(ui, pos2(x, y + 56.), rounds, 14., TEXT);

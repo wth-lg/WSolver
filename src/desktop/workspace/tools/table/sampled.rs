@@ -35,7 +35,9 @@ impl Budget {
             seed,
             batches: batches as u32,
             batch_size,
-            ..Default::default()
+            start: 0,
+            threads: 4,
+            max_memory_mb: 128,
         })
     }
 }
