@@ -15,8 +15,9 @@
 
 mod plan;
 mod prizes;
-pub use prizes::{PrizeOptions, PrizeReport, settle_prizes, solve_prizes};
 mod sweep;
+
+pub use prizes::{PrizeOptions, PrizeReport, settle_prizes, solve_prizes};
 
 use super::{Action, Tree, deals::Table};
 use plan::Plan;
@@ -72,8 +73,8 @@ pub struct Hand {
     pub counterfactual_reach: f64,
     /// Average frequencies in decision action order.
     pub strategy: Vec<f64>,
-    /// Conditional net value (ticks or prize units) for each action and average
-    /// play. None when there is no compatible opponent reach.
+    /// Conditional net value in ticks or prize units for taking each action
+    /// and resuming average play. None when there is no compatible opponent reach.
     pub action_ev: Option<Vec<f64>>,
 }
 

@@ -210,8 +210,10 @@ impl Plan {
             worlds.push(world);
         }
 
-        // Price each order before averaging over boards. For chip games keep
-        // integer chip-board products (bounded by 9 * u32::MAX * C(48,5)).
+        // Price nonlinear outcomes before averaging. Linear games retain the
+        // exact integer chip-board products (at most 9 * u32::MAX * C(48,5)).
+        let per_tick = prizes.and_then(|p| p.per_tick(tree));
+        let nonlinear = prizes.filter(|_| per_tick.is_none());
         let mut payoff = vec![0.; worlds.len() * leaves.len() * seats];
         payoff
             .par_chunks_mut(seats)
@@ -229,7 +231,7 @@ impl Plan {
                         .settle(order.ranks())
                         .expect("validated terminal and seat count");
                     boards += order.boards;
-                    if let Some(p) = prizes {
+                    if let Some(p) = nonlinear {
                         p.accumulate(tree, &paid, order.boards, values)?;
                     } else {
                         for (sum, v) in net[..seats].iter_mut().zip(paid.net) {
@@ -238,8 +240,11 @@ impl Plan {
                     }
                 }
                 for (v, sum) in values.iter_mut().zip(net) {
-                    let total = if prizes.is_some() { *v } else { sum as f64 };
+                    let total = if nonlinear.is_some() { *v } else { sum as f64 };
                     *v = total / f64::from(boards);
+                    if let Some(rate) = per_tick {
+                        *v *= rate;
+                    }
                 }
                 Ok(())
             })?;

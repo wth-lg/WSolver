@@ -43,8 +43,9 @@ pub struct PrizeReport {
     pub changes: Report,
 }
 
-/// Train with tournament utilities on the exact preflop deals. Supply
+/// Train with [settle_prizes] utilities on the exact preflop deals. Supply
 /// nonincreasing payouts, highest first, omitting trailing zeros if desired.
+/// Only the players at this table are modeled. No bounties or future betting.
 /// The largest supported prize is 1e300. Each terminal/order pair adds
 /// seats × 2^seats to the shared 500 million work-unit budget.
 /// Cancellation returns `Ok(None)`. Betting ends preflop as in [super::solve].
@@ -74,6 +75,9 @@ pub fn solve_prizes(
 
 /// Gross expected prizes in seat order after one terminal showdown or fold.
 /// As for [Node::settle], pass one strength per seat, higher wins.
+/// Survivors play for the top places under ICM. Of those eliminated, larger
+/// stacks before posting place higher. Equal starting stacks split the
+/// corresponding prizes evenly.
 pub fn settle_prizes<T: Ord>(
     node: Node<'_>,
     strengths: &[T],
@@ -125,6 +129,15 @@ impl Prizes {
             floor,
             payouts,
             before,
+        })
+    }
+
+    // If only first pays above the guaranteed floor, ICM is exactly linear.
+    // Price net ticks directly to retain small changes on very deep stacks.
+    pub(super) fn per_tick(&self, tree: &Tree) -> Option<f64> {
+        (self.payouts[1] == 0.).then(|| {
+            let chips: f64 = tree.stacks.iter().copied().map(f64::from).sum();
+            self.payouts[0] / chips
         })
     }
 
