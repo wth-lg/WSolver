@@ -13,7 +13,7 @@ signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required. Practice answers stay in
 memory unless you enable **Save on Mac**.
 
-This guide covers 0.9.0. For an earlier download, use the guide in its ZIP.
+This guide covers 0.10.0. For an earlier download, use the guide in its ZIP.
 
 ## Mac quick start
 
@@ -25,13 +25,13 @@ This guide covers 0.9.0. For an earlier download, use the guide in its ZIP.
 3. Choose **Practice → Call 10 → History → Progress** to
    [inspect your answer](docs/local-tools.md#read-practice-progress).
 
-![Queens facing a 10 bb river bet in WSolver Practice](https://github.com/wth-lg/WSolver/releases/download/v0.8.0/Practice.png)
+![Queens facing a 10 bb river bet in WSolver Practice](https://github.com/wth-lg/WSolver/releases/download/v0.9.0/Practice.png)
 
-*Practice in the 0.8.0 release.*
+*Practice in the 0.9.0 release.*
 
-Next, [try the same decision on a new board](docs/local-tools.md#try-a-new-board),
-[compare two rivers](docs/local-tools.md#compare-cards) or
-[follow three players from the blinds](docs/local-tools.md#play-all-streets).
+Next, open **Library → Draws & blockers → Draw two ways**.
+[Does changing suits change your call?](docs/local-tools.md#compare-hand-groups)
+To [find a task](docs/local-tools.md#find-a-task), press **Command-K**.
 
 ## Build from source
 
@@ -43,6 +43,6 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.9.0, build 13).
+The script builds and verifies `target/WSolver.app` (0.10.0, build 14).
 For [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot)
 or [Rust examples](docs/local-tools.md#rust-examples), see the local guide.
