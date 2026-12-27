@@ -1,7 +1,7 @@
 pub mod menus;
 
 use chop_solver::{
-    cards::{Card, parse_board, parse_card, rank, rank_char, suit},
+    cards::{Card, parse_board, rank, rank_char, suit},
     solve::NodeReport,
     tree::{Action, Kind},
 };
@@ -256,7 +256,7 @@ impl Setup {
         let decisions = result
             .nodes
             .iter()
-            .map(|node| Decision::new(solved.tree(), node))
+            .map(|node| Decision::new(&solved, node))
             .collect::<Result<_, _>>()?;
         Ok(Study {
             entry,
@@ -295,11 +295,14 @@ pub struct Decision {
     pub pot: f32,
     pub behind: f32,
     pub opponent_reach: f32,
+    pub line_probability: f64,
+    /// Conditional deal mass with no usable action values.
+    pub missing_ev: f64,
     pub position: &'static str,
     pub actions: Vec<Action>,
     pub hands: Vec<Hand>,
     pub cells: Vec<Cell>,
-    pub mix: Vec<f32>,
+    pub mix: Vec<f64>,
 }
 
 pub struct Hand {
@@ -307,6 +310,8 @@ pub struct Hand {
     pub frequency: Vec<f32>,
     pub ev: Vec<f32>,
     pub weight: f32,
+    /// Share of all legal deals here, before filtering unavailable EVs.
+    pub deal_share: f64,
 }
 
 impl Hand {
@@ -336,7 +341,8 @@ pub fn class_index([a, b]: [Card; 2]) -> usize {
 
 pub struct Cell {
     pub indices: Vec<usize>,
-    pub mix: Vec<f32>,
+    pub mix: Vec<f64>,
+    pub deal_share: f64,
 }
 
 pub fn class(i: usize) -> String {
@@ -363,7 +369,8 @@ impl Decision {
             chips(self.behind)
         )
     }
-    fn new(tree: &Tree, node: &NodeReport) -> Result<Self, String> {
+    fn new(solved: &Solved, node: &NodeReport) -> Result<Self, String> {
+        let tree = solved.tree();
         let mut index = 0;
         let mut path = Vec::new();
         let mut paid = [0.; 2];
@@ -389,46 +396,63 @@ impl Decision {
             .map(|_| Cell {
                 indices: vec![],
                 mix: vec![0.; node.actions.len()],
+                deal_share: 0.,
             })
             .collect();
-        let mut mix = vec![0.; node.actions.len()];
-        for combo in &node.combos {
-            let Some(ev) = combo.ev.iter().copied().collect::<Option<Vec<_>>>() else {
-                continue;
-            };
-            if combo.reach <= 0. || ev.iter().any(|v| !v.is_finite()) {
+        let distribution = solved.distribution(index)?;
+        let mut missing_ev = 0.;
+        // The native order matches the report. Each probability already
+        // includes both players' actions and all card removal.
+        let actor = distribution
+            .as_ref()
+            .map_or(&[][..], |d| &d.hands[node.player]);
+        for (combo, marginal) in node.combos.iter().zip(actor) {
+            let deal_share = marginal.probability;
+            if deal_share <= 0. {
                 continue;
             }
+            let Some(ev) = combo
+                .ev
+                .iter()
+                .map(|e| e.filter(|v| v.is_finite()))
+                .collect::<Option<Vec<_>>>()
+            else {
+                missing_ev += deal_share;
+                continue;
+            };
             let hand = Hand {
-                cards: [
-                    parse_card(&combo.cards[..2])?,
-                    parse_card(&combo.cards[2..])?,
-                ],
+                cards: marginal.combo.cards,
                 frequency: combo.strategy.clone(),
                 ev,
                 weight: combo.reach,
+                deal_share,
             };
             let cell = &mut cells[hand.cell()];
             cell.indices.push(hands.len());
-            for (i, f) in hand.frequency.iter().enumerate() {
-                cell.mix[i] += hand.weight * f;
-                mix[i] += hand.weight * f;
+            cell.deal_share += deal_share;
+            for (sum, &f) in cell.mix.iter_mut().zip(&hand.frequency) {
+                *sum += deal_share * f64::from(f);
             }
             hands.push(hand);
         }
-        for values in cells.iter_mut().map(|c| &mut c.mix).chain([&mut mix]) {
-            let total = values.iter().sum::<f32>();
-            if total > 0. {
-                for v in values {
-                    *v /= total;
-                }
+        for cell in cells.iter_mut().filter(|c| c.deal_share > 0.) {
+            for value in &mut cell.mix {
+                *value /= cell.deal_share;
             }
         }
+        let line_probability = distribution.as_ref().map_or(0., |d| d.probability);
+        // Never present the remaining EV rows as the full range.
+        let mix = match distribution {
+            Some(d) if missing_ev == 0. => d.actions.into_iter().map(|a| a.probability).collect(),
+            _ => Vec::new(),
+        };
         Ok(Self {
             path,
             pot: tree.spot().pot + paid[0] + paid[1],
             behind: tree.spot().stack - paid[node.player],
             opponent_reach: node.opponent_reach,
+            line_probability,
+            missing_ev,
             position: if node.player == 0 {
                 "Out of position"
             } else {
