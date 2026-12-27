@@ -118,14 +118,19 @@ impl State {
             average,
         } = pass
         {
+            // Slice each action once so the inner loop has one bound for all hands.
+            let reach = &self.reach[hero][..n];
             for start in (0..self.action.len()).step_by(n) {
-                for (i, &v) in value.iter().enumerate() {
-                    let k = start + i;
-                    let old = self.regret[k];
+                let row = start..start + n;
+                let regret = &mut self.regret[row.clone()];
+                let sum = &mut self.sum[row.clone()];
+                let action = &self.action[row.clone()];
+                let policy = &self.policy[row];
+                for i in 0..n {
+                    let old = regret[i];
                     let discount = if old > 0. { positive } else { negative };
-                    self.regret[k] = old * discount + (self.action[k] - v);
-                    self.sum[k] =
-                        self.sum[k] * average + f64::from(self.reach[hero][i]) * self.policy[k];
+                    regret[i] = old * discount + (action[i] - value[i]);
+                    sum[i] = sum[i] * average + f64::from(reach[i]) * policy[i];
                 }
             }
         }
