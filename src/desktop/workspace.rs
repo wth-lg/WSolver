@@ -1,4 +1,5 @@
 mod equity;
+mod review;
 
 use super::{Desk, State, library, paint::*, saved::Shelf};
 use eframe::egui::*;
@@ -11,6 +12,7 @@ enum Page {
     Practice,
     Library,
     Equity,
+    Review,
 }
 
 #[derive(Default)]
@@ -18,6 +20,7 @@ pub struct Workspace {
     page: Page,
     shelf: Shelf,
     equity: Option<equity::Calculator>,
+    review: Option<review::Table>,
 }
 
 impl eframe::App for Desk {
@@ -33,6 +36,11 @@ impl eframe::App for Desk {
         self.workspace.header(ui, bar, &mut self.state);
         match self.workspace.page {
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
+            Page::Review => self
+                .workspace
+                .review
+                .get_or_insert_with(review::Table::new)
+                .show(ui, body, gap, bar),
             Page::Equity => {
                 let copy = button(
                     ui,
@@ -80,6 +88,7 @@ impl Workspace {
             (Page::Practice, "Practice"),
             (Page::Library, "Library"),
             (Page::Equity, "Equity"),
+            (Page::Review, "Review"),
         ];
         let start = r.left() + 182.;
         let status_end = pos2(r.right() - 200., y);
@@ -144,7 +153,15 @@ impl Workspace {
                 }
             }
         }
-        if self.page == Page::Equity {
+        if self.page == Page::Review {
+            right(
+                ui,
+                pos2(r.right() - 166., y),
+                "On this Mac only",
+                14.,
+                MUTED,
+            );
+        } else if self.page == Page::Equity {
             right(
                 ui,
                 pos2(r.right() - 162., y),
@@ -172,6 +189,11 @@ fn icon(p: &Painter, center: Pos2, page: Page, color: Color32) {
     let line = Stroke::new(1.7, color);
     let at = |x, y| center + vec2(x, y);
     match page {
+        Page::Review => {
+            p.circle_stroke(center, 8.5, line);
+            p.line_segment([at(0., -5.), center], line);
+            p.line_segment([center, at(4., 2.)], line);
+        }
         Page::Equity => {
             for (x, h) in [(-7., 7.), (0., 15.), (7., 11.)] {
                 p.rect_filled(rect(at(x, 8.).x - 2., at(x, 8.).y - h, 4., h), 1, color);
