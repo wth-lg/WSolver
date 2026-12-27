@@ -140,6 +140,7 @@ impl Browser {
         }
 
         right(ui, left.right_top() + vec2(-26., 16.), "Reach", 14., MUTED);
+        let focus_open = self.reveal;
         self.outline(ui, left.with_min_y(left.top() + 45.), study, current);
         self.detail(ui, detail, study, street, met);
 
@@ -159,22 +160,25 @@ impl Browser {
             MUTED,
         );
         let open = rect(r.right() - 175., y - 21., 175., 42.);
-        if study.decisions[self.selected].hands.is_empty() {
+        let pressed = if study.decisions[self.selected].hands.is_empty() {
             right(ui, open.right_center(), "Cannot open", 15., MUTED);
-            return false;
-        }
-        button(ui, open, "Open in Study", Some(MINT))
-    }
-
-    fn outline(&mut self, ui: &mut Ui, r: Rect, study: &Study, current: usize) {
-        let step = r.height() / (r.height() / 58.).floor().max(1.);
-        if self.reveal {
+            false
+        } else {
+            button(ui, open, "Open in Study", Some(MINT))
+        };
+        // Focus after painting so the Enter that opened Tree cannot also open a decision.
+        if focus_open {
             let id = ui.make_persistent_id("Open in Study");
             ui.memory_mut(|m| {
                 m.move_focus(FocusDirection::None);
                 m.request_focus(id);
             });
         }
+        pressed
+    }
+
+    fn outline(&mut self, ui: &mut Ui, r: Rect, study: &Study, current: usize) {
+        let step = r.height() / (r.height() / 58.).floor().max(1.);
         let mut list = ui.new_child(UiBuilder::new().max_rect(r));
         list.shrink_clip_rect(r);
         ScrollArea::vertical().show(&mut list, |ui| {
