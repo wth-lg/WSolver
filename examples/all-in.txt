@@ -1,0 +1,65 @@
+PokerStars Hand #201: Hold'em No Limit ($0.50/$1 USD) - 2026/01/01 13:00:00 ET
+Table 'Birch' 2-max Seat #2 is the button
+Seat 1: Ash ($10 in chips)
+Seat 2: Hero ($10 in chips)
+Hero: posts small blind $0.50
+Ash: posts big blind $1
+*** HOLE CARDS ***
+Dealt to Hero [8h 8d]
+Hero: raises $1 to $2
+Ash: calls $1
+*** FLOP *** [Ts 7d 3c]
+Ash: checks
+Hero: checks
+*** TURN *** [Ts 7d 3c] [2h]
+Ash: checks
+Hero: checks
+*** RIVER *** [Ts 7d 3c 2h] [Qs]
+Ash: bets $8 and is all-in
+Hero: calls $8 and is all-in
+*** SHOW DOWN ***
+Ash: shows [Ah Jh] (high card Ace)
+Hero: shows [8h 8d] (a pair of Eights)
+Hero collected $19 from pot
+*** SUMMARY ***
+Total pot $20 | Rake $1
+Board [Ts 7d 3c 2h Qs]
+
+PokerStars Hand #202: Hold'em No Limit ($0.50/$1 USD) - 2026/01/01 13:01:00 ET
+Table 'Birch' 2-max Seat #2 is the button
+Seat 1: Ash ($10 in chips)
+Seat 2: Hero ($5 in chips)
+Hero: posts small blind $0.50
+Ash: posts big blind $1
+*** HOLE CARDS ***
+Dealt to Hero [Ad Kd]
+Hero: raises $1 to $2
+Ash: calls $1
+*** FLOP *** [Ks 8s 2c]
+Ash: bets $8 and is all-in
+Hero: calls $3 and is all-in
+Uncalled bet ($5) returned to Ash
+*** TURN *** [Ks 8s 2c] [9d]
+*** RIVER *** [Ks 8s 2c 9d] [7s]
+*** SHOW DOWN ***
+Ash: mucks hand
+Hero: shows [Ad Kd] (a pair of Kings)
+Hero collected $9.50 from pot
+*** SUMMARY ***
+Total pot $10 | Rake $0.50
+Board [Ks 8s 2c 9d 7s]
+
+PokerStars Hand #203: Hold'em No Limit ($0.50/$1 USD) - 2026/01/01 13:02:00 ET
+Table 'Birch' 2-max Seat #2 is the button
+Seat 1: Ash ($12 in chips)
+Seat 2: Hero ($6 in chips)
+Hero: posts small blind $0.50
+Ash: posts big blind $1
+*** HOLE CARDS ***
+Dealt to Hero [Ac Qc]
+Hero: raises $5 to $6 and is all-in
+Ash: folds
+Uncalled bet ($5) returned to Hero
+Hero collected $2 from pot
+*** SUMMARY ***
+Total pot $2 | Rake $0

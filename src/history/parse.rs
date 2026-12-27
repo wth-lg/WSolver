@@ -175,7 +175,11 @@ impl Lines<'_> {
 
     pub(super) fn deal(&mut self, street: Street, board: &mut Vec<String>) -> Parsed<()> {
         let bad = "incorrect board or street";
-        let cards = self.next()?.strip_suffix(']').ok_or(bad)?;
+        let line = self.next()?;
+        if line.starts_with("*** FIRST ") || line.starts_with("*** SECOND ") {
+            return Err("multiple board runouts are unsupported");
+        }
+        let cards = line.strip_suffix(']').ok_or(bad)?;
         if street == Street::Flop {
             for card in cards
                 .strip_prefix("*** FLOP *** [")
@@ -241,6 +245,9 @@ impl Hand {
             let line = lines.next()?;
             if line == "*** SUMMARY ***" {
                 break;
+            }
+            if line.contains(" from side pot") || line.ends_with(" from main pot") {
+                return Err("side pots are unsupported");
             }
             if let Some((name, value)) = line
                 .strip_suffix(" from pot")
