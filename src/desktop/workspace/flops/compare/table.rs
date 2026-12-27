@@ -7,7 +7,7 @@ use chop_solver::cards::Card;
 use eframe::egui::*;
 use wsolver::{
     Stop,
-    reports::flops::strategy::{Report, Status, Strategy},
+    reports::flops::strategy::{Status, Strategy},
 };
 
 pub(super) fn fit(ui: &Ui, r: Rect, text: &str, size: f32, color: Color32) {
@@ -63,9 +63,14 @@ pub(super) fn show(
     data: &Data,
     picks: &[usize],
     decision: &super::Line,
-    report: Option<&Report>,
+    results: Option<&mut super::Results>,
     busy: bool,
 ) -> Option<[Card; 3]> {
+    let state = results.as_deref();
+    let report = state.map(|s| &s.report);
+    let mut focus = state.and_then(|s| s.focus);
+    let detail = state.and_then(|s| s.focus.map(|i| &s.groups[i]));
+    let grouped = state.filter(|s| !s.groups.is_empty() && detail.is_none());
     panel(ui, r);
     let area = r.shrink2(vec2(12., 8.));
     let p = area.min;
@@ -76,12 +81,16 @@ pub(super) fn show(
     let step = (ev - start) / decision.actions.len() as f32;
     let at = |i: usize| start + i as f32 * step;
     let y = p.y + 13.;
+    let [first, second, third, last] = match grouped {
+        Some(s) => [s.heading(), "COMPLETE", "WEIGHT", "FLOPS"],
+        None => ["FLOP  /  CHANCE", "REACH", "GAP  /  POT", "IN STUDY"],
+    };
     for (x, title) in [
-        (p.x + 6., "FLOP  /  CHANCE"),
-        (reach, "REACH"),
-        (quality, "GAP  /  POT"),
+        (p.x + 6., first),
+        (reach, second),
+        (quality, third),
         (ev, "EV (bb)"),
-        (area.right() - 77., "IN STUDY"),
+        (area.right() - 77., last),
     ] {
         heading(ui, pos2(x, y), title, 12., MUTED);
     }
@@ -128,10 +137,37 @@ pub(super) fn show(
             .iter()
             .filter(|r| matches!(r.status, Status::Complete(_)))
             .count();
-        heading(ui, mid, "Weighted mix", 16., MINT);
-        let covered = format!("{count} of {} complete", picks.len());
-        label(ui, mid + vec2(116., 0.), covered, 14., TEXT);
-        if let Some(mean) = &report.mean {
+        let mean = if let Some(group) = detail {
+            let escape = !Popup::is_any_open(ui.ctx())
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            if button(ui, rect(mid.x, mid.y - 16., 63., 32.), "Back", None) || escape {
+                focus = None;
+            }
+            let at = mid + vec2(76., 0.);
+            heading(ui, at - vec2(0., 9.), &group.title, 15., MINT);
+            label(
+                ui,
+                at + vec2(0., 10.),
+                format!("{} of {} complete", group.complete, group.rows.len()),
+                13.,
+                TEXT,
+            );
+            label(ui, pos2(quality, mid.y - 9.), "Weight", 12., MUTED);
+            label(
+                ui,
+                pos2(quality, mid.y + 10.),
+                percent(group.weight),
+                13.,
+                TEXT,
+            );
+            &group.mean
+        } else {
+            heading(ui, mid, "Weighted mix", 16., MINT);
+            let covered = format!("{count} of {} complete", picks.len());
+            label(ui, mid + vec2(116., 0.), covered, 14., TEXT);
+            &report.mean
+        };
+        if let Some(mean) = mean {
             mix(ui, mid.y, mean);
         } else {
             let no_mix = "No complete flops at this decision";
@@ -144,29 +180,51 @@ pub(super) fn show(
         label(ui, mid + vec2(390., 0.), stop, 14., TEXT);
     }
     let list = area.with_min_y(total.bottom() + 5.);
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .max_rect(list)
-            .id_salt(("flop report", &decision.title)),
-    );
+    let mut child = ui.new_child(UiBuilder::new().max_rect(list).id_salt((
+        "flop report",
+        &decision.title,
+        first,
+        detail.map(|g| &g.title),
+    )));
     child.shrink_clip_rect(list);
     child.spacing_mut().item_spacing.y = 0.;
     child.spacing_mut().scroll.floating = false;
     child.spacing_mut().scroll.bar_width = 6.;
     let height = (list.height() / 5.).floor().clamp(56., 74.);
     let mut open = None;
+    let rows = match (grouped, detail) {
+        (Some(s), _) => s.groups.len(),
+        (_, Some(g)) => g.rows.len(),
+        _ => picks.len(),
+    };
     ScrollArea::vertical()
         .auto_shrink([false, false])
-        .show_rows(&mut child, height, picks.len(), |ui, visible| {
+        .show_rows(&mut child, height, rows, |ui, visible| {
             for i in visible {
-                let row = report.map(|s| &s.rows[i]);
-                let flop = &data.catalog.boards[picks[i]];
                 let (_, tile) = ui.allocate_space(vec2(list.width() - 8., height));
-                let line = ui.new_child(UiBuilder::new().id_salt(flop.cards).max_rect(tile));
                 let y = tile.center().y;
                 if i % 2 == 1 {
                     ui.painter().rect_filled(tile, 8, WELL);
                 }
+                let launch = rect(area.right() - 86., y - 16., 74., 32.);
+                if let Some(s) = grouped {
+                    let g = &s.groups[i];
+                    let line = ui.new_child(UiBuilder::new().id_salt(&g.title).max_rect(tile));
+                    g.labels(ui, pos2(p.x + 6., y), reach, quality, &s.report);
+                    if let Some(mean) = &g.mean {
+                        mix(ui, y, mean);
+                    } else {
+                        label(ui, pos2(start, y), "No complete flops", 14., GOLD);
+                    }
+                    if button(&line, launch, "View", None) {
+                        focus = Some(i);
+                    }
+                    continue;
+                }
+                let index = detail.map_or(i, |g| g.rows[i]);
+                let row = report.map(|s| &s.rows[index]);
+                let flop = &data.catalog.boards[picks[index]];
+                let line = ui.new_child(UiBuilder::new().id_salt(flop.cards).max_rect(tile));
                 paint_board(ui, tile.with_min_y(y - 30.).with_max_y(y + 18.), flop);
                 let chance = pos2(p.x + 6., y + 18.);
                 label(ui, chance, percent(flop.probability), 12., MUTED);
@@ -186,7 +244,6 @@ pub(super) fn show(
                         GOLD
                     };
                     label(ui, pos2(quality, y), gap(m.gap_pct), 14., color);
-                    let launch = rect(area.right() - 86., y - 16., 74., 32.);
                     if !busy && button(&line, launch, "Open", None) {
                         open = Some(flop.cards);
                     }
@@ -201,5 +258,11 @@ pub(super) fn show(
                 }
             }
         });
+    if let Some(s) = results
+        && s.focus != focus
+    {
+        s.focus = focus;
+        ui.ctx().request_discard("Inspect texture boards");
+    }
     open
 }
