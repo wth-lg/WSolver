@@ -7,6 +7,7 @@ mod paint;
 mod range;
 mod saved;
 mod sizing;
+mod solutions;
 mod store;
 mod study;
 mod workspace;
@@ -203,13 +204,20 @@ impl Desk {
         let limits_changed =
             self.limits
                 .show(ui.ctx(), &mut self.setup, busy || self.report.is_some());
+        let range_summary = if !self.parents.is_empty() {
+            Some("Reached range")
+        } else if matches!(&self.state, State::Ready(s) if s.study.reopened) {
+            Some("Saved range")
+        } else {
+            None
+        };
         let (inputs_changed, options_changed) = form(
             ui,
             body,
             &mut self.setup,
             &mut self.editor,
             &mut self.sizing,
-            !self.parents.is_empty(),
+            range_summary,
         );
         let inputs_changed = inputs_changed || prior.is_some_and(|before| before != self.setup);
         if inputs_changed {
@@ -375,7 +383,7 @@ fn form(
     s: &mut Setup,
     editor: &mut Option<Editor>,
     sizing: &mut Option<sizing::Editor>,
-    reached: bool,
+    range_summary: Option<&str>,
 ) -> (bool, bool) {
     let x = r.left();
     let w = r.width();
@@ -446,7 +454,7 @@ fn form(
         let id = ui.make_persistent_id(name);
         // Keep long generated weights out of the galley until the user edits
         // them. The same focus ID opens the original, unabridged text field.
-        if reached
+        if let Some(summary) = range_summary
             && (96..=fields::INLINE_BYTES).contains(&text.len())
             && !ui.memory(|m| m.has_focus(id))
         {
@@ -457,13 +465,7 @@ fn form(
             });
             ui.painter().rect_filled(area, 7, WELL);
             outline(ui, area, 7, if open.hovered() { MINT } else { LINE });
-            heading(
-                ui,
-                area.left_center() + vec2(9., 0.),
-                "Reached range",
-                14.,
-                TEXT,
-            );
+            heading(ui, area.left_center() + vec2(9., 0.), summary, 14., TEXT);
             right(
                 ui,
                 area.right_center() - vec2(9., 0.),

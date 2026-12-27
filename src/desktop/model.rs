@@ -269,13 +269,24 @@ impl Setup {
     }
 
     pub fn solve(&self) -> Result<Study, String> {
+        self.study(None)
+    }
+
+    pub fn restore(&self, bytes: &[u8]) -> Result<Study, String> {
+        self.study(Some(bytes))
+    }
+
+    fn study(&self, snapshot: Option<&[u8]>) -> Result<Study, String> {
         let tree = self.tree()?;
         let board = self.cards()?;
         let entry = tree
             .decision(&self.line)
             .map_err(|_| LINE_UNAVAILABLE)?
             .index;
-        let solved = tree.solve()?;
+        let solved = match snapshot {
+            Some(bytes) => tree.restore(bytes)?,
+            None => tree.solve()?,
+        };
         let result = solved.solution();
         let decisions = result
             .nodes
@@ -283,6 +294,7 @@ impl Setup {
             .map(|node| Decision::new(&solved, node))
             .collect::<Result<_, _>>()?;
         Ok(Study {
+            reopened: snapshot.is_some(),
             entry,
             board,
             decisions,
@@ -320,6 +332,7 @@ pub fn display_chips(value: f32) -> String {
 }
 
 pub struct Study {
+    pub reopened: bool,
     pub entry: usize,
     pub solved: Arc<Solved>,
     pub board: Vec<Card>,
