@@ -6,7 +6,7 @@ shows how much a strategy depends on the hands and actions you give the solver.
 
 The original engine comparison and [Mac experiment](mac-experiment.md)
 are historical. They used the CLI at `0.1.0-alpha.1` (commit `25de672`).
-The workflow table below covers 0.2.0. Start with the
+The workflow table below covers 0.3.0. Start with the
 [Mac quick start](../README.md#mac-quick-start) or [local tools](local-tools.md).
 
 ## Why queens sometimes call
@@ -155,15 +155,15 @@ a drill. Select [Spot mode](https://help.gtowizard.com/how-to-use-the-trainer/),
 [EV loss](https://help.gtowizard.com/measure-performance/). The example assumes access to that preset.
 
 The middle column summarizes public workflows through December 2026. The last column
-updates the original CLI comparison with the local tools in WSolver 0.2.0.
+updates the original CLI comparison with the local tools in WSolver 0.3.0.
 These examples do not establish feature parity or identify GTO Wizard’s algorithms.
 
-| Study task | GTO Wizard documents | WSolver 0.2.0 |
+| Study task | GTO Wizard documents | WSolver 0.3.0 |
 | --- | --- | --- |
-| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Library lessons and saved setups. Study shows hand frequencies and EVs weighted by legal deals at the decision. |
-| Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | Study supports heads-up Hold’em from the flop through the river with custom sizes, strategy locks and no rake. |
-| Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Practice deals hands at the selected decision and tracks graded EV loss for the session. |
-| Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Review filters supported English PokerStars USD no-limit Hold’em cash hands. CLI `session` ranks selected heads-up postflop decisions with explicit ranges and exact actions. |
+| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Library saves setups and lines. Study weights action averages by legal deals. Equity’s Hold’em breakdown shows made hands and overlapping draws. |
+| Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | Study solves heads-up Hold’em without rake, with custom sizes and locks. Dealing another card starts a fresh solve. Tools → Cash river uses a separate serial trainer with optional capped rake and Stock or HS-15 discounts. |
+| Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Library → Start here teaches pot odds. Practice deals hands at the selected decision and tracks graded EV loss for the session. |
+| Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Review filters supported English PokerStars USD no-limit Hold’em cash hands. Review → Session and CLI `session` rank selected heads-up postflop decisions with explicit ranges and exact actions. |
 | Change player count | [Up to nine seats preflop](https://blog.gtowizard.com/introducing-multiway-preflop-solving/), [up to six reaching the flop in that model](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [three-way postflop solves](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/) | Tools and CLI [heads-up preflop](../examples/preflop.json) cover a raise, shove, call or folds. CLI [three-player solves](../examples/three.json) cover turn or river without locks. |
 | Change game or payout | [Four-card Omaha and tournament payout comparisons](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Equity compares Omaha high hands. Rust also offers a limited Omaha river solve. In Tools, compare tournament stacks or weigh a shove and call in chips and expected prizes. |
 
