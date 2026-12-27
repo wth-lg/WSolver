@@ -37,6 +37,7 @@ enum Game {
 enum Answer {
     Pair(Box<Report>),
     Multiway(table::Summary),
+    ExactLimit(u128),
     Cancelled,
 }
 
@@ -65,6 +66,7 @@ impl Job {
 pub struct Calculator {
     drafts: [Setup; 3],
     table: table::Draft,
+    sampling: table::Sampling,
     mode: Mode,
     editor: Option<(Editor, Setup)>,
     result: Option<Result<Answer, String>>,
@@ -99,6 +101,7 @@ impl Calculator {
         Self {
             drafts: [study.clone(), example(Game::Preflop), example(Game::Omaha)],
             table: table::Draft::preflop(),
+            sampling: table::Sampling::default(),
             mode: Mode::Pair(Game::Postflop),
             editor: None,
             result: None,
@@ -157,7 +160,8 @@ impl Calculator {
     fn start(&self, ctx: &Context) -> Result<Job, String> {
         let Mode::Pair(game) = self.mode else {
             let draft = self.table.snapshot()?;
-            return Ok(Job::start(ctx, move |stop| draft.calculate(stop)));
+            let sample = self.sampling.options();
+            return Ok(Job::start(ctx, move |stop| draft.calculate(stop, sample)));
         };
         let setup = &self.drafts[game as usize];
         if setup.board.len() + setup.oop.len() + setup.ip.len() > wsolver::MAX_INPUT_BYTES {

@@ -1,0 +1,206 @@
+mod panel;
+
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) struct Focus {
+    current: bool,
+    seat: Option<usize>,
+    facing: Option<bool>,
+    size: usize,
+}
+
+impl Default for Focus {
+    fn default() -> Self {
+        Self {
+            current: false,
+            seat: None,
+            facing: None,
+            size: 5,
+        }
+    }
+}
+
+impl Focus {
+    fn lines(
+        self,
+        study: &Study,
+        current: usize,
+    ) -> impl Iterator<Item = (usize, &Decision)> + Clone {
+        study
+            .decisions
+            .iter()
+            .enumerate()
+            .filter(move |&(i, node)| {
+                let player = study.solved.tree().decisions()[i].player;
+                let facing = node.actions.iter().any(|a| a.kind == Kind::Call);
+                (!self.current || i == current)
+                    && self.seat.is_none_or(|seat| seat == player)
+                    && self.facing.is_none_or(|value| value == facing)
+                    && node.line_probability > 0.
+                    && !node.hands.is_empty()
+            })
+    }
+
+    fn draw(self, study: &Study, current: usize, unit: f64) -> Option<(usize, usize)> {
+        // Decision already omits unavailable EVs. Normalize once across all
+        // visits so a partially available line keeps only its eligible mass.
+        weighted(
+            self.lines(study, current).flat_map(|(i, node)| {
+                node.hands
+                    .iter()
+                    .enumerate()
+                    .map(move |(h, hand)| ((i, h), node.line_probability * hand.deal_share))
+            }),
+            unit,
+        )
+    }
+}
+
+pub(super) struct Drill {
+    focus: Focus,
+    pub(super) node: usize,
+    number: usize,
+    pub(super) grades: Vec<Grade>,
+    // Even a History retry before the answer must restore the original question.
+    paused: Option<Deal>,
+}
+
+impl Drill {
+    pub(super) fn progress(&self, ui: &Ui, at: Pos2) {
+        let text = format!("Question {} of {}", self.number, self.focus.size);
+        heading(ui, at, text, 16., TEXT);
+        if self.paused.is_some() {
+            heading(ui, at + vec2(160., 0.), "Retry  ·  drill paused", 14., GOLD);
+        } else {
+            let step = (190. / self.focus.size as f32).min(30.);
+            for i in 0..self.focus.size {
+                let bar = rect(at.x + 160. + i as f32 * step, at.y - 3., step - 3., 6.);
+                ui.painter()
+                    .rect_filled(bar, 3, if i < self.grades.len() { MINT } else { LINE });
+            }
+        }
+    }
+
+    pub(super) fn next_label(&self) -> &'static str {
+        if self.paused.is_some() {
+            "Back to drill"
+        } else if self.number == self.focus.size {
+            "See results"
+        } else {
+            "Next question"
+        }
+    }
+}
+
+impl Practice {
+    pub(super) fn retry(&mut self, hand: usize) {
+        if let Some(drill) = &mut self.drill
+            && drill.paused.is_none()
+        {
+            drill.paused = self.deal;
+        }
+        self.deal = Some(Deal {
+            hand,
+            choice: None,
+            retry: true,
+        });
+    }
+
+    pub(super) fn advance(&mut self, study: &Study, current: usize) {
+        let Some(drill) = &mut self.drill else {
+            return self.next(&study.decisions[current]);
+        };
+        if let Some(original) = drill.paused.take() {
+            self.deal = Some(original);
+        } else if drill.number == drill.focus.size {
+            self.dialog = Some(drill.focus);
+        } else if let Some((node, hand)) = drill.focus.draw(study, current, random_unit()) {
+            drill.number += 1;
+            drill.node = node;
+            self.deal = Some(Deal::new(hand));
+        }
+    }
+
+    // The dialog edits the next set's focus, or offers the same focus again.
+    pub(super) fn show_dialog(&mut self, ui: &Ui, study: &Study, current: usize) {
+        let Some(focus) = &mut self.dialog else {
+            return;
+        };
+        let modal = panel::show(ui, study, current, focus, self.drill.as_ref());
+        if modal.inner
+            && let Some((node, hand)) = focus.draw(study, current, random_unit())
+        {
+            self.drill = Some(Drill {
+                focus: *focus,
+                node,
+                number: 1,
+                grades: vec![],
+                paused: None,
+            });
+            self.deal = Some(Deal::new(hand));
+        } else if modal.should_close() {
+            if self.drill.take().is_some() {
+                self.next(&study.decisions[current]);
+            }
+        } else {
+            return;
+        }
+        self.dialog = None;
+        ui.ctx().request_discard("Return to practice");
+    }
+}
+
+#[test]
+fn free_checks_follow_legal_pair_weights_even_with_missing_evs() {
+    let mut study = crate::desktop::model::Setup {
+        board: "Qs 9h 4d 2c 6s".into(),
+        oop: "AsAd,KhKc:0.5".into(),
+        ip: "AsAh,TsTd:0.5".into(),
+        ..Default::default()
+    }
+    .solve()
+    .unwrap();
+
+    // OOP AA vs IP AA is blocked. The three legal pairs are AA/TT (2),
+    // KK/AA (2), KK/TT (1). IP gets a free check only after OOP checks.
+    let root = &mut study.decisions[0];
+    let check = root
+        .actions
+        .iter()
+        .position(|a| a.kind == Kind::Check)
+        .unwrap();
+    let check_rate = |name| {
+        let hand = root.hands.iter().find(|h| class(h.cell()) == name).unwrap();
+        f64::from(hand.frequency[check])
+    };
+    let (aces, kings) = (check_rate("AA"), check_rate("KK"));
+    // Simulate unavailable action EVs for OOP kings at the root only.
+    root.hands.retain(|h| class(h.cell()) == "AA");
+    let expected = [2., 2. * kings, 2. * aces + kings];
+    let total: f64 = expected.iter().sum();
+    let focus = Focus {
+        facing: Some(false),
+        ..Default::default()
+    };
+    let mut draws = [0; 3];
+    for i in 0..10000 {
+        let (line, h) = focus
+            .draw(&study, 0, (f64::from(i) + 0.5) / 10000.)
+            .unwrap();
+        let bucket = match (line, class(study.decisions[line].hands[h].cell()).as_str()) {
+            (0, "AA") => 0,
+            (_, "AA") => 1,
+            (_, "TT") => 2,
+            _ => panic!("unexpected hand"),
+        };
+        draws[bucket] += 1;
+    }
+    eprintln!(
+        "weighted draws {draws:?}, expected {:?}",
+        expected.map(|mass| mass * 10000. / total)
+    );
+    for (count, mass) in draws.into_iter().zip(expected) {
+        assert!((f64::from(count) - mass * 10000. / total).abs() <= 1.);
+    }
+}

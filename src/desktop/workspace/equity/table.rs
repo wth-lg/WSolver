@@ -1,7 +1,9 @@
-//! The exact table shares Equity's single job slot, but keeps its own inputs.
+//! Both methods share the table draft and Equity's single job slot.
+mod sampling;
 use super::*;
 use chop_solver::cards::{Card, card_name, parse_board};
-use equity::multiway::{self, MAX_DEALS};
+use equity::multiway::{self, MAX_DEALS, sample};
+pub(super) use sampling::Sampling;
 
 const COLORS: [Color32; 9] = [
     MINT,
@@ -21,9 +23,13 @@ pub(super) struct Draft {
     ranges: Vec<String>,
 }
 
+enum Run {
+    Exact(multiway::Estimate, multiway::Report),
+    Sample(sample::Report, usize),
+}
+
 pub(super) struct Summary {
-    estimate: multiway::Estimate,
-    report: multiway::Report,
+    run: Run,
     cards: Vec<Option<[Card; 2]>>,
 }
 
@@ -57,16 +63,25 @@ impl Draft {
         Ok(self.clone())
     }
 
-    pub(super) fn calculate(self, cancel: &AtomicBool) -> Result<Answer, String> {
+    pub(super) fn calculate(
+        self,
+        cancel: &AtomicBool,
+        sampling: Option<sample::Options>,
+    ) -> Result<Answer, String> {
         let ranges: Vec<_> = self.ranges.iter().map(String::as_str).collect();
         let cards = self.explicit_hands()?;
+        if let Some(options) = sampling {
+            let Some(report) = sample::calculate(&self.board, &ranges, options, cancel)? else {
+                return Ok(Answer::Cancelled);
+            };
+            return Ok(Answer::Multiway(Summary {
+                run: Run::Sample(report, options.threads),
+                cards,
+            }));
+        }
         let estimate = multiway::estimate(&self.board, &ranges)?;
         if estimate.candidate_deals > MAX_DEALS as u128 {
-            return Err(format!(
-                "{} candidate deals exceed the {} limit. Narrow the ranges to specific hands like AcAh. Adding board cards also reduces the work before the river.",
-                count(estimate.candidate_deals),
-                count(MAX_DEALS as u128)
-            ));
+            return Ok(Answer::ExactLimit(estimate.candidate_deals));
         }
         let options = multiway::Options {
             max_deals: MAX_DEALS,
@@ -76,8 +91,7 @@ impl Draft {
             return Ok(Answer::Cancelled);
         };
         Ok(Answer::Multiway(Summary {
-            estimate,
-            report,
+            run: Run::Exact(estimate, report),
             cards,
         }))
     }
@@ -190,31 +204,64 @@ impl Calculator {
         let r = main.shrink(18.);
         let p = r.left_top();
         heading(ui, p + vec2(0., 17.), "Multiway Hold’em", 23., TEXT);
-        right(ui, r.right_top() - vec2(283., -17.), "Examples", 14., MUTED);
-        for (i, name) in ["AA vs KK vs QQ", "Weighted turn"].into_iter().enumerate() {
+        for (i, name) in ["Exact", "Sample"].into_iter().enumerate() {
+            let sample = i == 1;
+            let active = sample == self.sampling.enabled;
+            let area = rect(p.x + 88. * i as f32, p.y + 46., 81., 32.);
             if button(
                 ui,
-                rect(r.right() - 270. + i as f32 * 139., p.y, 131., 34.),
+                area,
                 name,
-                None,
-            ) {
-                self.table = if i == 0 {
-                    Draft::preflop()
-                } else {
-                    Draft::turn()
+                active.then_some(if sample { GOLD } else { MINT }),
+            ) && !active
+            {
+                self.sampling.enabled = sample;
+                self.invalidate(true);
+                ui.ctx().request_discard("Changed equity method");
+            }
+        }
+        let sampling = self.sampling.enabled;
+        let first = rect(r.right() - 285., p.y, 138., 34.);
+        let second = rect(r.right() - 139., p.y, 139., 34.);
+        right(
+            ui,
+            first.left_center() - vec2(12., 0.),
+            if sampling { "Example" } else { "Examples" },
+            14.,
+            MUTED,
+        );
+        if sampling {
+            if button(ui, first, "Broad preflop", None) {
+                self.table = Draft {
+                    board: String::new(),
+                    ranges: ["22+,A2s+,KTs+,AQo+", "55+,AT+,KQs:0.5", "88+,AJs+,AKo"]
+                        .map(String::from)
+                        .into(),
                 };
                 self.invalidate(true);
             }
+            if self.sampling.settings(ui, second) {
+                self.invalidate(true);
+            }
+        } else {
+            if button(ui, first, "AA vs KK vs QQ", None) {
+                self.table = Draft::preflop();
+                self.invalidate(true);
+            }
+            if button(ui, second, "Weighted turn", None) {
+                self.table = Draft::turn();
+                self.invalidate(true);
+            }
         }
-        label(
+        right(
             ui,
-            p + vec2(0., 53.),
-            "Exact showdown   ·   One shared pot   ·   No betting, rake or side pots",
+            r.right_top() + vec2(0., 62.),
+            "One shared pot   ·   No betting, rake or side pots",
             14.,
             MUTED,
         );
         ui.painter()
-            .hline(r.x_range(), p.y + 74., Stroke::new(1., LINE));
+            .hline(r.x_range(), p.y + 89., Stroke::new(1., LINE));
 
         if self.table.form(ui, setup) {
             self.invalidate(false);
@@ -226,19 +273,54 @@ impl Calculator {
                 self.result = Some(Ok(Answer::Cancelled));
             }
         } else {
-            let title = if matches!(self.result, Some(Ok(Answer::Multiway(_)))) {
+            let title = if sampling {
+                "Run sample"
+            } else if matches!(self.result, Some(Ok(Answer::Multiway(_)))) {
                 "Recalculate"
             } else {
                 "Calculate equity"
             };
-            if button(ui, action, title, Some(MINT)) {
+            if button(ui, action, title, Some(if sampling { GOLD } else { MINT })) {
                 self.invalidate(true);
             }
         }
         self.poll(ui.ctx());
-        let body = r.with_min_y(p.y + 88.);
+        let body = r.with_min_y(p.y + 102.);
         if let Some(Ok(Answer::Multiway(data))) = &self.result {
             data.show(ui, body);
+            return;
+        }
+        if let Some(Ok(Answer::ExactLimit(candidates))) = &self.result {
+            let area = body
+                .shrink2(vec2(24., 0.))
+                .with_min_y(body.center().y - 98.);
+            heading(ui, area.min, "Exact limit reached", 22., GOLD);
+            paragraph(
+                ui,
+                area.with_min_y(area.top() + 35.),
+                format!(
+                    "This table has {} candidate deals. Exact counts up to {}. Narrow the ranges or add board cards to reduce the work.",
+                    count(*candidates),
+                    count(MAX_DEALS as u128)
+                ),
+                TEXT,
+            );
+            paragraph(
+                ui,
+                area.with_min_y(area.top() + 110.),
+                "Sample estimates the same table from random deals. Your board and ranges stay in place.",
+                MUTED,
+            );
+            if button(
+                ui,
+                rect(area.left(), area.top() + 166., 196., 40.),
+                "Sample these ranges",
+                Some(GOLD),
+            ) {
+                self.sampling.enabled = true;
+                self.invalidate(true);
+                ui.ctx().request_discard("Requested an estimate");
+            }
             return;
         }
         let (title, note, color) = match &self.result {
@@ -251,10 +333,20 @@ impl Calculator {
                 "Your latest inputs will run next.",
                 MINT,
             ),
+            _ if self.busy() && sampling => (
+                "Sampling deals…",
+                "Drawing weighted hands and skipping shared cards. Cancel discards this run.",
+                GOLD,
+            ),
             _ if self.busy() => (
                 "Counting legal deals…",
                 "Checking each possible board. You can cancel at any time.",
                 MINT,
+            ),
+            _ if sampling => (
+                "Ready to estimate",
+                "Choose Run sample to estimate this table. Change the target, attempt limit, seed or workers in Sample settings.",
+                GOLD,
             ),
             _ => (
                 "Ready to compare",
@@ -305,23 +397,52 @@ fn count(value: u128) -> String {
     out
 }
 
-fn pct(p: f64) -> String {
-    if p > 0. && p < 0.000001 {
-        "<0.0001%".into()
+fn pct(p: f64, places: usize) -> String {
+    let percent = p * 100.;
+    let unit = 10_f64.powi(-(places as i32));
+    if percent > 0. && percent < unit {
+        format!("<{unit}%")
+    } else if places < 4 && percent < 100. && percent > 100. - unit {
+        format!(">{:.*}%", places, 100. - unit)
     } else {
-        format!("{:.4}%", p * 100.)
+        format!("{percent:.places$}%")
     }
 }
 
 impl Summary {
     fn show(&self, ui: &Ui, r: Rect) {
+        let (board, players, r, places) = match &self.run {
+            Run::Exact(estimate, report) => {
+                exact_counts(ui, r, estimate, report);
+                (
+                    &report.board,
+                    &report.players,
+                    r.with_max_y(r.bottom() - 123.),
+                    4,
+                )
+            }
+            Run::Sample(report, threads) => {
+                let (area, digits) = sampling::stats(ui, r, report, *threads);
+                (&report.board, &report.players, area, digits)
+            }
+        };
         let left = r.left();
         let right_edge = r.right();
-        let n = self.report.players.len();
+        let n = players.len();
         let mut top = r.top();
-        if r.height() >= 233. + 36. * n as f32 {
-            heading(ui, pos2(left, top + 16.), "Share of the pot", 18., TEXT);
-            if self.report.board.is_empty() {
+        if r.height() >= 110. + 36. * n as f32 {
+            heading(
+                ui,
+                pos2(left, top + 16.),
+                if matches!(self.run, Run::Sample(..)) {
+                    "Estimated pot share"
+                } else {
+                    "Share of the pot"
+                },
+                18.,
+                TEXT,
+            );
+            if board.is_empty() {
                 right(
                     ui,
                     pos2(right_edge, top + 16.),
@@ -330,7 +451,7 @@ impl Summary {
                     MUTED,
                 );
             }
-            for (i, &c) in self.report.board.iter().rev().enumerate() {
+            for (i, &c) in board.iter().rev().enumerate() {
                 card(
                     ui,
                     rect(right_edge - 29. - i as f32 * 35., top - 2., 29., 38.),
@@ -338,7 +459,7 @@ impl Summary {
                 );
             }
             let mut x = left;
-            for (i, player) in self.report.players.iter().enumerate() {
+            for (i, player) in players.iter().enumerate() {
                 let w = player.equity() as f32 * r.width();
                 ui.painter()
                     .rect_filled(rect(x, top + 52., w, 12.), 3, COLORS[i]);
@@ -358,8 +479,8 @@ impl Summary {
             right(ui, pos2(x, top + 13.), name, 14., MUTED);
         }
         top += 30.;
-        let step = ((r.bottom() - top - 123.) / n as f32).min(88.);
-        for (i, player) in self.report.players.iter().enumerate() {
+        let step = ((r.bottom() - top) / n as f32).min(88.);
+        for (i, player) in players.iter().enumerate() {
             let area = rect(left, top + i as f32 * step, r.width(), step - 4.);
             let y = area.center().y;
             ui.painter().rect_filled(area, 7, WELL);
@@ -380,7 +501,7 @@ impl Summary {
             ui.painter().text(
                 pos2(equity, y),
                 Align2::RIGHT_CENTER,
-                pct(value),
+                pct(value, places),
                 bold(if step > 50. { 18. } else { 16. }),
                 COLORS[i],
             );
@@ -388,52 +509,56 @@ impl Summary {
                 .into_iter()
                 .zip([player.win, player.tie, player.tie_share])
             {
-                right(ui, pos2(x, y), pct(value), 15., TEXT);
+                right(ui, pos2(x, y), pct(value, places), 15., TEXT);
             }
         }
-        let foot = r.bottom() - 83.;
-        label(
-            ui,
-            pos2(left, foot - 23.),
-            "Equity = wins + split share. In a three-way tie, each winner gets a third of the pot.",
-            14.,
-            MUTED,
-        );
-        ui.painter().hline(r.x_range(), foot, Stroke::new(1., LINE));
-        for (i, (name, value)) in [
-            ("Candidate deals", self.estimate.candidate_deals),
-            ("Legal hand sets", self.report.legal_tuples as u128),
-            ("Boards per set", self.estimate.boards_per_tuple as u128),
-            ("Legal deals", self.report.deals as u128),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = left + r.width() * i as f32 / 4.;
-            if i >= 2 {
-                heading(
-                    ui,
-                    pos2(x - 30., foot + 40.),
-                    if i == 2 { "×" } else { "=" },
-                    17.,
-                    MUTED,
-                );
-            }
-            label(ui, pos2(x, foot + 20.), name, 13., MUTED);
+    }
+}
+
+fn exact_counts(ui: &Ui, r: Rect, estimate: &multiway::Estimate, report: &multiway::Report) {
+    let left = r.left();
+    let foot = r.bottom() - 83.;
+    label(
+        ui,
+        pos2(left, foot - 23.),
+        "Equity = wins + split share. In a three-way tie, each winner gets a third of the pot.",
+        14.,
+        MUTED,
+    );
+    ui.painter().hline(r.x_range(), foot, Stroke::new(1., LINE));
+    for (i, (name, value)) in [
+        ("Candidate deals", estimate.candidate_deals),
+        ("Legal hand sets", report.legal_tuples as u128),
+        ("Boards per set", estimate.boards_per_tuple as u128),
+        ("Legal deals", report.deals as u128),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = left + r.width() * i as f32 / 4.;
+        if i >= 2 {
             heading(
                 ui,
-                pos2(x, foot + 42.),
-                count(value),
+                pos2(x - 30., foot + 40.),
+                if i == 2 { "×" } else { "=" },
                 17.,
-                if i == 3 { MINT } else { TEXT },
+                MUTED,
             );
         }
-        label(
+        label(ui, pos2(x, foot + 20.), name, 13., MUTED);
+        heading(
             ui,
-            pos2(left, foot + 72.),
-            "Counts ignore weights. Board cards are removed first. Legal deals also exclude shared cards.",
-            13.,
-            MUTED,
+            pos2(x, foot + 42.),
+            count(value),
+            17.,
+            if i == 3 { MINT } else { TEXT },
         );
     }
+    label(
+        ui,
+        pos2(left, foot + 72.),
+        "Counts ignore weights. Board cards are removed first. Legal deals also exclude shared cards.",
+        13.,
+        MUTED,
+    );
 }
