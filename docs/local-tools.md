@@ -42,6 +42,39 @@ Choose **Grid** to browse the whole range. Switch back to **Table** to
 follow the selected hand on the same line without solving again.
 Ordinary solves and reopened solutions start in **Grid**.
 
+## Walk the betting tree
+
+1. Open **Study** on a fresh launch. The default river is `Qs 9h 4d 2c 7s`
+   with 12 bb in the pot. If you changed the setup, **Example** restores it.
+2. Choose **Tree → Check → Bet 6 bb**. Read **Reach** on the right.
+   About **29.37%** of legal deals follow this line from the river start
+   under the solved strategies. The pot now holds 18 bb.
+3. **Call 6 bb** shows **49.38%**. That’s how often the first player calls
+   *once here*, across hands that reached this point. Use **Open in Study**
+   to inspect one hand’s mix. **Close** leaves the current decision alone.
+
+### Copy ranges
+
+In **Tree**, select the same branch and choose **Copy ranges** or press
+**R**. Preview both seats. **Copy OOP** puts the out-of-position range on
+the system clipboard. Paste it somewhere private before **Copy IP**
+replaces it with the in-position range. Escape returns to the branch.
+
+The text preserves exact suits. Each hand’s starting weight is multiplied
+by the frequencies of **that player’s** earlier actions with it. In this run,
+`2h2d` started at 1 and checked about 2.67% of the time. Its entry was
+`2h2d:0.026652861`. IP’s bet frequency affects only IP’s weights.
+The board removes conflicting hands. A positive weight stays in the
+copy even when all opposing hands block it and its
+[deal share](#compare-ranges) is zero.
+
+Paste each list into its matching [setup field](#set-up-a-different-spot)
+on the same board. A new solve starts a new game. The copy carries no pot,
+action history or locks. Weights round to Study’s `f32` precision. Copying
+requires a reached decision and **Target met**. It stops if either list
+exceeds 32 KiB or a positive hand or legal pair would round to zero.
+Compact may reject very uneven weights.
+
 ## Compare hand groups
 
 Under **Library → Guided spots**, **Essentials** includes **Catch a bluff**,
@@ -182,6 +215,38 @@ each a unique name (1–32 characters, case insensitive, no leading or
 trailing spaces or line breaks). Only the name, scope, seat, action filter
 and question count are saved. [History](#read-practice-progress) records
 answers separately. Saving answers requires **Save on Mac**.
+
+## Review a rare decision
+
+Why can a frequent call cost more than folding? Try this editable river
+with the default **Native** solver and **Target gap (%)** of `0.1`.
+
+1. In **Study**, enter `Kc Td 7h 4s 2c`, **Pot (bb)** `10` and
+   **Effective stack (bb)** `40`. Set **Out of position** to
+   `AhAd,KhKs,QcQd,3d3s:0.5,6c6s` and **In position** to `QhQs`.
+2. Open **Advanced sizes**. Enter `33,50,100` under **Bets** for both
+   players. Set **Raise cap per street** to **1**. Give each player
+   **Raises** of `3x` and switch both to **All-in on**. Choose
+   **Apply → Solve spot**.
+3. Choose **Tree → Check → Bet 5 bb → Raise to 15 bb → Open in Study**.
+   The pot holds 30 bb. You already bet 5, so matching 15 costs 10.
+4. Choose **Practice → Call 10 → History → Details**. Compare **Line reach
+   from street start** with **Hand mix**. The strategy reaches this decision
+   about once in 4.83 million deals. Once here, it calls with queens
+   66.6% of the time.
+
+Read expected value (EV) from the river start. Folding costs the 5 bb
+already committed. Calling is worth −10.153 bb against this strategy,
+**5.153 bb worse** than folding. The solve met its target at **0.043%
+of the starting pot**. That [gap](README.md#does-cfr-find-an-equilibrium)
+averages the two players’ best-response gains across the game. It gives
+no error bound for a single hand. Rare lines carry little weight and
+their values can shift with the solve settings.
+
+For an earlier answer, open **Practice → History → Answers** and choose
+**Details** beside the row. It keeps the original line, cards and prices
+in this window even after you change spots. [Retry](#retry-a-practice-mistake)
+requires the same decision in the same solve.
 
 ## Read Practice progress
 
@@ -529,8 +594,11 @@ in the betting line or prices.
 
 History keeps up to 200 recent answers in memory. **Save on Mac** and
 **Clear history** apply to the entire list, including hidden rows.
-Saving to `~/Library/Application Support/WSolver/practice.json` is off by
-default. **Reset session** leaves History intact.
+Saving is off by default. If enabled, the unencrypted file
+`~/Library/Application Support/WSolver/practice.json` keeps the board,
+cards, position, choice and grade, including any graded loss. Saved rows
+reopen as **Summary** and **Review only**. The detailed strategy stays in
+memory. **Reset session** leaves History intact.
 
 ## Review a session
 
@@ -1083,6 +1151,47 @@ and faces an 8-chip call into 13.
 The independent chip model assumes equal skill at one table. Try another
 payout in **Edit setup**. List prizes highest first. Unpaid places default
 to zero.
+
+## Price a knockout
+
+Open **Tools → Tournament ICM → Bounties**. Choose **Reset example**.
+Seat 1 covers Seat 2. Each risks 80 chips, and Seat 3 sits out.
+The independent chip model (ICM) estimates regular prizes from stacks.
+
+| Field | Example |
+| --- | --- |
+| Chip stacks | `120,80,100` |
+| Regular prizes | `120,60` |
+| Whole bounties | `30,20,50` |
+
+1. Keep **50/50 PKO** and **Proportional**. Choose **Seat 1 wins**.
+   Seat 2’s bounty of 20 pays 10 cash. The other 10 raises Seat 1’s
+   bounty from 30 to 40. **Claimable** is now 20 for knocking out Seat 1.
+2. Read Seat 1’s **Total** of 170. Regular prizes contribute 100 and
+   cash adds 10. Seat 1 holds 200 of 300 chips, so the model projects
+   two thirds of the remaining 90 in bounties, or 60. Seat 1’s bounty
+   of 40 is already in that pool.
+3. Choose **Seat 2 wins**. Seat 1 keeps 40 chips. Both survive, so no
+   bounty pays out. Seat 1’s total falls to 42.47619.
+4. Switch to **Cash only**. This keeps regular prizes and immediate
+   bounty cash, dropping projected receipts from all three outcomes.
+
+| Seat 1 | Before | Win | Loss | Win rate to break even |
+| --- | ---: | ---: | ---: | ---: |
+| Proportional | 108.727273 | 170 | 42.47619 | 51.9519% |
+| Cash only | 68.727273 | 110 | 29.142857 | 48.9560% |
+
+The rate is (before − loss) / (win − loss). **Cash only** reduces the
+cost of losing from 66.25 to 39.58 prize units. Winning still earns 10 cash,
+so you need fewer wins to break even. Try **Fixed KO** to pay the full
+bounty in cash. The champion collects both final bounties in either format.
+
+Enter 2–10 positive stacks, prizes highest first and one whole bounty per
+seat. Use the same units for prizes and bounties. Exclude earlier winnings.
+Each list accepts up to 100 bytes. The price assumes equal skill, no posts
+and no ties. Future receipts depend on chip share alone. This estimates
+the win rate you need without predicting your cards or how anyone plays.
+For a preflop game with posts, see the [Rust example](#train-with-bounties).
 
 ## Estimate prizes in a large field
 
@@ -1762,3 +1871,24 @@ benefit when another player busts.
 Read each seat’s gain from changing strategy alone in that model’s units.
 A missed target means the result is still an estimate. Small gains do
 not prove convergence in the general-sum tournament game.
+
+### Train with bounties
+
+From a source checkout, run the example in `src/icm/shove/bounty.rs`.
+
+```sh
+cargo test --release --locked --doc solve_with_bounties
+```
+
+`wsolver::icm::shove::Spot::solve_with_bounties` is available in Rust only.
+It trains a shover and a caller. In the [same knockout](#price-a-knockout)
+with posts of 5 and 10 included in the stacks, the shover loses about
+3.801 expected prize units by folding and gains 61.273 by winning at
+showdown. Both changes start **before posting**. A tie returns the posts.
+
+Use `Utility::Icm` for regular prizes. Pass a whole bounty per seat to
+the method. Each post must be nonnegative and below the smaller active
+stack. Only the two active seats get cards. Other stacks affect prizes.
+Read each player’s gain separately in prize units per legal deal.
+Idle players can benefit from an elimination, so the gains alone
+cannot certify an equilibrium.
