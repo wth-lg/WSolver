@@ -16,7 +16,7 @@ enum Answer {
     Half,
 }
 
-pub(super) fn show(ui: &Ui, start: bool, busy: bool) -> bool {
+pub(in crate::desktop) fn show(ui: &Ui, start: bool, busy: bool) -> bool {
     let id = ui.make_persistent_id("first lesson");
     let mut step = if start {
         Step::Hand
@@ -146,7 +146,7 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
                 paragraph(
                     ui,
                     rect(p.x + 224., y + 3., 410., 42.),
-                    "Study opens at this bet. Then choose Practice and try Fold or Call 10 to see your grade.",
+                    "Solving replaces your current Study setup. Then try Fold or Call 10 in Practice to see your grade.",
                     TEXT,
                 );
                 return button(ui, next, "Solve in Study", Some(MINT));
@@ -240,9 +240,18 @@ fn question(ui: &Ui, r: Rect, answer: &mut Option<Answer>) {
     paragraph(ui, r.with_min_y(p.y + 311.), text, TEXT);
 }
 
-fn table(ui: &Ui, r: Rect) {
+fn pair(a: &str, b: &str) -> [Card; 2] {
+    [a, b].map(|s| parse_card(s).expect("lesson card"))
+}
+
+pub(in crate::desktop) fn cards() -> (&'static [Card], [Card; 2]) {
     static BOARD: std::sync::LazyLock<Vec<Card>> =
         std::sync::LazyLock::new(|| (CATCH.spot)().cards().expect("lesson board"));
+    (&BOARD, pair("Qd", "Qc"))
+}
+
+fn table(ui: &Ui, r: Rect) {
+    let (board, queens) = cards();
     let p = ui.painter();
     p.rect_filled(r, 14, WELL);
     let x = r.center().x;
@@ -262,7 +271,6 @@ fn table(ui: &Ui, r: Rect) {
             card(ui, rect(start + i as f32 * 52., y + top, 44., 60.), c);
         }
     };
-    let pair = |a: &str, b: &str| [a, b].map(|s| parse_card(s).expect("lesson card"));
     center(22., "Opponent  ·  bets 10 bb", TEXT);
     cards(x - 77., 42., &pair("Kh", "Ks"));
     cards(x + 77., 42., &pair("3d", "3s"));
@@ -282,7 +290,7 @@ fn table(ui: &Ui, r: Rect) {
         rgb(22, 69, 70),
     );
     center(161., "Pot  20 bb", TEXT);
-    cards(x, 178., &BOARD);
-    cards(x, 263., &pair("Qd", "Qc"));
+    cards(x, 178., board);
+    cards(x, 263., &queens);
     center(342., "You  ·  10 bb to call", MINT);
 }

@@ -1,9 +1,34 @@
 # Local tools
 
-Start with the [Mac quick start](../README.md#mac-quick-start).
-Try the examples in the app,
+On **Home**, choose **Start lesson** for the [first hand](../README.md#mac-quick-start)
+or **Resume Study** to return to the current spot. The **Home** button
+is under the WSolver name. You can also
 [run the bundled commands in Terminal](#replay-a-history-and-review-a-choice)
 or [build the Rust examples](#rust-examples) from source.
+
+## Compare ranges
+
+What changes when one player holds an ace the other player needs?
+
+1. Choose **Home → Resume Study**. Start from the default spot. If you’ve
+   changed it, choose **Example** to reset it. Keep the 12 bb pot, 36 bb
+   stack, bets of 50% and 100% of the pot, and 0.1% target gap.
+2. Set the board to `Qs 9h 4d 2c 6s`. Under **Out of position** (OOP),
+   enter `AsAd,KhKc:0.5`. Under **In position** (IP), enter `AsAh,TsTd:0.5`.
+   Choose **Solve spot** and select **AA** at **River start**.
+3. Check **Deal share**. The shared ace of spades rules out `AsAd` against
+   `AsAh`. That leaves `AsAd` against tens (weight 0.5) and kings against
+   either hand (0.5 + 0.25). So `AsAd` accounts for **0.5 / 1.25 = 40%**
+   of legal deals.
+4. Choose **Bet 12 bb → Compare ranges**. Select `AsAd` on the OOP side.
+   In the **Call 12** row, compare **All deals** (3.9841%) with
+   **Given AsAd** (0.0075%). Only the tens can face those aces.
+   The mix changes because of which hands remain possible. IP still
+   plays each hand without seeing OOP’s cards.
+
+This bet occurs on about 0.23% of deals in the example. Frequencies on
+rare lines can vary with the target gap. Study averages and Practice
+deals account for card removal and both players’ actions.
 
 ## Deal a river in Study
 
@@ -32,6 +57,27 @@ The `6h` and `Jh` do both, so **8 + 9 − 2 = 15** distinct next cards.
 These completions ignore the opponent’s cards and can still lose.
 Equity uses both ranges and all legal runouts, splitting ties. Here the
 first hand has 56.26% equity.
+
+## Read recorded results
+
+Choose **Home → Review hands → Results** with the three sample hands.
+If you need to restore them, **Examples** replaces the current list.
+The running net ends at **−$1.95** but **+16.5 bb**. Why?
+
+| Hand | Big blind | Net in dollars | Net in big blinds |
+| --- | ---: | ---: | ---: |
+| #101 | $0.10 | +$2.85 | +28.5 |
+| #102 | $0.10 | −$0.30 | −3 |
+| #103 | $0.50 | −$4.50 | −9 |
+
+Losing nine blinds at the higher stakes costs more dollars than the
+first two hands earned. **Results** subtracts what you put in after
+returns from what you collected. It counts the hands that match your
+filter and converts each net using that hand’s big blind. **Session**
+estimates EV loss from your chosen ranges.
+
+Select **#103** in the chart or list to replay it. Choose **Reveal result**
+to see who collected the pot. Unreported opponent cards stay unknown.
 
 ## Review a session
 
@@ -132,15 +178,6 @@ the grid. Use **Erase** or drag with the right mouse button to remove hands.
 when the spot changes. **Cancel** or Escape discards the draft. Choose
 **Solve spot** to calculate a new strategy or **Example** to start over.
 
-To see card removal in **Study**, set the board to `Qs 9h 4d 2c 6s`.
-Enter `AsAd,KhKc:0.5` under **Out of position** and `AsAh,TsTd:0.5`
-under **In position**. Choose **Solve spot** and select **AA** at the start.
-
-**Deal share** shows 40% for `AsAd`. The shared ace of spades rules out
-`AsAh`, leaving only `TsTd` (weight 0.5). The kings pair with either hand
-(0.5 + 0.25). That gives `AsAd` 0.5 of the 1.25 total weight. Later, Study
-averages and Practice deals also reflect both players’ previous actions.
-
 Study and Practice cover heads-up no-limit Hold’em from the flop, turn
 or river. **Simple** offers one or two bet sizes, half-pot bets on later
 streets and no raises. **Advanced sizes** lets each seat use different
@@ -161,6 +198,44 @@ exploitability as a percentage of the starting pot. A time or iteration
 stop means the target was missed. Time is checked between iterations.
 Setup and final evaluation can add time. The app uses memory beyond the
 tree budget.
+
+## Follow three players
+
+Choose **Home → More tools → Three-way**. To reload the
+[river example](../examples/three.json), choose **Example → Solve three-way**.
+The pot holds 20 bb. The three players have 60, 25 and 90 bb behind.
+
+1. Seat 1 checks `KhKc` about 65.34% of the time. Choose **Check** to
+   see Seat 2’s decision with `AcQc`.
+2. Choose **Check** again to reach Seat 3 with `JdJc`. A third check
+   ends the betting. Choose **Bet 10** to see Seat 1 respond instead.
+
+Each **Gain** measures how much that seat alone could improve against
+the other two strategies, as a percentage of the starting pot. The
+target applies to the mean. Inspect each gain because a small mean
+can hide a larger one. Meeting the target does not prove equilibrium.
+
+All three players contest the starting pot. There are no prior side pots,
+raises or rake. On a four-card board, the action buttons follow the turn.
+The values include future rivers.
+
+## Price an Omaha bluff
+
+Choose **Home → More tools → Omaha river → Pot bluff**. Only the player
+in position can bet. After the forced check, `QcJs9s8c` plays `Qc Js`
+with `Kc Td 7h` for high card. Omaha high requires exactly two of your
+four cards and three from the board.
+
+- A 100-chip bluff risks 100 to win 100. It breaks even if queens fold
+  half the time. This hand bluffs about half the time.
+- Choose **Bet 100**. Queens beat the bluff and lose to three kings.
+  The call costs 100 for a final pot of 300. Queens need one win in
+  three to break even and call about half the time in this solve.
+
+Try **Capped bets**. The 60-chip stack turns the 75% and 100% bets into
+one all-in. The board blocks a hand containing `Kc`. Two more pairings
+share a card, leaving seven legal pairs. Both examples are heads-up
+river games without raises or rake.
 
 ## More Mac examples
 
@@ -256,6 +331,46 @@ ranges and a thread count. Three legal matchups remain after card removal.
 Each lookup covers all 1,712,304 boards for that matchup. Zero new
 evaluations means the exact counts came from the local table.
 
+### Settle a preflop table
+
+```sh
+cargo run --release --locked --example preflop_table
+```
+
+With stacks of 5, 10 and 15 chips, the button shoves for 5. The small
+blind calls, the big blind shoves for 15 and the small blind calls for
+10 total. The example assigns ranks `[3, 2, 1]` in seat order. Higher ranks win.
+The button wins the 15-chip main pot. The small blind wins the 10-chip
+side pot. The big blind gets 5 uncalled chips back. Net changes are
+`[+10, 0, −10]`.
+
+This example settles a specified line exactly. It trains no strategy.
+The tree supports 2–9 seats, integer chips and up to eight raises, each
+with up to four raise targets plus an optional all-in. Each stack must
+cover its full ante and assigned blind. Supply one rank per seat at
+settlement, even if players still have chips. Play stops preflop without
+rake. The example allows 1,000 nodes. The library limit is 262,144.
+
+### Split a pot among several players
+
+```sh
+cargo run --release --locked --example multiway_equity
+cargo run --release --locked --example multiway_equity -- '' AsAh KdKc QdQc
+```
+
+Give a board followed by 2–9 Hold’em ranges. Use `''` before the flop
+or give three, four or five board cards. The default turn has five legal
+sets of hands and 42 possible rivers each, for 210 completed deals.
+The second command gives aces 67.23% equity over 1,370,754 boards.
+
+Each legal deal gets the product of its hand weights. Equity includes
+each winner’s share of ties in one pot without betting, side pots or rake.
+The example uses two workers and allows 2 million candidate deals.
+The library allows 1–64 workers and up to 20 million candidates.
+The estimate removes hands blocked by the board and counts all possible
+board completions. Hands that overlap between seats still count against
+the limit. Narrow the ranges if the estimate is too high.
+
 ### Compare weighted ranges at showdown
 
 ```sh
@@ -305,6 +420,23 @@ The last command restricts strategy to three cards while keeping all rivers
 for equity. Only solves that reach the target enter the weighted strategy
 average. Check the share of deals covered before comparing averages.
 
+### Check card removal on the river
+
+```sh
+cargo run --release --locked --example distribution
+cargo run --release --locked --example river_values
+```
+
+`distribution` uses the [shared ace](#compare-ranges) with a different
+betting rule. Only aces bet, always 5.25 into 10. The bet occurs on 40%
+of deals. Facing that bet, IP must hold tens because the other hand
+shares the ace of spades.
+
+`river_values` checks win, tie and loss weights and showdown values
+against direct enumeration with 1,081 hands per seat. It times updates
+for one seat on a prepared river, including a separate fold case.
+Those timings exclude setup and the pairwise check.
+
 ### Compare river training schedules
 
 ```sh
@@ -333,11 +465,14 @@ cargo run --release --locked --example tournament -- 50,30,20 60,40 1 2
 
 `plo_river` solves heads-up Omaha high with four hole cards. It allows
 checks, bets up to the pot or remaining stack, folds and calls. There are
-no raises or rake. In the first spot the first player must check. The
-weak hand should bluff about half the time and the player facing the bet
-should call about half the time. The gap measures the average gain from
-a best response as a percentage of the pot in this tree.
-Only `Target` means the solve met its goal.
+no raises or rake. It runs both [Omaha river examples](#price-an-omaha-bluff).
+The gap measures the mean best-response gain as a percentage of the
+starting pot. Only `Target` means the solve met its goal.
+
+Append `-- THREADS MAX_ITERATIONS` for 1–64 workers and 1–100,000 rounds.
+Each seat can have up to 1,024 hands after board blockers. The solver
+allows up to 65,536 candidate pairs and 200 million visits to pairs
+and sizes across both seats, training and gap checks.
 
 `tournament` takes 2–10 positive stacks, prizes in descending order and
 two optional seat numbers starting at 1. The independent chip model (ICM)
