@@ -1,3 +1,4 @@
+mod compare;
 mod deal;
 mod lock;
 mod path;
@@ -18,6 +19,7 @@ pub struct Session {
     practice: Practice,
     experiment: lock::Lab,
     picker: Option<deal::Picker>,
+    comparison: Option<Result<compare::Comparison, String>>,
 }
 
 impl Session {
@@ -32,6 +34,7 @@ impl Session {
             practice: Practice::default(),
             experiment: lock::Lab::default(),
             picker: None,
+            comparison: None,
         }
     }
 
@@ -48,6 +51,7 @@ impl Session {
     }
 
     pub fn toggle(&mut self) {
+        self.comparison = None;
         self.practice.toggle(&self.study.decisions[self.node]);
     }
 
@@ -62,11 +66,13 @@ impl Session {
         panel(ui, detail);
         let r = grid.shrink(if gap < 15. { 13. } else { 18. });
         if let Some(index) = path::show(ui, r, self) {
+            self.comparison = None;
             self.node = index;
             self.selected = self.current().example();
             ui.ctx().request_discard("Changed decision");
             return;
         }
+        self.compare(ui, r);
         let node = &self.study.decisions[self.node];
         if node.hands.is_empty() {
             paragraph(
@@ -156,6 +162,7 @@ fn hand_grid(ui: &Ui, r: Rect, node: &Decision, selected: usize) -> Option<usize
             response.on_hover_ui(|ui| {
                 ui.strong(format!("{text}   ·   {} live combos", cell.indices.len()));
                 ui.label(format!("Deal share  {}", reach(cell.deal_share)));
+                ui.label("s = suited   o = offsuit");
                 for (j, f) in cell.mix.iter().enumerate() {
                     let (name, col) = action(&node.actions[j], j);
                     ui.colored_label(col, format!("{name}    {}", reach(*f)));
@@ -203,13 +210,6 @@ fn legend(ui: &Ui, r: Rect, node: &Decision) {
     } else {
         action_mix(ui, r, node);
     }
-    label(
-        ui,
-        r.left_bottom() - vec2(0., 12.),
-        "s = suited   o = offsuit",
-        13.,
-        MUTED,
-    );
     let line = ui.painter().text(
         r.center_bottom() + vec2(12., -12.),
         Align2::CENTER_CENTER,

@@ -12,6 +12,7 @@ use chop_solver::{
 use rayon::prelude::*;
 
 pub mod features;
+pub mod multiway;
 pub mod omaha;
 pub mod preflop;
 pub mod river;

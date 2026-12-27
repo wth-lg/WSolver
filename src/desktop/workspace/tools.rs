@@ -1,4 +1,5 @@
 mod cash;
+mod omaha;
 mod preflop;
 mod shove;
 mod three;
@@ -15,6 +16,7 @@ enum Tool {
     Shove,
     Cash,
     Three,
+    Omaha,
 }
 
 #[derive(Default)]
@@ -25,6 +27,7 @@ pub(super) struct Tools {
     shove: shove::PushFold,
     cash: cash::Cash,
     three: three::Three,
+    omaha: omaha::Omaha,
 }
 
 impl Tools {
@@ -37,6 +40,7 @@ impl Tools {
             (Tool::Shove, "Push / fold", 82.),
             (Tool::Cash, "Cash river", 78.),
             (Tool::Three, "Three-way", 82.),
+            (Tool::Omaha, "Omaha river", 96.),
         ] {
             let tab = rect(x, strip.top(), text_width + 2. * gap, strip.height());
             let response = hit(ui, tab, ("tool", name));
@@ -67,6 +71,7 @@ impl Tools {
             Tool::Preflop => {
                 "Heads-up chip EV in big blinds   ·   No limps, flat calls, postflop play or ICM."
             }
+            Tool::Omaha => "PLO4 high  ·  Heads-up, no raises or rake.",
             Tool::Three => "All seats contest the starting pot   ·   No rake or raises.",
             Tool::Cash => "Fixed river   ·   No raises   ·   Blank bet means check only.",
             Tool::Shove => {
@@ -91,6 +96,7 @@ impl Tools {
             Tool::Shove => self.shove.show(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap),
             Tool::Three => self.three.show(ui, body, gap),
+            Tool::Omaha => self.omaha.show(ui, body, gap),
         }
     }
 }

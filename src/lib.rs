@@ -25,6 +25,7 @@ pub mod icm;
 pub mod navigation;
 pub mod reports;
 pub mod river;
+pub mod table;
 
 pub const DEMO: &str = include_str!("../examples/river.json");
 pub const MAX_INPUT_BYTES: usize = 1 << 20;
