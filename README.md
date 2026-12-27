@@ -10,7 +10,7 @@ in **Practice**. WSolver runs offline on your Mac without an account.
 
 Under **Assets**, choose the Apple Silicon app ZIP. Unzip it in Finder and
 open **WSolver.app**. Keep **examples** and **docs** beside the app.
-This guide covers 0.5.0. For an earlier download, use the guide in its ZIP.
+This guide covers 0.6.0. For an earlier download, use the guide in its ZIP.
 
 The app is signed ad hoc, without an Apple Developer ID or notarization.
 macOS may block the first launch.
@@ -23,11 +23,10 @@ macOS may block the first launch.
 2. Choose **How to read Study → Solve in Study**. The percentage beside
    **Call 10** shows how often the model calls. It calls about half the
    time even though it needs to win only one call in three.
-3. Open **Practice → Drill → This decision**. Leave **5** questions
-   selected and choose **Start drill**. Try **Fold** and **Call 10**.
-   Both score **Close** because their expected values (EVs) differ by
-   less than 0.01 bb. Choose **Next question** between answers and
-   **See results** after the fifth to review your [drill](docs/local-tools.md#practice-a-decision).
+3. Open **Practice → Play hand** and choose **Call 10**. You might lose
+   the pot even with zero expected value (EV) loss. Try **New hand → Fold**
+   and [compare the two choices](docs/local-tools.md#play-a-hand).
+   Choose **Back to Practice** to return or [start a drill](docs/local-tools.md#practice-a-decision).
 
 To skip the lesson, choose **Resume Study** on **Home**.
 [Set up a hand](docs/local-tools.md#set-up-a-different-spot) or
@@ -36,13 +35,17 @@ To skip the lesson, choose **Resume Study** on **Home**.
 strategy too, check **Include solved results** and choose **Save solution**.
 Return via [Library → Saved solutions → Reopen](docs/local-tools.md#reopen-a-saved-solution).
 
-![Queens facing a 10 bb bet in WSolver 0.4.0 Practice](https://github.com/wth-lg/WSolver/releases/download/v0.4.0/Practice.png)
+![Queens facing a 10 bb bet in WSolver 0.5.0 Practice](https://github.com/wth-lg/WSolver/releases/download/v0.5.0/Practice.png)
+
+*Practice in 0.5.0, before the Play hand button was added.*
 
 ## Try another hand
 
-- **Review → Session** · [Retry a river fold](docs/local-tools.md#review-a-session) with pocket eights.
+- **Library → Flop reports** · [Find a flop](docs/local-tools.md#browse-flops) that both ranges can reach.
+- **Study → Advanced sizes** · [Try a 9 bb bet and a 40% raise](docs/local-tools.md#save-a-decision-facing-a-raise).
+- **Review** · [Find a PokerCraft hand by ID](docs/local-tools.md#review-a-pokercraft-hand) or [retry a river fold](docs/local-tools.md#review-a-session).
 - **Equity → Multiway** · [Estimate three players’ pot shares](docs/local-tools.md#sample-wide-ranges) before the flop.
-- **Tools → Table** · [Try a shove](docs/local-tools.md#play-a-preflop-table) and see how often kings call.
+- **Tools → Table → Bubble** · [Compare chips and prizes](docs/local-tools.md#compare-chips-and-prizes) facing the same shove.
 
 ## Build from source
 
@@ -57,8 +60,8 @@ open target/WSolver.app
 For a terminal launch, run `cargo run --release --locked` without arguments.
 The script bundles the same executable and a Dock icon, signs the app ad hoc
 and verifies the signature. Distribution signing and notarization are separate.
-The bundle uses the stable Cargo version (`0.5.0`) and a separate positive
-integer build number (`9`) from `[package.metadata.macos]` in Cargo.toml.
+The bundle uses the Cargo version (`0.6.0`) and a separate build number
+(`10`) from `[package.metadata.macos]` in Cargo.toml.
 The app stays at `target/WSolver.app` even if you set `CARGO_TARGET_DIR`.
 The commands below assume the default Cargo output directory.
 

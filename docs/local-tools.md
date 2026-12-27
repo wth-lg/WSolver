@@ -6,6 +6,20 @@ is under the WSolver name. You can also
 [run the bundled commands in Terminal](#replay-a-history-and-review-a-choice)
 or [build the Rust examples](#rust-examples) from source.
 
+## Play a hand
+
+Open **Library → Catch a bluff**, then **Practice → Play hand**. You get a
+fresh deal at the river decision. Choose **Call 10** to see the opponent’s
+cards. **EV loss** compares your choice with the highest expected value in
+the model. You can lose this pot with zero EV loss. Try **New hand → Fold**.
+The opponent’s cards stay hidden on a fold.
+
+On earlier streets, use **Show reply** when the opponent acts. **Deal turn**
+or **Deal river** keeps the private cards and solves the new street using
+the ranges that reached it. Play requires a solve that met its target.
+**Back to Practice** restores your question. These deals stay out of
+session totals and History.
+
 ## Practice a decision
 
 From a solved Study spot, choose **Practice → Drill**. **This decision**
@@ -19,6 +33,20 @@ after the last answer. EV loss is how much expected value you give up
 compared with the best action in that model. The recap counts first
 attempts only. **History** includes retries. If the solve missed its
 target, answers stay ungraded.
+
+## Browse flops
+
+Open **Library → Flop reports → Shove example**. **Browse** lists all
+22,100 physical flops, counting different suits separately. Choose
+**Selected** to see the five picks. Together they cover **0.0150324%**
+of deals with these weighted ranges. The `2c Kh As` flop blocks every
+legal pair of hands, so its chance is zero.
+
+Choose **Open** beside `2c 3d 4h` to replace Study and solve that flop.
+To try your own ranges, set up a flop in Study and choose **Copy Study**
+in Flop reports. Filter by cards or texture and pick up to 32 boards.
+Picks stay in memory. The [Rust example](#count-flops-before-betting)
+compares strategies across boards.
 
 ## Compare ranges
 
@@ -93,6 +121,19 @@ estimates EV loss from your chosen ranges.
 Select **#103** in the chart or list to replay it. Choose **Reveal result**
 to see who collected the pot. Unreported opponent cards stay unknown.
 
+## Review a PokerCraft hand
+
+1. Drop [pokercraft.txt](../examples/pokercraft.txt) onto **Review**.
+   Search for `#HD9000000103` and select the hand. You can also search
+   by a full `#RC` ID or by digits.
+2. Choose **River → Next**. Hero called 3 bb with three queens. The pot
+   held 9 bb before the call.
+   Try `QQ` for OOP and `AA,AJ` for IP under **River starting ranges**.
+   Choose **Grade decision** to compare the call with a fold or raise
+   under those assumptions, without rake.
+3. Choose **Reveal result**. Hero’s recorded net was **+$0.54** after
+   $0.06 rake. Imports replace the current list and stay in memory.
+
 ## Review a session
 
 In **Review**, use **Examples** if you have replaced the sample hands.
@@ -152,14 +193,12 @@ general-sum game, so a small mean does not guarantee convergence.
 
 ## Save a decision facing a raise
 
-1. Open **Library → Catch a bluff**. Choose **Advanced sizes**.
-   Under **OOP** (the first player), replace **Bets** with `50` for half
-   the pot. Under **IP** (the second player), enter `3` in **Raise to**.
-   Leave the raise cap at 1 and both all-in switches off.
-2. Choose **Apply** → **Solve spot**. Select **Bet 5 bb** → **Raise to 15 bb**.
-   The raise is a total of 15 bb. The first player already put in 5 bb,
-   so **Call 10 bb** adds 10 to the 30 bb pot. Select a colored square and
-   a card combination to compare the EV of folding and calling.
+1. Open **Library → Catch a bluff**. Change **Pot (bb)** to `27` and
+   choose **Advanced sizes**. Enter `9bb` in **OOP → Bets** and `40%`
+   in **IP → Raises**. Leave the raise cap at 1 and both all-ins off.
+2. Choose **Apply → Solve spot → Bet 9 bb → Raise to 27 bb**. Matching
+   the bet would make the pot 45 bb. The raise adds 40% of 45, or 18 bb,
+   to the 9 bb match. OOP now faces **Call 18 bb** into a 63 bb pot.
 3. Before calling, choose **Save spot** and enter a unique name. Leave
    **Include solved results** unchecked and choose **Save**. In **Library**,
    find the name under **Saved spots** and choose **Open**. WSolver runs
@@ -217,7 +256,10 @@ when the spot changes. **Cancel** or Escape discards the draft. Choose
 Study and Practice cover heads-up no-limit Hold’em from the flop, turn
 or river. **Simple** offers one or two bet sizes, half-pot bets on later
 streets and no raises. **Advanced sizes** lets each seat use different
-bets and raise multiples on each street, with up to two raises per street.
+bets and up to two raises per street. For bets, `50` or `50%` means half
+pot and `9bb` is fixed. Use `geo` on each remaining street to spread an
+all-in over equal pot fractions. For raises, `3` or `3x` triples the
+opponent’s total, `27bb` sets your total and `40%` uses the pot after calling.
 Sizes reaching the threshold (95% of chips behind by default) become all-ins.
 Study and Practice allow **up to five actions per decision**. For example,
 enter `25,50,75,100` under **Bets** with **All-in** off for four bets
@@ -301,7 +343,7 @@ range. The big blind sees the bet, never your selected cards.
 Try **Unequal stacks → Shove to 5 → Call 4 → Shove to 15 → Call 5 all-in**.
 The main pot holds 15 chips, the side pot holds 10 and seat 3 gets 5 back.
 Live hands go straight to showdown after preflop, even with chips left.
-There is no rake. **Net EV** measures change from the starting stack.
+There is no rake. In **Chips**, **Net EV** measures change from the starting stack.
 **Gain** measures how much one seat could improve against the others’
 average strategies. Check every seat even when the mean meets its target.
 
@@ -310,6 +352,23 @@ The model uses exact deal weights and board counts to train an approximate
 strategy for the allowed actions. With three or more seats, gains are
 diagnostics without a general convergence guarantee. See the
 [table limits](#settle-a-preflop-table) before widening ranges.
+
+## Compare chips and prizes
+
+Choose **Tools → Table → Bubble → Shove to 10 → Fold**. Each seat started
+with 10 chips and the blinds are 1 and 2. The big blind holds `AsKd`
+and faces an 8-chip call into 13.
+
+- With **Prizes · ICM** and payouts of 60, 40 and 0, folding leads by
+  **3.979 prize units**. Net EV measures the change from expected prize
+  before posting.
+- Choose **Chips** to solve again at the same decision. Calling now
+  leads by **1.616 chips**. Switch between **Simple** and **Details**
+  without solving again. Hover over an action in Details for full values.
+
+The independent chip model assumes equal skill at one table. Try another
+payout in **Edit setup**. List prizes highest first. Unpaid places default
+to zero.
 
 ## More Mac examples
 
@@ -339,6 +398,7 @@ use the app’s own executable. You can also try the samples in **Review**.
 solver=./WSolver.app/Contents/MacOS/wsolver
 "$solver" demo
 "$solver" replay examples/replay.txt
+"$solver" replay examples/pokercraft.txt
 "$solver" replay examples/all-in.txt
 "$solver" analyze examples/replay.txt examples/analyze.json
 "$solver" session examples/replay.txt examples/session.json
@@ -348,8 +408,11 @@ From a source checkout, run `cargo build --release --locked` and use
 `solver=./target/release/wsolver` instead. A single `-` can replace one
 input path to read from standard input.
 
-**Replay** accepts a subset of single-board English PokerStars USD no-limit Hold’em
-cash histories (UTF-8, up to 1 MiB). Check each record’s `status` for
+**Replay** accepts a subset of English PokerStars and PokerCraft USD
+no-limit Hold’em cash histories (UTF-8, up to 1 MiB, one board). Include the
+full summary. PokerCraft headers start with `Poker Hand #HD` or `Poker Hand #RC`.
+Rake is allowed. Jackpot, Bingo, Fortune and Tax must be zero or absent.
+Cashouts are unsupported. Check each record’s `status` for
 errors. Hand amounts are in cents. The `review` decisions use big blinds
 (bb). In [the all-in sample](../examples/all-in.txt), hand 202
 returns $5 to Ash, shown as a payment of `-500`. All-ins require two dealt
@@ -412,7 +475,9 @@ cargo run --release --locked --example preflop_table
 cargo run --release --locked --example table_values
 cargo run --release --locked --example table_samples
 cargo run --release --locked --example table_study
+cargo run --release --locked --example table_prizes
 cargo run --release --locked --example table_sampled
+cargo run --release --locked --example table_evaluate
 ```
 
 In `preflop_table`, stacks are 5, 10 and 15 chips. The button shoves
@@ -436,10 +501,18 @@ rake. The example allows 1,000 nodes. The library limit is 262,144.
   specified line without choosing a strategy.
 - `table_study` trains the [heads-up shove game](#play-a-preflop-table)
   and reports action frequencies, values and gains. Rust seats start at 0.
+- [`table_prizes`](../examples/table_prizes.rs) runs the [bubble](#compare-chips-and-prizes).
+  It values each settled outcome in prizes before averaging. If players
+  bust together, larger starting stacks finish higher. Equal stacks split
+  the prizes for those places.
 - [`table_sampled`](../examples/table_sampled.rs) trains on fresh batches of
   random deals for three wider ranges. At each displayed decision, coverage
   counts hands seen when opponents could reach that point. A fallback row
   has no such observations. This run measures neither payoffs nor gains.
+- [`table_evaluate`](../examples/table_evaluate.rs) fits a reply for each
+  seat, then tests each fixed reply against unchanged opponents on fresh
+  deals. The paired standard error measures test uncertainty in the change
+  in chips. A reply can lose value. This test gives no equilibrium guarantee.
 
 Exact Table allows up to 65,536 candidate hand pairs heads-up. For
 three or more seats the caps are 20 million candidate boards and
@@ -505,12 +578,19 @@ Read `Shared` to see which cards complete both draws.
 
 ```sh
 cargo run --release --locked --example flops
+cargo run --release --locked --example flop_study
 ```
 
 [`flops`](../examples/flops.rs) weights all 22,100 flops using both Hold’em
 ranges. Blocked boards have zero probability. Coverage is the chance of
 matching the filter, such as a pair with three different suits. Individual
 probabilities within that selection assume the filter already matched.
+
+[`flop_study`](../examples/flop_study.rs) compares the four live boards
+among the [five picks](#browse-flops). Only complete rows that met the
+target enter the mean. At the start each row counts by its deal probability.
+Facing a shove, multiply that weight by the chance of a shove on that board.
+Even a frequent call counts little if the opponent rarely shoves there.
 
 ### Follow a Hold’em line and compare rivers
 
