@@ -31,9 +31,27 @@ to the distributor.
    action EV minus the EV of your choice. A rare action can cost very
    little. **Next hand** keeps the same decision and hides the answer again.
 
-Replace the board with `Ah 7h 2s 4d` to try a turn. Use three cards for a
-flop or five for a river. Edit the pot, stack or ranges and choose **Solve
-spot**. Editing clears the strategy. **Example** restores the opening spot.
+## Set up a different spot
+
+Click the board or **Pick cards**. Choose **Clear**, then pick `Ah 7h 2s`
+in order for a flop. Add `4d` for the turn or let WSolver draw from the
+unused cards. Click a card on the board to remove it. You can also type
+the board directly into the setup panel.
+
+Choose **Paint range** beside either seat. Start with an example or paste
+comma-separated hands into **Range text**. Pick a percentage and drag over
+the grid. Use **Erase** or drag with the right mouse button to remove hands.
+
+- Pairs sit on the diagonal. `AKs` means matching suits and `AKo` means
+  different suits. Painting a square sets the weight for the whole class.
+- Live combos exclude cards on the board. At 50%, four live combinations
+  count as two weighted combinations. Use `AcKc:0.5` to weight just one.
+- Later entries take priority. Erasing aces from `22+` can leave
+  `22+,AA:0` in the text. Other hands keep their exact weights.
+
+**Apply** saves the edit to the setup and clears the previous strategy
+when the spot changes. **Cancel** or Escape discards the draft. Choose
+**Solve spot** to calculate a new strategy or **Example** to start over.
 
 The desktop offers one or two bet sizes as percentages of the pot on the
 current street and a half-pot bet on later streets. It allows no raises.
