@@ -9,8 +9,16 @@ use super::{
     model::{Decision, Hand, Study, chips, class, display_chips},
     paint::{study_action as action, *},
 };
+use chop_solver::cards::Card;
 use eframe::egui::*;
 use practice::Practice;
+
+/// Initial display only. Never part of the solver input or a saved spot.
+#[derive(Clone, Copy)]
+pub(super) enum Focus {
+    Lesson(&'static Lesson),
+    Review { player: usize, cards: [Card; 2] },
+}
 
 pub struct Session {
     pub study: Study,
@@ -39,6 +47,33 @@ impl Session {
             picker: None,
             comparison: None,
         }
+    }
+
+    pub(super) fn from_solve(
+        study: Study,
+        focus: Option<Focus>,
+        line: &[String],
+    ) -> Result<Self, String> {
+        let (player, [a, b]) = match focus {
+            None => return Ok(Self::new(study, None)),
+            Some(Focus::Lesson(lesson)) => return Ok(Self::new(study, Some(lesson))),
+            Some(Focus::Review { player, cards }) => (player, cards),
+        };
+        let entry = &study.solved.tree().decisions()[study.entry];
+        if entry.player != player || entry.line != line {
+            return Err("Study could not match the decision from Review.".into());
+        }
+        let selected = study.decisions[study.entry]
+            .hands
+            .iter()
+            .position(|h| h.cards == [a, b] || h.cards == [b, a])
+            .ok_or(
+                "Your cards have no live result here. Choose Solve spot to explore the range.",
+            )?;
+        Ok(Self {
+            selected,
+            ..Self::new(study, None)
+        })
     }
 
     pub fn line(&self) -> &[String] {

@@ -1,4 +1,5 @@
 mod disk;
+mod filters;
 
 use super::*;
 use chop_solver::cards::Card;
@@ -91,6 +92,7 @@ pub(super) struct History {
     pub(super) open: bool,
     study: Arc<()>,
     confirm: Option<Confirm>,
+    filters: filters::Filters,
     reset_scroll: bool,
 }
 
@@ -147,11 +149,22 @@ impl History {
                 let size = (ui.ctx().content_rect().size() - Vec2::splat(100.)).min(vec2(1000., 710.));
                 let (_, r) = ui.allocate_space(size);
                 self.controls(ui, r, journal);
-                summary(ui, r, &journal.answers);
+                if self.confirm.is_some() {
+                    ui.disable();
+                }
+                self.reset_scroll |= self.filters.show(ui, r);
+                let rows = self.filters.select(&journal.answers);
+                if self.confirm.is_none() && journal.error.is_none() {
+                    let count = format!("Showing {} of {} answers", rows.len(), journal.answers.len());
+                    right(ui, r.right_top() + vec2(0., 49.), count, 14., TEXT);
+                }
+                summary(ui, r, &rows);
+                let note = "EV loss in big blinds (bb) depends on pot size. Missed targets are ungraded and have no loss estimate.";
+                label(ui, r.left_bottom() - vec2(0., 31.), note, 14., MUTED);
                 let tip = "Retry deals the same cards on this line. Other lines and earlier solves are review only.";
-                label(ui, r.left_bottom() - vec2(0., 10.), tip, 14., MUTED);
-                let table = r.with_min_y(r.top() + 208.).with_max_y(r.bottom() - 37.);
-                self.rows(ui, table, journal, node, index)
+                label(ui, r.left_bottom() - vec2(0., 9.), tip, 14., MUTED);
+                let table = r.with_min_y(r.top() + 239.).with_max_y(r.bottom() - 51.);
+                self.rows(ui, table, &rows, node, index)
             });
         if modal.should_close() || modal.inner.is_some() {
             self.open = false;
@@ -171,8 +184,8 @@ impl History {
         if let Some(command) = self.confirm {
             let (question, note, accept) = match command {
                 Confirm::Enable => (
-                    "Save Practice history on this Mac?",
-                    "Save current and future answers, including cards, choices and grades. No names or ranges.",
+                    "Save all Practice history on this Mac?",
+                    "Save all current and future answers, including cards, choices and grades. No names or ranges.",
                     "Enable saving",
                 ),
                 Confirm::Stop => (
@@ -181,7 +194,7 @@ impl History {
                     "Stop and delete",
                 ),
                 Confirm::Clear => (
-                    "Clear Practice history?",
+                    "Clear all Practice history, including hidden answers?",
                     if saved {
                         "Delete the saved copy and stop saving. Your session totals stay the same."
                     } else {
@@ -215,6 +228,7 @@ impl History {
                     Confirm::Clear => {
                         if !saved || journal.persist(false) {
                             journal.answers.clear();
+                            self.filters = filters::Filters::default();
                         }
                     }
                 }
@@ -237,7 +251,7 @@ impl History {
                 ui,
                 info,
                 format!(
-                    "Last {LIMIT} answers across studies. Reset session keeps this list. Only graded answers count toward loss."
+                    "Up to {LIMIT} recent answers across studies, including retries. Reset session keeps this list."
                 ),
                 14.,
                 MUTED,
@@ -263,7 +277,7 @@ impl History {
         &mut self,
         ui: &mut Ui,
         r: Rect,
-        journal: &Journal,
+        rows: &[(usize, &Answer)],
         node: &Decision,
         index: usize,
     ) -> Option<usize> {
@@ -281,21 +295,20 @@ impl History {
         }
         right(ui, pos2(end - 129., y), "EV loss · bb", 13., MUTED);
         let list = r.with_min_y(y + 20.);
-        if journal.answers.is_empty() {
-            heading(
-                ui,
-                list.left_center() + vec2(4., -14.),
-                "Play a hand to start your history",
-                19.,
-                TEXT,
-            );
-            label(
-                ui,
-                list.left_center() + vec2(4., 15.),
-                "Answers appear here after you choose an action.",
-                15.,
-                MUTED,
-            );
+        if rows.is_empty() {
+            let (title, hint) = if self.filters.active() {
+                (
+                    "No matching answers",
+                    "Change a filter or choose Reset filters to see all answers.",
+                )
+            } else {
+                (
+                    "Choose an action in Practice",
+                    "Your answers will appear here.",
+                )
+            };
+            heading(ui, list.left_center() + vec2(4., -14.), title, 19., TEXT);
+            label(ui, list.left_center() + vec2(4., 15.), hint, 15., MUTED);
             return None;
         }
         let mut child = ui.new_child(UiBuilder::new().id_salt("answers").max_rect(list));
@@ -305,10 +318,10 @@ impl History {
         if std::mem::take(&mut self.reset_scroll) {
             scroll = scroll.vertical_scroll_offset(0.);
         }
-        scroll.show_rows(&mut child, 56., journal.answers.len(), |ui, visible| {
-            for i in visible {
-                let a = &journal.answers[i];
-                let (_, row) = ui.allocate_space(vec2(list.width() - 10., 56.));
+        let height = if list.height() < 320. { 48. } else { 52. };
+        scroll.show_rows(&mut child, height, rows.len(), |ui, visible| {
+            for &(i, a) in &rows[visible] {
+                let (_, row) = ui.allocate_space(vec2(list.width() - 10., height));
                 let y = row.center().y;
                 ui.painter().rect_filled(row, 8, WELL);
                 let street = ["Flop", "Turn", "River"][a.board.len() - 3];
@@ -386,10 +399,10 @@ impl Stats {
         }
     }
 }
-fn summary(ui: &Ui, r: Rect, answers: &[Answer]) {
+fn summary(ui: &Ui, r: Rect, rows: &[(usize, &Answer)]) {
     let mut seats = [Stats::default(), Stats::default()];
     let mut all = Stats::default();
-    for a in answers {
+    for &(_, a) in rows {
         if let Some(loss) = a.grade.loss() {
             for stat in [&mut all, &mut seats[usize::from(a.ip)]] {
                 stat.graded += 1;
@@ -403,28 +416,20 @@ fn summary(ui: &Ui, r: Rect, answers: &[Answer]) {
         format!("{} bb", bb(all.total))
     };
     let items = [
-        (
-            "Graded",
-            format!("{} of {}", all.graded, answers.len()),
-            MINT,
-        ),
+        ("Graded", format!("{} of {}", all.graded, rows.len()), MINT),
         (
             "Missed target",
-            (answers.len() - all.graded).to_string(),
-            if answers.len() > all.graded {
-                GOLD
-            } else {
-                TEXT
-            },
+            (rows.len() - all.graded).to_string(),
+            if rows.len() > all.graded { GOLD } else { TEXT },
         ),
         ("Total EV loss", total, TEXT),
         ("Per graded answer", all.avg(), TEXT),
     ];
     let w = (r.width() + 10.) / 4.;
     for (i, (title, value, col)) in items.into_iter().enumerate() {
-        let p = r.min + vec2(i as f32 * w, 74.);
+        let p = r.min + vec2(i as f32 * w, 116.);
         ui.painter()
-            .rect_filled(Rect::from_min_size(p, vec2(w - 10., 73.)), 9, WELL);
+            .rect_filled(Rect::from_min_size(p, vec2(w - 10., 68.)), 9, WELL);
         label(ui, p + vec2(14., 19.), title, 14., MUTED);
         ui.painter().text(
             p + vec2(14., 47.),
@@ -435,7 +440,7 @@ fn summary(ui: &Ui, r: Rect, answers: &[Answer]) {
         );
     }
     for (i, s) in seats.iter().enumerate() {
-        let p = r.min + vec2(i as f32 * 2. * w + 12., 174.);
+        let p = r.min + vec2(i as f32 * 2. * w + 12., 207.);
         heading(
             ui,
             p,
@@ -452,5 +457,5 @@ fn summary(ui: &Ui, r: Rect, answers: &[Answer]) {
         );
     }
     ui.painter()
-        .hline(r.x_range(), r.top() + 198., Stroke::new(1., LINE));
+        .hline(r.x_range(), r.top() + 230., Stroke::new(1., LINE));
 }
