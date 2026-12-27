@@ -430,11 +430,10 @@ impl Sums {
             for h in tail {
                 total += self.add(h, reach);
             }
-            for (lane, sum) in lanes.iter().zip(sums) {
-                total += sum;
-                for (x, y) in self.card.iter_mut().zip(&lane.card) {
-                    *x += y;
-                }
+            total += sums[0] + sums[1] + sums[2];
+            // Merge each real card once. The remaining slots are padding.
+            for (i, x) in self.card[..52].iter_mut().enumerate() {
+                *x += lanes[0].card[i] + lanes[1].card[i] + lanes[2].card[i];
             }
         }
         total
