@@ -15,6 +15,10 @@ use std::{
 };
 use wsolver::equity::{self, Options, omaha};
 
+// A full list of Hold’em combos fits here. Larger pastes keep their full
+// text for the engine without asking egui to lay out thousands of rows.
+const INLINE_BYTES: usize = 32 * 1024;
+
 pub struct Calculator {
     setup: Setup,
     alternate: Setup,
@@ -99,6 +103,14 @@ impl Calculator {
             }
         }
         if std::mem::take(&mut self.requested) {
+            if self.setup.board.len() + self.setup.oop.len() + self.setup.ip.len()
+                > wsolver::MAX_INPUT_BYTES
+            {
+                self.result = Some(Err(
+                    "Equity input exceeds 1 MiB. Shorten the board or ranges.".into(),
+                ));
+                return;
+            }
             let (tx, rx) = mpsc::channel();
             let ctx = ctx.clone();
             let plo = self.plo;
@@ -138,7 +150,9 @@ impl Calculator {
             return;
         }
         panel(ui, main);
+        let limited = matches!(&self.result,Some(Err(msg)) if msg.starts_with("need ") && msg.contains("limit is"));
         let (title, note, color) = match &self.result {
+            Some(Err(message)) if limited => ("Calculation limit reached", message.as_str(), GOLD),
             Some(Err(message)) => ("Check your inputs", message.as_str(), CORAL),
             _ if self.requested => (
                 "Waiting for the previous calculation",
@@ -167,7 +181,11 @@ impl Calculator {
         label(
             ui,
             r.left_bottom(),
-            "A hand must avoid the board and have a legal opponent.",
+            if limited {
+                "Try fewer hands or add another board card."
+            } else {
+                "Hands that overlap the board or every opponent are blocked."
+            },
             15.,
             MUTED,
         );
@@ -196,12 +214,14 @@ impl Calculator {
                 self.switch();
             }
         }
-        let board = self.setup.cards();
+        let board = (self.setup.board.len() <= INLINE_BYTES)
+            .then(|| self.setup.cards().ok())
+            .flatten();
         let title = match &board {
-            Ok(cards) => {
+            Some(cards) => {
                 ["Board   ·   Flop", "Board   ·   Turn", "Board   ·   River"][cards.len() - 3]
             }
-            Err(_) => "Board",
+            None => "Board",
         };
         label(ui, pos2(x, y + 106.), title, 14., MUTED);
         let h = if small { 55. } else { 70. };
@@ -214,7 +234,7 @@ impl Calculator {
         let cw = ((w - 24.) / 5.).min(h * 0.78);
         for i in 0..5 {
             let slot = rect(x + (w - cw) * i as f32 / 4., strip.top(), cw, h);
-            if let Some(c) = board.as_ref().ok().and_then(|cards| cards.get(i)) {
+            if let Some(c) = board.as_ref().and_then(|cards| cards.get(i)) {
                 card(ui, slot, *c);
             } else {
                 outline(ui, slot, 7, LINE);
@@ -233,7 +253,9 @@ impl Calculator {
             let field = rect(x, start + step * i as f32, w, step - 35.);
             let name = seat.label();
             label(ui, pos2(x, field.top() - 16.), name, 13., MUTED);
-            if !self.plo && editor_link(ui, pos2(r.right(), field.top() - 16.), "Paint range", name)
+            if !self.plo
+                && seat.text(&mut self.setup).len() <= INLINE_BYTES
+                && editor_link(ui, pos2(r.right(), field.top() - 16.), "Paint range", name)
             {
                 self.editor = Some((
                     Editor::Range(Box::new(RangeEditor::new(seat, &mut self.setup))),
@@ -268,6 +290,36 @@ impl Calculator {
 fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: bool) -> bool {
     let id = ui.make_persistent_id(("equity input", name));
     ui.painter().rect_filled(r, 7, WELL);
+    let pasted = large_paste(ui, id, text);
+    if text.len() > INLINE_BYTES {
+        let child = ui.new_child(UiBuilder::new().id_salt(id).max_rect(r));
+        let y = r.center().y;
+        label(
+            &child,
+            pos2(r.left() + 8., y),
+            format!("{} bytes", text.len()),
+            13.,
+            MUTED,
+        );
+        if button(
+            &child,
+            rect(r.right() - 121., y - 14., 54., 28.),
+            "Copy",
+            None,
+        ) {
+            child.ctx().copy_text(text.clone());
+        }
+        if button(
+            &child,
+            rect(r.right() - 61., y - 14., 54., 28.),
+            "Clear",
+            None,
+        ) {
+            text.clear();
+            return true;
+        }
+        return pasted;
+    }
     let mut child = ui.new_child(
         UiBuilder::new()
             .id_salt(id)
@@ -278,7 +330,7 @@ fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: bool) -> bo
     let edit = if multi {
         TextEdit::multiline(text).desired_rows(1)
     } else {
-        TextEdit::singleline(text).char_limit(64)
+        TextEdit::singleline(text)
     };
     let edit = edit
         .id(id)
@@ -307,5 +359,39 @@ fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: bool) -> bo
             LINE
         },
     );
-    b.changed()
+    pasted || b.changed()
+}
+
+fn large_paste(ui: &Ui, id: Id, text: &mut String) -> bool {
+    if !ui.memory(|m| m.has_focus(id)) {
+        return false;
+    }
+    let paste = ui.input_mut(|input| {
+        let index = input.events.iter().position(|event| {
+            matches!(event, Event::Paste(s) | Event::Text(s) if s.len() > INLINE_BYTES)
+        })?;
+        let all = input.events[..index].iter().any(|event| {
+            matches!(event, Event::Key { key: Key::A, pressed: true, modifiers, .. } if modifiers.command)
+        });
+        match input.events.remove(index) {
+            Event::Paste(value) | Event::Text(value) => Some((value, all)),
+            _ => unreachable!()
+        }
+    });
+    let Some((value, all)) = paste else {
+        return false;
+    };
+    if !all
+        && let Some(selection) =
+            TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range())
+    {
+        let range = selection.as_sorted_char_range();
+        let start = text.byte_index_from_char_index(range.start);
+        let end = text.byte_index_from_char_index(range.end);
+        text.replace_range(start.0..end.0, &value);
+    } else {
+        *text = value;
+    }
+    ui.memory_mut(|m| m.surrender_focus(id));
+    true
 }
