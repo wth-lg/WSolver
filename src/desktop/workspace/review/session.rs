@@ -81,6 +81,25 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    pub fn accepts_drop(&self) -> bool {
+        self.open
+            && self.retry.is_none()
+            && self.preview.is_none()
+            && matches!(self.view, breakdown::View::All)
+    }
+
+    pub fn replacement_summary(&self) -> Option<String> {
+        // While grading, the worker owns the requests until poll restores them.
+        let (n, status) = match &self.job {
+            Some(job) if !job.retired => (job.total, " · Grading in progress"),
+            _ if self.report.is_some() => (self.requests.len(), " · Session report"),
+            _ if !self.requests.is_empty() => (self.requests.len(), ""),
+            _ => return None,
+        };
+        let noun = if n == 1 { "decision" } else { "decisions" };
+        Some(format!("{n} queued {noun}{status}"))
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -203,9 +222,6 @@ impl Table {
         self.grade.poll();
         self.queue.poll();
         if self.draft.is_some() {
-            self.queue.retry = None;
-            self.queue.preview = None;
-            self.queue.open = false;
             return;
         }
         let b = rect(bar.right() - 402., bar.center().y - 18., 116., 36.);

@@ -200,6 +200,17 @@ and retries. Only graded answers count toward the average. A dot means
 zero loss and a dash means no graded answers. Different pots and hands
 can change the average.
 
+### Find costly decisions
+
+In **Library → Catch a bluff**, choose **Practice → Fold → History →
+Costs**. Select **Retry → Call 10**, then return to **History → Costs**.
+The fold and call count separately. **Action** groups bets and raises
+by exact size. Try **Street** or **Position** to regroup the same answers.
+
+Groups with the most total EV loss come first. Select a group and choose
+**Largest loss** to review its hands. **Close** grades count. Answers from
+a missed target have no cost estimate and stay out of the average.
+
 ## Compare training methods
 
 1. Choose **Tools → Solver lab → Compare methods → River bluff**.
@@ -232,6 +243,18 @@ vary and a different spot can favor another method. Use
 [compare-cfr](compare-cfr.md) to repeat the six standard methods in
 rotating order. Append `--predictive` for all nine.
 The [CFR research guide](cfr-research.md) explains how to compare results.
+
+### Inspect a gap checkpoint
+
+After **Run both**, choose **Inspect chart**. Press **2** to select the
+second method and **Home** for its first check. Read the gap and both
+players’ EVs there. The dashed line marks the target. Use Left and Right
+to step through retained checks or **End** for the last one. **Sampled**
+means the chart kept only some measurements.
+
+Press **T** to switch between rounds and elapsed time. Each method’s
+clock starts at setup. **At check** shows time to that measurement.
+**Wall** includes the remaining work until the solver returns. Press **Esc** to close.
 
 ## Compare suit storage
 
@@ -564,10 +587,68 @@ each hand to the first matching action. Click a row to change its selection.
 Already queued decisions are skipped. Adding clears prior grades, so grade
 the queue again. Use **Queue decision** for a hand needing different ranges.
 
+## Compare cash fees
+
+1. Choose **Tools → Cash games → From Study → Turn → Compare**.
+   Keep **Stock**, 5% rake and the 1 bb cap. On `Qs 9h 4d 2c`, the pot
+   holds 10 bb and each player has 30 bb behind. WSolver trains both
+   players from scratch in each column.
+2. Read **Range avg** for the whole spot. The out-of-position player
+   (OOP) acts first. The in-position player (IP) acts second.
+
+   | Turn example | No rake | Fee rule |
+   | --- | ---: | ---: |
+   | OOP EV | 6.09758 bb | 5.69567 bb |
+   | IP EV | 3.90242 bb | 3.57383 bb |
+   | Expected rake | 0 bb | 0.7305 bb |
+   | Target met at round | 110 | 120 |
+
+   **Expected rake** averages the fee over all deals and actions.
+   Add it to both players’ EVs to get the starting pot. Each player
+   can change strategy when the fee changes.
+3. Click **Next** three times. OOP checked, IP bet 5 bb and OOP raised
+   to 15 bb. IP has already paid 5 bb, so **Call 10** adds 10 bb.
+   Type `8c7c` under **Find**. With the fee, folding is worth −5 bb
+   and calling is worth about −5.017 bb from the start of the turn.
+   **Shift** shows the frequency change in percentage points.
+
+**Next** browses decisions on the starting street. EV includes later
+cards and bets. The example offers a half-pot river bet, capped at
+the remaining stack.
+
+At a fold or showdown, return any uncalled excess first. Take the fee
+once on the starting pot plus matched bets, then split ties. If IP folds
+to the raise, the matched pot is 10 + 5 + 5 = 20 bb. The fee is 1 bb.
+Calling makes 40 bb, but the cap keeps the fee at 1 bb.
+
+### Try your Study setup
+
+Choose **Copy Study** to take a local copy of the current `f32` draft.
+It keeps the board, ranges, sizes and time limit. Play starts at the
+street’s first decision without earlier actions or locks. A Compact copy
+keeps its method. Native starts on Compact Stock. The comparison stays
+in memory and leaves Study unchanged.
+
+Pick the example or copy **before** editing the fee. **Flop**, **Turn**
+and **River** restore Stock, 5% and a 1 bb cap. Copying also resets the
+fee. Enter 0–100% and a nonnegative cap in bb. A blank cap means
+uncapped. Zero in either field disables the fee.
+
+Each run allows 1–100,000 rounds and uses the displayed time limit
+(15 seconds in this example). **Limit** accepts 1–1,536 MiB.
+**Estimated bytes** covers one solver and both reports. Process memory
+can be higher. **Learned bytes** counts the training arrays for one run.
+
+**Gain** measures how much a player could improve by changing strategy
+alone. The target uses the mean of both gains as a percentage of the
+starting pot. Check each column. **Round limit** or **Time limit**
+means the result is provisional. Even **Target met** gives no equilibrium
+guarantee with variable rake.
+
 ## Compare river fees
 
-In **Tools → Cash river**, choose **Example → Compare**. In this river
-game only the first player can bet, and the only size is the 10 bb pot.
+Choose **Tools → Cash games → Quick river → Example → Compare**.
+In this example only the first player can bet, for the full 10 bb pot.
 Under **OOP starts**, select the threes to see how often they bluff.
 Then choose **IP vs 10 bb** for the queens’ call frequency.
 
@@ -582,13 +663,10 @@ or 1 bb from the 30 bb pot after a call. The average fee depends on play.
 
 Choose **HS-15 → Compare** to change how the trainer weights earlier
 rounds. With the same inputs, the average fee was 0.68597 bb in one run.
-Both schedules use a separate, serial trainer on a fixed river. The tool
-has no raises. Both Study methods and the `solve` command omit rake.
-
-Each seat’s gain measures how much it could earn by changing its strategy
-alone. The target limits their mean as a percentage of the starting pot.
-Check both gains and the stop reason. Variable fees make this a
-general-sum game, so a small mean does not guarantee convergence.
+Quick river uses a separate trainer with no raises. Enter up to two
+opening bets per player as percentages of the pot, such as `50,100`.
+Leave a field blank to check only. Study itself and the `solve` and
+`solve-compact` commands omit rake.
 
 ## Save a decision facing a raise
 
@@ -619,10 +697,14 @@ for confirmation.
 1. [Solve the queens lesson](#choose-a-study-solver) with **Compact solver**
    and **Stock**. In Study choose **Save spot**, name it `Queens`, check
    **Include solved results** and choose **Save solution**.
-2. Go to **Library → Saved solutions**. Find **Queens** with **Compact Stock**,
-   choose **Reopen** and look for **Reopened**. The model still calls
-   about half the time. You can inspect the decision or try **Practice**
-   without solving again.
+2. In **Library → Saved solutions**, type `Queens` or `Kc Td` in
+   **Name or board**. Choose **All streets → River** and **All solvers →
+   Compact**. Change **File order** to **Largest pot**. **Reset** clears
+   the filters and restores file order.
+3. Look for **Compact Stock** and **Bet 10 bb**. The preview shows the
+   requested target. Choose **Reopen** for the measured gap and look for
+   **Reopened**. Queens still call about half the time. You can try
+   **Practice** without solving again.
 
 Native uses v1 snapshots. Compact uses v2 for all nine methods.
 Versions before 0.13.0 cannot reopen PCFR+, PDCFR+ or Half results.
@@ -1535,7 +1617,9 @@ root frequencies and gap for `Stock`, `Hs15` and `Hs30`. On the flop,
 `Hs15` and `Hs30` reach the 200-iteration limit above the 0.2% pot target.
 This example uses separate suits. The trainer’s private thread pool
 prepares boards and can split larger chance branches across workers.
-Small branches stay serial. The trainer excludes rake and prior actions.
+Small branches stay serial. This example starts the street without rake.
+[Cash games](#compare-cash-fees) uses `Trainer::run_raked_with_reports`
+to compare the two fee rules on its own setups.
 
 [`compact_locks`](../examples/compact_locks.rs) fixes one hand’s play
 on the starting street. Queens’ call EV falls to −10 bb without bluffs
@@ -1595,7 +1679,7 @@ measured gap for each run.
 
 The [fee example](../examples/raked_river.rs) uses the same trainer’s
 `run_raked` with `Schedule::Stock` for both cases in the
-[Cash river comparison](#compare-river-fees). It prints expected rake,
+[Quick river comparison](#compare-river-fees). It prints expected rake,
 best-response gains and each hand’s action frequencies and EVs.
 
 ### Test an Omaha strategy

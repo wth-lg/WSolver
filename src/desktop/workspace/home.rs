@@ -1,4 +1,5 @@
 //! Home only reads the current study. The lesson owns its own progress.
+mod lesson;
 mod table;
 
 use super::*;
@@ -10,80 +11,17 @@ pub(super) fn show(
     gap: f32,
     setup: &Setup,
     state: &State,
-) -> (Option<Page>, bool) {
+) -> (Option<Page>, Option<&'static library::Lesson>) {
     let size = (body.size() - vec2(2. * gap, 2. * gap)).min(vec2(1360., 820.));
     let r = Rect::from_center_size(body.center(), size);
     let links = r.with_min_y(r.bottom() - (size.y * 0.25).clamp(156., 198.));
     let top = r.with_max_y(links.top() - (size.y * 0.09).max(54.));
     let study = top.with_min_x(top.right() - top.width() * 0.33);
     let feature = top.with_max_x(study.left() - gap);
-    let start = lesson(ui, feature);
+    let lesson = lesson::show(ui, feature, matches!(state, State::Running { .. }));
     let resume = current(ui, study, setup, state);
     let page = shortcuts(ui, links, state);
-    (page.or(resume.then_some(Page::Study)), start)
-}
-
-fn lesson(ui: &Ui, r: Rect) -> bool {
-    let p = ui.painter();
-    let pad = (r.width() * 0.046).min(42.);
-    let x = r.left() + pad;
-    let y = r.center().y;
-    let scale = (r.width() / 690.).clamp(0.93, 1.1);
-    let art = r.with_min_x(r.center().x - 5.).shrink2(vec2(14., 18.));
-    p.rect_filled(r, 18, rgb(19, 38, 46));
-    outline(ui, r, 18, rgb(39, 77, 81));
-    table::draw(ui, art);
-
-    heading(ui, pos2(x, y - 134. * scale), "FIRST LESSON", 13., MINT);
-    label(ui, pos2(x + 116., y - 134. * scale), "3 steps", 14., MUTED);
-    heading(
-        ui,
-        pos2(x, y - 82. * scale),
-        library::CATCH.title,
-        40. * scale,
-        TEXT,
-    );
-    let copy = |offset, text: &str| {
-        let at = pos2(x, y + offset * scale);
-        let text = p.layout(
-            text.into(),
-            FontId::proportional(17. * scale),
-            TEXT,
-            art.left() - x - 14.,
-        );
-        p.galley(at, text, TEXT);
-    };
-    copy(
-        -40.,
-        "You hold two queens. A bet of 10 big blinds (bb) doubles the pot to 20.",
-    );
-    copy(24., "How often must you win to break even on a call?");
-    let cta = Rect::from_center_size(pos2(x + 85., y + 119. * scale), vec2(170., 48.));
-    let action = hit(ui, cta, "start lesson");
-    action.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Start lesson"));
-    let hot = action.hovered() || action.has_focus();
-    p.rect_filled(
-        cta,
-        10,
-        if hot {
-            MINT.lerp_to_gamma(TEXT, 0.2)
-        } else {
-            MINT
-        },
-    );
-    heading(
-        ui,
-        cta.left_center() + vec2(20., 0.),
-        "Start lesson",
-        16.,
-        INK,
-    );
-    p.arrow(
-        cta.right_center() - vec2(40., 0.),
-        vec2(19., 0.),
-        Stroke::new(2., INK),
-    );
-    action.clicked()
+    (page.or(resume.then_some(Page::Study)), lesson)
 }
 
 fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State) -> bool {

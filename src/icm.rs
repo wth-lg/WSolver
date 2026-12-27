@@ -2,6 +2,7 @@
 //! Each next place goes to a remaining seat in proportion to its chips.
 //! The model assumes equal skill and uses no hand or betting information.
 
+pub mod bounty;
 pub mod field;
 pub mod shove;
 
@@ -88,6 +89,25 @@ impl Tournament {
         self.payouts[0] > 0. && self.payouts[1] == 0.
     }
 
+    fn prize_changes(
+        &self,
+        effective_stack: f64,
+        before: f64,
+        after_win: f64,
+        after_loss: f64,
+    ) -> (f64, f64) {
+        let floor = self.payouts[self.players.len() - 1];
+        if self.payouts[1] == floor {
+            // Only first pays more than the floor. Its premium scales linearly
+            // with chips, including in every two-seat tournament.
+            let total: f64 = self.players.iter().map(|p| p.stack).sum();
+            let change = effective_stack / total * (self.payouts[0] - floor);
+            (change, change)
+        } else {
+            (after_win - before, before - after_loss)
+        }
+    }
+
     /// Compare a win and a loss against another seat, both zero-based.
     /// Each risks the smaller stack. There are no ties or dead chips.
     /// A busted seat takes last place, including any guaranteed payout.
@@ -107,15 +127,7 @@ impl Tournament {
         let after_win = transfer(effective_stack)?;
         let after_loss = transfer(-effective_stack)?;
         let floor = self.payouts[n - 1];
-        let (gain, loss) = if self.payouts[1] == floor {
-            // Only first pays more than the floor. Its premium scales linearly
-            // with chips, including in every two-seat tournament.
-            let total: f64 = self.players.iter().map(|p| p.stack).sum();
-            let change = effective_stack / total * (self.payouts[0] - floor);
-            (change, change)
-        } else {
-            (after_win - before, before - after_loss)
-        };
+        let (gain, loss) = self.prize_changes(effective_stack, before, after_win, after_loss);
         let threshold = if self.payouts[0] == floor {
             None
         } else {
