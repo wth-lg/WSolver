@@ -1,7 +1,9 @@
-//! Hold’em flop chance before any public cards or betting. No dead cards,
-//! action model or strategy. Each disjoint pair of hands allows C(48,3) flops.
+//! Hold’em flop chance before any public cards or betting, with no dead cards.
+//! Each disjoint pair of hands allows C(48,3) flops. Use [strategy] for
+//! independent solves on selected boards.
 
 mod count;
+pub mod strategy;
 
 use chop_solver::{
     cards::{Card, rank, suit},

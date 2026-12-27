@@ -1,5 +1,6 @@
 mod drill;
 mod history;
+mod play;
 mod table;
 
 use history::{Grade, History, Journal};
@@ -14,6 +15,7 @@ const CLOSE: f32 = 0.01;
 #[derive(Default)]
 pub(super) struct Practice {
     deal: Option<Deal>,
+    play: Option<play::Table>,
     drill: Option<drill::Drill>,
     dialog: Option<drill::Focus>,
     typing: bool,
@@ -90,6 +92,13 @@ impl Practice {
     }
 
     pub(super) fn show(&mut self, ui: &Ui, main: Rect, study: &Study, index: usize) {
+        if let Some(table) = &mut self.play {
+            if table.show(ui, study, index) {
+                self.play = None;
+                ui.ctx().request_discard("Return to practice");
+            }
+            return;
+        }
         // Keep the journal in this window, independent of solved Study sessions.
         let id = Id::unique("practice journal");
         let mut journal = ui
@@ -120,7 +129,7 @@ impl Practice {
         }
         let reset = rect(r.right() - 116., r.top() - 2., 116., 32.);
         let history = rect(reset.left() - 88., reset.top(), 80., 32.);
-        let control = rect(history.left() - 98., reset.top(), 90., 32.);
+        let control = rect(history.left() - 78., reset.top(), 70., 32.);
         if let Some(set) = &self.drill {
             set.progress(ui, pos2(r.left(), y));
             if button(ui, control, "End drill", None) && !repeating(ui) {
@@ -129,20 +138,29 @@ impl Practice {
                 return;
             }
         } else {
-            heading(ui, pos2(r.left(), y), "Session", 16., TEXT);
+            let play = rect(control.left() - 108., reset.top(), 100., 32.);
             let mut summary = format!("{} answered   ·   {} graded", self.answered, self.graded);
             if self.graded > 0 && (!deal.retry || deal.choice.is_some()) {
                 summary.push_str(&format!("   ·   EV cost  {} bb", bb(self.loss)));
             }
-            let x = r.left() + 74.;
+            let mut x = r.left();
+            if !compact {
+                heading(ui, pos2(x, y), "Session", 16., TEXT);
+                x += 74.;
+            }
             ui.painter().text(
                 pos2(x, y),
                 Align2::LEFT_CENTER,
                 &summary,
-                fit(ui, &summary, 14., control.left() - x - 8.),
+                fit(ui, &summary, 14., play.left() - x - 8.),
                 MUTED,
             );
-            if button(ui, control, "Drill", Some(MINT)) && !repeating(ui) {
+            if button(ui, play, "Play hand", Some(MINT)) && !repeating(ui) {
+                self.play = Some(play::Table::new(study, current));
+                ui.ctx().request_discard("Deal a new practice hand");
+                return;
+            }
+            if button(ui, control, "Drill", None) && !repeating(ui) {
                 self.dialog = Some(drill::Focus::default());
                 return;
             }
@@ -255,11 +273,51 @@ fn choices(
         14.,
         MUTED,
     );
+    let picked = action_buttons(ui, tiles, node.actions.iter().copied(), shortcut);
+
+    let (note, col) = if !graded && node.missing_ev > 0. {
+        (
+            "Target missed. Practice skips hands without EVs and leaves your grade unchanged.",
+            GOLD,
+        )
+    } else if !graded {
+        (
+            "The solve missed its target. You can try this hand without affecting your grade.",
+            GOLD,
+        )
+    } else if node.missing_ev > 0. {
+        (
+            "Only hands with action EVs are dealt. Their deal shares set the odds of each draw.",
+            GOLD,
+        )
+    } else if node.hands.len() == 1 {
+        (
+            "Only one hand reaches this decision. You can play it again after your choice.",
+            MUTED,
+        )
+    } else {
+        (
+            "Draws account for both players’ actions and card removal. Hands can repeat.",
+            MUTED,
+        )
+    };
+
+    label(ui, footer, note, 14., col);
+    picked
+}
+
+fn action_buttons(
+    ui: &Ui,
+    tiles: Rect,
+    actions: impl ExactSizeIterator<Item = wsolver::navigation::Action>,
+    shortcut: Option<Key>,
+) -> Option<usize> {
+    let count = actions.len();
     let mut picked = None;
     let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
-    for (i, a) in node.actions.iter().enumerate() {
-        let (name, color) = move_label(a, i);
-        let tile = tile(tiles, i, node.actions.len());
+    for (i, a) in actions.enumerate() {
+        let (name, color) = move_label(&a, i);
+        let tile = tile(tiles, i, count);
         let b = hit(ui, tile, ("practice choice", i));
         b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
         let hot = b.hovered() || b.has_focus();
@@ -275,7 +333,7 @@ fn choices(
         if hot {
             outline(ui, tile.expand(2.), 10, TEXT);
         }
-        let stacked = if node.actions.len() > 3 {
+        let stacked = if count > 3 {
             name.rsplit_once(' ')
         } else {
             None
@@ -316,34 +374,6 @@ fn choices(
         }
     }
 
-    let (note, col) = if !graded && node.missing_ev > 0. {
-        (
-            "Target missed. Practice skips hands without EVs and leaves your grade unchanged.",
-            GOLD,
-        )
-    } else if !graded {
-        (
-            "The solve missed its target. You can try this hand without affecting your grade.",
-            GOLD,
-        )
-    } else if node.missing_ev > 0. {
-        (
-            "Only hands with action EVs are dealt. Their deal shares set the odds of each draw.",
-            GOLD,
-        )
-    } else if node.hands.len() == 1 {
-        (
-            "Only one hand reaches this decision. You can play it again after your choice.",
-            MUTED,
-        )
-    } else {
-        (
-            "Draws account for both players’ actions and card removal. Hands can repeat.",
-            MUTED,
-        )
-    };
-
-    label(ui, footer, note, 14., col);
     picked
 }
 
