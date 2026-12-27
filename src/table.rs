@@ -22,6 +22,14 @@ pub struct Menu {
     pub all_in: bool,
 }
 
+impl Menu {
+    fn valid_targets(&self, floor: u32) -> bool {
+        self.to.len() <= MAX_SIZES
+            && self.to.first().is_none_or(|&x| x > floor)
+            && self.to.windows(2).all(|p| p[0] < p[1])
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Game {
     /// Starting stacks before all forced bets. Everyone must cover their posts.
@@ -77,10 +85,7 @@ impl Game {
             return Err("at most eight raises per line");
         }
         for menu in &self.raises {
-            if menu.to.len() > MAX_SIZES
-                || menu.to.first().is_some_and(|&x| x <= self.big_blind)
-                || menu.to.windows(2).any(|p| p[0] >= p[1])
-            {
+            if !menu.valid_targets(self.big_blind) {
                 return Err("use up to four increasing raise targets above the big blind");
             }
         }
@@ -130,18 +135,23 @@ impl State {
             .map(|i| i as u8);
     }
 
-    fn actions<'a>(&self, game: &'a Game, seat: usize) -> impl Iterator<Item = Action> + 'a {
+    // Each cap includes what the seat has put in on this street.
+    fn children<'a>(
+        self,
+        game: &Game,
+        seat: usize,
+        menus: &'a [Menu],
+        limit: impl Fn(usize) -> u32,
+    ) -> impl Iterator<Item = Self> + 'a {
+        let n = game.stacks.len();
         let owed = self.price - self.bets[seat];
-        let cap = game.stacks[seat] - game.ante;
+        let cap = limit(seat);
         // TDA reopening rule. Each seat faces the increase since its own
         // last action, even when several short shoves produced that increase.
         let reopened = self.acted & (1 << seat) == 0 || owed >= self.min_raise;
         let opponent =
-            game.stacks.iter().enumerate().any(|(i, &s)| {
-                i != seat && self.live & (1 << i) != 0 && s - game.ante > self.price
-            });
-        let menu = game
-            .raises
+            (0..n).any(|i| i != seat && self.live & (1 << i) != 0 && limit(i) > self.price);
+        let menu = menus
             .get(self.depth as usize)
             .filter(|_| reopened && opponent);
         let price = self.price;
@@ -167,10 +177,10 @@ impl State {
             .into_iter()
             .chain(passive)
             .chain(raises.map(Action::RaiseTo))
+            .map(move |action| self.play(n, seat, cap, action))
     }
 
-    fn play(mut self, game: &Game, seat: usize, action: Action) -> Self {
-        let cap = game.stacks[seat] - game.ante;
+    fn play(mut self, n: usize, seat: usize, cap: u32, action: Action) -> Self {
         let bit = 1 << seat;
         match action {
             Action::Fold => self.live &= !bit,
@@ -187,10 +197,40 @@ impl State {
         if action == Action::Fold || self.bets[seat] == cap {
             self.active &= !bit;
         }
-        self.advance(seat, game.stacks.len());
+        self.advance(seat, n);
         self.incoming = Some(action);
         self
     }
+}
+
+fn check_budget(max_nodes: usize) -> Result<(), &'static str> {
+    if !(1..=MAX_NODES).contains(&max_nodes) {
+        return Err("node budget must be between 1 and 262144");
+    }
+    Ok(())
+}
+
+fn append_children<T>(
+    nodes: &mut Vec<T>,
+    children: impl Iterator<Item = T>,
+    max_nodes: usize,
+    limit_error: &'static str,
+    allocation_error: &'static str,
+) -> Result<(u32, u8), &'static str> {
+    let first = nodes.len();
+    for child in children {
+        if nodes.len() == max_nodes {
+            return Err(limit_error);
+        }
+        if nodes.len() == nodes.capacity() {
+            let growth = nodes.len().min(max_nodes - nodes.len());
+            nodes
+                .try_reserve_exact(growth)
+                .map_err(|_| allocation_error)?;
+        }
+        nodes.push(child);
+    }
+    Ok((first as u32, (nodes.len() - first) as u8))
 }
 
 /// Complete, immutable tree with contiguous children in action order.
@@ -215,29 +255,22 @@ impl Tree {
     /// Exceeding it fails the build. At most seven choices per node and
     /// 9 × (8 + 1) actions per line.
     pub fn new(game: &Game, max_nodes: usize) -> Result<Self, &'static str> {
-        if !(1..=MAX_NODES).contains(&max_nodes) {
-            return Err("node budget must be between 1 and 262144");
-        }
+        check_budget(max_nodes)?;
         let mut states = vec![game.initial()?];
         let mut index = 0;
         while index < states.len() {
             let state = states[index];
             if let Some(actor) = state.actor {
-                let first = states.len();
-                for action in state.actions(game, actor as usize) {
-                    if states.len() == max_nodes {
-                        return Err("preflop tree exceeds node budget");
-                    }
-                    if states.len() == states.capacity() {
-                        let growth = states.len().min(max_nodes - states.len());
-                        states
-                            .try_reserve_exact(growth)
-                            .map_err(|_| "cannot allocate preflop tree")?;
-                    }
-                    states.push(state.play(game, actor as usize, action));
-                }
-                states[index].first = first as u32;
-                states[index].count = (states.len() - first) as u8;
+                let children = state.children(game, actor as usize, &game.raises, |i| {
+                    game.stacks[i] - game.ante
+                });
+                (states[index].first, states[index].count) = append_children(
+                    &mut states,
+                    children,
+                    max_nodes,
+                    "preflop tree exceeds node budget",
+                    "cannot allocate preflop tree",
+                )?;
             }
             index += 1;
         }
