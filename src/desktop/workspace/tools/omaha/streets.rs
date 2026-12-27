@@ -26,6 +26,7 @@ pub(super) struct Panel {
     editor: Option<Box<Draft>>,
     error: Option<String>,
     view: view::View,
+    start_page: usize,
 }
 
 enum State {
@@ -45,6 +46,7 @@ impl Default for Panel {
             error: None,
             job: None,
             view: Default::default(),
+            start_page: 0,
         }
     }
 }
@@ -83,6 +85,7 @@ impl Panel {
                     Ok(x) => {
                         self.editor = None;
                         self.view = Default::default();
+                        self.start_page = 0;
                         self.solved = Some(Box::new((self.spot.clone(), x)));
                     }
                     Err(e) => self.error = Some(e),
@@ -158,7 +161,7 @@ impl Panel {
             .as_deref()
             .filter(|_| ready)
             .map(|(_, game)| game);
-        self.setup(ui, r, game);
+        Self::setup(ui, r, &self.spot, game, &mut self.start_page);
         if let Some(game) = game {
             self.view.show(ui, desk, gap, game);
             return;
@@ -195,11 +198,10 @@ impl Panel {
         }
     }
 
-    fn setup(&self, ui: &Ui, r: Rect, game: Option<&Explorer>) {
+    fn setup(ui: &Ui, r: Rect, s: &Spot, game: Option<&Explorer>, page: &mut usize) {
         let x = r.left();
         let extra = (r.height() - 520.).clamp(0., 160.);
         let p = |y: f32| pos2(x, r.top() + y);
-        let s = &self.spot;
         heading(ui, p(97.), s.title, 19., MINT);
         paragraph(
             ui,
@@ -219,7 +221,34 @@ impl Panel {
         }
         let top = if s.custom { 166. } else { 184. } + extra * 0.15;
         let [a, b] = s.game.stacks;
-        heading(ui, p(top), "Start  ·  Stacks & hands", 15., TEXT);
+        let pages = s
+            .blocked
+            .iter()
+            .map(|seat| seat.len().div_ceil(2))
+            .max()
+            .unwrap();
+        let first = if pages > 1 {
+            let y = p(top).y;
+            if *page == 0 {
+                heading(ui, pos2(x, y), "Inputs", 14., TEXT);
+            } else if button(ui, rect(x, y - 13., 48., 26.), "Prev", None) {
+                *page -= 1;
+            }
+            if *page + 1 < pages && button(ui, rect(x + 108., y - 13., 48., 26.), "Next", None) {
+                *page += 1;
+            }
+            label(
+                ui,
+                pos2(x + 56., y),
+                format!("{}/{}", *page + 1, pages),
+                14.,
+                TEXT,
+            );
+            2 * *page
+        } else {
+            heading(ui, p(top), "Start  ·  Stacks & hands", 15., TEXT);
+            0
+        };
         right(
             ui,
             p(top) + vec2(r.width(), 0.),
@@ -233,14 +262,18 @@ impl Panel {
             let at = p(top + 18. + i as f32 * stride);
             heading(ui, at + vec2(0., 7.), seat, 14., TEXT);
             label(ui, at + vec2(0., 25.), stack, 13., MUTED);
-            for (j, h) in s.hands[i].split(',').enumerate() {
+            let entries = s.hands[i].split(',').skip(first).take(2);
+            if entries.clone().next().is_none() {
+                label(ui, at + vec2(44., 16.), "No more hands", 13., MUTED);
+            }
+            for (j, h) in entries.enumerate() {
                 let at = at + vec2(44. + j as f32 * (4. * w + 34.), 0.);
                 let (name, weight) = h.split_once(':').unwrap_or((h, "1"));
                 let hand = parse_hand(name.trim()).expect("validated holding");
                 cards(ui, at, w, &hand, &[]);
                 if s.custom {
                     let point = at + vec2(0., w * 1.36 + 10.);
-                    if s.blocked.iter().any(|b| hand.iter().all(|c| b.contains(c))) {
+                    if s.blocked[i][first + j] {
                         label(ui, point, "Blocked", 12., GOLD);
                     } else {
                         label(ui, point, format!("Weight {}", weight.trim()), 12., MUTED);
