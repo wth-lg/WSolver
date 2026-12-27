@@ -17,7 +17,8 @@ Use - for stdin. Try wsolver replay examples/replay.txt
 For a local no-rake solve, run wsolver analyze examples/replay.txt examples/analyze.json
 Use zero-based hand_index and decision_index from replay, with explicit street-start ranges.
 Replay reads English PokerStars USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
-Check each JSON record's status for errors. All-ins are unsupported.
+Check each JSON record's status for errors. All-ins require two dealt players and one board.
+Try wsolver replay examples/all-in.txt. Wagers above the effective stack cannot be graded.
 Hand amounts are in cents. Review lists observed heads-up postflop decisions in big blinds
 and explains omissions. Replay does not infer ranges or grade play.";
 
