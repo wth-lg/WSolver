@@ -25,8 +25,8 @@ fn bar<T: Copy + Into<f64>>(ui: &Ui, r: Rect, node: &Decision, mix: &[T]) {
     }
 }
 
-pub(in super::super) fn shortcut(ui: &Ui, r: Rect, node: &Decision, hand: &Hand) -> bool {
-    if r.height() < 108. {
+pub(super) fn shortcut(ui: &Ui, r: Rect, node: &Decision, hand: &Hand) -> bool {
+    if r.height() < 108. || node.missing_ev > 0. {
         return false;
     }
     let p = r.min + vec2(0., 14.);
@@ -93,7 +93,7 @@ fn header(ui: &Ui, p: Pos2, study: &Study, node: &Decision) {
     heading(ui, p + vec2(547., 13.), status, 15., color);
     let (line, ink) = if node.missing_ev > 0. {
         (
-            format!("Partial · {} missing EV skipped", percent(node.missing_ev)),
+            format!("Partial · {} of deals lack EVs", percent(node.missing_ev)),
             GOLD,
         )
     } else {
@@ -186,7 +186,7 @@ impl Breakdown {
         label(
             ui,
             p + vec2(0., 528.),
-            "Deal share counts both players’ earlier actions and card conflicts.",
+            "Deal share is how often you hold these cards here, after actions and card removal.",
             14.,
             MUTED,
         );

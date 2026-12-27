@@ -1,7 +1,6 @@
 //! A read-only index into the acting player's live, EV-bearing hands.
 //! Built when opened and discarded when the decision changes.
 mod view;
-pub(super) use view::shortcut;
 
 use super::*;
 use std::{cmp::Reverse, collections::BTreeMap};
@@ -105,7 +104,7 @@ impl Breakdown {
         let mut sections = vec![
             Section {
                 title: "Made hands",
-                hint: "Each hand appears once, by its best five cards.",
+                hint: "Each shown hand counts once, by its best five cards.",
                 groups: made
                     .into_iter()
                     .map(|((_, name), ids)| Group::new(name, ids, node))
@@ -173,7 +172,9 @@ impl Breakdown {
 }
 
 impl Session {
-    pub(super) fn hand_groups(&mut self, ui: &Ui, grid: Rect, by_class: bool) {
+    pub(super) fn hand_groups(&mut self, ui: &Ui, grid: Rect, space: Rect) {
+        let node = self.current();
+        let by_class = view::shortcut(ui, space, node, &node.hands[self.selected]);
         if button(
             ui,
             rect(grid.left() + 150., grid.bottom() - 27., 113., 29.),
@@ -183,7 +184,7 @@ impl Session {
         {
             self.breakdown = Some(Breakdown::new(
                 &self.study.board,
-                self.current(),
+                node,
                 self.selected,
                 by_class,
             ));

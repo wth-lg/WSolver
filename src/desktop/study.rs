@@ -141,7 +141,7 @@ impl Session {
             self.selected = index;
         }
         legend(ui, r.with_min_y(matrix.bottom() + 14.), node);
-        let (note, by_class) = details(
+        let (note, space) = details(
             ui,
             detail.shrink(18.),
             node,
@@ -161,7 +161,7 @@ impl Session {
             return;
         }
         self.explain(ui, note);
-        self.hand_groups(ui, r, by_class);
+        self.hand_groups(ui, r, space);
         self.experiment.show(
             ui,
             detail.shrink(18.),
@@ -354,7 +354,7 @@ fn details(
     node: &Decision,
     selected: &mut usize,
     lesson: Option<&Lesson>,
-) -> (Rect, bool) {
+) -> (Rect, Rect) {
     let x = r.left();
     let y = r.top();
     let cell = node.hands[*selected].cell();
@@ -449,7 +449,7 @@ fn details(
     let space = r
         .with_min_y(table_top + 36. + node.actions.len() as f32 * 43.)
         .with_max_y(note.top() - 8.);
-    (note, breakdown::shortcut(ui, space, node, hand))
+    (note, space)
 }
 
 fn ev_text(ev: impl Into<f64>) -> String {
