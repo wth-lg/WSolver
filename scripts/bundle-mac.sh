@@ -1,12 +1,44 @@
 #!/bin/zsh
-# Build a local WSolver.app with the CLI executable and a multiresolution Dock icon.
-# Release signing and notarization are separate.
-set -eu
+# Build and verify a local, ad hoc signed WSolver.app. Distribution signing is separate.
+set -euo pipefail
 cd "${0:A:h:h}"
-cargo build --release --locked
+
+metadata=$(cargo metadata --locked --no-deps --format-version 1)
+version=$(plutil -extract packages.0.version raw - <<< "$metadata")
+target_dir=$(plutil -extract target_directory raw - <<< "$metadata")
+if [[ ! $version =~ '^([0-9]+[.][0-9]+[.][0-9]+)-alpha[.]([1-9][0-9]*)$' ]]; then
+    echo "Expected Cargo version MAJOR.MINOR.PATCH-alpha.N with a positive build number, got $version" >&2
+    exit 1
+fi
+short_version=$match[1]
+build=$match[2]
+
 bundle=target/WSolver.app
+if [[ -e $bundle || -L $bundle ]]; then
+    if [[ -L $bundle || $(plutil -extract CFBundleIdentifier raw "$bundle/Contents/Info.plist") != gg.wsolver.desktop ]]; then
+        echo "Refusing to replace an unrecognized $bundle." >&2
+        exit 1
+    fi
+    if [[ -e $bundle/Contents/_CodeSignature ]] &&
+        ! codesign -dv "$bundle" 2>&1 | grep -Fx 'Signature=adhoc' >/dev/null; then
+        echo "Move the signed $bundle out of target before building a local copy." >&2
+        exit 1
+    fi
+fi
+
+cargo build --release --locked --bin wsolver
+mkdir -p target
 stage=$(mktemp -d target/.bundle.XXXXXX)
-trap 'rm -rf "$stage"' EXIT
+cleanup() {
+    if [[ -d $stage/previous.app && ! -e $bundle ]]; then
+        mv "$stage/previous.app" "$bundle" || return 1
+    fi
+    rm -rf "$stage"
+}
+trap cleanup EXIT
+contents=$stage/WSolver.app/Contents
+mkdir -p "$contents/MacOS" "$contents/Resources"
+install -m 755 "$target_dir/release/wsolver" "$contents/MacOS/wsolver"
 icons=$stage/WSolver.iconset
 mkdir "$icons"
 sips -s format png assets/WSolver.svg --out "$stage/master.png" >/dev/null
@@ -15,8 +47,9 @@ for size in 16 32 128 256 512; do
     sips -Z "$size" "$stage/master.png" --out "$base.png" >/dev/null
     sips -Z "$((2 * size))" "$stage/master.png" --out "$base@2x.png" >/dev/null
 done
-iconutil -c icns "$icons" -o "$stage/WSolver.icns"
-cat > "$stage/Info.plist" <<'PLIST'
+iconutil -c icns "$icons" -o "$contents/Resources/WSolver.icns"
+plist=$contents/Info.plist
+cat > "$plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
@@ -26,21 +59,18 @@ cat > "$stage/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>wsolver</string>
     <key>CFBundleIconFile</key><string>WSolver.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>3</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 PLIST
-plutil -lint "$stage/Info.plist"
-install -m 755 target/release/wsolver "$stage/wsolver"
-contents=$bundle/Contents
-if [[ -e $contents/_CodeSignature ]]; then
-    echo "Move the signed $bundle out of target before building a local copy." >&2
-    exit 1
+plutil -insert CFBundleShortVersionString -string "$short_version" "$plist"
+plutil -insert CFBundleVersion -string "$build" "$plist"
+plutil -lint "$plist"
+codesign --force --sign - --timestamp=none "$stage/WSolver.app"
+codesign --verify --strict "$stage/WSolver.app"
+
+if [[ -e $bundle ]]; then
+    mv "$bundle" "$stage/previous.app"
 fi
-mkdir -p "$contents/MacOS" "$contents/Resources"
-mv -f "$stage/WSolver.icns" "$contents/Resources/"
-mv -f "$stage/wsolver" "$contents/MacOS/"
-mv -f "$stage/Info.plist" "$contents/"
+mv "$stage/WSolver.app" "$bundle"
 echo "$bundle"
