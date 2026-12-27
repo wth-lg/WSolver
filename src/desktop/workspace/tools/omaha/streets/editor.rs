@@ -1,0 +1,240 @@
+use super::{
+    draft::{Draft, STREETS},
+    spots::Spot,
+};
+use crate::desktop::{fields, paint::*};
+use eframe::egui::*;
+
+pub(super) enum Command {
+    Back,
+    Solve(Box<Spot>),
+    Stay,
+}
+
+impl Draft {
+    pub fn edit(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        gap: f32,
+        running: bool,
+        error: &mut Option<String>,
+    ) -> Command {
+        let form = body.with_max_y(body.bottom() - gap - 68.);
+        let x = form.center().x - gap / 2.;
+        let left = form.with_max_x(x);
+        let right = form.with_min_x(x + gap);
+        let foot = body.with_min_y(form.bottom() + gap);
+        for panel_rect in [left, right, foot] {
+            panel(ui, panel_rect);
+        }
+        let mut form_ui = ui.new_child(UiBuilder::new().max_rect(form).id_salt("Omaha fields"));
+        if running {
+            form_ui.disable();
+        }
+        let mut changed = self.cards(&mut form_ui, left.shrink(18.));
+        changed |= self.betting(&mut form_ui, right.shrink(18.));
+        if changed {
+            *error = None;
+        }
+        let y = foot.center().y;
+        if button(
+            ui,
+            rect(foot.right() - 256., y - 20., 96., 40.),
+            "Cancel",
+            None,
+        ) {
+            return Command::Back;
+        }
+        let status = foot.shrink2(vec2(18., 12.)).with_max_x(foot.right() - 274.);
+        if running {
+            label(
+                ui,
+                status.left_center(),
+                "Solving on this Mac…  Cancel to return to your previous line.",
+                15.,
+                TEXT,
+            );
+            return Command::Stay;
+        }
+        let submit = button(
+            ui,
+            rect(foot.right() - 148., y - 20., 130., 40.),
+            "Solve game",
+            Some(MINT),
+        );
+        if let Some(msg) = error.as_ref()
+            && !submit
+        {
+            paragraph(ui, status, msg, GOLD);
+            return Command::Stay;
+        }
+        match self.spot() {
+            Ok(spot) if submit => return Command::Solve(Box::new(spot)),
+            Ok(spot) => {
+                heading(
+                    ui,
+                    status.min + vec2(0., 11.),
+                    format!("{:?}   ·   {}", spot.game.start, spot.lesson),
+                    15.,
+                    MINT,
+                );
+                label(
+                    ui,
+                    status.min + vec2(0., 34.),
+                    "A successful solve replaces the current hand. Cancel keeps your line.",
+                    14.,
+                    MUTED,
+                );
+            }
+            Err(msg) => paragraph(ui, status, msg, GOLD),
+        }
+        Command::Stay
+    }
+
+    fn cards(&mut self, ui: &mut Ui, r: Rect) -> bool {
+        let x = r.left();
+        let p = |y: f32| pos2(x, r.top() + y);
+        let w = r.width();
+        let extra = (r.height() - 436.).clamp(0., 300.);
+        heading(ui, p(16.), "Edit game", 21., TEXT);
+        let mut changed = false;
+        for (i, street) in STREETS.into_iter().enumerate() {
+            let b = rect(r.right() - 252. + i as f32 * 86., r.top(), 80., 33.);
+            if button(ui, b, ["Load flop", "Load turn", "Load river"][i], None) {
+                *self = Draft::from(&Spot::new(street));
+                ui.ctx().request_discard("Load Omaha example");
+                changed = true;
+            }
+        }
+        label(
+            ui,
+            p(53.),
+            "Choose an example or change the board to switch streets.",
+            13.,
+            MUTED,
+        );
+        let y = r.top() + 80. + extra * 0.15;
+        label(ui, pos2(x, y), "Board  ·  3 to 5 cards", 14., TEXT);
+        changed |= fields::input(
+            ui,
+            rect(x, y + 14., w - 225., 34.),
+            "board",
+            &mut self.board,
+            false,
+        );
+        if let Ok(board) = self.board() {
+            super::cards(ui, pos2(r.right() - 208., y), 36., &board, &[]);
+        }
+        let y = y + 73. + extra * 0.15;
+        let col = (w - 20.) / 3.;
+        let [a, b] = &mut self.stacks;
+        for (i, (title, value)) in [
+            ("Pot (chips)", &mut self.pot),
+            ("OOP stack", a),
+            ("IP stack", b),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = x + i as f32 * (col + 10.);
+            label(ui, pos2(x, y), title, 14., TEXT);
+            changed |= fields::input(ui, rect(x, y + 14., col, 34.), title, value, false);
+        }
+        for (i, name) in ["OOP  ·  Acts first", "IP  ·  Acts second"]
+            .into_iter()
+            .enumerate()
+        {
+            let top = y + (i as f32 + 1.) * (72. + extra * 0.18);
+            label(ui, pos2(x, top), name, 14., TEXT);
+            changed |= fields::input(
+                ui,
+                rect(x, top + 14., w, 34.),
+                name,
+                &mut self.hands[i],
+                false,
+            );
+        }
+        paragraph(
+            ui,
+            r.with_min_y(y + 2. * (72. + extra * 0.18) + 65.),
+            "Enter one or two hands per seat, like QhQdJh3s:0.5,AsAh8c7c. A weight is greater than 0 and at most 1. Leave it off for full weight.",
+            MUTED,
+        );
+        changed
+    }
+
+    fn betting(&mut self, ui: &mut Ui, r: Rect) -> bool {
+        let x = r.left();
+        let w = r.width();
+        let extra = (r.height() - 436.).clamp(0., 300.);
+        let p = |y: f32| pos2(x, r.top() + y);
+        heading(ui, p(16.), "Pot-limit sizes", 21., TEXT);
+        right(
+            ui,
+            r.right_top() + vec2(0., 16.),
+            "Whole % of pot  ·  0 turns off",
+            14.,
+            MUTED,
+        );
+        let col = (w - 95.) / 3.;
+        let y = r.top() + 55. + extra * 0.1;
+        for (i, title) in ["OOP bet", "IP bet", "Raise"].into_iter().enumerate() {
+            label(ui, pos2(x + 95. + i as f32 * col, y), title, 14., TEXT);
+        }
+        let first = self.board().map_or(0, |c| c.len() - 3);
+        let mut changed = false;
+        for (i, street) in STREETS.into_iter().enumerate() {
+            let y = y + 32. + i as f32 * (43. + extra * 0.08);
+            label(
+                ui,
+                pos2(x, y),
+                format!("{street:?}"),
+                15.,
+                if i < first { MUTED } else { TEXT },
+            );
+            if i < first {
+                label(
+                    ui,
+                    pos2(x + 95., y),
+                    "Before the starting street",
+                    14.,
+                    MUTED,
+                );
+                continue;
+            }
+            for (j, size) in self.sizes[i].iter_mut().enumerate() {
+                let row = rect(x + 95. + j as f32 * col, y - 17., col - 9., 34.);
+                changed |= fields::input(ui, row, &format!("size{i}{j}"), size, false);
+            }
+        }
+        paragraph(
+            ui,
+            r.with_min_y(y + 149. + extra * 0.16),
+            "Open for 1–100% of the pot. One raise per street adds a share of the pot after calling. Sizes round down and cap at all-in. Two zero bets skip a street.",
+            MUTED,
+        );
+        let y = r.bottom() - 154. - extra * 0.25;
+        heading(ui, pos2(x, y), "Solve limits", 18., TEXT);
+        let col = (w - 20.) / 3.;
+        for (i, (title, value)) in [
+            ("Max rounds", &mut self.rounds),
+            ("Gap goal (%)", &mut self.target),
+            ("Workers (1–2)", &mut self.threads),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = x + i as f32 * (col + 10.);
+            label(ui, pos2(x, y + 34.), title, 14., TEXT);
+            changed |= fields::input(ui, rect(x, y + 48., col, 34.), title, value, false);
+        }
+        paragraph(
+            ui,
+            r.with_min_y(y + 98.),
+            "Gap is a share of the starting pot. The full round budget must fit 200 million work units, 128 betting nodes and 48 MiB for training.",
+            MUTED,
+        );
+        changed
+    }
+}
