@@ -216,7 +216,7 @@ impl Practice {
             None => "Next hand",
         };
         if let Some(choice) = deal.choice {
-            feedback(ui, controls, node, hand, choice, graded);
+            feedback(ui, controls, study, node, hand, choice);
             let next = rect(r.right() - 132., r.bottom() - 37., 132., 37.);
             let advance = button(ui, next, label_next, Some(MINT)) && !repeating(ui)
                 || matches!(key, Some(Key::Enter | Key::Space));
@@ -399,10 +399,11 @@ fn action_buttons(
     picked
 }
 
-fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, graded: bool) {
+fn feedback(ui: &Ui, r: Rect, study: &Study, node: &Decision, hand: &Hand, choice: usize) {
+    let graded = on_target(study);
     let start = pos2(r.left(), r.top() + 12.);
     let end = pos2(r.right(), start.y);
-    let tiles = r.with_min_y(r.top() + 39.).with_max_y(r.bottom() - 51.);
+    let tiles = r.with_min_y(r.top() + 30.).with_max_y(r.bottom() - 66.);
     let footer = pos2(r.left(), r.bottom() - 18.);
 
     let loss = hand.loss(choice);
@@ -414,7 +415,6 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
         Grade::Best => ("Best EV", MINT),
         Grade::Lower(_) => ("Lower EV", GOLD),
     };
-    let close = matches!(grade, Grade::Close(_));
     heading(ui, start, verdict, 19., color);
     right(
         ui,
@@ -449,7 +449,7 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
             color,
         );
         let ev = bb(hand.ev[i].into());
-        let mix = hand_mix(hand.frequency[i]);
+        let mix = reach(hand.frequency[i]);
         let values = if dense {
             format!("{ev} bb\n{mix}")
         } else {
@@ -464,40 +464,73 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
         );
     }
 
-    let tip = if graded && loss > CLOSE {
+    label(
+        ui,
+        footer - vec2(0., 32.),
+        line_reach(node.line_probability),
+        14.,
+        TEXT,
+    );
+    right(
+        ui,
+        pos2(r.right(), footer.y - 32.),
+        "Return or Space",
+        13.,
+        MUTED,
+    );
+    let tip = if !graded {
+        "The target was missed. Session cost is unchanged.".into()
+    } else if let Some(note) = mix_note(
+        node.actions
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (*a, hand.frequency[i], hand.ev[i])),
+    ) {
+        note
+    } else if loss > CLOSE {
         let best = hand.ev.iter().position(|v| *v == best_ev).unwrap();
         format!(
-            "{} leads by {} bb in this solve.",
+            "{} leads by {} bb. The mix is for this hand.",
             move_label(&node.actions[best], best).0,
             bb(loss.into())
         )
-    } else if !graded {
-        "The target was missed. Session cost is unchanged.".into()
-    } else if close {
-        "The mix shows how often the solver plays each action.".into()
+    } else if matches!(grade, Grade::Close(_)) {
+        "Small EV differences can change with more solving.".into()
     } else {
-        "EV loss compares your choice to the best average payoff.".into()
+        "Move percentages show how this hand plays here.".into()
     };
-    label(ui, footer - vec2(0., 10.), tip, 14., TEXT);
+    ui.painter().text(
+        footer - vec2(0., 10.),
+        Align2::LEFT_CENTER,
+        &tip,
+        fit(ui, &tip, 14., r.width() - 286.),
+        TEXT,
+    );
     label(
         ui,
         footer + vec2(0., 10.),
-        if graded && close {
-            "Tiny EV gaps can change with more solving.   /   Return or Space"
-        } else {
-            "Percentages show the solver’s mix.   /   Return or Space"
-        },
+        gap_note(!study.solved.tree().spot().locks.is_empty()),
         13.,
         MUTED,
     );
 }
 
-fn hand_mix(frequency: f32) -> String {
-    if frequency > 0.999 && frequency < 1. {
-        ">99.9%".into()
-    } else {
-        reach(frequency)
-    }
+fn mix_note(
+    choices: impl Iterator<Item = (wsolver::navigation::Action, f32, f32)> + Clone,
+) -> Option<String> {
+    let (top, frequency, ev) = choices
+        .clone()
+        .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)))?;
+    let (best, _, best_ev) = choices.max_by(|a, b| a.2.total_cmp(&b.2))?;
+    (ev < best_ev).then(|| {
+        format!(
+            "{} ({} of this hand’s mix) trails {} by {} bb.",
+            move_label(&top, 0).0,
+            reach(frequency),
+            move_label(&best, 0).0,
+            bb((best_ev - ev).into())
+        )
+    })
 }
 
 // Keep small measured differences visible in both action EVs and the total.
