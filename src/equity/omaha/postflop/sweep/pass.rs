@@ -1,0 +1,220 @@
+use super::super::{Branch, Node};
+use super::{Metric, Offset, Prepared, SCALE, Value};
+use std::{
+    cmp::Ordering,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+
+// Compensate for small chances and cancellation between wins and losses.
+#[derive(Clone, Copy, Default)]
+struct Sum(f64, f64);
+
+impl Sum {
+    fn add(&mut self, x: f64) {
+        let s = self.0 + x;
+        self.1 += if self.0.abs() >= x.abs() {
+            (self.0 - s) + x
+        } else {
+            (x - s) + self.0
+        };
+        self.0 = s;
+    }
+
+    fn total(self) -> f64 {
+        self.0 + self.1
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Payoff {
+    profile: Sum,
+    response: Sum,
+}
+
+type Previous = Option<(Branch, usize)>;
+
+// A seat owns disjoint rows. Only opponent decisions need a fresh mass
+// vector. All sibling actions reuse the same tail of the scratch buffer.
+pub(super) struct Pass<'a> {
+    game: &'a Prepared<'a>,
+    seat: usize,
+    base: Offset,
+    rows: &'a mut [Metric],
+    values: &'a mut [f64],
+    cancel: &'a AtomicBool,
+    cells: Vec<Payoff>,
+    root: Payoff,
+    gain: Sum,
+}
+
+impl<'a> Pass<'a> {
+    pub(super) fn new(
+        game: &'a Prepared<'a>,
+        seat: usize,
+        base: Offset,
+        rows: &'a mut [Metric],
+        values: &'a mut [f64],
+        cancel: &'a AtomicBool,
+    ) -> Self {
+        Self {
+            game,
+            seat,
+            base,
+            rows,
+            cells: Vec::with_capacity(values.len()),
+            values,
+            cancel,
+            root: Payoff::default(),
+            gain: Sum::default(),
+        }
+    }
+
+    // A trainer can keep the pass and buffer, then supply a new frozen policy.
+    pub(super) fn run(
+        &mut self,
+        policy: &[f64],
+        buffer: &mut [f64],
+    ) -> Result<Value, &'static str> {
+        self.root = Payoff::default();
+        self.gain = Sum::default();
+        self.cells.clear();
+        self.cells.resize(self.values.len(), Payoff::default());
+        let worlds = self.game.deals.worlds();
+        let (mass, scratch) = buffer.split_at_mut(worlds.len());
+        for (m, w) in mass.iter_mut().zip(worlds) {
+            *m = w.probability * SCALE;
+        }
+        self.visit(policy, self.game.tree.root(), None, mass, scratch)?;
+        Ok(Value {
+            ev: self.root.profile.total() / SCALE,
+            best_response_ev: self.root.response.total() / SCALE,
+            gain: self.gain.total() / SCALE,
+        })
+    }
+
+    fn visit(
+        &mut self,
+        policy: &[f64],
+        node: Node<'_>,
+        prev: Previous,
+        mass: &[f64],
+        scratch: &mut [f64],
+    ) -> Result<(), &'static str> {
+        if self.cancel.load(Relaxed) {
+            return Err("Cancelled.");
+        }
+        let Some((b, index)) = self.game.branch(node.index()) else {
+            let pay = [Ordering::Less, Ordering::Equal, Ordering::Greater]
+                .map(|order| node.net(order).unwrap()[self.seat] as f64);
+            for (i, (w, &m)) in self.game.deals.worlds().iter().zip(mass).enumerate() {
+                let value = m * pay[(w.order as i8 + 1) as usize];
+                self.credit(prev, i, value, value);
+            }
+            return Ok(());
+        };
+        if b.slot / 3 != self.seat {
+            if b.width == 1 {
+                return self.visit(
+                    policy,
+                    node.choices().next().unwrap().1,
+                    prev,
+                    mass,
+                    scratch,
+                );
+            }
+            let (next, tail) = scratch.split_at_mut(mass.len());
+            for (a, (_, child)) in node.choices().enumerate() {
+                for ((out, &m), &r) in next.iter_mut().zip(mass).zip(&index.local) {
+                    let p = policy[b.first.cell + r as usize * b.width + a];
+                    *out = product(m, p)?;
+                }
+                self.visit(policy, child, prev, next, tail)?;
+            }
+            return Ok(());
+        }
+
+        // Every member of a row remembers the same earlier own actions.
+        // Read their frequency once, even when this row is off policy.
+        for (i, g) in index.groups.iter().enumerate() {
+            if i % 4096 == 0 && self.cancel.load(Relaxed) {
+                return Err("Cancelled.");
+            }
+            let own = if let Some((parent, a)) = prev {
+                let r = self.game.indexes[parent.slot].local[g.worlds[0] as usize] as usize;
+                let prior = self.rows[parent.first.row - self.base.row + r];
+                product(prior.own, policy[prior.first + a])?
+            } else {
+                1.
+            };
+            let mut sum = Sum::default();
+            for &w in g.worlds {
+                sum.add(mass[w as usize]);
+            }
+            self.rows[b.first.row - self.base.row + i] = Metric {
+                first: b.first.cell + i * b.width,
+                own,
+                mass: sum.total(),
+                best: 0,
+            };
+        }
+        for (a, (_, child)) in node.choices().enumerate() {
+            self.visit(policy, child, Some((b, a)), mass, scratch)?;
+        }
+        self.reduce(b, prev, policy)
+    }
+
+    fn reduce(&mut self, b: Branch, prev: Previous, policy: &[f64]) -> Result<(), &'static str> {
+        let index = &self.game.indexes[b.slot];
+        // All continuations now contribute to the same action cells.
+        // Optimize once per visible row before returning to the prior action.
+        for (i, g) in index.groups.iter().enumerate() {
+            if i % 4096 == 0 && self.cancel.load(Relaxed) {
+                return Err("Cancelled.");
+            }
+            let row = &mut self.rows[b.first.row - self.base.row + i];
+            let start = row.first - self.base.cell;
+            let q = &self.cells[start..][..b.width];
+            let p = &policy[row.first..][..b.width];
+            let mut value = Sum::default();
+            for (a, cell) in q.iter().enumerate() {
+                let v = cell.profile.total();
+                if row.mass > 0. {
+                    self.values[start + a] = v / row.mass;
+                }
+                value.add(v * p[a]);
+                if cell.response.total() > q[row.best].response.total() {
+                    row.best = a;
+                }
+            }
+            let best = q[row.best].response.total();
+            // The reach-weighted local gains telescope to BR minus profile EV.
+            for (cell, &prob) in q.iter().zip(p) {
+                self.gain
+                    .add(row.own * prob * (best - cell.response.total()));
+            }
+            self.credit(prev, g.worlds[0] as usize, value.total(), best);
+        }
+        Ok(())
+    }
+
+    // Counterfactual mass already includes every intervening opponent action.
+    // Perfect recall gives even a later board group a unique parent action.
+    fn credit(&mut self, prev: Previous, world: usize, value: f64, best: f64) {
+        let out = if let Some((b, a)) = prev {
+            let r = self.game.indexes[b.slot].local[world] as usize;
+            &mut self.cells[b.first.cell - self.base.cell + r * b.width + a]
+        } else {
+            &mut self.root
+        };
+        out.profile.add(value);
+        out.response.add(best);
+    }
+}
+
+fn product(m: f64, p: f64) -> Result<f64, &'static str> {
+    let result = m * p;
+    if result == 0. && m > 0. && p > 0. {
+        return Err("A positive strategy reach is too small to represent.");
+    }
+    Ok(result)
+}
