@@ -35,6 +35,12 @@ pub enum Compact {
     Hs15,
     #[serde(rename = "hs-30")]
     Hs30,
+    #[serde(rename = "cfr-plus")]
+    CfrPlus,
+    #[serde(rename = "dcfr-plus")]
+    DcfrPlus,
+    #[serde(rename = "dcfr")]
+    Dcfr,
 }
 
 impl Compact {
@@ -43,6 +49,9 @@ impl Compact {
             Self::Stock => Schedule::Stock,
             Self::Hs15 => Schedule::Hs15,
             Self::Hs30 => Schedule::Hs30,
+            Self::CfrPlus => Schedule::CfrPlus,
+            Self::DcfrPlus => Schedule::DcfrPlus,
+            Self::Dcfr => Schedule::Dcfr,
         }
     }
 }
@@ -703,6 +712,23 @@ mod tests {
         assert!(!spot.isomorphism);
         saved["limits"]["extra"] = true.into();
         assert!(serde_json::from_value::<Setup>(saved).is_err());
+    }
+
+    #[test]
+    fn saved_compact_keys_select_the_named_update_rule() {
+        for (key, name) in [
+            ("stock", "Stock"),
+            ("hs-15", "HS-15"),
+            ("hs-30", "HS-30"),
+            ("cfr-plus", "CFR+"),
+            ("dcfr-plus", "DCFR+"),
+            ("dcfr", "DCFR"),
+        ] {
+            let method: Compact = serde_json::from_value(json!(key)).unwrap();
+            assert_eq!(schedule_name(method.schedule()), name);
+            assert_eq!(json!(method), key);
+        }
+        assert!(serde_json::from_value::<Compact>(json!("unknown")).is_err());
     }
 
     #[test]

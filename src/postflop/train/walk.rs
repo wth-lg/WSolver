@@ -11,7 +11,7 @@ use crate::{
         Node, NodeKind,
         locks::Fixed,
         sharing::{Cursor, Edge, Plan},
-        update::{self, Discount},
+        update::{self, Discount, Prediction},
     },
 };
 use std::sync::atomic::AtomicBool;
@@ -19,6 +19,7 @@ use std::sync::atomic::AtomicBool;
 #[derive(Clone, Copy)]
 pub(super) enum Pass {
     Train(Discount),
+    Predict(Prediction),
     Profile,
     Best,
 }
@@ -86,13 +87,26 @@ fn tasks(threads: usize, fanout: usize) -> usize {
 struct Cells<'a> {
     regret: &'a mut [f32],
     sum: &'a mut [f32],
+    prediction: Option<&'a mut [f32]>,
 }
 
 impl Cells<'_> {
     fn split(self, len: usize) -> (Self, Self) {
         let (r, regret) = self.regret.split_at_mut(len);
         let (s, sum) = self.sum.split_at_mut(len);
-        (Self { regret: r, sum: s }, Self { regret, sum })
+        let (p, prediction) = self.prediction.map(|cells| cells.split_at_mut(len)).unzip();
+        (
+            Self {
+                regret: r,
+                sum: s,
+                prediction: p,
+            },
+            Self {
+                regret,
+                sum,
+                prediction,
+            },
+        )
     }
 }
 
@@ -157,6 +171,7 @@ impl Trainer {
         let cells = Cells {
             regret: &mut self.regrets,
             sum: &mut self.sums,
+            prediction: self.prediction.as_deref_mut(),
         };
         let gain = walk.visit(0, Runouts::ROOT, reach, cells, out, work)?;
         let total = reach[hero]
@@ -272,6 +287,7 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                 let (own, mut children) = cells.split(*own_cells);
                 let source = match self.pass {
                     Pass::Train(_) => &*own.regret,
+                    Pass::Predict(_) => own.prediction.as_deref().unwrap(),
                     _ => &*own.sum,
                 };
                 let (policy, rest) = work.split_at_mut(*own_cells);
@@ -326,6 +342,13 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                     Pass::Train(d) => {
                         d.update(own.regret, own.sum, reach[hero], policy, values, out)
                     }
+                    Pass::Predict(d) => d.update(
+                        [own.regret, own.prediction.unwrap(), own.sum],
+                        reach[hero],
+                        policy,
+                        values,
+                        out,
+                    ),
                     Pass::Profile => {
                         if board == Runouts::ROOT
                             && let Some(c) = &mut self.capture
