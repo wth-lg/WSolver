@@ -140,7 +140,7 @@ impl Explorer {
                     matches!(self.start, Start::Turn { .. }),
                 )
             }
-            Page::Finish { net } => {
+            Page::Finish { net, uncalled } => {
                 let live = node.live_mask();
                 let fold = live.count_ones() == 1;
                 if fold {
@@ -166,6 +166,20 @@ impl Explorer {
                     },
                     TEXT,
                 );
+                if let Some((seat, chips)) = *uncalled
+                    && matches!(self.start, Start::Turn { .. })
+                {
+                    label(
+                        ui,
+                        pos2(x, y + 150.),
+                        format!(
+                            "Uncalled amount returned to Seat {}   ·   {chips}",
+                            seat + 1
+                        ),
+                        14.,
+                        BLUE,
+                    );
+                }
                 let prize = matches!(self.profile, Profile::Prizes(_));
                 let column = |fraction| x + 12. + (r.width() - 24.) * fraction;
                 let chips = column(if prize { 0.35 } else { 0.50 });
@@ -302,9 +316,10 @@ impl Explorer {
         let top = felt.bottom() + 27.;
         let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), top + h);
         label(ui, at(0., 0.), "Seat", 14., MUTED);
+        let (paid, remaining) = if turn { (0.37, 0.47) } else { (0.32, 0.42) };
         for (p, title) in [
-            (0.32, if turn { "Paid" } else { "Bet" }),
-            (0.42, "Left"),
+            (paid, if turn { "Paid" } else { "Bet" }),
+            (remaining, "Left"),
             (
                 0.61,
                 if matches!(self.profile, Profile::Prizes(_)) {
@@ -360,12 +375,12 @@ impl Explorer {
             );
             right(
                 ui,
-                at(0.32, cy),
+                at(paid, cy),
                 if turn { n.committed()[i] } else { n.bets()[i] },
                 15.,
                 color,
             );
-            right(ui, at(0.42, cy), left, 15., color);
+            right(ui, at(remaining, cy), left, 15., color);
             match &self.profile {
                 Profile::Chips(_) => right(ui, at(0.61, cy), self.stacks[i], 14., TEXT),
                 Profile::Prizes(report) => right(
@@ -388,7 +403,7 @@ impl Explorer {
             ui,
             r.with_min_y(top + 18. + seats as f32 * height),
             if turn {
-                "Paid includes antes and all bets. Net EV is from before posts. Gain covers this turn game only, with preflop fixed."
+                "Paid includes antes and bets. Net EV and gain describe the turn start. EV counts from before posts."
             } else if matches!(self.profile, Profile::Prizes(_)) {
                 "Start EV is prize value before blinds. Net EV is its change. Gain is the most a seat can add by changing its play."
             } else {
@@ -411,7 +426,12 @@ impl Explorer {
                     .join(" / ");
                 format!("Target {TARGET} · Payouts  {ladder}")
             } else if turn {
-                format!("Target {TARGET} chips   ·   Selected rivers   ·   No raises")
+                let goal = if self.profile.report().stopped == super::Stop::Iterations {
+                    "Missed target"
+                } else {
+                    "Target"
+                };
+                format!("{goal} {TARGET} chips   ·   Selected rivers   ·   No raises")
             } else {
                 format!("Target {TARGET} chips   ·   Selected boards only")
             },

@@ -125,6 +125,19 @@ impl Profile {
             19.,
             TEXT,
         );
+        panel(ui, left);
+        panel(ui, main);
+        let (changed, run) = edit(ui, a, &mut view.input);
+        if changed {
+            view.demo = false;
+            view.screen = Screen::Edited;
+        }
+        if run {
+            self.boards.screen = self.boards.input.compare(self);
+            self.boards.pages = [0; 2];
+            ui.ctx().request_discard("Refresh board comparison");
+            return;
+        }
         let mut at = self.tree.root();
         let mut steps = Vec::new();
         for &(seat, action) in &self.line {
@@ -168,19 +181,6 @@ impl Profile {
             Label::new(RichText::new(line).size(14.).color(MUTED)).truncate(),
         );
 
-        panel(ui, left);
-        panel(ui, main);
-        let (changed, run) = edit(ui, a, &mut view.input);
-        if changed {
-            view.demo = false;
-            view.screen = Screen::Edited;
-        }
-        if run {
-            self.boards.screen = self.boards.input.compare(self);
-            self.boards.pages = [0; 2];
-            ui.ctx().request_discard("Refresh board comparison");
-            return;
-        }
         if seats(
             ui,
             a.with_min_y(a.top() + 192.),
@@ -423,7 +423,7 @@ impl Comparison {
         paragraph(
             ui,
             r.with_min_y(r.bottom() - 63.),
-            "Line reach is the chance of these actions on the chosen boards. Before counts weighted legal deals. After also weighs every action. Folded cards stay hidden and block draws. Training assumes no bets after preflop.",
+            "Line reach is the chance of these actions on the chosen boards. Before counts weighted legal deals. After also weighs every action. Folded cards stay hidden and block draws. Preflop training assumed no later bets.",
             MUTED,
         );
     }

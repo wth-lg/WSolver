@@ -69,7 +69,7 @@ impl Turn {
         label(
             ui,
             pos2(x + 295., row.center().y),
-            "Chips only   ·   Preflop fixed   ·   Flop checked through   ·   No raises",
+            "Chips   ·   Preflop fixed   ·   Flop checked through   ·   No raises   ·   2–6 seats up to 999 each",
             15.,
             BLUE,
         );
@@ -149,11 +149,14 @@ impl Turn {
             ));
         }
         let number = |i: usize, max: u32, label: &str| {
+            if self.values[i].len() > 8 {
+                return Err(format!("{label} is too long. Enter 1 to {max}."));
+            }
             self.values[i]
                 .trim()
                 .parse::<u32>()
                 .ok()
-                .filter(|v| (1..=max).contains(v) && self.values[i].len() <= 8)
+                .filter(|v| (1..=max).contains(v))
                 .ok_or_else(|| format!("{label} needs a whole number from 1 to {max}."))
         };
         let bets = [number(0, 999, "Turn bet")?, number(1, 999, "River bet")?];

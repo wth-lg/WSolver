@@ -81,6 +81,7 @@ enum Page {
     Draw(Vec<Draw>),
     Finish {
         net: Option<Vec<Outcome>>,
+        uncalled: Option<(usize, u32)>,
     },
 }
 
@@ -382,6 +383,7 @@ impl Explorer {
                 .collect();
             Page::Decision { hands, selected: 0 }
         } else {
+            let mut uncalled = None;
             let net = (total > 0.).then(|| {
                 let mut net = vec![Outcome::default(); self.stacks.len()];
                 for (world, (s, &p)) in self.deals.iter().zip(&mass).enumerate() {
@@ -389,6 +391,7 @@ impl Explorer {
                         continue;
                     }
                     let outcome = node.settle(s.ranks()).unwrap();
+                    uncalled = outcome.uncalled;
                     let weight = p / total;
                     // Price each compatible settlement before averaging. A
                     // surviving stack can be worth different prizes on each deal.
@@ -410,7 +413,7 @@ impl Explorer {
                 }
                 net
             });
-            Page::Finish { net }
+            Page::Finish { net, uncalled }
         };
         self.line.push(Frame {
             via,
