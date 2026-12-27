@@ -1,10 +1,12 @@
 //! A comparison owns the current decision until Edit picks returns to the catalog.
+mod groups;
 mod table;
 
 use super::{Data, details, list::percent};
 use crate::desktop::{model::Setup, paint::*};
 use chop_solver::cards::card_name;
 use eframe::egui::*;
+use groups::Results;
 use std::{
     sync::{
         Arc,
@@ -26,7 +28,7 @@ pub(super) struct View {
     lines: Vec<Line>,
     decision: usize,
     job: Option<Job>,
-    result: Option<Result<Report, String>>,
+    result: Option<Result<Results, String>>,
 }
 
 struct Job {
@@ -215,7 +217,7 @@ pub(super) fn show(
     let v = view.as_mut()?;
     if let Some(job) = &v.job {
         if let Some(result) = job.poll(ui.ctx(), data, picks) {
-            v.result = Some(result);
+            v.result = Some(result.map(Results::new));
             v.job = None;
         } else {
             ui.disable();
@@ -277,7 +279,11 @@ pub(super) fn show(
         }
         ui.ctx().request_discard("Start comparison");
     }
-    let report = v.result.as_ref().and_then(|res| res.as_ref().ok());
+    let report = v
+        .result
+        .as_ref()
+        .and_then(|res| res.as_ref().ok())
+        .map(|s| &s.report);
     let selected = report.map_or_else(
         || {
             picks
@@ -288,25 +294,32 @@ pub(super) fn show(
         |s| s.selected_mass,
     );
     let masses = [
-        ("Selected", Some(selected)),
-        ("Complete", report.map(|s| s.covered_mass)),
-        ("Reached", report.map(|s| s.reached_mass)),
+        ("Selected chance", Some(selected)),
+        ("Complete chance", report.map(|s| s.covered_mass)),
+        ("Reached weight", report.map(|s| s.reached_mass)),
     ];
     for (i, (name, value)) in masses.into_iter().enumerate() {
         let at = q + vec2((top.width() - 32.) * i as f32 / 3., 41.);
         label(ui, at, name, 14., MUTED);
         let text = value.map_or_else(|| "—".into(), percent);
-        heading(ui, at + vec2(88., 0.), text, 17., TEXT);
+        heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
-    let note = "Reached adds up flop chance × reach for complete rows. These weights drive the mix and EV for the player to act from flop start.";
+    let note = "Weight = flop chance × reach at this decision. Only complete flops count toward the mix and EV from flop start.";
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
     let body = r.with_min_y(top.bottom() + 12.);
-    if let Some(Err(error)) = &v.result {
-        panel(ui, body);
-        paragraph(ui, body.shrink(22.), error, CORAL);
-        return None;
-    }
-    let cards = table::show(ui, body, data, picks, &v.lines[v.decision], report, busy)?;
+    let results = match &mut v.result {
+        Some(Err(error)) => {
+            panel(ui, body);
+            paragraph(ui, body.shrink(22.), error, CORAL);
+            return None;
+        }
+        Some(Ok(s)) => {
+            s.tabs(ui, p + vec2(212., 0.));
+            Some(s)
+        }
+        None => None,
+    };
+    let cards = table::show(ui, body, data, picks, &v.lines[v.decision], results, busy)?;
     let mut setup = data.setup.clone();
     setup.board = cards.map(card_name).join(" ");
     setup.line = node.line.clone();
