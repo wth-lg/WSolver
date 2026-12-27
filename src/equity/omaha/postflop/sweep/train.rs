@@ -1,5 +1,5 @@
 use super::super::Schedule;
-use super::{Prepared, Report, Sweep, gap, pool};
+use super::{Chips, Prepared, Report, Rows, Sweep, gap, pool};
 use crate::postflop::update::Regret;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -230,10 +230,10 @@ impl Prepared<'_> {
                 .time_limit
                 .is_some_and(|limit| start.elapsed() >= limit)
         };
-        let mut report = Report::empty(self.stats());
+        let mut data = Rows::empty(self.stats());
         let mut strategy = self.uniform();
         let result = pool(self.stats())?.install(|| {
-            let mut sweep = Sweep::new(self, &mut report, cancel);
+            let mut sweep = Sweep::new(self, &mut data, cancel, Chips);
             for (pass, len) in sweep
                 .passes
                 .iter_mut()
@@ -311,7 +311,7 @@ impl Prepared<'_> {
             return Ok(None);
         }
         let (seats, iterations, evaluations, stopped) = result?;
-        report.finish(self, seats);
+        let report = Report::new(self, data, seats);
         Ok(Some(Solution {
             strategy,
             report,

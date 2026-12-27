@@ -2,8 +2,9 @@ use super::{Estimate, Offset, Prepared};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod pass;
+pub(super) mod prizes;
 pub(super) mod train;
-use pass::{Pass, Payoff};
+use pass::{Chips, Pass, Payoff, Utility};
 
 /// Net values from the start of the game, in ticks.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -20,6 +21,11 @@ pub struct Report {
     pub seats: [Value; 2],
     /// Mean unilateral gain as a percentage of the starting pot.
     pub gap_pct: f64,
+    data: Rows,
+}
+
+#[derive(Debug, PartialEq)]
+struct Rows {
     rows: Vec<Metric>,
     values: Vec<f64>,
 }
@@ -49,6 +55,12 @@ impl Hand<'_> {
 impl Report {
     /// Use the global [super::Row::index] from the evaluated layout.
     pub fn row(&self, index: usize) -> Option<Hand<'_>> {
+        self.data.row(index)
+    }
+}
+
+impl Rows {
+    fn row(&self, index: usize) -> Option<Hand<'_>> {
         let row = self.rows.get(index)?;
         let end = self
             .rows
@@ -89,6 +101,15 @@ pub(super) fn evaluate(
     policy: &[f64],
     cancel: &AtomicBool,
 ) -> Result<Option<Report>, String> {
+    Ok(measure(game, policy, cancel, Chips)?.map(|(data, seats)| Report::new(game, data, seats)))
+}
+
+fn measure(
+    game: &Prepared<'_>,
+    policy: &[f64],
+    cancel: &AtomicBool,
+    utility: impl Utility,
+) -> Result<Option<(Rows, [Value; 2])>, String> {
     let stats = game.stats();
     if policy.len() != stats.cells {
         return Err(format!(
@@ -115,13 +136,13 @@ pub(super) fn evaluate(
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let mut report = Report::empty(stats);
-    let result = pool(stats)?.install(|| Sweep::new(game, &mut report, cancel).run(policy, None));
+    let mut data = Rows::empty(stats);
+    let result =
+        pool(stats)?.install(|| Sweep::new(game, &mut data, cancel, utility).run(policy, None));
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    report.finish(game, result?);
-    Ok(Some(report))
+    Ok(Some((data, result?)))
 }
 
 fn pool(stats: Estimate) -> Result<rayon::ThreadPool, String> {
@@ -136,35 +157,43 @@ fn gap(game: &Prepared<'_>, seats: [Value; 2]) -> f64 {
     50. * (seats[0].gain + seats[1].gain) / f64::from(game.tree.root().pot())
 }
 
-impl Report {
+impl Rows {
     fn empty(stats: Estimate) -> Self {
         Self {
-            seats: [Value::default(); 2],
-            gap_pct: 0.,
             rows: vec![Metric::default(); stats.rows],
             values: vec![0.; stats.cells],
         }
     }
+}
 
-    fn finish(&mut self, game: &Prepared<'_>, seats: [Value; 2]) {
-        self.seats = seats;
-        self.gap_pct = gap(game, seats);
+impl Report {
+    fn new(game: &Prepared<'_>, data: Rows, seats: [Value; 2]) -> Self {
+        Self {
+            seats,
+            gap_pct: gap(game, seats),
+            data,
+        }
     }
 }
 
-struct Sweep<'a> {
-    passes: [Pass<'a>; 2],
+struct Sweep<'a, U = Chips> {
+    passes: [Pass<'a, U>; 2],
     buffers: [Vec<f64>; 2],
 }
 
-impl<'a> Sweep<'a> {
-    fn new(game: &'a Prepared<'a>, report: &'a mut Report, cancel: &'a AtomicBool) -> Self {
+impl<'a, U: Utility> Sweep<'a, U> {
+    fn new(
+        game: &'a Prepared<'a>,
+        report: &'a mut Rows,
+        cancel: &'a AtomicBool,
+        utility: U,
+    ) -> Self {
         let (left, right) = report.rows.split_at_mut(game.split.row);
         let (a, b) = report.values.split_at_mut(game.split.cell);
         Self {
             passes: [
-                Pass::new(game, 0, Offset::default(), left, a, cancel),
-                Pass::new(game, 1, game.split, right, b, cancel),
+                Pass::new(game, 0, Offset::default(), left, a, cancel, utility),
+                Pass::new(game, 1, game.split, right, b, cancel, utility),
             ],
             buffers: game
                 .stats()

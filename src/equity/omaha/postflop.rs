@@ -18,6 +18,7 @@ use chop_solver::cards::Card;
 use std::{ops::Range, sync::atomic::AtomicBool};
 
 pub use index::{Estimate, Limits, estimate};
+pub use sweep::prizes::{PrizeEstimate, PrizeEvaluator, PrizeHand, PrizeReport, PrizeValue};
 pub use sweep::{Hand, Report, Value};
 
 /// Keep the declared start with the tree. The first betting node alone
