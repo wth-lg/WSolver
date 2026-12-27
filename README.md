@@ -1,59 +1,79 @@
 # WSolver
 
-[Download WSolver for Apple Silicon](https://github.com/wth-lg/WSolver/releases).
-Choose the Apple Silicon app ZIP under **Assets**, unzip it in Finder and open
-**WSolver.app**. You can study and practice offline without Rust or an account.
+[Download WSolver 0.1.0 for Apple Silicon](https://github.com/wth-lg/WSolver/releases/tag/v0.1.0).
+Under **Assets**, choose the Apple Silicon app ZIP. Unzip it in Finder and
+open **WSolver.app**. Keep **examples** and **docs** beside the app for the
+[local command-line tools](docs/local-tools.md).
 
-- **Study** and **Practice** solve heads-up no-limit Hold’em spots on the
-  flop, turn or river. **Library** holds lessons and your saved decisions.
-- **Equity** compares two weighted Hold’em or four-card Omaha high ranges at showdown.
-- [Local tools](docs/local-tools.md) cover hand histories in the app’s command
-  line and Rust examples for runout reports, Omaha river play and tournament prizes.
+Study, practice and review hands offline without Rust or an account.
+The app is signed ad hoc, without an Apple Developer ID or notarization.
+macOS may block the first launch.
 
-## Try a bluff catcher
+## Mac quick start
 
-1. Open **Library** → **Catch a bluff**. You have queens and face a bet of
-   10 big blinds (bb) into 10 bb. You beat a bluff but lose to three kings.
-2. Choose **Practice** and decide whether to call or fold. Compare the
-   expected payoff (EV) of both actions. EV loss is the difference between
-   the best action and your choice. Here, either choice should cost very little.
-3. **Next hand** hides the answer again. Return to **Study** to inspect
-   the strategy. Other lessons cover a mixed river strategy, a turn draw
-   and a short-stack flop.
+1. Open **Library** → **Catch a bluff**. In this heads-up Hold’em lesson,
+   queens face a bet of 10 big blinds (bb) into 10 bb on the river.
+   You beat a bluff but lose to three kings.
+2. Choose **Practice**. Click **Fold** or **Call 10**, or press the number
+   on the action. Each answer shows how often the solver plays each action
+   and its expected payoff (EV). Here **Close** means both actions are
+   within 0.01 bb of the best EV.
+3. **EV loss** is the difference between the best EV and your choice.
+   The session tracks answers, grades and total EV cost. Only solves that
+   meet the target count toward the grade and cost.
+   Press Space or Return for another deal. Hands can repeat because the
+   deal reflects how often each hand reaches the decision.
 
-## Follow a decision and save it
+![WSolver Practice on the Mac](https://github.com/wth-lg/WSolver/releases/download/v0.1.0/Practice.png)
 
-Open **Library** → **Read a split** for the opening river. Choose **Check**,
-then **Bet 6 bb**. The first player now faces a 6 bb call with 18 bb in
-the pot. Select a colored square, then a specific pair of cards to compare
-action frequencies and EVs from the start of the spot. The grid weights
-hands by how often the acting player reaches this decision. Actions that
-end the street show the outcome.
+## Save a decision facing a raise
 
-Choose **Save spot** in Study or Practice, enter a unique name and press
-Return. WSolver saves the board, pot, effective stack, ranges, bet sizes,
-thread count, target gap and actions so far. It omits practice answers and
-solver results. Choose **River start** to go back.
+1. Return to **Study** with **Catch a bluff** open. Choose **Advanced sizes**.
+   Under **OOP** (the first player), replace **Bets** with `50` for half
+   the pot. Under **IP** (the second player), enter `3` in **Raise to**.
+   Leave the raise cap at 1 and both all-in switches off.
+2. Choose **Apply** → **Solve spot**. Select **Bet 5 bb** → **Raise to 15 bb**.
+   The raise is a total of 15 bb. The first player already put in 5 bb,
+   so **Call 10 bb** adds 10 to the 30 bb pot. Select a colored square and
+   a card combination to compare the EV of folding and calling.
+3. Before calling, choose **Save spot**, enter a unique name and press Return.
+   In **Library**, search by name or board and choose **Open**. WSolver
+   solves the saved setup again at the same decision. Practice answers and
+   solver results stay out of the file.
 
-In **Library**, search by name or board and choose **Open** to solve again
-at the saved decision. If the line is unavailable, **Solve from start**
-keeps the settings and returns to the first decision. Editing the setup
-also clears the line.
+**River start** returns to the first decision. Editing the setup clears the
+line. If the saved line is unavailable, **Solve from start** keeps the setup.
 
-Alpha 4 reads alpha 3 archives. Older versions may reject the archive once
-you save a decision beyond the start. Back up
+Older simple setups still open. For a setup over the 1 MiB Study limit,
+use **Edit copy** to shorten it. An older app may reject the whole archive
+after you save a custom sizing menu or a line of actions. Back up
 `~/Library/Application Support/WSolver/spots.json` before switching versions.
-If WSolver cannot read the file, it leaves it unchanged. Restore a valid copy
+If the file is unreadable, WSolver leaves it unchanged. Restore a valid copy
 and choose **Refresh**. Guided lessons remain available. **Delete** asks
 for confirmation.
 
-## Compare showdown equity
+## Compare hands, review play and value tournament chips
 
-Open **Equity** and choose **Use Study** to copy the Hold’em board and
-starting ranges. The actions you followed in Study do not narrow these
-ranges. Edit either seat and choose **Calculate equity**. Choose **Omaha 4**
-→ **Example** for a deal where each hand must use exactly two hole cards
-and three board cards. Each tie counts for half the pot. No betting is modeled.
+- **Equity** → **Preflop** → **Example** compares `AsAh` with `KdKc`.
+  The aces have 81.26% equity across all possible boards. **Use Study**
+  copies the Hold’em board and starting ranges before any actions.
+  In **Omaha 4** → **Example**, each high hand uses exactly two hole cards
+  and three board cards. All three modes split ties and ignore betting.
+- **Review** → **Examples** opens synthetic hand #103 at Pine’s river fold.
+  Choose **Grade decision**. With the sample ranges, calling beats folding
+  by about 9.18 bb. For your own hands, enter both ranges at the start of
+  the street. Only supported heads-up postflop decisions can be graded.
+- In **Tools**, choose **Reset example** under **Tournament ICM** for
+  stacks `50,30,20` and prizes `60,40`.
+  Seat 1 risks 30 chips against seat 2. With no ties or dead chips, it needs
+  a 58.57% win rate to break even in prize money. The independent chip model
+  (ICM) assumes equal skill. It values stacks without using cards.
+
+Review accepts a subset of single-board English PokerStars USD no-limit
+Hold’em cash histories (UTF-8, up to 1 MiB). All-ins require two dealt
+players. Side pots are unsupported. Choose **Import hands**, paste the
+text and select **Load hands**. Dropping a file onto Review loads it
+immediately. Imports replace the current list and stay in memory on this Mac.
 
 ## Set up a different spot
 
@@ -77,11 +97,15 @@ the grid. Use **Erase** or drag with the right mouse button to remove hands.
 when the spot changes. **Cancel** or Escape discards the draft. Choose
 **Solve spot** to calculate a new strategy or **Example** to start over.
 
-The desktop offers one or two bet sizes as percentages of the pot on the
-current street and a half-pot bet on later streets. It allows no raises.
-Bets reaching 95% of the stack become all-ins. For more choices use the CLI.
+Study and Practice cover heads-up no-limit Hold’em from the flop, turn
+or river. **Simple** offers one or two bet sizes, half-pot bets on later
+streets and no raises. **Advanced sizes** lets each seat use different
+bets and raise multiples on each street, with up to two raises per street.
+Sizes reaching the threshold (95% of chips behind by default) become all-ins.
+Each decision allows **three actions total**. Check leaves room for two
+bets. Fold and call leave room for one raise. An extra all-in counts too.
 
-Each desktop solve has a 1,536 MiB tree budget, 2,000 iterations and a
+Each Study solve has a 1,536 MiB tree budget, 2,000 iterations and a
 15-second training deadline checked between iterations. Setup and final
 evaluation can take longer. The gap is exploitability as a percentage of
 the starting pot. Click the gap to see iterations and estimated memory.
@@ -101,7 +125,8 @@ open target/WSolver.app
 For a terminal launch, run `cargo run --release --locked` without arguments.
 The script bundles the same executable and a Dock icon, signs the app ad hoc
 and verifies the signature. Distribution signing and notarization are separate.
-For Cargo version `0.1.0-alpha.4`, the bundle shows version `0.1.0` and build `4`.
+The bundle uses the stable Cargo version (`0.1.0`) and a separate positive
+integer build number (`5`) from `[package.metadata.macos]` in Cargo.toml.
 The app stays at `target/WSolver.app` even if you set `CARGO_TARGET_DIR`.
 The commands below assume the default Cargo output directory.
 

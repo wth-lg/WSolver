@@ -1,46 +1,66 @@
+mod preflop;
 mod tournament;
 
 use crate::desktop::paint::*;
 use eframe::egui::*;
 
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Tool {
+    #[default]
+    Tournament,
+    Preflop,
+}
+
 #[derive(Default)]
 pub(super) struct Tools {
+    active: Tool,
     tournament: tournament::Tournament,
+    preflop: preflop::Preflop,
 }
 
 impl Tools {
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let strip = body.with_max_y(body.top() + 26. + gap);
-        let tab = strip.with_max_x(strip.left() + 166.);
-        ui.painter().rect_filled(tab, 9, rgb(24, 57, 61));
-        let center = tab.left_center() + vec2(20., 0.);
-        for (i, y) in [-6., 0., 6.].into_iter().enumerate() {
-            let w = 18. - i as f32 * 4.;
-            ui.painter().rect_filled(
-                Rect::from_center_size(center + vec2(0., y), vec2(w, 4.)),
-                2,
-                MINT,
+        let mut x = strip.left();
+        for (tool, name, width) in [
+            (Tool::Tournament, "Tournament ICM", 156.),
+            (Tool::Preflop, "Preflop", 102.),
+        ] {
+            let tab = rect(x, strip.top(), width, strip.height());
+            let response = hit(ui, tab, ("tool", name));
+            let active = self.active == tool;
+            response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
+            if response.clicked() {
+                self.active = tool;
+                ui.ctx().request_discard("Switch tools");
+            }
+            let fill = if active { rgb(24, 57, 61) } else { PANEL };
+            ui.painter().rect_filled(tab, 9, fill);
+            if response.hovered() || response.has_focus() {
+                outline(ui, tab, 9, MINT);
+            }
+            ui.painter().text(
+                tab.center(),
+                Align2::CENTER_CENTER,
+                name,
+                bold(15.),
+                if active { MINT } else { TEXT },
             );
+            x = tab.right() + 6.;
         }
-        heading(
-            ui,
-            tab.left_center() + vec2(37., 0.),
-            "Tournament ICM",
-            15.,
-            MINT,
-        );
-        label(
-            ui,
-            tab.right_center() + vec2(gap, 0.),
-            if body.width() >= 1120. {
-                "Compare chip stacks with expected prizes. In an all-in, each seat risks the smaller stack."
-            } else {
+        let description = match self.active {
+            Tool::Tournament => {
                 "Explore prize value. In an all-in, each seat risks the smaller stack."
-            },
-            15.,
-            MUTED,
-        );
-        self.tournament
-            .show(ui, body.with_min_y(strip.bottom() + gap), gap);
+            }
+            Tool::Preflop => {
+                "Heads-up chip EV in big blinds   ·   No limps, flat calls, postflop play or ICM."
+            }
+        };
+        label(ui, pos2(x + gap, strip.center().y), description, 15., MUTED);
+        let body = body.with_min_y(strip.bottom() + gap);
+        match self.active {
+            Tool::Tournament => self.tournament.show(ui, body, gap),
+            Tool::Preflop => self.preflop.show(ui, body, gap),
+        }
     }
 }

@@ -5,10 +5,9 @@ write JSON in Terminal. Everything below runs locally.
 
 ## Replay a history and review a choice
 
-In Terminal, change to the downloaded folder containing `WSolver.app`.
-The demo needs only the app. For the history commands, unzip
-**Source code (zip)** from the same [release](https://github.com/wth-lg/WSolver/releases)
-and copy its [examples](../examples) folder beside `WSolver.app`.
+In Terminal, change to the extracted Apple Silicon folder containing
+`WSolver.app` and the included [examples](../examples). These commands
+use the app’s own executable. You can also try the samples in **Review**.
 
 ```sh
 solver=./WSolver.app/Contents/MacOS/wsolver
@@ -22,11 +21,11 @@ From a source checkout, run `cargo build --release --locked` and use
 `solver=./target/release/wsolver` instead. A single `-` can replace one
 input path to read from standard input.
 
-**Replay** accepts English PokerStars USD no-limit Hold’em cash histories
-(UTF-8, up to 1 MiB). Check each record’s `status` for errors. Hand amounts
-are in cents. In [the all-in sample](../examples/all-in.txt), hand 202
+**Replay** accepts single-board English PokerStars USD no-limit Hold’em
+cash histories (UTF-8, up to 1 MiB). Check each record’s `status` for
+errors. Hand amounts are in cents. In [the all-in sample](../examples/all-in.txt), hand 202
 returns $5 to Ash, shown as a payment of `-500`. All-ins require two dealt
-players and a single board. Side pots are unsupported.
+players. Side pots are unsupported.
 
 **Analyze** uses the heads-up postflop choices in `review.decisions`.
 Check `review.omissions` for gaps. Both indices start at zero. In
@@ -44,8 +43,21 @@ reason before changing the ranges or budget.
 
 ## Rust examples
 
-Run these from the source root with [Rust and the build tools](../README.md#build-from-source).
-The first build may need to download dependencies.
+Use a [source checkout](https://github.com/wth-lg/WSolver/tree/v0.1.0) with
+[Rust and the build tools](../README.md#build-from-source). Run Cargo from
+the folder containing `Cargo.toml`. The first build may download dependencies.
+
+### Compare Hold’em hands before the flop
+
+```sh
+cargo run --release --locked --example preflop_equity
+cargo run --release --locked --example preflop_equity -- 'AsAh,KhKd:0.5' 'AdAc,KhKs' 2
+```
+
+The default compares `AsAh` with `KdKc`. The second command gives two
+ranges and a thread count. Three legal matchups remain after card removal.
+Each lookup covers all 1,712,304 boards for that matchup. Zero new
+evaluations means the exact counts came from the local table.
 
 ### Compare weighted ranges at showdown
 
@@ -107,3 +119,16 @@ two optional seat numbers starting at 1. The independent chip model (ICM)
 assumes equal skill. Expected prizes use the payout units. The example
 pays 60 and 40, then zero. Seat 1 risks 30 chips against seat 2. This
 comparison transfers the smaller stack and assumes no ties or dead chips.
+
+### Compare shove and call decisions
+
+```sh
+cargo run --release --locked --example shove
+```
+
+The Rust API `wsolver::icm::shove` models a preflop shove or fold followed
+by a call or fold. Only two seats act. In the first two examples, `AcKc`
+calls against `QdQh` for chip EV but folds for prize EV with a third stack
+still in the tournament. Check each player’s gain from changing strategy
+alone. A missed target means the result is still an estimate. This betting
+model is available only in Rust. The desktop ICM tool prices stacks.

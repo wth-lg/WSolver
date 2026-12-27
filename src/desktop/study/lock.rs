@@ -1,0 +1,415 @@
+//! A disposable experiment. Only a cloned spot ever receives a lock.
+mod compare;
+
+use super::*;
+use chop_solver::{cards::card_name, spot::Lock};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use wsolver::navigation::{Solved, Tree};
+
+type Job = Receiver<Result<Solved, String>>;
+
+#[derive(Default)]
+pub(super) struct Lab {
+    editor: Option<Editor>,
+    job: Option<Job>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    Hand,
+    Class,
+    Range,
+}
+
+enum Phase {
+    Draft,
+    Running,
+    Failed(String),
+    Ready(Box<Solved>),
+}
+
+struct Editor {
+    scope: Scope,
+    fields: Vec<String>,
+    phase: Phase,
+    view: compare::Selection,
+}
+
+fn cards(hand: &Hand) -> String {
+    hand.cards.map(card_name).concat()
+}
+
+// Accept only whole hundredths of a percent, including the last field.
+fn hundredths(input: &str) -> Option<u32> {
+    let s = input.trim();
+    let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));
+    if whole.len() > 3
+        || fraction.len() > 2
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let n = whole.parse::<u32>().ok()? * 100
+        + match fraction.len() {
+            0 => 0,
+            1 => fraction.parse::<u32>().ok()? * 10,
+            _ => fraction.parse::<u32>().ok()?,
+        };
+    (n <= 10000).then_some(n)
+}
+
+// Put the rounding remainder on the largest share. Always show the new
+// percentages for review before the user runs a solve.
+fn normalized(weights: &[f32]) -> Vec<String> {
+    let total: f32 = weights.iter().sum();
+    let mut shares: Vec<_> = weights
+        .iter()
+        .map(|w| (w / total * 10000.).round() as i32)
+        .collect();
+    let remainder = 10000 - shares.iter().sum::<i32>();
+    *shares.iter_mut().max().unwrap() += remainder;
+    shares
+        .into_iter()
+        .map(|n| (n as f64 / 100.).to_string())
+        .collect()
+}
+
+impl Lab {
+    fn poll(&mut self) {
+        // Keep the single job slot occupied even if the edit was abandoned.
+        let Some(job) = &self.job else { return };
+        let result = match job.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Disconnected) => Err("The solver stopped unexpectedly.".into()),
+            Err(TryRecvError::Empty) => return,
+        };
+        self.job = None;
+        if let Some(editor) = &mut self.editor
+            && matches!(editor.phase, Phase::Running)
+        {
+            editor.phase = match result {
+                Ok(solved) => Phase::Ready(Box::new(solved)),
+                Err(message) => Phase::Failed(message),
+            };
+        }
+    }
+
+    pub(super) fn show(&mut self, ui: &Ui, r: Rect, study: &Study, node: usize, selected: usize) {
+        let original = &study.decisions[node];
+        let hand = &original.hands[selected];
+        if button(
+            ui,
+            rect(r.right() - 94., r.top() - 2., 94., 32.),
+            "What if?",
+            None,
+        ) {
+            self.editor = Some(Editor {
+                scope: Scope::Hand,
+                fields: normalized(&hand.frequency),
+                phase: Phase::Draft,
+                view: compare::Selection::new(study, node, hand),
+            });
+        }
+        self.poll();
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let modal = Modal::new(Id::unique("study experiment"))
+            .backdrop_color(Color32::from_black_alpha(184))
+            .frame(
+                Frame::new()
+                    .fill(PANEL)
+                    .inner_margin(22)
+                    .corner_radius(16)
+                    .stroke(Stroke::new(1., LINE)),
+            )
+            .show(ui.ctx(), |ui| {
+                ui.visuals_mut().extreme_bg_color = BG;
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = rgb(34, 44, 60);
+                ui.visuals_mut().widgets.hovered.weak_bg_fill = rgb(48, 64, 83);
+                let (_, area) = ui.allocate_space(vec2(916., 566.));
+                let min = area.min;
+                heading(ui, min + vec2(0., 14.), "What if?", 25., TEXT);
+                label(
+                    ui,
+                    min + vec2(0., 44.),
+                    "This local rule is an assumption. Close to return to your unchanged study.",
+                    14.,
+                    MUTED,
+                );
+                for (i, c) in study.board.iter().enumerate() {
+                    card(
+                        ui,
+                        rect(min.x + 536. + i as f32 * 41., min.y + 2., 36., 50.),
+                        *c,
+                    );
+                }
+                let left = rect(min.x, min.y + 74., 308., 492.);
+                if let Some(mix) = editor.rule(ui, left, original, hand, self.job.is_some()) {
+                    match editor.start(ui.ctx(), study, node, hand, &mix) {
+                        Ok(job) => {
+                            self.job = Some(job);
+                            editor.phase = Phase::Running;
+                        }
+                        Err(e) => editor.phase = Phase::Failed(e.to_string()),
+                    }
+                }
+                editor.view.show(
+                    ui,
+                    area.with_min_x(left.right() + 26.).with_min_y(left.top()),
+                    study,
+                    &editor.phase,
+                );
+                button(
+                    ui,
+                    rect(area.right() - 144., min.y + 8., 144., 38.),
+                    "Back to Study",
+                    None,
+                )
+            });
+        if modal.inner || modal.should_close() {
+            self.editor = None;
+        }
+    }
+}
+
+fn line(node: &Decision) -> String {
+    if node.path.is_empty() {
+        "Street start".into()
+    } else {
+        node.path
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(" › ")
+    }
+}
+
+impl Editor {
+    fn start(
+        &self,
+        ctx: &Context,
+        study: &Study,
+        node: usize,
+        hand: &Hand,
+        mix: &[u32],
+    ) -> std::io::Result<Job> {
+        let tree = study.solved.tree();
+        let original = &study.decisions[node];
+        let native = &tree.decisions()[node];
+        let mut spot = tree.spot().clone();
+        let hands = original
+            .hands
+            .iter()
+            .filter(|h| match self.scope {
+                Scope::Hand => h.cards == hand.cards,
+                Scope::Class => h.cell() == hand.cell(),
+                Scope::Range => true,
+            })
+            .map(cards)
+            .collect::<Vec<_>>();
+        spot.locks.push(Lock {
+            line: native.line.clone(),
+            hands: Some(hands.join(",")),
+            strategy: native
+                .choices
+                .iter()
+                .map(|c| (c.key.clone(), mix[c.column] as f32 / 10000.))
+                .collect(),
+        });
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+
+        std::thread::Builder::new().spawn(move || {
+            let _ = tx.send(Tree::new(spot).and_then(Tree::solve));
+            ctx.request_repaint();
+        })?;
+        Ok(rx)
+    }
+
+    fn rule(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        node: &Decision,
+        hand: &Hand,
+        busy: bool,
+    ) -> Option<Vec<u32>> {
+        ui.painter().rect_filled(r, 12, WELL);
+        let x = r.left() + 16.;
+        let y = r.top();
+        heading(
+            ui,
+            pos2(x, y + 26.),
+            format!("Lock   ·   {}", node.position),
+            18.,
+            TEXT,
+        );
+        let path = line(node);
+        ui.painter().text(
+            pos2(x, y + 51.),
+            Align2::LEFT_CENTER,
+            &path,
+            fit(ui, &path, 14., 276.),
+            MUTED,
+        );
+        let mut changed = false;
+        for (i, (scope, name)) in [
+            (Scope::Hand, "Hand"),
+            (Scope::Class, "Class"),
+            (Scope::Range, "Range"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if button(
+                ui,
+                rect(x + i as f32 * 94., y + 74., 88., 34.),
+                name,
+                (self.scope == scope).then_some(MINT),
+            ) && self.scope != scope
+            {
+                self.scope = scope;
+                changed = true;
+            }
+        }
+        let cell = hand.cell();
+        match self.scope {
+            Scope::Hand => {
+                for (i, c) in hand.cards.iter().enumerate() {
+                    card(ui, rect(x + i as f32 * 34., y + 120., 30., 42.), *c);
+                }
+                label(
+                    ui,
+                    pos2(x + 78., y + 141.),
+                    format!("{} only", cards(hand)),
+                    15.,
+                    TEXT,
+                );
+            }
+            Scope::Class => label(
+                ui,
+                pos2(x, y + 141.),
+                format!(
+                    "{}   ·   {} live in the original",
+                    class(cell),
+                    node.cells[cell].indices.len()
+                ),
+                15.,
+                TEXT,
+            ),
+            Scope::Range => label(
+                ui,
+                pos2(x, y + 141.),
+                format!("All {} original live hands", node.hands.len()),
+                15.,
+                TEXT,
+            ),
+        }
+        label(ui, pos2(x, y + 185.), "Always choose (bb)", 13., MUTED);
+        right(ui, pos2(x + 276., y + 185.), "Or mix (%)", 13., MUTED);
+        for (i, a) in node.actions.iter().enumerate() {
+            let (name, color) = action(a, i);
+            let top = y + 202. + (170. / node.actions.len() as f32).min(55.) * i as f32;
+            ui.painter()
+                .rect_filled(rect(x, top + 5., 4., 24.), 2, color);
+            if button(
+                ui,
+                rect(x + 10., top, 150., 34.),
+                &format!("{name} only"),
+                None,
+            ) {
+                self.fields.fill("0".into());
+                self.fields[i] = "100".into();
+                changed = true;
+                ui.ctx().request_discard("Reflect pure action");
+            }
+            changed |= ui
+                .put(
+                    rect(x + 176., top, 100., 34.),
+                    TextEdit::singleline(&mut self.fields[i])
+                        .id(ui.make_persistent_id(("mix", i)))
+                        .font(FontId::proportional(16.))
+                        .margin(Margin::symmetric(9, 7)),
+                )
+                .changed();
+        }
+        if node.actions.len() == 2 {
+            paragraph(
+                ui,
+                rect(x, y + 320., 276., 44.),
+                "Use the buttons for 100% or type a percentage for each action.",
+                MUTED,
+            );
+        }
+        let mix = self
+            .fields
+            .iter()
+            .map(|s| hundredths(s))
+            .collect::<Option<Vec<_>>>();
+        let total = mix.as_ref().map(|p| p.iter().sum::<u32>());
+        let valid = total == Some(10000);
+        let status = match total {
+            None => "Use 0–100 with up to two decimals.".into(),
+            Some(10000) => "Total 100%".into(),
+            Some(n) => format!("Total {:.2}% of 100%", n as f64 / 100.),
+        };
+        label(
+            ui,
+            pos2(x, y + 386.),
+            status,
+            14.,
+            if valid { MINT } else { GOLD },
+        );
+        if valid {
+            right(
+                ui,
+                pos2(x + 276., y + 386.),
+                "Mix in 0.01% steps",
+                13.,
+                MUTED,
+            );
+        }
+        if let Some(values) = &mix
+            && total.is_some_and(|t| t > 0)
+            && !valid
+            && button(ui, rect(x + 174., y + 371., 102., 31.), "Normalize", None)
+        {
+            self.fields = normalized(&values.iter().map(|x| *x as f32).collect::<Vec<_>>());
+            changed = true;
+            ui.ctx().request_discard("Review normalized mix");
+        }
+        if changed {
+            self.phase = Phase::Draft;
+        }
+        let run = rect(x, y + 430., 276., 44.);
+        if matches!(self.phase, Phase::Ready(_)) {
+            if button(ui, run, "Clear lock", None) {
+                self.scope = Scope::Hand;
+                self.fields = normalized(&hand.frequency);
+                self.phase = Phase::Draft;
+                ui.ctx().request_discard("Restore default mix");
+            }
+        } else if busy || !valid {
+            let caption = match self.phase {
+                Phase::Running => "Solving with lock…",
+                _ if busy => "Finishing previous solve…",
+                _ => "Enter a 100% mix",
+            };
+            outline(ui, run, 8, LINE);
+            ui.painter().text(
+                run.center(),
+                Align2::CENTER_CENTER,
+                caption,
+                bold(15.),
+                MUTED,
+            );
+        } else if button(ui, run, "Solve with lock", Some(MINT)) {
+            return mix;
+        }
+        None
+    }
+}
