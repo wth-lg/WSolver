@@ -2,7 +2,7 @@ use super::*;
 use chop_solver::solve::ComboReport;
 use wsolver::{Solution, Stop};
 
-fn live(c: &ComboReport) -> bool {
+pub(super) fn live(c: &ComboReport) -> bool {
     c.reach > 0. && c.ev.iter().all(|ev| ev.is_some_and(f32::is_finite))
 }
 
@@ -50,7 +50,19 @@ impl Selection {
         Self { decision, hands }
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, r: Rect, study: &Study, phase: &Phase) {
+    pub(super) fn selected<'a>(&self, study: &'a Study) -> (usize, &'a str) {
+        let node = &study.solved.solution().nodes[self.decision];
+        (self.decision, &node.combos[self.hands[self.decision]].cards)
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        study: &Study,
+        phase: &Phase,
+        count: usize,
+    ) {
         let x = r.left();
         let y = r.top();
         let original = study.solved.solution();
@@ -116,15 +128,16 @@ impl Selection {
             MUTED,
         );
         let note = match (before, locked, after) {
-            (None, Some(_), None) => "Unreachable in both",
-            (None, _, _) => "Unreachable in original",
-            (_, Some(_), None) => "Unreachable with lock",
+            (None, Some(_), None) => "Unreachable or no EV in both",
+            (None, _, _) => "Unreachable or no EV in original",
+            (_, Some(_), None) => "Unreachable or no EV with lock",
             _ => "",
         };
         if !note.is_empty() {
             right(ui, pos2(r.right() - 9., y + 95.), note, 14., GOLD);
         }
-        table(ui, pos2(x, y + 126.), node, before, after);
+        let heading = if count == 0 { "With lock" } else { "With pins" };
+        table(ui, pos2(x, y + 126.), node, before, after, heading);
 
         let spot = study.solved.tree().spot();
         let time = spot
@@ -149,23 +162,42 @@ impl Selection {
             Phase::Draft => label(
                 ui,
                 second,
-                "Changes pending   ·   Solve to compare this rule.",
+                if count == 0 {
+                    "Draft only   ·   Solve now or pin to combine rules."
+                } else {
+                    "Pending   ·   Solve pinned rules together. The draft is excluded."
+                },
                 14.,
                 GOLD,
             ),
-            Phase::Running => label(ui, second, "Solving with your rule…", 14., MINT),
+            Phase::Running => label(
+                ui,
+                second,
+                if count == 0 {
+                    "Solving the draft…"
+                } else {
+                    "Solving pinned rules…"
+                },
+                14.,
+                MINT,
+            ),
             Phase::Failed(message) => paragraph(
                 ui,
                 rect(second.x, second.y - 9., r.width(), 38.),
                 message,
                 CORAL,
             ),
-            Phase::Ready(solved) => status(ui, second, "Locked", solved.solution()),
+            Phase::Ready(solved) => status(
+                ui,
+                second,
+                if count == 0 { "Draft" } else { "Pinned" },
+                solved.solution(),
+            ),
         }
         paragraph(
             ui,
             rect(x, y + 442., r.width(), 50.),
-            "The opponent can adjust. The locked gap measures only play allowed by your rule. Frequency changes are in percentage points (pp).",
+            "Unlocked hands can adjust. The new gap covers only play allowed by the locks. Frequency changes are in percentage points (pp).",
             MUTED,
         );
     }
@@ -189,12 +221,13 @@ fn table(
     node: &Decision,
     before: Option<&ComboReport>,
     after: Option<&ComboReport>,
+    heading: &str,
 ) {
     let x = origin.x;
     let y = origin.y;
     let columns = [x + 248., x + 405., x + 570.];
     label(ui, origin, "Action (bb)", 14., MUTED);
-    for (i, name) in ["Original", "With lock", "Change"].iter().enumerate() {
+    for (i, name) in ["Original", heading, "Change"].iter().enumerate() {
         right(
             ui,
             pos2(columns[i], y),

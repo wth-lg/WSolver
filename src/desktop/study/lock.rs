@@ -1,15 +1,19 @@
 //! A disposable experiment. Only a cloned spot ever receives a lock.
 mod compare;
+mod rules;
 
 use super::*;
 use chop_solver::{cards::card_name, spot::Lock};
+use rules::Rule;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Weak};
 use wsolver::navigation::{Solved, Tree};
 
 type Job = Receiver<Result<Solved, String>>;
 
 #[derive(Default)]
 pub(super) struct Lab {
+    pinned: Vec<Rule>,
     editor: Option<Editor>,
     job: Option<Job>,
 }
@@ -29,6 +33,9 @@ enum Phase {
 }
 
 struct Editor {
+    node: usize,
+    selected: usize,
+    listing: bool,
     scope: Scope,
     fields: Vec<String>,
     phase: Phase,
@@ -107,6 +114,9 @@ impl Lab {
             None,
         ) {
             self.editor = Some(Editor {
+                node,
+                selected,
+                listing: false,
                 scope: Scope::Hand,
                 fields: normalized(&hand.frequency),
                 phase: Phase::Draft,
@@ -133,10 +143,11 @@ impl Lab {
                 let (_, area) = ui.allocate_space(vec2(916., 566.));
                 let min = area.min;
                 heading(ui, min + vec2(0., 14.), "What if?", 25., TEXT);
+                editor.tabs(ui, min, self.pinned.len());
                 label(
                     ui,
                     min + vec2(0., 44.),
-                    "This local rule is an assumption. Close to return to your unchanged study.",
+                    "Pins stay in this study only. Each rule gives its hands the same mix.",
                     14.,
                     MUTED,
                 );
@@ -148,8 +159,18 @@ impl Lab {
                     );
                 }
                 let left = rect(min.x, min.y + 74., 308., 492.);
-                if let Some(mix) = editor.rule(ui, left, original, hand, self.job.is_some()) {
-                    match editor.start(ui.ctx(), study, node, hand, &mix) {
+                let busy = self.job.is_some()
+                    || ui.data(|data| {
+                        data.get_temp::<Weak<()>>(slot())
+                            .is_some_and(|job| job.strong_count() > 0)
+                    });
+                let run = if editor.listing {
+                    editor.list(ui, left, study, &mut self.pinned, busy)
+                } else {
+                    editor.rule(ui, left, study, &mut self.pinned, busy)
+                };
+                if let Some(rules) = run {
+                    match start(ui.ctx(), study, rules) {
                         Ok(job) => {
                             self.job = Some(job);
                             editor.phase = Phase::Running;
@@ -162,7 +183,17 @@ impl Lab {
                     area.with_min_x(left.right() + 26.).with_min_y(left.top()),
                     study,
                     &editor.phase,
+                    self.pinned.len(),
                 );
+                if button(
+                    ui,
+                    rect(area.right() - 232., left.top(), 134., 32.),
+                    "Use as draft",
+                    None,
+                ) {
+                    editor.load(study);
+                    ui.ctx().request_discard("Change draft");
+                }
                 button(
                     ui,
                     rect(area.right() - 144., min.y + 8., 144., 38.),
@@ -192,63 +223,83 @@ fn line(node: &Decision) -> String {
     }
 }
 
-impl Editor {
-    fn start(
-        &self,
-        ctx: &Context,
-        study: &Study,
-        node: usize,
-        hand: &Hand,
-        mix: &[u32],
-    ) -> std::io::Result<Job> {
-        let tree = study.solved.tree();
-        let original = &study.decisions[node];
-        let native = &tree.decisions()[node];
-        let mut spot = tree.spot().clone();
-        let hands = original
-            .hands
-            .iter()
-            .filter(|h| match self.scope {
-                Scope::Hand => h.cards == hand.cards,
-                Scope::Class => h.cell() == hand.cell(),
-                Scope::Range => true,
-            })
-            .map(cards)
-            .collect::<Vec<_>>();
-        spot.locks.push(Lock {
-            line: native.line.clone(),
-            hands: Some(hands.join(",")),
-            strategy: native
-                .choices
-                .iter()
-                .map(|c| (c.key.clone(), mix[c.column] as f32 / 10000.))
-                .collect(),
-        });
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
+// A Study can be replaced while its worker is finishing. Only the worker
+// holds this slot alive. Its result channel belongs to the original Lab.
+fn slot() -> Id {
+    Id::unique("What if worker")
+}
 
-        std::thread::Builder::new().spawn(move || {
-            let _ = tx.send(Tree::new(spot).and_then(Tree::solve));
-            ctx.request_repaint();
-        })?;
-        Ok(rx)
+fn start(ctx: &Context, study: &Study, rules: Vec<Lock>) -> std::io::Result<Job> {
+    let tree = study.solved.tree();
+    let mut spot = tree.spot().clone();
+    spot.locks.extend(rules);
+    let (tx, rx) = mpsc::channel();
+    let worker = Arc::new(());
+    ctx.data_mut(|data| data.insert_temp(slot(), Arc::downgrade(&worker)));
+    let ctx = ctx.clone();
+
+    std::thread::Builder::new().spawn(move || {
+        let _ = tx.send(Tree::new(spot).and_then(Tree::solve));
+        drop(worker);
+        ctx.request_repaint();
+    })?;
+    Ok(rx)
+}
+
+impl Editor {
+    fn tabs(&mut self, ui: &Ui, min: Pos2, count: usize) {
+        if button(
+            ui,
+            rect(min.x + 148., min.y - 3., 90., 33.),
+            "Draft",
+            (!self.listing).then_some(MINT),
+        ) {
+            self.listing = false;
+        }
+        if button(
+            ui,
+            rect(min.x + 246., min.y - 3., 142., 33.),
+            &format!("Pinned rules · {count}"),
+            self.listing.then_some(MINT),
+        ) {
+            self.listing = true;
+        }
+    }
+
+    fn load(&mut self, study: &Study) {
+        let (index, combo) = self.view.selected(study);
+        let hands = &study.decisions[index].hands;
+        if let Some(i) = hands.iter().position(|h| cards(h) == combo) {
+            self.node = index;
+            self.selected = i;
+            self.scope = Scope::Hand;
+            self.fields = normalized(&hands[i].frequency);
+            self.phase = Phase::Draft;
+            self.listing = false;
+        } else {
+            self.phase = Phase::Failed(
+                "Choose a hand that reaches this decision with EVs in the original study.".into(),
+            );
+        }
     }
 
     fn rule(
         &mut self,
         ui: &mut Ui,
         r: Rect,
-        node: &Decision,
-        hand: &Hand,
+        study: &Study,
+        pinned: &mut Vec<Rule>,
         busy: bool,
-    ) -> Option<Vec<u32>> {
+    ) -> Option<Vec<Lock>> {
+        let node = &study.decisions[self.node];
+        let hand = &node.hands[self.selected];
         ui.painter().rect_filled(r, 12, WELL);
         let x = r.left() + 16.;
         let y = r.top();
         heading(
             ui,
             pos2(x, y + 22.),
-            format!("Lock   ·   {}", node.position),
+            format!("Draft   ·   {}", node.position),
             18.,
             TEXT,
         );
@@ -297,18 +348,26 @@ impl Editor {
             Scope::Class => label(
                 ui,
                 pos2(x, y + 141.),
-                format!(
-                    "{}   ·   {} live in the original",
-                    class(cell),
-                    node.cells[cell].indices.len()
-                ),
+                if node.missing_ev > 0. {
+                    format!("All live {} hands", class(cell))
+                } else {
+                    format!(
+                        "{}   ·   {} live in the original",
+                        class(cell),
+                        node.cells[cell].indices.len()
+                    )
+                },
                 15.,
                 TEXT,
             ),
             Scope::Range => label(
                 ui,
                 pos2(x, y + 141.),
-                format!("All {} original live hands", node.hands.len()),
+                if node.missing_ev > 0. {
+                    "All original live hands".into()
+                } else {
+                    format!("All {} original live hands", node.hands.len())
+                },
                 15.,
                 TEXT,
             ),
@@ -337,7 +396,7 @@ impl Editor {
                 .put(
                     rect(x + 176., top, 100., height),
                     TextEdit::singleline(&mut self.fields[i])
-                        .id(ui.make_persistent_id(("mix", i)))
+                        .id(ui.make_persistent_id(("mix", self.node, self.selected, i)))
                         .font(FontId::proportional(16.))
                         .margin(Margin::symmetric(9, 5)),
                 )
@@ -347,7 +406,7 @@ impl Editor {
             paragraph(
                 ui,
                 rect(x, y + 320., 276., 44.),
-                "Use the buttons for 100% or type a percentage for each action.",
+                "Pin a rule to combine it with others. Choose another hand on the right.",
                 MUTED,
             );
         }
@@ -392,18 +451,53 @@ impl Editor {
             self.phase = Phase::Draft;
         }
         let run = rect(x, y + 430., 276., 44.);
-        if matches!(self.phase, Phase::Ready(_)) {
+        let Some(mix) = mix.filter(|_| valid) else {
+            label(ui, run.left_center(), "Enter a 100% mix", 14., GOLD);
+            return None;
+        };
+        let pin = button(
+            ui,
+            run.with_max_x(x + 108.),
+            "Pin rule",
+            (!pinned.is_empty()).then_some(MINT),
+        );
+        let run = run.with_min_x(x + 116.);
+        let solve = if !pinned.is_empty() {
+            if button(ui, run, "View pinned rules", None) {
+                self.listing = true;
+            }
+            false
+        } else if matches!(self.phase, Phase::Ready(_)) {
             if button(ui, run, "Clear lock", None) {
                 self.scope = Scope::Hand;
                 self.fields = normalized(&hand.frequency);
                 self.phase = Phase::Draft;
                 ui.ctx().request_discard("Restore default mix");
             }
-        } else if busy || !valid {
+            false
+        } else {
+            self.solve_button(ui, run, busy, "Solve with lock")
+        };
+        if pin || solve {
+            match Rule::new(study, self, mix, pinned) {
+                Ok(rule) if pin => {
+                    pinned.push(rule);
+                    self.listing = true;
+                    self.phase = Phase::Draft;
+                    ui.ctx().request_discard("Show pinned rules");
+                }
+                Ok(rule) => return Some(vec![rule.lock(study)]),
+                Err(e) => self.phase = Phase::Failed(e),
+            }
+        }
+        None
+    }
+
+    fn solve_button(&self, ui: &Ui, run: Rect, busy: bool, title: &str) -> bool {
+        if busy {
             let caption = match self.phase {
-                Phase::Running => "Solving with lock…",
-                _ if busy => "Finishing previous solve…",
-                _ => "Enter a 100% mix",
+                Phase::Running => "Solving…",
+                _ => "Finishing prior run…",
             };
             outline(ui, run, 8, LINE);
             ui.painter().text(
@@ -413,9 +507,9 @@ impl Editor {
                 bold(15.),
                 MUTED,
             );
-        } else if button(ui, run, "Solve with lock", Some(MINT)) {
-            return mix;
+            false
+        } else {
+            button(ui, run, title, Some(MINT))
         }
-        None
     }
 }
