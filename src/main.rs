@@ -13,8 +13,12 @@ use wsolver::{DEMO, MAX_INPUT_BYTES, estimate, from_json, preflop, solve, three}
 const USAGE: &str = "usage: wsolver demo | (solve|estimate|preflop|three) FILE
        wsolver replay FILE
        wsolver analyze HISTORY REQUEST.json
+       wsolver session HISTORY REQUESTS.json
 Use - for stdin. Try wsolver replay examples/replay.txt
 For a local no-rake solve, run wsolver analyze examples/replay.txt examples/analyze.json
+Try wsolver session examples/replay.txt examples/session.json for a ranked, no-rake report.
+Session accepts 1-32 requests, up to 8 threads per solve and max_seconds up to 120 (default 30).
+Keep the requests for the ranges. Only the first replayable copy and first request per choice count.
 Use zero-based hand_index and decision_index from replay, with explicit street-start ranges.
 Replay reads English PokerStars USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
 Check each JSON record's status for errors. All-ins require two dealt players and one board.
@@ -60,13 +64,20 @@ fn run(args: &[String]) -> Result<String, String> {
                 .map_err(|e| e.to_string())
         }
         [cmd] if cmd == "--help" || cmd == "-h" => Ok(USAGE.into()),
-        [cmd, file, request] if cmd == "analyze" => {
+        [cmd, file, request] if cmd == "analyze" || cmd == "session" => {
             if file == "-" && request == "-" {
                 return Err("only one input can use stdin".into());
             }
-            let request: history::analysis::Request = from_json(&read_input(request)?)?;
-            let result = request.analyze(&read_history(file)?)?;
-            serde_json::to_string(&result).map_err(|e| e.to_string())
+            let input = read_input(request)?;
+            if cmd == "session" {
+                let session = history::batch::Session::from_json(&input)?;
+                let report = session.analyze(&read_history(file)?, |_| false)?;
+                serde_json::to_string(&report).map_err(|e| e.to_string())
+            } else {
+                let request: history::analysis::Request = from_json(&input)?;
+                let result = request.analyze(&read_history(file)?)?;
+                serde_json::to_string(&result).map_err(|e| e.to_string())
+            }
         }
         [cmd, path] => match cmd.as_str() {
             "solve" => run_file(path, solve),

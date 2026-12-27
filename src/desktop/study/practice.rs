@@ -28,12 +28,12 @@ fn sample(hands: &[Hand], fraction: f64) -> Option<usize> {
     let live = hands
         .iter()
         .enumerate()
-        .filter(|(_, h)| h.weight.is_finite() && h.weight > 0.);
-    let total: f64 = live.clone().map(|(_, h)| f64::from(h.weight)).sum();
+        .filter(|(_, h)| h.deal_share.is_finite() && h.deal_share > 0.);
+    let total: f64 = live.clone().map(|(_, h)| h.deal_share).sum();
     let point = fraction * total;
     let mut cumulative = 0.;
     for (i, h) in live {
-        cumulative += f64::from(h.weight);
+        cumulative += h.deal_share;
         if point < cumulative {
             return Some(i);
         }
@@ -210,9 +210,19 @@ fn choices(
         }
     }
 
-    let (note, col) = if !graded {
+    let (note, col) = if !graded && node.missing_ev > 0. {
+        (
+            "Target missed. Practice skips hands without EVs and leaves your grade unchanged.",
+            GOLD,
+        )
+    } else if !graded {
         (
             "The solve missed its target. You can try this hand without affecting your grade.",
+            GOLD,
+        )
+    } else if node.missing_ev > 0. {
+        (
+            "Only hands with action EVs are dealt. Their deal shares set the odds of each draw.",
             GOLD,
         )
     } else if node.hands.len() == 1 {
@@ -222,7 +232,7 @@ fn choices(
         )
     } else {
         (
-            "Hands are dealt by how often they reach this decision. The same hand can come up again.",
+            "Draws account for both players’ actions and card removal. Hands can repeat.",
             MUTED,
         )
     };
@@ -406,8 +416,9 @@ fn shortcut(ui: &Ui) -> Option<Key> {
 
 #[test]
 fn only_live_hands_occupy_their_share_of_the_draw() {
-    let hands = [0., f32::NAN, f32::INFINITY, -1., 0.125, 0.375].map(|weight| Hand {
-        weight,
+    let hands = [0., f64::NAN, f64::INFINITY, -1., 0.125, 0.375].map(|deal_share| Hand {
+        weight: 1.,
+        deal_share,
         cards: [0, 1],
         frequency: vec![],
         ev: vec![],
@@ -418,4 +429,24 @@ fn only_live_hands_occupy_their_share_of_the_draw() {
         [0., 0.249, 0.25, 0.999].map(|x| sample(&hands, x)),
         [Some(4), Some(4), Some(5), Some(5)]
     );
+}
+
+#[test]
+fn shared_ace_changes_the_odds_of_drawing_aces() {
+    let study = crate::desktop::model::Setup {
+        board: "Qs 9h 4d 2c 6s".into(),
+        oop: "AsAd,KhKc:0.5".into(),
+        ip: "AsAh,TsTd:0.5".into(),
+        ..Default::default()
+    }
+    .solve()
+    .unwrap();
+    let root = &study.decisions[0];
+    // AA can face only TT (0.5). KK can face AA (0.5) or TT (0.25).
+    let aces = root.cells[0].indices[0];
+    assert_eq!(root.hands[aces].deal_share, 0.5 / 1.25);
+    let draws = (0..1000)
+        .filter(|i| sample(&root.hands, (f64::from(*i) + 0.5) / 1000.) == Some(aces))
+        .count();
+    assert_eq!(draws, 400);
 }
