@@ -8,21 +8,48 @@
 //! nonnegative, already masked reaches and finite inputs with intermediates
 //! representable in f32. No data-dependent pruning or normalization by range size.
 
-/// Regret and strategy discount exponents. The HS variants use the planned
-/// horizon in [HS-DCFR, Eq. 4](https://arxiv.org/html/2404.09097).
+/// Full-width updates for round `t = 1..=T`. The compact trainer visits OOP
+/// first, then IP against the updated OOP strategy. Each seat averages the
+/// policy it played on its pass, weighted by its own reach. Regret matching
+/// and average extraction fall back to uniform play on zero positive mass.
+///
+/// Write `n = t - 1`, `k = n^1.5 / (1 + n^1.5)` and `r = action EV - node EV`
+/// including opponent and chance reach. The average multipliers below scale
+/// the old sum before adding this round's contribution. Both arrays start
+/// at zero. A measured best-response gain describes this average profile
+/// in the configured game. It does not guarantee convergence or speed.
 #[derive(Clone, Copy, Debug)]
 pub enum Schedule {
-    /// Fixed α = 1.5, β = 0, γ = 3.
+    /// Chop-compatible DCFR, α = 1.5, β = 0, γ = 3. Stock and both HS modes
+    /// keep `1/(1+t^(-x))` of signed regret (α if positive, β otherwise)
+    /// and `(t/(t+1))^γ` of the average sum.
     Stock,
+    /// [HS-DCFR, Eq. 4](https://arxiv.org/html/2404.09097), initial γ = 15.
     Hs15,
+    /// As [Self::Hs15] with initial γ = 30.
     Hs30,
+    /// [CFR+](https://arxiv.org/abs/1407.5042), `max(R + r, 0)`.
+    /// Scaling by `n/t` gives linear averaging with no delay.
+    CfrPlus,
+    /// [DCFR+, §§4, 5.2](https://arxiv.org/html/2404.13891v1),
+    /// `max(k R + r, 0)` with average multiplier `(n/t)^4`.
+    DcfrPlus,
+    /// [DCFR](https://arxiv.org/abs/1809.04040), α = 1.5, β = 0, γ = 2.
+    /// Add `r` to `k R` for positive regret or `R/2` otherwise. Scale
+    /// the average by `(n/t)^2` ([indexing, Eqs. 2–3](https://arxiv.org/html/2404.09097)).
+    Dcfr,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Regret<T> {
+    Signed { positive: T, negative: T },
+    Clipped(T),
 }
 
 /// Multipliers for prior state. Reuse the same coefficients for both seats.
 #[derive(Clone, Copy, Debug)]
 pub struct Discount {
-    positive: f32,
-    negative: f32,
+    regret: Regret<f32>,
     average: f32,
 }
 
@@ -30,24 +57,64 @@ impl Schedule {
     /// Compute once per alternating round, numbered 1 through the planned
     /// horizon. Keep that horizon fixed even if training stops early.
     pub fn discount(self, round: u32, horizon: u32) -> Result<Discount, &'static str> {
+        let (regret, average) = self.coefficients(round, horizon)?;
+        let regret = match regret {
+            Regret::Clipped(keep) => Regret::Clipped(keep as f32),
+            Regret::Signed { positive, negative } => Regret::Signed {
+                positive: positive as f32,
+                negative: negative as f32,
+            },
+        };
+        Ok(Discount {
+            regret,
+            average: average as f32,
+        })
+    }
+
+    // Omaha uses the same recurrences at full f64 precision.
+    pub(crate) fn coefficients(
+        self,
+        round: u32,
+        horizon: u32,
+    ) -> Result<(Regret<f64>, f64), &'static str> {
         if round == 0 || round > horizon {
             return Err("round must be between 1 and the planned horizon");
         }
         let t = f64::from(round);
-        let u = t / f64::from(horizon);
+        let n = t - 1.;
         let (alpha, beta, gamma) = match self {
+            Self::CfrPlus => return Ok((Regret::Clipped(1.), n / t)),
+            Self::DcfrPlus | Self::Dcfr => {
+                let weight = n * n.sqrt();
+                let positive = weight / (1. + weight);
+                let square = (n / t).powi(2);
+                return Ok(if matches!(self, Self::DcfrPlus) {
+                    (Regret::Clipped(positive), square * square)
+                } else {
+                    (
+                        Regret::Signed {
+                            positive,
+                            negative: 0.5,
+                        },
+                        square,
+                    )
+                });
+            }
             Self::Stock => (1.5, 0., 3.),
             Self::Hs15 | Self::Hs30 => {
+                let u = t / f64::from(horizon);
                 let initial = if matches!(self, Self::Hs15) { 15. } else { 30. };
                 (1. + 3. * u, -1. - 2. * u, initial - 5. * u)
             }
         };
-        let keep = |exponent: f64| (1. / (1. + t.powf(-exponent))) as f32;
-        Ok(Discount {
-            positive: keep(alpha),
-            negative: keep(beta),
-            average: (t / (t + 1.)).powf(gamma) as f32,
-        })
+        let keep = |exponent: f64| 1. / (1. + t.powf(-exponent));
+        Ok((
+            Regret::Signed {
+                positive: keep(alpha),
+                negative: keep(beta),
+            },
+            (t / (t + 1.)).powf(gamma),
+        ))
     }
 }
 
@@ -208,14 +275,20 @@ impl Discount {
             let s = &mut sum[span.clone()];
             let p = &policy[span.clone()];
             let q = &values[span];
-            for i in 0..n {
-                let keep = if r[i] > 0. {
-                    self.positive
-                } else {
-                    self.negative
-                };
-                r[i] = keep * r[i] + (q[i] - node[i]);
-                s[i] = self.average * s[i] + own[i] * p[i];
+            match self.regret {
+                Regret::Clipped(keep) => {
+                    for i in 0..n {
+                        r[i] = (keep * r[i] + (q[i] - node[i])).max(0.);
+                        s[i] = self.average * s[i] + own[i] * p[i];
+                    }
+                }
+                Regret::Signed { positive, negative } => {
+                    for i in 0..n {
+                        let keep = if r[i] > 0. { positive } else { negative };
+                        r[i] = keep * r[i] + (q[i] - node[i]);
+                        s[i] = self.average * s[i] + own[i] * p[i];
+                    }
+                }
             }
         }
     }
@@ -245,4 +318,28 @@ fn unreachable_hands_still_learn_and_rare_actions_survive() {
     assert_eq!(node, [-1., -1.]);
     assert_eq!(regret, [-3., 0.5, 2., 5e-21]);
     assert_eq!(sum, [1., 0.25, 2., 2.5e-21]);
+}
+
+#[test]
+fn second_round_discounts_the_first_policy_and_clips_only_plus() {
+    for (schedule, expected, first_weight) in [
+        (Schedule::CfrPlus, [2., 0.5], 0.5),
+        (Schedule::DcfrPlus, [1., 0.5], 0.0625),
+        (Schedule::Dcfr, [1., -0.5], 0.25),
+    ] {
+        let (mut regret, mut sum, mut played) = ([0.; 2], [0.; 2], [0.; 2]);
+        for (t, values) in [(1, [2., -2.]), (2, [0., 0.5])] {
+            policy(1, &regret, &mut played);
+            schedule.discount(t, 2).unwrap().update(
+                &mut regret,
+                &mut sum,
+                &[1.],
+                &played,
+                &values,
+                &mut [0.],
+            );
+        }
+        assert_eq!(regret, expected);
+        assert_eq!(sum, [1. + first_weight / 2., first_weight / 2.]);
+    }
 }

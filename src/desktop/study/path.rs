@@ -6,10 +6,23 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
     let native = &session.study.solved.tree().decisions()[session.node];
     let x = r.left();
     let y = r.top();
-    let amounts = node.amounts();
+    let amounts = if !session.show_table {
+        node.amounts()
+    } else if let Some(call) = node.actions.iter().find(|a| a.kind == Kind::Call) {
+        format!("{} bb to call", display_chips(call.amount))
+    } else if node.path.is_empty() {
+        "First to act".into()
+    } else {
+        "Checked to you".into()
+    };
+    let (font, color) = if session.show_table {
+        (bold(16.), MINT)
+    } else {
+        (FontId::proportional(13.), MUTED)
+    };
     let width = ui
         .painter()
-        .layout_no_wrap(amounts.clone(), FontId::proportional(13.), MUTED)
+        .layout_no_wrap(amounts.clone(), font.clone(), color)
         .size()
         .x;
     let seat = if width + 198. > r.width() {
@@ -18,7 +31,13 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
         node.position
     };
     heading(ui, pos2(x, y + 13.), format!("{seat} to act"), 18., TEXT);
-    right(ui, pos2(r.right(), y + 13.), amounts, 13., MUTED);
+    ui.painter().text(
+        pos2(r.right(), y + 13.),
+        Align2::RIGHT_CENTER,
+        amounts,
+        font,
+        color,
+    );
 
     let start = ["Flop start", "Turn start", "River start"][session.study.board.len() - 3];
     if let Some(index) = trail(ui, rect(x, y + 31., r.width(), 28.), start, node) {

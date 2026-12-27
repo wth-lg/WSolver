@@ -284,6 +284,17 @@ impl Board {
             return;
         }
 
+        let mut showdown = |h: &Hand, wins: f64, unbeaten: f64, twin: f64| {
+            let losses = if pay.loss == 0. {
+                0.
+            } else {
+                all.available(total, h, twin) - unbeaten
+            };
+            emit(
+                h.row as usize,
+                wins * pay.win + (unbeaten - wins) * pay.tie + losses * pay.loss,
+            );
+        };
         // Below counts weaker opponents. Through also includes the current
         // tier, so only through and all need identical-hand correction.
         let mut below = Sums::default();
@@ -298,19 +309,20 @@ impl Board {
             for h in opps {
                 through_total += through.add(h, reach);
             }
+            // Band sums are exact and weights nonnegative. An unchanged
+            // total means no live ties or twins and no changed blockers.
+            if through_total == below_total {
+                for h in ours {
+                    let wins = below.available(below_total, h, 0.);
+                    showdown(h, wins, wins, 0.);
+                }
+                continue;
+            }
             for h in ours {
                 let twin = h.twin_mass(reach);
                 let wins = below.available(below_total, h, 0.);
                 let unbeaten = through.available(through_total, h, twin);
-                let losses = if pay.loss == 0. {
-                    0.
-                } else {
-                    all.available(total, h, twin) - unbeaten
-                };
-                emit(
-                    h.row as usize,
-                    wins * pay.win + (unbeaten - wins) * pay.tie + losses * pay.loss,
-                );
+                showdown(h, wins, unbeaten, twin);
             }
             // Only these cards changed. Carry their totals into the next tier.
             for h in opps {
@@ -375,7 +387,8 @@ impl Hand {
     }
 
     fn twin_mass(&self, reach: &[f32]) -> f64 {
-        f64::from(reach.get(self.twin as usize).copied().unwrap_or(0.))
+        // Select the address before loading so mixed overlaps can avoid a branch.
+        f64::from(*reach.get(self.twin as usize).unwrap_or(&0.))
     }
 }
 
@@ -417,11 +430,10 @@ impl Sums {
             for h in tail {
                 total += self.add(h, reach);
             }
-            for (lane, sum) in lanes.iter().zip(sums) {
-                total += sum;
-                for (x, y) in self.card.iter_mut().zip(&lane.card) {
-                    *x += y;
-                }
+            total += sums[0] + sums[1] + sums[2];
+            // Merge each real card once. The remaining slots are padding.
+            for (i, x) in self.card[..52].iter_mut().enumerate() {
+                *x += lanes[0].card[i] + lanes[1].card[i] + lanes[2].card[i];
             }
         }
         total
