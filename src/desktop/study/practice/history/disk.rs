@@ -38,7 +38,12 @@ impl Archive {
         // grant consent. Decode the original bytes too, to reject duplicate keys.
         let json: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
         let rows = json["answers"].as_array().ok_or(INVALID)?;
-        if rows.len() > LIMIT || !rows.iter().all(serde_json::Value::is_object) {
+        if rows.len() > LIMIT
+            || !rows.iter().all(|row| {
+                let grade = &row["grade"];
+                grade.is_string() || grade["close"].is_number() || grade["lower"].is_number()
+            })
+        {
             return Err(INVALID);
         }
         let mode = match json["version"].as_u64() {
@@ -53,7 +58,10 @@ impl Archive {
             _ => return Err(INVALID),
         };
         for details in rows.iter().filter_map(|row| row.get("details")) {
-            if details.get("compact").is_none() {
+            if !details
+                .get("compact")
+                .is_some_and(|m| m.is_null() || m.is_string())
+            {
                 return Err(INVALID);
             }
             for (field, max) in [
@@ -61,7 +69,7 @@ impl Archive {
                 ("choices", crate::desktop::model::menus::MAX_ACTIONS),
             ] {
                 let moves = details[field].as_array().ok_or(INVALID)?;
-                if moves.len() > max || !moves.iter().all(|m| m["action"].is_object()) {
+                if moves.len() > max || !moves.iter().all(|m| m["action"]["kind"].is_string()) {
                     return Err(INVALID);
                 }
             }

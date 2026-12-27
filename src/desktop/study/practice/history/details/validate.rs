@@ -2,6 +2,25 @@
 use super::*;
 use crate::desktop::model::menus::MAX_ACTIONS;
 
+// The default JSON number parser can shift an f64 by one bit on reload.
+// Read the two f64 measurements with the same decimal precision we wrote.
+pub(super) mod exact {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(value: &f64, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(&format_args!("{value:e}"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+        let value = String::deserialize(d)?;
+        let parsed: f64 = value.parse().map_err(D::Error::custom)?;
+        if value != format!("{parsed:e}") {
+            return Err(D::Error::custom("invalid recorded measurement"));
+        }
+        Ok(parsed)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "Kind", rename_all = "snake_case")]
 enum Verb {
@@ -28,6 +47,8 @@ const SAME: f32 = 0.001;
 impl Snapshot {
     pub(in super::super) fn valid(&self, row: &Answer) -> bool {
         let n = self.choices.len();
+        // Neither player can gain more than the full pot and both stacks.
+        let swing = 1. + 2. * f64::from(self.stack) / f64::from(self.start_pot);
         if !(1..=MAX_ACTIONS).contains(&n)
             || self.chosen >= n
             || self.line.len() > 4
@@ -40,6 +61,7 @@ impl Snapshot {
             || self.target < 0.
             || !self.gap.is_finite()
             || self.gap < 0.
+            || self.gap > 100. * swing * (1. + 1e-5)
         {
             return false;
         }
@@ -83,7 +105,10 @@ impl Snapshot {
                 }
                 _ => {
                     self.wager(a, own, other, raises)
-                        && !self.choices[..i].iter().any(|prev| prev.action == a)
+                        && !self.choices[..i].iter().any(|prev| {
+                            matches!(prev.action.kind, Kind::Bet | Kind::Raise | Kind::AllIn)
+                                && (prev.action.amount - a.amount).abs() < SAME
+                        })
                 }
             };
             if !legal

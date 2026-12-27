@@ -29,6 +29,7 @@ struct Choice {
 #[serde(deny_unknown_fields)]
 pub(super) struct Snapshot {
     line: Vec<Step>,
+    #[serde(with = "validate::exact")]
     line_probability: f64,
     start_pot: f32,
     stack: f32,
@@ -37,6 +38,7 @@ pub(super) struct Snapshot {
     compact: Option<Compact>,
     locked: bool,
     target: f32,
+    #[serde(with = "validate::exact")]
     gap: f64,
 }
 
