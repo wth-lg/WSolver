@@ -57,7 +57,7 @@ pub enum Grade {
         hero_reach: f32,
         actions: Vec<ActionValue>,
         observed_index: usize,
-        ev_loss_bb: f64,
+        ev_loss_bb: f32,
     },
     NoGrade {
         reason: String,
@@ -167,7 +167,9 @@ pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String
         Street::Preflop => return Err("select a postflop decision".into()),
     }] = current;
     let mut convergence = None;
-    let solved = if raises.len() > 2 {
+    let solved = if !d.fits_solver_precision() {
+        Err("solver precision would change a recorded amount by at least half a cent".into())
+    } else if raises.len() > 2 {
         Err("analysis supports at most two raises per street".into())
     } else {
         wsolver::solve(serde_json::from_value(spot.clone()).map_err(|e| e.to_string())?)
@@ -240,7 +242,7 @@ fn compare(d: &Decision, solution: &Solution, target: f64) -> Result<Grade, &'st
         .fold(f32::NEG_INFINITY, f32::max);
     Ok(Grade::Graded {
         hero_reach: hero.reach,
-        ev_loss_bb: f64::from(best) - f64::from(actions[observed_index].ev_bb),
+        ev_loss_bb: best - actions[observed_index].ev_bb,
         observed_index,
         actions,
     })
