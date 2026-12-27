@@ -150,7 +150,7 @@ impl View {
                 Step::Play(i, a) => format!("{} {}", SEAT[i], action_name(a).to_lowercase()),
             })
             .collect::<Vec<_>>()
-            .join("  ·  ");
+            .join(" · ");
         let street = match pos.board.len() {
             3 => "Flop",
             4 => "Turn",
@@ -161,14 +161,15 @@ impl View {
         } else {
             &line
         };
-        heading(
-            ui,
-            pos2(x, r.bottom() - 7.),
-            format!("{street}  ·"),
-            14.,
-            MINT,
+        let line = ui.painter().layout(
+            text.into(),
+            FontId::proportional(14.),
+            TEXT,
+            r.width() - 52.,
         );
-        label(ui, pos2(x + 52., r.bottom() - 7.), text, 14., TEXT);
+        let y = r.bottom() - line.size().y;
+        heading(ui, pos2(x, y + 9.), format!("{street}  ·"), 14., MINT);
+        ui.painter().galley(pos2(x + 52., y), line, TEXT);
     }
 
     fn play(
