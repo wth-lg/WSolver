@@ -1,7 +1,9 @@
+mod editor;
 mod model;
 mod paint;
 mod study;
 
+use editor::Editor;
 use eframe::egui::*;
 use model::Setup;
 use paint::*;
@@ -42,6 +44,7 @@ enum State {
 pub struct Desk {
     example: Setup,
     setup: Setup,
+    editor: Option<Editor>,
     state: State,
 }
 
@@ -52,6 +55,7 @@ impl Desk {
         let mut desk = Self {
             setup: example.clone(),
             example,
+            editor: None,
             state: State::Editing,
         };
         desk.start(ctx);
@@ -179,7 +183,14 @@ impl Desk {
         }
         let busy = matches!(self.state, State::Running { .. });
         let prior = self.setup.clone();
-        form(ui, body, &mut self.setup);
+        if self
+            .editor
+            .as_mut()
+            .is_some_and(|e| e.show(ui.ctx(), &mut self.setup))
+        {
+            self.editor = None;
+        }
+        form(ui, body, &mut self.setup, &mut self.editor);
         if !busy && prior != self.setup {
             self.state = State::Editing;
         }
@@ -323,7 +334,7 @@ fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) {
     outline(ui, r, 7, col);
 }
 
-fn form(ui: &mut Ui, r: Rect, s: &mut Setup) {
+fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
     let x = r.left();
     let w = r.width();
     let half = (w - 12.) / 2.;
@@ -334,14 +345,18 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup) {
     let card_h = 66. - compact * 16.;
     let cw = ((w - 24.) / 5.).min(card_h * 0.78);
     let mut y = r.top() + 53. - compact * 8.;
-    label(ui, pos2(x, y), "Board", 13., MUTED);
+    let strip = rect(x, y + 16., w, card_h);
+    let open = hit(ui, strip, "board picker");
+    if editor_link(ui, pos2(r.right(), y), "Pick cards") || open.clicked() {
+        *editor = Some(Editor::board(s));
+    }
     if let Ok(cards) = s.cards() {
-        right(
+        label(
             ui,
-            pos2(r.right(), y),
-            ["Flop", "Turn", "River"][cards.len() - 3],
+            pos2(x, y),
+            ["Board  ·  Flop", "Board  ·  Turn", "Board  ·  River"][cards.len() - 3],
             13.,
-            MINT,
+            MUTED,
         );
         for i in 0..5 {
             let cr = rect(x + (w - cw) * i as f32 / 4., y + 16., cw, card_h);
@@ -350,8 +365,12 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup) {
             } else {
                 outline(ui, cr, 6, LINE);
             }
+            if open.hovered() {
+                outline(ui, cr.expand(2.), 8, MINT);
+            }
         }
     } else {
+        label(ui, pos2(x, y), "Board", 13., MUTED);
         paragraph(
             ui,
             rect(x, y + 17., w, card_h),
