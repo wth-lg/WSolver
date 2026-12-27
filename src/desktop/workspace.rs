@@ -62,7 +62,14 @@ impl eframe::App for Desk {
         let mut open = None;
         match self.workspace.page {
             Page::Home => {
-                let (page, lesson) = home::show(ui, body, gap, &self.setup, &self.state);
+                let (page, lesson) = home::show(
+                    ui,
+                    body,
+                    gap,
+                    &self.setup,
+                    &self.state,
+                    self.workspace.review.is_some(),
+                );
                 if let Some(page) = page {
                     self.workspace.visit(page, &mut self.state);
                     ui.ctx().request_discard("Open workspace");

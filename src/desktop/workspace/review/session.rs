@@ -2,7 +2,7 @@
 //! The worker borrows no editor state. It returns the queue with its report.
 mod breakdown;
 mod panel;
-mod retry;
+pub(super) mod retry;
 mod selection;
 
 use super::*;
