@@ -2,6 +2,7 @@
 //! The worker borrows no editor state. It returns the queue with its report.
 mod panel;
 mod retry;
+mod selection;
 
 use super::*;
 use history::{
@@ -72,6 +73,7 @@ pub(super) struct Queue {
     job: Option<Job>,
     report: Option<Report>,
     retry: Option<retry::Drill>,
+    preview: Option<selection::Preview>,
     error: Option<String>,
     scroll_to: Option<usize>,
 }
@@ -199,6 +201,7 @@ impl Table {
         self.queue.poll();
         if self.draft.is_some() {
             self.queue.retry = None;
+            self.queue.preview = None;
             self.queue.open = false;
             return;
         }
@@ -211,18 +214,40 @@ impl Table {
             return;
         }
         // Suppress the rest of Review, including the recorded action and any later cards.
-        if q.retry.is_some() {
+        let private = q.retry.is_some() || q.preview.is_some();
+        if private {
             ui.set_invisible();
         }
         let modal = Modal::new(Id::unique("review session"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
-            .backdrop_color(if q.retry.is_some() {
+            .backdrop_color(if private {
                 BG
             } else {
                 Color32::from_black_alpha(185)
             })
             .show(ui.ctx(), |ui| {
-                q.draw(ui, &self.hands, self.source, self.grade.busy())
+                if let Some(mut preview) = q.preview.take() {
+                    match preview.show(ui, &self.hands, &self.filter, q, &self.grade.ranges) {
+                        Some(true) => {
+                            let start = q.requests.len();
+                            q.requests.extend(preview.requests());
+                            q.invalidate();
+                            q.scroll_to = Some(start);
+                        }
+                        Some(false) => (),
+                        None => q.preview = Some(preview),
+                    }
+                    None
+                } else {
+                    q.draw(
+                        ui,
+                        &self.hands,
+                        self.source,
+                        self.grade.busy(),
+                        &self.filter,
+                        self.cursor,
+                    )
+                }
             });
         if let Some(i) = modal.inner {
             let request = &q.requests[i];
@@ -252,7 +277,7 @@ impl Table {
             }
             q.inspected = Some(i);
             q.open = false;
-        } else if modal.should_close() && !q.busy() {
+        } else if modal.should_close() && !q.busy() && q.preview.take().is_none() {
             q.open = q.retry.take().is_some();
         }
     }
