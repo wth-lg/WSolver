@@ -88,7 +88,7 @@ impl Draft {
             let value = s.trim().parse::<f64>().map_err(|_| "Enter a number.")?;
             let mantissa = s.split(['e', 'E']).next().unwrap_or_default();
             if value == 0. && mantissa.bytes().any(|c| matches!(c, b'1'..=b'9')) {
-                return Err("This amount is too small. Use larger units.");
+                return Err("This amount is too small. Rescale the inputs.");
             }
             Ok(value)
         };
@@ -227,6 +227,21 @@ impl Draft {
         {
             label(ui, pos2(x, y - 13.), title, 13., MUTED);
             field(ui, rect(x, y, w, 30.), title, text, 192);
+            if ui
+                .painter()
+                .layout_no_wrap(text.clone(), FontId::proportional(15.), TEXT)
+                .size()
+                .x
+                > w - 16.
+            {
+                right(ui, pos2(r.right(), y - 13.), "Full list", 12., MINT);
+                ui.interact(
+                    rect(x, y - 22., w, 19.),
+                    ui.scope_id().with(("list", title)),
+                    Sense::hover(),
+                )
+                .on_hover_text(text.replace(',', ", "));
+            }
             y += 52. + space;
         }
         let col = (w - 113.) / 2.;
@@ -431,11 +446,11 @@ impl PushFold {
             [
                 (
                     "Try the KO example",
-                    "Choose KO example, then Compare. Seat 2 covers seat 1. See how winning a bounty changes the call with ace-king. Use 0 for prizes to study bounties alone.",
+                    "In the KO example, seat 2 covers seat 1. Choose Compare to see why a bounty changes the call with ace-king. Enter 0 for prizes to study bounties alone.",
                 ),
                 (
                     "Enter whole bounties",
-                    "Enter the full amount on each seat, excluding cash already banked. Fixed KO pays the full amount on elimination. PKO pays half and adds half to the winner’s bounty. The champion also collects their own.",
+                    "Use each seat’s full bounty, excluding cash already banked. Fixed KO pays the full amount on elimination. PKO pays half and adds half to the winner’s bounty. The champion also collects their own.",
                 ),
                 (
                     "Choose a future estimate",

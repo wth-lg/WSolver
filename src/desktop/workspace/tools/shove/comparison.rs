@@ -28,19 +28,19 @@ fn rows(first: &[Hand], second: &[Hand]) -> Result<Vec<Row>, String> {
         return Err("The two models returned different ranges.".into());
     }
     let mut list = Vec::with_capacity(first.len());
-    for (index, (c, p)) in first.iter().zip(second).enumerate() {
-        if c.combo != p.combo {
+    for (index, (a, b)) in first.iter().zip(second).enumerate() {
+        if a.combo != b.combo {
             return Err("The two models returned different hands.".into());
         }
-        let [a, b] = c.combo.cards.map(card_name);
-        let name = format!("{a}{b}");
+        let [hi, lo] = a.combo.cards.map(card_name);
+        let name = format!("{hi}{lo}");
         let keys = [
             name.to_ascii_lowercase(),
-            format!("{b}{a}").to_ascii_lowercase(),
-            class(class_index(c.combo.cards)).to_ascii_lowercase(),
+            format!("{lo}{hi}").to_ascii_lowercase(),
+            class(class_index(a.combo.cards)).to_ascii_lowercase(),
         ];
-        let shift = if c.ev.is_some() && p.ev.is_some() {
-            (c.frequency - p.frequency).abs()
+        let shift = if a.ev.is_some() && b.ev.is_some() {
+            (a.frequency - b.frequency).abs()
         } else {
             -1.
         };
@@ -296,10 +296,15 @@ impl Comparison {
                 .max_rect(list),
         );
         child.shrink_clip_rect(list);
-        ScrollArea::vertical().show_rows(&mut child, 32., found.len(), |ui, visible| {
+        // Fit whole rows at rest, including below the knockout controls.
+        let spacing = child.spacing().item_spacing.y;
+        let available = list.height() + spacing;
+        let rows = (available / (32. + spacing)).round().max(1.);
+        let height = available / rows - spacing;
+        ScrollArea::vertical().show_rows(&mut child, height, found.len(), |ui, visible| {
             for i in visible {
                 let row = found[i];
-                let (_, tile) = ui.allocate_space(vec2(list.width() - 6., 32.));
+                let (_, tile) = ui.allocate_space(vec2(list.width() - 6., height));
                 let b = hit(ui, tile, ("hand", row.index));
                 b.widget_info(|| {
                     WidgetInfo::selected(Role::RadioButton, true, self.selected == i, &row.name)
@@ -331,7 +336,10 @@ impl Comparison {
                 }
             }
         });
-        if !found.is_empty() && found.len() <= 2 && list.height() > found.len() as f32 * 36. + 76. {
+        if !found.is_empty()
+            && found.len() <= 2
+            && list.height() > found.len() as f32 * (height + spacing) + 78.
+        {
             paragraph(
                 ui,
                 list.with_min_y(list.bottom() - 78.),

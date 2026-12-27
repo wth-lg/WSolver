@@ -28,7 +28,6 @@ impl Options {
         let mut x = bar.left();
         let choose = |x, name: &str, w, selected: bool| {
             let r = rect(x, bar.top(), w, bar.height());
-
             button(ui, r, name, selected.then_some(GOLD)) && !selected
         };
         let old = (self.kind, self.future);
@@ -66,7 +65,7 @@ impl Options {
         };
         if heads.len() != spot.stacks.len() || heads.iter().any(|x| !x.is_finite() || *x < 0.) {
             return Err(format!(
-                "Enter {} whole bounties in seat order. Use zero for a seat with no bounty.",
+                "Enter {} bounty amounts in seat order. Each must be zero or more.",
                 spot.stacks.len()
             ));
         }
@@ -145,7 +144,7 @@ impl Outcomes {
 
     pub fn note(&self, flat: bool) -> &'static str {
         if flat {
-            "Flat prizes give ICM no preference. A bounty matters only if the seat’s payout can change. Other seats sit out. Small gains do not prove equilibrium."
+            "Equal prizes make the 50% ICM mix arbitrary. A bounty can still reward a knockout. Other seats sit out. Small gains do not prove equilibrium."
         } else {
             "Gain is the extra prize value per deal a seat could earn by changing strategy alone. Other seats sit out. Small gains do not prove equilibrium."
         }
