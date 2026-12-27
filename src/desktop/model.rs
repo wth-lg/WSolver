@@ -1,3 +1,5 @@
+pub mod menus;
+
 use chop_solver::{
     cards::{Card, parse_board, parse_card, rank, rank_char, suit},
     solve::NodeReport,
@@ -19,6 +21,8 @@ pub struct Setup {
     pub oop: String,
     pub ip: String,
     pub bets: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menus: Option<Box<menus::Menus>>,
     pub threads: String,
     pub target: String,
     /// Exact public action keys. Older saves and street starts omit the line.
@@ -36,6 +40,7 @@ impl Default for Setup {
                 .into(),
             ip: "44+,A7+,A2s+,K9+,K5s+,Q9+,Q6s+,J9+,J7s+,T8+,97s+,86s+,75s+,65s,54s".into(),
             bets: "50, 100".into(),
+            menus: None,
             threads: thread::available_parallelism()
                 .map_or(2, |n| n.get().min(8))
                 .to_string(),
@@ -54,6 +59,14 @@ fn range_error(message: String) -> String {
     }
 }
 
+fn number(s: &str, name: &str) -> Result<f32, String> {
+    s.trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.)
+        .ok_or_else(|| format!("Enter a positive number for {name}."))
+}
+
 impl Setup {
     pub fn check_size(&self) -> Result<(), String> {
         let bytes: usize = [
@@ -70,7 +83,7 @@ impl Setup {
         .chain(&self.line)
         .map(String::len)
         .sum();
-        if bytes > wsolver::MAX_INPUT_BYTES {
+        if bytes + self.menus.as_ref().map_or(0, |m| m.bytes()) > wsolver::MAX_INPUT_BYTES {
             return Err("Study inputs exceed 1 MiB combined. Copy and shorten a large field, then clear it and paste again.".into());
         }
         Ok(())
@@ -101,13 +114,6 @@ impl Setup {
     }
 
     fn spot(&self, count: usize) -> Result<Spot, String> {
-        let number = |s: &str, name: &str| {
-            s.trim()
-                .parse::<f32>()
-                .ok()
-                .filter(|v| v.is_finite() && *v > 0.)
-                .ok_or_else(|| format!("Enter a positive number for {name}."))
-        };
         let pot = number(&self.pot, "the pot")?;
         let stack = number(&self.stack, "the effective stack")?;
         let target = number(&self.target, "the target gap")?;
@@ -116,6 +122,23 @@ impl Setup {
             .trim()
             .parse::<usize>()
             .map_err(|_| "Enter a thread count from 1 to 64.")?;
+        if !(1..=64).contains(&threads) {
+            return Err("Choose between 1 and 64 threads.".into());
+        }
+        let mut spec = json!({
+            "board": self.board, "pot": pot, "stack": stack, "oop_range": self.oop, "ip_range": self.ip,
+            "threads": threads, "target_exploitability": target,
+            "max_iterations": 2000, "max_seconds": 15, "max_memory_mb": 1536
+        });
+        if let Some(custom) = &self.menus {
+            custom.configure(&mut spec, count - 3)?;
+        } else {
+            self.simple_sizes(&mut spec, count)?;
+        }
+        serde_json::from_value(spec).map_err(|e| e.to_string())
+    }
+
+    fn simple_sizes(&self, spec: &mut serde_json::Value, count: usize) -> Result<(), String> {
         let mut bets = self
             .bets
             .splitn(3, ',')
@@ -125,15 +148,11 @@ impl Setup {
             return Err("Enter one or two bet sizes in % of pot, like 50, 100. Minimum 1%.".into());
         }
         bets.sort_by(f32::total_cmp);
-        let threshold = 0.95_f32;
         let current = json!({"bet":bets,"allin":false});
         let later = json!({"bet":[50],"allin":false});
-        let mut spec = json!({
-            "board": self.board, "pot": pot, "stack": stack, "oop_range": self.oop, "ip_range": self.ip,
-            "river": later, "raise_cap": 0, "allin_threshold": threshold,
-            "threads": threads, "target_exploitability": target,
-            "max_iterations": 2000, "max_seconds": 15, "max_memory_mb": 1536
-        });
+        spec["raise_cap"] = 0.into();
+        spec["allin_threshold"] = json!(0.95_f32);
+        spec["river"] = later.clone();
         if count == 3 {
             spec["turn"] = later;
         }
@@ -142,35 +161,33 @@ impl Setup {
             4 => "turn",
             _ => "river",
         }] = current;
-        serde_json::from_value(spec).map_err(|e| e.to_string())
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        self.check_size()?;
-        let board = self.cards()?;
-        let spot = self.spot(board.len())?;
-        spot.validate()?;
-        if !(1..=64).contains(&spot.threads) {
-            return Err("Choose between 1 and 64 threads.".into());
-        }
-        let first = chop_solver::range::parse_range(&self.oop, &board).map_err(range_error)?;
-        let second = chop_solver::range::parse_range(&self.ip, &board).map_err(range_error)?;
-        if !first.iter().any(|a| {
-            second
-                .iter()
-                .any(|b| !a.overlaps(b) && a.weight * b.weight > 0.)
-        }) {
-            return Err(
-                "Choose ranges with at least one pair of hands that can be dealt together.".into(),
-            );
-        }
         Ok(())
     }
 
-    pub fn solve(&self) -> Result<Study, String> {
+    pub fn tree(&self) -> Result<Tree, String> {
         self.check_size()?;
         let board = self.cards()?;
         let tree = Tree::new(self.spot(board.len())?).map_err(range_error)?;
+        if let Some(menus) = &self.menus {
+            menus.check_tree(&tree, board.len() - 3)?;
+        }
+        if tree
+            .decisions()
+            .iter()
+            .any(|d| d.choices.len() > menus::MAX_ACTIONS)
+        {
+            return Err("Too many choices. Remove a bet or raise size.".into());
+        }
+        Ok(tree)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.tree().map(drop)
+    }
+
+    pub fn solve(&self) -> Result<Study, String> {
+        let tree = self.tree()?;
+        let board = self.cards()?;
         let entry = tree.decision(&self.line).map_err(|_| {
             "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.".to_string()
         })?.index;
@@ -380,6 +397,35 @@ impl Decision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raised_line_round_trips_with_the_river_menu_and_additional_call_price() {
+        let mut sizes = menus::Menus::new(1, "50");
+        let turn = sizes.streets[1].as_mut().unwrap();
+        turn[1].bets = "75".into();
+        turn[1].raises = "3".into();
+        sizes.streets[2].as_mut().unwrap()[0].bets = "25".into();
+        let input = Setup {
+            board: "Qs 9h 4d 2c".into(),
+            pot: "10".into(),
+            stack: "40".into(),
+            oop: "KK,33".into(),
+            ip: "AA,JJ".into(),
+            menus: Some(Box::new(sizes)),
+            line: vec!["bet:5".into(), "raise:15".into()],
+            ..Setup::default()
+        };
+        let restored: Setup = serde_json::from_value(json!(input)).unwrap();
+        let study = restored.solve().unwrap();
+        let tree = study.solved.tree();
+        assert_eq!(tree.spot().river.bet, [25.]);
+        assert_eq!(tree.spot().river_ip.as_ref().unwrap().bet, [50.]);
+        assert!(tree.decision(&["check", "bet:7.5"]).is_ok());
+        let facing = &study.decisions[study.entry];
+        assert_eq!((facing.pot, facing.behind), (30., 35.));
+        assert_eq!(facing.actions.len(), 2);
+        assert_eq!(facing.actions[1].amount, 10.);
+    }
 
     #[test]
     fn short_stack_practice_shows_one_price_and_grades_only_dealable_hands() {
