@@ -1,23 +1,48 @@
 //! A separate deal from the Study decision. Free practice stays paused behind it.
+mod board;
 mod felt;
 
 use super::*;
-use std::{thread, time::Duration};
+use std::{sync::Arc, thread, time::Duration};
 use wsolver::{
-    navigation::Action,
-    play::{Grade as Evaluation, Hand as Game, Outcome, Phase, View},
+    navigation::{Action, Solved},
+    play::{Grade as Evaluation, Hand as Game, Outcome, Phase, View, fresh},
 };
 
 pub(super) struct Table {
     state: State,
     prior: usize,
+    board_seed: Option<u64>,
+    confirming: bool,
     last: Option<(String, Evaluation)>,
 }
 
 enum State {
-    Playing(Game),
-    Solving(thread::JoinHandle<Game>),
+    // Cache the exact opening decision only while the hand shares that solve.
+    Playing(Game, Option<(Arc<Solved>, usize)>),
+    Solving(thread::JoinHandle<State>, &'static str),
     Unavailable(&'static str),
+}
+
+fn seed() -> u64 {
+    RandomState::new().hash_one(())
+}
+
+impl State {
+    fn start(solved: Arc<Solved>, index: usize) -> Self {
+        match Game::new(solved.clone(), index, seed()) {
+            Ok(hand) => Self::Playing(hand, Some((solved, index))),
+            Err(reason) => Self::Unavailable(reason),
+        }
+    }
+
+    fn worker(&mut self, title: &'static str, run: impl FnOnce() -> Self + Send + 'static) {
+        // Release the previous game before the worker allocates a new solve.
+        *self = Self::Unavailable("Could not start a local solve.");
+        if let Ok(job) = thread::Builder::new().spawn(run) {
+            *self = Self::Solving(job, title);
+        }
+    }
 }
 
 enum Command {
@@ -25,18 +50,19 @@ enum Command {
     Advance,
     Deal,
     New,
+    Preview,
+    Cancel,
+    Redraw,
+    Original,
     Leave,
 }
 
 impl Table {
     pub(super) fn new(study: &Study, index: usize) -> Self {
-        let seed = RandomState::new().hash_one(());
-        let state = match Game::new(study.solved.clone(), index, seed) {
-            Ok(hand) => State::Playing(hand),
-            Err(reason) => State::Unavailable(reason),
-        };
         Self {
-            state,
+            state: State::start(study.solved.clone(), index),
+            board_seed: None,
+            confirming: false,
             prior: study.decisions[index].path.len(),
             last: None,
         }
@@ -56,26 +82,36 @@ impl Table {
                 let size =
                     (ui.ctx().content_rect().size() - Vec2::splat(92.)).min(vec2(1080., 690.));
                 let (_, r) = ui.allocate_space(size);
-                self.draw(ui, r)
+                self.draw(ui, r, &study.board)
             });
 
         // Keep the modal exclusive until the single worker has returned, even on Escape.
-        if matches!(self.state, State::Solving(_)) {
+        if matches!(self.state, State::Solving(..)) {
             self.poll(ui.ctx());
             return false;
         }
         match modal.inner {
             Some(Command::Leave) => return true,
-            Some(Command::New) => *self = Self::new(study, index),
+            Some(Command::Original) => *self = Self::new(study, index),
+            Some(Command::Preview) => self.confirming = true,
+            Some(Command::Cancel) => self.confirming = false,
+            Some(Command::Redraw) => {
+                self.confirming = false;
+                self.board_seed = Some(seed());
+                self.restart(study, index, false);
+            }
+            Some(Command::New) => {
+                self.restart(study, index, true);
+            }
             Some(Command::Deal) => self.deal(),
             Some(Command::Advance) => {
-                if let State::Playing(hand) = &mut self.state {
+                if let State::Playing(hand, _) = &mut self.state {
                     // The service records any failed continuation as Phase::Stopped.
                     let _ = hand.advance();
                 }
             }
             Some(Command::Choose(i)) => {
-                if let State::Playing(hand) = &mut self.state {
+                if let State::Playing(hand, _) = &mut self.state {
                     let v = hand.view();
                     let key = v.choices[i].key.clone();
                     let name = move_label(&priced(v.choices[i].action, v.price), i).0;
@@ -91,69 +127,130 @@ impl Table {
         false
     }
 
-    fn deal(&mut self) {
-        let failed = State::Unavailable("Could not start the next street.");
-        let State::Playing(mut hand) = std::mem::replace(&mut self.state, failed) else {
+    fn restart(&mut self, study: &Study, index: usize, same_board: bool) {
+        self.last = None;
+        if same_board && let State::Playing(_, Some((solved, start))) = &self.state {
+            self.state = State::start(solved.clone(), *start);
+            return;
+        }
+        let Some(board_seed) = self.board_seed else {
+            *self = Self::new(study, index);
             return;
         };
-        if let Ok(job) = thread::Builder::new().spawn(move || {
+        let source = study.solved.clone();
+        self.state.worker("Solving your board…", move || {
+            match fresh::solve(&source, index, board_seed) {
+                Ok((solved, start)) => State::start(Arc::new(solved), start),
+                Err(reason) => State::Unavailable(reason),
+            }
+        });
+    }
+
+    fn deal(&mut self) {
+        let failed = State::Unavailable("Could not start the next street.");
+        let State::Playing(mut hand, _) = std::mem::replace(&mut self.state, failed) else {
+            return;
+        };
+        // Release the opening solution on advance. New hand can rebuild that
+        // same board from its seed, independently of the later runout.
+        self.state.worker("Solving the next street…", move || {
             let _ = hand.advance();
-            hand
-        }) {
-            self.state = State::Solving(job);
-        }
+            State::Playing(hand, None)
+        });
     }
 
     fn poll(&mut self, ctx: &Context) {
-        if let State::Solving(job) = &self.state
+        if let State::Solving(job, _) = &self.state
             && !job.is_finished()
         {
             ctx.request_repaint_after(Duration::from_millis(40));
             return;
         }
-        let failed = State::Unavailable("The next street could not finish.");
-        if let State::Solving(job) = std::mem::replace(&mut self.state, failed)
-            && let Ok(hand) = job.join()
+        let failed = State::Unavailable("The local solve could not finish.");
+        if let State::Solving(job, _) = std::mem::replace(&mut self.state, failed)
+            && let Ok(next) = job.join()
         {
-            self.state = State::Playing(hand);
+            self.state = next;
         }
         ctx.request_repaint();
     }
 
-    fn draw(&self, ui: &mut Ui, r: Rect) -> Option<Command> {
+    fn draw(&self, ui: &mut Ui, r: Rect, original: &[Card]) -> Option<Command> {
         let top = r.min + vec2(0., 18.);
         heading(ui, top, "Play hand", 24., TEXT);
+        let fresh = self.board_seed.is_some();
+        let title = if fresh { "Fresh board" } else { "Study board" };
+        heading(
+            ui,
+            top + vec2(140., -10.),
+            title,
+            15.,
+            if fresh { MINT } else { TEXT },
+        );
         label(
             ui,
-            top + vec2(140., 0.),
-            "Fresh deal from Study   ·   Separate from session totals and History",
+            top + vec2(140., 11.),
+            "Outside session totals and History",
             14.,
             MUTED,
         );
         let back = rect(r.right() - 154., r.top(), 154., 36.);
-        if let State::Solving(_) = self.state {
+        if let State::Solving(_, title) = self.state {
             let at = r.center();
             ui.put(
                 Rect::from_center_size(at - vec2(0., 56.), Vec2::splat(36.)),
                 Spinner::new().color(MINT),
             );
-            centered(ui, at, "Solving the next street…", 22., TEXT);
+            centered(ui, at, title, 22., TEXT);
             centered(
                 ui,
                 at + vec2(0., 36.),
-                "Using the ranges that reached this line and the original solve limits.",
+                "Using the original solve limits. Play resumes when the solve finishes.",
                 15.,
                 MUTED,
             );
             return None;
         }
         let key = shortcut(ui);
+        if self.confirming {
+            return board::preview(ui, r, original, key);
+        }
         if key == Some(Key::Escape)
             || (button(ui, back, "Back to Practice", None) && !repeating(ui))
         {
             return Some(Command::Leave);
         }
-        let State::Playing(hand) = &self.state else {
+        let skip = rect(back.left() - 124., back.top(), 114., 36.);
+        let active = match &self.state {
+            State::Playing(hand, _) => matches!(
+                hand.view().phase,
+                Phase::Hero | Phase::Opponent | Phase::NextStreet
+            ),
+            _ => false,
+        };
+        let change = if active {
+            skip.translate(vec2(-124., 0.))
+        } else {
+            skip
+        };
+        if (fresh || matches!(self.state, State::Playing(..)))
+            && button(ui, change, "New board", None)
+            && !repeating(ui)
+        {
+            return Some(Command::Preview);
+        }
+        if fresh
+            && button(
+                ui,
+                rect(change.left() - 146., back.top(), 136., 36.),
+                "Use Study board",
+                None,
+            )
+            && !repeating(ui)
+        {
+            return Some(Command::Original);
+        }
+        let State::Playing(hand, _) = &self.state else {
             if let State::Unavailable(reason) = self.state {
                 centered(
                     ui,
@@ -163,15 +260,17 @@ impl Table {
                     GOLD,
                 );
                 centered(ui, r.center() + vec2(0., 16.), reason, 16., TEXT);
+                let tip = if fresh {
+                    "“Use Study board” brings you back to the original decision."
+                } else {
+                    "Return to Study to check your line and solve settings."
+                };
+                centered(ui, r.center() + vec2(0., 52.), tip, 15., MUTED);
             }
             return None;
         };
         let v = hand.view();
-        let skip = rect(back.left() - 124., back.top(), 114., 36.);
-        if matches!(v.phase, Phase::Hero | Phase::Opponent | Phase::NextStreet)
-            && button(ui, skip, "New hand", None)
-            && !repeating(ui)
-        {
+        if active && button(ui, skip, "New hand", None) && !repeating(ui) {
             return Some(Command::New);
         }
         let controls = r.with_min_y(r.bottom() - 127.);

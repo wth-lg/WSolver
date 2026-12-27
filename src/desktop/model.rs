@@ -6,10 +6,14 @@ use chop_solver::{
     tree::{Action, Kind},
 };
 use serde_json::json;
-use std::{sync::Arc, thread};
+use std::{
+    sync::{Arc, atomic::AtomicBool},
+    thread,
+};
 use wsolver::{
     Spot, Stop,
     navigation::{Next, Solved, Tree},
+    postflop::{sharing::Mode, update::Schedule},
 };
 
 pub const LINE_UNAVAILABLE: &str = "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.";
@@ -22,6 +26,35 @@ pub enum Storage {
     I16,
 }
 
+/// Only compact setups store a discount schedule. Unmarked spots use Native.
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Compact {
+    #[serde(rename = "stock")]
+    Stock,
+    #[serde(rename = "hs-15")]
+    Hs15,
+    #[serde(rename = "hs-30")]
+    Hs30,
+}
+
+impl Compact {
+    pub fn schedule(self) -> Schedule {
+        match self {
+            Self::Stock => Schedule::Stock,
+            Self::Hs15 => Schedule::Hs15,
+            Self::Hs30 => Schedule::Hs30,
+        }
+    }
+}
+
+pub fn schedule_name(schedule: Schedule) -> &'static str {
+    match schedule {
+        Schedule::Stock => "Stock",
+        Schedule::Hs15 => "HS-15",
+        Schedule::Hs30 => "HS-30",
+    }
+}
+
 /// Study accepts whole seconds and keeps its original memory ceiling.
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +64,8 @@ pub struct Limits {
     pub max_memory_mb: u32,
     pub storage: Storage,
     pub isomorphism: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact: Option<Compact>,
 }
 
 impl Default for Limits {
@@ -41,6 +76,7 @@ impl Default for Limits {
             max_memory_mb: 1536,
             storage: Storage::F32,
             isomorphism: true,
+            compact: None,
         }
     }
 }
@@ -51,6 +87,9 @@ impl Limits {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.compact.is_some() && self.storage != Storage::F32 {
+            return Err("The compact solver requires f32. Choose Native to use i16.".into());
+        }
         if !(1..=100_000).contains(&self.max_iterations) {
             return Err("Enter 1 to 100,000 iterations as a whole number.".into());
         }
@@ -103,6 +142,22 @@ impl Default for Setup {
             line: Vec::new(),
         }
     }
+}
+
+// The compact trainer reports preflight refusals in bytes, before and after
+// adding the report buffers. Either figure is a lower bound on the required cap.
+fn compact_error(error: String, budget: u32) -> String {
+    if let Some((_, bytes)) = error
+        .strip_suffix(" bytes, above max_memory_mb")
+        .and_then(|s| s.rsplit_once(" needs "))
+        && let Ok(bytes) = bytes.parse::<usize>()
+    {
+        let required = bytes.div_ceil(1 << 20);
+        return format!(
+            "The compact solver needs at least {required} MiB for this spot. Your memory limit is {budget} MiB."
+        );
+    }
+    error
 }
 
 // Range parser errors may quote an entire malformed token.
@@ -283,9 +338,23 @@ impl Setup {
             .decision(&self.line)
             .map_err(|_| LINE_UNAVAILABLE)?
             .index;
-        let solved = match snapshot {
-            Some(bytes) => tree.restore(bytes)?,
-            None => tree.solve()?,
+        let solved = match (self.limits.compact, snapshot) {
+            (None, Some(bytes)) => tree.restore(bytes)?,
+            (None, None) => tree.solve()?,
+            (Some(_), Some(_)) => {
+                return Err(
+                    "Saved results require Native. Open the compact spot to solve again.".into(),
+                );
+            }
+            (Some(compact), None) => {
+                let mode = if self.limits.isomorphism {
+                    Mode::Suits
+                } else {
+                    Mode::Physical
+                };
+                tree.solve_compact(compact.schedule(), mode, &AtomicBool::new(false), |_| {})
+                    .map_err(|error| compact_error(error, self.limits.max_memory_mb))?
+            }
         };
         let result = solved.solution();
         let decisions = result
@@ -607,6 +676,22 @@ mod tests {
         assert!(!spot.isomorphism);
         saved["limits"]["extra"] = true.into();
         assert!(serde_json::from_value::<Setup>(saved).is_err());
+    }
+
+    #[test]
+    fn compact_spots_reopen_with_their_schedule_but_never_with_native_results() {
+        let mut setup = super::super::library::CATCH.setup();
+        let native = setup.solve().unwrap().solved.snapshot().unwrap();
+        setup.limits.compact = Some(Compact::Hs15);
+        let mut reopened: Setup = serde_json::from_value(json!(setup)).unwrap();
+        assert!(reopened.restore(&native).is_err());
+        let study = reopened.solve().unwrap();
+        assert_eq!(study.solved.solution().nodes[study.entry].line, setup.line);
+        assert!(
+            matches!(study.solved.method(), wsolver::navigation::Method::Compact(info) if matches!(info.schedule, Schedule::Hs15) && info.requested == Mode::Suits)
+        );
+        reopened.limits.storage = Storage::I16;
+        assert!(reopened.validate().is_err());
     }
 
     #[test]

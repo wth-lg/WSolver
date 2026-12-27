@@ -1,4 +1,5 @@
 //! Each picker owns its result channel. Dismissing it cancels the next card.
+mod chart;
 use super::*;
 use std::sync::{
     Arc,
@@ -35,6 +36,7 @@ pub(super) struct Explorer {
     state: State,
     selected: Option<Card>,
     sort: Sort,
+    comparison: chart::Comparison,
 }
 
 enum State {
@@ -113,6 +115,7 @@ impl Explorer {
             mode,
             selected: prior.and_then(|e| e.selected).or(picker.selected),
             sort: prior.map_or(Sort::Deck, |e| e.sort),
+            comparison: prior.map(|e| e.comparison).unwrap_or_default(),
         }
     }
 
@@ -171,7 +174,13 @@ impl Explorer {
             fit(ui, trail, 15., 455.),
             MINT,
         );
-        right(ui, pos2(r.right(), y + 15.), amounts, 15., TEXT);
+        ui.painter().text(
+            pos2(r.right(), y + 15.),
+            Align2::RIGHT_CENTER,
+            amounts,
+            fit(ui, amounts, 15., 278.),
+            TEXT,
+        );
         let label_mode = match self.mode {
             Mode::Quick => "Quick pass",
             Mode::Strategy => "Fresh solves",
@@ -181,7 +190,11 @@ impl Explorer {
         right(
             ui,
             pos2(r.right(), y + 48.),
-            if self.mode == Mode::Equity {
+            if self.comparison.open && self.mode == Mode::Equity {
+                "Parent target met · Equity assumes no further bets."
+            } else if self.comparison.open {
+                "Parent target met · Fresh root solves may change play."
+            } else if self.mode == Mode::Equity {
                 "Range weights and blockers change each card’s chance."
             } else {
                 "Fresh solves may play differently from the original strategy."
@@ -251,23 +264,45 @@ impl Explorer {
                 paragraph(ui, r.with_min_y(y + 148.), message, TEXT);
             }
             State::Ready(report) => {
-                table(
-                    ui,
-                    rect(x, y + 83., 495., 415.),
-                    &mut report.rows,
-                    &mut self.selected,
-                    &mut self.sort,
-                    arrived,
-                );
+                let toggle = if self.comparison.open {
+                    "Table"
+                } else {
+                    "Compare cards"
+                };
+                let switched = button(ui, rect(x + 490., y - 1., 136., 32.), toggle, None);
+                if switched {
+                    self.comparison.open = !self.comparison.open;
+                }
                 let top = rect(x + 515., y + 83., 401., 205.);
-                results::average(ui, top, report, self.mode != Mode::Equity);
+                if self.comparison.open {
+                    self.comparison.show(
+                        ui,
+                        r,
+                        report,
+                        &mut self.selected,
+                        &mut self.sort,
+                        self.mode,
+                    );
+                } else {
+                    table(
+                        ui,
+                        rect(x, y + 83., 495., 415.),
+                        &mut report.rows,
+                        &mut self.selected,
+                        &mut self.sort,
+                        arrived || switched,
+                    );
+                    results::average(ui, top, report, self.mode != Mode::Equity);
+                }
                 if let Some(row) = report
                     .rows
                     .iter()
                     .find(|row| Some(row.card) == self.selected)
                 {
                     let name = card_name(row.card);
-                    results::detail(ui, top.translate(vec2(0., 217.)), row);
+                    if !self.comparison.open {
+                        results::detail(ui, top.translate(vec2(0., 217.)), row);
+                    }
                     if button(
                         ui,
                         footer(140., 140.),
@@ -343,6 +378,29 @@ enum Sort {
     Ip,
 }
 impl Sort {
+    fn controls(&mut self, ui: &Ui, at: Pos2, rows: &mut [Row]) -> bool {
+        for (i, (name, by)) in [
+            ("Deck", Sort::Deck),
+            ("Best OOP", Sort::Oop),
+            ("Best IP", Sort::Ip),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if button(
+                ui,
+                rect(at.x + i as f32 * 102., at.y, 94., 32.),
+                name,
+                (*self == by).then_some(MINT),
+            ) {
+                *self = by;
+                by.apply(rows);
+                return true;
+            }
+        }
+        false
+    }
+
     fn apply(self, rows: &mut [Row]) {
         rows.sort_by_key(|row| std::cmp::Reverse(row.card));
         if self != Self::Deck {
@@ -362,7 +420,7 @@ fn table(
     rows: &mut [Row],
     selected: &mut Option<Card>,
     sort: &mut Sort,
-    mut reveal: bool,
+    reveal: bool,
 ) {
     let x = r.left();
     let y = r.top();
@@ -373,26 +431,7 @@ fn table(
         17.,
         TEXT,
     );
-    for (i, (name, by)) in [
-        ("Deck", Sort::Deck),
-        ("Best OOP", Sort::Oop),
-        ("Best IP", Sort::Ip),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if button(
-            ui,
-            rect(x + 188. + i as f32 * 102., y, 94., 32.),
-            name,
-            (*sort == by).then_some(MINT),
-        ) {
-            reveal = true;
-            *sort = by;
-            by.apply(rows);
-            *selected = rows.first().map(|v| v.card);
-        }
-    }
+    let sorted = sort.controls(ui, pos2(x + 188., y), rows);
     for (dx, name) in [
         (10., "Card"),
         (83., "Chance"),
@@ -410,7 +449,9 @@ fn table(
     );
     child.shrink_clip_rect(body);
     let mut scroll = ScrollArea::vertical();
-    if reveal && let Some(index) = rows.iter().position(|row| Some(row.card) == *selected) {
+    if sorted {
+        scroll = scroll.vertical_scroll_offset(0.);
+    } else if reveal && let Some(index) = rows.iter().position(|row| Some(row.card) == *selected) {
         let step = 34. + child.spacing().item_spacing.y;
         scroll = scroll.vertical_scroll_offset(index as f32 * step);
     }
@@ -458,15 +499,19 @@ fn table(
                     GOLD,
                 );
             }
-            let (state, col) = match row.status {
-                Status::Cancelled => ("Cancelled", MUTED),
-                Status::TimeLimit => ("Time limit", GOLD),
-                Status::Failed(_) => ("Failed", CORAL),
-                Status::Target { .. } => ("At target", MINT),
-                Status::Unfinished { .. } => ("Missed", GOLD),
-                Status::Masked | Status::EquityOnly => ("Equity", MUTED),
-            };
+            let (state, col) = status(&row.status);
             label(ui, p + vec2(385., 0.), state, 13., col);
         }
     });
+}
+
+fn status(status: &Status) -> (&'static str, Color32) {
+    match status {
+        Status::Cancelled => ("Cancelled", MUTED),
+        Status::TimeLimit => ("Time limit", GOLD),
+        Status::Failed(_) => ("Failed", CORAL),
+        Status::Target { .. } => ("At target", MINT),
+        Status::Unfinished { .. } => ("Missed", GOLD),
+        Status::Masked | Status::EquityOnly => ("Equity", MUTED),
+    }
 }
