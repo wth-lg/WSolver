@@ -88,7 +88,7 @@ impl Workspace {
         p.vline(r.left() + 174., y - 12. ..=y + 12., Stroke::new(1., LINE));
         p.hline(r.x_range(), r.bottom() - 3., Stroke::new(1., LINE));
         let playable = matches!(state, State::Ready(s) if !s.current().hands.is_empty());
-        if self.page == Page::Practice && !playable {
+        if self.page == Page::Practice && !matches!(state, State::Ready(s) if s.practicing()) {
             self.page = Page::Study;
         }
         let pages = [

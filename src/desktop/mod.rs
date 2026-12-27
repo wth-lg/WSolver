@@ -59,6 +59,8 @@ pub struct Desk {
     editor: Option<Editor>,
     sizing: Option<sizing::Editor>,
     limits: limits::Panel,
+    // Only a deal pushes a session. A flop can have at most two successors.
+    parents: Vec<(Setup, Box<Session>)>,
     state: State,
 }
 
@@ -73,6 +75,7 @@ impl Desk {
             editor: None,
             sizing: None,
             limits: limits::Panel::default(),
+            parents: Vec::new(),
             state: State::Editing,
         };
         desk.start(ctx, None);
@@ -80,6 +83,11 @@ impl Desk {
     }
 
     fn start(&mut self, ctx: &Context, lesson: Option<&'static Lesson>) {
+        self.parents.clear();
+        self.solve(ctx, lesson);
+    }
+
+    fn solve(&mut self, ctx: &Context, lesson: Option<&'static Lesson>) {
         if let Err(message) = self.setup.check_size() {
             self.state = State::Failed(message);
             return;
@@ -139,7 +147,24 @@ impl Desk {
         let w = body.width();
 
         heading(ui, pos2(x, top + 13.), "Spot setup", 20., TEXT);
-        if !matches!(self.state, State::Running { .. })
+        let busy = matches!(self.state, State::Running { .. });
+        if let Some((_, previous)) = self.parents.last() {
+            let title = if previous.study.board.len() == 3 {
+                "Back to flop"
+            } else {
+                "Back to turn"
+            };
+            let back = rect(body.right() - 114., top - 2., 114., 30.);
+            if busy {
+                right(ui, back.right_center(), "Solving…", 14., MUTED);
+            } else if button(ui, back, title, None) {
+                let (setup, session) = self.parents.pop().unwrap();
+                self.setup = setup;
+                self.state = State::Ready(session);
+                ui.ctx().request_discard("Restored previous street");
+                return;
+            }
+        } else if !busy
             && self.setup != self.example
             && button(
                 ui,
@@ -162,14 +187,19 @@ impl Desk {
         }
         let applied = sizing::show(ui.ctx(), &mut self.sizing, &mut self.setup);
         let limits_changed = self.limits.show(ui.ctx(), &mut self.setup, busy);
-        let edited = form(
+        let (inputs_changed, options_changed) = form(
             ui,
             body,
             &mut self.setup,
             &mut self.editor,
             &mut self.sizing,
-        ) || applied
-            || prior.is_some_and(|before| before != self.setup);
+            !self.parents.is_empty(),
+        );
+        let inputs_changed = inputs_changed || prior.is_some_and(|before| before != self.setup);
+        if inputs_changed {
+            self.parents.clear();
+        }
+        let edited = inputs_changed || options_changed || applied;
         if edited {
             self.limits.dismiss();
             self.setup.line.clear();
@@ -234,7 +264,7 @@ impl Desk {
             if restart {
                 self.setup.line.clear();
             }
-            self.start(ui.ctx(), None);
+            self.solve(ui.ctx(), None);
         }
     }
 
@@ -248,6 +278,16 @@ impl Desk {
                 session.show(ui, main, gap);
                 if self.setup.line != session.line() {
                     self.setup.line = session.line().to_vec();
+                }
+                if let Some(child) = session.deal(ui.ctx(), &self.setup) {
+                    let State::Ready(parent) = std::mem::replace(&mut self.state, State::Editing)
+                    else {
+                        unreachable!()
+                    };
+                    self.parents
+                        .push((std::mem::replace(&mut self.setup, child), parent));
+                    self.solve(ui.ctx(), None);
+                    ui.ctx().request_discard("Started next street");
                 }
                 return;
             }
@@ -288,7 +328,9 @@ impl Desk {
             body,
             MUTED,
         );
-        let tip = if matches!(self.state, State::Failed(_)) && !self.setup.limits.is_default() {
+        let tip = if !self.parents.is_empty() && matches!(self.state, State::Failed(_)) {
+            "Adjust bet sizes or solve settings here, or go back to the previous street to try a different card. Your earlier solution is still available."
+        } else if matches!(self.state, State::Failed(_)) && !self.setup.limits.is_default() {
             "If the tree exceeds your budget, try compact tables in Solve settings or fewer bet sizes. Estimate again before solving."
         } else {
             "Use 3 to 5 cards, for example Qs 9h 4d. Suits are s, h, d and c. For ranges, try 22+, AJs+, KQo, 76s:0.5."
@@ -315,7 +357,8 @@ fn form(
     s: &mut Setup,
     editor: &mut Option<Editor>,
     sizing: &mut Option<sizing::Editor>,
-) -> bool {
+    reached: bool,
+) -> (bool, bool) {
     let x = r.left();
     let w = r.width();
     let half = (w - 12.) / 2.;
@@ -379,27 +422,63 @@ fn form(
     y += field_h + dy;
     let range_h = (r.bottom() - y - 62. - 2. * field_h - 3. * dy) / 2.;
     for seat in [Seat::First, Seat::Second] {
-        changed |= field(ui, rect(x, y, w, range_h), seat.label(), seat.text(s), true);
+        let area = rect(x, y, w, range_h);
+        let text = seat.text(s);
+        let name = seat.label();
+        let id = ui.make_persistent_id(name);
+        // Keep long generated weights out of the galley until the user edits
+        // them. The same focus ID opens the original, unabridged text field.
+        if reached
+            && (96..=fields::INLINE_BYTES).contains(&text.len())
+            && !ui.memory(|m| m.has_focus(id))
+        {
+            label(ui, area.left_top() - vec2(0., 15.), name, 13., MUTED);
+            let open = hit(ui, area, name);
+            open.widget_info(|| {
+                WidgetInfo::labeled(Role::Button, true, format!("Edit weights for {name}"))
+            });
+            ui.painter().rect_filled(area, 7, WELL);
+            outline(ui, area, 7, if open.hovered() { MINT } else { LINE });
+            heading(
+                ui,
+                area.left_center() + vec2(9., 0.),
+                "Reached range",
+                14.,
+                TEXT,
+            );
+            right(
+                ui,
+                area.right_center() - vec2(9., 0.),
+                "Edit weights",
+                13.,
+                MINT,
+            );
+            if open.clicked() {
+                open.request_focus();
+            }
+        } else {
+            changed |= field(ui, area, name, text, true);
+        }
         if let Some(range) = fields::range_editor(ui, pos2(r.right(), y - 15.), seat, s) {
             *editor = Some(range);
         }
         y += range_h + dy;
     }
-    changed |= sizing::field(ui, rect(x, y, w, field_h), s, sizing);
+    let mut options = sizing::field(ui, rect(x, y, w, field_h), s, sizing);
     y += field_h + dy;
-    changed |= field(
+    options |= field(
         ui,
         rect(x, y, half, field_h),
         "Threads",
         &mut s.threads,
         false,
     );
-    changed |= field(
+    options |= field(
         ui,
         rect(x + half + 12., y, half, field_h),
         "Target gap (%)",
         &mut s.target,
         false,
     );
-    changed
+    (changed, options)
 }

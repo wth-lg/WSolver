@@ -1,0 +1,213 @@
+//! Choose a public card against both ranges. The selected Study hand is only an example.
+use super::*;
+use crate::desktop::model::Setup;
+use chop_solver::cards::{Card, card_name};
+use wsolver::Stop;
+
+pub(super) struct Picker {
+    line: Vec<String>,
+    trail: String,
+    amounts: String,
+    selected: Option<Card>,
+    child: Option<Setup>,
+    note: String,
+}
+
+enum Action {
+    Cancel,
+    Solve,
+}
+
+impl Session {
+    pub fn deal(&mut self, ctx: &Context, setup: &Setup) -> Option<Setup> {
+        let picker = self.picker.as_mut()?;
+        let modal = Modal::new(Id::unique("deal next card"))
+            .backdrop_color(Color32::from_black_alpha(184))
+            .frame(
+                Frame::new()
+                    .fill(PANEL)
+                    .inner_margin(24)
+                    .corner_radius(18)
+                    .stroke(Stroke::new(1., LINE)),
+            )
+            .show(ctx, |ui| {
+                if self.study.stopped != Stop::Target {
+                    let (_, r) = ui.allocate_space(vec2(480., 154.));
+                    heading(ui, r.left_top() + vec2(0., 14.), "Provisional ranges", 22., GOLD);
+                    paragraph(ui, r.with_min_y(r.top() + 44.),
+                        "This solve missed its target. Increase the time or iteration limit in Solve settings and solve again before dealing another card.", TEXT);
+                    let back = rect(r.right() - 146., r.bottom() - 38., 146., 38.);
+                    return button(ui, back, "Back to Study", None).then_some(Action::Cancel);
+                }
+                let (_, r) = ui.allocate_space(vec2(720., 492.));
+                picker.draw(ui, r, setup, &self.study)
+            });
+        if modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.picker = None;
+            return None;
+        }
+        match modal.inner? {
+            Action::Cancel => {
+                self.picker = None;
+                None
+            }
+            Action::Solve => self.picker.take()?.child,
+        }
+    }
+}
+
+impl Picker {
+    pub(super) fn new(
+        line: Vec<String>,
+        node: &Decision,
+        closing: String,
+        pot: f32,
+        stack: f32,
+    ) -> Self {
+        let trail = node
+            .path
+            .iter()
+            .map(|(_, s)| s.as_str())
+            .chain([closing.as_str()])
+            .collect::<Vec<_>>()
+            .join("   ›   ");
+        Self {
+            line,
+            trail,
+            amounts: format!("Pot {} bb   ·   {} bb behind", chips(pot), chips(stack)),
+            selected: None,
+            child: None,
+            note: "Choose a card. The hand in Study is only an example.".into(),
+        }
+    }
+
+    fn select(&mut self, card: Card, setup: &Setup, study: &Study) {
+        self.selected = Some(card);
+        let name = card_name(card);
+        // Materialize the exact ranges once per selection, never on a repaint.
+        self.child = match setup.next_street(study, &self.line, card) {
+            Ok(child) => {
+                self.note = format!(
+                    "{name} selected   ·   Remaining combos    OOP {}    IP {}",
+                    child.oop.split(',').count(),
+                    child.ip.split(',').count()
+                );
+                Some(child)
+            }
+            Err(error) => {
+                self.note = format!("Cannot deal {name} — {error}. Try a different card or line.");
+                None
+            }
+        };
+    }
+
+    fn draw(&mut self, ui: &mut Ui, r: Rect, setup: &Setup, study: &Study) -> Option<Action> {
+        let x = r.left();
+        let y = r.top();
+        let turn = study.board.len() == 3;
+        heading(
+            ui,
+            pos2(x, y + 15.),
+            if turn { "Deal turn" } else { "Deal river" },
+            24.,
+            TEXT,
+        );
+        right(ui, pos2(r.right(), y + 15.), &self.amounts, 16., TEXT);
+        ui.painter().text(
+            pos2(x, y + 49.),
+            Align2::LEFT_CENTER,
+            &self.trail,
+            fit(ui, &self.trail, 15., r.width()),
+            MINT,
+        );
+        label(
+            ui,
+            pos2(x, y + 83.),
+            if turn {
+                "Flop target met"
+            } else {
+                "Turn target met"
+            },
+            14.,
+            MINT,
+        );
+        label(
+            ui,
+            pos2(x, y + 108.),
+            "A fresh solve uses both ranges after these actions. Play may change.",
+            15.,
+            TEXT,
+        );
+        for (i, &c) in study.board.iter().enumerate() {
+            card(
+                ui,
+                rect(r.right() - 196. + i as f32 * 50., y + 68., 42., 54.),
+                c,
+            );
+        }
+        ui.painter()
+            .hline(r.x_range(), y + 139., Stroke::new(1., LINE));
+        for row in 0..4 {
+            for col in 0..13 {
+                let c = (12 - col) * 4 + 3 - row;
+                let tile = rect(x + col as f32 * 56., y + 157. + row as f32 * 64., 48., 56.);
+                card(ui, tile, c);
+                if study.board.contains(&c) {
+                    ui.painter()
+                        .rect_filled(tile, 7, Color32::from_black_alpha(184));
+                    ui.interact(tile, ui.make_persistent_id(("board", c)), Sense::hover())
+                        .on_hover_text("Already on the board");
+                    continue;
+                }
+                let pick = hit(ui, tile, ("deal card", c));
+                pick.widget_info(|| {
+                    WidgetInfo::selected(Role::Button, true, self.selected == Some(c), card_name(c))
+                });
+                if pick.clicked() {
+                    self.select(c, setup, study);
+                }
+                if self.selected == Some(c) {
+                    let ink = if self.child.is_some() { MINT } else { CORAL };
+                    outline(ui, tile.expand(2.), 9, ink);
+                    outline(ui, tile.shrink(1.), 6, ink);
+                } else if pick.hovered() || pick.has_focus() {
+                    outline(ui, tile.expand(2.), 9, MUTED);
+                }
+            }
+        }
+        let valid = self.child.is_some();
+        let ink = if valid {
+            MINT
+        } else if self.selected.is_some() {
+            CORAL
+        } else {
+            MUTED
+        };
+        paragraph(ui, rect(x, y + 422., r.width(), 44.), &self.note, ink);
+        let solve = rect(r.right() - 142., r.bottom() - 38., 142., 38.);
+        if button(
+            ui,
+            rect(solve.left() - 116., solve.top(), 104., 38.),
+            "Cancel",
+            None,
+        ) {
+            return Some(Action::Cancel);
+        }
+        let title = if turn { "Solve turn" } else { "Solve river" };
+        if valid {
+            if button(ui, solve, title, Some(MINT)) {
+                return Some(Action::Solve);
+            }
+        } else {
+            ui.painter().rect_filled(solve, 8, WELL);
+            ui.painter().text(
+                solve.center(),
+                Align2::CENTER_CENTER,
+                title,
+                bold(14.),
+                MUTED,
+            );
+        }
+        None
+    }
+}
