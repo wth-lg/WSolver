@@ -170,12 +170,14 @@ impl Trainer {
             state.sum.fill(0.);
         }
         let mut iterations = 0;
+        self.forward(0, false);
         loop {
             if !cancel.load(Ordering::Relaxed) && start.elapsed().as_secs_f64() < limit {
                 iterations += 1;
                 let pass = Pass::training(schedule, iterations, cap);
                 for hero in 0..2 {
-                    self.forward(false);
+                    // Only the opponent has updated since this seat last played.
+                    self.forward(1 - hero, false);
                     self.backward(hero, pass)?;
                 }
             }
@@ -197,6 +199,8 @@ impl Trainer {
             } else if iterations == cap {
                 Stop::Iterations
             } else {
+                // Measurement replaced both current policies with averages.
+                self.forward(0, false);
                 continue;
             };
             return self.report(progress, stopped, start);
@@ -204,7 +208,8 @@ impl Trainer {
     }
 
     fn measure(&mut self, iterations: u32, start: Instant) -> Result<Progress, String> {
-        self.forward(true);
+        self.forward(0, true);
+        self.forward(1, true);
         let mut ev = [0.; 2];
         let mut best_response_ev = [0.; 2];
         let mut gain = [0.; 2];
