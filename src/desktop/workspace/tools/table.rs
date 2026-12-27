@@ -87,7 +87,7 @@ impl<T: Send + 'static> Screen<T> {
         }
     }
 
-    fn running(&mut self, ui: &Ui, row: Rect, area: Rect, title: &str) -> bool {
+    fn running(&mut self, ui: &Ui, row: Rect, area: Rect, title: &str, detail: &str) -> bool {
         if matches!(self, Screen::Running(job) if job.handle.is_finished()) {
             let Screen::Running(job) = std::mem::take(self) else {
                 unreachable!()
@@ -115,13 +115,7 @@ impl<T: Send + 'static> Screen<T> {
                 job.cancel.store(true, Ordering::Relaxed);
             }
             panel(ui, area);
-            heading(
-                ui,
-                area.min + vec2(22., 32.),
-                "Checking deals and training the table",
-                19.,
-                TEXT,
-            );
+            heading(ui, area.min + vec2(22., 32.), detail, 19., TEXT);
             label(
                 ui,
                 area.min + vec2(22., 65.),
@@ -160,7 +154,13 @@ impl Table {
         if matches!(self.screen, Screen::First) {
             self.start(false);
         }
-        if self.screen.running(ui, row, area, "Building exact study…") {
+        if self.screen.running(
+            ui,
+            row,
+            area,
+            "Building exact study…",
+            "Checking deals and training the table",
+        ) {
             return;
         }
         self.editing |= matches!(self.screen, Screen::Error(_));
