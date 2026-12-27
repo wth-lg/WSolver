@@ -7,6 +7,7 @@
 //! The resulting strategy is for inspection or independent evaluation. This
 //! routine measures no payoffs or deviation gains for the returned profile.
 
+mod condition;
 pub mod evaluate;
 mod plan;
 mod sweep;
@@ -15,6 +16,7 @@ use super::{
     Action, Tree,
     deals::sample::{MAX_BATCH, STREAM_END, Sampler},
 };
+pub use condition::Posterior;
 use plan::Plan;
 use rayon::prelude::*;
 use std::{
@@ -104,11 +106,15 @@ pub struct Report {
 impl Report {
     /// Look up an actor combo, including uniform fallbacks, on this tree.
     pub fn hand(&self, node: usize, combo: u16) -> Option<&Hand> {
+        self.decision(node)?.hands.iter().find(|h| h.combo == combo)
+    }
+
+    fn decision(&self, node: usize) -> Option<&Decision> {
         let i = self
             .decisions
             .binary_search_by_key(&node, |d| d.node)
             .ok()?;
-        self.decisions[i].hands.iter().find(|h| h.combo == combo)
+        Some(&self.decisions[i])
     }
 
     /// Continue drawing fresh deals without reusing any training proposal.
