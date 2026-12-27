@@ -7,6 +7,7 @@ mod paint;
 mod range;
 mod saved;
 mod sizing;
+mod solutions;
 mod store;
 mod study;
 mod workspace;

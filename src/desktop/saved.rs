@@ -1,7 +1,8 @@
 use super::{
     fields::{self, INLINE_BYTES},
-    model::Setup,
+    model::{Setup, Study},
     paint::*,
+    solutions,
     store::{self, Saved},
 };
 use chop_solver::cards::{Card, card_name, parse_board};
@@ -15,6 +16,7 @@ pub struct Shelf {
     problem: Option<String>,
     dialog: Option<Dialog>,
     saved: Option<Instant>,
+    saving: Option<solutions::Job<()>>,
 }
 
 // Cache the bounded preview once per refresh, including for padded legacy
@@ -60,7 +62,11 @@ impl Row {
 }
 
 enum Action {
-    Save { name: String, focus: bool },
+    Save {
+        name: String,
+        focus: bool,
+        include: bool,
+    },
     Delete(Box<Saved>),
 }
 
@@ -89,6 +95,7 @@ impl Shelf {
                 action: Action::Save {
                     name: String::new(),
                     focus: true,
+                    include: false,
                 },
                 error: None,
             });
@@ -102,10 +109,23 @@ impl Shelf {
         }
     }
 
-    pub fn dialog(&mut self, ctx: &Context, setup: &Setup) {
+    pub fn dialog(&mut self, ctx: &Context, setup: &Setup, study: Option<&Study>) {
         let Some(draft) = &mut self.dialog else {
             return;
         };
+        if let Some(job) = &self.saving
+            && let Some(result) = job.poll(ctx)
+        {
+            self.saving = None;
+            match result {
+                Ok(()) => {
+                    self.saved = Some(Instant::now());
+                    self.dialog = None;
+                    return;
+                }
+                Err(message) => draft.error = Some(message),
+            }
+        }
         let modal = Modal::new(Id::unique("saved spot"))
             .frame(
                 Frame::new()
@@ -116,13 +136,19 @@ impl Shelf {
             )
             .backdrop_color(Color32::from_black_alpha(185))
             .show(ctx, |ui| {
-                let height = if draft.error.is_some() { 246. } else { 186. };
+                let extra = if matches!(draft.action, Action::Save { .. }) { 88. } else { 0. };
+                let height = extra + if draft.error.is_some() { 246. } else { 186. };
+                if self.saving.is_some() {
+                    let (_, r) = ui.allocate_space(vec2(422., 64.));
+                    heading(ui, r.left_top()+vec2(0., 28.), "Saving solution on this Mac…", 19., MINT);
+                    return false;
+                }
                 let (_, r) = ui.allocate_space(vec2(422., height));
                 let x = r.left();
                 let y = r.top();
                 let mut enter = false;
                 let (action, accent) = match &mut draft.action {
-                    Action::Save { name, focus } => {
+                    Action::Save { name, focus, include } => {
                         heading(ui, pos2(x, y + 12.), "Save to Library", 23., TEXT);
                         label(
                             ui,
@@ -141,7 +167,22 @@ impl Shelf {
                         if std::mem::take(focus) {
                             ui.memory_mut(|m| m.request_focus(id));
                         }
-                        ("Save", MINT)
+                        let option=rect(x,y+132.,r.width(),32.);
+                        if study.is_some() {
+                            if ui.put(option, Checkbox::new(include, RichText::new("Include solved results").font(bold(15.)).color(TEXT))).changed(){
+                                draft.error=None;
+                            }
+                        } else {
+                            *include=false;
+                            label(ui,option.left_center(),"Solve this spot to include results.",15.,MUTED);
+                        }
+                        let note=if *include {
+                            "Save this decision and its strategy in Saved solutions on this Mac. Reopen without solving again."
+                        } else {
+                            "Save the setup in Saved spots. Opening it runs a new solve."
+                        };
+                        paragraph(ui,rect(x,y+168.,r.width(),46.),note,MUTED);
+                        (if *include { "Save solution" } else { "Save" }, MINT)
                     }
                     Action::Delete(spot) => {
                         heading(ui, pos2(x, y + 12.), "Delete saved spot?", 23., TEXT);
@@ -158,7 +199,7 @@ impl Shelf {
                     }
                 };
                 if let Some(message) = &draft.error {
-                    paragraph(ui, rect(x, y + 134., r.width(), 60.), message, CORAL);
+                    paragraph(ui, rect(x, y + 134. + extra, r.width(), 60.), message, CORAL);
                 }
                 if button(
                     ui,
@@ -179,10 +220,16 @@ impl Shelf {
                         Action::Save { name, .. } if name.chars().nth(64).is_some() => {
                             Err("Name too long. Shorten it to 64 characters or fewer.".into())
                         }
-                        Action::Save { name, .. } => store::save(Saved {
-                            name: name.trim().into(),
-                            setup: setup.clone(),
-                        }),
+                        Action::Save { name, include, .. } => {
+                            let saved=Saved {name:name.trim().into(),setup:setup.clone()};
+                            if *include {
+                                let Some(study)=study else {return false};
+                                self.saving=Some(solutions::save(ctx,saved,study.solved.clone()));
+                                ctx.request_repaint();
+                                return false;
+                            }
+                            store::save(saved)
+                        },
                         Action::Delete(spot) => store::delete(spot),
                     };
                     match result {
@@ -200,7 +247,9 @@ impl Shelf {
                 }
                 false
             });
-        if modal.inner || modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.saving.is_none()
+            && (modal.inner || modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape)))
+        {
             self.dialog = None;
         }
     }
