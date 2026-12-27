@@ -125,7 +125,7 @@ impl Session {
                     label(
                         ui,
                         bar + vec2(144., 18.),
-                        "Only one live hand with EVs here",
+                        "One live hand with EVs",
                         14.,
                         MUTED,
                     );
@@ -141,6 +141,14 @@ impl Session {
                     other.show(ui, p, &self.study, view.selection, &view.primary);
                     return false;
                 }
+                let reach = line_reach(node.line_probability);
+                ui.painter().text(
+                    pos2(r.right() - 108., bar.y + 18.),
+                    Align2::RIGHT_CENTER,
+                    &reach,
+                    fit(ui, &reach, 14., 378.),
+                    TEXT,
+                );
                 for (i, c) in hand.cards.iter().enumerate() {
                     card(ui, rect(p.x + 53. * i as f32, p.y, 46., 66.), *c);
                 }
@@ -353,11 +361,15 @@ fn choices(ui: &Ui, r: Rect, study: &Study, node: &Decision, hand: &Hand) {
     heading(ui, p, "How the model plays", 19., TEXT);
     right(ui, pos2(inner.right(), p.y), "No rake", 14., MUTED);
     let met = target_met(study);
-    let tip = if met {
-        "Frequency tells you how often the model chooses an action. Equity is your share of the pot. EV is the average net payoff from the start of this street."
+    let status = if met {
+        "Frequency is this hand’s mix here. EV is net from street start."
     } else {
-        "Provisional · Target missed. Practice won’t grade this decision. Action frequencies and net EVs from street start can change with more solving."
+        "Provisional · Target missed. Practice won’t grade this hand."
     };
+    let tip = format!(
+        "{status} {}",
+        gap_note(!study.solved.tree().spot().locks.is_empty())
+    );
     paragraph(
         ui,
         inner.with_min_y(p.y + 21.),
