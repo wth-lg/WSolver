@@ -18,6 +18,9 @@ impl Queue {
             }
             return None;
         }
+        if !matches!(self.view, breakdown::View::All) {
+            return self.breakdown(ui, r, records);
+        }
         let p = r.min;
         heading(ui, p + vec2(0., 17.), "Session review", 23., TEXT);
         let source_name = match source {
@@ -102,7 +105,12 @@ impl Queue {
                     Some(MINT),
                 )
             {
-                self.retry = Some(retry::Drill::new(report));
+                let order = report
+                    .ranked
+                    .iter()
+                    .map(|entry| entry.request_index)
+                    .collect();
+                self.retry = Some(retry::Drill::new(report, order));
             }
             let (total, order, color) = match report.total_ev_loss_bb {
                 Some(value) => (loss(value), "Highest loss first", MINT),
@@ -135,8 +143,17 @@ impl Queue {
                 MUTED,
             );
         }
-        let list = r.with_min_y(y + 28.).with_max_y(r.bottom() - 97.);
-        let (inspect, remove) = self.rows(ui, list, records);
+        let mut list = r.with_min_y(y + 28.).with_max_y(r.bottom() - 97.);
+        if let Some(report) = &self.report
+            && !report.ranked.is_empty()
+        {
+            self.view = breakdown::summary(ui, rect(p.x, p.y + 81., r.width(), 34.), report);
+            if !matches!(self.view, breakdown::View::All) {
+                self.scroll_to = Some(0);
+            }
+            list.min.y = p.y + 126.;
+        }
+        let (inspect, remove) = self.rows(ui, list, records, None);
         if let Some(i) = remove {
             self.remove(i);
         } else {
@@ -145,13 +162,18 @@ impl Queue {
         inspect
     }
 
-    fn rows(
+    pub(super) fn rows(
         &mut self,
         ui: &mut Ui,
         list: Rect,
         records: &[Record],
+        subset: Option<&[usize]>,
     ) -> (Option<usize>, Option<usize>) {
-        let mut inner = ui.new_child(UiBuilder::new().id_salt("session rows").max_rect(list));
+        let mut inner = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("session rows", subset.is_some()))
+                .max_rect(list),
+        );
         inner.shrink_clip_rect(list);
         let mut scroll = ScrollArea::vertical();
         const HEIGHT: f32 = 60.;
@@ -175,42 +197,28 @@ impl Queue {
                 let y = r.top() + 13.;
                 if button(
                     &child,
-                    rect(r.right() - 181., y, 83., 34.),
+                    rect(
+                        r.right() - if subset.is_some() { 92. } else { 181. },
+                        y,
+                        83.,
+                        34.,
+                    ),
                     if valid { "Inspect" } else { "Replay" },
                     None,
                 ) {
                     inspect = Some(i);
                 }
-                if button(&child, rect(r.right() - 91., y, 82., 34.), "Remove", None) {
+                if subset.is_none()
+                    && button(&child, rect(r.right() - 91., y, 82., 34.), "Remove", None)
+                {
                     remove = Some(i);
                 }
             };
-            if let Some(report) = &self.report {
-                for groups in report.groups.chunks(3) {
-                    let (_, line) = ui.allocate_space(vec2(w, 33.));
-                    for (i, g) in groups.iter().enumerate() {
-                        let cell = rect(
-                            line.left() + i as f32 * w / 3.,
-                            line.top(),
-                            w / 3. - 5.,
-                            line.height(),
-                        );
-                        ui.painter().rect_filled(cell, 7, rgb(25, 60, 62));
-                        fit(
-                            ui,
-                            cell.shrink2(vec2(9., 0.)),
-                            &format!(
-                                "{:?} {:?} ×{}   ·   {}",
-                                g.street,
-                                g.action,
-                                g.graded,
-                                loss(g.ev_loss_bb)
-                            ),
-                            14.,
-                            MINT,
-                        );
-                    }
+            if let Some(indices) = subset {
+                for &i in indices {
+                    row(ui, i);
                 }
+            } else if let Some(report) = &self.report {
                 for ranked in &report.ranked {
                     row(ui, ranked.request_index);
                 }

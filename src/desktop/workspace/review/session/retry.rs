@@ -6,6 +6,7 @@ use chop_solver::tree::Kind;
 use history::{analysis::ActionValue, batch::Status, review::Position};
 use std::cmp::Reverse;
 
+#[derive(Default)]
 pub(super) struct Drill {
     order: Vec<usize>,
     index: usize,
@@ -16,21 +17,16 @@ pub(super) struct Drill {
 }
 
 impl Drill {
-    pub(super) fn new(report: &Report) -> Self {
+    pub(super) fn new(report: &Report, mut order: Vec<usize>) -> Self {
         // Start with the last hand in the list. Keep its streets in order so
         // a river question can't give away the next card on a turn question.
-        let mut order: Vec<_> = report.ranked.iter().map(|r| r.request_index).collect();
         order.sort_by_key(|&i| {
             let row = &report.rows[i];
             (Reverse(row.hand_index), row.decision_index)
         });
         Self {
             order,
-            index: 0,
-            picked: None,
-            answered: 0,
-            cost: 0.,
-            recorded: 0.,
+            ..Self::default()
         }
     }
 
@@ -133,7 +129,10 @@ impl Drill {
             ) || matches!(key, Some(Key::Enter | Key::Space)) && !last
             {
                 if last {
-                    *self = Self::new(report);
+                    *self = Self {
+                        order: std::mem::take(&mut self.order),
+                        ..Self::default()
+                    };
                 } else {
                     self.index += 1;
                     self.picked = None;
