@@ -96,7 +96,10 @@ pub struct Frame {
 pub struct Action {
     pub seat: u8,
     pub kind: Kind,
-    /// Outstanding price immediately before a decision. Blinds and returns have no price.
+    /// True when the payment exhausts this player's stack, before any return.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub all_in: bool,
+    /// Price to continue, capped by the chips behind. Blinds and returns have no price.
     pub to_call: Option<i64>,
     /// Incremental chips paid into the pot. A return is negative.
     pub amount: i64,

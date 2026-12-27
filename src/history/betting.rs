@@ -52,13 +52,18 @@ impl Hand {
             }
             let mut highest = *round.paid.iter().max().unwrap();
             let mut min_raise = self.big_blind;
-            // Everyone gets a turn, including the big blind. A bet or raise
-            // reopens action for every other remaining player.
+            // An exhausted opponent can only be called or folded to.
+            // Later streets still deal the board but have no betting.
             let mut pending = active;
             while pending > 0 && active > 1 {
-                let action = round.action(lines.next()?)?;
                 let paid = round.paid[round.cursor];
-                let price = highest - paid;
+                let remaining = round.remaining();
+                let price = (highest - paid).min(remaining);
+                let facing_all_in = round.has_all_in();
+                if facing_all_in && price == 0 {
+                    break;
+                }
+                let (action, marked) = round.action(lines.next()?)?;
                 pending -= 1;
                 let (kind, amount) = match action.split_once(' ') {
                     None if action == "folds" => {
@@ -72,17 +77,20 @@ impl Hand {
                     }
                     Some(("bets", amount)) if highest == 0 => {
                         highest = cents(amount)?;
-                        if highest < min_raise {
+                        if highest < min_raise && highest != remaining {
                             return Err("bet below the big blind");
                         }
                         min_raise = highest;
                         pending = active - 1;
                         (Kind::Bet, highest)
                     }
-                    Some(("raises", amount)) if highest > 0 => {
+                    Some(("raises", amount)) if highest > 0 && !facing_all_in => {
                         let (by, to) = amount.split_once(" to ").ok_or("expected raise to")?;
                         let (by, to) = (cents(by)?, cents(to)?);
-                        if by < min_raise || highest + by != to {
+                        if by == 0
+                            || highest + by != to
+                            || (by < min_raise && to - paid != remaining)
+                        {
                             return Err("invalid raise size");
                         }
                         min_raise = by;
@@ -92,10 +100,10 @@ impl Hand {
                     }
                     _ => return Err("unsupported action or incorrect price"),
                 };
-                round.record(kind, amount, Some(price))?;
+                round.record(kind, amount, Some(price), marked)?;
                 round.advance();
             }
-            if active == 1 {
+            if active == 1 || round.has_all_in() {
                 round.refund(lines)?;
             }
             self.total_pot = frame.pot_end;
@@ -128,13 +136,24 @@ impl Round<'_> {
         }
     }
 
-    fn action<'a>(&self, line: &'a str) -> Parsed<&'a str> {
-        if line.ends_with(" and is all-in") {
-            return Err("all-ins are unsupported");
-        }
-        line.strip_prefix(&self.players[self.cursor].name)
+    fn remaining(&self) -> i64 {
+        let player = &self.players[self.cursor];
+        player.stack - player.invested
+    }
+
+    fn has_all_in(&self) -> bool {
+        self.players.iter().any(|p| p.invested == p.stack)
+    }
+
+    fn action<'a>(&self, line: &'a str) -> Parsed<(&'a str, bool)> {
+        let action = line
+            .strip_prefix(&self.players[self.cursor].name)
             .and_then(|s| s.strip_prefix(": "))
-            .ok_or("expected action from next seat")
+            .ok_or("expected action from next seat")?;
+        Ok(match action.strip_suffix(" and is all-in") {
+            Some(text) => (text, true),
+            None => (action, false),
+        })
     }
 
     fn blind(&mut self, line: &str, kind: Kind, amount: i64) -> Parsed<()> {
@@ -143,31 +162,42 @@ impl Round<'_> {
         } else {
             "posts big blind "
         };
-        if cents(
-            self.action(line)?
-                .strip_prefix(prefix)
-                .ok_or("expected blind")?,
-        )? != amount
-        {
+        let (action, marked) = self.action(line)?;
+        let amount = amount.min(self.remaining());
+        if cents(action.strip_prefix(prefix).ok_or("expected blind")?)? != amount {
             return Err("blind differs from stakes");
         }
-        self.record(kind, amount, None)?;
+        self.record(kind, amount, None, marked)?;
         self.advance();
         Ok(())
     }
 
-    fn record(&mut self, kind: Kind, amount: i64, to_call: Option<i64>) -> Parsed<()> {
+    fn record(
+        &mut self,
+        kind: Kind,
+        amount: i64,
+        to_call: Option<i64>,
+        marked: bool,
+    ) -> Parsed<()> {
+        let all_in = amount > 0 && amount == self.remaining();
+        if amount > self.remaining() {
+            return Err("payment exceeds remaining stack");
+        }
+        if marked && !all_in {
+            return Err("all-in marker requires exact stack exhaustion");
+        }
+        if all_in && self.players.len() != 2 {
+            return Err("multiway all-ins and side pots are unsupported");
+        }
         let player = &mut self.players[self.cursor];
         player.invested += amount;
-        if player.invested >= player.stack {
-            return Err("all-in or over-stack action unsupported");
-        }
         self.paid[self.cursor] += amount;
         let pot_before = self.frame.pot_end;
         self.frame.pot_end += amount;
         self.frame.actions.push(Action {
             seat: player.seat,
             kind,
+            all_in,
             to_call,
             amount,
             pot_before,
@@ -177,11 +207,17 @@ impl Round<'_> {
     }
 
     fn refund(&mut self, lines: &mut Lines<'_>) -> Parsed<()> {
+        // A short call can leave excess with either seat, including a blind.
         let mut paid = self.paid;
-        let winner = paid[self.cursor];
-        paid[self.cursor] = 0;
-        let excess = winner - paid.into_iter().max().unwrap();
+        let (seat, &largest) = paid
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, amount)| *amount)
+            .unwrap();
+        paid[seat] = 0;
+        let excess = largest - paid.into_iter().max().unwrap();
         if excess > 0 {
+            self.cursor = seat;
             let (value, name) = lines
                 .next()?
                 .strip_prefix("Uncalled bet (")
@@ -190,7 +226,7 @@ impl Round<'_> {
             if name != self.players[self.cursor].name || cents(value)? != excess {
                 return Err("incorrect uncalled bet return");
             }
-            self.record(Kind::Return, -excess, None)?;
+            self.record(Kind::Return, -excess, None, false)?;
         }
         Ok(())
     }
