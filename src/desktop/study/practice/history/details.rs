@@ -1,29 +1,63 @@
 //! The exact decision behind one answer. No solver, ranges or other hands are retained.
+mod validate;
 use super::*;
-use crate::desktop::model::schedule_name;
+use crate::desktop::model::{Compact, schedule_name};
 use wsolver::{
     navigation::{Action, Method},
-    postflop::update::Method as TrainingMethod,
+    postflop::update::{Method as TrainingMethod, Predictive, Schedule},
 };
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    player: usize,
+    #[serde(with = "validate::Move")]
+    action: Action,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Choice {
+    #[serde(with = "validate::Move")]
     action: Action,
     frequency: f32,
     ev: f32,
     loss: f32,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Snapshot {
-    line: Vec<(usize, Action)>,
+    line: Vec<Step>,
+    #[serde(with = "validate::exact")]
     line_probability: f64,
-    pot: f32,
-    behind: f32,
+    start_pot: f32,
+    stack: f32,
     choices: Vec<Choice>,
     chosen: usize,
-    compact: Option<TrainingMethod>,
+    compact: Option<Compact>,
     locked: bool,
     target: f32,
+    #[serde(with = "validate::exact")]
     gap: f64,
+}
+
+fn compact(method: &Method) -> Option<Compact> {
+    use TrainingMethod::{Predictive as Forecast, Standard};
+    let Method::Compact(info) = method else {
+        return None;
+    };
+    Some(match info.schedule {
+        Standard(Schedule::Stock) => Compact::Stock,
+        Standard(Schedule::Hs15) => Compact::Hs15,
+        Standard(Schedule::Hs30) => Compact::Hs30,
+        Standard(Schedule::CfrPlus) => Compact::CfrPlus,
+        Standard(Schedule::DcfrPlus) => Compact::DcfrPlus,
+        Standard(Schedule::Dcfr) => Compact::Dcfr,
+        Forecast(Predictive::PcfrPlus) => Compact::PcfrPlus,
+        Forecast(Predictive::PdcfrPlus) => Compact::PdcfrPlus,
+        Forecast(Predictive::Half) => Compact::Half,
+    })
 }
 
 impl Snapshot {
@@ -34,7 +68,10 @@ impl Snapshot {
         let mut line = Vec::with_capacity(node.path.len());
         for ((child, _), key) in node.path.iter().zip(&tree.decisions()[index].line) {
             let step = parent.choice(key).expect("validated study path");
-            line.push((parent.player, step.action));
+            line.push(Step {
+                player: parent.player,
+                action: step.action,
+            });
             parent = &tree.decisions()[*child];
         }
         // Practice actions already price a call as the extra chips, and a raise as the total.
@@ -52,14 +89,11 @@ impl Snapshot {
         Self {
             line,
             line_probability: node.line_probability,
-            pot: node.pot,
-            behind: node.behind,
+            start_pot: tree.spot().pot,
+            stack: tree.spot().stack,
             choices,
             chosen,
-            compact: match study.solved.method() {
-                Method::Native => None,
-                Method::Compact(info) => Some(info.schedule),
-            },
+            compact: compact(study.solved.method()),
             locked: !tree.spot().locks.is_empty(),
             target: tree.spot().target_exploitability,
             gap: study.gap,
@@ -86,7 +120,9 @@ impl Snapshot {
         }
 
         let mut path = format!("{} start", answer.street());
-        for &(player, action) in &self.line {
+        let mut paid = [0.; 2];
+        for &Step { player, action } in &self.line {
+            paid[player] = action.amount;
             let actor = ["OOP", "IP"][player];
             let name = move_label(&action, 0).0;
             path.push_str(&format!("   ›   {actor} {name}"));
@@ -108,7 +144,12 @@ impl Snapshot {
             fit(ui, &path, 15., reach.left() - p.x - 16.),
             MUTED,
         );
-        self.cards(ui, r.with_min_y(p.y + 77.).with_max_y(p.y + 186.), answer);
+        self.cards(
+            ui,
+            r.with_min_y(p.y + 77.).with_max_y(p.y + 186.),
+            answer,
+            paid,
+        );
 
         let table = r.with_min_y(p.y + 205.).with_max_y(r.bottom() - 128.);
         let bottom = self.table(ui, table);
@@ -141,7 +182,7 @@ impl Snapshot {
 
         let method = self.compact.map_or_else(
             || "Native".to_owned(),
-            |s| format!("Compact · {}", schedule_name(s)),
+            |s| format!("Compact · {}", schedule_name(s.schedule())),
         );
         let locks = if self.locked {
             "With locks"
@@ -174,7 +215,7 @@ impl Snapshot {
         right(ui, pos2(r.right(), y), status, 14., color);
     }
 
-    fn cards(&self, ui: &Ui, r: Rect, answer: &Answer) {
+    fn cards(&self, ui: &Ui, r: Rect, answer: &Answer, paid: [f32; 2]) {
         ui.painter().rect_filled(r, 10, WELL);
         let p = r.min + vec2(16., 19.);
         for (offset, name, cards) in [
@@ -195,14 +236,20 @@ impl Snapshot {
         heading(
             ui,
             seat + vec2(0., 31.),
-            format!("Pot  {} bb", display_chips(self.pot)),
+            format!(
+                "Pot  {} bb",
+                display_chips(self.start_pot + paid[0] + paid[1])
+            ),
             18.,
             TEXT,
         );
         label(
             ui,
             seat + vec2(0., 62.),
-            format!("{} bb behind", display_chips(self.behind)),
+            format!(
+                "{} bb behind",
+                display_chips(self.stack - paid[usize::from(answer.ip)])
+            ),
             15.,
             TEXT,
         );

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 const LIMIT: usize = 200;
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Grade {
     Best,
@@ -22,17 +22,19 @@ pub(super) enum Grade {
 
 impl Grade {
     pub(super) fn new(hand: &Hand, choice: usize, graded: bool) -> Self {
+        Self::from_values(hand.ev.iter().copied(), choice, graded)
+    }
+
+    fn from_values(values: impl Iterator<Item = f32> + Clone, choice: usize, graded: bool) -> Self {
         if !graded {
             return Self::Missed;
         }
-        let loss = hand.loss(choice);
-        let best = hand.best_ev();
+        let best = values.clone().fold(f32::NEG_INFINITY, f32::max);
+        let loss = best - values.clone().nth(choice).expect("valid choice");
         if loss <= CLOSE
-            && hand
-                .ev
-                .iter()
+            && values
                 .enumerate()
-                .any(|(i, &ev)| i != choice && best - ev <= CLOSE)
+                .any(|(i, ev)| i != choice && best - ev <= CLOSE)
         {
             Self::Close(loss)
         } else if loss == 0. {
@@ -69,13 +71,15 @@ struct Answer {
     choice: String,
     grade: Grade,
     #[serde(skip)]
-    live: Option<Arc<Attempt>>,
+    live: Option<Attempt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<Box<details::Snapshot>>,
 }
 
+#[derive(Clone)]
 struct Attempt {
     study: Arc<()>,
     node: usize,
-    snapshot: details::Snapshot,
 }
 
 impl Answer {
@@ -106,13 +110,21 @@ impl Answer {
 pub(super) struct Journal {
     answers: Vec<Answer>,
     // An existing, validated file represents consent to keep saving.
-    saved: Option<Vec<u8>>,
+    saved: Option<(Saving, Vec<u8>)>,
     pub(super) error: Option<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+enum Saving {
+    Summaries,
+    Details,
 }
 
 #[derive(Clone, Copy)]
 enum Confirm {
     Enable,
+    Details,
+    Summaries,
     Stop,
     Clear,
 }
@@ -164,16 +176,16 @@ impl History {
                 ip: study.solved.tree().decisions()[index].player == 1,
                 choice: move_with(&node.actions[choice], choice, chips).0,
                 grade,
-                live: Some(Arc::new(Attempt {
+                live: Some(Attempt {
                     study: self.study.clone(),
                     node: index,
-                    snapshot: details::Snapshot::new(study, index, hand, choice),
-                })),
+                }),
+                details: Some(Box::new(details::Snapshot::new(study, index, hand, choice))),
             },
         );
         journal.answers.truncate(LIMIT);
-        if journal.saved.is_some() && journal.error.is_none() {
-            journal.persist(true);
+        if let Some(mode) = journal.mode() {
+            journal.persist(Some(mode));
         }
     }
 
@@ -198,8 +210,8 @@ impl History {
                 let (_, r) = ui.allocate_space(size);
                 if let Some(i) = self.review {
                     let answer = &journal.answers[i];
-                    if let Some(attempt) = &answer.live {
-                        attempt.snapshot.show(ui, r, answer);
+                    if let Some(snapshot) = &answer.details {
+                        snapshot.show(ui, r, answer);
                         return None;
                     }
                 }
@@ -240,7 +252,15 @@ impl History {
                     self.filters.sort(&mut rows);
                 }
                 label(ui, r.left_bottom() - vec2(0., 31.), note, 14., MUTED);
-                let tip = "Details stay in this window. Saved answers reopen as summaries. Retry deals the same cards on this line.";
+                let tip = if journal.error.is_some() {
+                    "New answers stay in this window. Reopen WSolver before changing the saved copy."
+                } else if matches!(journal.mode(), Some(Saving::Details)) {
+                    "Saved details reopen for review. Earlier summaries stay summaries. Retry needs the original solve and line."
+                } else if journal.saved.is_some() {
+                    "Only summaries are saved. Choose Save details to keep the betting line and action values for later review."
+                } else {
+                    "Save on Mac keeps summaries. Save details also keeps the line and action values. Retry needs the original solve and line."
+                };
                 label(ui, r.left_bottom() - vec2(0., 9.), tip, 14., MUTED);
                 let table = r.with_min_y(top).with_max_y(r.bottom() - 51.);
                 self.rows(ui, table, &rows[visible], node, index)
@@ -267,9 +287,19 @@ impl History {
         if let Some(command) = self.confirm {
             let (question, note, accept) = match command {
                 Confirm::Enable => (
-                    "Save all Practice history on this Mac?",
-                    "Save all current and future answers, including cards, choices and grades. No names or ranges.",
+                    "Save summaries on this Mac?",
+                    "Save cards, seat, choice and grade for current and future answers. No names, ranges or action values.",
                     "Enable saving",
+                ),
+                Confirm::Details => (
+                    "Save current and future answer details on this Mac?",
+                    "Includes cards, seat, betting line, pot, stack, actions, grades, mix, EVs, reach, solve method, lock status, gap and target.",
+                    "Enable details",
+                ),
+                Confirm::Summaries => (
+                    "Remove saved details and keep summaries?",
+                    "Keep saving cards, seat, choice and grade in the older format. Full details stay in this window until you close it.",
+                    "Keep summaries",
                 ),
                 Confirm::Stop => (
                     "Stop saving and delete the saved copy?",
@@ -287,14 +317,25 @@ impl History {
                 ),
             };
             heading(ui, at, question, 21., TEXT);
-            label(ui, info, note, 14., MUTED);
+            if matches!(command, Confirm::Details) {
+                label(ui, info - vec2(0., 8.), note, 14., TEXT);
+                label(
+                    ui,
+                    info + vec2(0., 9.),
+                    "Local text file without names or ranges. Older apps can’t read it. Choose Summaries only to switch back.",
+                    14.,
+                    MUTED,
+                );
+            } else {
+                label(ui, info, note, 14., MUTED);
+            }
             if button(ui, control(254., 90.), "Cancel", None) {
                 self.confirm = None;
             } else if button(
                 ui,
                 control(154., 154.),
                 accept,
-                Some(if matches!(command, Confirm::Enable) {
+                Some(if matches!(command, Confirm::Enable | Confirm::Details) {
                     MINT
                 } else {
                     CORAL
@@ -303,13 +344,19 @@ impl History {
             {
                 match command {
                     Confirm::Enable => {
-                        journal.persist(true);
+                        journal.persist(Some(Saving::Summaries));
+                    }
+                    Confirm::Details => {
+                        journal.persist(Some(Saving::Details));
+                    }
+                    Confirm::Summaries => {
+                        journal.persist(Some(Saving::Summaries));
                     }
                     Confirm::Stop => {
-                        journal.persist(false);
+                        journal.persist(None);
                     }
                     Confirm::Clear => {
-                        if !saved || journal.persist(false) {
+                        if !saved || journal.persist(None) {
                             journal.answers.clear();
                             self.filters = filters::Filters::default();
                         }
@@ -321,10 +368,11 @@ impl History {
         }
 
         heading(ui, at, "Practice history", 23., TEXT);
-        let (mode, color) = match (saved, journal.error) {
-            (true, Some(_)) => ("Saving paused", GOLD),
-            (true, None) => ("Saved on this Mac", MINT),
-            (false, _) => ("In memory only", MUTED),
+        let (mode, color) = match (journal.mode(), journal.error) {
+            (Some(_), Some(_)) => ("Saving paused", GOLD),
+            (Some(Saving::Details), None) => ("Details saved", MINT),
+            (Some(Saving::Summaries), None) => ("Summaries saved", MINT),
+            (None, _) => ("In memory only", MUTED),
         };
         for (i, (tab, name)) in [
             (Tab::Answers, "Answers"),
@@ -334,7 +382,7 @@ impl History {
         .into_iter()
         .enumerate()
         {
-            let area = rect(r.left() + 196. + i as f32 * 105., r.top(), 99., 34.);
+            let area = rect(r.left() + 185. + i as f32 * 91., r.top(), 85., 34.);
             if select(ui, area, name, self.tab == tab) && self.tab != tab {
                 self.tab = tab;
                 self.reset_scroll = true;
@@ -355,18 +403,30 @@ impl History {
                 MUTED,
             );
         }
-        let (title, command) = if saved {
-            ("Stop saving", Confirm::Stop)
-        } else {
-            ("Save on Mac", Confirm::Enable)
-        };
-        if button(ui, control(358., 126.), title, None) {
-            self.confirm = Some(command);
+        if journal.error.is_none() {
+            let (title, command) = if saved {
+                ("Stop saving", Confirm::Stop)
+            } else {
+                ("Save on Mac", Confirm::Enable)
+            };
+            if button(ui, control(452., 112.), title, None) {
+                self.confirm = Some(command);
+            }
+            let (title, command) = if matches!(journal.mode(), Some(Saving::Details)) {
+                ("Summaries only", Confirm::Summaries)
+            } else {
+                ("Save details", Confirm::Details)
+            };
+            if button(ui, control(332., 132.), title, None) {
+                self.confirm = Some(command);
+            }
         }
-        if button(ui, control(222., 122.), "Clear history", None) {
+        if (!saved || journal.error.is_none())
+            && button(ui, control(192., 112.), "Clear history", None)
+        {
             self.confirm = Some(Confirm::Clear);
         }
-        if button(ui, control(90., 90.), "Done", None) {
+        if button(ui, control(72., 72.), "Done", None) {
             self.open = false;
         }
     }
@@ -458,11 +518,11 @@ impl History {
                     15.,
                     TEXT,
                 );
-                let Some(attempt) = &a.live else {
+                if a.details.is_none() {
                     label(ui, pos2(end - 169., y), "Summary", 14., MUTED);
                     right(ui, pos2(end, y), "Review only", 14., MUTED);
                     continue;
-                };
+                }
                 let child = ui.new_child(UiBuilder::new().id_salt(i).max_rect(row));
                 if button(&child, rect(end - 169., y - 16., 76., 32.), "Details", None)
                     && !repeating(ui)
@@ -472,7 +532,8 @@ impl History {
                     ui.ctx().request_discard("Review practice answer");
                 }
                 // Resolve the cards only in the original solve and decision.
-                if Arc::ptr_eq(&attempt.study, &self.study)
+                if let Some(attempt) = &a.live
+                    && Arc::ptr_eq(&attempt.study, &self.study)
                     && attempt.node == index
                     && let Some(hand) = node.hands.iter().position(|h| h.cards == a.hand)
                 {
