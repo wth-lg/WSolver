@@ -178,7 +178,14 @@ impl Selection {
                 14.,
                 GOLD,
             ),
-            Phase::Running => label(
+            Phase::Cancelled => label(
+                ui,
+                second,
+                "Cancelled   ·   Edit or solve again.",
+                14.,
+                MUTED,
+            ),
+            Phase::Running(_) => label(
                 ui,
                 second,
                 if count == 0 {
@@ -195,12 +202,7 @@ impl Selection {
                 message,
                 CORAL,
             ),
-            Phase::Ready(solved) => status(
-                ui,
-                second,
-                if count == 0 { "Draft" } else { "Pinned" },
-                solved.solution(),
-            ),
+            Phase::Ready(solved) => status(ui, second, "Constrained", solved.solution()),
         }
         paragraph(
             ui,
