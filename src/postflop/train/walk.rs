@@ -1,4 +1,7 @@
-use super::{Clock, Trainer};
+use super::{
+    Clock, Trainer,
+    report::{Capture, Reports},
+};
 use crate::{
     equity::{
         river::Terminal,
@@ -92,7 +95,6 @@ impl Cells<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
 struct Walk<'a, const SHARED: bool> {
     threads: usize,
     hero: usize,
@@ -104,6 +106,7 @@ struct Walk<'a, const SHARED: bool> {
     clock: &'a Clock,
     cancel: &'a AtomicBool,
     visits: usize,
+    capture: Option<Capture<'a>>,
 }
 
 impl Trainer {
@@ -112,11 +115,12 @@ impl Trainer {
         hero: usize,
         pass: Pass,
         cancel: &AtomicBool,
+        reports: Option<&mut Reports>,
     ) -> Result<(f64, f64), &'static str> {
         if self.sharing.is_some() {
-            self.traverse::<true>(hero, pass, cancel)
+            self.traverse::<true>(hero, pass, cancel, reports)
         } else {
-            self.traverse::<false>(hero, pass, cancel)
+            self.traverse::<false>(hero, pass, cancel, reports)
         }
     }
 
@@ -126,6 +130,7 @@ impl Trainer {
         hero: usize,
         pass: Pass,
         cancel: &AtomicBool,
+        reports: Option<&mut Reports>,
     ) -> Result<(f64, f64), &'static str> {
         let mut walk = Walk::<SHARED> {
             threads: self.layout.tree().spot().threads,
@@ -138,6 +143,11 @@ impl Trainer {
             clock: &self.clock,
             cancel,
             visits: 0,
+            capture: reports.map(|reports| Capture {
+                reports,
+                ids: self.layout.starting_nodes(),
+                initial: &self.initial,
+            }),
         };
         let reach = self.initial.each_ref().map(Vec::as_slice);
         let (out, work) = self.scratch.split_at_mut(reach[hero].len());
@@ -242,7 +252,14 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                 own_cells,
             } => {
                 if *own_cells == 0 {
-                    return self.visit(actions[0].child, board, reach, cells, out, work);
+                    let gain = self.visit(actions[0].child, board, reach, cells, out, work)?;
+                    if *player == hero
+                        && board == Runouts::ROOT
+                        && let Some(c) = &mut self.capture
+                    {
+                        c.record(id, reach, &[], out, self.runouts.board(board))?;
+                    }
+                    return Ok(gain);
                 }
                 let (own, mut children) = cells.split(*own_cells);
                 let source = match self.pass {
@@ -295,7 +312,14 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                     Pass::Train(d) => {
                         d.update(own.regret, own.sum, reach[hero], policy, values, out)
                     }
-                    Pass::Profile => update::mix(policy, values, out),
+                    Pass::Profile => {
+                        if board == Runouts::ROOT
+                            && let Some(c) = &mut self.capture
+                        {
+                            c.record(id, reach, policy, values, self.runouts.board(board))?;
+                        }
+                        update::mix(policy, values, out)
+                    }
                     Pass::Best => {
                         out.fill(f32::NEG_INFINITY);
                         for q in values.chunks_exact(n) {
@@ -339,6 +363,17 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
         self.visit(child, edge.index, [oop, ip], cells, value, scratch)
     }
 
+    // Only descendants of a chance node can fork. Their values return
+    // to the opening street before the report is written.
+    fn fork(&self) -> Self {
+        Self {
+            threads: 1,
+            visits: 0,
+            capture: None,
+            ..*self
+        }
+    }
+
     #[inline(never)]
     fn parallel(
         &self,
@@ -362,12 +397,7 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
             scratch,
         };
         // Only the outer chance splits. Each task polls on its first visit.
-        let walk = Walk {
-            threads: 1,
-            visits: 0,
-            ..*self
-        };
-        batch.run(walk, id, reach, tasks(self.threads, count))?;
+        batch.run(self.fork(), id, reach, tasks(self.threads, count))?;
         // Use the same order as the serial path regardless of task boundaries.
         let mut total = 0.;
         let results = values.chunks_exact(out.len()).zip(gains.iter());
@@ -462,9 +492,10 @@ impl Batch<'_> {
             cells: more_cells,
             scratch: more_scratch,
         };
+        let other = walk.fork();
         let (first, second) = rayon::join(
             || first.run(walk, id, reach, left),
-            || second.run(walk, id, reach, jobs - left),
+            || second.run(other, id, reach, jobs - left),
         );
         first?;
         second
