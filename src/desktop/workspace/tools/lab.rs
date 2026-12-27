@@ -182,7 +182,7 @@ impl Lab {
             }
         }
         let limits = format!(
-            "{} s limit   ·   {} threads max for runouts",
+            "{} s limit   ·   Thread limit  {}",
             s.max_seconds.unwrap_or(60.),
             s.threads
         );
@@ -206,7 +206,8 @@ impl Draft {
             ui.spacing_mut().item_spacing.y = 10.;
             ui.set_width(560.);
             ui.heading("Street-start model");
-            ui.label("Training runs on one thread. Only runout setup uses a pool. Both players use f32 and every physical runout counts, with no suit merging, locks or rake.");
+            ui.label("The solver prepares runouts in a private thread pool. It can reuse those threads to split training across many possible next cards. Small branches and fixed rivers train on one thread.");
+            ui.label("Both players use f32 and every physical runout counts, with no suit merging, locks or rake.");
             ui.label("Estimated memory covers the trainer’s logical buffers. The app also needs space for setup and other allocations.");
             ui.separator();
             ScrollArea::vertical().max_height(340.).show(ui, |ui| {

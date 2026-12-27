@@ -141,7 +141,7 @@ impl Lab {
             paragraph(
                 ui,
                 b.with_min_y(b.bottom() - 65.),
-                "Experimental heads-up model · f32 · no rake or locks. Training runs on one thread. Only runout setup uses multiple threads.",
+                "Experimental heads-up model · f32 · no rake or locks. Flop and turn training can run in parallel. Rivers use one thread.",
                 MUTED,
             );
         }
