@@ -118,10 +118,49 @@ impl Request {
     }
 }
 
-fn validate_hand(d: &Decision, ranges: &Assumptions) -> Result<(), String> {
+/// Check the decision and both starting ranges without running a solve.
+pub(crate) fn check_pair(d: &Decision, oop: &str, ip: &str) -> Result<(), String> {
+    validate_hand(d, oop, ip)?;
+    if let Some(reason) = recorded_menu(d).2 {
+        return Err(reason.into());
+    }
+    Ok(())
+}
+
+fn recorded_menu(d: &Decision) -> (Value, usize, Option<&'static str>) {
+    let mut bets = Vec::new();
+    let mut raises = Vec::new();
+    let mut all_in = false;
+    let mut overbet = false;
+    for step in d.line.iter().chain([&d.observed]) {
+        overbet |= step.to_bb > d.stack_start_bb;
+        match step.kind {
+            Kind::Bet => bets.push(step.to_bb),
+            Kind::Raise => raises.push(step.to_bb),
+            Kind::AllIn => all_in = true,
+            _ => {}
+        }
+    }
+    let raise_count = raises.len() + usize::from(all_in && !bets.is_empty());
+    let current = json!({
+        "bet": [50], "bet_chips": bets, "raise": [50], "raise_chips": raises, "allin": all_in
+    });
+    let issue = if overbet {
+        Some("recorded wager exceeds the effective stack and cannot match the solver")
+    } else if !d.fits_solver_precision() {
+        Some("solver precision would change a recorded amount by at least half a cent")
+    } else if raise_count > 2 {
+        Some("analysis supports at most two raises per street")
+    } else {
+        None
+    };
+    (current, raise_count, issue)
+}
+
+fn validate_hand(d: &Decision, oop: &str, ip: &str) -> Result<(), String> {
     let board = parse_board(&d.board.join(" "))?;
-    let oop = parse_range(&ranges.oop_range, &board).map_err(|e| format!("oop_range: {e}"))?;
-    let ip = parse_range(&ranges.ip_range, &board).map_err(|e| format!("ip_range: {e}"))?;
+    let oop = parse_range(oop, &board).map_err(|e| format!("oop_range: {e}"))?;
+    let ip = parse_range(ip, &board).map_err(|e| format!("ip_range: {e}"))?;
     let (ours, theirs, field) = match d.hero {
         Position::Oop => (oop, ip, "oop_range"),
         Position::Ip => (ip, oop, "ip_range"),
@@ -154,7 +193,7 @@ pub(super) fn grade_until(
     assumptions: &Assumptions,
     deadline: Option<Instant>,
 ) -> Result<Analysis, String> {
-    validate_hand(d, assumptions)?;
+    validate_hand(d, &assumptions.oop_range, &assumptions.ip_range)?;
     let Limits {
         target_exploitability: target,
         max_iterations: iterations,
@@ -166,23 +205,7 @@ pub(super) fn grade_until(
     if !(1..=20_000).contains(&iterations) || !(1..=64).contains(&threads) {
         return Err("use 1 to 20000 iterations and 1 to 64 threads".into());
     }
-    let mut bets = Vec::new();
-    let mut raises = Vec::new();
-    let mut all_in = false;
-    let mut overbet = false;
-    for step in d.line.iter().chain([&d.observed]) {
-        overbet |= step.to_bb > d.stack_start_bb;
-        match step.kind {
-            Kind::Bet => bets.push(step.to_bb),
-            Kind::Raise => raises.push(step.to_bb),
-            Kind::AllIn => all_in = true,
-            _ => {}
-        }
-    }
-    let raise_count = raises.len() + usize::from(all_in && !bets.is_empty());
-    let current = json!({
-        "bet": [50], "bet_chips": bets, "raise": [50], "raise_chips": raises, "allin": all_in
-    });
+    let (current, raise_count, issue) = recorded_menu(d);
     let later = json!({"bet": [50], "allin": false});
     let mut spot = json!({
         "board": d.board.join(" "), "pot": d.pot_start_bb, "stack": d.stack_start_bb,
@@ -202,12 +225,8 @@ pub(super) fn grade_until(
         Street::Preflop => return Err("select a postflop decision".into()),
     }] = current;
     let mut convergence = None;
-    let solved = if overbet {
-        Err("recorded wager exceeds the effective stack and cannot match the solver".into())
-    } else if !d.fits_solver_precision() {
-        Err("solver precision would change a recorded amount by at least half a cent".into())
-    } else if raise_count > 2 {
-        Err("analysis supports at most two raises per street".into())
+    let solved = if let Some(reason) = issue {
+        Err(reason.into())
     } else {
         if let Some(end) = deadline {
             let remaining = end.saturating_duration_since(Instant::now());
