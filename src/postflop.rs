@@ -5,6 +5,7 @@
 //! but never merges cards or strategy rows in this layout.
 
 mod layout;
+pub mod sharing;
 mod train;
 pub mod update;
 pub use chop_solver::tree::{Action, Street};
