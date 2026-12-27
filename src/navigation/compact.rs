@@ -174,3 +174,34 @@ fn compact_preserves_original_weights_and_cannot_write_a_native_snapshot() -> Re
     assert!(solved.snapshot().unwrap_err().contains("Save spot"));
     Ok(())
 }
+
+#[test]
+fn compact_reopens_a_rare_bluff_and_rejects_excessive_joint_skew() -> Result<(), String> {
+    let mut spot: crate::Spot = crate::from_json(crate::DEMO.as_bytes())?;
+    spot.oop_range = "KhKs,3d3s:1e-15".into();
+    spot.ip_range = "KhQs,QhQs:0.25".into();
+    spot.max_iterations = 1;
+    let solved = Tree::new(spot.clone())?.solve_compact(
+        Schedule::Hs30,
+        Mode::Suits,
+        &false.into(),
+        |_| {},
+    )?;
+    let bytes = solved.compact_snapshot()?;
+    let saved = Tree::new(spot.clone())?.restore_compact(&bytes, Schedule::Hs30, Mode::Suits)?;
+    assert_eq!(saved.compact_snapshot()?, bytes);
+    let nodes = &saved.solution().nodes;
+    assert_eq!(nodes[0].combos[0].weight, 1e-15);
+    // Kh blocks the only value bet, so calling wins the pot and the bet.
+    let reply = &nodes[saved.tree().decision(&["bet:10"])?.index];
+    let bluff_catcher = reply
+        .combos
+        .iter()
+        .find(|h| h.cards.contains("Kh"))
+        .unwrap();
+    assert!((bluff_catcher.ev[1].unwrap() - 20.).abs() < 1e-5);
+
+    spot.ip_range = "KhQs,QhQs:1e-10".into();
+    assert!(Trainer::new(spot, &false.into()).is_err());
+    Ok(())
+}

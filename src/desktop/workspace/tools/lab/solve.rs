@@ -13,6 +13,7 @@ use std::{
 use wsolver::{
     Spot,
     postflop::{Outcome, Progress, Trainer, sharing::Mode, update::Schedule},
+    reports::sizes,
 };
 
 pub(super) struct Draft {
@@ -48,7 +49,7 @@ impl Draft {
         Self::new("Suited flop", spot).unwrap()
     }
 
-    fn new(source: &'static str, spot: Spot) -> Result<Self, String> {
+    pub(super) fn new(source: &'static str, spot: Spot) -> Result<Self, String> {
         Ok(Self {
             source,
             rounds: spot.max_iterations.to_string(),
@@ -98,6 +99,7 @@ pub(super) struct Trace {
     pub memory: Option<Memory>,
     pub target: f32,
     pub points: Vec<Progress>,
+    pub size_checks: Vec<Option<Progress>>,
 }
 
 pub(super) struct Report {
@@ -126,6 +128,7 @@ impl Report {
 pub(super) enum Reply {
     Copy(Draft),
     Solved(Report),
+    Compared(sizes::Report),
 }
 
 pub(super) struct Job {
@@ -194,6 +197,23 @@ impl Job {
                 points.push(p);
             })?;
             Ok(Reply::Solved(Report::new(result)))
+        })
+    }
+
+    pub fn compare(
+        ctx: Context,
+        spot: Spot,
+        seat: sizes::Seat,
+        percentages: Vec<f32>,
+        options: sizes::Options,
+    ) -> Result<Self, String> {
+        Self::start(ctx, move |cancel, trace| {
+            // One latest checkpoint per request, including the current menu.
+            trace.lock().unwrap().size_checks = vec![None; percentages.len() + 1];
+            sizes::compare(&spot, seat, &percentages, options, cancel, |i, p| {
+                trace.lock().unwrap().size_checks[i] = Some(p);
+            })
+            .map(Reply::Compared)
         })
     }
 
