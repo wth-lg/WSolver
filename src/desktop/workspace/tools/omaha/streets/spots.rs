@@ -1,4 +1,3 @@
-use chop_solver::cards::Card;
 use std::sync::atomic::AtomicBool;
 use wsolver::{
     equity::omaha::{
@@ -10,6 +9,9 @@ use wsolver::{
 
 const TARGET: f64 = 0.1;
 const BYTES: usize = 48 << 20;
+const DEAL_BYTES: usize = 32 << 20;
+const PREP_WORK: u64 = 10_000_000;
+const TRAIN_WORK: u64 = 200_000_000;
 
 #[derive(Clone)]
 pub(super) struct Spot {
@@ -23,7 +25,7 @@ pub(super) struct Spot {
     pub target: f64,
     pub threads: usize,
     pub custom: bool,
-    pub blocked: Vec<[Card; 4]>,
+    pub blocked: [Vec<bool>; 2],
 }
 
 pub(super) fn round(oop: u8, ip: u8, raise: u8) -> Round {
@@ -71,7 +73,7 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 custom: false,
-                blocked: Vec::new(),
+                blocked: Default::default(),
             },
             Street::Flop => Self {
                 title: "Aces or a straight?",
@@ -89,7 +91,7 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 custom: false,
-                blocked: Vec::new(),
+                blocked: Default::default(),
             },
             Street::River => Self {
                 title: "The shorter stack",
@@ -106,14 +108,49 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 custom: false,
-                blocked: Vec::new(),
+                blocked: Default::default(),
             },
         }
     }
 
+    pub fn counts(&self) -> String {
+        let [a, b] = self.blocked.each_ref().map(|v| v.len());
+        let blocked = self.blocked.iter().flatten().filter(|&&x| x).count();
+        format!("{a} OOP / {b} IP   ·   {blocked} fully blocked")
+    }
+
+    fn betting(&self) -> Result<Betting, String> {
+        Betting::new(&self.game, 128)
+            .map_err(|_| "Over 128 betting nodes. Remove a size or raise.".into())
+    }
+
+    pub fn check_budget(&self, plan: deals::Estimate, worlds: usize) -> Result<(), String> {
+        if plan.build_bytes > DEAL_BYTES || plan.world_bound > deals::MAX_WORLDS {
+            return Err(
+                "Deals exceed 32 MiB or the runout limit. Use fewer hands or a later street."
+                    .into(),
+            );
+        }
+        // Even before indexing hands, a sweep visits each node and world for both seats.
+        // The worker checks the full cost including cells, scratch and goal checks.
+        let tree = self.betting()?;
+        let visits = 2 * tree.tree().node_count() as u64 * worlds as u64;
+        if visits > PREP_WORK {
+            return Err("Too many decisions and deals. Reduce hands or remove a size.".into());
+        }
+        if matches!(tree.tree().root().kind(), Kind::Decision(_))
+            && visits * u64::from(self.rounds) > TRAIN_WORK
+        {
+            return Err(format!(
+                "At {} rounds or more, these hands and sizes exceed the work limit. Reduce rounds or narrow the ranges.",
+                TRAIN_WORK / visits + 1
+            ));
+        }
+        Ok(())
+    }
+
     pub fn solve(self, cancel: &AtomicBool) -> Result<Explorer, String> {
-        let tree = Betting::new(&self.game, 128)
-            .map_err(|_| "Over 128 betting nodes. Remove a size or raise.")?;
+        let tree = self.betting()?;
         // An entered size may be legal on just some lines. Reject it only if
         // it never appears anywhere in the bounded native tree.
         let mut offered = [[false; 3]; 3];
@@ -151,7 +188,7 @@ impl Spot {
         }
         let options = deals::Options {
             threads: self.threads,
-            max_bytes: 32 << 20,
+            max_bytes: DEAL_BYTES,
         };
         let plan = deals::exact(
             &self.board,
@@ -163,12 +200,12 @@ impl Spot {
         let limits = Limits {
             threads: self.threads,
             max_bytes: BYTES,
-            max_work: 10_000_000,
+            max_work: PREP_WORK,
         };
         let train = TrainOptions {
             max_iterations: self.rounds,
             target_pct: Some(self.target),
-            max_work: 200_000_000,
+            max_work: TRAIN_WORK,
             max_bytes: BYTES,
             ..Default::default()
         };
