@@ -1,0 +1,347 @@
+use super::{Combo, Plan, Seat, Street, World};
+use crate::equity::omaha::{complete, mask, parse_range, select};
+use chop_solver::cards::{Card, parse_board};
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Per seat, after canonicalization and public blockers.
+pub const MAX_HANDS: usize = 1024;
+/// Checked before crossing private ranges, including colliding pairs.
+pub const MAX_WORLDS: usize = 1 << 20;
+const STACK: usize = 2 << 20;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// Workers in a private pool, from 1 to 16.
+    pub threads: usize,
+    /// Limit on [Estimate::build_bytes]. The world cap always applies.
+    pub max_bytes: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            threads: 2,
+            max_bytes: 128 << 20,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Estimate {
+    pub hands: [usize; 2],
+    /// Candidate pairs after public blockers, before shared private cards.
+    pub pairs: usize,
+    pub runouts_per_pair: usize,
+    /// Upper bound on legal worlds. Divide the actual count by
+    /// runouts_per_pair to recover the number of legal private pairs.
+    pub world_bound: usize,
+    /// Calls to the Omaha evaluator, sharing identical hands and final boards.
+    pub evaluations: usize,
+    /// Upper bound on private pair visits, including normalization.
+    pub pair_visits: usize,
+    /// Maximum plan and retained array payloads.
+    pub retained_bytes: usize,
+    /// Includes scratch arrays and requested worker stacks. Excludes borrowed
+    /// text, bounded parsing, allocator overhead and the Rayon runtime.
+    pub build_bytes: usize,
+}
+
+type Board = [Card; 5];
+type Path = (Board, usize);
+
+struct Input {
+    board: Board,
+    start: Street,
+    hands: [Box<[Combo]>; 2],
+    distinct: Vec<[Card; 4]>,
+    finals: usize,
+    paths: usize,
+    estimate: Estimate,
+}
+
+fn parse(board: &str, ranges: [&str; 2], threads: usize) -> Result<Input, String> {
+    if !(1..=16).contains(&threads) {
+        return Err("Use 1 to 16 workers.".into());
+    }
+    if board.len() > 64 || ranges.iter().any(|r| r.len() > 64 << 10) {
+        return Err("Use at most 64 board bytes and 64 KiB per Omaha range.".into());
+    }
+    let mut cards = parse_board(board)?;
+    // Unordered boards for ranking, ordered paths before either holding,
+    // ordered paths after both holdings, and final boards per single hand.
+    let (start, finals, paths, runouts_per_pair, per_hand) = match cards.len() {
+        3 => (Street::Flop, 49 * 48 / 2, 49 * 48, 41 * 40, 45 * 44 / 2),
+        4 => (Street::Turn, 48, 48, 40, 44),
+        5 => (Street::River, 1, 1, 1, 1),
+        _ => return Err("Supply a flop, turn or river.".into()),
+    };
+    cards[..3].sort_unstable();
+    let mut board = [0; 5];
+    board[..cards.len()].copy_from_slice(&cards);
+    let dead = mask(&cards);
+    let range = |text| -> Result<_, String> {
+        let mut hands = parse_range(text)?;
+        hands.retain(|h| mask(&h.cards) & dead == 0);
+        if !(1..=MAX_HANDS).contains(&hands.len()) {
+            return Err(format!(
+                "Use 1 to {MAX_HANDS} hands per seat after board blockers."
+            ));
+        }
+        Ok(hands.into_boxed_slice())
+    };
+    let hands = [range(ranges[0])?, range(ranges[1])?];
+    let counts = hands.each_ref().map(|h| h.len());
+    let n = counts.iter().sum::<usize>();
+    let mut distinct = Vec::with_capacity(n);
+    distinct.extend(hands.iter().flatten().map(|h| h.cards));
+    distinct.sort_unstable();
+    distinct.dedup();
+
+    // Counts are capped at 1024 hands per seat. Even an over-budget
+    // projection must fit before we allocate anything per pair.
+    let pairs = counts[0] * counts[1];
+    let world_bound = pairs * runouts_per_pair;
+    let scratch = n * (size_of::<[Card; 4]>() + size_of::<Slot>() + size_of::<u32>())
+        + finals * (size_of::<Board>() + distinct.len() * size_of::<u32>())
+        + paths * size_of::<Path>()
+        + threads * STACK;
+    let build_bytes = world_bound
+        .checked_mul(size_of::<World>() + 2 * size_of::<u32>())
+        .and_then(|bytes| bytes.checked_add(scratch + size_of::<Plan>() + n * size_of::<Combo>()))
+        .ok_or("Omaha plan size overflow.")?;
+    let estimate = Estimate {
+        hands: counts,
+        pairs,
+        runouts_per_pair,
+        world_bound,
+        evaluations: distinct.len() * per_hand,
+        pair_visits: pairs * (paths + 1),
+        retained_bytes: build_bytes - scratch,
+        build_bytes,
+    };
+    Ok(Input {
+        board,
+        start,
+        hands,
+        distinct,
+        finals,
+        paths,
+        estimate,
+    })
+}
+
+/// Project even an oversized job without visiting the pair cross product.
+/// Duplicate holdings use the last weight, as in [crate::equity::omaha::parse_range].
+pub fn estimate(board: &str, ranges: [&str; 2], threads: usize) -> Result<Estimate, String> {
+    Ok(parse(board, ranges, threads)?.estimate)
+}
+
+struct Slot {
+    mask: u64,
+    rank: usize,
+    weight: f64,
+}
+
+impl Input {
+    fn slots(&self, seat: Seat) -> Vec<Slot> {
+        let hands = &self.hands[seat as usize];
+        let largest = hands.iter().map(|h| h.weight).fold(0., f64::max);
+        hands
+            .iter()
+            .map(|h| Slot {
+                mask: mask(&h.cards),
+                rank: self.distinct.binary_search(&h.cards).unwrap(),
+                // A common scale per seat cancels during normalization.
+                weight: h.weight / largest,
+            })
+            .collect()
+    }
+
+    fn rank(
+        &self,
+        boards: &[Board],
+        threads: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Vec<u32>>, String> {
+        let width = self.distinct.len();
+        let mut ranks = vec![0u32; boards.len() * width];
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .stack_size(STACK)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let ranked = pool.install(|| {
+            ranks.par_iter_mut().enumerate().try_for_each(|(i, dst)| {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(());
+                }
+                let board = &boards[i / width];
+                let hand = self.distinct[i % width];
+                if mask(board) & mask(&hand) == 0 {
+                    *dst = select(board, hand).0;
+                }
+                Ok(())
+            })
+        });
+        Ok(ranked.ok().map(|()| ranks))
+    }
+
+    fn paths(&self, boards: Vec<Board>) -> Vec<Path> {
+        let mut paths = Vec::with_capacity(self.paths);
+        for (i, mut board) in boards.into_iter().enumerate() {
+            paths.push((board, i));
+            if self.start == Street::Flop {
+                board.swap(3, 4);
+                paths.push((board, i));
+            }
+        }
+        paths.sort_unstable();
+        paths
+    }
+}
+
+struct Support {
+    worlds: usize,
+    denominator: f64,
+    offsets: [Vec<u32>; 2],
+}
+
+// Compensated summation in canonical pair order. All compatible pairs
+// admit the same number of runouts, so normalize before scoring boards.
+fn support(
+    oop: &[Slot],
+    ip: &[Slot],
+    runouts: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<Support>, String> {
+    let mut offsets = [vec![0; oop.len()], vec![0; ip.len()]];
+    let mut pairs = 0;
+    let mut total = 0.;
+    let mut correction = 0.;
+    let mut least = f64::INFINITY;
+    for (i, a) in oop.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        for (j, b) in ip.iter().enumerate() {
+            if a.mask & b.mask != 0 {
+                continue;
+            }
+            offsets[0][i] += runouts as u32;
+            offsets[1][j] += runouts as u32;
+            let weight = a.weight * b.weight;
+            least = least.min(weight);
+            let delta = weight - correction;
+            let sum = total + delta;
+            correction = (sum - total) - delta;
+            total = sum;
+            pairs += 1;
+        }
+    }
+    if pairs == 0 {
+        return Err("No compatible pair of Omaha hands.".into());
+    }
+    let denominator = total * runouts as f64;
+    if !least.is_normal() || !(least / denominator).is_normal() {
+        return Err("A legal deal weight is too small for reliable probabilities.".into());
+    }
+
+    for counts in &mut offsets {
+        let mut start = 0;
+        for count in counts {
+            let n = *count;
+            *count = start;
+            start += n;
+        }
+    }
+    Ok(Some(Support {
+        worlds: pairs * runouts,
+        denominator,
+        offsets,
+    }))
+}
+
+/// Enumerate all legal ordered worlds. Each pair has mass proportional
+/// to the product of its frequencies, split equally among its runouts. Reject
+/// relative pair mass or final probability below normal f64 precision.
+/// Cancellation returns Ok(None) without publishing a partial plan.
+pub fn exact(
+    board: &str,
+    ranges: [&str; 2],
+    options: Options,
+    cancel: &AtomicBool,
+) -> Result<Option<Plan>, String> {
+    let cancelled = || cancel.load(Ordering::Relaxed);
+    if cancelled() {
+        return Ok(None);
+    }
+    let input = parse(board, ranges, options.threads)?;
+    let e = input.estimate;
+    if e.world_bound > MAX_WORLDS {
+        return Err(format!(
+            "Up to {} worlds exceed {MAX_WORLDS}. Narrow the ranges.",
+            e.world_bound
+        ));
+    }
+    if e.build_bytes > options.max_bytes {
+        return Err(format!(
+            "Omaha deal plan needs up to {} bytes, budget is {}.",
+            e.build_bytes, options.max_bytes
+        ));
+    }
+    let oop = input.slots(Seat::Oop);
+    let ip = input.slots(Seat::Ip);
+    let Some(mut support) = support(&oop, &ip, e.runouts_per_pair, cancel)? else {
+        return Ok(None);
+    };
+    let mut boards = Vec::with_capacity(input.finals);
+    complete(input.board, input.start as usize, 0, &mut boards);
+    let Some(ranks) = input.rank(&boards, options.threads, cancel)? else {
+        return Ok(None);
+    };
+    if cancelled() {
+        return Ok(None);
+    }
+    let width = input.distinct.len();
+    let mut worlds = Vec::with_capacity(support.worlds);
+    let mut members = [vec![0; support.worlds], vec![0; support.worlds]];
+    for (board, row) in input.paths(boards) {
+        let scores = &ranks[row * width..][..width];
+        for (i, a) in oop.iter().enumerate() {
+            if cancelled() {
+                return Ok(None);
+            }
+            let left = scores[a.rank];
+            if left == 0 {
+                continue;
+            }
+            for (j, b) in ip.iter().enumerate() {
+                let right = scores[b.rank];
+                if right != 0 && a.mask & b.mask == 0 {
+                    // Stable by holding within each seat. Every visible prefix
+                    // is contiguous because paths arrive in public card order.
+                    for (seat, hand) in [i, j].into_iter().enumerate() {
+                        let next = &mut support.offsets[seat][hand];
+                        members[seat][*next as usize] = worlds.len() as u32;
+                        *next += 1;
+                    }
+                    worlds.push(World {
+                        hands: [i as u16, j as u16],
+                        board,
+                        probability: a.weight * b.weight / support.denominator,
+                        order: left.cmp(&right),
+                    });
+                }
+            }
+        }
+    }
+
+    debug_assert_eq!(worlds.len(), support.worlds);
+    Ok((!cancelled()).then_some(Plan {
+        start: input.start,
+        hands: input.hands,
+        worlds,
+        members,
+    }))
+}
