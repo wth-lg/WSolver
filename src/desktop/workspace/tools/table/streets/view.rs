@@ -206,6 +206,8 @@ impl Explorer {
                     r.with_min_y(r.bottom() - 56.),
                     if prize {
                         "Net prize EV measures the change from before the blinds. Each deal is valued from its final stacks, then averaged for this line."
+                    } else if f.node == 0 {
+                        "The blinds leave no decision. Uncalled chips return to the bettor. Choose Edit game to try deeper stacks."
                     } else {
                         "Choose Back to change the last action or Start over to try a different line."
                     },
