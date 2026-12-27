@@ -251,7 +251,6 @@ impl Setup {
             .decision(&self.line)
             .map_err(|_| LINE_UNAVAILABLE)?
             .index;
-        let estimate = wsolver::estimate(tree.spot().clone())?;
         let solved = tree.solve()?;
         let result = solved.solution();
         let decisions = result
@@ -266,7 +265,7 @@ impl Setup {
             stopped: result.stopped,
             gap: result.exploitability_pct,
             iterations: result.iterations,
-            mib: estimate.total_mb,
+            mib: solved.estimate().total_mb,
             solved,
         })
     }
