@@ -1,7 +1,7 @@
 //! Observations at the time of each choice. A decision contains neither
 //! showdown data nor a range or strategy for either player.
 use super::{Frame, Hand, Kind, Player, Street};
-use chop_solver::tree::Kind as ActionKind;
+use chop_solver::{solve::NodeReport, tree::Kind as ActionKind};
 use serde::Serialize;
 
 #[derive(Debug, Default, Serialize)]
@@ -16,18 +16,19 @@ pub struct Omission {
     pub reason: Reason,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     NoPostflop,
     NoDealtHero,
     HeroFolded,
     MultiwayAtStreetStart,
+    MissingPrice,
     EffectiveAllIn,
     RaiseLimit,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Decision {
     pub street: Street,
     pub board: Vec<String>,
@@ -44,13 +45,13 @@ pub struct Decision {
     pub observed: Observed,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Seat {
     pub seat: u8,
     pub name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Position {
     Oop,
@@ -66,6 +67,56 @@ pub struct Observed {
     pub amount_bb: f64,
     /// Total paid by this seat on this street, as used by solver actions.
     pub to_bb: f64,
+}
+
+impl Decision {
+    /// Request every prefix in Spot::lines so the caller can verify actual menu sizes.
+    pub fn study_lines(&self) -> Option<Vec<Vec<String>>> {
+        let mut lines = vec![Vec::new()];
+        for step in &self.line {
+            let mut path = lines.last()?.clone();
+            path.push(match step.kind {
+                ActionKind::Check => "check".into(),
+                ActionKind::Bet => format!("bet:{}", step.to_bb),
+                ActionKind::Raise => format!("raise:{}", step.to_bb),
+                _ => return None,
+            });
+            lines.push(path);
+        }
+        Some(lines)
+    }
+
+    /// Given the nodes for study_lines(), return the observed action's index in
+    /// the final node only when every actor, kind and street total matches at
+    /// solver precision. The caller supplies the board, stacks, ranges and menus.
+    /// A node echoes the requested line even if the solver chose a nearby size.
+    pub fn matched_action(&self, nodes: &[NodeReport]) -> Option<usize> {
+        let lines = self.study_lines()?;
+        if nodes.len() != lines.len() {
+            return None;
+        }
+        let mut matched = None;
+        for ((node, path), step) in nodes
+            .iter()
+            .zip(lines)
+            .zip(self.line.iter().chain([&self.observed]))
+        {
+            let player = if step.seat == self.oop.seat { 0 } else { 1 };
+            if node.line != path || node.player != player {
+                return None;
+            }
+            let mut exact = node
+                .actions
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.kind == step.kind && a.amount == step.to_bb as f32);
+            matched = Some(exact.next()?.0);
+            if exact.next().is_some() {
+                return None;
+            }
+        }
+        matched
+    }
 }
 
 impl Review {
@@ -136,6 +187,7 @@ impl Review {
                 Kind::Bet => ActionKind::Bet,
                 Kind::Raise { .. } => {
                     raises += 1;
+                    // The heads-up solver caps raises per street.
                     if raises > 8 {
                         return Err(Reason::RaiseLimit);
                     }
@@ -151,7 +203,7 @@ impl Review {
             let observed = Observed {
                 seat: action.seat,
                 kind,
-                to_call_bb: bb(action.to_call.expect("reconciled voluntary action")),
+                to_call_bb: bb(action.to_call.ok_or(Reason::MissingPrice)?),
                 amount_bb: bb(action.amount),
                 to_bb: bb(*total),
             };
@@ -177,5 +229,30 @@ impl Review {
             line.push(observed);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::history::replay;
+    use serde_json::json;
+
+    #[test]
+    fn a_fold_facing_nine_does_not_match_a_fold_facing_eight() {
+        let records = replay(include_str!("../../examples/replay.txt"));
+        let review = records[2].review.as_ref().unwrap();
+        let fold = review.decisions.last().unwrap();
+        assert_eq!(fold.observed.to_call_bb, 9.);
+        for bet in [8, 9] {
+            let spot = serde_json::from_value(json!({
+                "board": fold.board.join(" "), "pot": fold.pot_start_bb, "stack": fold.stack_start_bb,
+                "oop_range": "8h8d", "ip_range": "6s6c",
+                "river": {"bet": [], "bet_chips": [bet], "allin": false},
+                "target_exploitability": 0.01, "max_iterations": 2,
+                "lines": fold.study_lines().unwrap(),
+            })).unwrap();
+            let nodes = wsolver::solve(spot).unwrap().nodes;
+            assert_eq!(fold.matched_action(&nodes), (bet == 9).then_some(0));
+        }
     }
 }
