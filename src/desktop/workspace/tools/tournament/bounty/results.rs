@@ -46,7 +46,7 @@ fn comparison(ui: &Ui, r: Rect, [hero, rival]: [usize; 2], q: &AllIn) {
                 format!("{:.4}%", p * 100.)
             },
             if p == 0. {
-                "No value lost on a loss"
+                "A loss leaves your value unchanged"
             } else {
                 "Win rate to break even"
             },
@@ -58,7 +58,7 @@ fn comparison(ui: &Ui, r: Rect, [hero, rival]: [usize; 2], q: &AllIn) {
             MUTED,
         ),
         BreakEven::Unresolved => (
-            "Too close".into(),
+            "Unavailable".into(),
             "Precision limit · No reliable rate",
             CORAL,
         ),
@@ -147,8 +147,8 @@ fn ledger(ui: &Ui, r: Rect, [hero, rival]: [usize; 2], q: &AllIn, outcome: &mut 
             &q.before,
             "Claimable is the cash part of a bounty. Total includes regular prizes, cash and future receipts.".into(),
         ),
-        Outcome::Win => (&q.after_win, settlement(&q.after_win, hero, rival)),
-        Outcome::Loss => (&q.after_loss, settlement(&q.after_loss, rival, hero)),
+        Outcome::Win => (&q.after_win, settlement(&q.before, &q.after_win, hero, rival)),
+        Outcome::Loss => (&q.after_loss, settlement(&q.before, &q.after_loss, rival, hero)),
     };
     label(ui, pos2(x, y + 52.), note, 14., TEXT);
     let col = |i: usize| x + 48. + (r.width() - 53.) * (i + 1) as f32 / 7.;
@@ -218,26 +218,25 @@ fn ledger(ui: &Ui, r: Rect, [hero, rival]: [usize; 2], q: &AllIn, outcome: &mut 
     }
 }
 
-fn settlement(rows: &[Seat], winner: usize, loser: usize) -> String {
+fn settlement(before: &[Seat], rows: &[Seat], winner: usize, loser: usize) -> String {
     if rows[loser].stack > 0. {
         return "Both players still have chips. No bounty pays out.".into();
     }
     let payout = number(rows[loser].regular, 3);
     if rows[winner].cash == 0. {
         return format!(
-            "Seat {} is out with {payout} guaranteed. No bounty cash is due.",
+            "Seat {} out · {payout} guaranteed. No bounty cash is due.",
             loser + 1
         );
     }
     let cash = number(rows[winner].cash, 3);
+    let seat = winner + 1;
     let event = if rows.len() == 2 {
-        "collects both bounties"
+        format!("Seat {seat} collects both bounties ({cash}).")
+    } else if before[loser].head > before[loser].claimable {
+        format!("Seat {seat} gets {cash} cash + {cash} on their bounty.")
     } else {
-        "earns bounty cash"
+        format!("Seat {seat} collects {cash} in cash.")
     };
-    format!(
-        "Seat {} is out with {payout} guaranteed. Seat {} {event} ({cash}).",
-        loser + 1,
-        winner + 1
-    )
+    format!("Seat {} out · {payout} guaranteed. {event}", loser + 1)
 }

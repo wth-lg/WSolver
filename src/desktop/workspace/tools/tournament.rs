@@ -261,23 +261,39 @@ fn edit(ui: &mut Ui, r: Rect, title: &str, hint: &str, text: &mut String) -> Res
         });
     let field = r.with_min_y(r.top() + 24.);
     ui.painter().rect_filled(field, 7, WELL);
-    let size = if text.len() > 38 { 12.5 } else { 16. };
+    let font = FontId::proportional(if text.len() > 38 { 12.5 } else { 16. });
+    let width = field.width() - 16.;
+    // Unusually long numbers can wrap to an extra row. Scroll those lists
+    // horizontally so the editor never obscures the next control.
+    let scroll = text.len() > 32
+        && ui
+            .painter()
+            .layout(text.clone(), font.clone(), TEXT, width)
+            .size()
+            .y
+            > field.height() - 2.;
+    let editor = if scroll {
+        TextEdit::singleline(text)
+    } else {
+        TextEdit::multiline(text).desired_rows(1).return_key(None)
+    };
     let response = ui.put(
         field.shrink2(vec2(8., 1.)),
-        TextEdit::multiline(text)
-            .desired_rows(1)
-            .return_key(None)
+        editor
             .id(id)
-            .font(FontId::proportional(size))
+            .font(font)
             .frame(Frame::NONE)
             .margin(0)
             .align(Align2::LEFT_CENTER)
-            .desired_width(field.width() - 16.),
+            .desired_width(width),
     );
     outline(ui, field, 7, if response.has_focus() { MINT } else { LINE });
     if rejected || text.len() > LIST_BYTES {
         text.clear();
         return Err(());
+    }
+    if response.changed() {
+        ui.ctx().request_discard("Fit tournament lists");
     }
     Ok(response.changed())
 }

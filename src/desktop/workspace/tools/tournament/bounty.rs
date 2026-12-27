@@ -4,13 +4,17 @@ mod results;
 use super::*;
 use wsolver::icm::bounty::{self as engine, AllIn, BreakEven, Future, Kind, Seat};
 
-pub(super) struct Panel {
+struct Draft {
     stacks: String,
     prizes: String,
     heads: String,
     pair: [usize; 2],
     kind: Kind,
     future: Future,
+}
+
+pub(super) struct Panel {
+    draft: Draft,
     quote: Result<AllIn, String>,
     outcome: Outcome,
     help: bool,
@@ -25,23 +29,24 @@ enum Outcome {
 
 impl Default for Panel {
     fn default() -> Self {
-        let mut panel = Self {
+        let draft = Draft {
             stacks: "120,80,100".into(),
             prizes: "120,60".into(),
             heads: "30,20,50".into(),
             pair: [0, 1],
             kind: Kind::Progressive,
             future: Future::Proportional,
-            quote: Err(String::new()),
+        };
+        Self {
+            quote: draft.price(),
+            draft,
             outcome: Outcome::Before,
             help: false,
-        };
-        panel.quote = panel.price();
-        panel
+        }
     }
 }
 
-impl Panel {
+impl Draft {
     fn price(&self) -> Result<AllIn, String> {
         let stacks = amounts(&self.stacks, "chip stacks")?;
         let prizes = amounts(&self.prizes, "regular prizes")?;
@@ -52,6 +57,11 @@ impl Panel {
                 stacks.len(),
                 heads.len()
             ));
+        }
+        if heads.iter().any(|&v| v < 0. || v.is_subnormal()) {
+            return Err(
+                "Enter zero or a positive bounty for each seat. Rescale very small amounts.".into(),
+            );
         }
         // A nonzero decimal can parse as zero below the range of f64.
         for (input, values) in [(&self.heads, &heads), (&self.prizes, &prizes)] {
@@ -68,6 +78,104 @@ impl Panel {
             .all_in(self.pair[0], self.pair[1])
     }
 
+    fn edit(&mut self, ui: &mut Ui, a: Rect) -> Result<bool, ()> {
+        let x = a.left();
+        let step = (a.height() / 445.).min(1.22);
+        let at = |offset| a.top() + offset * step;
+        let mut changed = false;
+        let mut rejected = false;
+        // Give long lists a third line at minimum width.
+        for (i, (title, hint, input)) in [
+            ("Chip stacks", "2–10 seats · Use commas", &mut self.stacks),
+            ("Regular prizes", "Highest first", &mut self.prizes),
+            ("Whole bounties", "In seat order", &mut self.heads),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = rect(x, at(i as f32 * 78.), a.width(), 72.);
+            match edit(ui, row, title, hint, input) {
+                Ok(edit) => changed |= edit,
+                Err(()) => rejected = true,
+            }
+        }
+
+        let n = self.stacks.split(',').count();
+        if (2..=10).contains(&n) {
+            let prior = self.pair;
+            if self.pair.iter().any(|&i| i >= n) {
+                self.pair = [0, 1];
+            }
+            for (side, title) in ["You", "Rival"].into_iter().enumerate() {
+                let top = at(236. + side as f32 * 35.);
+                label(ui, pos2(x, top + 15.), title, 14., TEXT);
+                let width = ((a.width() - 42.) / n as f32).min(58.);
+                for i in 0..n {
+                    let r = rect(x + 42. + i as f32 * width, top, width - 2., 30.);
+                    if option(ui, r, &(i + 1).to_string(), title, self.pair[side] == i) {
+                        if self.pair[1 - side] == i {
+                            self.pair.swap(0, 1);
+                        } else {
+                            self.pair[side] = i;
+                        }
+                    }
+                }
+            }
+            if prior != self.pair {
+                changed = true;
+
+                ui.ctx().request_discard("Show the active seats");
+            }
+        } else {
+            label(
+                ui,
+                pos2(x, at(232.)),
+                "Enter 2–10 stacks to pick seats.",
+                15.,
+                MUTED,
+            );
+        }
+        changed |= modes(
+            ui,
+            rect(x, at(312.), a.width(), 33.),
+            &mut self.kind,
+            [(Kind::Fixed, "Fixed KO"), (Kind::Progressive, "50/50 PKO")],
+        );
+        label(
+            ui,
+            pos2(x, at(360.)),
+            match self.kind {
+                Kind::Fixed => "The full bounty pays out in cash.",
+                Kind::Progressive => "Half cash, half to the winner’s bounty.",
+            },
+            14.,
+            MUTED,
+        );
+        changed |= modes(
+            ui,
+            rect(x, at(379.), a.width(), 33.),
+            &mut self.future,
+            [
+                (Future::ImmediateOnly, "Cash only"),
+                (Future::Proportional, "Proportional"),
+            ],
+        );
+        label(
+            ui,
+            pos2(x, at(427.)),
+            match self.future {
+                Future::ImmediateOnly => "Regular prizes plus bounty cash now.",
+                Future::Proportional => "Estimate future bounties by chip share.",
+            },
+            14.,
+            MUTED,
+        );
+
+        if rejected { Err(()) } else { Ok(changed) }
+    }
+}
+
+impl Panel {
     pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> bool {
         let left = body.with_max_x(body.left() + (body.width() * 0.32).clamp(326., 390.));
         let main = body.with_min_x(left.right() + gap);
@@ -107,109 +215,22 @@ impl Panel {
         ) {
             self.help = true;
         }
-        let step = ((footer - y - 45.) / 445.).min(1.2);
-        let at = |offset| y + 45. + offset * step;
-        let mut changed = false;
-        let mut rejected = false;
-        // Give long lists a third line at minimum width.
-        let long = [&self.stacks, &self.prizes, &self.heads]
-            .iter()
-            .any(|s| s.len() > 32);
-        let height = if long { 72. } else { 58. };
-        for (i, (title, hint, input)) in [
-            ("Chip stacks", "2–10 seats · Use commas", &mut self.stacks),
-            ("Regular prizes", "Highest first", &mut self.prizes),
-            ("Whole bounties", "In seat order", &mut self.heads),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let row = rect(x, at(i as f32 * (height + 6.)), a.width(), height);
-            match edit(ui, row, title, hint, input) {
-                Ok(edit) => changed |= edit,
-                Err(()) => rejected = true,
+        let pair = self.draft.pair;
+        let controls = a.with_min_y(y + 45.).with_max_y(footer);
+        match self.draft.edit(ui, controls) {
+            Ok(true) => self.quote = self.draft.price(),
+            Ok(false) => {}
+            Err(()) => {
+                self.quote = Err(format!(
+                    "Input cleared. Use one line of up to {LIST_BYTES} bytes per list."
+                ))
             }
         }
-        let extra = if long { 34. } else { 0. };
-        let n = self.stacks.split(',').count();
-        if (2..=10).contains(&n) {
-            let prior = self.pair;
-            if self.pair.iter().any(|&i| i >= n) {
-                self.pair = [0, 1];
-            }
-            for (side, title) in ["You", "Rival"].into_iter().enumerate() {
-                let top = at(202. + extra + side as f32 * 35.);
-                label(ui, pos2(x, top + 15.), title, 14., TEXT);
-                let width = ((a.width() - 42.) / n as f32).min(58.);
-                for i in 0..n {
-                    let r = rect(x + 42. + i as f32 * width, top, width - 2., 30.);
-                    if option(ui, r, &(i + 1).to_string(), title, self.pair[side] == i) {
-                        if self.pair[1 - side] == i {
-                            self.pair.swap(0, 1);
-                        } else {
-                            self.pair[side] = i;
-                        }
-                    }
-                }
-            }
-            if prior != self.pair {
-                changed = true;
-                self.outcome = Outcome::Before;
-                ui.ctx().request_discard("Show the active seats");
-            }
-        } else {
-            label(
-                ui,
-                pos2(x, at(232.)),
-                "Enter 2–10 stacks to pick seats.",
-                15.,
-                MUTED,
-            );
-        }
-        changed |= modes(
-            ui,
-            rect(x, at(284. + extra * 0.8), a.width(), 33.),
-            &mut self.kind,
-            [(Kind::Fixed, "Fixed KO"), (Kind::Progressive, "50/50 PKO")],
-        );
-        label(
-            ui,
-            pos2(x, at(333. + extra * 0.65)),
-            match self.kind {
-                Kind::Fixed => "The full bounty pays out in cash.",
-                Kind::Progressive => "Half cash, half to the winner’s bounty.",
-            },
-            14.,
-            MUTED,
-        );
-        changed |= modes(
-            ui,
-            rect(x, at(358. + extra * 0.55), a.width(), 33.),
-            &mut self.future,
-            [
-                (Future::ImmediateOnly, "Cash only"),
-                (Future::Proportional, "Proportional"),
-            ],
-        );
-        label(
-            ui,
-            pos2(x, at(407. + extra * 0.5)),
-            match self.future {
-                Future::ImmediateOnly => "Regular prizes plus bounty cash now.",
-                Future::Proportional => "Estimate future bounties by chip share.",
-            },
-            14.,
-            MUTED,
-        );
-        if rejected {
-            self.quote = Err(format!(
-                "Input cleared. Use one line of up to {LIST_BYTES} bytes per list."
-            ));
-        } else if changed {
-            self.quote = self.price();
+        if pair != self.draft.pair {
+            self.outcome = Outcome::Before;
         }
         match &self.quote {
-            Ok(q) => results::show(ui, main, gap, self.pair, q, &mut self.outcome),
+            Ok(q) => results::show(ui, main, gap, self.draft.pair, q, &mut self.outcome),
             Err(message) => {
                 panel(ui, main);
                 let area = main.shrink(24.);
