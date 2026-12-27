@@ -1,3 +1,4 @@
+mod cash;
 mod preflop;
 mod shove;
 mod tournament;
@@ -11,6 +12,7 @@ enum Tool {
     Tournament,
     Preflop,
     Shove,
+    Cash,
 }
 
 #[derive(Default)]
@@ -19,6 +21,7 @@ pub(super) struct Tools {
     tournament: tournament::Tournament,
     preflop: preflop::Preflop,
     shove: shove::PushFold,
+    cash: cash::Cash,
 }
 
 impl Tools {
@@ -29,6 +32,7 @@ impl Tools {
             (Tool::Tournament, "Tournament ICM", 156.),
             (Tool::Preflop, "Preflop", 102.),
             (Tool::Shove, "Push / fold", 118.),
+            (Tool::Cash, "Cash river", 114.),
         ] {
             let tab = rect(x, strip.top(), width, strip.height());
             let response = hit(ui, tab, ("tool", name));
@@ -59,6 +63,7 @@ impl Tools {
             Tool::Preflop => {
                 "Heads-up chip EV in big blinds   ·   No limps, flat calls, postflop play or ICM."
             }
+            Tool::Cash => "Fixed river   ·   No raises   ·   Blank bet means check only.",
             Tool::Shove => {
                 "Two active seats   ·   Other stacks sit out. Ties restore the starting stacks."
             }
@@ -78,6 +83,7 @@ impl Tools {
             Tool::Tournament => self.tournament.show(ui, body, gap),
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
+            Tool::Cash => self.cash.show(ui, body, gap),
         }
     }
 }
