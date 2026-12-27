@@ -4,7 +4,7 @@ use eframe::egui::*;
 pub struct Lesson {
     pub title: &'static str,
     pub focus: &'static str,
-    pub node: usize,
+    pub line: &'static [&'static str],
     level: &'static str,
     color: Color32,
     spot: fn() -> Setup,
@@ -14,7 +14,7 @@ static LESSONS: [Lesson; 4] = [
     Lesson {
         title: "Read a split",
         focus: "Act first on the river. Pick a split square and compare the EV of checking and betting.",
-        node: 0,
+        line: &[],
         level: "Starter",
         color: MINT,
         spot: Setup::default,
@@ -22,7 +22,7 @@ static LESSONS: [Lesson; 4] = [
     Lesson {
         title: "Catch a bluff",
         focus: "Face a pot-sized bet with queens. You beat a bluff but lose to a set. Compare calling and folding.",
-        node: 2,
+        line: &["bet:10"],
         level: "Starter",
         color: GOLD,
         spot: || Setup {
@@ -39,7 +39,7 @@ static LESSONS: [Lesson; 4] = [
     Lesson {
         title: "Play a draw",
         focus: "The turn checks to you. Compare a heart draw with a made pair. How often does each bet?",
-        node: 1,
+        line: &["check"],
         level: "Intermediate",
         color: BLUE,
         spot: || Setup {
@@ -53,7 +53,7 @@ static LESSONS: [Lesson; 4] = [
     Lesson {
         title: "Push or check",
         focus: "With one pot left to bet, compare a set of sevens with six-five against top pair.",
-        node: 0,
+        line: &[],
         level: "Challenge",
         color: CORAL,
         spot: || Setup {
@@ -105,7 +105,7 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<(Setup, &'static Lesson)> {
         let open = (!busy).then(|| hit(ui, outer, ("lesson", i)));
         let hot = open.as_ref().is_some_and(|b| b.hovered() || b.has_focus());
         let color = lesson.color;
-        let setup = (lesson.spot)();
+        let mut setup = (lesson.spot)();
         let board = setup.cards().expect("lesson board");
         let street = ["FLOP", "TURN", "RIVER"][board.len() - 3];
         let p = ui.painter();
@@ -155,6 +155,7 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<(Setup, &'static Lesson)> {
             );
         }
         if open.is_some_and(|b| b.clicked()) {
+            setup.line = lesson.line.iter().map(|s| s.to_string()).collect();
             return Some((setup, lesson));
         }
     }
