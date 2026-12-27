@@ -1,10 +1,14 @@
+mod disk;
+
 use super::*;
 use chop_solver::cards::Card;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const LIMIT: usize = 200;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum Grade {
     Best,
     Close(f32),
@@ -43,28 +47,47 @@ impl Grade {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Answer {
     board: Vec<Card>,
     hand: [Card; 2],
     ip: bool,
     choice: String,
     grade: Grade,
+    #[serde(skip)]
     live: Option<(Arc<()>, usize)>,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Journal {
     answers: Vec<Answer>,
+    // An existing, validated file represents consent to keep saving.
+    saved: Option<Vec<u8>>,
+    pub(super) error: Option<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+enum Confirm {
+    Enable,
+    Stop,
+    Clear,
 }
 
 #[derive(Default)]
 pub(super) struct History {
     pub(super) open: bool,
     study: Arc<()>,
+    confirm: Option<Confirm>,
+    reset_scroll: bool,
 }
 
 impl History {
+    pub(super) fn open(&mut self) {
+        self.open = true;
+        self.reset_scroll = true;
+    }
+
     pub(super) fn record(
         &self,
         journal: &mut Journal,
@@ -87,6 +110,9 @@ impl History {
             },
         );
         journal.answers.truncate(LIMIT);
+        if journal.saved.is_some() && journal.error.is_none() {
+            journal.persist(true);
+        }
     }
 
     pub(super) fn show(
@@ -97,36 +123,132 @@ impl History {
         index: usize,
     ) -> Option<usize> {
         let modal = Modal::new(Id::unique("practice history"))
-            .frame(Frame::new().inner_margin(24).corner_radius(16).fill(PANEL).stroke(Stroke::new(1., LINE)))
+            .frame(
+                Frame::new()
+                    .inner_margin(24)
+                    .corner_radius(16)
+                    .fill(PANEL)
+                    .stroke(Stroke::new(1., LINE)),
+            )
             .backdrop_color(Color32::from_black_alpha(190))
             .show(ui.ctx(), |ui| {
                 let size = (ui.ctx().content_rect().size() - Vec2::splat(100.)).min(vec2(1000., 710.));
                 let (_, r) = ui.allocate_space(size);
-                heading(ui, r.min + vec2(0.,17.), "Practice history", 23., TEXT);
-                if button(ui, rect(r.right()-80.,r.top(),80.,34.), "Done", None) {
-                    self.open = false;
-                }
-                let info = format!("In memory   ·   Last {LIMIT} answers across studies. Reset session keeps this history.");
-                label(ui, r.min + vec2(0., 49.), info, 14., MUTED);
+                self.controls(ui, r, journal);
                 summary(ui, r, &journal.answers);
-                label(
-                    ui, r.left_bottom() - vec2(0., 10.),
-                    "Retry deals the same cards on this line. Other lines and earlier solves are review only.",
-                    14., MUTED,
-                );
-                self.rows(ui,r.with_min_y(r.top()+208.).with_max_y(r.bottom()-37.),journal,node,index)
+                let tip = "Retry deals the same cards on this line. Other lines and earlier solves are review only.";
+                label(ui, r.left_bottom() - vec2(0., 10.), tip, 14., MUTED);
+                let table = r.with_min_y(r.top() + 208.).with_max_y(r.bottom() - 37.);
+                self.rows(ui, table, journal, node, index)
             });
         if modal.should_close() || modal.inner.is_some() {
             self.open = false;
         }
         if !self.open {
+            self.confirm = None;
             ui.ctx().request_discard("Return to practice");
         }
         modal.inner
     }
 
+    fn controls(&mut self, ui: &Ui, r: Rect, journal: &mut Journal) {
+        let saved = journal.saved.is_some();
+        let at = r.min + vec2(0., 17.);
+        let info = r.min + vec2(0., 49.);
+        let control = |offset, width| rect(r.right() - offset, r.top(), width, 34.);
+        if let Some(command) = self.confirm {
+            let (question, note, accept) = match command {
+                Confirm::Enable => (
+                    "Save Practice history on this Mac?",
+                    "Save current and future answers, including cards, choices and grades. No names or ranges.",
+                    "Enable saving",
+                ),
+                Confirm::Stop => (
+                    "Stop saving and delete the saved copy?",
+                    "Your answers stay in this window until you quit or clear history.",
+                    "Stop and delete",
+                ),
+                Confirm::Clear => (
+                    "Clear Practice history?",
+                    if saved {
+                        "Delete the saved copy and stop saving. Your session totals stay the same."
+                    } else {
+                        "Clear the list in this window. Your session totals stay the same."
+                    },
+                    "Clear answers",
+                ),
+            };
+            heading(ui, at, question, 21., TEXT);
+            label(ui, info, note, 14., MUTED);
+            if button(ui, control(254., 90.), "Cancel", None) {
+                self.confirm = None;
+            } else if button(
+                ui,
+                control(154., 154.),
+                accept,
+                Some(if matches!(command, Confirm::Enable) {
+                    MINT
+                } else {
+                    CORAL
+                }),
+            ) && !repeating(ui)
+            {
+                match command {
+                    Confirm::Enable => {
+                        journal.persist(true);
+                    }
+                    Confirm::Stop => {
+                        journal.persist(false);
+                    }
+                    Confirm::Clear => {
+                        if !saved || journal.persist(false) {
+                            journal.answers.clear();
+                        }
+                    }
+                }
+                self.confirm = None;
+            }
+            return;
+        }
+
+        heading(ui, at, "Practice history", 23., TEXT);
+        let (mode, color) = match (saved, journal.error) {
+            (true, Some(_)) => ("Saving paused", GOLD),
+            (true, None) => ("Saved on this Mac", MINT),
+            (false, _) => ("In memory only", MUTED),
+        };
+        heading(ui, at + vec2(204., 0.), mode, 14., color);
+        if let Some(error) = journal.error {
+            label(ui, info, error, 14., CORAL);
+        } else {
+            label(
+                ui,
+                info,
+                format!(
+                    "Last {LIMIT} answers across studies. Reset session keeps this list. Only graded answers count toward loss."
+                ),
+                14.,
+                MUTED,
+            );
+        }
+        let (title, command) = if saved {
+            ("Stop saving", Confirm::Stop)
+        } else {
+            ("Save on Mac", Confirm::Enable)
+        };
+        if button(ui, control(358., 126.), title, None) {
+            self.confirm = Some(command);
+        }
+        if button(ui, control(222., 122.), "Clear history", None) {
+            self.confirm = Some(Confirm::Clear);
+        }
+        if button(ui, control(90., 90.), "Done", None) {
+            self.open = false;
+        }
+    }
+
     fn rows(
-        &self,
+        &mut self,
         ui: &mut Ui,
         r: Rect,
         journal: &Journal,
@@ -167,7 +289,11 @@ impl History {
         let mut child = ui.new_child(UiBuilder::new().id_salt("answers").max_rect(list));
         child.shrink_clip_rect(list);
         let mut retry = None;
-        ScrollArea::vertical().show_rows(&mut child, 56., journal.answers.len(), |ui, visible| {
+        let mut scroll = ScrollArea::vertical();
+        if std::mem::take(&mut self.reset_scroll) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll.show_rows(&mut child, 56., journal.answers.len(), |ui, visible| {
             for i in visible {
                 let a = &journal.answers[i];
                 let (_, row) = ui.allocate_space(vec2(list.width() - 10., 56.));

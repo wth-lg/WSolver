@@ -74,7 +74,7 @@ impl Practice {
         let id = Id::unique("practice journal");
         let mut journal = ui
             .data_mut(|data| data.remove_temp::<Journal>(id))
-            .unwrap_or_default();
+            .unwrap_or_else(Journal::load);
         self.draw(ui, main, study, index, &mut journal);
         ui.data_mut(|data| data.insert_temp(id, journal));
     }
@@ -104,8 +104,8 @@ impl Practice {
             fit(ui, &summary, 14., history.left() - x - 8.),
             MUTED,
         );
-        if button(ui, history, "History", None) && !repeating(ui) {
-            self.history.open = true;
+        if button(ui, history, "History", journal.error.map(|_| CORAL)) && !repeating(ui) {
+            self.history.open();
         }
         if button(ui, reset, "Reset session", None) && !repeating(ui) {
             *self = Self {
