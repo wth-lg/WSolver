@@ -6,10 +6,12 @@ use chop_solver::{cards::card_name, spot::Lock};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use wsolver::navigation::{Solved, Tree};
 
+type Job = Receiver<Result<Solved, String>>;
+
 #[derive(Default)]
 pub(super) struct Lab {
     editor: Option<Editor>,
-    job: Option<Receiver<Result<Solved, String>>>,
+    job: Option<Job>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,6 +32,7 @@ struct Editor {
     scope: Scope,
     fields: Vec<String>,
     phase: Phase,
+    view: compare::Selection,
 }
 
 fn cards(hand: &Hand) -> String {
@@ -75,6 +78,25 @@ fn normalized(weights: &[f32]) -> Vec<String> {
 }
 
 impl Lab {
+    fn poll(&mut self) {
+        // Keep the single job slot occupied even if the edit was abandoned.
+        let Some(job) = &self.job else { return };
+        let result = match job.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Disconnected) => Err("The solver stopped unexpectedly.".into()),
+            Err(TryRecvError::Empty) => return,
+        };
+        self.job = None;
+        if let Some(editor) = &mut self.editor
+            && matches!(editor.phase, Phase::Running)
+        {
+            editor.phase = match result {
+                Ok(solved) => Phase::Ready(Box::new(solved)),
+                Err(message) => Phase::Failed(message),
+            };
+        }
+    }
+
     pub(super) fn show(&mut self, ui: &Ui, r: Rect, study: &Study, node: usize, selected: usize) {
         let original = &study.decisions[node];
         let hand = &original.hands[selected];
@@ -88,29 +110,10 @@ impl Lab {
                 scope: Scope::Hand,
                 fields: normalized(&hand.frequency),
                 phase: Phase::Draft,
+                view: compare::Selection::new(study, node, hand),
             });
         }
-        // Keep the single job slot occupied even if the edit was abandoned.
-        if let Some(job) = &self.job {
-            let result = match job.try_recv() {
-                Ok(result) => Some(result),
-                Err(TryRecvError::Disconnected) => {
-                    Some(Err("The solver stopped unexpectedly.".into()))
-                }
-                Err(TryRecvError::Empty) => None,
-            };
-            if let Some(result) = result {
-                self.job = None;
-                if let Some(editor) = &mut self.editor
-                    && matches!(editor.phase, Phase::Running)
-                {
-                    editor.phase = match result {
-                        Ok(solved) => Phase::Ready(Box::new(solved)),
-                        Err(message) => Phase::Failed(message),
-                    };
-                }
-            }
-        }
+        self.poll();
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -124,13 +127,16 @@ impl Lab {
                     .stroke(Stroke::new(1., LINE)),
             )
             .show(ui.ctx(), |ui| {
+                ui.visuals_mut().extreme_bg_color = BG;
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = rgb(34, 44, 60);
+                ui.visuals_mut().widgets.hovered.weak_bg_fill = rgb(48, 64, 83);
                 let (_, area) = ui.allocate_space(vec2(916., 566.));
                 let min = area.min;
                 heading(ui, min + vec2(0., 14.), "What if?", 25., TEXT);
                 label(
                     ui,
                     min + vec2(0., 44.),
-                    "A local experiment. Closing discards this rule and keeps your study.",
+                    "This local rule is an assumption. Close to return to your unchanged study.",
                     14.,
                     MUTED,
                 );
@@ -151,12 +157,10 @@ impl Lab {
                         Err(e) => editor.phase = Phase::Failed(e.to_string()),
                     }
                 }
-                compare::show(
+                editor.view.show(
                     ui,
                     area.with_min_x(left.right() + 26.).with_min_y(left.top()),
                     study,
-                    node,
-                    hand,
                     &editor.phase,
                 );
                 button(
@@ -192,7 +196,7 @@ impl Editor {
         node: usize,
         hand: &Hand,
         mix: &[u32],
-    ) -> std::io::Result<Receiver<Result<Solved, String>>> {
+    ) -> std::io::Result<Job> {
         let tree = study.solved.tree();
         let original = &study.decisions[node];
         let native = &tree.decisions()[node];
@@ -309,7 +313,7 @@ impl Editor {
         right(ui, pos2(x + 276., y + 185.), "Or mix (%)", 13., MUTED);
         for (i, a) in node.actions.iter().enumerate() {
             let (name, color) = action(a, i);
-            let top = y + 201. + 44. * i as f32;
+            let top = y + 202. + (170. / node.actions.len() as f32).min(55.) * i as f32;
             ui.painter()
                 .rect_filled(rect(x, top + 5., 4., 24.), 2, color);
             if button(
@@ -333,6 +337,14 @@ impl Editor {
                 )
                 .changed();
         }
+        if node.actions.len() == 2 {
+            paragraph(
+                ui,
+                rect(x, y + 320., 276., 44.),
+                "Use the buttons for 100% or type a percentage for each action.",
+                MUTED,
+            );
+        }
         let mix = self
             .fields
             .iter()
@@ -352,6 +364,15 @@ impl Editor {
             14.,
             if valid { MINT } else { GOLD },
         );
+        if valid {
+            right(
+                ui,
+                pos2(x + 276., y + 386.),
+                "Mix in 0.01% steps",
+                13.,
+                MUTED,
+            );
+        }
         if let Some(values) = &mix
             && total.is_some_and(|t| t > 0)
             && !valid
@@ -365,10 +386,16 @@ impl Editor {
             self.phase = Phase::Draft;
         }
         let run = rect(x, y + 430., 276., 44.);
-        if busy || !valid || matches!(self.phase, Phase::Ready(_)) {
+        if matches!(self.phase, Phase::Ready(_)) {
+            if button(ui, run, "Clear lock", None) {
+                self.scope = Scope::Hand;
+                self.fields = normalized(&hand.frequency);
+                self.phase = Phase::Draft;
+                ui.ctx().request_discard("Restore default mix");
+            }
+        } else if busy || !valid {
             let caption = match self.phase {
                 Phase::Running => "Solving with lock…",
-                Phase::Ready(_) => "Rule applied",
                 _ if busy => "Finishing previous solve…",
                 _ => "Enter a 100% mix",
             };
