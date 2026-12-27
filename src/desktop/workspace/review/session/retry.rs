@@ -88,38 +88,14 @@ impl Drill {
             return true;
         }
         self.footer(ui, r);
-        scene::show(ui, p + vec2(0., 54.), d);
-        let area = rect(p.x + 370., p.y + 54., 430., 408.);
-        let name = |i: usize| action(actions[i].kind, actions[i].to_bb, d.observed.to_call_bb);
-        let (top, best) = actions
-            .iter()
-            .enumerate()
-            .max_by(|(_, a), (_, b)| a.ev_bb.total_cmp(&b.ev_bb))
-            .expect("graded menu");
-        // Match the original grade's f32 subtraction before widening for totals.
-        let cost = |i: usize| f64::from(best.ev_bb - actions[i].ev_bb);
-        if let Some(choice) = self.picked {
-            let delta = ev_loss_bb - cost(choice);
-            let (title, color) = if delta > 0. {
-                (format!("{} less EV loss", loss(delta)), MINT)
-            } else if delta < 0. {
-                (format!("{} more EV loss", loss(-delta)), GOLD)
-            } else {
-                ("Same EV loss".into(), TEXT)
-            };
-            heading(ui, area.min + vec2(0., 19.), title, 22., color);
-            label(
-                ui,
-                area.min + vec2(0., 55.),
-                format!(
-                    "Your loss   {}     ·     Recorded loss   {}",
-                    loss(cost(choice)),
-                    loss(*ev_loss_bb)
-                ),
-                15.,
-                TEXT,
-            );
-            feedback(ui, area, actions, choice, *observed_index, top, name);
+        let question = Question {
+            decision: d,
+            actions,
+            original: *observed_index,
+            recorded: *ev_loss_bb,
+        };
+        let answer = question.show(ui, r, self.picked, key);
+        if self.picked.is_some() {
             let last = self.index + 1 == self.order.len();
             if !last {
                 right(
@@ -151,11 +127,11 @@ impl Drill {
                     self.picked = None;
                 }
             }
-        } else if let Some(i) = choices(ui, area, actions, name, key) {
+        } else if let Some((i, cost)) = answer {
             self.picked = Some(i);
             if self.answered == self.index {
                 self.answered += 1;
-                self.cost += cost(i);
+                self.cost += cost;
                 self.recorded += ev_loss_bb;
             }
         }
@@ -208,6 +184,68 @@ impl Drill {
                 14.,
                 MUTED,
             );
+        }
+    }
+}
+
+// The caller owns progression and scoring. A question only borrows the retained menu.
+struct Question<'a> {
+    decision: &'a Decision,
+    actions: &'a [ActionValue],
+    original: usize,
+    recorded: f64,
+}
+
+impl Question<'_> {
+    fn show(
+        self,
+        ui: &mut Ui,
+        r: Rect,
+        picked: Option<usize>,
+        key: Option<Key>,
+    ) -> Option<(usize, f64)> {
+        let Self {
+            decision: d,
+            actions,
+            original,
+            recorded,
+        } = self;
+        let p = r.min;
+        scene::show(ui, p + vec2(0., 54.), d);
+        let area = rect(p.x + 370., p.y + 54., 430., 408.);
+        let name = |i: usize| action(actions[i].kind, actions[i].to_bb, d.observed.to_call_bb);
+        let (top, best) = actions
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.ev_bb.total_cmp(&b.ev_bb))
+            .expect("graded menu");
+        // Match the original grade's f32 subtraction before widening for totals.
+        let cost = |i: usize| f64::from(best.ev_bb - actions[i].ev_bb);
+        if let Some(choice) = picked {
+            let delta = recorded - cost(choice);
+            let (title, color) = if delta > 0. {
+                (format!("{} less EV loss", loss(delta)), MINT)
+            } else if delta < 0. {
+                (format!("{} more EV loss", loss(-delta)), GOLD)
+            } else {
+                ("Same EV loss".into(), TEXT)
+            };
+            heading(ui, area.min + vec2(0., 19.), title, 22., color);
+            label(
+                ui,
+                area.min + vec2(0., 55.),
+                format!(
+                    "Your loss   {}     ·     Recorded loss   {}",
+                    loss(cost(choice)),
+                    loss(recorded)
+                ),
+                15.,
+                TEXT,
+            );
+            feedback(ui, area, actions, choice, original, top, name);
+            None
+        } else {
+            choices(ui, area, actions, name, key).map(|i| (i, cost(i)))
         }
     }
 }
@@ -273,7 +311,7 @@ fn choices(
     paragraph(
         ui,
         r.with_min_y(p.y + 365.),
-        "This uses the same ranges and sizes as your session, with no rake. The cash result stays hidden.",
+        "This uses the graded ranges and sizes, with no rake. The cash result stays hidden.",
         MUTED,
     );
     None
