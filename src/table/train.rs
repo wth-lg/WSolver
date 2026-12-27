@@ -199,3 +199,43 @@ pub fn solve(
         }
     }))
 }
+
+#[cfg(test)]
+#[test]
+fn big_blind_responds_to_the_mixture_of_shoves() {
+    use super::{Game, Menu, deals};
+    let game = Game {
+        stacks: vec![10, 10],
+        button: 0,
+        small_blind: 1,
+        big_blind: 2,
+        ante: 0,
+        raises: vec![Menu {
+            to: vec![],
+            all_in: true,
+        }],
+        allow_limps: false,
+    };
+    let tree = Tree::new(&game, 5).unwrap();
+    let cancel = AtomicBool::new(false);
+    let table = deals::exact(&["AcAh,7c2d", "KcKs"], 1, &cancel)
+        .unwrap()
+        .unwrap();
+    let options = Options {
+        max_iterations: 1,
+        ..Default::default()
+    };
+    let report = solve(&tree, &table, options, &cancel).unwrap().unwrap();
+
+    // Uniform first sweep. Either hand shoves half the time. The blind
+    // wins one tick on a fold and must choose once against the whole mix.
+    let bb = tree.root().play(0, Action::RaiseTo(10)).unwrap();
+    let kings = report
+        .hand(bb.index(), table.deals().next().unwrap().combos[1])
+        .unwrap();
+    // Button wins and ties from enumerating C(48,5) boards per matchup.
+    let call = 10. - 10. * (1_399_204. + 203_162. + (7_923. + 7_735.) / 2.) / 1_712_304.;
+    assert!((kings.action_ev.as_ref().unwrap()[1] - call).abs() < 1e-12);
+    assert_eq!(kings.reach(), 0.5);
+    assert!((report.seats[1].best_response_ev - (1. + call) / 2.).abs() < 1e-12);
+}
