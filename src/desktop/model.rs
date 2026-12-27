@@ -88,7 +88,9 @@ impl Setup {
                 .nth(10)
                 .is_some()
         {
-            return Err(invalid.into());
+            return Err(
+                "The board takes at most 5 cards. Remove extra cards or characters.".into(),
+            );
         }
         let cards =
             parse_board(&self.board).map_err(|e| if e.len() > 160 { invalid.into() } else { e })?;

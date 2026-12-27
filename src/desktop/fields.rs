@@ -1,9 +1,23 @@
 //! Study and Equity keep the full draft, even when it is too large to draw.
-use super::paint::*;
+use super::{
+    editor::Editor,
+    model::Setup,
+    paint::*,
+    range::{RangeEditor, Seat},
+};
 use eframe::egui::*;
 
 // Fits a full weighted Hold’em range. This bounds layout, not the solver input.
 pub(super) const INLINE_BYTES: usize = 32 * 1024;
+
+// Both pages open the same modal, which previews a parsed range each frame.
+pub(super) fn range_editor(ui: &Ui, end: Pos2, seat: Seat, setup: &mut Setup) -> Option<Editor> {
+    if seat.text(setup).len() > INLINE_BYTES || !editor_link(ui, end, "Paint range", seat.label()) {
+        return None;
+    }
+    ui.data_mut(|d| d.remove::<bool>(Id::unique("range paste rejected")));
+    Some(Editor::Range(Box::new(RangeEditor::new(seat, setup))))
+}
 
 pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: bool) -> bool {
     let id = ui.make_persistent_id(name);
@@ -35,7 +49,7 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
             "Clear",
             None,
         ) {
-            text.clear();
+            *text = String::new();
             return true;
         }
         return false;
@@ -88,6 +102,7 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
     };
     if text.len() > INLINE_BYTES {
         response.surrender_focus();
+        TextEdit::store_state(ui.ctx(), id, Default::default());
         ui.ctx().request_discard("Show large input controls");
     }
     let color = if response.has_focus() {
@@ -99,6 +114,29 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
     };
     outline(ui, r, 7, color);
     let changed = response.changed();
+    // The painter parses its draft and lays out the parser's error every
+    // frame. Keep a rejected paste out of both the preview and Apply.
+    if name == "Range text" {
+        let warning = Id::unique("range paste rejected");
+        if changed
+            && text.len() > INLINE_BYTES
+            && (text.len() > wsolver::MAX_INPUT_BYTES
+                || chop_solver::range::parse_range(text, &[]).is_err())
+        {
+            *text = String::new();
+            ui.data_mut(|d| d.insert_temp(warning, true));
+        } else if !text.is_empty() {
+            ui.data_mut(|d| d.remove::<bool>(warning));
+        } else if ui.data(|d| d.get_temp::<bool>(warning).is_some()) {
+            paragraph(
+                ui,
+                r.shrink(9.),
+                "Paste rejected. Check the hands and weights and use at most 1 MiB. Cancel to keep the original range.",
+                CORAL,
+            );
+        }
+    }
+
     if multi {
         response.on_hover_text(
             "Use commas to separate hands. Add :0.5 to include a hand at half weight.",

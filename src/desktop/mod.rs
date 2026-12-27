@@ -14,7 +14,7 @@ use eframe::egui::*;
 use library::Lesson;
 use model::Setup;
 use paint::*;
-use range::{RangeEditor, Seat};
+use range::Seat;
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
@@ -141,7 +141,7 @@ impl Desk {
             self.start(ui.ctx(), None);
         }
         let busy = matches!(self.state, State::Running { .. });
-        let prior = self.setup.clone();
+        let prior = self.editor.as_ref().map(|_| self.setup.clone());
         if self
             .editor
             .as_mut()
@@ -149,8 +149,9 @@ impl Desk {
         {
             self.editor = None;
         }
-        form(ui, body, &mut self.setup, &mut self.editor);
-        if prior != self.setup {
+        if form(ui, body, &mut self.setup, &mut self.editor)
+            || prior.is_some_and(|before| before != self.setup)
+        {
             self.setup.line.clear();
             if !busy {
                 self.state = State::Editing;
@@ -246,7 +247,7 @@ fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) -> b
     fields::input(ui, r, name, value, multi)
 }
 
-fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
+fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) -> bool {
     let x = r.left();
     let w = r.width();
     let half = (w - 12.) / 2.;
@@ -291,7 +292,7 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
         );
     }
     y += card_h + 28.;
-    field(
+    let mut changed = field(
         ui,
         rect(x, y, w, field_h),
         "Community cards",
@@ -299,8 +300,8 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
         false,
     );
     y += field_h + dy;
-    field(ui, rect(x, y, half, field_h), "Pot (bb)", &mut s.pot, false);
-    field(
+    changed |= field(ui, rect(x, y, half, field_h), "Pot (bb)", &mut s.pot, false);
+    changed |= field(
         ui,
         rect(x + half + 12., y, half, field_h),
         "Effective stack (bb)",
@@ -310,15 +311,13 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
     y += field_h + dy;
     let range_h = (r.bottom() - y - 62. - 2. * field_h - 3. * dy) / 2.;
     for seat in [Seat::First, Seat::Second] {
-        field(ui, rect(x, y, w, range_h), seat.label(), seat.text(s), true);
-        if seat.text(s).len() <= fields::INLINE_BYTES
-            && editor_link(ui, pos2(r.right(), y - 15.), "Paint range", seat.label())
-        {
-            *editor = Some(Editor::Range(Box::new(RangeEditor::new(seat, s))));
+        changed |= field(ui, rect(x, y, w, range_h), seat.label(), seat.text(s), true);
+        if let Some(range) = fields::range_editor(ui, pos2(r.right(), y - 15.), seat, s) {
+            *editor = Some(range);
         }
         y += range_h + dy;
     }
-    field(
+    changed |= field(
         ui,
         rect(x, y, w, field_h),
         "Bet sizes (% of pot)",
@@ -326,18 +325,19 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
         false,
     );
     y += field_h + dy;
-    field(
+    changed |= field(
         ui,
         rect(x, y, half, field_h),
         "Threads",
         &mut s.threads,
         false,
     );
-    field(
+    changed |= field(
         ui,
         rect(x + half + 12., y, half, field_h),
         "Target gap (%)",
         &mut s.target,
         false,
     );
+    changed
 }

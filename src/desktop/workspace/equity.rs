@@ -3,10 +3,10 @@ mod report;
 
 use super::super::{
     editor::Editor,
-    fields::{INLINE_BYTES, input},
+    fields::{INLINE_BYTES, input, range_editor},
     model::Setup,
     paint::*,
-    range::{RangeEditor, Seat},
+    range::Seat,
 };
 use eframe::egui::*;
 use report::Report;
@@ -253,13 +253,14 @@ impl Calculator {
             let name = seat.label();
             label(ui, pos2(x, field.top() - 16.), name, 13., MUTED);
             if !self.plo
-                && seat.text(&mut self.setup).len() <= INLINE_BYTES
-                && editor_link(ui, pos2(r.right(), field.top() - 16.), "Paint range", name)
+                && let Some(range) = range_editor(
+                    ui,
+                    pos2(r.right(), field.top() - 16.),
+                    seat,
+                    &mut self.setup,
+                )
             {
-                self.editor = Some((
-                    Editor::Range(Box::new(RangeEditor::new(seat, &mut self.setup))),
-                    self.setup.clone(),
-                ));
+                self.editor = Some((range, self.setup.clone()));
             }
             if input(ui, field, name, seat.text(&mut self.setup), true) {
                 self.invalidate(false);
