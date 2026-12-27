@@ -35,7 +35,7 @@ pub(super) struct Payoff {
 // Resolve terminal utility outside the world loop. The chip specialization
 // keeps the original arithmetic in both training and evaluation.
 pub(super) trait Utility: Copy + Send + Sync {
-    fn payoff(self, node: Node<'_>, order: Ordering, seat: usize) -> f64;
+    fn payoff(self, node: Node<'_>, order: Ordering, seat: usize) -> Result<f64, &'static str>;
     fn weight(self, value: f64, reach: f64) -> Result<f64, &'static str>;
     fn amount(self, value: f64, mass: f64) -> Result<f64, &'static str>;
     fn gain(self, own: f64, prob: f64, delta: f64) -> Result<f64, &'static str>;
@@ -45,8 +45,8 @@ pub(super) trait Utility: Copy + Send + Sync {
 pub(super) struct Chips;
 
 impl Utility for Chips {
-    fn payoff(self, node: Node<'_>, order: Ordering, seat: usize) -> f64 {
-        node.net(order).unwrap()[seat] as f64
+    fn payoff(self, node: Node<'_>, order: Ordering, seat: usize) -> Result<f64, &'static str> {
+        Ok(node.net(order)?[seat] as f64)
     }
 
     fn weight(self, value: f64, reach: f64) -> Result<f64, &'static str> {
@@ -143,8 +143,12 @@ impl<'a, U: Utility> Pass<'a, U> {
             return Err("Cancelled.");
         }
         let Some((b, index)) = self.game.branch(node.index()) else {
-            let pay = [Ordering::Less, Ordering::Equal, Ordering::Greater]
-                .map(|order| self.utility.payoff(node, order, self.seat));
+            let price = |order| self.utility.payoff(node, order, self.seat);
+            let pay = [
+                price(Ordering::Less)?,
+                price(Ordering::Equal)?,
+                price(Ordering::Greater)?,
+            ];
             for (i, (w, &m)) in self.game.deals.worlds().iter().zip(mass).enumerate() {
                 let value = self.utility.weight(pay[(w.order as i8 + 1) as usize], m)?;
                 self.credit(prev, i, value, value);

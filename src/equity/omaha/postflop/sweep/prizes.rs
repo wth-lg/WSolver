@@ -122,8 +122,7 @@ impl Prepared<'_> {
         let Some(cache) = table.cache(self.tree(), limits, cancel)? else {
             return Ok(None);
         };
-        // Keep payouts near unit magnitude before multiplying by 2^512 reach.
-        // A binary divisor preserves the significand even at the ledger limits.
+        // Normalize the pool by a power of two before multiplying by 2^512 reach.
         let pool: f64 = table.baseline().iter().map(|p| p.expected_prize).sum();
         let unit = if pool == 0. {
             1.
@@ -158,8 +157,9 @@ impl PrizeEvaluator<'_> {
 
     /// Evaluate another strategy in the same [Prepared::evaluate] cell order.
     /// Each response sees only the acting hand, betting line and exposed board.
-    /// Cancellation returns Ok(None). Rejects underflow in scaled prize
-    /// products or a change that cannot be represented in payout units.
+    /// Cancellation returns Ok(None). Nonzero terminal changes and weighted
+    /// products must remain normal after binary scaling by the prize pool.
+    /// Returned changes must fit in f64 payout units.
     pub fn evaluate(
         &self,
         policy: &[f64],
@@ -180,8 +180,19 @@ impl PrizeEvaluator<'_> {
 }
 
 impl Utility for &PrizeEvaluator<'_> {
-    fn payoff(self, node: Node<'_>, order: Ordering, seat: usize) -> f64 {
-        self.cache.get(node.index(), order).expect("bound terminal")[seat].change / self.unit
+    fn payoff(self, node: Node<'_>, order: Ordering, seat: usize) -> Result<f64, &'static str> {
+        let change = self
+            .cache
+            .get(node.index(), order)
+            .ok_or("Missing terminal price.")?[seat]
+            .change;
+        let scaled = change / self.unit;
+        if change != 0. && !scaled.is_normal() {
+            return Err(
+                "A change is too small relative to the prize pool. Use a less extreme prize ladder.",
+            );
+        }
+        Ok(scaled)
     }
 
     fn weight(self, value: f64, reach: f64) -> Result<f64, &'static str> {
