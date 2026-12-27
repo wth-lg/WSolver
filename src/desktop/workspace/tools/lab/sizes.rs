@@ -235,7 +235,7 @@ impl Lab {
                     match Draft::new(source, report.rows[i].spot.clone()) {
                         Ok(draft) => {
                             self.sizes.original = Some(std::mem::replace(&mut self.draft, draft));
-                            self.comparing = false;
+                            self.view = View::Single;
                             self.clear_result();
                             ui.ctx().request_discard("Use measured opening in lab");
                         }

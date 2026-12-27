@@ -272,9 +272,20 @@ impl Draft {
         let row = rect(x, y + 216., 348., 35.);
         if compact {
             heading(ui, pos2(x, y + 196.), "Training schedule", 16., TEXT);
-            let options = [Compact::Stock, Compact::Hs15, Compact::Hs30]
-                .map(|s| (s, schedule_name(s.schedule())));
-            choices(ui, row, &mut self.schedule, &options);
+            for (i, methods) in [
+                [Compact::Stock, Compact::Hs15, Compact::Hs30],
+                [Compact::CfrPlus, Compact::DcfrPlus, Compact::Dcfr],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let buttons = methods.map(|s| (s, schedule_name(s.schedule())));
+                let area = row.translate(vec2(0., i as f32 * 43.));
+                if choices(ui, area, &mut self.schedule, &buttons) {
+                    ui.ctx()
+                        .request_discard("Update selected training schedule");
+                }
+            }
         } else {
             heading(ui, pos2(x, y + 196.), "Training tables", 16., TEXT);
             changed |= choices(
@@ -286,22 +297,18 @@ impl Draft {
                     (Storage::I16, "Reduced · i16"),
                 ],
             );
+            paragraph(
+                ui,
+                rect(x, y + 262., 340., 48.),
+                "Reduced tables use less memory but lose precision and can take longer to train.",
+                MUTED,
+            );
         }
         changed |= choices(
             ui,
             row.translate(vec2(col - x, 0.)),
             &mut self.share,
             &[(true, "Share equivalent"), (false, "Keep separate")],
-        );
-        paragraph(
-            ui,
-            rect(x, y + 262., 340., 48.),
-            if compact {
-                "Stock uses a fixed rule. HS-30 gives recent rounds more weight than HS-15 does."
-            } else {
-                "Reduced tables use less memory but lose precision and can take longer to train."
-            },
-            MUTED,
         );
         paragraph(
             ui,
@@ -369,22 +376,41 @@ impl Draft {
             if let Err(error) = limits {
                 paragraph(ui, inner, error, CORAL);
             } else {
+                let (title, detail) = guide(self.schedule);
+                let name = schedule_name(self.schedule.schedule());
+                let left = inner.with_max_x(inner.center().x - 12.);
+                let right = inner.with_min_x(inner.center().x + 10.);
                 heading(
                     ui,
-                    inner.left_top() + vec2(0., 13.),
+                    left.left_top() + vec2(0., 8.),
+                    format!("{name}  ·  {title}"),
+                    17.,
+                    MINT,
+                );
+                paragraph(ui, left.with_min_y(left.top() + 27.), detail, TEXT);
+                heading(
+                    ui,
+                    right.left_top() + vec2(0., 8.),
                     "Memory checked when you solve",
                     17.,
                     TEXT,
                 );
                 paragraph(
                     ui,
-                    inner.with_min_y(inner.top() + 39.),
-                    "The budget covers estimated solver storage, including training tables and decision reports. The app can use more. Click the gap after solving to see the estimate and actual suit sharing.",
+                    right.with_min_y(right.top() + 27.),
+                    "The limit covers solver tables and reports. The app can use more. Click the gap to see the estimate and suit sharing.",
                     MUTED,
                 );
                 label(
                     ui,
-                    inner.left_bottom() - vec2(0., 12.),
+                    inner.left_bottom() - vec2(0., 28.),
+                    "Regret compares a move’s expected payoff with the strategy’s expected payoff that round.",
+                    14.,
+                    MUTED,
+                );
+                label(
+                    ui,
+                    inner.left_bottom() - vec2(0., 5.),
                     "Dealing a card keeps this solver. Strategy reports in Explore cards use Native.",
                     14.,
                     TEXT,
@@ -441,6 +467,35 @@ impl Draft {
         );
 
         requested
+    }
+}
+
+fn guide(schedule: Compact) -> (&'static str, &'static str) {
+    match schedule {
+        Compact::Stock => (
+            "Default DCFR",
+            "Discounts positive and negative regrets using the current round. Recent play gets extra weight, based on (round + 1)³.",
+        ),
+        Compact::Hs15 => (
+            "Adaptive discount",
+            "Changes how fast regrets fade over the planned rounds. Recent play counts more than with Stock.",
+        ),
+        Compact::Hs30 => (
+            "More weight on recent play",
+            "Uses the same regret rule as HS-15. Weights recent play more heavily, so early rounds have less influence.",
+        ),
+        Compact::CfrPlus => (
+            "Linear average",
+            "Keeps positive regrets at full weight and resets negative ones to zero. Round weights rise in equal steps from the start.",
+        ),
+        Compact::DcfrPlus => (
+            "Fourth-power average",
+            "Discounts past regrets and resets negative ones to zero. Doubling the round number gives it 16 times the weight.",
+        ),
+        Compact::Dcfr => (
+            "Reference rule",
+            "Discounts positive and negative regrets using completed rounds. Doubling the round number gives it four times the weight.",
+        ),
     }
 }
 

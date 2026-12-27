@@ -1,14 +1,27 @@
 use super::*;
-use wsolver::{
-    Stop,
-    postflop::{Progress, sharing::Mode},
-};
+use wsolver::{Stop, postflop::sharing::Mode};
 
 pub(super) fn number(n: f64, digits: usize) -> String {
     if n != 0. && (n.abs() < 10f64.powi(-(digits as i32)) || n.abs() >= 1e5) {
         format!("{n:.4e}")
     } else {
         format!("{n:.digits$}")
+    }
+}
+
+pub(super) fn goal(target: f32) -> String {
+    if target >= 10000. {
+        format!("{target:e}")
+    } else {
+        chips(target)
+    }
+}
+
+pub(super) fn percent(freq: f64) -> String {
+    match freq {
+        p if p > 0. && p < 0.00005 => "<0.01%".into(),
+        p if p < 1. && p > 0.99995 => ">99.99%".into(),
+        _ => format!("{:.2}%", freq * 100.),
     }
 }
 
@@ -28,7 +41,7 @@ impl Lab {
                 "above the memory limit. Increase the limit or use smaller ranges.",
             );
             paragraph(ui, a.with_min_y(p.y + 48.), msg, TEXT);
-        } else if let Some(last) = self.trace.points.last() {
+        } else if let Some(last) = self.trace.runs[0].points.last() {
             let (status, color) = match self.result.as_ref().map(|r| r.outcome.stopped) {
                 Some(Stop::Target) => ("Target met", MINT),
                 Some(Stop::Iterations) => ("Round limit · target missed", GOLD),
@@ -40,11 +53,7 @@ impl Lab {
             let gap = format!("{}%", number(last.exploitability_pct, 6));
             heading(ui, p + vec2(0., 59.), gap, 23., color);
             let target = self.trace.target;
-            let goal = if target >= 10000. {
-                format!("{target:e}")
-            } else {
-                chips(target)
-            };
+            let goal = goal(target);
             label(
                 ui,
                 p + vec2(0., 90.),
@@ -55,10 +64,17 @@ impl Lab {
             let round = format!("Round  {}", last.iterations);
             label(ui, p + vec2(0., 119.), round, 15., TEXT);
             let chart = rect(p.x + 194., p.y + 37., a.width() - 194., a.height() - 163.);
-            plot(ui, chart, &self.trace.points, f64::from(target));
+            plot(ui, chart, &self.trace.runs[..1], f64::from(target));
+            label(
+                ui,
+                chart.left_top() - vec2(0., 25.),
+                "Gap by round · log scale",
+                13.,
+                MUTED,
+            );
             let y = a.bottom() - 106.;
             let time = number(last.seconds, 4);
-            let memory = self.trace.memory.unwrap();
+            let memory = self.trace.runs[0].memory.unwrap();
             let size = bytes(memory.estimate);
             let timing = format!("Elapsed at check  {time} s   ·   {size} logical bytes (est.)");
             label(ui, pos2(p.x, y), timing, 14., MUTED);
@@ -88,7 +104,7 @@ impl Lab {
                 16.,
                 TEXT,
             );
-            if let Some(memory) = self.trace.memory {
+            if let Some(memory) = self.trace.runs[0].memory {
                 label(
                     ui,
                     p + vec2(0., 92.),
@@ -162,36 +178,37 @@ impl Lab {
     }
 }
 
-fn plot(ui: &Ui, r: Rect, points: &[Progress], target: f64) {
+pub(super) fn plot(ui: &Ui, r: Rect, runs: &[solve::Run], target: f64) {
     let p = ui.painter();
-    let last = points.last().unwrap();
     p.rect_filled(r, 8, WELL);
     let area = r.shrink(10.);
     let scale = |n: f64| (n / target).ln_1p();
-    let max = points
-        .iter()
-        .map(|v| v.exploitability_pct)
-        .fold(target, f64::max);
+    let mut max = target;
+    let mut rounds = 1;
+    for v in runs.iter().flat_map(|run| &run.points) {
+        max = max.max(v.exploitability_pct);
+        rounds = rounds.max(v.iterations);
+    }
     let y = |v| area.bottom() - area.height() * (scale(v) / scale(max)) as f32;
     p.hline(area.x_range(), y(target), Stroke::new(1., GOLD));
-    let mut prev = None;
-    for v in points {
-        let x = area.left()
-            + area.width() * (v.iterations - 1) as f32 / (last.iterations - 1).max(1) as f32;
-        let at = pos2(x, y(v.exploitability_pct));
-        if let Some(from) = prev {
-            p.line_segment([from, at], Stroke::new(2., MINT));
+    for (run, color) in runs.iter().zip([MINT, BLUE]) {
+        // Leave a rim of the first series visible where the two overlap.
+        let thick = runs.len() == 2 && color == MINT;
+        let stroke = Stroke::new(if thick { 4. } else { 2. }, color);
+        let mut prev = None;
+        for v in &run.points {
+            let x =
+                area.left() + area.width() * (v.iterations - 1) as f32 / (rounds - 1).max(1) as f32;
+            let at = pos2(x, y(v.exploitability_pct));
+            if let Some(from) = prev {
+                p.line_segment([from, at], stroke);
+            }
+            prev = Some(at);
         }
-        prev = Some(at);
+        if let Some(end) = prev {
+            p.circle_filled(end, if thick { 5.5 } else { 3.5 }, color);
+        }
     }
-    p.circle_filled(prev.unwrap(), 3.5, MINT);
-    label(
-        ui,
-        r.left_top() - vec2(0., 25.),
-        "Gap by round · log scale",
-        13.,
-        MUTED,
-    );
 }
 
 impl Lab {
@@ -285,11 +302,7 @@ impl Report {
             ui.painter().rect_filled(bar, 4, WELL);
             ui.painter()
                 .rect_filled(bar.with_max_x(bar.left() + bar.width() * freq), 4, color);
-            let percent = match freq {
-                p if p > 0. && p < 0.00005 => "<0.01%".into(),
-                p if p < 1. && p > 0.99995 => ">99.99%".into(),
-                _ => format!("{:.2}%", freq * 100.),
-            };
+            let percent = percent(freq.into());
             right(ui, pos2(r.right(), y), percent, 15., TEXT);
         }
     }

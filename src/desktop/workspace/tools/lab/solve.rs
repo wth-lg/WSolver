@@ -1,5 +1,8 @@
 use crate::desktop::model::{Setup, Storage, class, class_index};
-use chop_solver::cards::{Card, card_name, parse_board};
+use chop_solver::{
+    cards::{Card, card_name, parse_board},
+    tree::Action,
+};
 use eframe::egui::Context;
 use std::{
     sync::{
@@ -8,10 +11,10 @@ use std::{
         mpsc::{self, Receiver, TryRecvError},
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use wsolver::{
-    Spot,
+    Spot, Stop,
     postflop::{Outcome, Progress, Trainer, sharing::Mode, update::Schedule},
     reports::sizes,
 };
@@ -96,10 +99,55 @@ pub(super) struct Memory {
 
 #[derive(Default, Clone)]
 pub(super) struct Trace {
-    pub memory: Option<Memory>,
     pub target: f32,
-    pub points: Vec<Progress>,
+    pub runs: [Run; 2],
     pub size_checks: Vec<Option<Progress>>,
+}
+
+#[derive(Default, Clone)]
+pub(super) struct Run {
+    pub started: Option<Instant>,
+    pub memory: Option<Memory>,
+    pub points: Vec<Progress>,
+    pub finished: Option<(Duration, Result<Opening, String>)>,
+}
+
+#[derive(Clone)]
+pub(super) struct Opening {
+    pub stop: Stop,
+    pub mix: Vec<(Action, f64)>,
+}
+
+impl Opening {
+    // Reduce the root before preparing another trainer. Each pair of
+    // compatible hands contributes the product of its two range weights.
+    fn from_outcome(outcome: Outcome) -> Self {
+        let [oop, ip] = outcome.layout.ranges();
+        let mut mix: Vec<_> = outcome.layout.tree().decisions()[0]
+            .choices
+            .iter()
+            .map(|c| (c.action, 0.))
+            .collect();
+        let mut total = 0.;
+        for (i, h) in oop.iter().enumerate() {
+            let weight = f64::from(h.weight)
+                * ip.iter()
+                    .filter(|v| !h.overlaps(v))
+                    .map(|v| f64::from(v.weight))
+                    .sum::<f64>();
+            total += weight;
+            for (column, (_, freq)) in mix.iter_mut().enumerate() {
+                *freq += weight * f64::from(outcome.root_policy[column * oop.len() + i]);
+            }
+        }
+        for (_, freq) in &mut mix {
+            *freq /= total;
+        }
+        Self {
+            stop: outcome.stopped,
+            mix,
+        }
+    }
 }
 
 pub(super) struct Report {
@@ -128,6 +176,7 @@ impl Report {
 pub(super) enum Reply {
     Copy(Draft),
     Solved(Report),
+    Methods,
     Compared(sizes::Report),
 }
 
@@ -166,37 +215,56 @@ impl Job {
         ctx: Context,
         spot: Spot,
         schedule: Schedule,
+        second: Option<Schedule>,
         share: bool,
     ) -> Result<Self, String> {
-        Self::start(ctx, move |cancel, trace| {
+        Self::start(ctx.clone(), move |cancel, trace| {
             trace.lock().unwrap().target = spot.target_exploitability;
-            let trainer = if share {
-                Trainer::with_suit_sharing(spot, cancel)
-            } else {
-                Trainer::new(spot, cancel)
-            }?;
-            trace.lock().unwrap().memory = Some(Memory {
-                mode: trainer.storage_mode(),
-                learned: trainer.payload_bytes(),
-                estimate: trainer.estimated_bytes(),
-            });
-            // Keep the first and latest checkpoints as the chart thins out.
-            let mut stride = 10;
-            let result = trainer.run(schedule, cancel, |p| {
-                let mut trace = trace.lock().unwrap();
-                let points = &mut trace.points;
-                let sample =
-                    |p: &Progress| p.iterations == 1 || p.iterations.is_multiple_of(stride);
-                if points.last().is_some_and(|last| !sample(last)) {
-                    points.pop();
+            let train = |i: usize, input, method| {
+                let trainer = if share {
+                    Trainer::with_suit_sharing(input, cancel)
+                } else {
+                    Trainer::new(input, cancel)
+                }?;
+                trace.lock().unwrap().runs[i].memory = Some(Memory {
+                    mode: trainer.storage_mode(),
+                    learned: trainer.payload_bytes(),
+                    estimate: trainer.estimated_bytes(),
+                });
+                // Keep the first and latest checkpoints as the chart thins out.
+                let mut stride = 10;
+                trainer.run(method, cancel, |p| {
+                    let mut trace = trace.lock().unwrap();
+                    let points = &mut trace.runs[i].points;
+                    let sample =
+                        |p: &Progress| p.iterations == 1 || p.iterations.is_multiple_of(stride);
+                    if points.last().is_some_and(|last| !sample(last)) {
+                        points.pop();
+                    }
+                    if points.len() == 128 {
+                        stride *= 2;
+                        points.retain(|p| p.iterations == 1 || p.iterations.is_multiple_of(stride));
+                    }
+                    points.push(p);
+                })
+            };
+            let Some(second) = second else {
+                return train(0, spot, schedule).map(Report::new).map(Reply::Solved);
+            };
+            for (i, method) in [schedule, second].into_iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Cancelled. No results kept.".into());
                 }
-                if points.len() == 128 {
-                    stride *= 2;
-                    points.retain(|p| p.iterations == 1 || p.iterations.is_multiple_of(stride));
-                }
-                points.push(p);
-            })?;
-            Ok(Reply::Solved(Report::new(result)))
+                let input = spot.clone();
+                trace.lock().unwrap().runs[i].started = Some(Instant::now());
+                ctx.request_repaint();
+                let start = Instant::now();
+                let result = train(i, input, method);
+                let elapsed = start.elapsed();
+                let opening = result.map(Opening::from_outcome);
+                trace.lock().unwrap().runs[i].finished = Some((elapsed, opening));
+            }
+            Ok(Reply::Methods)
         })
     }
 
