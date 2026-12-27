@@ -82,12 +82,12 @@ impl Draft {
             ),
             (("OOP bets (% pot)", oop), ("IP bets (% pot)", ip)),
             (
-                ("Rake (%)", &mut self.rate),
-                ("Cap (bb) · optional", &mut self.cap),
+                ("Rake (%)", &mut self.options.rate),
+                ("Cap (bb) · optional", &mut self.options.cap),
             ),
             (
-                ("Target (% pot)", &mut self.target),
-                ("Max rounds", &mut self.rounds),
+                ("Target (% pot)", &mut self.options.target),
+                ("Max rounds", &mut self.options.rounds),
             ),
         ] {
             field(rect(x, y, half, 30.), a, left, false);

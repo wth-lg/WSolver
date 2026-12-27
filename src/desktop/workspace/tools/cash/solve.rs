@@ -22,11 +22,16 @@ pub(super) struct Draft {
     pub pot: String,
     pub stack: String,
     pub bets: [String; 2],
+    pub options: Options,
+    pub schedule: Schedule,
+}
+
+#[derive(Clone)]
+pub(super) struct Options {
     pub rate: String,
     pub cap: String,
     pub rounds: String,
     pub target: String,
-    pub schedule: Schedule,
 }
 
 impl Default for Draft {
@@ -39,10 +44,7 @@ impl Default for Draft {
             pot: spot.pot.to_string(),
             stack: spot.stack.to_string(),
             bets: ["100".into(), String::new()],
-            rate: "5".into(),
-            cap: "1".into(),
-            rounds: spot.max_iterations.to_string(),
-            target: spot.target_exploitability.to_string(),
+            options: Options::new(spot.max_iterations, spot.target_exploitability.to_string()),
             schedule: Schedule::Stock,
         }
     }
@@ -115,6 +117,43 @@ fn sizes(text: &str, seat: &str) -> Result<Vec<f32>, String> {
     Ok(sizes)
 }
 
+impl Options {
+    pub fn new(rounds: u32, target: String) -> Self {
+        Self {
+            rate: "5".into(),
+            cap: "1".into(),
+            rounds: rounds.to_string(),
+            target,
+        }
+    }
+
+    pub fn configure(&self, spot: &mut Spot) -> Result<(Rake, String), String> {
+        spot.target_exploitability = number(&self.target, "the mean gain target")?;
+        if spot.target_exploitability < 0. {
+            return Err("Target gain must be zero or more.".into());
+        }
+        spot.max_iterations = self
+            .rounds
+            .trim()
+            .parse()
+            .ok()
+            .filter(|n| (1..=100_000).contains(n))
+            .ok_or("Choose 1 to 100,000 rounds per run.")?;
+        let cap = (!self.cap.trim().is_empty())
+            .then(|| number(&self.cap, "rake cap"))
+            .transpose()?;
+        let rate = number(&self.rate, "rake percentage")?;
+        let rake = Rake::new(rate, cap)?;
+        let rule = match cap {
+            Some(0.) => "No fee  ·  0 bb cap".into(),
+            _ if rate == 0. => "No fee  ·  0% rake".into(),
+            Some(cap) => format!("{rate}% rake  ·  {cap} bb cap"),
+            None => format!("{rate}% rake  ·  No cap"),
+        };
+        Ok((rake, rule))
+    }
+}
+
 impl Draft {
     fn compare(
         &self,
@@ -139,31 +178,10 @@ impl Draft {
         ip.bet = sizes(&self.bets[1], "IP")?;
         spot.river_ip = Some(ip);
         spot.river.bet = sizes(&self.bets[0], "OOP")?;
-        spot.target_exploitability = number(&self.target, "the mean gain target")?;
-        if spot.target_exploitability < 0. {
-            return Err("Target gain must be zero or more.".into());
-        }
-        spot.max_iterations = self
-            .rounds
-            .trim()
-            .parse()
-            .ok()
-            .filter(|n| (1..=100_000).contains(n))
-            .ok_or("Choose 1 to 100,000 rounds per run.")?;
+        let (rake, rule) = self.options.configure(&mut spot)?;
         spot.threads = 1;
         spot.max_memory_mb = 64;
         spot.max_seconds = Some(15.);
-        let cap = (!self.cap.trim().is_empty())
-            .then(|| number(&self.cap, "rake cap"))
-            .transpose()?;
-        let rate = number(&self.rate, "rake percentage")?;
-        let rake = Rake::new(rate, cap)?;
-        let rule = match cap {
-            Some(0.) => "No fee  ·  0 bb cap".into(),
-            _ if rate == 0. => "No fee  ·  0% rake".into(),
-            Some(cap) => format!("{rate}% rake  ·  {cap} bb cap"),
-            None => format!("{rate}% rake  ·  No cap"),
-        };
         let mut trainer = Trainer::new(spot)?;
         // The native tree can merge, omit or turn an oversized bet into a shove.
         let tree = trainer.tree();
