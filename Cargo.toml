@@ -1,12 +1,13 @@
 [package]
 name = "wsolver"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.95"
 default-run = "wsolver"
 
 [dependencies]
 chop-solver = "=0.7.0"
+eframe = { version = "=0.38.1", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11"] }
 rayon = "1"
 serde = "1"
 serde_ignored = "0.1"
