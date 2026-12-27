@@ -1,0 +1,15 @@
+{
+  "max_seconds": 30,
+  "requests": [
+    { "hand_index": 0, "decision_index": 0,
+      "assumptions": { "oop_range": "77,22,AQ", "ip_range": "AK,AJ,TT" } },
+    { "hand_index": 0, "decision_index": 1,
+      "assumptions": { "oop_range": "77,22,AQ", "ip_range": "AK,AJ,TT" } },
+    { "hand_index": 2, "decision_index": 4,
+      "assumptions": { "oop_range": "88,77,66,55", "ip_range": "Q8s,KJs,AJs", "target_exploitability": 0.1, "threads": 1 } },
+    { "hand_index": 1, "decision_index": 0,
+      "assumptions": { "oop_range": "AA", "ip_range": "88" } },
+    { "hand_index": 2, "decision_index": 4,
+      "assumptions": { "oop_range": "88", "ip_range": "Q8s" } }
+  ]
+}
