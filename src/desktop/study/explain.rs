@@ -1,4 +1,5 @@
-//! A single selected holding against the opponent's range on this line.
+//! Inspect live holdings against the opponent's range on this line.
+mod comparison;
 mod odds;
 use super::*;
 use odds::Odds;
@@ -17,18 +18,23 @@ use wsolver::{
 
 pub(super) struct Explanation {
     selection: (usize, usize),
+    primary: EquityJob,
+    comparison: Option<comparison::View>,
+}
+
+struct EquityJob {
     cancel: Arc<AtomicBool>,
     rx: Receiver<Result<Odds, String>>,
     answer: Option<Result<Odds, String>>,
 }
 
-impl Drop for Explanation {
+impl Drop for EquityJob {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
 }
 
-impl Explanation {
+impl EquityJob {
     fn start(ctx: &Context, study: &Study, index: usize, selected: usize) -> Self {
         let solved = study.solved.clone();
         let board = study.board.clone();
@@ -47,7 +53,6 @@ impl Explanation {
             }
         });
         Self {
-            selection: (index, selected),
             cancel,
             rx,
             answer: None,
@@ -74,12 +79,11 @@ impl Session {
     pub(super) fn explain(&mut self, ui: &Ui, note: Rect) {
         let open = rect(note.right() - 116., note.top() + 6., 108., 28.);
         if button(ui, open, "Explain hand", None) {
-            self.explanation = Some(Explanation::start(
-                ui.ctx(),
-                &self.study,
-                self.node,
-                self.selected,
-            ));
+            self.explanation = Some(Explanation {
+                selection: (self.node, self.selected),
+                primary: EquityJob::start(ui.ctx(), &self.study, self.node, self.selected),
+                comparison: None,
+            });
         }
         let Some(view) = &mut self.explanation else {
             return;
@@ -88,15 +92,55 @@ impl Session {
             self.explanation = None;
             return;
         }
-        view.poll(ui.ctx());
+        view.primary.poll(ui.ctx());
         let node = &self.study.decisions[self.node];
         let hand = &node.hands[self.selected];
         let modal = Modal::new(Id::unique("explain hand"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(18))
             .backdrop_color(Color32::from_black_alpha(190))
             .show(ui.ctx(), |ui| {
-                let (_, r) = ui.allocate_space(vec2(846., 526.));
-                let p = r.min;
+                let (_, r) = ui.allocate_space(vec2(846., 578.));
+                let bar = r.min;
+                let comparing = view.comparison.is_some();
+                if button(
+                    ui,
+                    rect(bar.x, bar.y, 126., 36.),
+                    "Explanation",
+                    (!comparing).then_some(MINT),
+                ) {
+                    view.comparison = None;
+                }
+                if node.hands.len() > 1 {
+                    if button(
+                        ui,
+                        rect(bar.x + 134., bar.y, 146., 36.),
+                        "Compare hands",
+                        comparing.then_some(MINT),
+                    ) && !comparing
+                    {
+                        view.comparison =
+                            Some(comparison::View::new(ui.ctx(), &self.study, view.selection));
+                    }
+                } else {
+                    label(
+                        ui,
+                        bar + vec2(144., 18.),
+                        "Only one live hand with EVs here",
+                        14.,
+                        MUTED,
+                    );
+                }
+                if button(ui, rect(r.right() - 90., bar.y, 90., 36.), "Close", None) {
+                    return true;
+                }
+                if comparing != view.comparison.is_some() {
+                    ui.ctx().request_discard("Switch hand explanation");
+                }
+                let p = bar + vec2(0., 52.);
+                if let Some(other) = &mut view.comparison {
+                    other.show(ui, p, &self.study, view.selection, &view.primary);
+                    return false;
+                }
                 for (i, c) in hand.cards.iter().enumerate() {
                     card(ui, rect(p.x + 53. * i as f32, p.y, 46., 66.), *c);
                 }
@@ -110,7 +154,11 @@ impl Session {
                     card(ui, rect(p.x + 458. + 53. * i as f32, p.y, 46., 66.), *c);
                 }
                 price(ui, rect(p.x, p.y + 88., 410., 182.), &self.study, self.node);
-                equity(ui, rect(p.x, p.y + 282., 410., 244.), view.answer.as_ref());
+                equity(
+                    ui,
+                    rect(p.x, p.y + 282., 410., 244.),
+                    view.primary.answer.as_ref(),
+                );
                 choices(
                     ui,
                     rect(p.x + 424., p.y + 88., 422., 438.),
@@ -118,12 +166,7 @@ impl Session {
                     node,
                     hand,
                 );
-                button(
-                    ui,
-                    rect(r.right() - 90., p.y + 12., 90., 40.),
-                    "Close",
-                    None,
-                )
+                false
             });
         if modal.inner || modal.should_close() {
             self.explanation = None;
@@ -154,19 +197,36 @@ fn amount(ui: &Ui, p: Pos2, name: &str, amount: f32) {
     );
 }
 
+struct CallPrice {
+    cost: f32,
+    share: f64,
+    ends_betting: bool,
+}
+
+fn call_price(study: &Study, index: usize) -> Option<CallPrice> {
+    let node = &study.decisions[index];
+    let column = node.actions.iter().position(|a| a.kind == Kind::Call)?;
+    let cost = node.actions[column].amount;
+    Some(CallPrice {
+        cost,
+        share: f64::from(cost) / f64::from(node.pot + cost),
+        ends_betting: study.solved.tree().decisions()[index].choices[column].next == Next::Showdown,
+    })
+}
+
 fn price(ui: &Ui, r: Rect, study: &Study, index: usize) {
     ui.painter().rect_filled(r, 12, WELL);
     let node = &study.decisions[index];
     let native = &study.solved.tree().decisions()[index];
     let p = r.min + vec2(18., 25.);
     amount(ui, p, "Pot now", node.pot);
-    let (title, note) = if let Some(i) = node.actions.iter().position(|a| a.kind == Kind::Call) {
-        let cost = node.actions[i].amount;
+    let (title, note) = if let Some(call) = call_price(study, index) {
+        let cost = call.cost;
         let pot = node.pot + cost;
         amount(ui, p + vec2(130., 0.), "Extra to call", cost);
         amount(ui, p + vec2(260., 0.), "Pot if called", pot);
-        let share = percent(f64::from(cost) / f64::from(pot));
-        if native.choices[i].next == Next::Showdown {
+        let share = percent(call.share);
+        if call.ends_betting {
             (
                 format!("Break-even share   {share}"),
                 format!(
@@ -270,7 +330,8 @@ fn equity(ui: &Ui, r: Rect, answer: Option<&Result<Odds, String>>) {
     paragraph(ui, r.shrink(18.).with_min_y(p.y + 122.), text, MUTED);
 }
 
-fn delta(x: f32) -> String {
+fn delta(x: impl Into<f64>) -> String {
+    let x = x.into();
     if x == 0. {
         "0".into()
     } else if x.abs() < 0.00001 || x.abs() >= 1e5 {
@@ -280,14 +341,18 @@ fn delta(x: f32) -> String {
     }
 }
 
+fn target_met(study: &Study) -> bool {
+    study.stopped == Stop::Target
+        && study.gap <= study.solved.tree().spot().target_exploitability.into()
+}
+
 fn choices(ui: &Ui, r: Rect, study: &Study, node: &Decision, hand: &Hand) {
     ui.painter().rect_filled(r, 12, WELL);
     let inner = r.shrink(20.);
     let p = inner.min + vec2(0., 9.);
     heading(ui, p, "How the model plays", 19., TEXT);
     right(ui, pos2(inner.right(), p.y), "No rake", 14., MUTED);
-    let met = study.stopped == Stop::Target
-        && study.gap <= study.solved.tree().spot().target_exploitability.into();
+    let met = target_met(study);
     let tip = if met {
         "Frequency tells you how often the model chooses an action. Equity is your share of the pot. EV is the average net payoff from the start of this street."
     } else {
