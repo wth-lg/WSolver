@@ -103,6 +103,23 @@ impl Draft {
         }
     }
 
+    pub const BLOCKERS: usize = 3;
+
+    pub fn blockers() -> Self {
+        Self {
+            preset: Some(Self::BLOCKERS),
+            seats: [("12", "AcAh,7d2c"), ("8", "7c2d,KcKs"), ("15", "9s9c,8h8d")]
+                .map(|(stack, range)| Player {
+                    stack: stack.into(),
+                    range: range.into(),
+                })
+                .into(),
+            ante: "1".into(),
+            raises: String::new(),
+            ..Self::preset(1)
+        }
+    }
+
     pub fn wide() -> Self {
         Self {
             seats: [11, 16, 21]

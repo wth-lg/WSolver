@@ -16,6 +16,7 @@ type Reply = Result<(Analysis, Option<study::Offer>), String>;
 pub(super) struct Grader {
     pub(super) ranges: [String; 2],
     result: Option<Reply>,
+    retry: Option<session::retry::Single>,
     job: Option<Receiver<Reply>>,
     retired: bool,
     demo: bool,
@@ -27,6 +28,18 @@ impl Grader {
     pub fn invalidate(&mut self) {
         self.result = None;
         self.retired = true;
+        self.retry = None;
+    }
+
+    pub fn retry(&mut self, ctx: &Context, records: &[Record], selected: usize) -> bool {
+        let (Some(retry), Some(Ok((result, _)))) = (&mut self.retry, &self.result) else {
+            return false;
+        };
+        if retry.show(ctx, result, &records[selected]) {
+            self.retry = None;
+            ctx.request_discard("Return to the graded decision");
+        }
+        true
     }
 
     pub fn reset(&mut self, demo: bool) {
@@ -109,7 +122,12 @@ impl Grader {
         let x = r.left();
         let y = r.top();
         let w = r.width();
-        heading(ui, pos2(x, y + 15.), "Decision analysis", 20., TEXT);
+        let title = if self.demo {
+            "Sample hand"
+        } else {
+            "Decision analysis"
+        };
+        heading(ui, pos2(x, y + 15.), title, 20., TEXT);
         let frame = &hand.streets[cursor.street];
         let Some((index, d)) = review
             .decisions
@@ -214,7 +232,8 @@ impl Grader {
                 btn.with_max_x(btn.center().x - 4.),
                 "Grade decision",
                 Some(MINT),
-            ) {
+            ) && !repeating(ui)
+            {
                 self.start(ui.ctx(), d);
                 ui.ctx().request_repaint();
             }
@@ -232,12 +251,49 @@ impl Grader {
         let body = r.with_min_y(y + 308.);
         match &mut self.result {
             Some(Ok((result, offer))) => {
-                report(ui, body, result);
+                if report(ui, body, result) && !repeating(ui) {
+                    self.retry = Some(session::retry::Single::default());
+                    ui.ctx().request_discard("Hide the recorded decision");
+                }
                 return offer.as_mut();
             }
             Some(Err(e)) => {
                 heading(ui, body.min + vec2(0., 11.), "Check ranges", 17., CORAL);
                 paragraph(ui, body.with_min_y(body.top() + 34.), e, MUTED);
+            }
+            None if self.demo && index == example().decision_index => {
+                let price = d.observed.to_call_bb;
+                let pot = d.pot_before_bb;
+                let total = price + pot;
+                heading(
+                    ui,
+                    body.min + vec2(0., 11.),
+                    format!("Call {price} bb into {pot} bb?"),
+                    18.,
+                    TEXT,
+                );
+                paragraph(
+                    ui,
+                    body.with_min_y(body.top() + 33.),
+                    format!(
+                        "You hold Pine’s eights. A call ends betting. To break even vs folding with no rake, win {price} ÷ {total} = {:.0}% of the time. Count each tie as half a win.",
+                        100. * price / total
+                    ),
+                    TEXT,
+                );
+                heading(
+                    ui,
+                    body.min + vec2(0., 126.),
+                    "Grade the recorded fold",
+                    16.,
+                    MINT,
+                );
+                paragraph(
+                    ui,
+                    body.with_min_y(body.top() + 147.),
+                    "The ranges above are editable assumptions. Grade decision compares expected values (EV) using recorded sizes and half-pot bets and raises. Target gap 0.1% of pot. Up to 2,000 iterations or 15 s.",
+                    MUTED,
+                );
             }
             None => {
                 heading(ui, body.min + vec2(0., 11.), "How this works", 16., TEXT);
@@ -301,7 +357,7 @@ pub(super) fn range_input(
     }
 }
 
-fn report(ui: &mut Ui, r: Rect, result: &Analysis) {
+fn report(ui: &mut Ui, r: Rect, result: &Analysis) -> bool {
     let x = r.left();
     let y = r.top();
     let w = r.width();
@@ -348,6 +404,7 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) {
                 reason,
                 MUTED,
             );
+            false
         }
         Grade::Graded {
             actions,
@@ -355,7 +412,7 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) {
             ev_loss_bb,
             ..
         } => {
-            heading(ui, pos2(x, y + 12.), "EV loss", 17., TEXT);
+            heading(ui, pos2(x, y + 12.), "Model EV loss", 17., TEXT);
             let loss = if *ev_loss_bb > 0. && *ev_loss_bb < 0.001 {
                 "<0.001".to_owned()
             } else {
@@ -368,15 +425,17 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) {
                 22.,
                 if *ev_loss_bb > 0.001 { GOLD } else { MINT },
             );
-            label(ui, pos2(x, y + 46.), "Action", 13., MUTED);
-            right(ui, pos2(r.right() - 88., y + 46.), "Frequency", 13., MUTED);
-            right(ui, pos2(r.right(), y + 46.), "EV · bb", 13., MUTED);
-            let list = r.with_min_y(y + 63.).with_max_y(r.bottom() - 75.);
+            label(ui, pos2(x, y + 40.), "Action", 13., MUTED);
+            right(ui, pos2(r.right() - 88., y + 40.), "Frequency", 13., MUTED);
+            right(ui, pos2(r.right(), y + 40.), "EV · bb", 13., MUTED);
+            let list = r.with_min_y(y + 50.).with_max_y(r.bottom() - 116.);
+            let step = (list.height() / actions.len() as f32).clamp(24., 32.);
             let mut child = ui.new_child(UiBuilder::new().id_salt("grade mix").max_rect(list));
             child.shrink_clip_rect(list);
             ScrollArea::vertical().show(&mut child, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
                 for (i, a) in actions.iter().enumerate() {
-                    let (_, row) = ui.allocate_space(vec2(w - 8., 30.));
+                    let (_, row) = ui.allocate_space(vec2(w - 8., step));
                     let col = match a.kind {
                         Kind::Call | Kind::Check => MINT,
                         Kind::Fold => BLUE,
@@ -414,6 +473,18 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) {
                     );
                 }
             });
+            let end = (list.top() + actions.len() as f32 * step).min(list.bottom());
+            let retry = rect(x, end + 7., w, 38.);
+            if r.bottom() - retry.bottom() >= 150. {
+                paragraph(
+                    ui,
+                    r.with_min_y(retry.bottom() + 16.)
+                        .with_max_y(r.bottom() - 65.),
+                    "EV loss compares the recorded choice with the best action for these cards in this model. Cash results and Session scores stay separate.",
+                    MUTED,
+                );
+            }
+            button(ui, retry, "Try this decision", Some(MINT))
         }
     }
 }
