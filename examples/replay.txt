@@ -1,0 +1,54 @@
+PokerStars Hand #101: Hold'em No Limit ($0.05/$0.10 USD) - 2026/01/01 12:00:00 ET
+Table 'Willow' 6-max Seat #4 is the button
+Seat 1: Blue Bird ($10 in chips)
+Seat 3: River ($10 in chips)
+Seat 4: Hero ($10 in chips)
+Blue Bird: posts small blind $0.05
+River: posts big blind $0.10
+*** HOLE CARDS ***
+Dealt to Hero [As Kd]
+Hero: raises $0.20 to $0.30
+Blue Bird: calls $0.25
+River: calls $0.20
+*** FLOP *** [Ac 7h 2s]
+Blue Bird: checks
+River: bets $0.40
+Hero: raises $0.60 to $1
+Blue Bird: folds
+River: calls $0.60
+*** TURN *** [Ac 7h 2s] [4d]
+River: checks
+Hero: checks
+*** RIVER *** [Ac 7h 2s 4d] [Kh]
+River: checks
+Hero: bets $1.50
+River: calls $1.50
+*** SHOW DOWN ***
+Hero: shows [As Kd] (two pair, Aces and Kings)
+River: mucks hand
+Hero collected $5.65 from pot
+*** SUMMARY ***
+Total pot $5.90 | Rake $0.25
+Board [Ac 7h 2s 4d Kh]
+Seat 1: Blue Bird (small blind) folded on the Flop
+Seat 3: River (big blind) mucked [Ad Qd]
+Seat 4: Hero (button) showed [As Kd] and won ($5.65) with two pair, Aces and Kings
+
+PokerStars Hand #102: Hold'em No Limit ($0.05/$0.10 USD) - 2026/01/01 12:01:00 ET
+Table 'Willow' 2-max Seat #1 is the button
+Seat 1: Hero ($10 in chips)
+Seat 2: Oak ($10 in chips)
+Hero: posts small blind $0.05
+Oak: posts big blind $0.10
+*** HOLE CARDS ***
+Dealt to Hero [8d 8s]
+Hero: raises $0.20 to $0.30
+Oak: raises $0.60 to $0.90
+Hero: folds
+Uncalled bet ($0.60) returned to Oak
+Oak collected $0.60 from pot
+Oak: doesn't show hand
+*** SUMMARY ***
+Total pot $0.60 | Rake $0
+Seat 1: Hero (button) (small blind) folded before Flop
+Seat 2: Oak (big blind) collected ($0.60)
