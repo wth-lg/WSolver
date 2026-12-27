@@ -85,6 +85,9 @@ fn check_metric(pct: f64) -> Result<(), String> {
     if !pct.is_finite() {
         return Err("could not measure exploitability, check range weights and pot size".into());
     }
+    if pct < 0. {
+        return Err("Cannot resolve a nonnegative gap at solver precision. Try a looser target or check for tiny weights and nearly blocked ranges.".into());
+    }
     Ok(())
 }
 
@@ -169,8 +172,24 @@ pub fn solve_with_estimate(mut spot: Spot) -> Result<(Estimate, Solution), Strin
         if spot.lines.is_empty() {
             spot.lines.push(vec![]);
         }
-        let solution = chop_solver::solve::solve(&spot)?;
-        check_metric(solution.exploitability_pct)?;
+        let mut solution = chop_solver::solve::solve(&spot)?;
+        // Only check, check, showdown has three nodes from a street start.
+        // A prior check leaves two. A prior bet can leave three (fold/call).
+        // Count the full tree since the requested reports can omit decisions.
+        let check_only = matches!((spot.after.len(), solution.tree_nodes), (0, 3) | (1, 2));
+        if check_only {
+            // No alternative action means exactly zero gain. The native f32
+            // payoffs can fail to sum to the pot. Reject residuals as large as
+            // one Study display unit (0.001% pot), regardless of the target.
+            let gap = solution.exploitability_pct;
+            if !gap.is_finite() || gap.abs() >= 0.001 {
+                return Err("The measured gap is inconsistent with a forced river. Check for tiny weights or nearly blocked ranges.".into());
+            }
+            solution.exploitability_pct = 0.;
+            solution.stopped = Stop::Target;
+        } else {
+            check_metric(solution.exploitability_pct)?;
+        }
         Ok((estimate, solution))
     })
 }
@@ -193,5 +212,37 @@ pub fn three(mut spot: ThreeSpot) -> Result<ThreeSolution, String> {
     let solution = pool(spot.threads, &mut spot.max_seconds)?
         .install(|| chop_solver::three::solve::solve_three(&spot))?;
     check_metric(solution.exploitability_pct)?;
+    for gain in solution.gains_pct {
+        check_metric(gain)?;
+    }
     Ok(solution)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forced_river_checks_and_facing_a_bet_can_both_have_three_nodes() {
+        let mut spot: Spot = from_json(
+            br#"{
+            "board":"Qs 9h 4d 2c 7s", "pot":10, "stack":36,
+            "oop_range":"KK,JJ:0.3,QT:0.5", "ip_range":"22,QQ:0.7,JJ,AKs",
+            "river":{"bet":[], "allin":false}, "target_exploitability":0, "max_iterations":1
+        }"#,
+        )
+        .unwrap();
+        let checked = solve(spot.clone()).unwrap();
+        assert_eq!(checked.exploitability_pct, 0.);
+        assert_eq!(checked.stopped, Stop::Target);
+
+        spot.after = vec!["check".into()];
+        assert_eq!(solve(spot.clone()).unwrap().exploitability_pct, 0.);
+
+        spot.after = vec!["bet:10".into()];
+        let facing = solve(spot).unwrap();
+        assert_eq!(facing.tree_nodes, checked.tree_nodes);
+        assert!(facing.exploitability_pct > 0.);
+        assert_eq!(facing.stopped, Stop::Iterations);
+    }
 }
