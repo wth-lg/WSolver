@@ -1,11 +1,11 @@
 //! A draft holds indices into this import. Only confirmation creates requests.
 mod view;
 use super::*;
-use chop_solver::{
-    range::{Combo, parse_range},
-    tree::Kind,
+use chop_solver::range::{Combo, parse_range};
+use history::{
+    analysis::{WagerIssue, wager_issue},
+    review::{Position, Reason},
 };
-use history::review::Position;
 
 const STREETS: [Street; 3] = [Street::Flop, Street::Turn, Street::River];
 
@@ -82,7 +82,11 @@ impl Preview {
                 } else if queue.index(hand, i).is_some() {
                     Some("Already queued")
                 } else {
-                    wager_issue(d)
+                    wager_issue(d).map(|issue| match issue {
+                        WagerIssue::OverStack => "Over effective stack",
+                        WagerIssue::Precision => "Solver precision limit",
+                        WagerIssue::Raises => "Too many raises",
+                    })
                 };
                 rows.push(Row {
                     hand,
@@ -96,18 +100,22 @@ impl Preview {
                 let reason = match review {
                     None => "Replay error",
                     Some(_) if filter.repeated(hand) => "Duplicate hand",
-                    Some(r)
-                        if r.omissions
-                            .iter()
-                            .any(|o| o.reason == history::review::Reason::NoPostflop) =>
+                    Some(r) => match r
+                        .omissions
+                        .iter()
+                        .find(|o| o.street == street || o.reason == Reason::NoPostflop)
+                        .map(|o| o.reason)
                     {
-                        "Preflop only"
-                    }
-                    Some(r) if r.omissions.iter().any(|o| o.street == street) => {
-                        "Unsupported street"
-                    }
-                    Some(_) if filter.targets_action() => "No matching hero action",
-                    _ => "No hero choice here",
+                        Some(Reason::NoPostflop) => "Preflop only",
+                        Some(Reason::NoDealtHero) => "No dealt cards",
+                        Some(Reason::HeroFolded) => "Already folded",
+                        Some(Reason::MultiwayAtStreetStart) => "Multiway street",
+                        Some(Reason::MissingPrice) => "Missing price",
+                        Some(Reason::EffectiveAllIn) => "Unsupported all-in",
+                        Some(Reason::RaiseLimit) => "Too many raises",
+                        None if filter.targets_action() => "No matching hero action",
+                        None => "No hero choice here",
+                    },
                 };
                 rows.push(Row {
                     hand,
@@ -152,27 +160,13 @@ impl Preview {
     }
 }
 
-fn wager_issue(d: &Decision) -> Option<&'static str> {
-    let mut wagers = 0;
-    for action in d.line.iter().chain([&d.observed]) {
-        if action.to_bb > d.stack_start_bb {
-            return Some("Over effective stack");
-        }
-        if matches!(action.kind, Kind::Bet | Kind::Raise | Kind::AllIn) {
-            wagers += 1;
-        }
-    }
-    // The analysis menu permits the opening bet and up to two raises.
-    (wagers > 3).then_some("Too many raises")
-}
-
 // analysis::grade checks the exact hero combo and a compatible opponent again at solve time.
 fn range_issue(d: &Decision, ranges: &[Vec<Combo>; 2]) -> Option<&'static str> {
     let seat = usize::from(d.hero == Position::Ip);
     let cards = d.hero_cards.each_ref().map(|s| parse_card(s).unwrap());
     let Some(hero) = ranges[seat]
         .iter()
-        .find(|h| cards.iter().all(|&c| h.holds(c)))
+        .find(|h| h.weight > 0. && cards.iter().all(|&c| h.holds(c)))
     else {
         return Some(["Outside OOP range", "Outside IP range"][seat]);
     };
