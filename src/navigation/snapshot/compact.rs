@@ -8,16 +8,11 @@ use crate::{
     equity::{runouts::Runouts, sweep::Board},
     navigation::CompactInfo,
     postflop::{
-        Layout, NodeKind, Progress,
+        Layout, NodeKind, Progress, Trainer,
         sharing::{Mode, Plan},
         update::Schedule,
     },
 };
-use chop_solver::{
-    cards::{card_name, parse_board},
-    range::parse_range,
-};
-use std::fmt::Write;
 
 const FORMAT: u16 = 2;
 // Bump on changes to discounting, reach units, measurement or storage semantics.
@@ -208,55 +203,16 @@ impl Projection {
     }
 
     fn new(tree: &Tree, requested: Mode, estimated: usize) -> Result<Self, String> {
-        let mut spot = tree.spot().clone();
+        let spot = tree.spot();
         if estimated > spot.max_memory_mb << 20 {
             return Err("compact snapshot exceeds max_memory_mb".into());
         }
-        if spot.pot < 1e-6 || spot.max_seconds.is_some_and(|t| !t.is_finite() || t <= 0.) {
-            return Err("unsupported compact pot or deadline".into());
+        if spot.max_seconds.is_some_and(|t| !t.is_finite() || t <= 0.) {
+            return Err("unsupported compact deadline".into());
         }
-        // Profile passes use unit-maximum weights. The trainer also builds
-        // its suit plan from these scaled weights for uniformly tiny ranges.
-        let cards = parse_board(&spot.board)?;
-        let mut initial = [vec![], vec![]];
-        for (row, text) in initial
-            .iter_mut()
-            .zip([&mut spot.oop_range, &mut spot.ip_range])
-        {
-            // Explicit exclusions are legal, but the trainer rejects nonzero
-            // decimals that the range parser would silently drop as zeros.
-            for raw in text
-                .split(',')
-                .filter_map(|s| s.split_once(':').map(|p| p.1))
-            {
-                if raw.trim().parse::<f32>() == Ok(0.)
-                    && raw
-                        .split(['e', 'E'])
-                        .next()
-                        .unwrap()
-                        .contains(|c| matches!(c, '1'..='9'))
-                {
-                    return Err("compact weight underflows f32".into());
-                }
-            }
-            let hands = parse_range(text, &cards)?;
-            let max = hands.iter().map(|h| h.weight).fold(0., f32::max);
-            if max < 1e-6 {
-                text.clear();
-            }
-            for h in hands {
-                let w = h.weight / max;
-                if w < 1e-12 {
-                    return Err("unsupported compact weight ratio".into());
-                }
-                row.push(w);
-                if max < 1e-6 {
-                    let [a, b] = h.cards.map(card_name);
-                    write!(text, "{a}{b}:{w},").unwrap();
-                }
-            }
-        }
-        let layout = Layout::new(spot)?;
+        let (layout, mut initial) = Trainer::prepare_layout(spot.clone(), || Ok(()))?;
+        Trainer::normalize_weights(&mut initial);
+        let cards = layout.board();
         let size = layout.estimate();
         let ranges = layout.ranges();
         let mut storage = Mode::Physical;
@@ -279,7 +235,7 @@ impl Projection {
         // Count the two report buffers, runout plans and learned arrays.
         let mut overhead = extra
             + size.template_bytes
-            + Runouts::estimate(&cards, ranges)?
+            + Runouts::estimate(cards, ranges)?
             + workspace_bytes(&layout)
             + ranges.into_iter().map(size_of_val).sum::<usize>();
         for d in tree.decisions() {
@@ -302,7 +258,7 @@ impl Projection {
             physical: size.payload_bytes,
             nodes: size.physical_nodes,
             initial,
-            board: Board::new(&cards, ranges)?,
+            board: Board::new(cards, ranges)?,
         })
     }
 
