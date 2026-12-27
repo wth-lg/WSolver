@@ -1,10 +1,11 @@
-//! Restricted no-limit preflop trees. Seats run clockwise from zero. All amounts
-//! use the same integer tick. A terminal closes preflop, even with chips behind.
-//! Supply ranks from a runout to settle it. There is no postflop play or rake.
+//! Restricted no-limit betting. Seats run clockwise from zero. All amounts
+//! use the same integer tick. [Tree] ends betting preflop. Use [streets::Tree]
+//! for later betting rounds. Supply ranks from a runout to settle without rake.
 
 pub mod deals;
 pub mod sampled;
 mod settlement;
+pub mod streets;
 pub mod train;
 pub use settlement::Settlement;
 
@@ -51,9 +52,9 @@ pub struct Game {
 pub enum Action {
     Fold,
     Check,
-    /// Includes a limp or a short all-in. The child's bets give the exact total.
+    /// Includes a limp or a short all-in. See the child's cumulative payments.
     Call,
-    /// Total after raising, including any posted blind and excluding ante.
+    /// Street total, including any blind and excluding ante. Also opens postflop.
     RaiseTo(u32),
 }
 
