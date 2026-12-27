@@ -1,3 +1,4 @@
+mod cash;
 mod preflop;
 mod shove;
 mod tournament;
@@ -11,6 +12,7 @@ enum Tool {
     Tournament,
     Preflop,
     Shove,
+    Cash,
 }
 
 #[derive(Default)]
@@ -19,18 +21,20 @@ pub(super) struct Tools {
     tournament: tournament::Tournament,
     preflop: preflop::Preflop,
     shove: shove::PushFold,
+    cash: cash::Cash,
 }
 
 impl Tools {
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let strip = body.with_max_y(body.top() + 26. + gap);
         let mut x = strip.left();
-        for (tool, name, width) in [
-            (Tool::Tournament, "Tournament ICM", 156.),
-            (Tool::Preflop, "Preflop", 102.),
-            (Tool::Shove, "Push / fold", 118.),
+        for (tool, name, text_width) in [
+            (Tool::Tournament, "Tournament ICM", 120.),
+            (Tool::Preflop, "Preflop", 66.),
+            (Tool::Shove, "Push / fold", 82.),
+            (Tool::Cash, "Cash river", 78.),
         ] {
-            let tab = rect(x, strip.top(), width, strip.height());
+            let tab = rect(x, strip.top(), text_width + 2. * gap, strip.height());
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool;
             response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
@@ -59,6 +63,7 @@ impl Tools {
             Tool::Preflop => {
                 "Heads-up chip EV in big blinds   ·   No limps, flat calls, postflop play or ICM."
             }
+            Tool::Cash => "Fixed river   ·   No raises   ·   Blank bet means check only.",
             Tool::Shove => {
                 "Two active seats   ·   Other stacks sit out. Ties restore the starting stacks."
             }
@@ -78,6 +83,7 @@ impl Tools {
             Tool::Tournament => self.tournament.show(ui, body, gap),
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
+            Tool::Cash => self.cash.show(ui, body, gap),
         }
     }
 }

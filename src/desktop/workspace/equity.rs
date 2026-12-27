@@ -120,7 +120,7 @@ impl Calculator {
                         equity::preflop::calculate(ranges, options.threads).map(Report::preflop)
                     }
                     Mode::Postflop => {
-                        equity::calculate(&board, ranges, options).map(Report::holdem)
+                        equity::calculate(&board, ranges, options).and_then(Report::holdem)
                     }
                     Mode::Omaha => {
                         omaha::calculate(&board, ranges, options).and_then(Report::omaha)
