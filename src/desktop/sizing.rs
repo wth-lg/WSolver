@@ -225,8 +225,11 @@ impl Editor {
             }
             paragraph(
                 ui,
-                rect(x, y + 374., r.width(), 74.),
-                "Separate bets with commas. Leave a field blank to skip it. A 3× raise over 5 bb makes it 15 bb total, leaving 10 bb to call. All-in adds a shove to bets and allowed raises. Sizes reaching the threshold of chips behind become all-ins. Matching sizes merge.",
+                rect(x, y + 368., r.width(), 80.),
+                "50 bets half the pot. Use geo to bet the same pot fraction on each street and go all-in by the river.\n\
+                 2.5x multiplies their total. 40% adds 40% of the pot after calling. 27bb sets your street total.\n\
+                 All-in adds a shove. Sizes reaching the threshold of chips behind become shoves. Equal sizes merge.\n\
+                 Raises below the last increase drop out unless all-in. Separate sizes with commas or leave a list blank.",
                 MUTED,
             );
         } else {
@@ -288,14 +291,14 @@ fn seat(ui: &mut Ui, r: Rect, sizes: &mut Sizes, i: usize) -> bool {
     changed |= super::field(
         ui,
         rect(x, y + 78., w, 36.),
-        "Bets (% of pot)",
+        "Bets   ·   50 or 50%, 9bb, geo",
         &mut sizes.bets,
         false,
     );
     changed |= super::field(
         ui,
         rect(x, y + 148., w, 36.),
-        "Raise to (× opponent’s total)",
+        "Raises   ·   2.5 or 2.5x, 40%, 27bb",
         &mut sizes.raises,
         false,
     );
