@@ -15,6 +15,7 @@
 
 mod plan;
 mod prizes;
+pub mod streets;
 mod sweep;
 
 pub use prizes::{PrizeOptions, PrizeReport, settle_prizes, solve_prizes};
