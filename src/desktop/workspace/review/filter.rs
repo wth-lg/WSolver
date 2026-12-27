@@ -116,6 +116,7 @@ pub(super) struct Hit {
 #[derive(Default)]
 pub(super) struct Filter {
     keys: Vec<Key>,
+    pub marks: annotations::Book,
     pub hits: Vec<Hit>,
     query: String,
     labels: Vec<String>,
