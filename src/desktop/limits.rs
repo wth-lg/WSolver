@@ -1,7 +1,7 @@
 //! Manual estimates use the same bounded tree as Solve, without training.
 use super::{
     fields,
-    model::{Limits, Setup, Storage},
+    model::{Compact, Limits, Setup, Storage, schedule_name},
     paint::*,
 };
 use eframe::egui::*;
@@ -33,6 +33,8 @@ struct Draft {
     seconds: String,
     memory: String,
     storage: Storage,
+    compact: bool,
+    schedule: Compact,
     share: bool,
     preview: Preview,
 }
@@ -44,6 +46,8 @@ impl From<Limits> for Draft {
             seconds: limits.max_seconds.to_string(),
             memory: limits.max_memory_mb.to_string(),
             storage: limits.storage,
+            compact: limits.compact.is_some(),
+            schedule: limits.compact.unwrap_or(Compact::Stock),
             share: limits.isomorphism,
             preview: Preview::Idle,
         }
@@ -150,6 +154,23 @@ impl Panel {
     }
 }
 
+fn choices<T: Copy + Eq>(ui: &Ui, row: Rect, current: &mut T, options: &[(T, &str)]) -> bool {
+    let step = (row.width() + 8.) / options.len() as f32;
+    let before = *current;
+    for (i, &(option, title)) in options.iter().enumerate() {
+        let area = rect(
+            row.left() + i as f32 * step,
+            row.top(),
+            step - 8.,
+            row.height(),
+        );
+        if button(ui, area, title, (option == before).then_some(MINT)) {
+            *current = option;
+        }
+    }
+    before != *current
+}
+
 impl Draft {
     fn limits(&self) -> Result<Limits, String> {
         let whole = |s: &str, name: &str| {
@@ -166,7 +187,12 @@ impl Draft {
             max_iterations: whole(&self.iterations, "iteration")?,
             max_seconds: whole(&self.seconds, "time")?,
             max_memory_mb: whole(&self.memory, "memory")?,
-            storage: self.storage,
+            storage: if self.compact {
+                Storage::F32
+            } else {
+                self.storage
+            },
+            compact: self.compact.then_some(self.schedule),
             isomorphism: self.share,
         };
         limits.validate()?;
@@ -185,14 +211,24 @@ impl Draft {
         ) {
             *self = Limits::default().into();
         }
+        let mut changed = choices(
+            ui,
+            rect(x + 205., y, 296., 32.),
+            &mut self.compact,
+            &[(false, "Native"), (true, "Compact solver")],
+        );
+        let compact = self.compact;
         label(
             ui,
-            pos2(x, y + 47.),
-            "More iterations can narrow the gap. Results are provisional if the solver misses your target.",
+            pos2(x, y + 49.),
+            if compact {
+                "Compact uses f32 only. Choose Native for What if? locks or to save solved results."
+            } else {
+                "Native supports What if? locks and saved results. Switching to the compact solver selects f32."
+            },
             14.,
             MUTED,
         );
-        let mut changed = false;
         for (i, (title, value)) in [
             ("Iterations  ·  1–100,000", &mut self.iterations),
             ("Time  ·  1–60 seconds", &mut self.seconds),
@@ -212,50 +248,69 @@ impl Draft {
         label(
             ui,
             pos2(x, y + 152.),
-            "Time is checked after each iteration. Estimates, setup and reporting can add time.",
+            if compact {
+                "Time includes setup. If time runs out, Study can only show a fully measured strategy."
+            } else {
+                "Time is checked after each iteration. Estimates, setup and reporting can add time."
+            },
             14.,
             MUTED,
         );
 
         let col = x + 370.;
-        heading(ui, pos2(x, y + 196.), "Training tables", 16., TEXT);
-        heading(ui, pos2(col, y + 196.), "River suit symmetry", 16., TEXT);
-        for (i, (storage, title)) in [
-            (Storage::F32, "Standard · f32"),
-            (Storage::I16, "Compact · i16"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let area = rect(x + i as f32 * 178., y + 216., 170., 35.);
-            if button(ui, area, title, (self.storage == storage).then_some(MINT))
-                && self.storage != storage
-            {
-                self.storage = storage;
-                changed = true;
-            }
+        heading(
+            ui,
+            pos2(col, y + 196.),
+            if compact {
+                "Runout suit symmetry"
+            } else {
+                "River suit symmetry"
+            },
+            16.,
+            TEXT,
+        );
+        let row = rect(x, y + 216., 348., 35.);
+        if compact {
+            heading(ui, pos2(x, y + 196.), "Training schedule", 16., TEXT);
+            let options = [Compact::Stock, Compact::Hs15, Compact::Hs30]
+                .map(|s| (s, schedule_name(s.schedule())));
+            choices(ui, row, &mut self.schedule, &options);
+        } else {
+            heading(ui, pos2(x, y + 196.), "Training tables", 16., TEXT);
+            changed |= choices(
+                ui,
+                row,
+                &mut self.storage,
+                &[
+                    (Storage::F32, "Standard · f32"),
+                    (Storage::I16, "Reduced · i16"),
+                ],
+            );
         }
-        for (i, (share, title)) in [(true, "Share equivalent"), (false, "Keep separate")]
-            .into_iter()
-            .enumerate()
-        {
-            let area = rect(col + i as f32 * 178., y + 216., 170., 35.);
-            if button(ui, area, title, (self.share == share).then_some(MINT)) && self.share != share
-            {
-                self.share = share;
-                changed = true;
-            }
-        }
+        changed |= choices(
+            ui,
+            row.translate(vec2(col - x, 0.)),
+            &mut self.share,
+            &[(true, "Share equivalent"), (false, "Keep separate")],
+        );
         paragraph(
             ui,
             rect(x, y + 262., 340., 48.),
-            "Compact tables use less memory but lose precision and can take longer to train.",
+            if compact {
+                "Stock uses a fixed rule. HS-30 gives recent rounds more weight than HS-15 does."
+            } else {
+                "Reduced tables use less memory but lose precision and can take longer to train."
+            },
             MUTED,
         );
         paragraph(
             ui,
             rect(col, y + 262., 350., 48.),
-            "Future rivers can share work when swapping suits preserves the board and both weighted ranges.",
+            if compact {
+                "Turns and rivers can share work if a suit swap preserves the board and both weighted ranges."
+            } else {
+                "Future rivers can share work when swapping suits preserves the board and both weighted ranges."
+            },
             MUTED,
         );
         if changed {
@@ -310,6 +365,33 @@ impl Draft {
     ) -> bool {
         ui.painter().rect_filled(area, 12, WELL);
         let inner = area.shrink(16.);
+        if self.compact {
+            if let Err(error) = limits {
+                paragraph(ui, inner, error, CORAL);
+            } else {
+                heading(
+                    ui,
+                    inner.left_top() + vec2(0., 13.),
+                    "Memory checked when you solve",
+                    17.,
+                    TEXT,
+                );
+                paragraph(
+                    ui,
+                    inner.with_min_y(inner.top() + 39.),
+                    "The budget covers estimated solver storage, including training tables and decision reports. The app can use more. Click the gap after solving to see the estimate and actual suit sharing.",
+                    MUTED,
+                );
+                label(
+                    ui,
+                    inner.left_bottom() - vec2(0., 12.),
+                    "Dealing a card keeps this solver. Strategy reports in Explore cards use Native.",
+                    14.,
+                    TEXT,
+                );
+            }
+            return false;
+        }
         let calculate = rect(inner.right() - 120., inner.top(), 120., 34.);
         let can_run = limits.is_ok() && !pending && !solving;
         let requested = can_run && button(ui, calculate, "Estimate", None);
@@ -362,6 +444,16 @@ impl Draft {
     }
 }
 
+pub(super) fn memory(mib: f64) -> String {
+    if mib < 1. / 1024. {
+        format!("{:.0} B", mib * 1048576.)
+    } else if mib < 0.01 {
+        format!("{:.2} KiB", mib * 1024.)
+    } else {
+        format!("{mib:.3} MiB")
+    }
+}
+
 fn results(ui: &Ui, r: Rect, estimate: &Estimate, budget: u32) {
     let (status, color) = if estimate.fits {
         ("Fits memory and node limits", MINT)
@@ -371,15 +463,6 @@ fn results(ui: &Ui, r: Rect, estimate: &Estimate, budget: u32) {
         ("Tree too large · Use fewer sizes or raises", CORAL)
     };
     heading(ui, r.left_top() + vec2(0., 16.), status, 17., color);
-    let memory = |mib: f64| {
-        if mib < 1. / 1024. {
-            format!("{:.0} B", mib * 1048576.)
-        } else if mib < 0.01 {
-            format!("{:.2} KiB", mib * 1024.)
-        } else {
-            format!("{mib:.3} MiB")
-        }
-    };
     for (i, (title, value)) in [
         ("Tree nodes", estimate.tree_nodes.to_string()),
         ("Training tables", memory(estimate.cells_mb)),
