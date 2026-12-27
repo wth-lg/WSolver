@@ -40,6 +40,7 @@ enum State {
 }
 
 pub struct Desk {
+    example: Setup,
     setup: Setup,
     state: State,
 }
@@ -47,8 +48,10 @@ pub struct Desk {
 impl Desk {
     pub fn new(ctx: &Context) -> Self {
         theme(ctx);
+        let example = Setup::default();
         let mut desk = Self {
-            setup: Setup::default(),
+            setup: example.clone(),
+            example,
             state: State::Editing,
         };
         desk.start(ctx);
@@ -113,19 +116,27 @@ impl Desk {
         label(
             ui,
             pos2(x + 117., y),
-            format!("Gap  {:.3}% pot", study.gap),
+            if study.gap > 0. && study.gap < 0.001 {
+                "Gap  <0.001% pot".into()
+            } else {
+                format!("Gap  {:.3}% pot", study.gap)
+            },
             14.,
             TEXT,
         );
         ui.interact(rect(x + 116., y - 18., 130., 36.), Id::unique("gap"), Sense::hover())
             .on_hover_text("Exploitability is the average gain available by adjusting to the other player. Smaller is closer to equilibrium.");
+        let memory = if study.mib < 0.01 {
+            format!("{:.1} KiB", study.mib * 1024.)
+        } else if study.mib >= 100. {
+            format!("{:.0} MiB", study.mib)
+        } else {
+            format!("{:.2} MiB", study.mib)
+        };
         right(
             ui,
             pos2(r.right() - 222., y),
-            format!(
-                "{} iterations   ·   Est. {:.2} MiB",
-                study.iterations, study.mib
-            ),
+            format!("{} iterations   ·   Est. {memory}", study.iterations),
             14.,
             MUTED,
         );
@@ -155,7 +166,7 @@ impl Desk {
 
         heading(ui, pos2(x, top + 13.), "Spot setup", 20., TEXT);
         if !matches!(self.state, State::Running { .. })
-            && self.setup != Setup::default()
+            && self.setup != self.example
             && button(
                 ui,
                 rect(body.right() - 98., top - 2., 98., 30.),
@@ -163,7 +174,7 @@ impl Desk {
                 None,
             )
         {
-            self.setup = Setup::default();
+            self.setup.clone_from(&self.example);
             self.start(ui.ctx());
         }
         let busy = matches!(self.state, State::Running { .. });
