@@ -40,6 +40,8 @@ pub(super) static CATCH: Lesson = Lesson {
     },
 };
 
+pub(super) static HOME_LESSONS: [&Lesson; 3] = [&CATCH, sets::DRAWS[0], sets::DRAWS[1]];
+
 static LESSONS: [&Lesson; 4] = [
     &Lesson {
         title: "Read a split",

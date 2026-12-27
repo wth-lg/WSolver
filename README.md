@@ -13,7 +13,7 @@ signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required. Single-hand Practice answers stay
 in memory unless you enable **Save on Mac**. Range scores stay in memory.
 
-This guide covers 0.14.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.15.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -32,11 +32,13 @@ diamonds and green clubs this session.
 
 ![Catch a bluff on Home in the latest WSolver release](https://github.com/wth-lg/WSolver/releases/latest/download/Home.png)
 
-Try a flop in [Library → Matchups](docs/local-tools.md#choose-a-cash-matchup).
-In [Practice → Range exercise](docs/local-tools.md#practice-a-whole-range),
-play every hand class and see which decisions cost the most.
-Or [follow a six-seat side pot](docs/local-tools.md#follow-a-side-pot)
-and switch from chips to tournament prizes.
+How much of a 10 bb pot goes to the house? Open
+[Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees)
+to compare the same turn with and without rake.
+
+Try a flop in [Matchups](docs/local-tools.md#choose-a-cash-matchup),
+[practice a whole range](docs/local-tools.md#practice-a-whole-range)
+or [follow a six-seat side pot](docs/local-tools.md#follow-a-side-pot).
 
 You can also [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs),
 [compare two suits](docs/local-tools.md#compare-hand-groups),
@@ -54,7 +56,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.14.0, build 18).
+The script builds and verifies `target/WSolver.app` (0.15.0, build 19).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
