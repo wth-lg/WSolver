@@ -32,7 +32,7 @@ impl Filters {
         self.street.is_some() || self.ip.is_some() || self.grade.is_some()
     }
 
-    pub(super) fn select(self, answers: &[Answer]) -> Vec<(usize, &Answer)> {
+    pub(super) fn select(self, answers: &[Answer], progress: bool) -> Vec<(usize, &Answer)> {
         let mut rows: Vec<_> = answers
             .iter()
             .enumerate()
@@ -42,7 +42,8 @@ impl Filters {
                     && self.grade.is_none_or(|grade| grade == a.grade.rating())
             })
             .collect();
-        if self.largest {
+        // Progress always chunks the filtered journal from newest to oldest.
+        if self.largest && !progress {
             // Stable sort keeps newer ties first. Missing estimates follow every graded loss.
             rows.sort_by(|(_, a), (_, b)| {
                 b.grade
@@ -54,7 +55,7 @@ impl Filters {
         rows
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, r: Rect) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, r: Rect, progress: bool) -> bool {
         let before = *self;
         let y = r.top() + 68.;
         let mut bar = ui.new_child(
@@ -96,6 +97,9 @@ impl Filters {
             *self = Self::default();
         }
 
+        if progress {
+            return *self != before;
+        }
         let x = r.right() - 250.;
         ui.painter().rect_filled(rect(x, y, 250., 34.), 8, WELL);
         for (large, title, left, width) in [
