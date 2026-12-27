@@ -1,5 +1,6 @@
 mod compare;
 mod deal;
+mod explain;
 mod lock;
 mod path;
 mod practice;
@@ -18,6 +19,7 @@ pub struct Session {
     selected: usize,
     practice: Practice,
     experiment: lock::Lab,
+    explanation: Option<explain::Explanation>,
     picker: Option<deal::Picker>,
     comparison: Option<Result<compare::Comparison, String>>,
 }
@@ -33,6 +35,7 @@ impl Session {
             selected,
             practice: Practice::default(),
             experiment: lock::Lab::default(),
+            explanation: None,
             picker: None,
             comparison: None,
         }
@@ -52,6 +55,7 @@ impl Session {
 
     pub fn toggle(&mut self) {
         self.comparison = None;
+        self.explanation = None;
         self.practice.toggle(&self.study.decisions[self.node]);
     }
 
@@ -67,6 +71,7 @@ impl Session {
         let r = grid.shrink(if gap < 15. { 13. } else { 18. });
         if let Some(index) = path::show(ui, r, self) {
             self.comparison = None;
+            self.explanation = None;
             self.node = index;
             self.selected = self.current().example();
             ui.ctx().request_discard("Changed decision");
@@ -96,7 +101,7 @@ impl Session {
             self.selected = index;
         }
         legend(ui, r.with_min_y(matrix.bottom() + 14.), node);
-        details(
+        let note = details(
             ui,
             detail.shrink(18.),
             node,
@@ -115,6 +120,7 @@ impl Session {
             }
             return;
         }
+        self.explain(ui, note);
         self.experiment.show(
             ui,
             detail.shrink(18.),
@@ -295,7 +301,13 @@ fn action_mix(ui: &Ui, r: Rect, node: &Decision) {
     }
 }
 
-fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Option<&Lesson>) {
+fn details(
+    ui: &Ui,
+    r: Rect,
+    node: &Decision,
+    selected: &mut usize,
+    lesson: Option<&Lesson>,
+) -> Rect {
     let x = r.left();
     let y = r.top();
     let cell = node.hands[*selected].cell();
@@ -386,6 +398,7 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Opti
         lesson.map_or("Pick a hand, then try Practice. A mix is harder to predict. EV is the average payoff in bb.", |l| l.focus),
         MUTED,
     );
+    note
 }
 
 fn ev_text(ev: f32) -> String {
