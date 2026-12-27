@@ -1,7 +1,7 @@
 //! Exact action paths on the first street of a heads-up spot.
 //!
 //! Build a [Tree] to inspect legal choices without training. [Tree::solve]
-//! asks for every decision in one solve. Decision indices match solution
+//! and [Tree::solve_compact] each report the full street. Decision indices match solution
 //! node indices within that solve. Keep the canonical line for later lookup.
 
 use crate::{Estimate, Solution, Spot};
@@ -14,8 +14,10 @@ use chop_solver::{
 
 pub use chop_solver::tree::{Action, Kind};
 
+mod compact;
 pub mod distribution;
 mod snapshot;
+pub use compact::{CompactInfo, Method};
 pub use snapshot::MAX_SNAPSHOT_BYTES;
 
 /// The engine can report at most this many decisions per solve.
@@ -222,6 +224,16 @@ impl Tree {
     /// Train once and keep the reports paired with their source tree.
     pub fn solve(self) -> Result<Solved, String> {
         let (estimate, solution) = crate::solve_with_estimate(self.spot.clone())?;
+        self.check_actions(&solution)?;
+        Ok(Solved {
+            tree: self,
+            estimate,
+            solution,
+            method: Method::Native,
+        })
+    }
+
+    fn check_actions(&self, solution: &Solution) -> Result<(), String> {
         if solution.nodes.len() != self.decisions.len()
             || solution
                 .nodes
@@ -238,11 +250,7 @@ impl Tree {
         {
             return Err("solution reports do not match the legal actions".into());
         }
-        Ok(Solved {
-            tree: self,
-            estimate,
-            solution,
-        })
+        Ok(())
     }
 }
 
@@ -254,6 +262,7 @@ pub struct Solved {
     tree: Tree,
     estimate: Estimate,
     solution: Solution,
+    method: Method,
 }
 
 impl Solved {
@@ -261,7 +270,15 @@ impl Solved {
         &self.tree
     }
 
-    /// The memory and node estimate checked before this solve began.
+    /// Identifies the solver, including the actual storage used for compact runs.
+    pub fn method(&self) -> &Method {
+        &self.method
+    }
+
+    /// Native solves use the native preflight estimate. For compact solves,
+    /// node counts describe the physical tree, memory is the logical budget
+    /// in MiB, and seconds_per_iteration is measured through the completed
+    /// checkpoint (including setup) at the requested thread limit.
     pub fn estimate(&self) -> &Estimate {
         &self.estimate
     }

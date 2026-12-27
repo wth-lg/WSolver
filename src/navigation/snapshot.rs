@@ -7,7 +7,7 @@
 
 mod identity;
 
-use super::{Combo, Decision, Solved, Tree, card_name, parse_board, parse_range};
+use super::{Combo, Decision, Method, Solved, Tree, card_name, parse_board, parse_range};
 use crate::{Solution, Stop};
 use chop_solver::solve::{ComboReport, NodeReport};
 
@@ -27,8 +27,11 @@ fn checksum(data: &[u8]) -> u64 {
 impl Solved {
     /// Save a local report for [Tree::restore], including provisional results.
     /// Keep the original inputs separately. No training state is saved.
-    /// Version 1 excludes locks and `root_values`.
+    /// Version 1 accepts only native solves without locks or `root_values`.
     pub fn snapshot(&self) -> Result<Vec<u8>, String> {
+        if !matches!(self.method(), Method::Native) {
+            return Err("Compact solves cannot be saved as native reports. Use Save spot to keep the setup, or solve in native mode.".into());
+        }
         let mut bytes = MAGIC.to_vec();
         bytes.extend(FORMAT.to_le_bytes());
         bytes.extend(MODEL.to_le_bytes());
@@ -198,6 +201,7 @@ impl Tree {
             tree: self,
             estimate,
             solution,
+            method: Method::Native,
         })
     }
 }
