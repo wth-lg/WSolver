@@ -7,7 +7,8 @@ use serde_json::json;
 use std::thread;
 use wsolver::{Spot, Stop, solve_with_estimate};
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Setup {
     pub board: String,
     pub pot: String,
@@ -100,6 +101,27 @@ impl Setup {
             _ => "river",
         }] = current;
         serde_json::from_value(spec).map_err(|e| e.to_string())
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let board = self.cards()?;
+        let spot = self.spot(board.len())?;
+        spot.validate()?;
+        if !(1..=64).contains(&spot.threads) {
+            return Err("Choose between 1 and 64 threads.".into());
+        }
+        let first = chop_solver::range::parse_range(&self.oop, &board)?;
+        let second = chop_solver::range::parse_range(&self.ip, &board)?;
+        if !first.iter().any(|a| {
+            second
+                .iter()
+                .any(|b| !a.overlaps(b) && a.weight * b.weight > 0.)
+        }) {
+            return Err(
+                "Choose ranges with at least one pair of hands that can be dealt together.".into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn solve(&self) -> Result<Study, String> {
