@@ -1,6 +1,8 @@
+mod forced;
 mod report;
 mod walk;
 
+use forced::{Showdown, Tables};
 pub use report::ReportedOutcome;
 use report::Reports;
 
@@ -57,15 +59,16 @@ pub struct Outcome {
     pub estimated_bytes: usize,
 }
 
-/// Alternating full-width CFR. One private pool builds runouts and
-/// visits substantial chance branches. Small games stay serial in training.
+/// Alternating full-width CFR. Small forced showdowns count legal
+/// completions once. Otherwise a private pool builds runouts and visits
+/// substantial chance branches.
 /// Locks apply to starting-street decisions only. No rake, prior actions
 /// or reduced-precision storage.
 pub struct Trainer {
     pool: Option<rayon::ThreadPool>,
     layout: Layout,
     sharing: Option<Plan>,
-    runouts: Runouts,
+    runouts: Tables,
     // Original weights until the optional snapshots are initialized,
     // then normalized in place for the traversal.
     initial: [Vec<f32>; 2],
@@ -262,10 +265,17 @@ impl Trainer {
             ));
         }
         clock.check(cancel)?;
-        let mut seconds = spot.max_seconds;
-        let pool = crate::pool(spot.threads, &mut seconds)?;
-        let runouts = Runouts::new(layout.board(), ranges, &pool, plans, cancel)?;
-        let pool = parallel.then_some(pool);
+        // Keep the v2 reservation for both execution plans. A forced game
+        // needs neither the future boards nor the parallel chance workers.
+        let (runouts, pool) = if let Some(table) = Showdown::build(&layout, || clock.check(cancel))?
+        {
+            (Tables::Forced(table), None)
+        } else {
+            let mut seconds = spot.max_seconds;
+            let pool = crate::pool(spot.threads, &mut seconds)?;
+            let all = Runouts::new(layout.board(), ranges, &pool, plans, cancel)?;
+            (Tables::Full(all), parallel.then_some(pool))
+        };
         clock.check(cancel)?;
         let trainer = Self {
             pool,
@@ -303,7 +313,8 @@ impl Trainer {
 
     /// Standard run without reports. Includes template, starting combos,
     /// plans, strategy arrays, root output, reach and traversal buffers
-    /// including sweep scratch.
+    /// including sweep scratch. Forced showdowns keep the full runout
+    /// reservation so memory limits and saved estimates stay consistent.
     /// Excludes input/navigation, builder temporaries, thread and allocator overhead.
     pub fn estimated_bytes(&self) -> usize {
         self.estimated_bytes
@@ -489,6 +500,28 @@ impl Trainer {
             gain,
             exploitability_pct: 50. * (gain[0] + gain[1]) / pot,
         }))
+    }
+}
+
+#[test]
+fn flop_check_and_called_shove_use_different_pots_on_the_same_boards() {
+    let mut spot: Spot = crate::from_json(include_bytes!("../../examples/flop.json")).unwrap();
+    spot.max_iterations = 1;
+    let cancel = AtomicBool::new(false);
+    let report = Trainer::new(spot, &cancel)
+        .unwrap()
+        .run_with_reports(Schedule::Stock, &cancel, |_| {})
+        .unwrap();
+    // At uniform play IP calls half the time. Checking earns 10E,
+    // shoving earns (10 + 30E - 10)/2, where E is showdown equity.
+    for hand in &report.nodes[0].combos {
+        let equity = match hand.cards.as_str() {
+            "6h5h" => 63. / 990.,
+            "7s7h" => 974. / 990.,
+            _ => panic!("unexpected hand"),
+        };
+        assert!((hand.ev[0].unwrap() - 10. * equity).abs() < 1e-5);
+        assert!((hand.ev[1].unwrap() - 15. * equity).abs() < 1e-5);
     }
 }
 
