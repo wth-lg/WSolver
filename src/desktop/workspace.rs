@@ -1,0 +1,216 @@
+use super::{Desk, State, library, paint::*, saved::Shelf};
+use eframe::egui::*;
+use wsolver::Stop;
+
+#[derive(Default, PartialEq, Clone, Copy, Hash, Debug)]
+enum Page {
+    #[default]
+    Study,
+    Practice,
+    Library,
+}
+
+#[derive(Default)]
+pub struct Workspace {
+    page: Page,
+    shelf: Shelf,
+}
+
+impl eframe::App for Desk {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.poll(ui.ctx());
+        let screen = ui.max_rect();
+        ui.painter().rect_filled(screen, 0, BG);
+        let small = screen.width() < 1150. || screen.height() < 760.;
+        let gap = if small { 12. } else { 18. };
+        let top = if small { 60. } else { 68. };
+        let bar = screen.with_max_y(screen.top() + top);
+        let body = screen.shrink(gap).with_min_y(bar.bottom() + 6.);
+        self.workspace.header(ui, bar, &mut self.state);
+        match self.workspace.page {
+            Page::Study | Page::Practice => self.spot_view(ui, body, gap),
+            Page::Library => {
+                let busy = matches!(self.state, State::Running { .. });
+                if let Some((setup, lesson)) =
+                    library::show(ui, body, &mut self.workspace.shelf, busy)
+                {
+                    self.setup = setup;
+                    self.workspace.page = Page::Study;
+                    self.start(ui.ctx(), lesson);
+                }
+            }
+        }
+        self.workspace.shelf.dialog(ui.ctx(), &self.setup);
+    }
+}
+
+impl Workspace {
+    fn header(&mut self, ui: &Ui, r: Rect, state: &mut State) {
+        let p = ui.painter();
+        let y = r.center().y;
+        brand(ui, pos2(r.left() + 22., y - 11.));
+        p.vline(r.left() + 174., y - 12. ..=y + 12., Stroke::new(1., LINE));
+        p.hline(r.x_range(), r.bottom() - 3., Stroke::new(1., LINE));
+        let playable = matches!(state, State::Ready(s) if !s.current().hands.is_empty());
+        if self.page == Page::Practice && !playable {
+            self.page = Page::Study;
+        }
+        let pages = [
+            (Page::Study, "Study"),
+            (Page::Practice, "Practice"),
+            (Page::Library, "Library"),
+        ];
+        let start = r.left() + 192.;
+        let status_end = pos2(r.right() - 200., y);
+        let step = ((status_end.x - 267. - start) / pages.len() as f32).min(112.);
+        for (i, (page, name)) in pages.into_iter().enumerate() {
+            let tab = rect(start + i as f32 * step, y - 19., step - 4., 38.);
+            let active = self.page == page;
+            let enabled = page != Page::Practice || playable;
+            let response = enabled.then(|| hit(ui, tab, page));
+            if !enabled {
+                ui.interact(tab, ui.make_persistent_id(page), Sense::hover())
+                    .on_hover_text(
+                        "Solve a spot and select a decision with live hands to practice.",
+                    );
+            }
+            let hot = response
+                .as_ref()
+                .is_some_and(|b| b.hovered() || b.has_focus());
+            let color = if active {
+                MINT
+            } else if hot {
+                TEXT
+            } else if enabled {
+                MUTED
+            } else {
+                rgb(102, 117, 138)
+            };
+            if hot {
+                p.rect_filled(tab, 9, PANEL);
+            }
+            if active {
+                p.rect_filled(
+                    rect(tab.left() + 8., r.bottom() - 5., tab.width() - 16., 3.),
+                    1,
+                    MINT,
+                );
+            }
+            if step >= 105. {
+                icon(p, tab.left_center() + vec2(20., 0.), page, color);
+                heading(ui, tab.left_center() + vec2(39., 0.), name, 15., color);
+            } else {
+                p.text(tab.center(), Align2::CENTER_CENTER, name, bold(14.), color);
+            }
+            if !active && response.is_some_and(|b| b.clicked()) {
+                self.page = page;
+                if page == Page::Library {
+                    self.shelf.refresh();
+                }
+                if let State::Ready(s) = state
+                    && s.practicing() != (page == Page::Practice)
+                {
+                    s.toggle();
+                }
+            }
+        }
+        if self.page == Page::Library {
+            right(
+                ui,
+                pos2(r.right() - 24., y),
+                "Stored on this Mac",
+                14.,
+                MUTED,
+            );
+        } else {
+            status(ui, status_end, state);
+            self.shelf
+                .save_button(ui, rect(r.right() - 128., y - 18., 108., 36.));
+        }
+    }
+}
+
+fn icon(p: &Painter, center: Pos2, page: Page, color: Color32) {
+    let line = Stroke::new(1.7, color);
+    let at = |x, y| center + vec2(x, y);
+    match page {
+        Page::Study => {
+            for x in [-5., 5.] {
+                for y in [-5., 5.] {
+                    p.rect_stroke(
+                        Rect::from_center_size(at(x, y), Vec2::splat(6.)),
+                        1,
+                        line,
+                        StrokeKind::Middle,
+                    );
+                }
+            }
+        }
+        Page::Practice => {
+            p.circle_stroke(center, 8.5, line);
+            p.circle_stroke(center, 4.5, line);
+            p.circle_filled(center, 1.5, color);
+        }
+        Page::Library => {
+            for x in [-7., -2.] {
+                p.line_segment([at(x, -8.), at(x, 8.)], Stroke::new(2.5, color));
+            }
+            p.line_segment([at(3., -7.), at(8., 8.)], Stroke::new(2.5, color));
+        }
+    }
+}
+
+fn status(ui: &Ui, end: Pos2, state: &State) {
+    let State::Ready(s) = state else {
+        let (text, color) = match state {
+            State::Running { .. } => ("Solving locally…", MINT),
+            State::Failed(_) => ("Check setup", CORAL),
+            _ => ("Setup changed", MUTED),
+        };
+        right(ui, end, text, 14., color);
+        return;
+    };
+    let study = &s.study;
+    let (reason, col) = match study.stopped {
+        Stop::Target => ("Target met", MINT),
+        Stop::Iterations => ("Iteration limit", GOLD),
+        Stop::Deadline => ("Time limit", GOLD),
+    };
+    let gap = if study.gap > 0. && study.gap < 0.001 {
+        "<0.001".to_string()
+    } else {
+        format!("{:.3}", study.gap)
+    };
+    let area = rect(end.x - 267., end.y - 18., 267., 36.);
+    let b = hit(ui, area, "solve details");
+    let p = ui.painter();
+    if b.hovered() || b.has_focus() {
+        p.rect_filled(area, 8, PANEL);
+    }
+    p.circle_filled(area.left_center() + vec2(11., 0.), 4., col);
+    heading(ui, area.left_center() + vec2(24., 0.), reason, 14., col);
+    right(
+        ui,
+        end - vec2(28., 0.),
+        format!("Gap  {gap}% pot"),
+        14.,
+        TEXT,
+    );
+    p.add(Shape::line(
+        vec![
+            end - vec2(19., 2.),
+            end - vec2(15., -2.),
+            end - vec2(11., 2.),
+        ],
+        Stroke::new(1.7, MUTED),
+    ));
+    Popup::menu(&b).frame(Frame::new().inner_margin(17).corner_radius(12).fill(PANEL).stroke(Stroke::new(1.,LINE))).show(|ui|{
+        let (_,r)=ui.allocate_space(vec2(272.,132.));
+        let min=r.min;
+        heading(ui,min+vec2(0.,9.),"Solve details",18.,TEXT);
+        right(ui,r.right_top()+vec2(0.,9.),reason,14.,col);
+        let memory=if study.mib<0.01 { format!("{:.1} KiB",study.mib*1024.) } else {format!("{:.2} MiB",study.mib)};
+        label(ui,min+vec2(0.,42.),format!("{} iterations   ·   Est. {memory}",study.iterations),14.,TEXT);
+        paragraph(ui,r.with_min_y(r.top()+66.),format!("Gap  {gap}% of the pot. This estimates how much a player can gain by adjusting to the other strategy. Smaller is closer to equilibrium."), MUTED);
+    });
+}

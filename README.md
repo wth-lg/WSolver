@@ -27,9 +27,28 @@ to the distributor.
    how often the solver takes each action. The grid and legend weight live
    combos by the acting player's reach. The table shows the exact combo's
    expected payoff (EV) from the start of the spot.
-3. Choose **Practice this spot** and pick an action. EV loss is the best
+3. Choose **Practice** and pick an action. EV loss is the best
    action EV minus the EV of your choice. A rare action can cost very
    little. **Next hand** keeps the same decision and hides the answer again.
+   Choose **Study** to return to the grid.
+
+## Open a lesson or save a spot
+
+In **Library**, open **Catch a bluff** to face a pot-sized river bet with
+queens. Compare calling with folding, then try **Practice**. The other
+lessons cover a mixed river strategy, a turn draw and a short-stack flop.
+WSolver calculates each lesson on your Mac when you open it.
+
+Choose **Save spot** in Study or Practice, enter a unique name and press
+Return. WSolver saves the board, pot, effective stack, both range texts,
+bet sizes, thread count and target gap. In **Library**, search saved spots
+by name or board and choose **Open** to solve again. **Delete** asks for
+confirmation. **Refresh** picks up changes from another window.
+
+The local file is `~/Library/Application Support/WSolver/spots.json`.
+It contains only names and setup inputs. If WSolver cannot read the file,
+it leaves it unchanged. Restore a valid copy and choose **Refresh**.
+You can keep using the guided spots while the file is unavailable.
 
 ## Set up a different spot
 
@@ -60,7 +79,8 @@ Bets reaching 95% of the stack become all-ins. For more choices use the CLI.
 Each desktop solve has a 1,536 MiB tree budget, 2,000 iterations and a
 15-second training deadline checked between iterations. Setup and final
 evaluation can take longer. The gap is exploitability as a percentage of
-the starting pot. A time or iteration limit means the target was missed.
+the starting pot. Click the gap to see iterations and estimated memory.
+A time or iteration limit means the target was missed.
 See the [poker research guide](docs/README.md) for background.
 
 ## Run the command-line demo
