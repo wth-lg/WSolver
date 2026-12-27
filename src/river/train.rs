@@ -1,8 +1,5 @@
-use super::{Schedule, Trainer};
-use crate::{
-    equity::river::Terminal,
-    navigation::{Decision, Next},
-};
+use super::{Rake, Schedule, Trainer};
+use crate::navigation::{Decision, Next};
 
 #[derive(Clone, Copy)]
 pub(super) enum Pass {
@@ -35,7 +32,7 @@ impl Pass {
 // Each player's reach includes only that player's prior and earlier actions.
 // The action-major arrays belong to the player making this decision.
 pub(super) struct State {
-    committed: [f32; 2],
+    pub(super) committed: [f32; 2],
     pub reach: [Vec<f32>; 2],
     pub value: [Vec<f64>; 2],
     pub regret: Vec<f64>,
@@ -161,7 +158,7 @@ impl Trainer {
         }
     }
 
-    pub(super) fn backward(&mut self, hero: usize, pass: Pass) -> Result<(), String> {
+    pub(super) fn backward(&mut self, hero: usize, pass: Pass, rake: Rake) -> Result<(), String> {
         let n = self.plan.combos()[hero].len();
         for d in self.tree.decisions().iter().rev() {
             let (prior, rest) = self.states.split_at_mut(d.index + 1);
@@ -185,9 +182,7 @@ impl Trainer {
                             out.fill(0.);
                             continue;
                         }
-                        let mut terminal = Terminal::new(self.tree.spot().pot, s.committed);
-                        terminal.committed[player] = c.action.amount;
-                        terminal.folder = (c.next == Next::Fold).then_some(player);
+                        let terminal = rake.terminal(self.tree.spot().pot, s.committed, player, c);
                         let opp = if player == hero {
                             &s.reach[1 - hero][..]
                         } else {
