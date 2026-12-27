@@ -16,6 +16,33 @@ use std::sync::{
 
 const SAMPLE: &[u8] = include_bytes!("../../../../examples/session.json");
 
+const CAPACITY: usize = 32;
+
+fn request(hand_index: usize, decision_index: usize, ranges: &[String; 2]) -> Request {
+    let [oop_range, ip_range] = ranges.clone();
+    Request {
+        hand_index,
+        decision_index,
+        assumptions: Assumptions {
+            oop_range,
+            ip_range,
+            target_exploitability: None,
+            threads: None,
+            max_iterations: None,
+        },
+    }
+}
+
+fn check_ranges(ranges: &[String; 2]) -> Result<(), String> {
+    if ranges
+        .iter()
+        .any(|s| s.trim().is_empty() || s.len() > 16 * 1024)
+    {
+        return Err("Enter both street-start ranges, up to 16 KiB each.".into());
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Progress {
     done: AtomicUsize,
@@ -86,12 +113,7 @@ impl Queue {
         decision_index: usize,
         ranges: &[String; 2],
     ) -> Result<(), String> {
-        if ranges
-            .iter()
-            .any(|s| s.trim().is_empty() || s.len() > 16 * 1024)
-        {
-            return Err("Enter both street-start ranges, up to 16 KiB each.".into());
-        }
+        check_ranges(ranges)?;
         self.open = true;
         let item = if let Some(i) = self.index(hand_index, decision_index) {
             let a = &mut self.requests[i].assumptions;
@@ -102,22 +124,12 @@ impl Queue {
             a.ip_range.clone_from(&ranges[1]);
             i
         } else {
-            if self.requests.len() == 32 {
+            if self.requests.len() == CAPACITY {
                 self.error = Some("Session full. Remove a decision before adding another.".into());
                 return Ok(());
             }
-            let [oop_range, ip_range] = ranges.clone();
-            self.requests.push(Request {
-                hand_index,
-                decision_index,
-                assumptions: Assumptions {
-                    oop_range,
-                    ip_range,
-                    target_exploitability: None,
-                    threads: None,
-                    max_iterations: None,
-                },
-            });
+            self.requests
+                .push(request(hand_index, decision_index, ranges));
             self.requests.len() - 1
         };
         self.invalidate();
