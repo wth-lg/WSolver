@@ -1,8 +1,9 @@
-use super::{Hand, Outcome, Parsed, Player, Record, Showdown, Street};
+use super::{Disclosure, Hand, Outcome, Parsed, Player, Record, Showdown, Street};
 
 pub(super) struct Lines<'a> {
     rest: &'a [(usize, &'a str)],
     number: usize,
+    known: Vec<[u8; 2]>,
 }
 
 impl<'a> Lines<'a> {
@@ -15,13 +16,6 @@ impl<'a> Lines<'a> {
         self.number = number;
         Ok(line)
     }
-
-    pub(super) fn expect(&mut self, expected: &'static str) -> Parsed<()> {
-        if self.next()? != expected {
-            return Err(expected);
-        }
-        Ok(())
-    }
 }
 
 pub(super) fn record(block: &[(usize, &str)]) -> Record {
@@ -29,6 +23,7 @@ pub(super) fn record(block: &[(usize, &str)]) -> Record {
     let mut lines = Lines {
         rest: block,
         number: line,
+        known: Vec::new(),
     };
     let header = lines
         .peek()
@@ -39,7 +34,7 @@ pub(super) fn record(block: &[(usize, &str)]) -> Record {
         .ok_or("expected PokerStars Hand #...")
         .and_then(|(_, game)| {
             lines.next()?;
-            let mut hand = Hand::start(game, &mut lines)?;
+            let mut hand = Hand::start(game.trim_start(), &mut lines)?;
             hand.play(&mut lines)?;
             hand.settle(&mut lines)?;
             Ok(hand)
@@ -138,7 +133,7 @@ impl Hand {
                 stack,
                 cards: None,
                 folded_on: None,
-                mucked: false,
+                disclosure: Disclosure::Unreported,
                 invested: 0,
                 collected: 0,
             });
@@ -162,18 +157,32 @@ impl Hand {
             hero_net: None,
         })
     }
+}
 
-    pub(super) fn deal(&self, line: &str, street: Street, board: &mut Vec<String>) -> Parsed<()> {
+impl Lines<'_> {
+    fn card(&mut self, text: &str) -> Parsed<String> {
+        let card: [u8; 2] = text.as_bytes().try_into().map_err(|_| "invalid card")?;
+        if !b"23456789TJQKA".contains(&card[0]) || !b"cdhs".contains(&card[1]) {
+            return Err("invalid card");
+        }
+        if self.known.contains(&card) {
+            return Err("duplicate card");
+        }
+        self.known.push(card);
+        Ok(text.to_owned())
+    }
+
+    pub(super) fn deal(&mut self, street: Street, board: &mut Vec<String>) -> Parsed<()> {
         let bad = "incorrect board or street";
-        let cards = line.strip_suffix(']').ok_or(bad)?;
+        let cards = self.next()?.strip_suffix(']').ok_or(bad)?;
         if street == Street::Flop {
-            board.extend(
-                cards
-                    .strip_prefix("*** FLOP *** [")
-                    .ok_or(bad)?
-                    .split_whitespace()
-                    .map(str::to_owned),
-            );
+            for card in cards
+                .strip_prefix("*** FLOP *** [")
+                .ok_or(bad)?
+                .split_whitespace()
+            {
+                board.push(self.card(card)?);
+            }
             if board.len() != 3 {
                 return Err(bad);
             }
@@ -190,11 +199,13 @@ impl Hand {
             if previous != board.join(" ") {
                 return Err(bad);
             }
-            board.push(card.to_owned());
+            board.push(self.card(card)?);
         }
         Ok(())
     }
+}
 
+impl Hand {
     fn settle(&mut self, lines: &mut Lines<'_>) -> Parsed<()> {
         let showdown = self
             .players
@@ -202,6 +213,28 @@ impl Hand {
             .filter(|p| p.folded_on.is_none())
             .count()
             > 1;
+        let collected = self.awards(lines, showdown)?;
+        self.summary(lines, collected)?;
+        if showdown {
+            self.showdown = if self
+                .players
+                .iter()
+                .any(|p| p.folded_on.is_none() && p.disclosure != Disclosure::Shown)
+            {
+                Showdown::Incomplete
+            } else {
+                Showdown::AllShown
+            };
+        }
+        self.hero_net = self
+            .players
+            .iter()
+            .find(|p| Some(p.seat) == self.hero)
+            .map(|p| p.collected - p.invested);
+        Ok(())
+    }
+
+    fn awards(&mut self, lines: &mut Lines<'_>, showdown: bool) -> Parsed<i64> {
         let mut collected = 0;
         loop {
             let line = lines.next()?;
@@ -214,7 +247,7 @@ impl Hand {
             {
                 let player = self.live(name)?;
                 let amount = cents(value)?;
-                if amount == 0 || player.collected != 0 || player.mucked {
+                if amount == 0 || player.collected != 0 || player.disclosure == Disclosure::Mucked {
                     return Err("invalid collection");
                 }
                 player.collected = amount;
@@ -222,25 +255,31 @@ impl Hand {
             } else {
                 let (name, desc) = line.split_once(": ").ok_or("unsupported settlement line")?;
                 let player = self.live(name)?;
-                match desc {
-                    "doesn't show hand" if !showdown => (),
-                    "mucks hand" if showdown && player.collected == 0 => player.mucked = true,
+                if player.disclosure != Disclosure::Unreported {
+                    return Err("duplicate showdown action");
+                }
+                player.disclosure = match desc {
+                    "doesn't show hand" if !showdown => Disclosure::NotShown,
+                    "mucks hand" if showdown && player.collected == 0 => Disclosure::Mucked,
                     _ => {
                         let (cards, label) = desc
                             .strip_prefix("shows [")
                             .and_then(|s| s.split_once(']'))
                             .ok_or("unsupported showdown line")?;
-                        if player.mucked
-                            || !(label.is_empty()
-                                || (label.starts_with(" (") && label.ends_with(')')))
+                        if !(label.is_empty() || (label.starts_with(" (") && label.ends_with(')')))
                         {
                             return Err("invalid show");
                         }
-                        player.reveal(cards)?;
+                        player.reveal(cards, lines)?;
+                        Disclosure::Shown
                     }
-                }
+                };
             }
         }
+        Ok(collected)
+    }
+
+    fn summary(&mut self, lines: &mut Lines<'_>, collected: i64) -> Parsed<()> {
         let (pot, rake) = lines
             .next()?
             .strip_prefix("Total pot ")
@@ -271,41 +310,25 @@ impl Hand {
                 return Err("duplicate summary seat");
             }
             seen[seat as usize] = true;
-            player.summary(text)?;
-        }
-        let mut known = Vec::new();
-        for card in board
-            .iter()
-            .chain(self.players.iter().flat_map(|p| p.cards.iter().flatten()))
-        {
-            if !matches!(
-                card.as_bytes(),
-                [
-                    b'2'..=b'9' | b'T' | b'J' | b'Q' | b'K' | b'A',
-                    b'c' | b'd' | b'h' | b's'
-                ]
-            ) || known.contains(&card)
-            {
-                return Err("invalid or duplicate card");
+            let blinds = &self.streets[0].actions;
+            let mut desc = text
+                .strip_prefix(&player.name)
+                .and_then(|s| s.strip_prefix(' '))
+                .ok_or("wrong player in summary")?;
+            for (tag, expected) in [
+                ("(button) ", self.button),
+                ("(small blind) ", blinds[0].seat),
+                ("(big blind) ", blinds[1].seat),
+            ] {
+                if let Some(rest) = desc.strip_prefix(tag) {
+                    if seat != expected {
+                        return Err("wrong position in summary");
+                    }
+                    desc = rest;
+                }
             }
-            known.push(card);
+            player.summary(desc, lines)?;
         }
-        if showdown {
-            self.showdown = if self
-                .players
-                .iter()
-                .any(|p| p.folded_on.is_none() && (p.cards.is_none() || p.mucked))
-            {
-                Showdown::Incomplete
-            } else {
-                Showdown::AllShown
-            };
-        }
-        self.hero_net = self
-            .players
-            .iter()
-            .find(|p| Some(p.seat) == self.hero)
-            .map(|p| p.collected - p.invested);
         Ok(())
     }
 
@@ -318,27 +341,20 @@ impl Hand {
 }
 
 impl Player {
-    pub(super) fn reveal(&mut self, cards: &str) -> Parsed<()> {
+    pub(super) fn reveal(&mut self, cards: &str, lines: &mut Lines<'_>) -> Parsed<()> {
         let (first, second) = cards.split_once(' ').ok_or("expected two hole cards")?;
         if let Some([a, b]) = &self.cards {
             if !(a == first && b == second || a == second && b == first) {
                 return Err("conflicting hole cards");
             }
         } else {
-            self.cards = Some([first.to_owned(), second.to_owned()]);
+            self.cards = Some([lines.card(first)?, lines.card(second)?]);
         }
         Ok(())
     }
 
-    fn summary(&mut self, text: &str) -> Parsed<()> {
+    fn summary(&mut self, mut desc: &str, lines: &mut Lines<'_>) -> Parsed<()> {
         let bad = "summary seat differs from play";
-        let mut desc = text
-            .strip_prefix(&self.name)
-            .and_then(|s| s.strip_prefix(' '))
-            .ok_or(bad)?;
-        for tag in ["(button) ", "(small blind) ", "(big blind) "] {
-            desc = desc.strip_prefix(tag).unwrap_or(desc);
-        }
         if let Some(street) = self.folded_on {
             let expected = match street {
                 Street::Preflop => "folded before Flop",
@@ -353,15 +369,19 @@ impl Player {
             };
         }
         if let Some(rest) = desc.strip_prefix("mucked [") {
-            if self.collected != 0 {
+            if self.collected != 0 || self.disclosure == Disclosure::Shown {
                 return Err(bad);
             }
-            self.mucked = true;
-            return self.reveal(rest.strip_suffix(']').ok_or(bad)?);
+            self.disclosure = Disclosure::Mucked;
+            return self.reveal(rest.strip_suffix(']').ok_or(bad)?, lines);
         }
         if let Some(rest) = desc.strip_prefix("showed [") {
+            if matches!(self.disclosure, Disclosure::Mucked | Disclosure::NotShown) {
+                return Err(bad);
+            }
+            self.disclosure = Disclosure::Shown;
             let (cards, outcome) = rest.split_once("] and ").ok_or(bad)?;
-            self.reveal(cards)?;
+            self.reveal(cards, lines)?;
             if self.collected == 0 && (outcome == "lost" || outcome.starts_with("lost with ")) {
                 return Ok(());
             }

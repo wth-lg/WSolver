@@ -4,9 +4,15 @@ use super::{Action, Frame, Hand, Kind, Parsed, Player, Street};
 impl Hand {
     pub(super) fn play(&mut self, lines: &mut Lines<'_>) -> Parsed<()> {
         let mut board = Vec::new();
+        let button = self
+            .players
+            .iter()
+            .position(|p| p.seat == self.button)
+            .ok_or("button seat is empty")?;
+        let mut active = self.players.len();
         for street in [Street::Preflop, Street::Flop, Street::Turn, Street::River] {
             if street != Street::Preflop {
-                self.deal(lines.next()?, street, &mut board)?;
+                lines.deal(street, &mut board)?;
             }
             let mut frame = Frame {
                 street,
@@ -18,35 +24,27 @@ impl Hand {
             let mut round = Round {
                 players: &mut self.players,
                 paid: [0; 10],
-                cursor: 0,
+                cursor: button,
                 frame: &mut frame,
             };
-            round.cursor = round
-                .players
-                .iter()
-                .position(|p| p.seat == self.button)
-                .ok_or("button seat is empty")?;
-            let mut active = round
-                .players
-                .iter()
-                .filter(|p| p.folded_on.is_none())
-                .count();
             if street == Street::Preflop {
                 if active > 2 {
                     round.advance();
                 }
                 round.blind(lines.next()?, Kind::SmallBlind, self.small_blind)?;
                 round.blind(lines.next()?, Kind::BigBlind, self.big_blind)?;
-                lines.expect("*** HOLE CARDS ***")?;
-                if lines.peek().starts_with("Dealt to ") {
-                    let (name, cards) =
-                        lines.next()?[9..].rsplit_once(" [").ok_or("invalid deal")?;
+                if lines.next()? != "*** HOLE CARDS ***" {
+                    return Err("expected hole cards after blinds");
+                }
+                if let Some(deal) = lines.peek().strip_prefix("Dealt to ") {
+                    lines.next()?;
+                    let (name, cards) = deal.rsplit_once(" [").ok_or("invalid deal")?;
                     let player = round
                         .players
                         .iter_mut()
                         .find(|p| p.name == name)
                         .ok_or("unknown hero")?;
-                    player.reveal(cards.strip_suffix(']').ok_or("invalid hole cards")?)?;
+                    player.reveal(cards.strip_suffix(']').ok_or("invalid hole cards")?, lines)?;
                     self.hero = Some(player.seat);
                 }
             } else {
@@ -62,21 +60,18 @@ impl Hand {
                 let paid = round.paid[round.cursor];
                 let price = highest - paid;
                 pending -= 1;
-                let (kind, amount) = match action {
-                    "folds" => {
+                let (kind, amount) = match action.split_once(' ') {
+                    None if action == "folds" => {
                         round.players[round.cursor].folded_on = Some(street);
                         active -= 1;
                         (Kind::Fold, 0)
                     }
-                    "checks" if price == 0 => (Kind::Check, 0),
-                    _ if action.starts_with("calls ")
-                        && price > 0
-                        && cents(&action[6..])? == price =>
-                    {
+                    None if action == "checks" && price == 0 => (Kind::Check, 0),
+                    Some(("calls", amount)) if price > 0 && cents(amount)? == price => {
                         (Kind::Call, price)
                     }
-                    _ if action.starts_with("bets ") && highest == 0 => {
-                        highest = cents(&action[5..])?;
+                    Some(("bets", amount)) if highest == 0 => {
+                        highest = cents(amount)?;
                         if highest < min_raise {
                             return Err("bet below the big blind");
                         }
@@ -84,8 +79,8 @@ impl Hand {
                         pending = active - 1;
                         (Kind::Bet, highest)
                     }
-                    _ if action.starts_with("raises ") && highest > 0 => {
-                        let (by, to) = action[7..].split_once(" to ").ok_or("expected raise to")?;
+                    Some(("raises", amount)) if highest > 0 => {
+                        let (by, to) = amount.split_once(" to ").ok_or("expected raise to")?;
                         let (by, to) = (cents(by)?, cents(to)?);
                         if by < min_raise || highest + by != to {
                             return Err("invalid raise size");
@@ -109,7 +104,9 @@ impl Hand {
                 return Ok(());
             }
         }
-        lines.expect("*** SHOW DOWN ***")?;
+        if lines.next()? != "*** SHOW DOWN ***" {
+            return Err("expected showdown after river");
+        }
         Ok(())
     }
 }
@@ -132,6 +129,9 @@ impl Round<'_> {
     }
 
     fn action<'a>(&self, line: &'a str) -> Parsed<&'a str> {
+        if line.ends_with(" and is all-in") {
+            return Err("all-ins are unsupported");
+        }
         line.strip_prefix(&self.players[self.cursor].name)
             .and_then(|s| s.strip_prefix(": "))
             .ok_or("expected action from next seat")

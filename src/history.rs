@@ -48,9 +48,18 @@ pub struct Player {
     pub stack: i64,
     pub cards: Option<[String; 2]>,
     pub folded_on: Option<Street>,
-    pub mucked: bool,
+    pub disclosure: Disclosure,
     pub invested: i64,
     pub collected: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Disclosure {
+    Unreported,
+    Shown,
+    Mucked,
+    NotShown,
 }
 
 #[derive(Debug, Serialize)]
@@ -123,4 +132,45 @@ pub fn replay(input: &str) -> Vec<Record> {
     }
     records.push(parse::record(&block));
     records
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = include_str!("../examples/replay.txt");
+
+    #[test]
+    fn counts_only_new_chips_and_subtracts_returns() {
+        let records = replay(SAMPLE);
+        let Outcome::Replayed { hand } = &records[0].outcome else {
+            panic!("{:?}", records[0]);
+        };
+        assert_eq!(
+            hand.streets.iter().map(|s| s.pot_end).collect::<Vec<_>>(),
+            [90, 290, 290, 590]
+        );
+        assert_eq!(hand.hero_net, Some(285));
+        let Outcome::Replayed { hand } = &records[1].outcome else {
+            panic!("{:?}", records[1]);
+        };
+        let actions = &hand.streets[0].actions;
+        assert_eq!((actions[3].to_call, actions[3].amount), (Some(20), 80));
+        assert_eq!((actions[5].amount, hand.total_pot), (-60, 60));
+        assert_eq!(hand.hero_net, Some(-30));
+    }
+
+    #[test]
+    fn rejects_conflicts_without_losing_the_next_hand() {
+        for (from, to) in [
+            ("calls $0.25", "calls $0.24"),
+            ("Total pot $5.90", "Total pot $5.91"),
+            ("River: mucks hand", "River: shows [Ad Qd]"),
+            ("[As Kd]", "[Ac Kd]"),
+        ] {
+            let records = replay(&SAMPLE.replacen(from, to, 1));
+            assert!(matches!(records[0].outcome, Outcome::Error { .. }));
+            assert!(matches!(records[1].outcome, Outcome::Replayed { .. }));
+        }
+    }
 }
