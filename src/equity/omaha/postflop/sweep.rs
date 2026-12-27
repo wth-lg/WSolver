@@ -21,7 +21,8 @@ pub struct Report {
     pub seats: [Value; 2],
     /// Mean unilateral gain as a percentage of the starting pot.
     pub gap_pct: f64,
-    data: Rows,
+    rows: Vec<Metric>,
+    values: Vec<f64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -55,24 +56,19 @@ impl Hand<'_> {
 impl Report {
     /// Use the global [super::Row::index] from the evaluated layout.
     pub fn row(&self, index: usize) -> Option<Hand<'_>> {
-        self.data.row(index)
+        hand(&self.rows, &self.values, index)
     }
 }
 
-impl Rows {
-    fn row(&self, index: usize) -> Option<Hand<'_>> {
-        let row = self.rows.get(index)?;
-        let end = self
-            .rows
-            .get(index + 1)
-            .map_or(self.values.len(), |next| next.first);
-        Some(Hand {
-            own_reach: row.own,
-            counterfactual_reach: row.mass / SCALE,
-            action_ev: (row.mass > 0.).then(|| &self.values[row.first..end]),
-            best_response: (row.mass > 0.).then_some(row.best),
-        })
-    }
+fn hand<'a>(rows: &[Metric], values: &'a [f64], index: usize) -> Option<Hand<'a>> {
+    let row = rows.get(index)?;
+    let end = rows.get(index + 1).map_or(values.len(), |next| next.first);
+    Some(Hand {
+        own_reach: row.own,
+        counterfactual_reach: row.mass / SCALE,
+        action_ev: (row.mass > 0.).then(|| &values[row.first..end]),
+        best_response: (row.mass > 0.).then_some(row.best),
+    })
 }
 
 // Exact common scaling leaves room for very small chance and policy weights.
@@ -171,7 +167,8 @@ impl Report {
         Self {
             seats,
             gap_pct: gap(game, seats),
-            data,
+            rows: data.rows,
+            values: data.values,
         }
     }
 }

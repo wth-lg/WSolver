@@ -38,6 +38,7 @@ pub(super) trait Utility: Copy + Send + Sync {
     fn payoff(self, node: Node<'_>, order: Ordering, seat: usize) -> f64;
     fn weight(self, value: f64, reach: f64) -> Result<f64, &'static str>;
     fn amount(self, value: f64, mass: f64) -> Result<f64, &'static str>;
+    fn gain(self, own: f64, prob: f64, delta: f64) -> Result<f64, &'static str>;
 }
 
 #[derive(Clone, Copy)]
@@ -54,6 +55,10 @@ impl Utility for Chips {
 
     fn amount(self, value: f64, mass: f64) -> Result<f64, &'static str> {
         Ok(value / mass)
+    }
+
+    fn gain(self, own: f64, prob: f64, delta: f64) -> Result<f64, &'static str> {
+        Ok(own * prob * delta)
     }
 }
 
@@ -243,9 +248,8 @@ impl<'a, U: Utility> Pass<'a, U> {
             let best = q[row.best].response.total();
             // The reach-weighted local gains telescope to BR minus profile EV.
             for (cell, &prob) in q.iter().zip(p) {
-                let reach = self.utility.weight(row.own, prob)?;
-                self.gain
-                    .add(self.utility.weight(best - cell.response.total(), reach)?);
+                let delta = best - cell.response.total();
+                self.gain.add(self.utility.gain(row.own, prob, delta)?);
             }
             self.credit(prev, g.worlds[0] as usize, value, best);
         }

@@ -4,7 +4,8 @@ use crate::pot_limit::Node;
 use std::{cmp::Ordering, sync::atomic::AtomicBool};
 
 /// A prepared Omaha game with one reusable set of regular tournament prices.
-/// The table and betting tree stay bound for the evaluator's lifetime.
+/// The ledger and betting tree stay bound for the evaluator's lifetime.
+/// Idle stacks affect ICM but supply no cards or betting actions.
 pub struct PrizeEvaluator<'a> {
     game: &'a Prepared<'a>,
     cache: Cache<'a>,
@@ -33,7 +34,8 @@ pub struct PrizeValue {
     pub gain: f64,
 }
 
-/// Active seats only. Idle players' prize equities can change too.
+/// A fixed profile and its two separate best responses. Idle players'
+/// prize equities can change, so the active pair can gain or lose together.
 #[derive(Debug, PartialEq)]
 pub struct PrizeReport {
     /// OOP then IP. Each gain is a separate unilateral deviation.
@@ -64,7 +66,7 @@ impl PrizeHand<'_> {
 impl PrizeReport {
     /// Use the global row index from this evaluator's [Prepared] layout.
     pub fn row(&self, index: usize) -> Option<PrizeHand<'_>> {
-        let h = self.data.row(index)?;
+        let h = super::hand(&self.data.rows, &self.data.values, index)?;
         Some(PrizeHand {
             own_reach: h.own_reach,
             counterfactual_reach: h.counterfactual_reach,
@@ -101,11 +103,13 @@ impl Prepared<'_> {
     ///     policy[row.cells].copy_from_slice(&[0., 1.]);
     /// }
     /// let reply = ip.play(1, Action::Bet(20))?;
-    /// let row = game.row(reply.index(), 0).unwrap();
+    /// let row = game.rows(reply.index()).unwrap().next().unwrap();
     /// let table = Table::new(&[40, 40, 20], &[10, 10, 0], &[60., 40.])?;
     /// let prices = game.prizes(&table, Default::default(), &stop)?.unwrap();
     /// let report = prices.evaluate(&policy, &stop)?.unwrap();
-    /// let actions = report.row(row.index).unwrap().action_change.unwrap();
+    /// let hand = report.row(row.index).unwrap();
+    /// assert_eq!(hand.best_response, Some(0)); // Fold
+    /// let actions = hand.action_change.unwrap();
     /// assert!((actions[1] - actions[0] + 106. / 45.).abs() < 1e-12);
     /// # Ok::<(), String>(())
     /// ```
@@ -135,6 +139,12 @@ impl Prepared<'_> {
 }
 
 impl PrizeEvaluator<'_> {
+    /// Check the exact layout and ledger before reusing this evaluator with a
+    /// saved policy. Equal cell counts alone do not identify a betting game.
+    pub fn matches(&self, game: &Prepared<'_>, table: &Table) -> bool {
+        std::ptr::eq(self.game, game) && self.cache.matches(table, game.tree())
+    }
+
     pub fn estimate(&self) -> PrizeEstimate {
         let stats = self.game.stats();
         let cache = self.cache.cost();
@@ -155,16 +165,17 @@ impl PrizeEvaluator<'_> {
         policy: &[f64],
         cancel: &AtomicBool,
     ) -> Result<Option<PrizeReport>, String> {
-        Ok(
-            measure(self.game, policy, cancel, self)?.map(|(data, values)| PrizeReport {
-                seats: values.map(|v| PrizeValue {
-                    change: v.ev,
-                    best_response_change: v.best_response_ev,
-                    gain: v.gain,
-                }),
-                data,
+        let Some((data, values)) = measure(self.game, policy, cancel, self)? else {
+            return Ok(None);
+        };
+        Ok(Some(PrizeReport {
+            seats: values.map(|v| PrizeValue {
+                change: v.ev,
+                best_response_change: v.best_response_ev,
+                gain: v.gain,
             }),
-        )
+            data,
+        }))
     }
 }
 
@@ -181,6 +192,12 @@ impl Utility for &PrizeEvaluator<'_> {
             );
         }
         Ok(weighted)
+    }
+
+    fn gain(self, own: f64, prob: f64, delta: f64) -> Result<f64, &'static str> {
+        // Multiply the scaled difference first. Two tiny probabilities alone
+        // can underflow even when the gain is representable.
+        self.weight(self.weight(delta, prob)?, own)
     }
 
     fn amount(self, value: f64, mass: f64) -> Result<f64, &'static str> {

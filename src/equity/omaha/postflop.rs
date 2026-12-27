@@ -4,6 +4,7 @@
 //! [Prepared] borrows both. A strategy is a flat slice in [Row::cells] order.
 //! Use only the acting hand and visible board in [Row::key] to choose play.
 //! The hidden worlds in a row contribute together to a single response.
+//! For regular tournament payouts, bind a pot ledger with [Prepared::prizes].
 
 mod index;
 pub mod navigation;
