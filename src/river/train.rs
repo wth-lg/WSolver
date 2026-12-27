@@ -79,7 +79,7 @@ impl State {
         }
     }
 
-    fn combine(&mut self, hero: usize, pass: Pass) -> f64 {
+    fn combine(&mut self, hero: usize, pass: Pass, gain: &mut [f64]) {
         let value = &mut self.value[hero];
         let n = value.len();
         if matches!(pass, Pass::Best) {
@@ -93,13 +93,12 @@ impl State {
             // Local losses against best continuations telescope to the total
             // gain under own average reach. Summing nonnegative differences
             // preserves small gains that disappear when subtracting root EVs.
-            let mut gain = 0.;
             for (q, p) in self.action.chunks_exact(n).zip(self.policy.chunks_exact(n)) {
                 for i in 0..n {
-                    gain += f64::from(self.reach[hero][i]) * p[i] * (value[i] - q[i]);
+                    gain[i] += f64::from(self.reach[hero][i]) * p[i] * (value[i] - q[i]);
                 }
             }
-            return gain;
+            return;
         }
         for (q, p) in self.action.chunks_exact(n).zip(self.policy.chunks_exact(n)) {
             for i in 0..n {
@@ -123,7 +122,6 @@ impl State {
                 }
             }
         }
-        0.
     }
 }
 
@@ -148,9 +146,8 @@ impl Trainer {
         }
     }
 
-    pub(super) fn backward(&mut self, hero: usize, pass: Pass) -> Result<f64, String> {
+    pub(super) fn backward(&mut self, hero: usize, pass: Pass) -> Result<(), String> {
         let n = self.plan.combos()[hero].len();
-        let mut gain = 0.;
         for d in self.tree.decisions().iter().rev() {
             let (prior, rest) = self.states.split_at_mut(d.index + 1);
             let s = &mut prior[d.index];
@@ -189,10 +186,10 @@ impl Trainer {
                 }
             }
             if player == hero {
-                gain += s.combine(hero, pass);
+                s.combine(hero, pass, &mut self.gain[hero]);
             }
         }
-        Ok(gain / self.deals)
+        Ok(())
     }
 
     pub(super) fn root_ev(&self, hero: usize) -> f64 {

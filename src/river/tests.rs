@@ -12,7 +12,9 @@ fn bluff() -> Spot {
 #[test]
 fn polarized_bet_and_private_best_responses() {
     let mut trainer = Trainer::new(bluff()).unwrap();
-    let Outcome::Finished { solution, progress } = trainer
+    let Outcome::Finished {
+        solution, progress, ..
+    } = trainer
         .run(Schedule::Stock, &AtomicBool::new(false), |_| {})
         .unwrap()
     else {
@@ -92,15 +94,24 @@ fn fractional_raise_shove_and_rare_live_opponent() {
     spot.lines.clear();
     spot.max_iterations = 1;
     let mut trainer = Trainer::new(spot).unwrap();
-    let Outcome::Finished { solution, progress } = trainer
+    let Outcome::Finished {
+        solution,
+        progress,
+        root_gains: Some(gains),
+    } = trainer
         .run(Schedule::Stock, &AtomicBool::new(false), |_| {})
         .unwrap()
     else {
         panic!()
     };
     assert!((progress.ev.iter().sum::<f64>() - 10.).abs() < 1e-5);
-    for h in 0..2 {
+    for (h, side) in gains.iter().enumerate() {
         assert!((progress.best_response_ev[h] - progress.ev[h] - progress.gain[h]).abs() < 1e-5);
+        // Only one legal deal, so each live combo has its seat's entire gain.
+        assert_eq!(
+            side.iter().flatten().copied().collect::<Vec<_>>(),
+            [progress.gain[h]]
+        );
     }
     let tree = trainer.tree();
     assert!(tree.decision(&["bet:3.12"]).is_err());

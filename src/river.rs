@@ -50,6 +50,9 @@ pub enum Outcome {
     Finished {
         solution: Solution,
         progress: Progress,
+        /// Conditional best-response gains in chips, aligned with optional
+        /// solution.root_values. Blocked combos have no value.
+        root_gains: Option<[Vec<Option<f64>>; 2]>,
     },
     /// Final measurement without constructing the node reports.
     Cancelled(Progress),
@@ -65,6 +68,7 @@ pub struct Trainer {
     states: Vec<State>,
     scratch: Vec<f64>,
     mass: Vec<Mass>,
+    gain: [Vec<f64>; 2],
     deals: f64,
 }
 
@@ -95,7 +99,7 @@ impl Trainer {
         let total = sizes.iter().sum::<usize>();
         let mut bytes = plan.heap_bytes()
             + width * (size_of::<Mass>() + size_of::<f64>())
-            + total * (size_of::<RootValue>() + 4);
+            + total * (size_of::<RootValue>() + 4 + size_of::<f64>() + size_of::<Option<f64>>());
         for d in tree.decisions() {
             let rows = sizes[d.player];
             let cells = rows * d.choices.len();
@@ -138,6 +142,7 @@ impl Trainer {
             states,
             scratch: vec![0.; width],
             mass,
+            gain: sizes.map(|n| vec![0.; n]),
             deals,
         })
     }
@@ -194,8 +199,7 @@ impl Trainer {
             } else {
                 continue;
             };
-            let solution = self.report(progress, stopped, start)?;
-            return Ok(Outcome::Finished { solution, progress });
+            return self.report(progress, stopped, start);
         }
     }
 
@@ -205,7 +209,9 @@ impl Trainer {
         let mut best_response_ev = [0.; 2];
         let mut gain = [0.; 2];
         for hero in 0..2 {
-            gain[hero] = self.backward(hero, Pass::Best)?;
+            self.gain[hero].fill(0.);
+            self.backward(hero, Pass::Best)?;
+            gain[hero] = self.gain[hero].iter().sum::<f64>() / self.deals;
             best_response_ev[hero] = self.root_ev(hero);
             self.backward(hero, Pass::Average)?;
             ev[hero] = self.root_ev(hero);
@@ -229,9 +235,10 @@ impl Trainer {
         })
     }
 
-    fn report(&mut self, p: Progress, stopped: Stop, start: Instant) -> Result<Solution, String> {
+    fn report(&mut self, p: Progress, stopped: Stop, start: Instant) -> Result<Outcome, String> {
         let combos = self.plan.combos();
         let mut roots = [Vec::new(), Vec::new()];
+        let mut gains = [Vec::new(), Vec::new()];
         if self.tree.spot().root_values {
             for hero in 0..2 {
                 let root = &self.states[0];
@@ -240,6 +247,14 @@ impl Trainer {
                     &root.reach[1 - hero],
                     &mut self.mass[..combos[hero].len()],
                 )?;
+                gains[hero] = self.gain[hero]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &g)| {
+                        let weight = f64::from(root.reach[hero][i]) * live(&self.mass[i]);
+                        (weight > 0.).then(|| g / weight)
+                    })
+                    .collect();
                 roots[hero] = combos[hero]
                     .iter()
                     .enumerate()
@@ -283,7 +298,7 @@ impl Trainer {
                 combos: rows,
             });
         }
-        Ok(Solution {
+        let solution = Solution {
             stopped,
             iterations: p.iterations,
             exploitability_pct: p.exploitability_pct,
@@ -291,6 +306,11 @@ impl Trainer {
             tree_nodes,
             nodes,
             root_values: self.tree.spot().root_values.then_some(roots),
+        };
+        Ok(Outcome::Finished {
+            solution,
+            progress: p,
+            root_gains: self.tree.spot().root_values.then_some(gains),
         })
     }
 }
