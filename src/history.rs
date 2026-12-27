@@ -1,7 +1,9 @@
-//! Local PokerStars USD cash histories. Money is in cents, including signed
-//! action deltas and hero profit. Only reconciled records contain a hand.
+//! Local PokerStars USD cash histories. Hands use cents. Review uses big blinds.
+//! Only reconciled records contain a hand and review.
+pub mod analysis;
 mod betting;
 mod parse;
+pub mod review;
 
 use serde::Serialize;
 
@@ -9,6 +11,8 @@ use serde::Serialize;
 pub struct Record {
     pub line: usize,
     pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<review::Review>,
     #[serde(flatten)]
     pub outcome: Outcome,
 }

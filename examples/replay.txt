@@ -52,3 +52,36 @@ Oak: doesn't show hand
 Total pot $0.60 | Rake $0
 Seat 1: Hero (button) (small blind) folded before Flop
 Seat 2: Oak (big blind) collected ($0.60)
+
+PokerStars Hand #103: Hold'em No Limit ($0.25/$0.50 USD) - 2026/01/01 12:02:00 ET
+Table 'Spruce' 6-max Seat #3 is the button
+Seat 2: Oak ($44 in chips)
+Seat 3: Maple ($1 in chips)
+Seat 5: Pine ($30 in chips)
+Pine: posts small blind $0.25
+Oak: posts big blind $0.50
+*** HOLE CARDS ***
+Dealt to Pine [8h 8d]
+Maple: folds
+Pine: raises $1 to $1.50
+Oak: calls $1
+*** FLOP *** [Ts 7d 3c]
+Pine: bets $1
+Oak: raises $2 to $3
+Pine: calls $2
+*** TURN *** [Ts 7d 3c] [2h]
+Pine: checks
+Oak: checks
+*** RIVER *** [Ts 7d 3c 2h] [Qs]
+Pine: checks
+Oak: bets $4.50
+Pine: folds
+Uncalled bet ($4.50) returned to Oak
+Oak collected $8.55 from pot
+Oak: doesn't show hand
+*** SUMMARY ***
+Total pot $9 | Rake $0.45
+Board [Ts 7d 3c 2h Qs]
+Seat 2: Oak (big blind) collected ($8.55)
+Seat 3: Maple (button) folded before Flop (didn't bet)
+Seat 5: Pine (small blind) folded on the River

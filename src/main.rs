@@ -1,5 +1,5 @@
 mod desktop;
-mod history;
+pub mod history;
 
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -12,9 +12,14 @@ use wsolver::{DEMO, MAX_INPUT_BYTES, estimate, from_json, preflop, solve, three}
 
 const USAGE: &str = "usage: wsolver demo | (solve|estimate|preflop|three) FILE
        wsolver replay FILE
+       wsolver analyze HISTORY REQUEST.json
 Use - for stdin. Try wsolver replay examples/replay.txt
+For a local no-rake solve, run wsolver analyze examples/replay.txt examples/analyze.json
+Use zero-based hand_index and decision_index from replay, with explicit street-start ranges.
 Replay reads English PokerStars USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
-Check each JSON record's status for errors. Amounts are in cents. All-ins are unsupported.";
+Check each JSON record's status for errors. All-ins are unsupported.
+Hand amounts are in cents. Review lists observed heads-up postflop decisions in big blinds
+and explains omissions. Replay does not infer ranges or grade play.";
 
 fn read_input(path: &str) -> Result<Vec<u8>, String> {
     let reader: Box<dyn Read> = if path == "-" {
@@ -38,6 +43,15 @@ fn run_file<T: DeserializeOwned, U: Serialize>(
     serde_json::to_string(&result).map_err(|e| e.to_string())
 }
 
+fn read_history(path: &str) -> Result<Vec<history::Record>, String> {
+    let input = read_input(path)?;
+    if input.len() > MAX_INPUT_BYTES {
+        return Err("history exceeds 1 MiB".into());
+    }
+    let text = std::str::from_utf8(&input).map_err(|e| e.to_string())?;
+    Ok(history::replay(text))
+}
+
 fn run(args: &[String]) -> Result<String, String> {
     match args {
         [cmd] if cmd == "demo" => {
@@ -45,19 +59,20 @@ fn run(args: &[String]) -> Result<String, String> {
                 .map_err(|e| e.to_string())
         }
         [cmd] if cmd == "--help" || cmd == "-h" => Ok(USAGE.into()),
+        [cmd, file, request] if cmd == "analyze" => {
+            if file == "-" && request == "-" {
+                return Err("only one input can use stdin".into());
+            }
+            let request: history::analysis::Request = from_json(&read_input(request)?)?;
+            let result = request.analyze(&read_history(file)?)?;
+            serde_json::to_string(&result).map_err(|e| e.to_string())
+        }
         [cmd, path] => match cmd.as_str() {
             "solve" => run_file(path, solve),
             "estimate" => run_file(path, estimate),
             "preflop" => run_file(path, preflop),
             "three" => run_file(path, three),
-            "replay" => {
-                let input = read_input(path)?;
-                if input.len() > MAX_INPUT_BYTES {
-                    return Err("history exceeds 1 MiB".into());
-                }
-                let text = std::str::from_utf8(&input).map_err(|e| e.to_string())?;
-                serde_json::to_string(&history::replay(text)).map_err(|e| e.to_string())
-            }
+            "replay" => serde_json::to_string(&read_history(path)?).map_err(|e| e.to_string()),
             _ => Err(USAGE.into()),
         },
         _ => Err(USAGE.into()),
