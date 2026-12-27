@@ -154,23 +154,22 @@ pub fn calculate(
     } = table.estimate();
     if candidate_deals > options.max_deals as u128 {
         return Err(format!(
-            "Up to {candidate_deals} deals exceed the limit of {}. Narrow the ranges or add board cards.",
+            "This may need {candidate_deals} deals. The limit is {}. Narrow the ranges or add board cards.",
             options.max_deals
         ));
     }
 
-    // Split preflop by the two lowest board cards so even a single tuple
-    // can use the pool. Fixed blocks and ordered sums are thread independent.
+    // Split preflop by the two lowest board cards. Early pairs have more
+    // completions, so interleave them across a fixed set of ordered sums.
     let prefixes = if table.board.is_empty() { COMBOS } else { 1 };
     let jobs = candidate_deals as usize / boards_per_tuple * prefixes;
-    let block = jobs.div_ceil(256);
+    let groups = jobs.min(256);
     let chunks: Vec<_> = crate::pool(options.threads, &mut None)?.install(|| {
-        (0..jobs)
+        (0..groups)
             .into_par_iter()
-            .step_by(block)
             .map(|start| {
                 let mut tally = Tally::default();
-                for job in start..(start + block).min(jobs) {
+                for job in (start..jobs).step_by(groups) {
                     if cancel.load(Ordering::Relaxed) {
                         return None;
                     }

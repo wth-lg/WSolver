@@ -16,7 +16,7 @@ fn main() -> Result<(), String> {
     };
     let work = estimate(board, ranges)?;
     println!(
-        "Up to {} deals, {} boards per set of hands.",
+        "Candidate deals  {}   Boards per set of hands  {}",
         work.candidate_deals, work.boards_per_tuple
     );
     let start = std::time::Instant::now();
@@ -25,7 +25,7 @@ fn main() -> Result<(), String> {
         return Err("Cancelled.".into());
     };
     println!(
-        "{} legal sets of hands, {} deals in {:?}",
+        "Legal sets of hands  {}   Completed deals  {}   Time  {:?}",
         report.legal_tuples,
         report.deals,
         start.elapsed()
