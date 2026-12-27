@@ -11,6 +11,7 @@ use chop_solver::{
 use rayon::prelude::*;
 
 pub mod omaha;
+pub mod river;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
