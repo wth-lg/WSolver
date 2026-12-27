@@ -6,7 +6,7 @@ shows how much a strategy depends on the hands and actions you give the solver.
 
 The original engine comparison and [Mac experiment](mac-experiment.md)
 are historical. They used the CLI at `0.1.0-alpha.1` (commit `25de672`).
-The workflow table below covers 0.6.0. Start with the
+The workflow table below covers 0.7.0. Start with the
 [Mac quick start](../README.md#mac-quick-start) or [local tools](local-tools.md).
 
 ## Why queens sometimes call
@@ -94,6 +94,8 @@ can push peak memory higher. Scaled 16-bit storage saves space at a cost in prec
 dead cards, [both ranges and weights](https://docs.rs/crate/chop-solver/0.7.0/source/src/solve/suits.rs), [locks](https://docs.rs/crate/chop-solver/0.7.0/source/src/lock.rs), chance probabilities, actions and payoffs.
 Count every equivalent deal and map private hands back when sharing a subtree. A higher weight
 on just one suited combination can break a symmetry that the board permits.
+Try the [Rust suit maps](local-tools.md#try-the-compact-trainer-and-suit-maps).
+The experimental compact trainer still visits physical runouts.
 
 **Negative regret** alone cannot justify deleting an action. An opponent's strategy can change.
 [Regret-based pruning](https://papers.nips.cc/paper_files/paper/2015/file/c54e7837e0cd0ced286cb5995327d1ab-Paper.pdf) bounds how soon a zero-probability action could recover, revisits it by then
@@ -158,16 +160,16 @@ The middle column summarizes public workflows through December 2026. The last co
 describes the local tools in this checkout.
 These examples do not establish feature parity or identify GTO Wizard’s algorithms.
 
-| Study task | GTO Wizard documents | WSolver 0.6.0 |
+| Study task | GTO Wizard documents | WSolver 0.7.0 |
 | --- | --- | --- |
 | Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Library can solve a saved setup again or reopen the original strategy under [Saved solutions](local-tools.md#reopen-a-saved-solution). **Home → Resume Study → [Compare ranges](local-tools.md#compare-ranges)** shows how blockers change the mix of legal deals. Equity’s Hold’em breakdown shows made hands and overlapping draws. |
 | Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | Study solves heads-up Hold’em without rake, with locks and [up to five actions per decision](local-tools.md#set-up-a-different-spot). [Advanced sizes](local-tools.md#save-a-decision-facing-a-raise) accepts fixed, percentage and geometric bets. Tools → Cash river uses a separate trainer with optional capped rake and Stock or HS-15 discounts. |
-| Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | [Play hand](local-tools.md#play-a-hand) keeps both private hands fixed and solves each new street from the ranges that reached it. [Drills](local-tools.md#practice-a-decision) recap first attempts at one decision or across a street. |
+| Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | [Play hand](local-tools.md#play-a-hand) keeps both private hands fixed and solves each new street from the ranges that reached it. [Drills](local-tools.md#practice-a-decision) recap first attempts at one decision or across a street. [History](local-tools.md#retry-a-practice-mistake) filters answers by street, position and grade. |
 | Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Review accepts a subset of English PokerStars and [PokerCraft](local-tools.md#review-a-pokercraft-hand) USD no-limit Hold’em cash hands. [Results](local-tools.md#read-recorded-results) charts recorded net. [Session](local-tools.md#review-a-session) and CLI `session` rank heads-up postflop choices by modeled EV loss. **Retry graded** reuses those values in Review. |
-| Change player count | [Up to nine seats preflop](https://blog.gtowizard.com/introducing-multiway-preflop-solving/), [up to six reaching the flop in that model](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [three-way postflop solves](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/) | Alongside [heads-up preflop](../examples/preflop.json), **Tools → [Table](local-tools.md#play-a-preflop-table)** trains narrow 2–9 seat games with no betting after preflop. **Tools → [Three-way](local-tools.md#follow-three-players)** and CLI [three-player solves](../examples/three.json) cover the turn or river without locks. |
+| Change player count | [Up to nine seats preflop](https://blog.gtowizard.com/introducing-multiway-preflop-solving/), [up to six reaching the flop in that model](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [three-way postflop solves](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/) | Alongside [heads-up preflop](../examples/preflop.json), **Tools → [Table](local-tools.md#play-a-preflop-table)** supports 2–9 seats with exact deals or [sampled chip strategies](local-tools.md#train-wide-preflop-ranges). Betting ends preflop. **Tools → [Three-way](local-tools.md#follow-three-players)** and CLI [three-player solves](../examples/three.json) cover the turn or river without locks. |
 | Change game or payout | [Four-card Omaha and tournament payout comparisons](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Equity compares Omaha high hands at showdown. **Tools → [Omaha river](local-tools.md#price-an-omaha-bluff)** solves heads-up four-card high without raises or rake. [Bubble](local-tools.md#compare-chips-and-prizes) shows why valuing each outcome in tournament prizes can change the preferred preflop action. |
 
-In Table and Three-way, inspect each seat’s **Gain** (`gains_pct` in the
+In Table’s exact mode and Three-way, inspect each seat’s **Gain** (`gains_pct` in the
 three-player CLI). A small mean can hide a large gain. Discounted
 counterfactual regret minimization (DCFR) has no general convergence
 guarantee in multiplayer games.
@@ -175,9 +177,9 @@ guarantee in multiplayer games.
 [Equity → Multiway](local-tools.md#sample-wide-ranges) splits one pot
 by exact enumeration or seeded sampling. A sampling bound describes
 uncertainty in one seat’s equity. It says nothing about strategy quality.
-The [Rust table examples](local-tools.md#settle-a-preflop-table) also test
-fixed replies on fresh deals. Their standard errors describe sampling
-uncertainty for those replies. A stronger reply may exist.
+In **Wide ranges → Evaluate** and the [Rust example](../examples/table_evaluate.rs),
+paired standard errors describe test sampling for fixed strategies.
+A stronger reply may exist.
 
 [Library → Flop reports → Compare](local-tools.md#browse-flops) and the
 [Rust comparison](local-tools.md#count-flops-before-betting) weight each
@@ -187,7 +189,8 @@ the opponent rarely bets.
 
 From an [individual Review grade](local-tools.md#open-a-graded-hand-in-study),
 **Open in Study** solves the same decision again with the chosen ranges
-and no rake. Select the exact cards to compare the action values.
+and no rake. **Explain hand** shows the selected cards, the call price,
+showdown equity and action values.
 
 To try the study loop locally, [start the lesson](../README.md#mac-quick-start)
 and play the river in **Practice**. Return to **Study** and choose **River start**

@@ -148,20 +148,42 @@ to see who collected the pot. Unreported opponent cards stay unknown.
 
 ## Open a graded hand in Study
 
-1. In **Review**, select sample hand **#103**. If the samples are missing,
-   **Examples** restores them, replacing the hand list and clearing the queue.
-   Leave the sample river ranges in place and choose **Grade decision**.
+1. Open **Review**. Start on sample **#103**, decision **5 of 5**.
+   If needed, **Examples** restores the samples, replacing your hand list
+   and clearing the queue. Keep the ranges `88,77,66,55` and `Q8s,KJs,AJs`.
+   Choose **Grade decision**. The estimated EV loss for folding is **9.184 bb**.
 2. Choose **Open in Study → Replace Study**. This discards unsaved Study
-   edits and runs a fresh solve with your chosen ranges and no rake.
-   Study keeps the river line **OOP Check → IP Bet 9** and stops just
-   before the recorded fold. You face a 9 bb call into 27 bb.
-3. Select **88** in the grid, then **8♥ 8♦** in **Hand detail** to match
-   the recorded cards. Calling has **9.184 bb** more EV than folding
-   under these assumptions.
+   edits and solves again with those ranges and no rake. After your check
+   and the opponent’s 9 bb bet, Study selects **8♥ 8♦** (`8h8d`).
+3. Choose **Explain hand**. Calling 9 bb into 27 bb makes a 36 bb pot.
+   You need **25%** equity to break even. Against this betting range you have
+   **50.510%** showdown equity. The model calls **88.789%** of the time.
+   **Call vs fold** estimates **+9.18376 bb** on average in this spot.
 
-Review keeps the grade and [session queue](#review-a-session) in memory.
-The hand record and player names stay in Review. If Study cannot match
-the line and prices, **Study unavailable** explains why.
+**Solve spot** starts a new solve without the selection from Review.
+Check the suits in **Hand detail** before comparing values. Review keeps
+the grade and [session queue](#review-a-session) in memory. Names and the
+hand record stay in Review. **Study unavailable** explains any mismatch
+in the betting line or prices.
+
+## Retry a Practice mistake
+
+1. After [explaining the eights](#open-a-graded-hand-in-study), choose
+   **Close → Practice**. Practice draws a random hand at the same
+   decision, so you may get different cards. Try **Fold**. If the grade
+   isn’t **Lower EV**, choose **Next hand** and try again.
+2. In **History**, set **All streets** to **River**, **All positions** to
+   **Out of position** and **All grades** to **Lower EV**. Choose
+   **Largest loss**. Totals and averages follow the filters. If the list
+   is empty, **Reset filters** shows answers of every grade.
+3. Choose **Retry** to play the same cards again with the answer hidden.
+   Only the current decision in the same solve allows a retry. Other rows
+   say **Review only**. After answering, use **History → Reset filters**
+   to see both attempts.
+
+History keeps up to 200 recent answers in memory. **Save on Mac** and
+**Clear history** apply to the entire list, including hidden rows.
+Saving is off by default. **Reset session** leaves History intact.
 
 ## Review a session
 
@@ -382,6 +404,35 @@ strategy for the allowed actions. With three or more seats, gains are
 diagnostics without a general convergence guarantee. See the
 [table limits](#settle-a-preflop-table) before widening ranges.
 
+## Train wide preflop ranges
+
+1. Choose **Tools → Table → Wide ranges**. The **Three seats** example
+   trains automatically. **Edit setup** shows stacks of 11, 16 and 21
+   chips and `66+,A9+,KTs+,76s:0.5` for each seat. Keep seed 42 and
+   choose **Train ranges**. Across 100 batches of 512 tries, training
+   accepts 30,422 deals and rejects the rest for overlapping cards.
+2. Choose **Raise to 5** to see the next player’s options. If training
+   never saw a hand when opponents could reach that decision, the
+   **Uniform fallback** gives each action equal weight.
+3. Choose **Evaluate**. **Fit** accepts 4,905 deals in 8,192 tries and
+   picks an alternative for each seat. Hands without fit data keep the
+   trained mix. **Test** accepts 38,615 deals in 65,536 fresh tries.
+   It scores both plans on those deals. In each row only one seat switches.
+
+Read **Change** over the whole game. Seat 1 drops from **+0.376770** to
+**+0.171864** net chips per deal, a change of **−0.204906**. **Paired SE**
+is the standard error of that average change, **0.025029** chips here.
+It estimates how much the change could vary on new test deals with
+both plans fixed.
+
+**Run evaluation** reuses the same deals with unchanged settings.
+Adjust **Fit tries** or **Test tries** to change the budget.
+Try **Back to hand → Heads-up → Evaluate** for the two-seat example.
+
+Wide ranges uses chips, with no rake or betting after preflop. Training
+allows 4,096 tree nodes and 20 million tries. Fit and test together allow
+another 20 million. Large trees can hit work or memory limits earlier.
+
 ## Compare chips and prizes
 
 Choose **Tools → Table → Bubble → Shove to 10 → Fold**. Each seat started
@@ -538,10 +589,9 @@ rake. The example allows 1,000 nodes. The library limit is 262,144.
   random deals for three wider ranges. At each displayed decision, coverage
   counts hands seen when opponents could reach that point. A fallback row
   has no such observations. This run measures neither payoffs nor gains.
-- [`table_evaluate`](../examples/table_evaluate.rs) fits a reply for each
-  seat, then tests each fixed reply against unchanged opponents on fresh
-  deals. The paired standard error measures test uncertainty in the change
-  in chips. A reply can lose value. This test gives no equilibrium guarantee.
+- [`table_evaluate`](../examples/table_evaluate.rs) reproduces both
+  [Wide ranges examples](#train-wide-preflop-ranges). Rust seat 0
+  corresponds to seat 1 in the app. A fitted reply can lose chips.
 
 Exact Table allows up to 65,536 candidate hand pairs heads-up. For
 three or more seats the caps are 20 million candidate boards and
@@ -674,6 +724,40 @@ shares the ace of spades.
 against direct enumeration with 1,081 hands per seat. It times updates
 for one seat on a prepared river, including a separate fold case.
 Those timings exclude setup and the pairwise check.
+
+### Try the compact trainer and suit maps
+
+These experimental Rust examples run locally from source.
+
+```sh
+cargo run --release --locked --example compact_solve
+cargo run --release --locked --example suit_orbits
+cargo run --release --locked --example shared_layout
+```
+
+[`compact_solve`](../examples/compact_solve.rs) runs
+`wsolver::postflop::Trainer` on the heads-up flop and river samples. Compare the
+root frequencies and gap for `Stock`, `Hs15` and `Hs30`. On the flop,
+`Hs15` and `Hs30` reach the 200-iteration limit above the 0.2% pot target.
+The compact trainer visits physical runouts. Its private thread pool
+prepares the boards and can split larger chance branches across workers.
+Small branches stay serial. The trainer excludes locks, rake and prior actions.
+
+[`suit_orbits`](../examples/suit_orbits.rs) uses
+`wsolver::equity::symmetry::Symmetry` on `Qs 9s 4s 2s`. Here,
+22 representatives cover 48 possible rivers before private cards are
+removed. `inverse_rows` maps each physical hand to the corresponding
+representative row for check-down equity. The map checks the board and
+weighted ranges. Any locks, strategies and reach weights must also
+respect the suit swap before you reuse a value.
+
+[`shared_layout`](../examples/shared_layout.rs) uses
+`wsolver::postflop::sharing::Plan` on `As 8s 3s`. Grouping equivalent
+turn cards leaves 23 representatives for 49 cards. The regret and strategy
+sum arrays together would use 15,461,568 bytes with physical cards or
+4,457,536 bytes with suit sharing. The planner reports its own storage
+separately. This example projects array sizes without running the trainer
+or measuring peak memory.
 
 ### Compare river training schedules
 
