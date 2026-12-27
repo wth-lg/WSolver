@@ -1,6 +1,7 @@
 mod breakdown;
 mod compare;
 mod deal;
+mod ev_map;
 mod explain;
 mod lock;
 mod path;
@@ -32,6 +33,7 @@ pub struct Session {
     experiment: lock::Lab,
     explanation: Option<explain::Explanation>,
     picker: Option<deal::Picker>,
+    ev_map: Option<ev_map::Map>,
     breakdown: Option<breakdown::Breakdown>,
     comparison: Option<Result<compare::Comparison, String>>,
 }
@@ -50,6 +52,7 @@ impl Session {
             experiment: lock::Lab::default(),
             explanation: None,
             picker: None,
+            ev_map: None,
             breakdown: None,
             comparison: None,
         }
@@ -95,6 +98,7 @@ impl Session {
     }
 
     pub fn toggle(&mut self) {
+        self.ev_map = None;
         self.breakdown = None;
         self.comparison = None;
         self.explanation = None;
@@ -112,6 +116,7 @@ impl Session {
         panel(ui, detail);
         let r = grid.shrink(if gap < 15. { 13. } else { 18. });
         if let Some(index) = path::show(ui, r, self) {
+            self.ev_map = None;
             self.breakdown = None;
             self.comparison = None;
             self.explanation = None;
@@ -140,6 +145,17 @@ impl Session {
             .with_min_y(r.top() + if extra_row { 176. } else { 126. })
             .with_max_y(r.bottom() - if extra_row { 92. } else { 68. });
         let before = self.selected;
+        if !reporting
+            && node.actions.len() > 1
+            && button(
+                ui,
+                rect(matrix.left() + 140., matrix.top(), 72., 32.),
+                "EV map",
+                None,
+            )
+        {
+            self.ev_map = Some(ev_map::Map::new(self.selected));
+        }
         table::controls(
             ui,
             matrix,
@@ -179,6 +195,7 @@ impl Session {
             }
             return;
         }
+        self.show_ev_map(ui);
         self.explain(ui, note);
         self.hand_groups(ui, r, space);
         self.experiment.show(
