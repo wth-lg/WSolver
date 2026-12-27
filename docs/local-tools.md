@@ -6,6 +6,10 @@ is under the WSolver name. You can also
 [run the bundled commands in Terminal](#replay-a-history-and-review-a-choice)
 or [build the Rust examples](#rust-examples) from source.
 
+Under **Deck this session**, **Classic** uses red hearts and diamonds
+and black clubs and spades. Choose **Four colors** for blue diamonds and
+green clubs. Each launch starts in Classic.
+
 ## Find a task
 
 Click **Find** on Home or Tools, type `solver lab` and click **Solver lab**.
@@ -34,6 +38,15 @@ Under **Library → Guided spots**, **Essentials** includes **Catch a bluff**,
 Group EV weights each hand’s average payoff by its deal share. The model
 almost always folds the spades, so their mix is worth about zero.
 **Hand detail** shows each action’s EV from the street start.
+
+### Compare hands
+
+Open **Library → Draws & blockers → Draw two ways → Explain hand →
+Compare hands**. Both hands need 33.333% of the pot to call the all-in.
+`QhJh` has **42.121%** equity and `QsJs` has **25.859%**. Compare those
+figures with the **Call 12** row to see how often each hand calls and
+what it earns on average. Equity counts half of each tie and assumes
+no more betting. When bets remain, use action EV to compare choices.
 
 ## Play a hand
 
@@ -65,6 +78,18 @@ betting and can repeat. WSolver solves the same line with the same sizes,
 pot, stacks and [method](#choose-a-study-solver). You can play and get
 a grade only if both solves meet their targets and compatible hands
 reach the decision. Remove strategy locks before changing boards.
+
+### Try five boards
+
+Choose **Library → Catch a bluff → Practice → Play hand → Five boards**.
+**Start drill** ends the current hand and solves one fresh river.
+Choose **Call 10** or **Fold**, compare the action values and choose
+**Next board**. After the fifth attempt, choose **See recap**.
+
+The recap flags the largest graded EV loss above 0.01 bb. A stopped
+attempt, an unreachable decision or a missed target gets no grade.
+**Stop drill** waits for the current solve. The drill stays out of History
+and session totals.
 
 ## Practice a decision
 
@@ -306,6 +331,26 @@ estimates EV loss from your chosen ranges.
 Select **#103** in the chart or list to replay it. Choose **Reveal result**
 to see who collected the pot. Unreported opponent cards stay unknown.
 
+## Keep Review notes and tags
+
+1. In **Review**, select sample **#103**. Open **Notes & tags**, type
+   `Check the price` in **Private note**, select **Revisit** and choose
+   **Apply to hand**. You can combine tags or name your own.
+2. Choose **Filter → Any hand → Marked → Apply**. Only #103 appears.
+   Replacing the list or quitting clears unsaved marks.
+
+Review stores **Saved copies** as unencrypted files in
+`~/Library/Application Support/WSolver/Review`. Each copy includes the
+whole original text, even hidden or rejected records, plus notes and tags.
+In this example you save all three hands. Filters, queues and grades stay
+out of the file.
+
+To keep the list, choose **Saved copies**, enter a name and choose
+**Save copy**. There are eight slots of up to 4 MiB each. Save another
+copy to keep later edits. **Open → Open copy** replaces the list and
+clears the queue and unsaved marks. **Remove → Remove copy** deletes
+the file and leaves the open list intact.
+
 ## Review a PokerCraft hand
 
 1. Drop [pokercraft.txt](../examples/pokercraft.txt) onto **Review**.
@@ -317,7 +362,8 @@ to see who collected the pot. Unreported opponent cards stay unknown.
    Choose **Grade decision** to compare the call with a fold or raise
    under those assumptions, without rake.
 3. Choose **Reveal result**. Hero’s recorded net was **+$0.54** after
-   $0.06 rake. Imports replace the current list and stay in memory.
+   $0.06 rake. Imports stay in memory unless you
+   [save a copy](#keep-review-notes-and-tags).
 
 ## Open a graded hand in Study
 
@@ -388,7 +434,7 @@ To find the same decision by action, open **Filter** in Review. Choose
 
 To review your own hands, choose **Import hands**, paste the text and
 choose **Load hands**, or drop a file onto Review. Imports replace the
-current list and clear the queue and report. They stay in memory.
+current list and clear the queue and report.
 See [supported histories](#replay-a-history-and-review-a-choice).
 
 Find a heads-up postflop decision, enter both players’ ranges at the
@@ -479,6 +525,13 @@ Each stores a street report with the setup. A missed target stays
 provisional, including in Practice. **Solve spot** starts fresh because
 the report contains no training state.
 
+In 0.11.0, fresh Native river solves in Study and **What if?** price
+actions using the reported strategy and double-precision weights.
+This corrects missing or inaccurate values when your cards block nearly
+every opposing hand. Older saved reports keep their original values.
+Choose **Solve spot** to recalculate them. Training and the raw
+`solve` command are unchanged.
+
 WSolver keeps up to 16 unencrypted `.wsol` files private to your Mac
 account in `~/Library/Application Support/WSolver/Solutions`. Each report
 can be up to 8 MiB, plus the setup. Choose **Delete → Delete solution**
@@ -526,8 +579,7 @@ the current ranges and sizes. The default limits are 1,536 MiB, 2,000
 iterations and 15 seconds.
 
 - **Native** offers **Estimate** before training. **Reduced · i16** saves
-  memory at the cost of precision. Only Native offers **What if?**
-  strategy locks. Both methods can [save results](#reopen-a-saved-solution).
+  memory at the cost of precision.
 - Try **Compact solver → Stock → Share equivalent → Apply → Solve spot**.
   Look for **Compact · Stock** and a call frequency near 50%. Compact
   uses `f32` and checks memory when you solve. Click the gap for the
@@ -545,6 +597,24 @@ The gap measures exploitability as a percentage of the starting pot.
 A time or iteration stop means the target was missed. Native checks time
 after each iteration. Compact counts setup time and needs a fully measured
 strategy to show a result. The app can use more memory than the estimate.
+
+### Remove the bluffs
+
+1. In **Library → Catch a bluff**, keep Native or use the Compact steps
+   above. Choose **River start → What if?**. Check that the draft says
+   **3s3d only**. This is the only hand that can bluff in this example.
+2. Choose **Check only → Solve with lock**. The threes must now check.
+   Under **Compare decisions**, change **Street start** to **OOP Bet 10**.
+3. Compare **Call 10** for queens. Against the original bets the call
+   earns about zero. Only three kings bet now, so calling loses **10 bb**
+   and queens almost always fold. **Back to Study** leaves the original
+   result intact.
+
+You can set one rule for a **Hand**, **Class** or **Range**. Both solvers
+use the open study’s settings, including on
+[reopened solutions](#reopen-a-saved-solution). The constrained gap
+counts only changes the rules allow. Compact locks keep runouts separate
+and can use more memory. The experiment leaves saved files unchanged.
 
 ## Follow three players
 
@@ -568,7 +638,7 @@ The values include future rivers.
 
 ## Price an Omaha bluff
 
-Choose **Home → More tools → Omaha river → Pot bluff**. Only the player
+Choose **Tools → Omaha → Quick river → Pot bluff**. Only the player
 in position can bet. After the forced check, `QcJs9s8c` plays `Qc Js`
 with `Kc Td 7h` for high card. Omaha high requires exactly two of your
 four cards and three from the board.
@@ -583,6 +653,36 @@ Try **Capped bets**. The 60-chip stack turns the 75% and 100% bets into
 one all-in. The board blocks a hand containing `Kc`. Two more pairings
 share a card, leaving seven legal pairs. Both examples are heads-up
 river games without raises or rake.
+
+## Explore Omaha streets
+
+Open **Tools → Omaha → Explore streets** for heads-up pot-limit Omaha
+high without rake. **Net EV** counts chips from the start of the example.
+
+- On **Turn**, choose **Check → Bet 100 → Call 100**. The 44 possible
+  rivers reflect both ranges after that line. Pick `2c`, then **Back**
+  and `Qc`. You make three queens. The river also rules out the bluff
+  containing `Qc`, leaving the opponent with three kings.
+- On **River**, choose **Check → Bet 10 → Raise to 50 → Call 22**.
+  The shorter stack runs out. The raiser gets 18 unmatched chips back,
+  leaving 84 in the pot.
+- On **Flop**, click the hand with aces on `2c 3d 4h`. Checking earns
+  about 7 chips on average, compared with 14 for the hand with six-five.
+  This preset hits the round limit above target. Both values are provisional.
+
+To try a smaller bet, choose **Turn → Edit game**. In the **Turn** row
+change **IP bet** to `50`. Choose **Solve game → Check**. The second
+player can now bet 50 chips into 100.
+
+Use three to five board cards, 1–9,999 whole chips for the pot and each
+stack, and one or two exact hands per seat. Append a weight above 0 and
+at most 1, as in `QhQdJh3s:0.5`, or leave it off for full weight.
+
+Each street allows one opening percentage per seat and up to one raise.
+Enter 1–100 whole percent or 0 to disable a size. Raises use the pot
+after calling. Sizes round down and cap at the stack. The game must fit
+128 betting nodes, 48 MiB of training memory and 200 million work units.
+See the [Rust examples](#test-an-omaha-strategy) for training options.
 
 ## Sample wide ranges
 
@@ -645,6 +745,19 @@ how much a seat could add by changing its strategy alone. This run hit
 the 256-round limit with a mean gain of 0.0425 chips, above the target
 of 0.001 chips. These gains give no multiplayer equilibrium guarantee.
 See the [Rust example](#follow-betting-through-the-river).
+
+### Compare prize decisions
+
+Start with the original **Tools → Table → All streets** game. For chips,
+the button raises aces to 4 about **90.43%** of the time.
+Choose **Try Prize ICM → Solve game** with prizes of 60, 40 and 0.
+Now the button chooses **Call 2** more than **99.99%** of the time.
+
+Only these three seats compete. The independent chip model (ICM) assumes
+equal skill and values each final stack distribution before averaging.
+**Net EV** measures the change from the expected prize before blinds.
+Both runs stop at 256 rounds above target. Choose **Try chips → Solve game**
+to return to the chip game.
 
 ### Edit the three-seat game
 
@@ -709,6 +822,19 @@ and faces an 8-chip call into 13.
 The independent chip model assumes equal skill at one table. Try another
 payout in **Edit setup**. List prizes highest first. Unpaid places default
 to zero.
+
+## Estimate prizes in a large field
+
+Choose **Tools → Tournament ICM → Large field → Try 512 seats**.
+Moving 30,000 chips from seat 512 to seat 1 raises seat 1’s estimated
+prize from **44.3042** to **174.7089**. Select **Seat 512** to inspect
+the other side. **Restore inputs** returns to your draft.
+
+For your own estimate, enter 2–1,000 positive whole-chip stacks in seat
+order and list prizes highest first. A transfer must leave everyone at
+least one chip. Choose **Calculate**. This numerical ICM estimate uses
+fixed stacks and equal skill. It gives no betting strategy. **Exact table**
+handles 2–10 players.
 
 ## More Mac examples
 
@@ -1011,8 +1137,8 @@ Seat 0 is the app’s Seat 1. Each tick is one chip.
 `Plan::solve_prizes`. Only the three players at this table compete for
 60, 40 and 0 prize units. The independent chip model (ICM) converts final
 stacks into expected prizes. After 256 rounds, mean gain was 0.02697
-prize units, above the 0.001 target. This all-street prize solver is
-available in Rust only. The Mac editor uses chips.
+prize units, above the 0.001 target.
+[Try the prize game on Mac](#compare-prize-decisions).
 
 [`pot_limit`](../examples/pot_limit.rs) follows heads-up pot-limit betting
 from flop to river. A pot-sized raise facing 10 into 10 goes to 40.
@@ -1178,6 +1304,7 @@ cargo run --release --locked --example shared_solve
 cargo run --release --locked --example compact_solve
 cargo run --release --locked --example compact_reports
 cargo run --release --locked --example compact_study
+cargo run --release --locked --example compact_locks
 cargo run --release --locked --example compare_sizes
 cargo run --release --locked --example suit_orbits
 cargo run --release --locked --example shared_layout
@@ -1196,7 +1323,13 @@ root frequencies and gap for `Stock`, `Hs15` and `Hs30`. On the flop,
 `Hs15` and `Hs30` reach the 200-iteration limit above the 0.2% pot target.
 This example uses separate suits. The trainer’s private thread pool
 prepares boards and can split larger chance branches across workers.
-Small branches stay serial. The trainer excludes locks, rake and prior actions.
+Small branches stay serial. The trainer excludes rake and prior actions.
+
+[`compact_locks`](../examples/compact_locks.rs) fixes one hand’s play
+on the starting street. Queens’ call EV falls to −10 bb without bluffs
+and rises to +20 bb without value bets. The gap measures only permitted
+deviations. Locked solves use separate runouts and cannot be saved as
+snapshots.
 
 Compact needs a starting pot of at least `1e-6`. For each range, divide
 its smallest positive weight by its largest. The product of those two
@@ -1259,11 +1392,11 @@ best-response gains and each hand’s action frequencies and EVs.
 cargo run --release --locked --example omaha_runouts
 cargo run --release --locked --example omaha_profile
 cargo run --release --locked --example omaha_train
+cargo run --release --locked --example omaha_orders
 ```
 
-The Rust library trains heads-up pot-limit Omaha high (PLO4) from the
-flop, turn or river. The Mac strategy tool covers the
-[river without raises](#price-an-omaha-bluff).
+The Rust library and the [Mac explorer](#explore-omaha-streets) train
+heads-up pot-limit Omaha high (PLO4) from the flop, turn or river.
 
 - [`omaha_runouts`](../examples/omaha_runouts.rs) counts legal cards with
   weighted ranges. Holding `Kc` rules out that river. Holding `Ks` blocks
@@ -1276,8 +1409,12 @@ flop, turn or river. The Mac strategy tool covers the
   the turn with more betting possible. A separate solve starts on a
   blank river with the original stacks and ranges. Queens call 48.45%.
   The measured gaps were 0.0862% and 0.4782% of the pot respectively.
+- [`omaha_orders`](../examples/omaha_orders.rs) compares simultaneous
+  updates with alternating updates where IP sees OOP’s new strategy.
+  After 4,096 Stock rounds in this river game, queens called 48.448%
+  and 50.024% respectively. The equilibrium frequency here is 50%.
 
-Use explicit hands. The deal builder allows up to 1,024 hands per seat
+In Rust, use explicit hands. The deal builder allows up to 1,024 hands per seat
 after board blockers and 1,048,576 candidate hand pairs and runouts
 combined before excluding shared hole cards. Training has separate work
 and memory limits. Check `Prepared::train_estimate` before increasing
@@ -1288,6 +1425,7 @@ the round limit.
 ```sh
 cargo run --release --locked --example plo_river
 cargo run --release --locked --example tournament -- 50,30,20 60,40 1 2
+cargo run --release --locked --example field_icm
 ```
 
 `plo_river` solves heads-up Omaha high with four hole cards. It allows
@@ -1306,6 +1444,10 @@ two optional seat numbers starting at 1. The independent chip model (ICM)
 assumes equal skill. Expected prizes use the payout units. The example
 pays 60 and 40, then zero. Seat 1 risks 30 chips against seat 2. This
 comparison transfers the smaller stack and assumes no ties or dead chips.
+
+[`field_icm`](../examples/field_icm.rs) starts 512 players with 100 chips
+each and pays five places. Transferring 50 chips from seat 2 to seat 1
+raises seat 1’s estimated prize from 22.461 to 33.657.
 
 ### Compare shove and call decisions
 

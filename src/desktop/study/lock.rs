@@ -6,8 +6,11 @@ use super::*;
 use chop_solver::{cards::card_name, spot::Lock};
 use rules::Rule;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::{Arc, Weak};
-use wsolver::navigation::{Solved, Tree};
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+};
+use wsolver::navigation::{Method, Solved, Tree};
 
 type Job = Receiver<Result<Solved, String>>;
 
@@ -27,9 +30,20 @@ enum Scope {
 
 enum Phase {
     Draft,
-    Running,
+    Running(Arc<AtomicBool>),
+    Cancelled,
     Failed(String),
     Ready(Box<Solved>),
+}
+
+// Cancel Compact work on edits, close or Study replacement. Lab retains the
+// receiver until the worker returns, so the next run cannot overlap it.
+impl Drop for Phase {
+    fn drop(&mut self) {
+        if let Self::Running(cancel) = self {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 struct Editor {
@@ -95,7 +109,7 @@ impl Lab {
         };
         self.job = None;
         if let Some(editor) = &mut self.editor
-            && matches!(editor.phase, Phase::Running)
+            && matches!(editor.phase, Phase::Running(_))
         {
             editor.phase = match result {
                 Ok(solved) => Phase::Ready(Box::new(solved)),
@@ -108,25 +122,6 @@ impl Lab {
         let original = &study.decisions[node];
         let hand = &original.hands[selected];
         let area = rect(r.right() - 94., r.top() - 2., 94., 32.);
-        if matches!(
-            study.solved.method(),
-            wsolver::navigation::Method::Compact(_)
-        ) {
-            let help = hit(ui, area, "What if?");
-            outline(ui, area, 8, LINE);
-            ui.painter().text(
-                area.center(),
-                Align2::CENTER_CENTER,
-                "What if?",
-                bold(14.),
-                MUTED,
-            );
-            Popup::menu(&help).show(|ui| {
-                ui.set_width(250.);
-                ui.label("To lock a strategy, choose Native in Solve settings. Apply the change and solve again.");
-            });
-            return;
-        }
         if button(ui, area, "What if?", None) {
             self.editor = Some(Editor {
                 node,
@@ -162,7 +157,7 @@ impl Lab {
                 label(
                     ui,
                     min + vec2(0., 44.),
-                    "Pins stay in this study only. Each rule gives its hands the same mix.",
+                    "One mix for every hand in a rule. Nothing is saved or applied to Study.",
                     14.,
                     MUTED,
                 );
@@ -186,12 +181,23 @@ impl Lab {
                 };
                 if let Some(rules) = run {
                     match start(ui.ctx(), study, rules) {
-                        Ok(job) => {
+                        Ok((job, cancel)) => {
                             self.job = Some(job);
-                            editor.phase = Phase::Running;
+                            editor.phase = Phase::Running(cancel);
                         }
                         Err(e) => editor.phase = Phase::Failed(e.to_string()),
                     }
+                }
+                if matches!(editor.phase, Phase::Running(_))
+                    && matches!(study.solved.method(), Method::Compact(_))
+                    && button(
+                        ui,
+                        rect(left.right() + 233., left.top(), 122., 32.),
+                        "Cancel solve",
+                        None,
+                    )
+                {
+                    editor.phase = Phase::Cancelled;
                 }
                 editor.view.show(
                     ui,
@@ -244,7 +250,14 @@ fn slot() -> Id {
     Id::unique("What if worker")
 }
 
-fn start(ctx: &Context, study: &Study, rules: Vec<Lock>) -> std::io::Result<Job> {
+fn start(
+    ctx: &Context,
+    study: &Study,
+    rules: Vec<Lock>,
+) -> std::io::Result<(Job, Arc<AtomicBool>)> {
+    let method = *study.solved.method();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let stop = cancel.clone();
     let tree = study.solved.tree();
     let mut spot = tree.spot().clone();
     spot.locks.extend(rules);
@@ -254,11 +267,23 @@ fn start(ctx: &Context, study: &Study, rules: Vec<Lock>) -> std::io::Result<Job>
     let ctx = ctx.clone();
 
     std::thread::Builder::new().spawn(move || {
-        let _ = tx.send(Tree::new(spot).and_then(Tree::solve));
+        let answer = Tree::new(spot).and_then(|tree| match method {
+            Method::Native => tree.solve(),
+            Method::Compact(info) => {
+                tree.solve_compact(info.schedule, info.requested, &stop, |_| {}).map_err(|e| {
+                    if e.ends_with("above max_memory_mb") {
+                        "Separate runouts exceed this memory limit. Narrow the ranges or raise Memory in Solve settings, then solve Study again.".to_owned()
+                    } else {
+                        e
+                    }
+                })
+            }
+        });
+        let _ = tx.send(answer);
         drop(worker);
         ctx.request_repaint();
     })?;
-    Ok(rx)
+    Ok((rx, cancel))
 }
 
 impl Editor {
@@ -511,7 +536,7 @@ impl Editor {
     fn solve_button(&self, ui: &Ui, run: Rect, busy: bool, title: &str) -> bool {
         if busy {
             let caption = match self.phase {
-                Phase::Running => "Solving…",
+                Phase::Running(_) => "Solving…",
                 _ => "Finishing prior run…",
             };
             outline(ui, run, 8, LINE);
