@@ -1,5 +1,6 @@
 //! Exact Hold’em showdown for two to nine seats sharing one pot.
 //! No betting, side pots or rake. All remaining boards are equally likely.
+//! For a seeded estimate on broader ranges, opt in to [`sample::calculate`].
 
 use chop_solver::{
     cards::{Card, parse_board},

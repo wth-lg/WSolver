@@ -9,7 +9,9 @@ use chop_solver::cards::Card;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Separate ceiling for each of the two budgets in [`Options`].
 pub const MAX_PROPOSALS: usize = 20_000_000;
+const BATCH: usize = 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -35,7 +37,9 @@ impl Default for Options {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
+    /// Reached the requested number of compatible deals.
     Samples,
+    /// Exhausted the attempts before reaching the requested sample count.
     ProposalLimit,
 }
 
@@ -130,7 +134,7 @@ impl Counts {
 /// Sample the same weighted shared-pot game as [`super::calculate`]. Draw all
 /// seats independently and discard any overlapping assignment. Complete each
 /// accepted board uniformly without replacement. Both budgets must be in
-/// 1..=[`MAX_PROPOSALS`]. A short run reports [`Stop::ProposalLimit`].
+/// the range 1 through [`MAX_PROPOSALS`]. A short run reports [`Stop::ProposalLimit`].
 /// No accepted deals is an error. Cancellation discards results with Ok(None).
 pub fn calculate(
     board: &str,
@@ -160,10 +164,10 @@ pub fn calculate(
         // Even if every proposal succeeds, a parallel wave cannot overshoot.
         // Finish a short tail in one job to avoid repeated tiny pool calls.
         let needed = samples - total.accepted;
-        let (end, step) = if needed <= 1024 {
+        let (end, step) = if needed <= BATCH {
             (max_proposals, max_proposals)
         } else {
-            (max_proposals.min(total.proposals + needed), 1024)
+            (max_proposals.min(total.proposals + needed), BATCH)
         };
         let wave = pool.install(|| {
             (total.proposals..end)

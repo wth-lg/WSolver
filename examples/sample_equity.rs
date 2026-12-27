@@ -1,7 +1,7 @@
 //! Run `cargo run --release --locked --example sample_equity`.
 //! Optionally add `-- BOARD RANGE1 RANGE2 ...`. Use '' for preflop.
 use std::sync::atomic::AtomicBool;
-use wsolver::equity::multiway::sample::{Options, calculate};
+use wsolver::equity::multiway::sample::{Options, Stop, calculate};
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -16,7 +16,11 @@ fn main() -> Result<(), String> {
     let Some(r) = calculate(board, ranges, Options::default(), &AtomicBool::new(false))? else {
         return Err("Cancelled.".into());
     };
-    println!("Sampled equity   Seed {}   Stop {:?}", r.seed, r.stopped);
+    let stop = match r.stopped {
+        Stop::Samples => "Sample target reached",
+        Stop::ProposalLimit => "Proposal limit reached before the sample target",
+    };
+    println!("Sampled equity   Seed {}   {stop}", r.seed);
     println!(
         "Accepted {} of {} requested   Proposals {} of {}   Collisions {}",
         r.accepted,
@@ -38,7 +42,7 @@ fn main() -> Result<(), String> {
     }
     println!(
         "95% error bound for each seat separately   ±{:.2} percentage points",
-        100. * r.margin_95()
+        (10_000. * r.margin_95()).ceil() / 100.
     );
     Ok(())
 }

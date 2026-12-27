@@ -52,12 +52,6 @@ impl Sampler {
     pub fn new(table: &Table, texts: &[&str]) -> Result<Self, String> {
         let mut ranges = Vec::new();
         for (seat, combos) in table.ranges.iter().enumerate() {
-            let extreme = || {
-                format!(
-                    "Seat {} has weights too far apart to sample. Use simpler weights or try exact equity.",
-                    seat + 1
-                )
-            };
             // The native parser drops zeroes. Detect nonzero literals rounded to zero.
             for weight in texts[seat]
                 .split(',')
@@ -69,7 +63,10 @@ impl Sampler {
                         .take_while(|b| !matches!(b, b'e' | b'E'))
                         .any(|b| matches!(b, b'1'..=b'9'))
                 {
-                    return Err(extreme());
+                    return Err(format!(
+                        "A weight in seat {} rounds to zero. Increase it or remove the hand.",
+                        seat + 1
+                    ));
                 }
             }
 
@@ -85,11 +82,14 @@ impl Sampler {
             let mut ends = Vec::with_capacity(combos.len());
             for c in combos {
                 let tickets = (f64::from(c.weight) * scale) as u64;
-                // Reject unsupported ratios instead of rounding away a hand.
+                // Keep the probability of a retry below 1/16 on each draw.
                 total = total
                     .checked_add(tickets)
                     .filter(|&n| n <= 1 << 60)
-                    .ok_or_else(extreme)?;
+                    .ok_or_else(|| format!(
+                        "Seat {} has weights too far apart to sample. Use simpler weights or try exact equity.",
+                        seat + 1
+                    ))?;
                 ends.push((total, c.cards));
             }
             ranges.push(Range { seat, ends, total });
