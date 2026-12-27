@@ -6,13 +6,16 @@ mod solve;
 
 use crate::desktop::{
     fields,
-    model::{Setup, chips, schedule_name},
+    model::{Setup, chips, display_chips, schedule_name},
     paint::*,
 };
 use eframe::egui::*;
 use solve::{Draft, Job, Reply, Report, Trace};
 use std::time::Duration;
-use wsolver::postflop::update::{Method, Predictive, Schedule};
+use wsolver::{
+    navigation::Action,
+    postflop::update::{Method, Predictive, Schedule},
+};
 
 const LIMIT_FIELDS: [&str; 3] = ["Max rounds", "Gap (% pot)", "Limit (MiB)"];
 
@@ -348,7 +351,9 @@ impl Lab {
                 ] {
                     let Some(m) = first else { continue };
                     for (seat, menu) in [("OOP", m), ("IP", second.unwrap_or(m))] {
-                        ui.label(format!("{street}  ·  {seat}     {}", sizes(menu)));
+                        menu_line(ui, ui.visuals().text_color(), |amount| {
+                            format!("{street}  ·  {seat}     {}", sizes(menu, amount))
+                        });
                     }
                 }
             });
@@ -384,14 +389,41 @@ fn bytes(n: usize) -> String {
     text
 }
 
-fn sizes(m: &chop_solver::spot::Menu) -> String {
+fn menu_line(ui: &mut Ui, color: Color32, line: impl Fn(fn(f32) -> String) -> String) {
+    let shown = line(display_chips);
+    let exact = line(chips);
+    let rounded = shown != exact;
+    let response = ui.colored_label(color, shown);
+    if rounded {
+        response.on_hover_text(format!("Before rounding\n{exact}"));
+    }
+}
+
+fn opening_label(ui: &Ui, p: Pos2, a: &Action, column: usize, size: f32) -> Color32 {
+    let (name, color) = study_action(a, column);
+    let bounds = ui
+        .painter()
+        .text(p, Align2::LEFT_CENTER, &name, bold(size), color);
+    let exact = action(a, column).0;
+    if name != exact {
+        ui.interact(
+            bounds,
+            ui.make_persistent_id(("opening", column)),
+            Sense::hover(),
+        )
+        .on_hover_text(format!("Before rounding\n{exact} bb"));
+    }
+    color
+}
+
+fn sizes(m: &chop_solver::spot::Menu, amount: fn(f32) -> String) -> String {
     let mut labels = vec!["Check".to_owned()];
     for (action, pct, bb) in [
         ("Bet", &m.bet, &m.bet_chips),
         ("Raise", &m.raise, &m.raise_chips),
     ] {
         labels.extend(pct.iter().map(|n| format!("{action} {n}%")));
-        labels.extend(bb.iter().map(|n| format!("{action} {n} bb")));
+        labels.extend(bb.iter().map(|&n| format!("{action} {} bb", amount(n))));
     }
     if m.bet_geometric {
         labels.push("Geometric bet".into());

@@ -26,6 +26,7 @@ impl Profile {
             for (name, offset, keep) in [("Back", 160., back), ("Start", 78., 0)] {
                 if button(ui, rect(r.right() - offset, top, 76., 32.), name, None) {
                     self.line.truncate(keep);
+                    self.boards.reset_line();
                     self.search.clear();
                     ui.ctx().request_discard("Return to earlier decision");
                     return;
@@ -36,6 +37,40 @@ impl Profile {
         label(ui, pos2(x, top + 48.), last, 14., MUTED);
         let Some(seat) = node.actor() else {
             play::terminal(ui, r, node, self.game.ante);
+            let active = node
+                .bets()
+                .iter()
+                .enumerate()
+                .filter(|&(seat, &bet)| {
+                    node.live_mask() & (1 << seat) != 0
+                        && bet + self.game.ante < self.game.stacks[seat]
+                })
+                .count();
+            if active >= 2 {
+                paragraph(
+                    ui,
+                    r.with_min_y(r.bottom() - 92.),
+                    "See how this line changes possible hands and future cards on a board you choose.",
+                    MUTED,
+                );
+                if button(
+                    ui,
+                    r.with_min_y(r.bottom() - 39.),
+                    "Inspect board",
+                    Some(MINT),
+                ) {
+                    self.boards.open = true;
+                    ui.ctx().request_discard("Inspect the played line");
+                }
+            } else {
+                label(
+                    ui,
+                    r.left_bottom() - vec2(0., 16.),
+                    "Board inspection needs two live seats with chips left.",
+                    14.,
+                    MUTED,
+                );
+            }
             return;
         };
         let title = format!("Seat {} to act", seat + 1);

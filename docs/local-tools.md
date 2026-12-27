@@ -10,6 +10,9 @@ Under **Deck this session**, **Classic** uses red hearts and diamonds
 and black clubs and spades. Choose **Four colors** for blue diamonds and
 green clubs. Each launch starts in Classic.
 
+[Simplify sizes](#simplify-sizes) · [KO example](#call-with-ace-king) ·
+[Try Omaha](#try-omaha) · [Save Practice history](#save-practice-history)
+
 ## Find a task
 
 Click **Find** on Home or Tools, type `solver lab` and click **Solver lab**.
@@ -182,7 +185,7 @@ A4s accounted for 28.8% of legal deals, so its 0.002662 bb
 average loss added about 0.000767 bb to the total.
 
 Range scores stay out of session totals and **History**, even with
-**Save on Mac** enabled. **Target missed** blocks scoring. Choose
+**Save details** enabled. **Target missed** blocks scoring. Choose
 **Back to Practice → Study → Solve settings**, increase the iteration
 or time limit, then choose **Apply → Solve spot**.
 
@@ -214,7 +217,7 @@ The private `drills.json` file on your Mac holds up to 16 presets. Give
 each a unique name (1–32 characters, case insensitive, no leading or
 trailing spaces or line breaks). Only the name, scope, seat, action filter
 and question count are saved. [History](#read-practice-progress) records
-answers separately. Saving answers requires **Save on Mac**.
+answers separately. [Saving answers](#save-practice-history) is optional.
 
 ## Review a rare decision
 
@@ -245,8 +248,9 @@ their values can shift with the solve settings.
 
 For an earlier answer, open **Practice → History → Answers** and choose
 **Details** beside the row. It keeps the original line, cards and prices
-in this window even after you change spots. [Retry](#retry-a-practice-mistake)
-requires the same decision in the same solve.
+when you change spots. [Saved summaries](#save-practice-history) omit
+these details. [Retry](#retry-a-practice-mistake) requires the same
+decision in the same solve.
 
 ## Read Practice progress
 
@@ -378,6 +382,34 @@ Each horizontal line estimates a range of values. The low end is the
 pot minus the opponent’s best response. The high end is your best
 response. Overlap or a missed target can leave the result undecided.
 Try the [Rust example](#try-the-compact-trainer-and-suit-maps) for the figures.
+
+## Simplify sizes
+
+Can you drop a bet and give up at most 0.1 big blinds (bb) on average?
+
+1. Open **Tools → Solver lab → Compare sizes → Simplify sizes**.
+   Choose **Turn example**. The pot is 10 bb on `Qs 9h 4d 2c`. You can
+   check or bet 3.3 or 6.6 bb. Keep **Stock**, 500 rounds, a 0.15% pot
+   gap target and **Max loss (bb)** of `0.1`.
+2. With **IP · after check**, choose **Run simplification**. Keep the
+   option to check or bet 6.6 bb. Estimated loss is **0 to 0.02620 bb**.
+   Keeping only the smaller bet costs about 0.20 to 0.25 bb. Checking
+   every hand costs about 0.46 to 0.51 bb.
+3. Choose **View choice → Use in single solve → Run solver** to try the
+   smaller menu. **Restore** brings back the report. Study stays unchanged.
+4. Select **OOP · first** and run again. The first player can drop both
+   opening bets. **Check only** costs an estimated **0.03796 to 0.09210 bb**.
+
+Each run tests subsets of one seat’s opening bets (up to four). The other
+seat keeps its options. Both players adapt from the start of the turn,
+so even the IP loss averages over the whole game.
+
+The lab compares opposite ends of the [value intervals](#compare-opening-sizes)
+and adds room for rounding (about 0.0007 bb here). These are estimates.
+Every menu must meet the gap target. The high end must fit your loss limit
+and each smaller menu’s low end must exceed it. Try `0.05` bb for OOP.
+The check-only estimate straddles that limit, so the smallest menu is
+unclear. A tighter gap and more rounds can help.
 
 ## Browse flops
 
@@ -592,13 +624,36 @@ in the betting line or prices.
    say **Review only**. After answering, use **History → Reset filters**
    to see both attempts.
 
-History keeps up to 200 recent answers in memory. **Save on Mac** and
-**Clear history** apply to the entire list, including hidden rows.
-Saving is off by default. If enabled, the unencrypted file
-`~/Library/Application Support/WSolver/practice.json` keeps the board,
-cards, position, choice and grade, including any graded loss. Saved rows
-reopen as **Summary** and **Review only**. The detailed strategy stays in
-memory. **Reset session** leaves History intact.
+## Save Practice history
+
+On a fresh install, **Practice → History** keeps answers in memory until
+you quit. It keeps the latest 200, counting retries separately. Filters
+hide rows without excluding them from saves or deletion. **Reset session**
+leaves History intact.
+
+- **Save on Mac → Enable saving** keeps summaries of current and future
+  answers. Each includes the board, your cards, position, choice and
+  grade with any recorded loss.
+- **Save details → Enable details** also keeps the betting line and its
+  reach, starting pot and stack, each action’s frequency, EV and loss,
+  your selection, solve method, lock status, gap and target. You can
+  choose this directly or upgrade summaries. Earlier answers that only
+  have a **Summary** stay that way.
+
+Both options write an unencrypted file at
+`~/Library/Application Support/WSolver/practice.json`. Saving continues
+in the chosen mode when you reopen. No names, ranges, range scores or
+full solves are included. Reopened answers are **Review only**. You can
+inspect saved **Details**, but retry needs the original live solve.
+
+Older releases that support only summaries can’t read a details file.
+Before going back, choose **Summaries only → Keep summaries**. This removes
+details from the file. They stay in the current window until you close it
+or clear History.
+
+**Stop saving → Stop and delete** deletes the file and keeps the list in
+this window. **Clear history → Clear answers** also clears the list and
+stops saving. Session totals stay the same.
 
 ## Review a session
 
@@ -917,6 +972,16 @@ All three players contest the starting pot. There are no prior side pots,
 raises or rake. On a four-card board, the action buttons follow the turn.
 The values include future rivers.
 
+## Try Omaha
+
+Open **Tools → Omaha → Try Omaha**. On the first hand, select `Js` and
+the four board spades, then **Check my five**. Only three board cards
+can play. You must use exactly two of your cards, and only one is a spade.
+
+Choose **Clear cards**. Pick `Ah Ac` and `As Ks Qs`, then **Check my five**.
+Choose **They win**. Your three aces lose to the flush made with `9s 8s`
+and `As Ks Qs`. Choose **Next hand** to try a new board.
+
 ## Price an Omaha bluff
 
 Choose **Tools → Omaha → Quick river → Pot bluff**. Only the player
@@ -937,8 +1002,9 @@ river games without raises or rake.
 
 ## Explore Omaha streets
 
-Open **Tools → Omaha → Explore streets** for heads-up pot-limit Omaha
-high without rake. **Net EV** counts chips from the start of the example.
+Open **Tools → Omaha** for heads-up pot-limit Omaha high without rake.
+From the lesson or Quick river, choose **Explore streets**. **Net EV**
+counts chips from the start of the example.
 
 - On **Turn**, choose **Check → Bet 100 → Call 100**. The 44 possible
   rivers reflect both ranges after that line. Pick `2c`, then **Back**
@@ -1191,7 +1257,33 @@ seat. Use the same units for prizes and bounties. Exclude earlier winnings.
 Each list accepts up to 100 bytes. The price assumes equal skill, no posts
 and no ties. Future receipts depend on chip share alone. This estimates
 the win rate you need without predicting your cards or how anyone plays.
-For a preflop game with posts, see the [Rust example](#train-with-bounties).
+For a game with posts, try the [KO example](#call-with-ace-king).
+
+## Call with ace-king
+
+1. Open **Tools → Push / fold → Bounties → KO example**. Keep **50/50 PKO**
+   and **Cash only**. Choose **Compare** and look at **Seat 2 · Call**.
+2. Seat 1 shoves with `QdQh`. Seat 2 holds `AcKs` and has already posted
+   10 of the 80 chips at risk. Calling costs another 70. Seat 3 sits out.
+3. Choose **Proportional → Compare**. Read **Call − fold** in expected
+   prize units. **Call if shoved** is how often Seat 2 calls after a shove.
+
+| Model | Call − fold | Call if shoved |
+| --- | ---: | ---: |
+| ICM prizes | −4.92 | <0.01% |
+| PKO · cash (Cash only) | +1.48 | >99.99% |
+| PKO · share (Proportional) | −3.27 | <0.01% |
+
+Seat 2 covers Seat 1. Winning pays 15 cash and moves the other half
+of Seat 1’s 30 bounty onto Seat 2’s head. A tie returns both posts.
+**Show outcomes** gives net changes from before posting.
+
+**Cash only** counts the immediate reward alongside regular prizes.
+Calling beats folding because it loses less on average (−2.82 vs −4.30).
+**Proportional** also estimates future bounties by chip share. Losing
+leaves Seat 2 with just 40 of 300 chips, cutting that future share enough
+to favor folding. See the [Rust example](#train-with-bounties) for a
+different setup.
 
 ## Estimate prizes in a large field
 
@@ -1478,6 +1570,25 @@ three or more seats the caps are 20 million candidate boards and
 include overlapping hands. At nine seats, two candidate deals fit these
 limits, but four exceed the order cap. The desktop also caps the tree at
 32,768 nodes. If training is too large, reduce hands, raises or rounds.
+
+### Condition a sampled line
+
+```sh
+cargo test --release --locked --doc Report::condition
+```
+
+`table::sampled::Report::condition` takes a completed preflop line
+and weighted flops or complete boards. It multiplies each legal deal’s
+weight by the probability of each observed action, including folds, under
+the frozen sampled strategy. In the example the small blind folds. If that
+seat held `KcKs`, a river of `Kc` is impossible. The folded cards stay
+hidden but still block that board.
+
+You get the probability of the line on the selected boards and a list
+of compatible deals whose weights sum to one. Use the same line with
+`table::streets::Tree::after_preflop` and pass the deals to
+`table::train::streets::Plan::new`. Conditioning is exact for the supplied
+strategy, which assumed a check-down after preflop.
 
 ### Follow betting through the river
 
@@ -1880,11 +1991,12 @@ From a source checkout, run the example in `src/icm/shove/bounty.rs`.
 cargo test --release --locked --doc solve_with_bounties
 ```
 
-`wsolver::icm::shove::Spot::solve_with_bounties` is available in Rust only.
-It trains a shover and a caller. In the [same knockout](#price-a-knockout)
-with posts of 5 and 10 included in the stacks, the shover loses about
-3.801 expected prize units by folding and gains 61.273 by winning at
-showdown. Both changes start **before posting**. A tie returns the posts.
+`wsolver::icm::shove::Spot::solve_with_bounties` trains a shover and a caller.
+This example uses the [calculator stacks](#price-a-knockout) and Proportional
+pricing. Seat 1 covers Seat 2. With posts of 5 and 10 included in the
+stacks, the shover loses about 3.801 expected prize units by folding
+and gains 61.273 by winning at showdown. Both changes start **before
+posting**. A tie returns the posts.
 
 Use `Utility::Icm` for regular prizes. Pass a whole bounty per seat to
 the method. Each post must be nonnegative and below the smaller active
