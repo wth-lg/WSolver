@@ -1,0 +1,207 @@
+//! Single-table tournament valuation. All players start before posts. The
+//! survivors compete for the top places by ICM. Simultaneous eliminations
+//! share places only when their starting stacks were equal. No bounties.
+
+use super::{Report, Table, Tree};
+use crate::{
+    icm,
+    table::{MAX_SEATS, Node, Settlement},
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Clone, Copy, Debug)]
+pub struct PrizeOptions {
+    /// Private workers, 1 to 16.
+    pub threads: usize,
+    /// 1 to 100,000 simultaneous sweeps.
+    pub max_iterations: u32,
+    /// Optional mean unilateral gain target in payout units, checked every
+    /// 32 sweeps and at the cap. No equilibrium guarantee for multiplayer.
+    pub target_prize: Option<f64>,
+    /// Additional training storage, 1 to 256 MiB.
+    pub max_memory_mb: usize,
+}
+
+impl Default for PrizeOptions {
+    fn default() -> Self {
+        let o = super::Options::default();
+        Self {
+            threads: o.threads,
+            max_iterations: o.max_iterations,
+            target_prize: None,
+            max_memory_mb: o.max_memory_mb,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct PrizeReport {
+    /// Expected prize per seat before posting.
+    pub baseline: Vec<f64>,
+    /// Seat and hand EVs are changes from baseline in payout units.
+    /// Best response EVs are also changes. Gains are improvements over play.
+    pub changes: Report,
+}
+
+/// Train with tournament utilities on the exact preflop deals. Supply
+/// nonincreasing payouts, highest first, omitting trailing zeros if desired.
+/// The largest supported prize is 1e300. Each terminal/order pair adds
+/// seats × 2^seats to the shared 500 million work-unit budget.
+/// Cancellation returns `Ok(None)`. Betting ends preflop as in [super::solve].
+pub fn solve_prizes(
+    tree: &Tree,
+    table: &Table,
+    payouts: &[f64],
+    options: PrizeOptions,
+    cancel: &AtomicBool,
+) -> Result<Option<PrizeReport>, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let prices = Prizes::new(tree, payouts)?;
+    let limits = super::Limits {
+        threads: options.threads,
+        max_iterations: options.max_iterations,
+        target: options.target_prize,
+        max_memory_mb: options.max_memory_mb,
+    };
+    let result = super::run(tree, table, limits, Some(&prices), cancel)?;
+    Ok(result.map(|changes| PrizeReport {
+        baseline: prices.before.iter().map(|v| v + prices.floor).collect(),
+        changes,
+    }))
+}
+
+/// Gross expected prizes in seat order after one terminal showdown or fold.
+/// As for [Node::settle], pass one strength per seat, higher wins.
+pub fn settle_prizes<T: Ord>(
+    node: Node<'_>,
+    strengths: &[T],
+    payouts: &[f64],
+) -> Result<Vec<f64>, String> {
+    let paid = node.settle(strengths)?;
+    let prices = Prizes::new(node.tree, payouts)?;
+    let after = prices.after(node.tree, &paid)?;
+    Ok(after[..node.tree.seats]
+        .iter()
+        .map(|v| v + prices.floor)
+        .collect())
+}
+
+pub(super) struct Prizes {
+    floor: f64,
+    payouts: Vec<f64>,
+    before: Vec<f64>,
+}
+
+impl Prizes {
+    fn new(tree: &Tree, payouts: &[f64]) -> Result<Self, String> {
+        let stacks: Vec<_> = tree.stacks.iter().copied().map(f64::from).collect();
+        let field = icm::calculate(&stacks, payouts)?;
+        // Leave room for up to C(48,5) board weights or 100,000 regret updates.
+        if payouts[0] > 1e300 {
+            return Err("rescale payouts to at most 1e300 per place".into());
+        }
+        let mut payouts = payouts.to_vec();
+        payouts.resize(tree.seats, 0.);
+        let floor = payouts[tree.seats - 1];
+        // Keep the guaranteed last prize out of both sides of each subtraction.
+        for p in &mut payouts {
+            *p -= floor;
+        }
+        let before = field
+            .players()
+            .iter()
+            .map(|player| {
+                player
+                    .finish
+                    .iter()
+                    .zip(&payouts)
+                    .map(|(p, prize)| p * prize)
+                    .sum()
+            })
+            .collect();
+        Ok(Self {
+            floor,
+            payouts,
+            before,
+        })
+    }
+
+    fn after(&self, tree: &Tree, paid: &Settlement) -> Result<[f64; MAX_SEATS], String> {
+        let mut result = [0.; MAX_SEATS];
+        let mut live = Vec::with_capacity(tree.seats);
+        let mut seats = Vec::with_capacity(tree.seats);
+        let mut out = Vec::with_capacity(tree.seats);
+        for (i, &stack) in tree.stacks.iter().enumerate() {
+            let chips = i64::from(stack) + paid.net[i];
+            if chips == 0 {
+                out.push(i);
+            } else {
+                live.push(chips as f64);
+                seats.push(i);
+            }
+        }
+        let n = live.len();
+        if n == 1 {
+            result[seats[0]] = self.payouts[0];
+        } else {
+            let field = icm::calculate(&live, &self.payouts[..n])?;
+            for (i, p) in seats.into_iter().zip(field.players()) {
+                result[i] = p.expected_prize;
+            }
+        }
+
+        out.sort_unstable_by_key(|&i| std::cmp::Reverse(tree.stacks[i]));
+        let mut place = n;
+        for group in out.chunk_by(|&i, &j| tree.stacks[i] == tree.stacks[j]) {
+            let prizes = &self.payouts[place..place + group.len()];
+            let share = prizes.iter().sum::<f64>() / group.len() as f64;
+            for &i in group {
+                result[i] = share;
+            }
+            place += group.len();
+        }
+        Ok(result)
+    }
+
+    pub(super) fn accumulate(
+        &self,
+        tree: &Tree,
+        paid: &Settlement,
+        boards: u32,
+        sums: &mut [f64],
+    ) -> Result<(), String> {
+        let after = self.after(tree, paid)?;
+        for (i, sum) in sums.iter_mut().enumerate() {
+            *sum += (after[i] - self.before[i]) * f64::from(boards);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn equal_stacks_split_their_places_above_a_shorter_bust() -> Result<(), String> {
+    use crate::table::{Action::*, Game, Menu};
+    let tree = Tree::new(
+        &Game {
+            stacks: vec![14, 10, 10, 6],
+            button: 1,
+            small_blind: 1,
+            big_blind: 2,
+            ante: 1,
+            raises: vec![Menu {
+                to: vec![],
+                all_in: true,
+            }],
+            allow_limps: false,
+        },
+        64,
+    )?;
+    let leaf = tree.replay(&[(0, RaiseTo(13)), (1, Call), (2, Call), (3, Call)])?;
+    // The shortest stack has the second-best hand but still finishes last.
+    let prizes = settle_prizes(leaf, &[4, 1, 2, 3], &[60., 30., 10.])?;
+    assert_eq!(prizes, [60., 20., 20., 0.]);
+    Ok(())
+}

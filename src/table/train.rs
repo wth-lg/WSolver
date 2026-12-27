@@ -8,11 +8,14 @@
 //! (t / (t + 1))^3 before adding this policy times the player's own reach.
 //! Regret matching starts uniform and falls back to uniform without positives.
 //!
-//! Values are expected net ticks from starting stacks, including forced posts.
+//! [solve] returns net ticks including forced posts. [solve_prizes] returns
+//! changes in expected tournament prizes from before those same posts.
 //! Mean unilateral gain against the reported average profile is half NashConv
 //! heads-up. In multiplayer this is a diagnostic with no convergence guarantee.
 
 mod plan;
+mod prizes;
+pub use prizes::{PrizeOptions, PrizeReport, settle_prizes, solve_prizes};
 mod sweep;
 
 use super::{Action, Tree, deals::Table};
@@ -69,7 +72,7 @@ pub struct Hand {
     pub counterfactual_reach: f64,
     /// Average frequencies in decision action order.
     pub strategy: Vec<f64>,
-    /// Conditional net ticks for taking each action and resuming average
+    /// Conditional net value (ticks or prize units) for each action and average
     /// play. None when there is no compatible opponent reach.
     pub action_ev: Option<Vec<f64>>,
 }
@@ -126,6 +129,14 @@ impl Report {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Limits {
+    threads: usize,
+    max_iterations: u32,
+    target: Option<f64>,
+    max_memory_mb: usize,
+}
+
 /// Train synchronously on prebuilt, seat-aligned inputs. Cancellation returns
 /// `Ok(None)` without issuing a report for an incomplete sweep. The work cap
 /// is 500 million estimated visits across settlement and all requested
@@ -136,18 +147,38 @@ pub fn solve(
     options: Options,
     cancel: &AtomicBool,
 ) -> Result<Option<Report>, String> {
+    let limits = Limits {
+        threads: options.threads,
+        max_iterations: options.max_iterations,
+        target: options.target_ticks,
+        max_memory_mb: options.max_memory_mb,
+    };
+    run(tree, table, limits, None, cancel)
+}
+
+fn run(
+    tree: &Tree,
+    table: &Table,
+    options: Limits,
+    prizes: Option<&prizes::Prizes>,
+    cancel: &AtomicBool,
+) -> Result<Option<Report>, String> {
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let shape = plan::check(tree, table, options)?;
+    let shape = plan::check(tree, table, options, prizes.is_some())?;
     let lanes = shape.lanes;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(options.threads)
         .stack_size(plan::STACK)
         .build()
         .map_err(|e| e.to_string())?;
+    let (plan, mut jobs) = match pool.install(|| Plan::new(tree, table, shape, prizes, cancel)) {
+        Ok(pair) => pair,
+        Err(None) => return Ok(None),
+        Err(Some(error)) => return Err(error),
+    };
     Ok(pool.install(|| {
-        let (plan, mut jobs) = Plan::new(tree, table, shape, cancel)?;
         let mut policy = vec![0.; jobs.iter().map(|job| job.cells.len()).sum()];
         let mut scratch = vec![vec![Flow::default(); tree.node_count()]; lanes];
         let mut iterations = 0;
@@ -162,7 +193,7 @@ pub fn solve(
                     cancel,
                 )?;
                 if iterations < options.max_iterations
-                    && (options.target_ticks.is_none() || iterations % 32 != 0)
+                    && (options.target.is_none() || iterations % 32 != 0)
                 {
                     continue;
                 }
@@ -178,10 +209,7 @@ pub fn solve(
             let mean_gain = seats.iter().map(|p| p.gain).sum::<f64>() / seats.len() as f64;
             let stopped = if iterations == 0 {
                 Stop::Terminal
-            } else if options
-                .target_ticks
-                .is_some_and(|target| mean_gain <= target)
-            {
+            } else if options.target.is_some_and(|target| mean_gain <= target) {
                 Stop::Target
             } else if iterations == options.max_iterations {
                 Stop::Iterations

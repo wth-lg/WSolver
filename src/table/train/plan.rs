@@ -1,4 +1,4 @@
-use super::{Cell, Decision, Flow, Hand, Job, Options, Table, Tree};
+use super::{Cell, Decision, Flow, Hand, Job, Limits, Table, Tree, prizes::Prizes};
 use crate::table::{MAX_SEATS, deals::Deal};
 use chop_solver::equity::COMBOS;
 use rayon::prelude::*;
@@ -39,11 +39,11 @@ pub(super) struct Shape {
 // Bounds of the two immutable inputs (at most 2^18 nodes, 2^16 deals,
 // 2^20 orders, nine seats) and iteration limit keep all estimates within u128.
 // Narrow products to usize only after checking the additional storage cap.
-pub(super) fn check(tree: &Tree, table: &Table, o: Options) -> Result<Shape, String> {
+pub(super) fn check(tree: &Tree, table: &Table, o: Limits, prizes: bool) -> Result<Shape, String> {
     if !(1..=16).contains(&o.threads)
         || !(1..=100_000).contains(&o.max_iterations)
         || !(1..=256).contains(&o.max_memory_mb)
-        || o.target_ticks.is_some_and(|v| !v.is_finite() || v < 0.)
+        || o.target.is_some_and(|v| !v.is_finite() || v < 0.)
     {
         return Err(
             "use 1–16 workers, 1–100000 iterations, 1–256 MiB and a finite nonnegative target"
@@ -92,13 +92,20 @@ pub(super) fn check(tree: &Tree, table: &Table, o: Options) -> Result<Shape, Str
     let t = o.max_iterations as u128;
     let sweeps = if l == n {
         1 // forced posts close betting
-    } else if o.target_ticks.is_some() {
+    } else if o.target.is_some() {
         t + t.div_ceil(32)
     } else {
         t + 1
     };
     // Count settlement seat pairs, forward deal visits, and per-hand scans.
-    let work = l * table.outcome_count() as u128 * s * s + sweeps * n * (d * s + 3 * h);
+    let orders = l * table.outcome_count() as u128;
+    // At most s seat visits per ICM subset, including the pre-deal field.
+    let icm = if prizes {
+        (orders + 1) * s * (1 << s)
+    } else {
+        0
+    };
+    let work = orders * s * s + icm + sweeps * n * (d * s + 3 * h);
     if work > 500_000_000 {
         return Err(format!(
             "{work} work units exceed 500000000. Reduce the tree, ranges or iterations."
@@ -111,7 +118,10 @@ pub(super) fn check(tree: &Tree, table: &Table, o: Options) -> Result<Shape, Str
     let chance = l * d * s * 8 + d * ((size_of::<World>() + size_of::<Deal>()) as u128 + s * 8);
     // Each cell has a policy and two reported f64 values. Allow for
     // per-vector overhead, the combo map, and small fixed buffers.
+    // Per worker, at most 512 subset masses, nine finish rows and small vectors.
+    let fields = if prizes { workers * 16 * 1024 } else { 0 };
     let bytes = scratch
+        + fields
         + chance
         + cells * (size_of::<Cell>() as u128 + 24)
         + h * (size_of::<Job>() as u128 + 128)
@@ -134,12 +144,14 @@ pub(super) fn check(tree: &Tree, table: &Table, o: Options) -> Result<Shape, Str
 }
 
 impl Plan {
+    // Err(None) signals cancellation. Preserve any ICM validation error.
     pub fn new(
         tree: &Tree,
         table: &Table,
         mut shape: Shape,
+        prizes: Option<&Prizes>,
         cancel: &AtomicBool,
-    ) -> Option<(Self, Vec<Job>)> {
+    ) -> Result<(Self, Vec<Job>), Option<String>> {
         let seats = table.seats();
         let mut branches = Vec::with_capacity(tree.node_count() - shape.leaves);
         let mut leaves = Vec::with_capacity(shape.leaves);
@@ -198,8 +210,8 @@ impl Plan {
             worlds.push(world);
         }
 
-        // Conditional net utility. Accumulate integer chip-board products
-        // (bounded by 9 * u32::MAX * C(48,5)), then apply chance in the sweep.
+        // Price each order before averaging over boards. For chip games keep
+        // integer chip-board products (bounded by 9 * u32::MAX * C(48,5)).
         let mut payoff = vec![0.; worlds.len() * leaves.len() * seats];
         payoff
             .par_chunks_mut(seats)
@@ -211,22 +223,27 @@ impl Plan {
                 let mut boards = 0;
                 for (k, order) in deal.outcomes.iter().enumerate() {
                     if k % 128 == 0 && cancel.load(Ordering::Relaxed) {
-                        return None;
+                        return Err(None);
                     }
                     let paid = node
                         .settle(order.ranks())
                         .expect("validated terminal and seat count");
                     boards += order.boards;
-                    for (sum, v) in net[..seats].iter_mut().zip(paid.net) {
-                        *sum += v * i64::from(order.boards);
+                    if let Some(p) = prizes {
+                        p.accumulate(tree, &paid, order.boards, values)?;
+                    } else {
+                        for (sum, v) in net[..seats].iter_mut().zip(paid.net) {
+                            *sum += v * i64::from(order.boards);
+                        }
                     }
                 }
                 for (v, sum) in values.iter_mut().zip(net) {
-                    *v = sum as f64 / f64::from(boards);
+                    let total = if prizes.is_some() { *v } else { sum as f64 };
+                    *v = total / f64::from(boards);
                 }
-                Some(())
+                Ok(())
             })?;
-        Some((
+        Ok((
             Self {
                 branches,
                 leaves,
