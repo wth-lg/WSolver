@@ -1,4 +1,4 @@
-//! Guided three-seat study. The flop and turn are fixed. Only the river forks.
+//! Selected-board study. The flop and turn are fixed. Only the river forks.
 mod setup;
 mod view;
 
@@ -39,7 +39,7 @@ impl Profile {
 }
 
 struct Explorer {
-    stacks: [u32; 3],
+    stacks: Vec<u32>,
     draft: Draft,
     example: bool,
     tree: Tree,
@@ -74,9 +74,8 @@ enum Page {
     },
 }
 
-#[derive(Default)]
 struct Outcome {
-    chips: [f64; 3],
+    chips: Vec<f64>,
     prizes: [f64; 3],
 }
 
@@ -120,7 +119,7 @@ fn name(start: u32, node: Node, seat: usize, action: Action) -> String {
 impl Explorer {
     fn train(
         draft: Draft,
-        stacks: [u32; 3],
+        stacks: Vec<u32>,
         tree: Tree,
         deals: Vec<Scenario>,
         rivers: Vec<(Card, f32)>,
@@ -272,7 +271,10 @@ impl Explorer {
             Page::Decision { hands, selected: 0 }
         } else {
             let net = (total > 0.).then(|| {
-                let mut net = Outcome::default();
+                let mut net = Outcome {
+                    chips: vec![0.; self.stacks.len()],
+                    prizes: [0.; 3],
+                };
                 for (world, (s, &p)) in self.deals.iter().zip(&mass).enumerate() {
                     if p == 0. {
                         continue;
@@ -383,7 +385,7 @@ impl Panel {
             row,
             area,
             "Solving all streets…",
-            "Training three seats from the blinds through the river",
+            "Training on selected boards from the blinds through the river",
         ) {
             return false;
         }
@@ -432,12 +434,23 @@ impl Panel {
             15.,
             BLUE,
         );
-        let switch = button(
-            ui,
-            rect(row.right() - 412., row.top(), 136., 34.),
-            if prizes { "Try chips" } else { "Try Prize ICM" },
-            None,
-        );
+        let switch = if study.stacks.len() == 3 {
+            button(
+                ui,
+                rect(row.right() - 412., row.top(), 136., 34.),
+                if prizes { "Try chips" } else { "Try Prize ICM" },
+                None,
+            )
+        } else {
+            right(
+                ui,
+                row.right_center() - vec2(290., 0.),
+                format_args!("{} seats", study.stacks.len()),
+                16.,
+                TEXT,
+            );
+            false
+        };
         if button(
             ui,
             rect(row.right() - 266., row.top(), 120., 34.),
