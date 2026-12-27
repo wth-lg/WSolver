@@ -1,4 +1,7 @@
-use super::spots::{Spot, round};
+use super::{
+    spots::{Spot, round},
+    training::Training,
+};
 use chop_solver::cards::{Card, parse_board};
 use wsolver::{
     equity::omaha::{deals, parse_range},
@@ -13,6 +16,8 @@ pub(super) struct Draft {
     pub stacks: [String; 2],
     pub hands: [String; 2],
     pub sizes: [[String; 3]; 3],
+    pub training: Training,
+    pub picker: Option<Training>,
     pub rounds: String,
     pub target: String,
     pub threads: String,
@@ -30,6 +35,8 @@ impl From<&Spot> for Draft {
                 [&r.open[0], &r.open[1], &r.raise[0]]
                     .map(|m| m.percent.first().copied().unwrap_or(0).to_string())
             }),
+            training: spot.training,
+            picker: None,
             rounds: spot.rounds.to_string(),
             target: spot.target.to_string(),
             threads: spot.threads.to_string(),
@@ -202,6 +209,7 @@ impl Draft {
             },
             board: self.board.clone(),
             hands: self.hands.clone(),
+            training: self.training,
             rounds,
             target,
             threads,
