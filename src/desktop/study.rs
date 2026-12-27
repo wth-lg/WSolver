@@ -1,4 +1,5 @@
 use super::{
+    library::Lesson,
     model::{Decision, Hand, Study, class},
     paint::*,
 };
@@ -15,16 +16,19 @@ enum Mode {
 pub struct Session {
     pub study: Study,
     node: usize,
+    lesson: Option<&'static Lesson>,
     selected: usize,
     mode: Mode,
 }
 
 impl Session {
-    pub fn new(study: Study) -> Self {
-        let selected = study.decisions[0].example();
+    pub fn new(study: Study, lesson: Option<&'static Lesson>) -> Self {
+        let node = lesson.map_or(0, |guide| guide.node);
+        let selected = study.decisions[node].example();
         Self {
             study,
-            node: 0,
+            node,
+            lesson,
             selected,
             mode: Mode::Study,
         }
@@ -107,7 +111,13 @@ impl Session {
             self.selected = index;
         }
         legend(ui, r.with_min_y(matrix.bottom() + 14.), node);
-        details(ui, detail.shrink(18.), node, &mut self.selected);
+        details(
+            ui,
+            detail.shrink(18.),
+            node,
+            &mut self.selected,
+            self.lesson.filter(|l| l.node == self.node),
+        );
     }
 
     fn practice(&mut self, ui: &Ui, main: Rect) {
@@ -300,7 +310,7 @@ fn legend(ui: &Ui, r: Rect, node: &Decision) {
     );
 }
 
-fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize) {
+fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Option<&Lesson>) {
     let x = r.left();
     let y = r.top();
     let cell = node.hands[*selected].cell();
@@ -367,18 +377,14 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize) {
     heading(
         ui,
         note.left_top() + vec2(13., 20.),
-        "Reading the mix",
+        lesson.map_or("Try a decision", |l| l.title),
         14.,
         MINT,
     );
     paragraph(
         ui,
         note.shrink(13.).with_min_y(note.top() + 38.),
-        if compact {
-            "Mixing makes you less predictable. EV is the average payoff in big blinds."
-        } else {
-            "Mixing makes you harder to predict. Actions can earn similar amounts even at different frequencies. EV is the average payoff in big blinds."
-        },
+        lesson.map_or("Pick a hand, then try Practice. A mix is harder to predict. EV is the average payoff in bb.", |l| l.focus),
         MUTED,
     );
 }

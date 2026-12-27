@@ -1,0 +1,163 @@
+//! Versioned study inputs. Readers see the last complete rename. Writers
+//! lock a separate file so replacing the JSON never drops the shared lock.
+use super::model::Setup;
+use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::{
+    collections::HashSet,
+    env,
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::{ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+const VERSION: u32 = 1;
+const MAX_BYTES: u64 = 32 << 20;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Saved {
+    pub name: String,
+    pub setup: Setup,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Archive {
+    version: u32,
+    spots: Vec<Saved>,
+}
+
+fn directory() -> Result<PathBuf, String> {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("Library/Application Support/WSolver"))
+        .ok_or_else(|| "Set HOME to an absolute folder to use saved spots.".into())
+}
+
+fn read(path: &Path) -> Result<Vec<Saved>, String> {
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Ok(meta) if meta.is_file() && meta.len() <= MAX_BYTES => {}
+        _ => return Err("Expected a readable spots.json file up to 32 MiB.".into()),
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("spots.json exceeds 32 MiB.".into());
+    }
+    let archive: Archive = serde_json::from_slice(&bytes)
+        .map_err(|_| "Cannot read spots.json. Check the file format.")?;
+    if archive.version != VERSION {
+        return Err("This version of WSolver cannot open this library.".into());
+    }
+    let mut names = HashSet::new();
+    for spot in &archive.spots {
+        if !valid_name(&spot.name)
+            || !names.insert(spot.name.to_lowercase())
+            || spot.setup.validate().is_err()
+        {
+            return Err("A saved name or setup is invalid. Check spots.json.".into());
+        }
+    }
+    Ok(archive.spots)
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name == name.trim()
+        && name.chars().count() <= 64
+        && !name.contains(char::is_control)
+}
+
+pub fn load() -> Result<Vec<Saved>, String> {
+    read(&directory()?.join("spots.json"))
+}
+
+pub fn save(spot: Saved) -> Result<Vec<Saved>, String> {
+    if !valid_name(&spot.name) {
+        return Err("Enter a name of up to 64 characters.".into());
+    }
+    spot.setup.validate()?;
+    update(|spots| {
+        if spots
+            .iter()
+            .any(|s| s.name.to_lowercase() == spot.name.to_lowercase())
+        {
+            return Err("That name is taken. Choose a different one.".into());
+        }
+        spots.insert(0, spot);
+        Ok(())
+    })
+}
+
+pub fn delete(spot: &Saved) -> Result<Vec<Saved>, String> {
+    update(|spots| {
+        let index = spots
+            .iter()
+            .position(|s| s == spot)
+            .ok_or("This spot changed. Refresh the library.")?;
+        spots.remove(index);
+        Ok(())
+    })
+}
+
+fn private_file() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options
+}
+
+fn update(edit: impl FnOnce(&mut Vec<Saved>) -> Result<(), String>) -> Result<Vec<Saved>, String> {
+    let dir = directory()?;
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder
+        .recursive(true)
+        .create(&dir)
+        .map_err(|e| e.to_string())?;
+    let lock = private_file()
+        .create(true)
+        .truncate(false)
+        .open(dir.join("spots.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.try_lock()
+        .map_err(|_| "Cannot lock saved spots. Try again in a moment.")?;
+    let path = dir.join("spots.json");
+    let mut spots = read(&path)?;
+    edit(&mut spots)?;
+    let archive = Archive {
+        version: VERSION,
+        spots,
+    };
+    let json = serde_json::to_vec_pretty(&archive).map_err(|e| e.to_string())?;
+    if json.len() as u64 > MAX_BYTES {
+        return Err("This would exceed the 32 MiB library limit.".into());
+    }
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp = dir.join(format!(".spots-{stamp}.tmp"));
+    let mut stage = private_file()
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = stage
+        .write_all(&json)
+        .and_then(|()| stage.sync_all())
+        .and_then(|()| fs::rename(&tmp, &path))
+    {
+        let _ = fs::remove_file(tmp);
+        return Err(e.to_string());
+    }
+    Ok(archive.spots)
+}
