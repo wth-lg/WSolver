@@ -14,6 +14,8 @@ use chop_solver::{
 
 pub use chop_solver::tree::{Action, Kind};
 
+pub mod distribution;
+
 /// The engine can report at most this many decisions per solve.
 pub const MAX_DECISIONS: usize = 64;
 
