@@ -20,6 +20,8 @@ pub use chop_solver::{
     three::{ThreeSpot, solve::ThreeSolution},
 };
 
+pub mod equity;
+
 pub const DEMO: &str = include_str!("../examples/river.json");
 pub const MAX_INPUT_BYTES: usize = 1 << 20;
 
