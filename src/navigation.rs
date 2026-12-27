@@ -16,6 +16,7 @@ pub use chop_solver::tree::{Action, Kind};
 
 mod compact;
 pub mod distribution;
+mod native;
 mod snapshot;
 pub use compact::{CompactInfo, Method};
 pub use snapshot::MAX_SNAPSHOT_BYTES;
@@ -222,9 +223,13 @@ impl Tree {
     }
 
     /// Train once and keep the reports paired with their source tree.
+    /// On a river start, action EVs use the returned strategies and f64
+    /// opponent reaches. Training, stop metrics and optional root values
+    /// remain native. Restoring a snapshot retains its saved values.
     pub fn solve(self) -> Result<Solved, String> {
-        let (estimate, solution) = crate::solve_with_estimate(self.spot.clone())?;
+        let (estimate, mut solution) = crate::solve_with_estimate(self.spot.clone())?;
         self.check_actions(&solution)?;
+        native::river_values(&self, &mut solution)?;
         Ok(Solved {
             tree: self,
             estimate,
@@ -396,6 +401,28 @@ fn start_menu(oop: &mut Menu, ip: &mut Option<Menu>, ip_aggressor: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rare_unblocked_call_after_a_raise() {
+        let spot = crate::from_json(
+            br#"{
+            "board":"Kc Td 7h 4s 2c", "pot":10, "stack":30,
+            "oop_range":"AsAd,3d3s:1e-20", "ip_range":"AsAh,QhQs",
+            "river":{"bet":[50],"raise":[50],"allin":false}, "raise_cap":1,
+            "target_exploitability":0, "max_iterations":1
+        }"#,
+        )
+        .unwrap();
+        let solved = Tree::new(spot).unwrap().solve().unwrap();
+        let node = solved
+            .tree()
+            .decision(&["check", "bet:5", "raise:15"])
+            .unwrap();
+        let hands = &solved.solution().nodes[node.index].combos;
+        let aces = hands.iter().find(|h| h.cards == "AsAh").unwrap();
+        // Only 3d3s can hold this line against AsAh.
+        assert_eq!(aces.ev[node.choice("call").unwrap().column], Some(25.));
+    }
 
     #[test]
     fn only_exact_reached_lines_continue() {

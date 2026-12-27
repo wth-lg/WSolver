@@ -66,13 +66,16 @@ impl Plan {
         if board.len() + ranges[0].len() + ranges[1].len() > crate::MAX_INPUT_BYTES {
             return Err("river input exceeds 1 MiB".into());
         }
-        let board = parse_board(board)?;
-        let &[c, d, e, f, g] = board.as_slice() else {
+        Self::from_board(&parse_board(board)?, ranges)
+    }
+
+    pub(crate) fn from_board(board: &[Card], ranges: [&str; 2]) -> Result<Self, String> {
+        let &[c, d, e, f, g] = board else {
             return Err("expected five river board cards".into());
         };
         let ranges = [
-            parse_range(ranges[0], &board)?,
-            parse_range(ranges[1], &board)?,
+            parse_range(ranges[0], board)?,
+            parse_range(ranges[1], board)?,
         ];
         let mut rows = [[ABSENT; 2]; COMBOS];
         for (side, range) in ranges.iter().enumerate() {
@@ -241,7 +244,43 @@ impl Plan {
         Ok(())
     }
 
-    fn showdown(&self, hero: usize, reach: &[f32], all: &Sums, mut emit: impl FnMut(usize, Mass)) {
+    // Products of reported probabilities need more than f32 precision. Peel
+    // off integer multiples of a common power of two so that even 1081 terms
+    // fit exactly in 53 bits (42 + 11). Only combine bands after removal.
+    // Each pass consumes at least 42 exponent steps or finishes with the
+    // smallest subnormal unit. The caller supplies finite nonnegative reach.
+    pub(crate) fn profile_masses(&self, hero: usize, reach: &[f64], out: &mut [Mass]) {
+        let mut rest = [0.; COMBOS];
+        rest[..reach.len()].copy_from_slice(reach);
+        let mut band = [0.; COMBOS];
+        let mut largest = reach.iter().copied().fold(0., f64::max);
+        out.fill(Mass::default());
+        while largest > 0. {
+            let power = f64::from_bits(largest.to_bits() & (0x7ff << 52));
+            let unit = (power * 2f64.powi(-41)).max(f64::from_bits(1));
+            let mut all = Sums::EMPTY;
+            largest = 0.;
+            for ((h, w), part) in self.ranges[1 - hero].iter().zip(&mut rest).zip(&mut band) {
+                *part = (*w / unit).trunc() * unit;
+                *w -= *part;
+                largest = largest.max(*w);
+                all.add(h.cards, *part);
+            }
+            self.showdown(hero, &band, &all, |i, m| {
+                out[i].win += m.win;
+                out[i].tie += m.tie;
+                out[i].loss += m.loss;
+            });
+        }
+    }
+
+    fn showdown(
+        &self,
+        hero: usize,
+        reach: &[impl Copy + Into<f64>],
+        all: &Sums,
+        mut emit: impl FnMut(usize, Mass),
+    ) {
         let mut through = Sums::EMPTY;
         let mut heroes = &self.hands[hero][..];
         let wins: &mut [f64] = if heroes.len() <= 52 {
@@ -261,11 +300,14 @@ impl Plan {
                 *win = through.available(h.cards, 0.);
             }
             for h in other {
-                through.add(h.cards, f64::from(reach[h.row as usize]));
+                through.add(h.cards, reach[h.row as usize].into());
             }
             for (h, &win) in tier.iter().zip(wins.iter()) {
                 let i = h.row as usize;
-                let same = f64::from(reach.get(mirror[i] as usize).copied().unwrap_or(0.));
+                let same = reach
+                    .get(mirror[i] as usize)
+                    .copied()
+                    .map_or(0., Into::into);
                 let unbeaten = through.available(h.cards, same);
                 emit(
                     i,
