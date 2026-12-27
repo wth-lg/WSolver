@@ -78,6 +78,7 @@ impl Draft {
 #[derive(Default, Clone)]
 pub(super) struct Trace {
     pub bytes: Option<usize>,
+    pub target: f32,
     pub points: Vec<Progress>,
 }
 
@@ -95,11 +96,9 @@ impl Report {
             .filter(|(_, h)| ip.iter().any(|other| !h.overlaps(other)))
             .map(|(i, h)| {
                 let [a, b] = h.cards.map(card_name);
-                (
-                    i,
-                    format!("{a}{b}"),
-                    format!("{b}{a} {}", class(class_index(h.cards))),
-                )
+                let label = class(class_index(h.cards));
+                let keys = format!("{a}{b} {b}{a} {label}").to_ascii_lowercase();
+                (i, format!("{a}{b}"), keys)
             })
             .collect();
         Self { outcome, live }
@@ -144,6 +143,7 @@ impl Job {
 
     pub fn solve(ctx: Context, spot: Spot, schedule: Schedule) -> Result<Self, String> {
         Self::start(ctx, move |cancel, trace| {
+            trace.lock().unwrap().target = spot.target_exploitability;
             let trainer = Trainer::new(spot, cancel)?;
             trace.lock().unwrap().bytes = Some(trainer.estimated_bytes());
             // Keep the first and latest checkpoints as the chart thins out.
