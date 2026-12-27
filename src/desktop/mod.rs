@@ -61,6 +61,7 @@ pub struct Desk {
     limits: limits::Panel,
     // Only a deal pushes a session. A flop can have at most two successors.
     parents: Vec<(Setup, Box<Session>)>,
+    report: Option<thread::JoinHandle<()>>,
     state: State,
 }
 
@@ -76,6 +77,7 @@ impl Desk {
             sizing: None,
             limits: limits::Panel::default(),
             parents: Vec::new(),
+            report: None,
             state: State::Editing,
         };
         desk.start(ctx, None);
@@ -94,6 +96,7 @@ impl Desk {
         }
         let (tx, rx) = mpsc::channel();
         let prior_estimate = self.limits.take_job();
+        let prior_report = self.report.take();
         let input = self.setup.clone();
         let ctx = ctx.clone();
         self.state = State::Running {
@@ -107,12 +110,23 @@ impl Desk {
             if let Some(job) = prior_estimate {
                 let _ = job.recv();
             }
+            // Closing a report cancels between cards. Wait out the current card here.
+            if let Some(job) = prior_report {
+                let _ = job.join();
+            }
             let _ = tx.send(input.solve());
             ctx.request_repaint();
         });
     }
 
     fn poll(&mut self, ctx: &Context) {
+        if let Some(job) = &self.report {
+            if job.is_finished() {
+                self.report = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+        }
         let State::Running {
             rx, input, lesson, ..
         } = &self.state
@@ -186,7 +200,9 @@ impl Desk {
             self.editor = None;
         }
         let applied = sizing::show(ui.ctx(), &mut self.sizing, &mut self.setup);
-        let limits_changed = self.limits.show(ui.ctx(), &mut self.setup, busy);
+        let limits_changed =
+            self.limits
+                .show(ui.ctx(), &mut self.setup, busy || self.report.is_some());
         let (inputs_changed, options_changed) = form(
             ui,
             body,
@@ -275,11 +291,13 @@ impl Desk {
         self.controls(ui, left);
         let (title, body, color) = match &mut self.state {
             State::Ready(session) => {
-                session.show(ui, main, gap);
+                session.show(ui, main, gap, self.report.is_some());
                 if self.setup.line != session.line() {
                     self.setup.line = session.line().to_vec();
                 }
-                if let Some(child) = session.deal(ui.ctx(), &self.setup) {
+                if let Some(child) =
+                    session.deal(ui.ctx(), &self.setup, &mut self.report, &mut self.limits)
+                {
                     let State::Ready(parent) = std::mem::replace(&mut self.state, State::Editing)
                     else {
                         unreachable!()
