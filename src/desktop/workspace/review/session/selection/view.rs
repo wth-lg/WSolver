@@ -1,0 +1,281 @@
+use super::*;
+
+impl Preview {
+    pub(in super::super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        records: &[Record],
+        filter: &filter::Filter,
+        queue: &Queue,
+        editor: &[String; 2],
+    ) -> Option<bool> {
+        let (_, r) = ui.allocate_space(vec2(800., 540.));
+        let p = r.min;
+        let at = |x, y| p + vec2(x, y);
+        let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
+        heading(ui, at(0., 17.), "Add matches", 23., TEXT);
+        label(
+            ui,
+            at(167., 18.),
+            format!(
+                "{} of {} records in Review",
+                filter.hits.len(),
+                records.len()
+            ),
+            14.,
+            MUTED,
+        );
+        for (i, street) in STREETS.into_iter().enumerate() {
+            let b = area(500. + i as f32 * 102., 0., 96., 34.);
+            if button(
+                ui,
+                b,
+                &format!("{street:?}"),
+                (i == self.street).then_some(MINT),
+            ) && self.street != i
+            {
+                self.street = i;
+                self.collect(records, filter, queue);
+            }
+        }
+        heading(ui, at(0., 61.), "Street-start ranges", 17., TEXT);
+        label(
+            ui,
+            at(170., 61.),
+            "Your assumptions for every selected decision. Include your cards.",
+            14.,
+            MUTED,
+        );
+        let mut changed = false;
+        if editor.iter().any(|s| !s.is_empty())
+            && button(ui, area(674., 46., 126., 30.), "Copy editor", None)
+        {
+            self.ranges.clone_from(editor);
+            self.reset_fields = true;
+            changed = true;
+        }
+        let reset = std::mem::take(&mut self.reset_fields);
+        for (i, name) in ["OOP · acts first", "IP · acts second"]
+            .into_iter()
+            .enumerate()
+        {
+            let x = i as f32 * 408.;
+            label(ui, at(x, 94.), name, 14., MUTED);
+            let id = ui.make_persistent_id(("shared range", i));
+            changed |=
+                grading::range_input(ui, area(x, 109., 392., 35.), id, reset, &mut self.ranges[i])
+                    != Ok(false);
+        }
+        if changed {
+            self.validate(records);
+        }
+        let scope = if filter.targets_action() {
+            "Your action at the first filter match per hand"
+        } else {
+            "All your heads-up decisions on this street"
+        };
+        heading(ui, at(0., 174.), scope, 15., TEXT);
+        let rows = &mut self.rows[self.street];
+        if rows.len() > 4 {
+            right(
+                ui,
+                at(558., 174.),
+                format!("Scroll · {} rows", rows.len()),
+                14.,
+                MUTED,
+            );
+        }
+        for (i, name) in ["Select all", "Select none"].into_iter().enumerate() {
+            if button(
+                ui,
+                area(580. + i as f32 * 114., 158., 106., 31.),
+                name,
+                None,
+            ) {
+                for row in &mut *rows {
+                    row.checked = i == 0;
+                }
+            }
+        }
+        let list = area(0., 201., 800., 236.);
+        if rows.is_empty() {
+            label(
+                ui,
+                at(16., 250.),
+                "No matches. Close Session and change your Review filters.",
+                16.,
+                MUTED,
+            );
+        } else {
+            let mut inner = ui.new_child(UiBuilder::new().id_salt("preview rows").max_rect(list));
+            inner.shrink_clip_rect(list);
+            let mut scroll = ScrollArea::vertical();
+            if std::mem::take(&mut self.reset_scroll) {
+                scroll = scroll.vertical_scroll_offset(0.);
+            }
+            scroll.show_rows(&mut inner, 56., rows.len(), |ui, range| {
+                for (key, step) in [(Key::PageDown, -1.), (Key::PageUp, 1.)] {
+                    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                        ui.scroll_with_delta_animation(
+                            vec2(0., step * list.height()),
+                            style::ScrollAnimation::none(),
+                        );
+                    }
+                }
+                for i in range {
+                    let (_, tile) = ui.allocate_space(vec2(list.width() - 14., 56.));
+                    let row = &mut rows[i];
+                    row.draw(ui, tile, &records[row.hand]);
+                }
+            });
+        }
+        self.footer(ui, p, queue)
+    }
+
+    fn footer(&self, ui: &Ui, p: Pos2, queue: &Queue) -> Option<bool> {
+        let at = |x, y| p + vec2(x, y);
+        let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
+        let rows = &self.rows[self.street];
+        let count = rows.iter().filter(|row| row.selected().is_some()).count();
+        let skipped = rows.iter().filter(|row| row.reason().is_some()).count();
+        let excluded = rows.len() - skipped - count;
+        let left = CAPACITY - queue.requests.len();
+        heading(
+            ui,
+            at(0., 462.),
+            format!("{count} selected   ·   {excluded} excluded   ·   {skipped} skipped"),
+            16.,
+            TEXT,
+        );
+        right(
+            ui,
+            at(800., 462.),
+            format!("{left} of {CAPACITY} places left"),
+            15.,
+            if count > left { GOLD } else { MUTED },
+        );
+        let error = if left == 0 {
+            Some("Session full. Remove a decision before adding another.")
+        } else if count > left {
+            Some("Too many selected. Deselect some or narrow your Review filter.")
+        } else if count == 0 {
+            Some("Select a decision or change the street, filters or ranges.")
+        } else {
+            self.error.as_deref()
+        };
+        let note = if queue.report.is_some() {
+            "Adding clears the grades. Grade session again after adding."
+        } else {
+            "Adds to this queue. Choose Grade session when ready."
+        };
+        label(
+            ui,
+            at(0., 516.),
+            error.unwrap_or(note),
+            14.,
+            if error.is_some() { GOLD } else { MUTED },
+        );
+        if button(ui, area(534., 497., 102., 38.), "Cancel", None) {
+            return Some(false);
+        }
+        let add = area(648., 497., 152., 38.);
+        if error.is_none() {
+            if button(ui, add, "Add selected", Some(MINT)) {
+                return Some(true);
+            }
+        } else {
+            ui.painter().rect_filled(add, 8, WELL);
+            ui.painter().text(
+                add.center(),
+                Align2::CENTER_CENTER,
+                "Add selected",
+                bold(14.),
+                MUTED,
+            );
+        }
+        None
+    }
+}
+
+impl Row {
+    fn draw(&mut self, ui: &mut Ui, tile: Rect, record: &Record) {
+        let at = |x, y| tile.min + vec2(x, y);
+        let id = hand_id(record);
+        let selected = self.selected().is_some();
+        ui.painter()
+            .rect_filled(tile, 8, if selected { rgb(25, 57, 62) } else { WELL });
+        let check = rect(tile.left() + 12., tile.top() + 17., 22., 22.);
+        if let Some(reason) = self.reason() {
+            right(ui, at(772., 28.), reason, 14., GOLD);
+            label(ui, at(15., 28.), "—", 14., MUTED);
+        } else {
+            let response = hit(ui, tile, ("add match", self.hand, self.decision));
+            response.widget_info(|| {
+                WidgetInfo::selected(
+                    Role::CheckBox,
+                    true,
+                    selected,
+                    format!("{id} decision {}", self.decision.unwrap() + 1),
+                )
+            });
+            if response.gained_focus() && !ui.clip_rect().contains_rect(tile) {
+                response
+                    .scroll_to_me_animation(Some(Align::Center), style::ScrollAnimation::none());
+            }
+            if response.clicked() {
+                self.checked = !self.checked;
+            }
+            if response.hovered() || response.has_focus() {
+                outline(ui, tile, 8, MINT);
+            }
+            outline(ui, check, 5, if selected { MINT } else { MUTED });
+            if selected {
+                ui.painter().rect_filled(check.shrink(4.), 3, MINT);
+            }
+            right(
+                ui,
+                at(772., 28.),
+                if selected { "Selected" } else { "Excluded" },
+                14.,
+                if selected { MINT } else { MUTED },
+            );
+        }
+        heading(ui, at(46., 17.), id, 15., TEXT);
+        label(
+            ui,
+            at(46., 39.),
+            format!("Record {}", self.hand + 1),
+            13.,
+            MUTED,
+        );
+        if let Some(i) = self.decision {
+            let d = &record.review.as_ref().unwrap().decisions[i];
+            let seat = if d.hero == Position::Oop { "OOP" } else { "IP" };
+            heading(
+                ui,
+                at(206., 17.),
+                format!("Decision {} · {:?}", i + 1, d.observed.kind),
+                15.,
+                TEXT,
+            );
+            label(
+                ui,
+                at(206., 39.),
+                format!(
+                    "You · {seat} · Seat {} · {}",
+                    d.observed.seat,
+                    d.hero_cards.concat()
+                ),
+                14.,
+                MUTED,
+            );
+            for (j, s) in d.board.iter().enumerate() {
+                card(
+                    ui,
+                    Rect::from_min_size(at(414. + j as f32 * 33., 9.), vec2(27., 36.)),
+                    parse_card(s).unwrap(),
+                );
+            }
+        }
+    }
+}
