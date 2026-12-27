@@ -103,7 +103,12 @@ impl Board {
             };
             ranked.push((strength, [a, b], pair));
         }
-        ranked.sort_unstable_by_key(|h| h.0);
+        if board.len() == 5 {
+            // Distinct pairs with the same card sum cannot share a card.
+            // Group them within ties to break chains of updates to one blocker.
+            // Sums are exact within each reach band, so tie order is immaterial.
+            ranked.sort_unstable_by_key(|&(strength, [a, b], _)| (strength, a + b));
+        }
         let mut hands = lengths.map(Vec::with_capacity);
         let mut tiers = Vec::new();
         for group in ranked.chunk_by(|a, b| a.0 == b.0) {
