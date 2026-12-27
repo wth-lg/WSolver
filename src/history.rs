@@ -1,5 +1,6 @@
 //! Local PokerStars USD cash histories. Hands use cents. Review uses big blinds.
 //! Only reconciled records contain a hand and review.
+pub mod analysis;
 mod betting;
 mod parse;
 pub mod review;
