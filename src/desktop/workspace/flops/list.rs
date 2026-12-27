@@ -11,7 +11,7 @@ pub(super) struct List {
     reset_scroll: bool,
 }
 
-fn percent(p: f64) -> String {
+pub(super) fn percent(p: f64) -> String {
     let value = p * 100.;
     if p == 0. {
         "0%".into()
@@ -186,7 +186,7 @@ impl List {
     }
 }
 
-fn paint_board(ui: &Ui, r: Rect, f: &Flop) {
+pub(super) fn paint_board(ui: &Ui, r: Rect, f: &Flop) {
     let h = (r.height() - 14.).min(r.width() * 0.071);
     let w = h * 0.68;
     for (i, &c) in f.cards.iter().enumerate() {
