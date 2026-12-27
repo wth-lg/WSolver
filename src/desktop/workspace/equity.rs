@@ -3,9 +3,10 @@ mod report;
 
 use super::super::{
     editor::Editor,
+    fields::{INLINE_BYTES, input, range_editor},
     model::Setup,
     paint::*,
-    range::{RangeEditor, Seat},
+    range::Seat,
 };
 use eframe::egui::*;
 use report::Report;
@@ -14,10 +15,6 @@ use std::{
     thread,
 };
 use wsolver::equity::{self, Options, omaha};
-
-// A full list of Hold’em combos fits here. Larger pastes keep their full
-// text for the engine without asking egui to lay out thousands of rows.
-const INLINE_BYTES: usize = 32 * 1024;
 
 pub struct Calculator {
     setup: Setup,
@@ -256,13 +253,14 @@ impl Calculator {
             let name = seat.label();
             label(ui, pos2(x, field.top() - 16.), name, 13., MUTED);
             if !self.plo
-                && seat.text(&mut self.setup).len() <= INLINE_BYTES
-                && editor_link(ui, pos2(r.right(), field.top() - 16.), "Paint range", name)
+                && let Some(range) = range_editor(
+                    ui,
+                    pos2(r.right(), field.top() - 16.),
+                    seat,
+                    &mut self.setup,
+                )
             {
-                self.editor = Some((
-                    Editor::Range(Box::new(RangeEditor::new(seat, &mut self.setup))),
-                    self.setup.clone(),
-                ));
+                self.editor = Some((range, self.setup.clone()));
             }
             if input(ui, field, name, seat.text(&mut self.setup), true) {
                 self.invalidate(false);
@@ -287,113 +285,4 @@ impl Calculator {
             self.invalidate(true);
         }
     }
-}
-
-fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: bool) -> bool {
-    let id = ui.make_persistent_id(("equity input", name));
-    ui.painter().rect_filled(r, 7, WELL);
-    let pasted = large_paste(ui, id, text);
-    if text.len() > INLINE_BYTES {
-        let child = ui.new_child(UiBuilder::new().id_salt(id).max_rect(r));
-        let y = r.center().y;
-        label(
-            &child,
-            pos2(r.left() + 8., y),
-            format!("{} bytes", text.len()),
-            13.,
-            MUTED,
-        );
-        if button(
-            &child,
-            rect(r.right() - 121., y - 14., 54., 28.),
-            "Copy",
-            None,
-        ) {
-            child.ctx().copy_text(text.clone());
-        }
-        if button(
-            &child,
-            rect(r.right() - 61., y - 14., 54., 28.),
-            "Clear",
-            None,
-        ) {
-            text.clear();
-            return true;
-        }
-        return pasted;
-    }
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .id_salt(id)
-            .max_rect(r.shrink2(vec2(8., 5.))),
-    );
-    child.shrink_clip_rect(r.shrink(3.));
-    let area = child.max_rect();
-    let edit = if multi {
-        TextEdit::multiline(text).desired_rows(1)
-    } else {
-        TextEdit::singleline(text)
-    };
-    let edit = edit
-        .id(id)
-        .font(FontId::proportional(14.))
-        .frame(Frame::NONE)
-        .margin(0)
-        .desired_width(area.width())
-        .min_size(area.size());
-    let b = if multi {
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut child, |ui| ui.add(edit))
-            .inner
-    } else {
-        child.add(edit.align(Align2::LEFT_CENTER))
-    };
-    outline(
-        ui,
-        r,
-        7,
-        if b.has_focus() {
-            MINT
-        } else if b.hovered() {
-            MUTED
-        } else {
-            LINE
-        },
-    );
-    pasted || b.changed()
-}
-
-fn large_paste(ui: &Ui, id: Id, text: &mut String) -> bool {
-    if !ui.memory(|m| m.has_focus(id)) {
-        return false;
-    }
-    let paste = ui.input_mut(|input| {
-        let index = input.events.iter().position(|event| {
-            matches!(event, Event::Paste(s) | Event::Text(s) if s.len() > INLINE_BYTES)
-        })?;
-        let all = input.events[..index].iter().any(|event| {
-            matches!(event, Event::Key { key: Key::A, pressed: true, modifiers, .. } if modifiers.command)
-        });
-        match input.events.remove(index) {
-            Event::Paste(value) | Event::Text(value) => Some((value, all)),
-            _ => unreachable!()
-        }
-    });
-    let Some((value, all)) = paste else {
-        return false;
-    };
-    if !all
-        && let Some(selection) =
-            TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range())
-    {
-        let range = selection.as_sorted_char_range();
-        let start = text.byte_index_from_char_index(range.start);
-        let end = text.byte_index_from_char_index(range.end);
-        text.replace_range(start.0..end.0, &value);
-    } else {
-        *text = value;
-    }
-    ui.memory_mut(|m| m.surrender_focus(id));
-    true
 }
