@@ -1,51 +1,48 @@
 # WSolver
 
+On **Home**, choose **Start lesson** to face a river bet with queens.
+How often do you need to win to call? Find the price, then play the hand
+in **Practice**. WSolver runs offline on your Mac without an account.
+
 [Download the latest WSolver for Apple Silicon](https://github.com/wth-lg/WSolver/releases/latest)
 · [Mac examples and Terminal commands](docs/local-tools.md)
 · [Poker research guide](docs/README.md)
 
-Study, practice and review Hold’em hands offline without Rust or an account.
 Under **Assets**, choose the Apple Silicon app ZIP. Unzip it in Finder and
 open **WSolver.app**. Keep **examples** and **docs** beside the app.
-This guide covers 0.3.0. For an earlier download, use the guide in its ZIP.
+This guide covers 0.4.0. For an earlier download, use the guide in its ZIP.
 
 The app is signed ad hoc, without an Apple Developer ID or notarization.
 macOS may block the first launch.
 
 ## Mac quick start
 
-1. For an optional lesson, choose **Library → Start here → Price the call**.
-   You have queens. Calling costs 10 big blinds (bb) with 20 bb already
-   in the pot. How often do you need to win? Try an answer, then pick
-   **1 in 3** to continue. Your 10 bb call makes a 30 bb pot.
-2. Choose **How to read Study → Solve in Study**, or skip the lesson with
-   **Library → Catch a bluff**. Both open the same river decision. One
-   third is your break-even win rate. The percentage beside **Call 10**
-   tells you how often the model calls, about half the time here.
-3. In **Practice**, choose **Fold** or **Call 10**. Expected value (EV)
-   is the average payoff. **EV loss** is what you give up compared with
-   the best action. Here **Close** means the two EVs are within 0.01 bb.
-   Only solves that meet the target count toward your grade and cost.
-   Press Space or Return to deal again.
+1. Choose **Start lesson → Price the call**. The pot holds 20 big blinds
+   (bb). Your 10 bb call makes a 30 bb pot, so you need to win **1 in 3**
+   to break even. Choose that answer.
+2. Choose **How to read Study → Solve in Study**. The percentage beside
+   **Call 10** shows how often the model calls. It calls about half the
+   time even though it needs to win only one call in three.
+3. In **Practice**, choose **Fold** or **Call 10**. The actions differ
+   by less than 0.01 bb in expected value (EV), so both get **Close**.
+   EV loss is the average payoff you give up in this model. Only solves
+   that meet the target count toward your grade. Press Space or Return
+   to deal again.
 
-In Study, [set up your own hand](docs/local-tools.md#set-up-a-different-spot)
-or [save a decision](docs/local-tools.md#save-a-decision-facing-a-raise)
-with **Save spot**. Library stores the setup and line of play. Opening it
-solves again. Practice answers and solver results stay out of the file.
+To skip the lesson, choose **Resume Study** on **Home**.
+[Set up a hand](docs/local-tools.md#set-up-a-different-spot) or
+[save a decision](docs/local-tools.md#save-a-decision-facing-a-raise).
+**Save spot** stores the setup and line of play in **Library**. Opening
+the spot solves it again.
 
-![Practice in WSolver 0.2.0 on the Mac](https://github.com/wth-lg/WSolver/releases/download/v0.2.0/Practice.png)
+![Queens facing a 10 bb call in the WSolver 0.3.0 lesson](https://github.com/wth-lg/WSolver/releases/download/v0.3.0/Lesson.png)
 
 ## Try another question
 
-- **What changes on the river?** In **Library → Play a draw**, check back
-  and [deal the ace of spades](docs/local-tools.md#deal-a-river-in-study).
-- **Which cards help?** Use [Equity → Breakdown](docs/local-tools.md#count-a-draw-once)
-  to see why a straight draw and a flush draw can share cards.
-- **Which decision cost the most?** Choose **Review → Session → Load sample queue → Grade session**.
-  [Inspect the biggest loss](docs/local-tools.md#review-a-session) in hand #103.
-- **What does the house take?** Study solves heads-up Hold’em without rake.
-  [Tools → Cash river](docs/local-tools.md#compare-river-fees) uses a separate
-  trainer to compare the same river with and without a fee.
+- [How can one ace change a call?](docs/local-tools.md#compare-ranges) Try **Study → Compare ranges**.
+- [How can you win big blinds but lose dollars?](docs/local-tools.md#read-recorded-results) Open **Review → Results**.
+- [Who acts after two checks?](docs/local-tools.md#follow-three-players) Follow a **Three-way** hand in **Tools**.
+- [How often should you bluff with high card?](docs/local-tools.md#price-an-omaha-bluff) Try **Tools → Omaha river**.
 
 ## Build from source
 
@@ -60,8 +57,8 @@ open target/WSolver.app
 For a terminal launch, run `cargo run --release --locked` without arguments.
 The script bundles the same executable and a Dock icon, signs the app ad hoc
 and verifies the signature. Distribution signing and notarization are separate.
-The bundle uses the stable Cargo version (`0.3.0`) and a separate positive
-integer build number (`7`) from `[package.metadata.macos]` in Cargo.toml.
+The bundle uses the stable Cargo version (`0.4.0`) and a separate positive
+integer build number (`8`) from `[package.metadata.macos]` in Cargo.toml.
 The app stays at `target/WSolver.app` even if you set `CARGO_TARGET_DIR`.
 The commands below assume the default Cargo output directory.
 
