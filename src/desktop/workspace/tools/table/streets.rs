@@ -38,13 +38,23 @@ impl Profile {
     }
 }
 
-struct Explorer {
+enum Start {
+    Blinds(Box<Draft>),
+    Turn {
+        button: usize,
+        blinds: [u32; 2],
+        ante: u32,
+        bets: [u32; 2],
+    },
+}
+
+pub(super) struct Explorer {
     stacks: Vec<u32>,
-    draft: Draft,
+    start: Start,
     example: bool,
     tree: Tree,
     deals: Vec<Scenario>,
-    rivers: Vec<(Card, f32)>,
+    rivers: Vec<(Card, String)>,
     profile: Profile,
     // Offsets into both the flat key list and the report, in plan row order.
     first: Vec<usize>,
@@ -71,6 +81,7 @@ enum Page {
     Draw(Vec<Draw>),
     Finish {
         net: Option<Vec<Outcome>>,
+        uncalled: Option<(usize, u32)>,
     },
 }
 
@@ -114,7 +125,8 @@ struct Choice {
 struct Draw {
     card: Card,
     name: String,
-    weight: f32,
+    basis: String,
+    available: bool,
     frequency: String,
 }
 
@@ -132,16 +144,85 @@ fn name(start: u32, node: Node, seat: usize, action: Action) -> String {
 }
 
 impl Explorer {
+    fn same_game(&self, draft: &Draft) -> bool {
+        matches!(&self.start, Start::Blinds(previous) if previous.same_game(draft))
+    }
+
+    pub(super) fn after_preflop(
+        game: wsolver::table::Game,
+        line: &[(usize, Action)],
+        deals: Vec<Scenario>,
+        rivers: Vec<(Card, String)>,
+        bets: [u32; 2],
+        rounds: u32,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        use wsolver::table::{
+            Menu,
+            streets::{Postflop, Street},
+        };
+        let options = Options {
+            threads: 4,
+            max_iterations: rounds,
+            max_memory_mb: 32,
+            target_ticks: Some(setup::TARGET),
+        };
+        let opening = |amount| {
+            vec![Menu {
+                to: vec![amount],
+                all_in: false,
+            }]
+        };
+        let post = Postflop {
+            flop: vec![],
+            turn: opening(bets[0]),
+            river: opening(bets[1]),
+        };
+        let tree = Tree::after_preflop(&game, &post, line, 5000).map_err(|e| {
+            if e == "betting tree exceeds node budget" {
+                "Over 5,000 nodes. Try fewer active seats."
+            } else {
+                e
+            }
+        })?;
+        for (street, title) in [(Street::Turn, "Turn"), (Street::River, "River")] {
+            if !(0..tree.node_count()).any(|i| {
+                let node = tree.node(i).unwrap();
+                node.street() == street
+                    && node.choices().any(|(a, _)| matches!(a, Action::RaiseTo(_)))
+            }) {
+                return Err(format!(
+                    "{title} bet unavailable. Choose a size that fits a live stack. Only an exact all-in may be below {} chips.",
+                    game.big_blind
+                ));
+            }
+        }
+        let start = Start::Turn {
+            button: game.button,
+            blinds: [game.small_blind, game.big_blind],
+            ante: game.ante,
+            bets,
+        };
+        Explorer::train(start, game.stacks, tree, deals, rivers, options, cancel)
+    }
+
     fn train(
-        draft: Draft,
+        start: Start,
         stacks: Vec<u32>,
         tree: Tree,
         deals: Vec<Scenario>,
-        rivers: Vec<(Card, f32)>,
+        rivers: Vec<(Card, String)>,
         options: Options,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        let ladder = draft.prizes.then(|| draft.ladder()).transpose()?;
+        let (ladder, example, unit) = match &start {
+            Start::Blinds(draft) => (
+                draft.prizes.then(|| draft.ladder()).transpose()?,
+                draft.same_game(&Draft::default()),
+                draft.unit(),
+            ),
+            Start::Turn { .. } => (None, false, "chips"),
+        };
         let plan = Plan::new(
             &tree,
             &deals,
@@ -191,13 +272,19 @@ impl Explorer {
                 "rounds"
             },
             amount(report.mean_gain, 5, false),
-            draft.unit()
+            unit
         );
-        let mass = deals.iter().map(|s| s.probability).collect();
+        // Scaling every world equally keeps tiny conditional masses representable
+        // through later actions. Only ratios of these masses enter the display.
+        let (last, scale) = match start {
+            Start::Blinds(_) => ("Blinds posted", 1.),
+            Start::Turn { .. } => ("Preflop fixed   ·   Flop checked through", 2_f64.powi(256)),
+        };
+        let mass = deals.iter().map(|s| s.probability * scale).collect();
         let mut study = Self {
             stacks,
-            example: draft.same_game(&Draft::default()),
-            draft,
+            example,
+            start,
             tree,
             deals,
             rivers,
@@ -208,7 +295,7 @@ impl Explorer {
             guide: false,
             status,
         };
-        study.push(0, None, mass, "Blinds posted".into(), 0);
+        study.push(0, None, mass, last.into(), 0);
         Ok(study)
     }
 
@@ -217,26 +304,32 @@ impl Explorer {
         let node = self.tree.node(id).unwrap();
         let total = mass.iter().sum::<f64>();
         let page = if node.board_len() == 5 && river.is_none() {
+            let mut by_card = [0.; 52];
+            for (s, &p) in self.deals.iter().zip(&mass) {
+                by_card[s.board(Street::River)[4] as usize] += p;
+            }
+            let multiple = by_card.iter().filter(|&&p| p > 0.).nth(1).is_some();
             let draws = self
                 .rivers
                 .iter()
-                .map(|&(card, weight)| {
-                    let p = self
-                        .deals
-                        .iter()
-                        .zip(&mass)
-                        .filter(|(s, _)| s.board(Street::River)[4] == card)
-                        .map(|(_, p)| p)
-                        .sum::<f64>();
-                    let frequency = if total > 0. {
-                        percent(p / total, false)
-                    } else {
+                .map(|(card, basis)| {
+                    let p = by_card[*card as usize];
+                    let frequency = if total == 0. {
                         "—".into()
+                    } else if p > 0. && !multiple {
+                        "100%".into()
+                    } else if p > 0. && p >= total {
+                        ">99.99%".into()
+                    } else if p > 0. && p / total == 0. {
+                        "<0.01%".into()
+                    } else {
+                        percent(p / total, false)
                     };
                     Draw {
-                        card,
-                        name: card_name(card).to_string(),
-                        weight,
+                        card: *card,
+                        name: card_name(*card).to_string(),
+                        basis: basis.clone(),
+                        available: p > 0. || matches!(self.start, Start::Blinds(_)),
                         frequency,
                     }
                 })
@@ -252,10 +345,15 @@ impl Explorer {
                     let [a, b] = cards.map(card_name);
                     let reach = if hand.action_ev.is_none() {
                         "No opponent reach · EV unavailable".into()
-                    } else if hand.reach() == 0. {
+                    } else if hand.own_reach == 0. {
                         "Off path · Conditional EV only".into()
                     } else {
-                        format!("Hand + line   {}", percent(hand.reach(), false))
+                        let p = if hand.reach() == 0. {
+                            "<0.01%".to_owned()
+                        } else {
+                            percent(hand.reach(), false)
+                        };
+                        format!("Hand + line   {p}")
                     };
                     let choices = node
                         .choices()
@@ -285,6 +383,7 @@ impl Explorer {
                 .collect();
             Page::Decision { hands, selected: 0 }
         } else {
+            let mut uncalled = None;
             let net = (total > 0.).then(|| {
                 let mut net = vec![Outcome::default(); self.stacks.len()];
                 for (world, (s, &p)) in self.deals.iter().zip(&mass).enumerate() {
@@ -292,6 +391,7 @@ impl Explorer {
                         continue;
                     }
                     let outcome = node.settle(s.ranks()).unwrap();
+                    uncalled = outcome.uncalled;
                     let weight = p / total;
                     // Price each compatible settlement before averaging. A
                     // surviving stack can be worth different prizes on each deal.
@@ -313,7 +413,7 @@ impl Explorer {
                 }
                 net
             });
-            Page::Finish { net }
+            Page::Finish { net, uncalled }
         };
         self.line.push(Frame {
             via,
@@ -414,7 +514,7 @@ impl Panel {
         // The same game has identical action, river and hand order. Replay
         // the public choices with fresh reaches from the new strategy.
         if let Some(old) = self.saved.take()
-            && old.draft.same_game(&study.draft)
+            && old.same_game(&self.draft)
         {
             for (i, frame) in old.line.iter().enumerate() {
                 if i > 0 {
@@ -441,7 +541,10 @@ impl Panel {
             19.,
             TEXT,
         );
-        let prizes = study.draft.prizes;
+        let Start::Blinds(draft) = &study.start else {
+            unreachable!("All streets trains only from the blinds")
+        };
+        let prizes = draft.prizes;
         let objective = if prizes { "Prize ICM" } else { "Chips" };
         label(
             ui,
@@ -467,7 +570,7 @@ impl Panel {
             Some(MINT),
         ) || switch
         {
-            self.draft = study.draft.clone();
+            self.draft = *draft.clone();
             if switch {
                 self.draft.prizes = !prizes;
             }

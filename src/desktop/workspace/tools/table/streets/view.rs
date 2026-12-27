@@ -1,19 +1,35 @@
 use super::{
-    Draw, Explorer, Frame, Holding, Page, Profile, Street, amount,
+    Draw, Explorer, Frame, Holding, Page, Profile, Start, Street, amount,
     setup::{TARGET, role},
 };
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::Action;
 
-const NUMBERS: [Key; 5] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
+const NUMBERS: [Key; 6] = [
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+];
 
 fn key(ui: &Ui, k: Key) -> bool {
-    ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
+    ui.is_enabled() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
 }
 
 impl Explorer {
-    pub(super) fn show(&mut self, ui: &Ui, row: Rect, area: Rect, gap: f32) {
+    fn position(&self, seat: usize) -> (&'static str, &'static str) {
+        let button = match self.start {
+            Start::Blinds(_) => 0,
+            Start::Turn { button, .. } => button,
+        };
+        let n = self.stacks.len();
+        role(n, (seat + n - button) % n)
+    }
+
+    pub(in super::super) fn show(&mut self, ui: &Ui, row: Rect, area: Rect, gap: f32) {
         let info = rect(row.right() - 136., row.top(), 136., 34.);
         if button(
             ui,
@@ -67,12 +83,13 @@ impl Explorer {
             ) || key(ui, Key::Home)
             {
                 self.line.truncate(1);
-                ui.ctx().request_discard("Return to the blinds");
+                ui.ctx().request_discard("Return to the start");
                 return;
             }
         }
+        let node = self.tree.node(self.line.last().unwrap().node).unwrap();
+        let position = node.actor().map(|i| self.position(i).0);
         let f = self.line.last_mut().unwrap();
-        let node = self.tree.node(f.node).unwrap();
         label(ui, pos2(x, y + 52.), &f.last, 14., MUTED);
         let choice = match &mut f.page {
             Page::Decision { hands, selected } => {
@@ -84,14 +101,23 @@ impl Explorer {
                     23.,
                     TEXT,
                 );
+                if hands.is_empty() {
+                    paragraph(
+                        ui,
+                        r.with_min_y(y + 92.),
+                        "No possible hands for this card. Go back and choose another river.",
+                        GOLD,
+                    );
+                    return;
+                }
                 decision(
                     ui,
                     r,
                     hands,
                     selected,
-                    role(self.stacks.len(), actor).0,
+                    position.unwrap(),
                     f.node == 0 && self.example,
-                    self.draft.prizes,
+                    matches!(self.profile, Profile::Prizes(_)),
                 )
             }
             Page::Draw(draws) => {
@@ -106,9 +132,15 @@ impl Explorer {
                     22.,
                     TEXT,
                 );
-                draw(ui, r, draws, f.mass.iter().any(|&p| p > 0.))
+                draw(
+                    ui,
+                    r,
+                    draws,
+                    f.mass.iter().any(|&p| p > 0.),
+                    matches!(self.start, Start::Turn { .. }),
+                )
             }
-            Page::Finish { net } => {
+            Page::Finish { net, uncalled } => {
                 let live = node.live_mask();
                 let fold = live.count_ones() == 1;
                 if fold {
@@ -134,7 +166,21 @@ impl Explorer {
                     },
                     TEXT,
                 );
-                let prize = self.draft.prizes;
+                if let Some((seat, chips)) = *uncalled
+                    && matches!(self.start, Start::Turn { .. })
+                {
+                    label(
+                        ui,
+                        pos2(x, y + 150.),
+                        format!(
+                            "Uncalled amount returned to Seat {}   ·   {chips}",
+                            seat + 1
+                        ),
+                        14.,
+                        BLUE,
+                    );
+                }
+                let prize = matches!(self.profile, Profile::Prizes(_));
                 let column = |fraction| x + 12. + (r.width() - 24.) * fraction;
                 let chips = column(if prize { 0.35 } else { 0.50 });
                 let net_x = column(if prize { 0.55 } else { 1. });
@@ -225,7 +271,8 @@ impl Explorer {
             node, river, page, ..
         } = self.line.last().unwrap();
         let n = self.tree.node(*node).unwrap();
-        let pot = n.committed().iter().sum::<u32>();
+        let pot = n.committed().iter().copied().map(u64::from).sum::<u64>();
+        let turn = matches!(self.start, Start::Turn { .. });
         let x = r.left();
         let y = r.top();
         let draw = matches!(page, Page::Draw(_));
@@ -269,12 +316,13 @@ impl Explorer {
         let top = felt.bottom() + 27.;
         let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), top + h);
         label(ui, at(0., 0.), "Seat", 14., MUTED);
+        let (paid, remaining) = if turn { (0.37, 0.47) } else { (0.32, 0.42) };
         for (p, title) in [
-            (0.32, "Bet"),
-            (0.42, "Left"),
+            (paid, if turn { "Paid" } else { "Bet" }),
+            (remaining, "Left"),
             (
                 0.61,
-                if self.draft.prizes {
+                if matches!(self.profile, Profile::Prizes(_)) {
                     "Start EV"
                 } else {
                     "Start"
@@ -291,8 +339,16 @@ impl Explorer {
             let active = !draw && n.actor() == Some(i);
             let left = self.stacks[i] - n.committed()[i];
             let folded = n.live_mask() & (1 << i) == 0;
-            let (position, short) = role(seats, i);
-            let label = if folded {
+            let (position, short) = self.position(i);
+            let label = if turn {
+                if folded {
+                    format!("{short} · Fold")
+                } else if left == 0 {
+                    format!("{short} · All-in")
+                } else {
+                    short.to_owned()
+                }
+            } else if folded {
                 format!("{short} · Folded")
             } else if left == 0 {
                 format!("{short} · All-in")
@@ -317,8 +373,14 @@ impl Explorer {
                 14.,
                 color,
             );
-            right(ui, at(0.32, cy), n.bets()[i], 15., color);
-            right(ui, at(0.42, cy), left, 15., color);
+            right(
+                ui,
+                at(paid, cy),
+                if turn { n.committed()[i] } else { n.bets()[i] },
+                15.,
+                color,
+            );
+            right(ui, at(remaining, cy), left, 15., color);
             match &self.profile {
                 Profile::Chips(_) => right(ui, at(0.61, cy), self.stacks[i], 14., TEXT),
                 Profile::Prizes(report) => right(
@@ -340,7 +402,9 @@ impl Explorer {
         paragraph(
             ui,
             r.with_min_y(top + 18. + seats as f32 * height),
-            if self.draft.prizes {
+            if turn {
+                "Paid includes antes and bets. Net EV and gain describe the turn start. EV counts from before posts."
+            } else if matches!(self.profile, Profile::Prizes(_)) {
                 "Start EV is prize value before blinds. Net EV is its change. Gain is the most a seat can add by changing its play."
             } else {
                 "Net EV is the average chip change from the start. Gain is the extra value of a best response to the other seats."
@@ -351,15 +415,23 @@ impl Explorer {
         label(
             ui,
             pos2(x, r.bottom() - 9.),
-            if self.draft.prizes {
-                let ladder = self
-                    .draft
+            if let Start::Blinds(draft) = &self.start
+                && draft.prizes
+            {
+                let ladder = draft
                     .payouts()
                     .iter()
                     .map(|p| p.trim())
                     .collect::<Vec<_>>()
                     .join(" / ");
                 format!("Target {TARGET} · Payouts  {ladder}")
+            } else if turn {
+                let goal = if self.profile.report().stopped == super::Stop::Iterations {
+                    "Missed target"
+                } else {
+                    "Target"
+                };
+                format!("{goal} {TARGET} chips   ·   Selected rivers   ·   No raises")
             } else {
                 format!("Target {TARGET} chips   ·   Selected boards only")
             },
@@ -517,7 +589,7 @@ fn decision(
     None
 }
 
-fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
+fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool, turn: bool) -> Option<usize> {
     let x = r.left();
     let y = r.top();
     let tip = if !reached {
@@ -530,21 +602,32 @@ fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
     let x0 = r.center().x - w * draws.len() as f32 / 2.;
     for (i, d) in draws.iter().enumerate() {
         let tile = rect(x0 + i as f32 * w + 2., y + 154., w - 4., 188.);
-        let click = hit(ui, tile, ("river", d.card));
+        let click = if d.available {
+            hit(ui, tile, ("river", d.card))
+        } else {
+            ui.interact(
+                tile,
+                ui.make_persistent_id(("river", d.card)),
+                Sense::hover(),
+            )
+        };
         click.widget_info(|| {
             WidgetInfo::labeled(
                 Role::Button,
-                true,
+                d.available,
                 format!("River {}, {}", d.name, d.frequency),
             )
         });
         ui.painter().rect_filled(tile, 9, WELL);
-        if click.hovered() || click.has_focus() {
+        if d.available && (click.hovered() || click.has_focus()) {
             outline(ui, tile, 9, MINT);
         }
         let cx = tile.center().x;
         card(ui, rect(cx - 28., tile.top() + 11., 56., 77.), d.card);
-        for (dy, text, col) in [(110., d.name.as_str(), TEXT), (134., &d.frequency, MINT)] {
+        for (dy, text, col) in [
+            (110., d.name.as_str(), TEXT),
+            (134., &d.frequency, if d.available { MINT } else { MUTED }),
+        ] {
             ui.painter().text(
                 pos2(cx, tile.top() + dy),
                 Align2::CENTER_CENTER,
@@ -556,18 +639,22 @@ fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
         ui.painter().text(
             pos2(cx, tile.top() + 163.),
             Align2::CENTER_CENTER,
-            format_args!("Weight {}", d.weight),
+            &d.basis,
             FontId::proportional(13.),
             MUTED,
         );
-        if click.clicked() || key(ui, NUMBERS[i]) {
+        if d.available && (click.clicked() || key(ui, NUMBERS[i])) {
             return Some(i);
         }
     }
     paragraph(
         ui,
         r.with_min_y(r.bottom() - 80.),
-        if draws.len() == 1 {
+        if turn && !reached {
+            "Use Back to try a different action."
+        } else if turn {
+            "Green shows the chance now. The figure below is the chance before turn betting. Only cards with positive reach can be dealt."
+        } else if draws.len() == 1 {
             "Only one river fits the starting ranges. Choose it to continue."
         } else {
             "Weights set the starting mix. Use Change river to compare the same line on another card."
@@ -577,7 +664,9 @@ fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
     label(
         ui,
         pos2(x, r.bottom() - 9.),
-        if draws.len() == 1 {
+        if turn && !reached {
+            "Left arrow goes back."
+        } else if draws.len() == 1 {
             "Press 1 to deal this card."
         } else {
             "Number keys deal cards from left to right."
@@ -595,7 +684,31 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(" / ");
-    let [raise, flop, turn, river] = study.draft.sizes.each_ref().map(|s| s.trim());
+    let sections = match &study.start {
+        Start::Turn { button, blinds: [sb,bb], ante, bets: [turn,river] } => [
+            ("From the preflop line", format!("Button at Seat {}. Blinds {sb} / {bb}, ante {ante} each. Starting stacks {stacks}. The flop checked through.", button + 1)),
+            ("Selected rivers only", format!("The sampled preflop strategy assumed a check-down. It stays fixed. One bet per street, {turn} on the turn and {river} on the river. No raises. Short stacks can call all-in.")),
+            ("Reading the odds", "Hand + line includes earlier moves since the turn. Viewing a hand changes no odds. Every action updates river chances across all hands, including folded blockers.".into()),
+            ("Net chips and gain", "Action EV counts from before posts, assuming average play after the action. Gain measures a best response from the turn only. The target uses the mean over all seats.".into()),
+        ],
+        Start::Blinds(draft) => blinds_guide(draft, &stacks),
+    };
+    heading(ui, r.min + vec2(0., 16.), "How this hand works", 22., TEXT);
+    for (i, (title, text)) in sections.into_iter().enumerate() {
+        let y = r.top() + 58. + i as f32 * ((r.height() - 94.) / 4.);
+        heading(ui, pos2(r.left(), y), title, 16., MINT);
+        paragraph(ui, r.with_min_y(y + 15.), &text, TEXT);
+    }
+    paragraph(
+        ui,
+        r.with_min_y(r.bottom() - 33.),
+        "Small gains don’t guarantee equilibrium in multiplayer.",
+        GOLD,
+    );
+}
+
+fn blinds_guide(draft: &super::Draft, stacks: &str) -> [(&'static str, String); 4] {
+    let [raise, flop, turn, river] = draft.sizes.each_ref().map(|s| s.trim());
     let preflop = if raise == "0" {
         "No preflop raises.".to_owned()
     } else {
@@ -609,9 +722,9 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
     );
     let actions = format!(
         "Bet and Left count chips. Net EV is the change in {} from before blinds if you take this action and resume average play. Inspecting a hand keeps all ranges intact.",
-        study.draft.unit()
+        draft.unit()
     );
-    let last = if study.draft.prizes {
+    let last = if draft.prizes {
         (
             "Prize ICM",
             "Only this table competes. ICM estimates prizes from stacks left in play. If players bust together, the larger starting stack places higher. Equal starting stacks split those prizes.",
@@ -622,24 +735,10 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
             "Hand + line includes the hand, cards and actions so far. Try Prize ICM to compare this decision using tournament payouts.",
         )
     };
-    heading(ui, r.min + vec2(0., 16.), "How this hand works", 22., TEXT);
-    for (i, (title, text)) in [
-        ("One selected game", game.as_str()),
-        ("Limited bets", bets.as_str()),
-        ("Reading the actions", actions.as_str()),
-        last,
+    [
+        ("One selected game", game),
+        ("Limited bets", bets),
+        ("Reading the actions", actions),
+        (last.0, last.1.into()),
     ]
-    .into_iter()
-    .enumerate()
-    {
-        let y = r.top() + 58. + i as f32 * ((r.height() - 94.) / 4.);
-        heading(ui, pos2(r.left(), y), title, 16., MINT);
-        paragraph(ui, r.with_min_y(y + 15.), text, TEXT);
-    }
-    paragraph(
-        ui,
-        r.with_min_y(r.bottom() - 33.),
-        "Small gains don’t guarantee equilibrium in multiplayer.",
-        GOLD,
-    );
 }
