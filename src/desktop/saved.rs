@@ -1,5 +1,5 @@
 use super::{
-    fields::INLINE_BYTES,
+    fields::{self, INLINE_BYTES},
     model::Setup,
     paint::*,
     store::{self, Saved},
@@ -84,6 +84,7 @@ impl Shelf {
 
     pub fn save_button(&mut self, ui: &Ui, r: Rect) {
         if button(ui, r, "Save spot", Some(MINT)) {
+            self.saved = None;
             self.dialog = Some(Dialog {
                 action: Action::Save {
                     name: String::new(),
@@ -126,15 +127,20 @@ impl Shelf {
                         label(
                             ui,
                             pos2(x, y + 48.),
-                            "Keep these inputs on this Mac. Opening runs a new solve.",
+                            "Spot name  ·  Up to 64 characters",
                             15.,
                             MUTED,
                         );
-                        let text = entry(ui, rect(x, y + 81., r.width(), 40.), "Spot name", name);
-                        if std::mem::take(focus) {
-                            text.request_focus();
+                        let id = ui.make_persistent_id("Spot name");
+                        enter = ui.memory(|m| m.has_focus(id))
+                            && ui.input(|i| i.key_pressed(Key::Enter));
+                        let field = rect(x, y + 81., r.width(), 40.);
+                        if fields::input(ui, field, "Spot name", name, false) {
+                            draft.error = None;
                         }
-                        enter = text.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        if std::mem::take(focus) {
+                            ui.memory_mut(|m| m.request_focus(id));
+                        }
                         ("Save", MINT)
                     }
                     Action::Delete(spot) => {
@@ -170,6 +176,9 @@ impl Shelf {
                 ) || enter
                 {
                     let result = match &draft.action {
+                        Action::Save { name, .. } if name.chars().nth(64).is_some() => {
+                            Err("Name too long. Shorten it to 64 characters or fewer.".into())
+                        }
                         Action::Save { name, .. } => store::save(Saved {
                             name: name.trim().into(),
                             setup: setup.clone(),
@@ -285,6 +294,7 @@ impl Shelf {
                         },
                     );
                     if b.clicked() {
+                        self.saved = None;
                         self.dialog = Some(Dialog {
                             action: Action::Delete(Box::new(spot.clone())),
                             error: None,
