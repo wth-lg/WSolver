@@ -117,7 +117,16 @@ impl Draft {
             MUTED,
         );
         if changed {
-            self.example = None;
+            // Work settings change the solve, but the lesson still describes this spot.
+            self.example = self.example.filter(|&id| {
+                let original = Self::example(id);
+                self.board == original.board
+                    && self.ranges == original.ranges
+                    && self.pot == original.pot
+                    && self.stack == original.stack
+                    && self.bets == original.bets
+                    && self.ip_only == original.ip_only
+            });
             ui.ctx().request_discard("Clear Omaha strategy");
             return Some(error.unwrap_or(Screen::Edited));
         }
@@ -211,7 +220,7 @@ impl Omaha {
         for (i,(name,hint)) in [
             ("Four cards per hand","Separate hands with commas. QhQdJh3s:0.5 gives that hand half weight. The best five must use exactly two private cards and three board cards."),
             ("Opening bets","Enter up to three percentages, such as 33,75,100. Bets cannot exceed the pot or the effective stack. With IP only, OOP checks first."),
-            ("Work budget","Allow up to 1,024 hands per seat after board removal and 65,536 candidate pairs. Fewer hands, sizes or rounds reduce pair-size visits. Elapsed time is measured separately."),
+            ("Work budget","Up to 1,024 hands per seat after board removal and 65,536 candidate pairs. A visit counts one pair and one bet size for a seat. Use fewer hands, sizes or rounds to reduce work."),
         ].into_iter().enumerate(){
             let y=r.top()+160.+i as f32*105.;
             heading(ui,pos2(r.left(),y),name,16.,MINT);

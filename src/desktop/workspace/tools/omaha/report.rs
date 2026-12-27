@@ -238,7 +238,7 @@ impl Report {
             ui,
             pos2(b.left(), b.bottom() - 30.),
             format!(
-                "{} legal {}  ·  {} {} skipped",
+                "{} legal {}  ·  {} {}",
                 s.matchups,
                 if s.matchups == 1 { "pair" } else { "pairs" },
                 g.overlaps,
@@ -286,7 +286,7 @@ impl Report {
         let header = y + 13. + row / 2.;
         label(ui, pos2(x, header), "Seat", 13., MUTED);
         for (at, title) in [
-            (ev, "EV (chips)"),
+            (ev, "Spot EV (chips)"),
             (best, "Best reply"),
             (end, "Gain (% pot)"),
         ] {
@@ -465,7 +465,7 @@ impl Report {
         }
         let tip = match (row, self.game.example, node.line.as_slice()) {
             (None, _, _) => {
-                "No live matchup on this line. Try another hand or check for shared cards."
+                "This hand has no live matchup on this line. Check for shared cards or try another hand."
             }
             (_, Some(Example::Bluff), [Action::Check])
                 if hand.best.category == Category::HighCard =>
