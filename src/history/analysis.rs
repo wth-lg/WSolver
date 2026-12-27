@@ -138,22 +138,27 @@ pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String
     }
     let mut bets = Vec::new();
     let mut raises = Vec::new();
+    let mut all_in = false;
+    let mut overbet = false;
     for step in d.line.iter().chain([&d.observed]) {
+        overbet |= step.to_bb > d.stack_start_bb;
         match step.kind {
             Kind::Bet => bets.push(step.to_bb),
             Kind::Raise => raises.push(step.to_bb),
+            Kind::AllIn => all_in = true,
             _ => {}
         }
     }
+    let raise_count = raises.len() + usize::from(all_in && !bets.is_empty());
     let current = json!({
-        "bet": [50], "bet_chips": bets, "raise": [50], "raise_chips": raises, "allin": false
+        "bet": [50], "bet_chips": bets, "raise": [50], "raise_chips": raises, "allin": all_in
     });
     let later = json!({"bet": [50], "allin": false});
     let mut spot = json!({
         "board": d.board.join(" "), "pot": d.pot_start_bb, "stack": d.stack_start_bb,
         "oop_range": assumptions.oop_range, "ip_range": assumptions.ip_range,
         "lines": d.study_lines().ok_or("unsupported prior action")?,
-        "raise_cap": raises.len().clamp(1, 2), "allin_threshold": 1.0,
+        "raise_cap": raise_count.clamp(1, 2), "allin_threshold": 1.0,
         "threads": threads, "target_exploitability": target, "max_iterations": iterations,
         "max_seconds": 15, "max_memory_mb": 1024, "river": later
     });
@@ -167,9 +172,11 @@ pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String
         Street::Preflop => return Err("select a postflop decision".into()),
     }] = current;
     let mut convergence = None;
-    let solved = if !d.fits_solver_precision() {
+    let solved = if overbet {
+        Err("recorded wager exceeds the effective stack and cannot match the solver".into())
+    } else if !d.fits_solver_precision() {
         Err("solver precision would change a recorded amount by at least half a cent".into())
-    } else if raises.len() > 2 {
+    } else if raise_count > 2 {
         Err("analysis supports at most two raises per street".into())
     } else {
         wsolver::solve(serde_json::from_value(spot.clone()).map_err(|e| e.to_string())?)

@@ -103,8 +103,13 @@ impl Hand {
                 round.record(kind, amount, Some(price), marked)?;
                 round.advance();
             }
-            if active == 1 || round.has_all_in() {
+            let all_in = round.has_all_in();
+            if active == 1 || all_in {
                 round.refund(lines)?;
+            }
+            if active > 1 && all_in && !lines.peek().starts_with("*** ") {
+                lines.next()?;
+                return Err("only a board or showdown may follow a called all-in");
             }
             self.total_pot = frame.pot_end;
             self.streets.push(frame);

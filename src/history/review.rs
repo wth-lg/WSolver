@@ -63,6 +63,10 @@ pub enum Position {
 pub struct Observed {
     pub seat: u8,
     pub kind: ActionKind,
+    /// Actual stack exhaustion. A covering bet at the effective limit can
+    /// model as AllIn without exhausting the bettor, and a call stays Call.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub all_in: bool,
     pub to_call_bb: f64,
     /// New chips paid by this action.
     pub amount_bb: f64,
@@ -94,6 +98,7 @@ impl Decision {
                 ActionKind::Check => "check".into(),
                 ActionKind::Bet => format!("bet:{}", step.to_bb),
                 ActionKind::Raise => format!("raise:{}", step.to_bb),
+                ActionKind::AllIn => "allin".into(),
                 _ => return None,
             });
             lines.push(path);
@@ -212,12 +217,20 @@ impl Review {
             };
             let total = &mut paid[usize::from(action.seat == ip.seat)];
             *total += action.amount;
-            if *total >= stack {
+            if *total >= stack && hand.players.len() != 2 {
                 return Err(Reason::EffectiveAllIn);
             }
+            // Keep an oversized wager at its recorded amount for replay.
+            // Only an exact effective shove can be the native all-in action.
+            let kind = if *total == stack && matches!(kind, ActionKind::Bet | ActionKind::Raise) {
+                ActionKind::AllIn
+            } else {
+                kind
+            };
             let observed = Observed {
                 seat: action.seat,
                 kind,
+                all_in: action.all_in,
                 to_call_bb: bb(action.to_call.ok_or(Reason::MissingPrice)?),
                 amount_bb: bb(action.amount),
                 to_bb: bb(*total),

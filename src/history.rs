@@ -148,6 +148,31 @@ mod tests {
     const SAMPLE: &str = include_str!("../examples/replay.txt");
 
     #[test]
+    fn short_call_returns_only_the_excess_and_closes_betting() {
+        let input = include_str!("../examples/all-in.txt");
+        let records = replay(input);
+        let Outcome::Replayed { hand } = &records[1].outcome else {
+            panic!("{:?}", records[1]);
+        };
+        let flop = &hand.streets[1];
+        assert_eq!(flop.actions[1].to_call, Some(300));
+        assert_eq!(
+            (flop.actions[1].amount, flop.actions[2].amount),
+            (300, -500)
+        );
+        assert_eq!(hand.total_pot, 1000);
+        assert!(hand.streets[2..].iter().all(|s| s.actions.is_empty()));
+        assert_eq!(records[1].review.as_ref().unwrap().decisions.len(), 1);
+        for replacement in [
+            "($4.99) returned to Ash",
+            "($5) returned to Ash\nHero: checks",
+        ] {
+            let bad = replay(&input.replace("($5) returned to Ash", replacement));
+            assert!(matches!(bad[1].outcome, Outcome::Error { .. }));
+        }
+    }
+
+    #[test]
     fn counts_only_new_chips_and_subtracts_returns() {
         let records = replay(SAMPLE);
         let Outcome::Replayed { hand } = &records[0].outcome else {
