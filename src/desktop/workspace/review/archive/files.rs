@@ -137,6 +137,10 @@ pub(super) fn list() -> Result<Vec<Entry>> {
 }
 
 impl Entry {
+    pub fn can_remove(&self) -> bool {
+        self.revision.is_some()
+    }
+
     fn current(&self, dir: &Path) -> Result<Vec<u8>> {
         let bytes = read(&path(dir, self.slot))?.ok_or(CHANGED)?;
         if self.revision != Some(checksum(&bytes)) {

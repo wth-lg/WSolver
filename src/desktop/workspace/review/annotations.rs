@@ -229,7 +229,7 @@ impl Editor {
         label(
             ui,
             at(0., 49.),
-            "Only in memory. Replacing this list or quitting WSolver clears your marks.",
+            "Unsaved edits clear on replacement or quit. Keep them with Saved copies.",
             14.,
             MUTED,
         );
