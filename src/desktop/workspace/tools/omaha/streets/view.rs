@@ -202,23 +202,66 @@ impl View {
             14.,
             MUTED,
         );
-        let guide = match (actions.len(), seat, hands.len()) {
-            (1, 0, _) => "Check to pass the action to IP.",
-            (1, _, _) => "Check to close the betting on this street.",
-            (_, _, 1) => "Only one hand fits this line. Its frequencies match the entire range.",
-            _ => "Choose a hand to compare actions. The range still plays as a whole.",
+        let wide = hands.len() > 2;
+        let first = if wide {
+            let pages = hands.len().div_ceil(4);
+            let mut page = self.selected / 4;
+            if page > 0
+                && button(
+                    ui,
+                    rect(r.right() - 202., y + 34., 93., 28.),
+                    "Prev hands",
+                    None,
+                )
+            {
+                page -= 1;
+                self.selected = page * 4;
+            }
+            if page + 1 < pages
+                && button(
+                    ui,
+                    rect(r.right() - 100., y + 34., 100., 28.),
+                    "Next hands",
+                    None,
+                )
+            {
+                page += 1;
+                self.selected = page * 4;
+            }
+            let first = page * 4;
+            label(
+                ui,
+                pos2(x, y + 49.),
+                format!(
+                    "Hands {}–{} of {}   ·   Share now   ·   Selected weight {:?}",
+                    first + 1,
+                    (first + 4).min(hands.len()),
+                    hands.len(),
+                    hands[self.selected].combo.weight
+                ),
+                14.,
+                MUTED,
+            );
+            first
+        } else {
+            let guide = match (actions.len(), seat, hands.len()) {
+                (1, 0, _) => "Check to pass the action to IP.",
+                (1, _, _) => "Check to close the betting on this street.",
+                (_, _, 1) => {
+                    "Only one hand fits this line. Its frequencies match the entire range."
+                }
+                _ => "Choose a hand to compare actions. The range still plays as a whole.",
+            };
+            label(ui, pos2(x, y + 50.), guide, 14., MUTED);
+            0
         };
-        label(ui, pos2(x, y + 50.), guide, 14., MUTED);
         let extra = (r.height() - 364.).clamp(0., 155.);
         let height = 78. + extra * 0.18;
-        let panel_width = if hands.len() == 1 {
-            width
-        } else {
-            (width - 10.) / 2.
-        };
-        for (i, h) in hands.iter().enumerate() {
+        let columns = hands.len().min(4) as f32;
+        let panel_width = (width + 10.) / columns - 10.;
+        for (i, h) in hands.iter().enumerate().skip(first).take(4) {
             let tile = rect(
-                x + i as f32 * (panel_width + 10.),
+                x + (i - first) as f32 * (panel_width + 10.),
                 y + 69.,
                 panel_width,
                 height,
@@ -251,6 +294,24 @@ impl View {
                     LINE
                 },
             );
+            if wide {
+                let w = ((height - 35.) / 1.36).min((panel_width - 37.) / 4.);
+                cards(
+                    ui,
+                    pos2(tile.center().x - 2. * w - 10.5, tile.top() + 7.),
+                    w,
+                    &h.combo.cards,
+                    &[],
+                );
+                ui.painter().text(
+                    tile.center_bottom() - vec2(0., 15.),
+                    Align2::CENTER_CENTER,
+                    pct(h.share),
+                    bold(14.),
+                    if active { MINT } else { TEXT },
+                );
+                continue;
+            }
             let w = ((height - 20.) / 1.36).min((panel_width - 132.) / 4.);
             cards(
                 ui,

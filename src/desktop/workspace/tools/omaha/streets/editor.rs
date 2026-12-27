@@ -75,7 +75,12 @@ impl Draft {
                 heading(
                     ui,
                     status.min + vec2(0., 11.),
-                    format!("{:?}   ·   {}", spot.game.start, spot.lesson),
+                    format!(
+                        "{:?}   ·   {}   ·   {}",
+                        spot.game.start,
+                        spot.lesson,
+                        spot.counts()
+                    ),
                     15.,
                     MINT,
                 );
@@ -145,20 +150,21 @@ impl Draft {
             .into_iter()
             .enumerate()
         {
-            let top = y + (i as f32 + 1.) * (72. + extra * 0.18);
+            let height = 54. + extra * 0.23;
+            let top = y + 68. + i as f32 * (height + 33.);
             label(ui, pos2(x, top), name, 14., TEXT);
             changed |= fields::input(
                 ui,
-                rect(x, top + 14., w, 34.),
+                rect(x, top + 12., w, height),
                 name,
                 &mut self.hands[i],
-                false,
+                true,
             );
         }
         paragraph(
             ui,
-            r.with_min_y(y + 2. * (72. + extra * 0.18) + 65.),
-            "Enter one or two hands per seat, like QhQdJh3s:0.5,AsAh8c7c. A weight is greater than 0 and at most 1. Leave it off for full weight.",
+            r.with_min_y(y + 230. + extra * 0.46),
+            "Paste 1–64 hands per seat, like QhQdJh3s:0.5,AsAh8c7c. Use commas. Weights run from above 0 to 1 and default to 1.",
             MUTED,
         );
         changed

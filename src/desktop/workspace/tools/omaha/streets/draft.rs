@@ -1,7 +1,7 @@
 use super::spots::{Spot, round};
 use chop_solver::cards::{Card, parse_board};
 use wsolver::{
-    equity::omaha::{Combo, parse_range},
+    equity::omaha::{deals, parse_range},
     pot_limit::{Game, Round, Street},
 };
 
@@ -37,30 +37,46 @@ impl From<&Spot> for Draft {
     }
 }
 
-fn range(text: &str, seat: &str) -> Result<Vec<Combo>, String> {
-    let n = text.split(',').count();
-    if !text.is_ascii() || text.len() > 128 || n > 2 || text.trim().is_empty() {
-        return Err(format!(
-            "{seat} needs one or two four-card hands, up to 128 bytes total."
-        ));
-    }
-    if text
-        .split(',')
-        .any(|h| h.split_once(':').is_some_and(|(_, w)| w.trim().len() > 8))
+const MAX_HANDS: usize = 64;
+
+fn mask(cards: &[Card]) -> u64 {
+    cards.iter().fold(0, |bits, card| bits | (1 << card))
+}
+
+fn range(text: &str, seat: &str) -> Result<Vec<u64>, String> {
+    if text.len() > 4096
+        || !text.is_ascii()
+        || text.trim().is_empty()
+        || text.split(',').count() > MAX_HANDS
     {
         return Err(format!(
-            "Use up to 8 characters per {seat} weight, like 0.25."
+            "{seat} needs 1–{MAX_HANDS} comma-separated hands, up to 4096 ASCII characters."
         ));
     }
-    let list = parse_range(text).map_err(|_| {
-        format!("{seat} needs four distinct cards per hand and a weight above 0 through 1.")
-    })?;
-    if list.len() != n {
-        return Err(format!(
-            "{seat} has the same hand twice. Enter it once with its weight."
-        ));
+    let mut hands = Vec::new();
+    for (i, entry) in text.split(',').enumerate() {
+        let n = i + 1;
+        if entry
+            .split_once(':')
+            .is_some_and(|(_, w)| w.trim().len() > 8)
+        {
+            return Err(format!(
+                "{seat} hand {n} needs a weight up to 8 characters, like 0.25."
+            ));
+        }
+        let combo = parse_range(entry).map_err(|_| {
+            format!("{seat} hand {n} needs four distinct cards and an optional weight above 0 through 1.")
+        })?;
+        let cards = mask(&combo[0].cards);
+        if let Some(first) = hands.iter().position(|h| *h == cards) {
+            return Err(format!(
+                "{seat} hand {n} repeats hand {}. Enter it once with its weight.",
+                first + 1
+            ));
+        }
+        hands.push(cards);
     }
-    Ok(list)
+    Ok(hands)
 }
 
 fn chips(value: &str) -> Result<u32, String> {
@@ -89,15 +105,16 @@ impl Draft {
         let start = board.len() - 3;
         let oop = range(&self.hands[0], "OOP")?;
         let ip = range(&self.hands[1], "IP")?;
-        let mut blocked: Vec<_> = oop.iter().chain(&ip).map(|c| c.cards).collect();
+        // Track support by input position, even if the same cards appear in both seats.
+        let dead = mask(&board);
+        let mut blocked = [vec![true; oop.len()], vec![true; ip.len()]];
         let mut pairs = 0;
-        for a in &oop {
-            for b in &ip {
-                if a.cards.iter().chain(&b.cards).all(|c| !board.contains(c))
-                    && !a.cards.iter().any(|c| b.cards.contains(c))
-                {
+        for (i, a) in oop.iter().enumerate() {
+            for (j, b) in ip.iter().enumerate() {
+                if (a | b) & dead == 0 && a & b == 0 {
                     pairs += 1;
-                    blocked.retain(|c| *c != a.cards && *c != b.cards);
+                    blocked[0][i] = false;
+                    blocked[1][j] = false;
                 }
             }
         }
@@ -153,7 +170,13 @@ impl Draft {
             .filter(|v| (0.0001..=100.).contains(v) && v.to_string().len() <= 8)
             .ok_or("Use a gap goal from 0.0001 to 100 percent of the pot, up to 8 characters.")?;
         let total = oop.len() * ip.len();
-        Ok(Spot {
+        let projection = deals::estimate(
+            &self.board,
+            self.hands.each_ref().map(String::as_str),
+            threads,
+        )?;
+        let worlds = pairs * projection.runouts_per_pair;
+        let spot = Spot {
             game: Game {
                 start: STREETS[start],
                 pot,
@@ -173,6 +196,8 @@ impl Draft {
             title: "Custom game",
             lesson: format!("{pairs} of {total} pairs fit after card removal."),
             sizes: sizes.join("\n"),
-        })
+        };
+        spot.check_budget(projection, worlds)?;
+        Ok(spot)
     }
 }
