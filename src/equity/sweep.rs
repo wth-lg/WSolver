@@ -6,6 +6,7 @@ use super::{COMBOS, Card, Combo, combo_cards, combo_index, evaluate, river::Term
 
 const NONE: u16 = u16::MAX;
 const CARD_SLOTS: usize = 64;
+const SMALL_BAND: usize = 128;
 
 struct Hand {
     cards: [Card; 2],
@@ -141,7 +142,7 @@ impl Board {
     pub const NORMAL_SCRATCH_BYTES: usize = 5 * 53 * size_of::<f64>();
 
     /// Maximum live stack buffer payload including the skewed-reach fallback.
-    pub const SCRATCH_BYTES: usize = Self::NORMAL_SCRATCH_BYTES + size_of::<Band>();
+    pub const SCRATCH_BYTES: usize = Self::NORMAL_SCRATCH_BYTES + size_of::<Band<COMBOS>>();
 
     /// Write the sum of compatible opponent reach at each starting hero row.
     /// This is the value of winning one chip by fold with nothing invested.
@@ -223,8 +224,11 @@ impl Board {
                 out.fill(0.);
             }
             self.run(hero, reach, pay, |row, value| out[row] = value as f32);
+        } else if reach.len().max(out.len()) <= SMALL_BAND {
+            // Short ranges only need to clear 1.5 KiB of scratch per skewed sweep.
+            self.skewed::<SMALL_BAND>(hero, reach, pay, hi >> 23, out);
         } else {
-            self.skewed(hero, reach, pay, hi >> 23, out);
+            self.skewed::<COMBOS>(hero, reach, pay, hi >> 23, out);
         }
         if pay.max_abs() * f64::from(f32::from_bits(hi)) * reach.len() as f64 >= f64::from(f32::MAX)
             && out.iter().any(|v| !v.is_finite())
@@ -235,21 +239,29 @@ impl Board {
     }
 
     #[inline(never)]
-    fn skewed(&self, hero: usize, reach: &[f32], pay: Pay, mut top: u32, out: &mut [f32]) {
+    fn skewed<const N: usize>(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        pay: Pay,
+        mut top: u32,
+        out: &mut [f32],
+    ) {
         // Skip empty exponent intervals, combining chip values before the f32 cast.
         let mut band = Band {
-            weights: [0.; COMBOS],
-            chips: [0.; COMBOS],
+            weights: [0.; N],
+            chips: [0.; N],
         };
         loop {
             let mut next = 0;
-            let low = top.saturating_sub(18);
+            // Compare whole bit patterns so the same unsigned lanes also
+            // find the next band. The upper bound excludes negative zero.
+            let low = top.saturating_sub(18) << 23;
+            let high = (top + 1) << 23;
             for (&w, slot) in reach.iter().zip(&mut band.weights) {
-                let exp = w.to_bits() >> 23;
-                *slot = if (low..=top).contains(&exp) { w } else { 0. };
-                if exp < low {
-                    next = next.max(w.to_bits());
-                }
+                let bits = w.to_bits();
+                *slot = if (low..high).contains(&bits) { w } else { 0. };
+                next = next.max(if bits < low { bits } else { 0 });
             }
             self.run(hero, &band.weights[..reach.len()], pay, |i, v| {
                 band.chips[i] += v
@@ -334,9 +346,9 @@ impl Board {
     }
 }
 
-struct Band {
-    weights: [f32; COMBOS],
-    chips: [f64; COMBOS],
+struct Band<const N: usize> {
+    weights: [f32; N],
+    chips: [f64; N],
 }
 
 #[derive(Clone, Copy)]
@@ -453,8 +465,10 @@ impl Sums {
 
     fn available(&self, total: f64, h: &Hand, twin: f64) -> f64 {
         // Identical hole cards intersect both blockers, always in the tie tier.
+        // Both sums are exact within a band, even with the extra twin
+        // (at most 1327 terms). Compute the two sides independently.
         let [a, b] = h.blockers();
-        total - self.card[a] - self.card[b] + twin
+        (total + twin) - (self.card[a] + self.card[b])
     }
 }
 
