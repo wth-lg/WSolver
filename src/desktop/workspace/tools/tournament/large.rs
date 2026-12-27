@@ -34,24 +34,28 @@ struct Transfer {
     from: usize,
     to: usize,
     after: Report,
+    others: f64,
 }
 
 struct Job {
+    // Wait for the old private pool to exit before pricing a replacement preset.
+    restart: bool,
     cancel: Arc<AtomicBool>,
     handle: JoinHandle<Result<Results, String>>,
+}
+
+pub(super) struct Field {
+    draft: Draft,
+    seat: String,
+    saved: Option<(Draft, String)>,
+    job: Option<Job>,
+    result: Result<Results, String>,
 }
 
 impl Drop for Field {
     fn drop(&mut self) {
         self.cancel();
     }
-}
-
-pub(super) struct Field {
-    draft: Draft,
-    seat: String,
-    job: Option<Job>,
-    result: Result<Results, String>,
 }
 
 fn values(text: &str) -> impl Iterator<Item = &str> {
@@ -131,7 +135,13 @@ impl Draft {
     fn solve(&self, cancel: &AtomicBool) -> Result<Results, String> {
         let mut stacks = list(&self.stacks, true)?;
         let prizes = list(&self.prizes, false)?;
-        field::estimate(&stacks, &prizes, WORKERS)?;
+        field::estimate(&stacks, &prizes, WORKERS).map_err(|error| {
+            if prizes.windows(2).any(|p| p[0] < p[1]) {
+                "Enter prizes from highest to lowest.".into()
+            } else {
+                error
+            }
+        })?;
         let solve = |s: &[f64]| {
             field::calculate(s, &prizes, WORKERS, cancel)?
                 .ok_or_else(|| String::from("Calculation cancelled."))
@@ -163,12 +173,22 @@ impl Draft {
             let before = solve(&stacks)?;
             stacks[from] -= amount;
             stacks[to] += amount;
+            let after = solve(&stacks)?;
+            let others = after
+                .players
+                .iter()
+                .zip(&before.players)
+                .enumerate()
+                .filter(|(i, _)| *i != from && *i != to)
+                .map(|(_, (a, b))| a.expected_prize - b.expected_prize)
+                .sum();
             (
                 before,
                 Some(Transfer {
                     from,
                     to,
-                    after: solve(&stacks)?,
+                    after,
+                    others,
                 }),
             )
         } else {
@@ -181,6 +201,7 @@ impl Draft {
         })
     }
 }
+
 impl Field {
     pub(super) fn new() -> Self {
         let mut field = Self {
@@ -193,33 +214,51 @@ impl Field {
             result: Err(String::new()),
             job: None,
             seat: "1".into(),
+            saved: None,
         };
         field.start();
         field
     }
-    fn cancel(&self) {
-        if let Some(job) = &self.job {
+
+    fn cancel(&mut self) {
+        if let Some(job) = &mut self.job {
+            job.restart = false;
             job.cancel.store(true, Ordering::Relaxed);
         }
     }
+
     fn start(&mut self) {
+        self.result = Err("Calculating finish chances…".into());
+        if let Some(job) = &mut self.job {
+            job.cancel.store(true, Ordering::Relaxed);
+            job.restart = true;
+            return;
+        }
         let draft = self.draft.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
-        self.result = Err("Calculating finish chances…".into());
         match thread::Builder::new()
             .name("Field ICM".into())
             .spawn(move || draft.solve(&flag))
         {
-            Ok(handle) => self.job = Some(Job { handle, cancel }),
+            Ok(handle) => {
+                self.job = Some(Job {
+                    handle,
+                    cancel,
+                    restart: false,
+                })
+            }
             Err(_) => self.result = Err("Could not start the calculation. Try again.".into()),
         }
     }
+
     fn poll(&mut self, ui: &Ui) {
         if self.job.as_ref().is_some_and(|j| j.handle.is_finished()) {
             let job = self.job.take().unwrap();
             let result = job.handle.join();
-            if !job.cancel.load(Ordering::Relaxed) {
+            if job.restart {
+                self.start();
+            } else if !job.cancel.load(Ordering::Relaxed) {
                 self.result = result.unwrap_or_else(|_| {
                     Err("Calculation failed. Check your inputs and try again.".into())
                 });
@@ -282,16 +321,21 @@ impl Field {
             ui.ctx().request_repaint();
         }
         heading(ui, b.min + vec2(0., 16.), "Prize estimates", 21., TEXT);
-        if self.job.is_none()
-            && button(
-                ui,
-                rect(b.right() - 132., b.top(), 132., 32.),
-                "Try 512 seats",
-                None,
-            )
-        {
-            self.draft = Draft::example();
-            self.seat = "1".into();
+        let preset = if self.saved.is_some() {
+            "Restore inputs"
+        } else {
+            "Try 512 seats"
+        };
+        if button(ui, rect(b.right() - 132., b.top(), 132., 32.), preset, None) {
+            if let Some((draft, seat)) = self.saved.take() {
+                self.draft = draft;
+                self.seat = seat;
+            } else {
+                self.saved = Some((
+                    std::mem::replace(&mut self.draft, Draft::example()),
+                    std::mem::replace(&mut self.seat, "1".into()),
+                ));
+            }
             self.start();
             ui.ctx().request_discard("Load field example");
         }
@@ -321,7 +365,7 @@ impl Field {
                 paragraph(
                     ui,
                     content.with_min_y(content.top() + 182.),
-                    "Try 512 seats loads a sample field with 64 paid places and moves 30,000 chips from seat 512 to seat 1.",
+                    "Enter up to 1 billion per stack or prize. Use whole chips and up to two decimal places for prizes.",
                     MUTED,
                 );
             }
@@ -338,7 +382,7 @@ impl Draft {
         paragraph(
             ui,
             a.with_min_y(y + 45.),
-            "Paste numbers separated by commas, spaces or lines. Enter 1000 for one thousand.",
+            "Paste lists with commas, spaces or line breaks. Use 1000 for one thousand.",
             MUTED,
         );
         let height = (a.height() - 416.) / 2.;
@@ -435,13 +479,13 @@ fn entry(
             let n = input.events.len();
             input
                 .events
-                .retain(|e| !matches!(e,Event::Paste(v)|Event::Text(v) if v.len()>limit));
+                .retain(|e| !matches!(e, Event::Paste(v) | Event::Text(v) if v.len() > limit));
             input.events.len() != n
         });
     let changed = if multi {
         ui.painter().rect_filled(r, 7, WELL);
         let mut child = ui.new_child(UiBuilder::new().id_salt(id).max_rect(r.shrink(7.)));
-        child.shrink_clip_rect(r.shrink(4.));
+        child.shrink_clip_rect(r.shrink(7.));
         let response = ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(&mut child, |ui| {

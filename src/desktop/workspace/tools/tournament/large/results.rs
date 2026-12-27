@@ -7,18 +7,23 @@ fn amount(v: f64) -> String {
         .trim_end_matches('.')
         .to_owned()
 }
+
 fn delta(d: f64) -> String {
-    if d.abs() < 0.00005 {
+    if d == 0. {
         return "0".into();
+    }
+    if d.abs() < 0.00005 {
+        return "≈0".into();
     }
     let sign = if d > 0. { "+" } else { "" };
     format!("{sign}{}", amount(d))
 }
+
 fn chance(p: f64) -> String {
     if p > 0. && p < 0.0000005 {
         return "<0.0001%".into();
     }
-    if p < 1. && p > 0.9999995 {
+    if p > 0.9999995 {
         return ">99.9999%".into();
     }
     format!("{:.4}%", p * 100.)
@@ -32,14 +37,11 @@ impl Results {
         let rows = &self.before.players;
         let n = rows.len();
         let paid = self.prizes.partition_point(|&v| v > 0.);
-        let total = self.prizes.iter().sum::<f64>();
+        let total = self.prizes.iter().map(|p| (100. * p).round()).sum::<f64>() / 100.;
         label(
             ui,
             pos2(x, y),
-            format!(
-                "{n} seats   ·   {paid} paid   ·   {} prize pool",
-                amount(total)
-            ),
+            format!("{n} seats   ·   {paid} paid   ·   {total:.2} prize pool"),
             15.,
             TEXT,
         );
@@ -50,71 +52,7 @@ impl Results {
             14.,
             MUTED,
         );
-        if let Some(change) = &self.transfer {
-            let diff = |i: usize| change.after.players[i].expected_prize - rows[i].expected_prize;
-            let others = (0..n)
-                .filter(|&i| i != change.from && i != change.to)
-                .map(diff)
-                .sum::<f64>();
-            let step = (w + 8.) / 3.;
-            for (j, i) in [change.from, change.to].into_iter().enumerate() {
-                let tile = rect(x + step * j as f32, y + 21., step - 8., 54.);
-                let b = hit(ui, tile, ("transfer", i));
-                let name = format!("Seat {}", i + 1);
-                b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-                if b.clicked() {
-                    *seat = (i + 1).to_string();
-                }
-                ui.painter().rect_filled(tile, 8, WELL);
-                outline(
-                    ui,
-                    tile,
-                    8,
-                    if b.hovered() || b.has_focus() || index(seat, n) == Some(i) {
-                        MINT
-                    } else {
-                        LINE
-                    },
-                );
-                heading(ui, tile.min + vec2(11., 16.), name, 14., TEXT);
-                right(
-                    ui,
-                    tile.right_top() + vec2(-11., 16.),
-                    if j == 0 { "From" } else { "To" },
-                    13.,
-                    MUTED,
-                );
-                label(
-                    ui,
-                    tile.min + vec2(11., 38.),
-                    format!("{} prize EV", delta(diff(i))),
-                    if diff(i).abs() >= 1e6 { 13. } else { 15. },
-                    color(diff(i)),
-                );
-            }
-            let start = x + 2. * step + 6.;
-            label(
-                ui,
-                pos2(start, y + 37.),
-                "All other seats together",
-                14.,
-                MUTED,
-            );
-            heading(
-                ui,
-                pos2(start, y + 59.),
-                format!("{} prize EV", delta(others)),
-                15.,
-                color(others),
-            );
-        } else {
-            paragraph(
-                ui,
-                r.with_min_y(y + 26.),
-                "Prize EV is the average payout in your prize units. Turn on the chip transfer to see how a change affects other seats.",
-                MUTED,
-            );
-        }
+        self.effects(ui, r, seat);
         let cy = y + 108.;
         heading(ui, pos2(x, cy), "Find seat", 16., TEXT);
         let _ = entry(
@@ -194,7 +132,12 @@ impl Results {
                 ui.painter()
                     .rect_filled(rect(x, cy - 15., w, 30.), 6, rgb(25, 60, 62));
             }
-            let format = |v: f64| if j < 2 { amount(v) } else { chance(v) };
+            let format = |v: f64| match j {
+                1 if v > 0. && v < 0.00005 => "<0.0001".to_owned(),
+                0 | 1 => amount(v),
+                3 if paid == n => "100.0000%".to_owned(),
+                _ => chance(v),
+            };
             label(ui, pos2(x + 9., cy), name, 15., TEXT);
             if let Some(later) = later {
                 let d = (later[j] - before[j]) * if j < 2 { 1. } else { 100. };
@@ -210,7 +153,88 @@ impl Results {
                 right(ui, pos2(ends[2], cy), format(before[j]), 16., TEXT);
             }
         }
-        let top = top + 166.;
+        self.ladder(ui, r.with_min_y(top + 166.), ends, row, after);
+    }
+
+    fn effects(&self, ui: &Ui, r: Rect, seat: &mut String) {
+        let x = r.left();
+        let y = r.top();
+        let w = r.width();
+        let rows = &self.before.players;
+        let n = rows.len();
+        if let Some(change) = &self.transfer {
+            let diff = |i: usize| change.after.players[i].expected_prize - rows[i].expected_prize;
+            let others = change.others;
+            let effect = |pos, v: f64| {
+                label(
+                    ui,
+                    pos,
+                    format!("{} prize EV", delta(v)),
+                    if v.abs() >= 1e6 { 13. } else { 15. },
+                    color(v),
+                )
+            };
+            let step = (w + 8.) / 3.;
+            for (j, i) in [change.from, change.to].into_iter().enumerate() {
+                let tile = rect(x + step * j as f32, y + 21., step - 8., 54.);
+                let b = hit(ui, tile, ("transfer", i));
+                let name = format!("Seat {}", i + 1);
+                b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                if b.clicked() {
+                    *seat = (i + 1).to_string();
+                }
+                ui.painter().rect_filled(tile, 8, WELL);
+                outline(
+                    ui,
+                    tile,
+                    8,
+                    if b.hovered() || b.has_focus() || index(seat, n) == Some(i) {
+                        MINT
+                    } else {
+                        LINE
+                    },
+                );
+                heading(ui, tile.min + vec2(11., 16.), name, 14., TEXT);
+                right(
+                    ui,
+                    tile.right_top() + vec2(-11., 16.),
+                    if j == 0 { "From" } else { "To" },
+                    13.,
+                    MUTED,
+                );
+                effect(tile.min + vec2(11., 38.), diff(i));
+            }
+            let start = x + 2. * step + 6.;
+            label(
+                ui,
+                pos2(start, y + 37.),
+                "All other seats together",
+                14.,
+                MUTED,
+            );
+            effect(pos2(start, y + 59.), others);
+        } else {
+            paragraph(
+                ui,
+                r.with_min_y(y + 26.),
+                "Prize EV is the average payout in your prize units. Turn on the chip transfer to see how a change affects other seats.",
+                MUTED,
+            );
+        }
+    }
+
+    fn ladder(
+        &self,
+        ui: &mut Ui,
+        r: Rect,
+        ends: [f32; 3],
+        row: &icm::Player,
+        after: Option<&icm::Player>,
+    ) {
+        let top = r.top();
+        let x = r.left();
+        let w = r.width();
+
         heading(ui, pos2(x, top), "Prize ladder", 17., TEXT);
         if after.is_some() {
             right(
@@ -235,7 +259,11 @@ impl Results {
             MUTED,
         );
         let list = r.with_min_y(header + 14.);
-        let mut child = ui.new_child(UiBuilder::new().id_salt("field ladder").max_rect(list));
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("field ladder", self.prizes.len()))
+                .max_rect(list),
+        );
         child.shrink_clip_rect(list);
         let row_height = if list.height() < 115. { 24. } else { 29. };
         ScrollArea::vertical().show_rows(
@@ -248,7 +276,7 @@ impl Results {
                     let cy = tile.center().y - 3.;
                     label(ui, pos2(x, cy), format!("#{}", k + 1), 14., TEXT);
                     right(ui, pos2(ends[0], cy), amount(self.prizes[k]), 15., TEXT);
-                    if total > 0. {
+                    if self.prizes[0] > 0. {
                         meter(
                             ui,
                             rect(x, tile.bottom() - 3., ends[0] - x, 3.),
@@ -267,6 +295,7 @@ impl Results {
         );
     }
 }
+
 fn color(value: f64) -> Color32 {
     if value.abs() < 0.00005 {
         TEXT
