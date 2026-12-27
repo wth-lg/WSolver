@@ -253,7 +253,7 @@ fn gap_note(locked: bool) -> &'static str {
     if locked {
         "Locks limit play. The game-wide gap counts only allowed changes."
     } else {
-        "The target is game-wide. Large EV gaps on rare lines count less."
+        "The target covers the whole game. Rare lines can have large EV gaps."
     }
 }
 
@@ -261,6 +261,8 @@ fn reach(weight: impl Into<f64>) -> String {
     let weight = weight.into();
     if weight > 0. && weight < 0.001 {
         "<0.1%".into()
+    } else if weight > 0.999 && weight < 1. {
+        ">99.9%".into()
     } else {
         format!("{:.1}%", weight * 100.)
     }
@@ -453,7 +455,7 @@ fn details(
         r.with_min_y(table_top).with_max_y(note.top() - 8.),
         node,
         hand,
-        |frequency, ev| (format!("{:.1}%", frequency * 100.), ev_text(ev)),
+        |frequency, ev| (reach(frequency), ev_text(ev)),
     );
     ui.painter().rect_filled(note, 10, WELL);
     heading(

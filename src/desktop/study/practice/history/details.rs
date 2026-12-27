@@ -114,7 +114,9 @@ impl Snapshot {
         let bottom = self.table(ui, table);
         let note = mix_note(self.choices.iter().map(|c| (c.action, c.frequency, c.ev)))
             .unwrap_or_default();
-        let mix = format!("Hand mix is how often the solver plays each move here.  {note}");
+        let mix = format!(
+            "Hand mix shows how often the solver plays each move with these cards.  {note}"
+        );
         ui.painter().text(
             pos2(p.x, bottom + 19.),
             Align2::LEFT_CENTER,
@@ -262,7 +264,7 @@ impl Snapshot {
                 ui.painter()
                     .rect_filled(bar.with_max_x(mix + bar.width() * c.frequency), 4, color);
             }
-            right(ui, pos2(pct, y), hand_mix(c.frequency), 16., TEXT);
+            right(ui, pos2(pct, y), reach(c.frequency), 16., TEXT);
             right(ui, pos2(ev, y), bb(c.ev.into()), 16., TEXT);
             right(
                 ui,
