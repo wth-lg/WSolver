@@ -1,7 +1,10 @@
 //! Choose a public card against both ranges. The selected Study hand is only an example.
+mod explorer;
 use super::*;
 use crate::desktop::model::Setup;
 use chop_solver::cards::{Card, card_name};
+use explorer::Explorer;
+use std::thread::JoinHandle;
 use wsolver::Stop;
 
 pub(super) struct Picker {
@@ -11,15 +14,24 @@ pub(super) struct Picker {
     selected: Option<Card>,
     child: Option<Setup>,
     note: String,
+    explorer: Option<Explorer>,
 }
 
 enum Action {
     Cancel,
     Solve,
+    Explore,
+    Deck(Option<Card>),
 }
 
 impl Session {
-    pub fn deal(&mut self, ctx: &Context, setup: &Setup) -> Option<Setup> {
+    pub fn deal(
+        &mut self,
+        ctx: &Context,
+        setup: &Setup,
+        worker: &mut Option<JoinHandle<()>>,
+        limits: &mut crate::desktop::limits::Panel,
+    ) -> Option<Setup> {
         let picker = self.picker.as_mut()?;
         let modal = Modal::new(Id::unique("deal next card"))
             .backdrop_color(Color32::from_black_alpha(184))
@@ -39,7 +51,18 @@ impl Session {
                     let back = rect(r.right() - 146., r.bottom() - 38., 146., 38.);
                     return button(ui, back, "Back to Study", None).then_some(Action::Cancel);
                 }
+                if let Some(view) = &mut picker.explorer {
+                    let (_, r) = ui.allocate_space(vec2(916., 566.));
+                    return view.show(ui, r, &self.study, &picker.trail, &picker.amounts);
+                }
                 let (_, r) = ui.allocate_space(vec2(720., 492.));
+                if worker.is_none() {
+                    if button(ui, rect(r.left(), r.bottom()-38., 145., 38.), "Explore cards", None) {
+                        return Some(Action::Explore);
+                    }
+                } else {
+                    label(ui, r.left_bottom()-vec2(0.,19.), "Stopping report…", 14., MUTED);
+                }
                 picker.draw(ui, r, setup, &self.study)
             });
         if modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -52,6 +75,19 @@ impl Session {
                 None
             }
             Action::Solve => self.picker.take()?.child,
+            Action::Explore => {
+                picker.explorer = Some(Explorer::start(ctx, &self.study, picker, worker, limits));
+                ctx.request_discard("Opened card report");
+                None
+            }
+            Action::Deck(card) => {
+                picker.explorer = None;
+                if let Some(card) = card {
+                    picker.select(card, setup, &self.study);
+                }
+                ctx.request_discard("Returned to the deck");
+                None
+            }
         }
     }
 }
@@ -76,6 +112,7 @@ impl Picker {
             trail,
             amounts: format!("Pot {} bb   ·   {} bb behind", chips(pot), chips(stack)),
             selected: None,
+            explorer: None,
             child: None,
             note: "Choose a card. The hand in Study is only an example.".into(),
         }
