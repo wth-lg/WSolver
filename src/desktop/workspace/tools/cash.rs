@@ -78,7 +78,7 @@ impl Draft {
         for ((a, left), (b, right)) in [
             (
                 ("Gross pot (bb)", &mut self.pot),
-                ("Eff. stack (bb)", &mut self.stack),
+                ("Effective stack (bb)", &mut self.stack),
             ),
             (("OOP bets (% pot)", oop), ("IP bets (% pot)", ip)),
             (
@@ -114,8 +114,15 @@ impl Draft {
         error.map_or(Ok(changed), Err)
     }
 
-    fn preview(&self, ui: &Ui, r: Rect) {
-        heading(ui, r.min + vec2(0., 11.), "Cash river", 18., TEXT);
+    fn preview(&self, ui: &Ui, r: Rect, rule: &str) {
+        heading(ui, r.min + vec2(0., 11.), "River", 18., TEXT);
+        right(
+            ui,
+            r.right_top() + vec2(0., 11.),
+            "No prior rake",
+            14.,
+            MUTED,
+        );
         let w = ((r.width() - 20.) / 5.).min(44.);
         if let Ok(cards) = parse_board(&self.board)
             && cards.len() == 5
@@ -136,10 +143,12 @@ impl Draft {
                 GOLD,
             );
         }
+        let y = r.top() + w * 1.36 + 54.;
+        heading(ui, pos2(r.left(), y), rule, 14., GOLD);
         paragraph(
             ui,
-            r.with_min_y(r.top() + w * 1.36 + 49.),
-            "Start before rake. The house takes a share of the pot after uncalled chips return, even on a fold. Ties split what’s left.",
+            r.with_min_y(y + 16.),
+            "Even on a fold, uncalled chips return before the house takes its share. Ties split the rest.",
             TEXT,
         );
     }
@@ -204,7 +213,11 @@ impl Cash {
         for r in [board, summary, detail] {
             panel(ui, r);
         }
-        self.draft.preview(ui, board.shrink(14.));
+        let rule = match &self.screen {
+            Screen::Ready(pair) if pair.rule.len() <= 27 => pair.rule.as_str(),
+            _ => "How rake works",
+        };
+        self.draft.preview(ui, board.shrink(14.), rule);
         let summary = summary.shrink(14.);
         let detail = detail.shrink(14.);
         let (title, message, color) = match &mut self.screen {
@@ -224,9 +237,10 @@ impl Cash {
                     || "Preparing the river tree…".into(),
                     |(phase, p)| {
                         format!(
-                            "{phase}  ·  {} rounds  ·  {}% mean gain",
+                            "{phase}  ·  {} rounds  ·  {}% mean gain\n{:.1} s elapsed in this run",
                             p.iterations,
-                            number(p.mean_gain_pct)
+                            number(p.mean_gain_pct),
+                            p.seconds
                         )
                     },
                 );
@@ -245,14 +259,24 @@ impl Cash {
         };
         heading(ui, summary.min + vec2(0., 18.), title, 20., color);
         paragraph(ui, summary.with_min_y(summary.top() + 50.), message, TEXT);
-        for (i,(name,help)) in [
-            ("Set the river", "Use * for all hands or QQ:0.5 for half weight. Enter up to two opening bets per seat, like 50,100. Leave a bet field blank to check only."),
-            ("Compare the same hand", "Both runs start fresh. Choose a decision and a hand to see how its action frequencies and values change."),
-            ("Read the target", "Mean gain averages what each seat could gain by changing its strategy alone. Variable rake makes this a general-sum game. Convergence is not guaranteed."),
-        ].into_iter().enumerate() {
-            let y=detail.top()+i as f32*detail.height()/3.;
-            heading(ui,pos2(detail.left(),y+13.),name,16.,MINT);
-            paragraph(ui,detail.with_min_y(y+32.),help,TEXT);
+        let tips = [
+            (
+                "Set the river",
+                "Use * for all hands or QQ:0.5 for half weight. Enter up to two opening bets per seat, like 50,100. Leave a bet field blank to check only.",
+            ),
+            (
+                "Compare the same hand",
+                "Both runs start fresh. Choose a decision and a hand to see how its action frequencies and values change.",
+            ),
+            (
+                "Read the target",
+                "Mean gain averages what each seat could gain by changing its strategy alone. Variable rake makes this a general-sum game. Convergence is not guaranteed.",
+            ),
+        ];
+        for (i, (name, help)) in tips.into_iter().enumerate() {
+            let y = detail.top() + i as f32 * detail.height() / 3.;
+            heading(ui, pos2(detail.left(), y + 13.), name, 16., MINT);
+            paragraph(ui, detail.with_min_y(y + 32.), help, TEXT);
         }
     }
 }

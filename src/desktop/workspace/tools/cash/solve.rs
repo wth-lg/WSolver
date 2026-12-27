@@ -156,7 +156,14 @@ impl Draft {
         let cap = (!self.cap.trim().is_empty())
             .then(|| number(&self.cap, "rake cap"))
             .transpose()?;
-        let rake = Rake::new(number(&self.rate, "rake percentage")?, cap)?;
+        let rate = number(&self.rate, "rake percentage")?;
+        let rake = Rake::new(rate, cap)?;
+        let rule = match cap {
+            Some(0.) => "No fee  ·  0 bb cap".into(),
+            _ if rate == 0. => "No fee  ·  0% rake".into(),
+            Some(cap) => format!("{rate}% rake  ·  {cap} bb cap"),
+            None => format!("{rate}% rake  ·  No cap"),
+        };
         let mut trainer = Trainer::new(spot)?;
         // The native tree can merge, omit or turn an oversized bet into a shove.
         let tree = trainer.tree();
@@ -188,6 +195,9 @@ impl Draft {
             else {
                 return Err("Cancelled".to_owned());
             };
+            if progress.iterations == 0 {
+                return Err("Time ran out before the first round. Try narrower ranges.".into());
+            }
             Ok(Run {
                 score: progress,
                 stop: stopped,
@@ -199,6 +209,6 @@ impl Draft {
             return Err("Cancelled".into());
         }
         let paid = run("With rake", rake)?;
-        Comparison::new([plain, paid])
+        Comparison::new([plain, paid], rule)
     }
 }

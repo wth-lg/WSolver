@@ -10,9 +10,10 @@ use chop_solver::{
 use eframe::egui::*;
 use wsolver::Stop;
 
-const MODELS: [(&str, Color32); 2] = [("No rake", BLUE), ("With rake", MINT)];
+const MODELS: [(&str, Color32); 2] = [("No rake", BLUE), ("Fee rule", MINT)];
 
 pub(super) struct Comparison {
+    pub rule: String,
     runs: [Run; 2],
     hands: [Vec<Hand>; 2],
     node: usize,
@@ -64,7 +65,7 @@ fn decision(node: &NodeReport) -> String {
 }
 
 impl Comparison {
-    pub fn new(runs: [Run; 2]) -> Result<Self, String> {
+    pub fn new(runs: [Run; 2], rule: String) -> Result<Self, String> {
         let mut hands = [Vec::new(), Vec::new()];
         for node in &runs[0].nodes {
             if !hands[node.player].is_empty() {
@@ -85,6 +86,7 @@ impl Comparison {
             }
         }
         let mut result = Self {
+            rule,
             runs,
             hands,
             node: 0,
@@ -204,6 +206,15 @@ impl Comparison {
             }
         });
         if let Some(&index) = self.matches.get(self.selected) {
+            if self.runs.iter().any(|run| run.stop != Stop::Target) {
+                right(
+                    ui,
+                    table.right_top() + vec2(0., 16.),
+                    "Provisional · target missed",
+                    13.,
+                    GOLD,
+                );
+            }
             actions(ui, table, nodes, index, &hands[index]);
         } else {
             paragraph(
@@ -218,11 +229,11 @@ impl Comparison {
     fn summary(&self, ui: &Ui, r: Rect) {
         let step = (r.height() - 20.) / 7.;
         let y = |i: f32| r.top() + 10. + i * step;
-        heading(ui, pos2(r.left(), y(0.)), "Ranges  ·  bb", 16., TEXT);
+        heading(ui, pos2(r.left(), y(0.)), "Range avg  ·  bb", 16., TEXT);
         let names = [
             "OOP EV",
             "IP EV",
-            "House take",
+            "Expected rake",
             "OOP gain",
             "IP gain",
             "Mean gain (% pot)",
@@ -268,9 +279,9 @@ impl Comparison {
                 col,
             );
             let status = match run.stop {
-                Stop::Target => "Met",
-                Stop::Iterations => "Limit",
-                Stop::Deadline => "Time",
+                Stop::Target => "Target met",
+                Stop::Iterations => "Round limit",
+                Stop::Deadline => "Time limit",
             };
             right(
                 ui,
@@ -280,8 +291,15 @@ impl Comparison {
                 if run.stop == Stop::Target { MINT } else { GOLD },
             );
         }
-        ui.interact(r,ui.make_persistent_id("cash gain"),Sense::hover()).on_hover_text(
-            "Gain is the extra EV a seat could earn by changing its strategy alone. The target uses the mean of both gains as a percentage of the gross pot. A budget stop leaves provisional estimates.");
+        let gains = r.with_min_y(y(3.5)).with_max_y(y(6.5));
+        ui.interact(gains,ui.make_persistent_id("cash gain"),Sense::hover()).on_hover_ui(|ui| {
+            ui.set_max_width(320.);
+            ui.label("Gain is the extra EV a seat could earn by changing its strategy alone. The target uses the mean of both gains as a percentage of the gross pot.");
+            for ((name,_),run) in MODELS.into_iter().zip(&self.runs) {
+                let [a,b]=run.score.best_response_ev.map(number);
+                ui.label(format!("{name} best response  ·  OOP {a} bb  ·  IP {b} bb"));
+            }
+        });
     }
 }
 
@@ -320,7 +338,7 @@ fn actions(ui: &Ui, r: Rect, nodes: [&NodeReport; 2], index: usize, hand: &Hand)
         right(ui, pos2(col(freq[i]), top), model, 13., color);
         right(ui, pos2(col(ev[i]), top), "EV", 13., MUTED);
     }
-    right(ui, pos2(r.right(), top), "Shift¹", 13., MUTED);
+    right(ui, pos2(r.right(), top), "Shift", 13., MUTED);
     let span = (r.bottom() - top - 44.) / nodes[0].actions.len() as f32;
     for (k, a) in nodes[0].actions.iter().enumerate() {
         let y = top + 12. + (k as f32 + 0.5) * span;
@@ -349,7 +367,13 @@ fn actions(ui: &Ui, r: Rect, nodes: [&NodeReport; 2], index: usize, hand: &Hand)
             right(
                 ui,
                 pos2(r.right(), y - 3.),
-                format!("{delta:+.2}"),
+                if delta == 0. {
+                    "0.00".into()
+                } else if delta.abs() < 0.005 {
+                    format!("{delta:+.1e}")
+                } else {
+                    format!("{delta:+.2}")
+                },
                 14.,
                 TEXT,
             );
@@ -358,7 +382,7 @@ fn actions(ui: &Ui, r: Rect, nodes: [&NodeReport; 2], index: usize, hand: &Hand)
     let note = if hands.iter().any(|h| !live(h)) {
         "—  No live deal for this hand on that line."
     } else {
-        "¹ Frequency change in percentage points. Gains can vary with rounding."
+        "Shift is in percentage points. Variable rake can prevent convergence."
     };
     label(ui, r.left_bottom() - vec2(0., 8.), note, 13., MUTED);
 }

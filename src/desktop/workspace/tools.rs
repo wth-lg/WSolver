@@ -28,13 +28,13 @@ impl Tools {
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let strip = body.with_max_y(body.top() + 26. + gap);
         let mut x = strip.left();
-        for (tool, name, width) in [
-            (Tool::Tournament, "Tournament ICM", 156.),
-            (Tool::Preflop, "Preflop", 102.),
-            (Tool::Shove, "Push / fold", 118.),
-            (Tool::Cash, "Cash river", 114.),
+        for (tool, name, text_width) in [
+            (Tool::Tournament, "Tournament ICM", 120.),
+            (Tool::Preflop, "Preflop", 66.),
+            (Tool::Shove, "Push / fold", 82.),
+            (Tool::Cash, "Cash river", 78.),
         ] {
-            let tab = rect(x, strip.top(), width, strip.height());
+            let tab = rect(x, strip.top(), text_width + 2. * gap, strip.height());
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool;
             response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
