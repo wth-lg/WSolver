@@ -1,4 +1,8 @@
+mod report;
 mod walk;
+
+pub use report::ReportedOutcome;
+use report::Reports;
 
 use super::{
     Layout, NodeKind,
@@ -54,6 +58,8 @@ pub struct Trainer {
     layout: Layout,
     sharing: Option<Plan>,
     runouts: Runouts,
+    // Original weights until the optional snapshots are initialized,
+    // then normalized in place for the traversal.
     initial: [Vec<f32>; 2],
     mass: f64,
     regrets: Vec<f32>,
@@ -86,7 +92,7 @@ impl Clock {
 
 // Tree validation multiplies weights in f32. Rescale uniformly tiny ranges
 // before that product, using the native parser's board and overwrite rules.
-fn prepare(spot: &mut Spot) -> Result<(), String> {
+fn prepare(spot: &mut Spot) -> Result<[Vec<f32>; 2], String> {
     if spot.pot < 1e-6 {
         return Err("use a starting pot of at least 0.000001 chips".into());
     }
@@ -94,7 +100,11 @@ fn prepare(spot: &mut Spot) -> Result<(), String> {
         return Err("board and ranges exceed 1 MiB".into());
     }
     let board = parse_board(&spot.board)?;
-    for text in [&mut spot.oop_range, &mut spot.ip_range] {
+    let mut original = [Vec::new(), Vec::new()];
+    for (weights, text) in original
+        .iter_mut()
+        .zip([&mut spot.oop_range, &mut spot.ip_range])
+    {
         if !text.contains(':') {
             continue;
         }
@@ -114,6 +124,8 @@ fn prepare(spot: &mut Spot) -> Result<(), String> {
             return Err("keep positive weights within a factor of 1e12 in each range".into());
         }
         if max < 1e-6 {
+            // Division can lose a bit. Keep exact input weights for reports.
+            *weights = hands.iter().map(|h| h.weight).collect();
             text.clear();
             for hand in hands {
                 let [a, b] = hand.cards.map(card_name);
@@ -121,7 +133,7 @@ fn prepare(spot: &mut Spot) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    Ok(original)
 }
 
 impl Trainer {
@@ -153,7 +165,7 @@ impl Trainer {
             return Err("max_seconds must be positive and at most 3600".into());
         }
         clock.check(cancel)?;
-        prepare(&mut spot)?;
+        let mut initial = prepare(&mut spot)?;
         clock.check(cancel)?;
         let layout = Layout::new(spot)?;
         clock.check(cancel)?;
@@ -204,20 +216,10 @@ impl Trainer {
                 "compact training needs {estimated_bytes} bytes, above max_memory_mb"
             ));
         }
-        let initial = ranges.map(|range| {
-            let max = range.iter().map(|h| h.weight).fold(0., f32::max);
-            range.iter().map(|h| h.weight / max).collect::<Vec<_>>()
-        });
-        let mut mass = 0.;
-        for (a, &x) in ranges[0].iter().zip(&initial[0]) {
-            for (b, &y) in ranges[1].iter().zip(&initial[1]) {
-                if !a.overlaps(b) {
-                    mass += f64::from(x) * f64::from(y);
-                }
+        for (weights, range) in initial.iter_mut().zip(ranges) {
+            if weights.is_empty() {
+                *weights = range.iter().map(|h| h.weight).collect();
             }
-        }
-        if !mass.is_finite() || mass <= 0. {
-            return Err("no compatible positive-weight hands".into());
         }
         clock.check(cancel)?;
         let mut seconds = spot.max_seconds;
@@ -231,7 +233,7 @@ impl Trainer {
             sharing,
             runouts,
             initial,
-            mass,
+            mass: 0.,
             estimated_bytes,
             clock,
             regrets: vec![0.; cells],
@@ -272,11 +274,46 @@ impl Trainer {
     /// Reject payout or gain discrepancies above 0.001% of the pot. This
     /// consistency check does not adjust the measured gap or stopping target.
     pub fn run(
+        self,
+        schedule: Schedule,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<Outcome, String> {
+        self.run_inner(schedule, cancel, notify, None)
+    }
+
+    fn normalize_reach(&mut self) -> Result<(), String> {
+        for weights in &mut self.initial {
+            let max = weights.iter().copied().fold(0., f32::max);
+            for w in weights {
+                *w /= max;
+            }
+        }
+        let ranges = self.layout.ranges();
+        let mut mass = 0.;
+        for (a, &x) in ranges[0].iter().zip(&self.initial[0]) {
+            for (b, &y) in ranges[1].iter().zip(&self.initial[1]) {
+                if !a.overlaps(b) {
+                    mass += f64::from(x) * f64::from(y);
+                }
+            }
+        }
+        if !mass.is_finite() || mass <= 0. {
+            return Err("no compatible positive-weight hands".into());
+        }
+        self.mass = mass;
+        Ok(())
+    }
+
+    fn run_inner(
         mut self,
         schedule: Schedule,
         cancel: &AtomicBool,
         mut notify: impl FnMut(Progress),
+        mut reports: Option<&mut Reports>,
     ) -> Result<Outcome, String> {
+        self.clock.check(cancel)?;
+        self.normalize_reach()?;
         let spot = self.layout.tree().spot();
         let cap = spot.max_iterations;
         let target = f64::from(spot.target_exploitability);
@@ -284,7 +321,7 @@ impl Trainer {
         let mut last = None;
         let mut stopped = Stop::Iterations;
         for t in 1..=cap {
-            let mut round = || self.round(t, schedule, cancel);
+            let mut round = || self.round(t, schedule, cancel, reports.as_deref_mut());
             let step = match &pool {
                 Some(pool) => pool.install(round),
                 None => round(),
@@ -305,6 +342,9 @@ impl Trainer {
                     self.root_policy.len()
                 };
                 update::policy(width, &self.sums[..count], &mut self.root_policy);
+                if let Some(staging) = reports.as_deref_mut() {
+                    staging.commit();
+                }
                 last = Some(progress);
                 notify(progress);
                 if cancel.load(Ordering::Relaxed) {
@@ -330,11 +370,12 @@ impl Trainer {
         iterations: u32,
         schedule: Schedule,
         cancel: &AtomicBool,
+        mut reports: Option<&mut Reports>,
     ) -> Result<Option<Progress>, &'static str> {
         let cap = self.layout.tree().spot().max_iterations;
         let discount = schedule.discount(iterations, cap)?;
         for hero in 0..2 {
-            self.pass(hero, Pass::Train(discount), cancel)?;
+            self.pass(hero, Pass::Train(discount), cancel, None)?;
         }
         if iterations != 1 && !iterations.is_multiple_of(10) && iterations != cap {
             return Ok(None);
@@ -345,8 +386,10 @@ impl Trainer {
         let pot = f64::from(self.layout.tree().spot().pot);
         let tolerance = 1e-5 * pot;
         for hero in 0..2 {
-            ev[hero] = self.pass(hero, Pass::Profile, cancel)?.0;
-            (best_response_ev[hero], gain[hero]) = self.pass(hero, Pass::Best, cancel)?;
+            ev[hero] = self
+                .pass(hero, Pass::Profile, cancel, reports.as_deref_mut())?
+                .0;
+            (best_response_ev[hero], gain[hero]) = self.pass(hero, Pass::Best, cancel, None)?;
             let residual = best_response_ev[hero] - ev[hero] - gain[hero];
             if !residual.is_finite() || residual.abs() > tolerance {
                 return Err("best-response and profile values disagree at f32 precision");
