@@ -1,0 +1,166 @@
+use super::{Solved, Tree, card_name, parse_board, parse_range};
+use crate::{
+    Estimate, Solution,
+    postflop::{Progress, Trainer, sharing::Mode, update::Schedule},
+};
+use chop_solver::cells::Storage;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Solver that produced a navigable result. Version 1 snapshots are native.
+#[derive(Clone, Copy, Debug)]
+pub enum Method {
+    Native,
+    Compact(CompactInfo),
+}
+
+/// Compact training measurements for the returned checkpoint.
+#[derive(Clone, Copy, Debug)]
+pub struct CompactInfo {
+    pub schedule: Schedule,
+    pub requested: Mode,
+    /// Physical when no suit symmetry can be used, even if requested.
+    pub storage: Mode,
+    /// Bytes used by the two learned arrays.
+    pub payload_bytes: usize,
+    /// Bytes those arrays would need without suit sharing.
+    pub physical_payload_bytes: usize,
+    /// Trainer's logical peak including reports. See [Trainer::estimated_bytes].
+    pub estimated_bytes: usize,
+    /// Includes both players' profile values, best responses and gains.
+    pub progress: Progress,
+}
+
+impl Tree {
+    /// Train this street once with the compact trainer. The sharing choice is
+    /// independent of the native `Spot::isomorphism` setting. The input spot
+    /// and decision indices stay with the returned solution.
+    ///
+    /// No rake. For fixed-river fees use [crate::river::Trainer::run_raked].
+    /// Run off the UI thread. Cancellation discards the run. A deadline can
+    /// return the last complete measurement, with elapsed time through that
+    /// checkpoint. Use this method again to train a [Solved::next_spot].
+    pub fn solve_compact(
+        self,
+        schedule: Schedule,
+        sharing: Mode,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<Solved, String> {
+        let spot = self.spot();
+        if !spot.locks.is_empty() {
+            return Err("Remove strategy locks or solve in native mode.".into());
+        }
+        if spot.storage != Storage::F32 {
+            return Err("Choose f32 storage for compact training or solve in native mode.".into());
+        }
+        if spot.root_values {
+            return Err("Turn off root_values or use native mode for per-hand root values.".into());
+        }
+        let trainer = match sharing {
+            Mode::Physical => Trainer::new(spot.clone(), cancel),
+            Mode::Suits => Trainer::with_suit_sharing(spot.clone(), cancel),
+        }?;
+        let storage = trainer.storage_mode();
+        let payload_bytes = trainer.payload_bytes();
+        let result = trainer.run_with_reports(schedule, cancel, notify)?;
+        let outcome = result.outcome;
+        let physical = outcome.layout.estimate();
+        let progress = outcome.progress;
+        let info = CompactInfo {
+            schedule,
+            requested: sharing,
+            storage,
+            payload_bytes,
+            physical_payload_bytes: physical.payload_bytes,
+            estimated_bytes: outcome.estimated_bytes,
+            progress,
+        };
+        let mib = |bytes: usize| bytes as f64 / (1 << 20) as f64;
+        let estimate = Estimate {
+            tree_nodes: physical.physical_nodes,
+            cells_mb: mib(payload_bytes),
+            total_mb: mib(info.estimated_bytes),
+            fits: info.estimated_bytes <= spot.max_memory_mb << 20,
+            seconds_per_iteration: progress.seconds / f64::from(progress.iterations),
+        };
+        let solution = Solution {
+            stopped: outcome.stopped,
+            iterations: progress.iterations,
+            exploitability_pct: progress.exploitability_pct,
+            seconds: progress.seconds,
+            tree_nodes: physical.physical_nodes,
+            nodes: result.nodes,
+            root_values: None,
+        };
+        self.check_actions(&solution)?;
+        self.check_compact_rows(&solution, cancel)?;
+        Ok(Solved {
+            tree: self,
+            solution,
+            estimate,
+            method: Method::Compact(info),
+        })
+    }
+
+    // Uniformly tiny inputs may have been rescaled in the trainer's layout.
+    // Distribution and play must see the caller's exact hands in every report.
+    fn check_compact_rows(&self, solution: &Solution, cancel: &AtomicBool) -> Result<(), String> {
+        let board = parse_board(&self.spot.board)?;
+        for (seat, text) in [&self.spot.oop_range, &self.spot.ip_range]
+            .into_iter()
+            .enumerate()
+        {
+            let hands: Vec<_> = parse_range(text, &board)?
+                .iter()
+                .map(|h| (h.cards.map(card_name).concat(), h.weight))
+                .collect();
+            for node in solution.nodes.iter().filter(|n| n.player == seat) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("postflop training cancelled".into());
+                }
+                let width = node.actions.len();
+                if node.combos.len() != hands.len()
+                    || node
+                        .combos
+                        .iter()
+                        .zip(&hands)
+                        .any(|(row, (cards, weight))| {
+                            row.cards != *cards
+                                || row.weight != *weight
+                                || row.strategy.len() != width
+                                || row.ev.len() != width
+                        })
+                {
+                    return Err(
+                        "compact report does not match the starting hands or action columns".into(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn compact_preserves_original_weights_and_cannot_write_a_native_snapshot() -> Result<(), String> {
+    let mut spot: crate::Spot = crate::from_json(crate::DEMO.as_bytes())?;
+    spot.oop_range = "KhKs:2e-10,3d3s:1e-10".into();
+    spot.max_iterations = 1;
+    let tree = Tree::new(spot)?;
+    let index = tree.decision(&["bet:10"])?.index;
+    let solved = tree.solve_compact(Schedule::Stock, Mode::Physical, &false.into(), |_| {})?;
+    assert!(matches!(solved.method(), Method::Compact(_)));
+    assert_eq!(solved.tree().spot().oop_range, "KhKs:2e-10,3d3s:1e-10");
+    let deals = solved.distribution(index)?.unwrap();
+    assert_eq!(deals.hands[0][0].combo.weight, 1e-10);
+    // Facing a uniform bet, queens beat one third of the betting range.
+    assert!((deals.hands[0][0].probability - 1. / 3.).abs() < 1e-12);
+    assert!(
+        solved.solution().nodes[index].combos[0].ev[1]
+            .unwrap()
+            .abs()
+            < 1e-5
+    );
+    assert!(solved.snapshot().unwrap_err().contains("Save spot"));
+    Ok(())
+}
