@@ -1,5 +1,8 @@
 use super::*;
-use wsolver::{Stop, postflop::Progress};
+use wsolver::{
+    Stop,
+    postflop::{Progress, sharing::Mode},
+};
 
 fn number(n: f64, digits: usize) -> String {
     if n != 0. && (n.abs() < 10f64.powi(-(digits as i32)) || n.abs() >= 1e5) {
@@ -55,12 +58,14 @@ impl Lab {
             plot(ui, chart, &self.trace.points, f64::from(target));
             let y = a.bottom() - 106.;
             let time = number(last.seconds, 4);
-            let size = self.trace.bytes.unwrap();
+            let memory = self.trace.memory.unwrap();
+            let size = bytes(memory.estimate);
             let timing = format!("Elapsed at check  {time} s   ·   {size} logical bytes (est.)");
             label(ui, pos2(p.x, y), timing, 14., MUTED);
             right(ui, pos2(a.right(), y), "Values in bb", 14., MUTED);
+            self.storage(ui, a, y + 22., memory);
             for (i, seat) in ["OOP · first", "IP · second"].into_iter().enumerate() {
-                let y = y + 29. + 25. * i as f32;
+                let y = y + 46. + 23. * i as f32;
                 heading(ui, pos2(p.x, y), seat, 15., TEXT);
                 let ev = format!("Average EV   {}", number(last.ev[i], 5));
                 right(ui, pos2(a.center().x, y), ev, 15., TEXT);
@@ -69,8 +74,8 @@ impl Lab {
             }
             paragraph(
                 ui,
-                a.with_min_y(a.bottom() - 35.),
-                "Gain is the extra EV if only that seat changes strategy. The gap is the mean of both gains as a percentage of the starting pot.",
+                a.with_min_y(a.bottom() - 19.),
+                "Gain is extra EV if only that seat adjusts. The gap is the mean gain as a % of the pot.",
                 MUTED,
             );
         } else if let Some(job) = &self.job {
@@ -83,11 +88,11 @@ impl Lab {
                 16.,
                 TEXT,
             );
-            if let Some(bytes) = self.trace.bytes {
+            if let Some(memory) = self.trace.memory {
                 label(
                     ui,
                     p + vec2(0., 92.),
-                    format!("{bytes} bytes estimated"),
+                    format!("{} logical bytes (est.)", bytes(memory.estimate)),
                     15.,
                     MUTED,
                 );
@@ -103,7 +108,7 @@ impl Lab {
             for (i, (title, body)) in [
                 (
                     "Train from the street start",
-                    "Players take turns updating their strategies. Every legal runout counts, with no suit merging.",
+                    "Every legal runout counts. Suits can share work if swapping them leaves the board and both weighted ranges unchanged.",
                 ),
                 (
                     "Measure the gap",
@@ -129,6 +134,9 @@ impl Lab {
             let hint = match self.draft.source {
                 "River bluff" => {
                     "Kings beat the queens. Threes can win only if the queens fold. Compare how often each hand bets the full pot."
+                }
+                "Suited flop" => {
+                    "JsTs flopped a flush. Compare JcTc, JdTd and JhTh to see why the other suits can share work. Try both modes. Rounding can shift the strategy and stopping round."
                 }
                 "Flop shove" => {
                     "With one pot left behind, compare a set of sevens and six-five against top pair. A call goes straight to showdown."
@@ -178,6 +186,39 @@ fn plot(ui: &Ui, r: Rect, points: &[Progress], target: f64) {
         13.,
         MUTED,
     );
+}
+
+impl Lab {
+    fn storage(&self, ui: &Ui, area: Rect, y: f32, memory: solve::Memory) {
+        let physical = self
+            .result
+            .as_ref()
+            .map(|r| r.outcome.layout.estimate().payload_bytes);
+        let learned = bytes(memory.learned);
+        let sizes = match physical {
+            Some(n) if n != memory.learned => {
+                format!("Learned arrays  {learned} of {} bytes", bytes(n))
+            }
+            _ => format!("Learned arrays  {learned} bytes"),
+        };
+        label(ui, pos2(area.left(), y), sizes, 14., TEXT);
+        let info = match (memory.mode, physical) {
+            (Mode::Physical, _) if !self.share => "Separate suits · 0 bytes saved".into(),
+            (Mode::Physical, _) if self.draft.board.len() == 5 => {
+                "Separate · River · 0 bytes saved".into()
+            }
+            (Mode::Physical, _) => "Separate · No eligible swap · 0 bytes saved".into(),
+            (Mode::Suits, None) => "Shared suits".into(),
+            (Mode::Suits, Some(n)) if n == memory.learned => {
+                "Shared runouts · 0 bytes saved".into()
+            }
+            (Mode::Suits, Some(n)) => {
+                let percent = 100. * (n - memory.learned) as f64 / n as f64;
+                format!("Shared suits · {percent:.1}% saved")
+            }
+        };
+        right(ui, pos2(area.right(), y), info, 14., MINT);
+    }
 }
 
 impl Report {

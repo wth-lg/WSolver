@@ -4,6 +4,7 @@
 
 mod rank;
 pub mod sample;
+pub mod streets;
 
 use super::MAX_SEATS;
 use chop_solver::{
