@@ -12,6 +12,57 @@ use wsolver::{
     navigation::{Next, Solved, Tree},
 };
 
+pub const LINE_UNAVAILABLE: &str = "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.";
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Storage {
+    F32,
+    I16,
+}
+
+/// Study accepts whole seconds and keeps its original memory ceiling.
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    pub max_iterations: u32,
+    pub max_seconds: u32,
+    pub max_memory_mb: u32,
+    pub storage: Storage,
+    pub isomorphism: bool,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_iterations: 2000,
+            max_seconds: 15,
+            max_memory_mb: 1536,
+            storage: Storage::F32,
+            isomorphism: true,
+        }
+    }
+}
+
+impl Limits {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=100_000).contains(&self.max_iterations) {
+            return Err("Enter 1 to 100,000 iterations as a whole number.".into());
+        }
+        if !(1..=60).contains(&self.max_seconds) {
+            return Err("Enter 1 to 60 whole seconds.".into());
+        }
+        if !(1..=1536).contains(&self.max_memory_mb) {
+            return Err("Enter 1 to 1,536 MiB as a whole number.".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Setup {
@@ -25,6 +76,8 @@ pub struct Setup {
     pub menus: Option<Box<menus::Menus>>,
     pub threads: String,
     pub target: String,
+    #[serde(default, skip_serializing_if = "Limits::is_default")]
+    pub limits: Limits,
     /// Exact public action keys. Older saves and street starts omit the line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub line: Vec<String>,
@@ -45,6 +98,7 @@ impl Default for Setup {
                 .map_or(2, |n| n.get().min(8))
                 .to_string(),
             target: "0.1".into(),
+            limits: Limits::default(),
             line: Vec::new(),
         }
     }
@@ -114,6 +168,7 @@ impl Setup {
     }
 
     fn spot(&self, count: usize) -> Result<Spot, String> {
+        self.limits.validate()?;
         let pot = number(&self.pot, "the pot")?;
         let stack = number(&self.stack, "the effective stack")?;
         let target = number(&self.target, "the target gap")?;
@@ -128,7 +183,11 @@ impl Setup {
         let mut spec = json!({
             "board": self.board, "pot": pot, "stack": stack, "oop_range": self.oop, "ip_range": self.ip,
             "threads": threads, "target_exploitability": target,
-            "max_iterations": 2000, "max_seconds": 15, "max_memory_mb": 1536
+            "max_iterations": self.limits.max_iterations,
+            "max_seconds": self.limits.max_seconds,
+            "max_memory_mb": self.limits.max_memory_mb,
+            "storage": self.limits.storage,
+            "isomorphism": self.limits.isomorphism,
         });
         if let Some(custom) = &self.menus {
             custom.configure(&mut spec, count - 3)?;
@@ -188,9 +247,10 @@ impl Setup {
     pub fn solve(&self) -> Result<Study, String> {
         let tree = self.tree()?;
         let board = self.cards()?;
-        let entry = tree.decision(&self.line).map_err(|_| {
-            "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.".to_string()
-        })?.index;
+        let entry = tree
+            .decision(&self.line)
+            .map_err(|_| LINE_UNAVAILABLE)?
+            .index;
         let estimate = wsolver::estimate(tree.spot().clone())?;
         let solved = tree.solve()?;
         let result = solved.solution();
@@ -397,6 +457,37 @@ impl Decision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_limits_reach_the_solver_and_default_saves_keep_their_shape() {
+        let mut saved = json!(Setup::default());
+        assert!(saved.get("limits").is_none());
+        let legacy: Setup = serde_json::from_value(saved.clone()).unwrap();
+        let original = legacy.tree().unwrap();
+        let spot = original.spot();
+        assert_eq!(spot.max_iterations, 2000);
+        assert_eq!(spot.max_seconds, Some(15.));
+        assert_eq!(spot.max_memory_mb, 1536);
+        assert_eq!(spot.storage, chop_solver::cells::Storage::F32);
+        assert!(spot.isomorphism);
+
+        saved["limits"] = json!({
+            "max_iterations": 1, "max_seconds": 5, "max_memory_mb": 32,
+            "storage": "i16", "isomorphism": false
+        });
+        let restored: Setup = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(json!(restored), saved);
+        let study = restored.solve().unwrap();
+        assert_eq!(study.iterations, 1);
+        assert_eq!(study.stopped, Stop::Iterations);
+        let spot = study.solved.tree().spot();
+        assert_eq!(spot.max_seconds, Some(5.));
+        assert_eq!(spot.max_memory_mb, 32);
+        assert_eq!(spot.storage, chop_solver::cells::Storage::I16);
+        assert!(!spot.isomorphism);
+        saved["limits"]["extra"] = true.into();
+        assert!(serde_json::from_value::<Setup>(saved).is_err());
+    }
 
     #[test]
     fn raised_line_round_trips_with_the_river_menu_and_additional_call_price() {

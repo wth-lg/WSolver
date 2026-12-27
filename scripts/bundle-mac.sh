@@ -6,12 +6,15 @@ cd "${0:A:h:h}"
 metadata=$(cargo metadata --locked --no-deps --format-version 1)
 version=$(plutil -extract packages.0.version raw - <<< "$metadata")
 target_dir=$(plutil -extract target_directory raw - <<< "$metadata")
-if [[ ! $version =~ '^([0-9]+[.][0-9]+[.][0-9]+)-alpha[.]([1-9][0-9]*)$' ]]; then
-    echo "Expected Cargo version MAJOR.MINOR.PATCH-alpha.N with a positive build number, got $version" >&2
+if [[ ! $version =~ '^[0-9]+[.][0-9]+[.][0-9]+$' || $version == 0.0.0 ]]; then
+    echo "Expected a stable Cargo version MAJOR.MINOR.PATCH above 0.0.0, got $version." >&2
     exit 1
 fi
-short_version=$match[1]
-build=$match[2]
+if ! build=$(plutil -extract packages.0.metadata.macos.build raw -expect integer - <<< "$metadata" 2>/dev/null) ||
+    [[ ! $build =~ '^[1-9][0-9]*$' ]]; then
+    echo "Expected a positive integer for package.metadata.macos.build in Cargo.toml." >&2
+    exit 1
+fi
 
 bundle=target/WSolver.app
 if [[ -e $bundle || -L $bundle ]]; then
@@ -63,7 +66,7 @@ cat > "$plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-plutil -insert CFBundleShortVersionString -string "$short_version" "$plist"
+plutil -insert CFBundleShortVersionString -string "$version" "$plist"
 plutil -insert CFBundleVersion -string "$build" "$plist"
 plutil -lint "$plist"
 codesign --force --sign - --timestamp=none "$stage/WSolver.app"
