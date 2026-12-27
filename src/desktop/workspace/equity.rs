@@ -37,6 +37,7 @@ enum Game {
 enum Answer {
     Pair(Box<Report>),
     Multiway(table::Summary),
+    Cancelled,
 }
 
 struct Job {
@@ -141,6 +142,7 @@ impl Calculator {
             };
             if !job.cancel.load(Ordering::Relaxed) {
                 self.result = Some(value);
+                ctx.request_repaint();
             }
             self.job = None;
         }
@@ -155,9 +157,7 @@ impl Calculator {
     fn start(&self, ctx: &Context) -> Result<Job, String> {
         let Mode::Pair(game) = self.mode else {
             let draft = self.table.snapshot()?;
-            return Ok(Job::start(ctx, move |stop| {
-                draft.calculate(stop).map(Answer::Multiway)
-            }));
+            return Ok(Job::start(ctx, move |stop| draft.calculate(stop)));
         };
         let setup = &self.drafts[game as usize];
         if setup.board.len() + setup.oop.len() + setup.ip.len() > wsolver::MAX_INPUT_BYTES {

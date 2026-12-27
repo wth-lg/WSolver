@@ -57,35 +57,62 @@ impl Draft {
         Ok(self.clone())
     }
 
-    pub(super) fn calculate(self, cancel: &AtomicBool) -> Result<Summary, String> {
+    pub(super) fn calculate(self, cancel: &AtomicBool) -> Result<Answer, String> {
         let ranges: Vec<_> = self.ranges.iter().map(String::as_str).collect();
+        let cards = self.explicit_hands()?;
         let estimate = multiway::estimate(&self.board, &ranges)?;
         if estimate.candidate_deals > MAX_DEALS as u128 {
             return Err(format!(
-                "{} candidate deals exceed the {} limit. Try exact hands like AcAh instead of AA, remove a seat or add a flop, turn or river.",
+                "{} candidate deals exceed the {} limit. Narrow the ranges to specific hands like AcAh. Adding board cards also reduces the work before the river.",
                 count(estimate.candidate_deals),
                 count(MAX_DEALS as u128)
             ));
         }
-        // An explicit pair of cards can be pictured and its conflicts named.
-        // Leave hand classes and overlapping ranges to the native enumerator.
-        let mut cards: Vec<Option<[Card; 2]>> = Vec::new();
-        for (i, text) in ranges.iter().enumerate() {
-            let hand = text.split_once(':').map_or(*text, |(h, _)| h).trim();
+        let options = multiway::Options {
+            max_deals: MAX_DEALS,
+            ..Default::default()
+        };
+        let Some(report) = multiway::calculate(&self.board, &ranges, options, cancel)? else {
+            return Ok(Answer::Cancelled);
+        };
+        Ok(Answer::Multiway(Summary {
+            estimate,
+            report,
+            cards,
+        }))
+    }
+
+    // Picture fixed hands and name specific conflicts. Only the engine can
+    // decide whether overlapping ranges have a compatible assignment.
+    fn explicit_hands(&self) -> Result<Vec<Option<[Card; 2]>>, String> {
+        let board = parse_board(&self.board)?;
+        let mut cards = Vec::new();
+        let mut owners = [None; 52];
+        for (i, text) in self.ranges.iter().enumerate() {
+            let seat = i + 1;
+            if text.trim().is_empty() {
+                return Err(format!("Enter a hand or range for seat {seat}."));
+            }
+            let hand = text
+                .split_once(':')
+                .map_or(text.as_str(), |(h, _)| h)
+                .trim();
             let exact: Option<[Card; 2]> = if !text.contains(',') && hand.len() == 4 {
                 parse_board(hand).ok().and_then(|v| v.try_into().ok())
             } else {
                 None
             };
             if let Some(pair) = exact {
-                for (j, other) in cards.iter().enumerate() {
-                    if let Some(other) = other
-                        && let Some(&card) = other.iter().find(|c| pair.contains(c))
-                    {
+                for card in pair {
+                    if board.contains(&card) {
                         return Err(format!(
-                            "Seats {} and {} both hold {}. Change one hand so they can play together.",
-                            j + 1,
-                            i + 1,
+                            "Seat {seat} holds {} from the board. Change that hand or the board.",
+                            card_name(card)
+                        ));
+                    }
+                    if let Some(other) = owners[card as usize].replace(seat) {
+                        return Err(format!(
+                            "Seats {other} and {seat} both hold {}. Change one hand so they can play together.",
                             card_name(card)
                         ));
                     }
@@ -93,17 +120,7 @@ impl Draft {
             }
             cards.push(exact);
         }
-        let options = multiway::Options {
-            max_deals: MAX_DEALS,
-            ..Default::default()
-        };
-        let report = multiway::calculate(&self.board, &ranges, options, cancel)?
-            .ok_or("Calculation cancelled.")?;
-        Ok(Summary {
-            estimate,
-            report,
-            cards,
-        })
+        Ok(cards)
     }
 
     fn form(&mut self, ui: &mut Ui, r: Rect) -> bool {
@@ -126,7 +143,14 @@ impl Draft {
         let top = y + 190.;
         let n = self.ranges.len();
         heading(ui, pos2(x, top + 14.), format!("{n} seats"), 16., TEXT);
-        if n > 2 && button(ui, rect(r.right() - 181., top, 84., 28.), "Remove", None) {
+        if n > 2
+            && button(
+                ui,
+                rect(r.right() - 199., top, 102., 28.),
+                "Remove last",
+                None,
+            )
+        {
             self.ranges.pop();
             edited = true;
         }
@@ -152,7 +176,7 @@ impl Draft {
             paragraph(
                 ui,
                 rect(x, end + 7., w, 72.),
-                "Use AcAh for a hand or AA for all aces. Separate hands with commas. In AA,AKs:0.5, suited ace-king has half weight.",
+                "AcAh is one hand. AA includes every pair of aces. Separate hands with commas. In AA,AKs:0.5, suited ace-king has half weight.",
                 MUTED,
             );
         }
@@ -199,10 +223,10 @@ impl Calculator {
         if self.busy() {
             if button(ui, action, "Cancel", None) {
                 self.invalidate(false);
-                self.result = Some(Err("Calculation cancelled.".into()));
+                self.result = Some(Ok(Answer::Cancelled));
             }
         } else {
-            let title = if matches!(self.result, Some(Ok(_))) {
+            let title = if matches!(self.result, Some(Ok(Answer::Multiway(_)))) {
                 "Recalculate"
             } else {
                 "Calculate equity"
@@ -218,7 +242,7 @@ impl Calculator {
             return;
         }
         let (title, note, color) = match &self.result {
-            Some(Err(message)) if message == "Calculation cancelled." => {
+            Some(Ok(Answer::Cancelled)) => {
                 ("Cancelled", "Calculate again when you’re ready.", GOLD)
             }
             Some(Err(message)) => ("Check this table", message.as_str(), CORAL),
@@ -252,7 +276,7 @@ impl Calculator {
         paragraph(
             ui,
             area.with_min_y(area.top() + 160.),
-            "Each seat needs two cards. No card can appear twice in a deal. Use AA,AKs:0.5 for all aces and half-weight suited ace-king.",
+            "Use one hand per seat in each deal. Cards cannot be shared. For a weighted range, enter AcAh,AsKh:0.5 to count AsKh half as often as AcAh.",
             MUTED,
         );
     }
@@ -295,10 +319,16 @@ impl Summary {
         let right_edge = r.right();
         let n = self.report.players.len();
         let mut top = r.top();
-        if n <= 6 {
+        if r.height() >= 233. + 36. * n as f32 {
             heading(ui, pos2(left, top + 16.), "Share of the pot", 18., TEXT);
             if self.report.board.is_empty() {
-                right(ui, pos2(right_edge, top + 16.), "Preflop", 15., MUTED);
+                right(
+                    ui,
+                    pos2(right_edge, top + 16.),
+                    "Before the flop",
+                    15.,
+                    MUTED,
+                );
             }
             for (i, &c) in self.report.board.iter().rev().enumerate() {
                 card(
@@ -380,6 +410,15 @@ impl Summary {
         .enumerate()
         {
             let x = left + r.width() * i as f32 / 4.;
+            if i >= 2 {
+                heading(
+                    ui,
+                    pos2(x - 30., foot + 40.),
+                    if i == 2 { "×" } else { "=" },
+                    17.,
+                    MUTED,
+                );
+            }
             label(ui, pos2(x, foot + 20.), name, 13., MUTED);
             heading(
                 ui,
@@ -392,7 +431,7 @@ impl Summary {
         label(
             ui,
             pos2(left, foot + 72.),
-            "Counts ignore weights. Candidates include conflicts between seats. Legal deals exclude them.",
+            "Counts ignore weights. Board cards are removed first. Legal deals also exclude shared cards.",
             13.,
             MUTED,
         );
