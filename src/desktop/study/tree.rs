@@ -1,10 +1,13 @@
 //! Preview the starting street by decision index. Only Open changes the session.
+mod ranges;
+
 use super::*;
 use wsolver::{Stop, navigation::Next};
 
 pub(super) struct Browser {
     selected: usize,
     reveal: bool,
+    ranges: Option<ranges::Preview>,
 }
 
 impl Session {
@@ -20,6 +23,7 @@ impl Session {
             self.tree = Some(Browser {
                 selected: self.node,
                 reveal: true,
+                ranges: None,
             });
         }
         let browser = self.tree.as_mut()?;
@@ -28,6 +32,11 @@ impl Session {
             .backdrop_color(Color32::from_black_alpha(194))
             .show(ui.ctx(), |ui| browser.show(ui, &self.study, self.node));
         let close = modal.should_close();
+        if close && browser.ranges.take().is_some() {
+            browser.reveal = true;
+            ui.ctx().request_discard("Back to betting tree");
+            return None;
+        }
         if modal.inner || close {
             let index = browser.selected;
             self.tree = None;
@@ -56,6 +65,21 @@ fn parent(node: &Decision) -> usize {
     node.path.iter().rev().nth(1).map_or(0, |step| step.0)
 }
 
+fn line_label(ui: &Ui, p: Pos2, width: f32, node: &Decision, street: &str) {
+    let mut line = format!("{street} start");
+    for (_, step) in &node.path {
+        line.push_str("   ›   ");
+        line.push_str(step);
+    }
+    ui.painter().text(
+        p,
+        Align2::LEFT_CENTER,
+        &line,
+        fit(ui, &line, 15., width),
+        MUTED,
+    );
+}
+
 impl Browser {
     fn select(&mut self, index: usize) {
         self.selected = index;
@@ -68,7 +92,12 @@ impl Browser {
         let p = r.min;
         let street = ["Flop", "Turn", "River"][study.board.len() - 3];
         let count = study.decisions.len();
-        heading(ui, p + vec2(0., 13.), "Betting tree", 24., TEXT);
+        let (title, close) = if self.ranges.is_some() {
+            ("Range weights", "Back to Tree")
+        } else {
+            ("Betting tree", "Close")
+        };
+        heading(ui, p + vec2(0., 13.), title, 24., TEXT);
         label(
             ui,
             p + vec2(0., 43.),
@@ -86,24 +115,41 @@ impl Browser {
         } else {
             ("Provisional · Target missed", GOLD)
         };
-        right(ui, r.right_top() + vec2(-110., 24.), status, 15., ink);
+        right(ui, r.right_top() + vec2(-130., 24.), status, 15., ink);
         if !study.solved.tree().spot().locks.is_empty() {
             right(
                 ui,
-                r.right_top() + vec2(-110., 46.),
+                r.right_top() + vec2(-130., 46.),
                 "With locks",
                 14.,
                 GOLD,
             );
         }
-        if button(ui, rect(r.right() - 90., p.y + 5., 90., 37.), "Close", None) {
+        if button(ui, rect(r.right() - 110., p.y + 5., 110., 37.), close, None) {
             ui.close();
+        }
+        if let Some(preview) = &mut self.ranges {
+            preview.show(ui, r, &study.decisions[self.selected], street);
+            return false;
+        }
+        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        if button(
+            ui,
+            rect(p.x + 421., p.y + 5., 134., 37.),
+            "Copy ranges",
+            None,
+        ) || key(Key::R)
+        {
+            self.ranges = Some(ranges::Preview::new(study, self.selected, met));
+            let back = ui.make_persistent_id("Back to Tree");
+            ui.memory_mut(|m| m.request_focus(back));
+            ui.ctx().request_discard("Preview range weights");
+            return false;
         }
 
         let body = r.with_min_y(p.y + 74.).with_max_y(r.bottom() - 79.);
         let left = body.with_max_x(body.left() + body.width() * 0.44);
         let detail = body.with_min_x(left.right() + 20.);
-        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         if button(
             ui,
             rect(left.left(), left.top(), 118., 33.),
@@ -155,7 +201,7 @@ impl Browser {
         label(
             ui,
             pos2(p.x, y + 14.),
-            "Up / Down to browse   ·   Left / Right for parent or first branch   ·   S start   ·   C current   ·   Enter open",
+            "Up / Down browse   ·   Left / Right parent or first branch   ·   S start   ·   C current   ·   R ranges   ·   Enter open",
             14.,
             MUTED,
         );
@@ -280,18 +326,7 @@ impl Browser {
             16.,
             MINT,
         );
-        let mut line = format!("{street} start");
-        for (_, step) in &node.path {
-            line.push_str("   ›   ");
-            line.push_str(step);
-        }
-        ui.painter().text(
-            p + vec2(0., 48.),
-            Align2::LEFT_CENTER,
-            &line,
-            fit(ui, &line, 15., r.width()),
-            MUTED,
-        );
+        line_label(ui, p + vec2(0., 48.), r.width(), node, street);
         label(ui, p + vec2(0., 76.), node.amounts(), 15., TEXT);
         let next = if street == "Flop" { "turn" } else { "river" };
         let height = ((r.height() - 143.) / native.choices.len() as f32).min(78.);
