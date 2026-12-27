@@ -1,0 +1,173 @@
+# What a WSolver result tells you
+
+Why does a solver call a river bet with queens only half the time?
+Try the [river demo](../examples/river.json), then remove the bluffs. The change in the answer
+shows how much a strategy depends on the hands and actions you give the solver.
+
+This guide covers the [WSolver CLI](../README.md) at `0.1.0-alpha.1` (commit `25de672`).
+The desktop app is separate from this release. For the timing data and inputs, see the
+[Mac experiment](mac-experiment.md).
+
+## Why queens sometimes call
+
+Run `cargo run --release -- demo` from the repository root. On `Kc Td 7h 4s 2c`, the first
+player holds either three kings or a pair of threes, with equal starting weights. The only
+bet is 10 big blinds (bb) into 10 bb. Queens beat only the threes.
+
+1. Read `nodes[0].actions` in order. The second value of each hand's `strategy` is its bet
+   frequency. Kings bet almost always. Threes bluff about half the time.
+2. At `nodes[1]`, queens face about one bluff for every two bets with kings. Calling wins 20 bb
+   against a bluff and loses 10 bb against kings. That makes the call worth about zero,
+   the same as folding. Why call half the time? A bluff risks 10 bb to win 10 bb,
+   so it breaks even when queens fold half the time.
+3. To rule out bluffs, add `"locks":[{"line":[],"hands":"3d3s","strategy":{"check":1}}]`
+   as a top-level field in a copy of the demo. Save it as `locked.json`.
+   Run `target/release/wsolver solve locked.json`.
+   Now only kings bet. Queens fold almost always, and the call's expected value (`ev`) drops to −10 bb.
+
+A frequency describes how often to act. EV describes the average payoff if you take that action
+and follow the continuation strategy. Compare both for the same hand. A rare play can cost very little.
+
+## Which Reddit claims hold up?
+
+A [July 27, 2026 comment on building a solver](https://www.reddit.com/r/Poker_Theory/comments/1inpk8x)
+suggests building a betting tree and running counterfactual regret minimization (CFR).
+
+### Are the pot, stack, ranges and sizes enough?
+
+Only with the rest of the [game rules](https://arxiv.org/abs/1302.7008) and [starting state](https://docs.rs/crate/chop-solver/0.7.0/source/src/spot.rs) fixed. Specify the board, street,
+player to act, prior commitments, legal raises, all-in rules, future cards and payouts. Facing a bet and facing
+a check allow different actions even with the same pot. In the alpha, a range assigns weights to
+two-card combinations. The solver excludes hands that share cards and normalizes the
+products of the two players' hand weights over compatible deals.
+Adding a legal bet size changes the game even if the ranges stay the same.
+
+### Does CFR find an equilibrium?
+
+A player sees their own cards and the public history. Histories they cannot distinguish at a
+decision form an **information set**. Even a best response with queens must use the same call
+frequency against both possible hands.
+
+[CFR](https://proceedings.neurips.cc/paper/2007/file/08d98638c6fcd194a4b1e6992063e944-Paper.pdf) compares each action's payoff with the current mix,
+weighting histories by chance and the opponent's play. The difference is the action's regret for that round.
+Vanilla CFR chooses among actions in proportion to their positive cumulative regrets when any exist.
+
+Perfect recall means each player remembers their observations and actions. In a finite two-player
+zero-sum game with perfect recall, CFR averages each player's strategies using that player's own
+probability of reaching the decision. As both players' average regrets vanish, the average strategies
+approach a Nash equilibrium, where neither player gains by changing strategy alone.
+The current strategy can still oscillate.
+
+The rake-free heads-up game has a fixed total payoff, so subtracting a constant per player gives a
+zero-sum game. [Chop's best-response check](https://docs.rs/crate/chop-solver/0.7.0/source/src/solve.rs) holds one strategy fixed and measures the other's
+gain from switching to its best legal response, then swaps roles. Locks constrain those responses.
+`exploitability_pct` is the **mean** of the two gains divided by the starting pot, times 100.
+In a 10 bb pot, 0.15% means 0.015 bb on average. Individual hands can lose more.
+The check covers only this tree and these starting ranges. It says nothing about omitted bet sizes.
+Only `stopped: "target"` confirms the requested tolerance. For an example of an unfinished
+solve, run `target/release/wsolver preflop examples/preflop.json` at this release.
+It stops at the iteration cap. Compare `exploitability_pct` with the target in the input.
+
+### Has vanilla CFR become obsolete?
+
+Vanilla CFR still gives a reference for testing small games. [CFR+](https://poker.cs.ualberta.ca/publications/2015-ijcai-cfrplus.pdf) floors cumulative
+regrets at zero, alternates player updates and can weight later strategies linearly.
+[Discounted CFR (DCFR)](https://arxiv.org/pdf/1809.04040) discounts past positive and negative regrets separately and
+weights the strategy average toward recent play. Both can improve convergence. Public examples
+cannot establish which method most commercial solvers use. Compare time to a measured gap on
+the same tree before choosing an update.
+
+### When does dense storage exhaust memory?
+
+[Chop's default storage](https://docs.rs/crate/chop-solver/0.7.0/source/src/cells.rs) uses two 32-bit floats per action and private hand at each
+decision. Regret and strategy sum alone cost 2 × 4 = 8 bytes per entry. Every extra bet can
+add decisions on many future boards. A tree can exhaust memory even if the first street fits.
+Run `target/release/wsolver estimate examples/turn.json` before widening a tree.
+The estimate includes nodes, training arrays and showdown tables. Temporary buffers
+can push peak memory higher. Scaled 16-bit storage saves space at a cost in precision.
+
+### Which shortcuts preserve the answer?
+
+**Suit isomorphism** can be exact. A suit swap must preserve the relevant public history,
+dead cards, [both ranges and weights](https://docs.rs/crate/chop-solver/0.7.0/source/src/solve/suits.rs), [locks](https://docs.rs/crate/chop-solver/0.7.0/source/src/lock.rs), chance probabilities, actions and payoffs.
+Count every equivalent deal and map private hands back when sharing a subtree. A higher weight
+on just one suited combination can break a symmetry that the board permits.
+
+**Negative regret** alone cannot justify deleting an action. An opponent's strategy can change.
+[Regret-based pruning](https://papers.nips.cc/paper_files/paper/2015/file/c54e7837e0cd0ced286cb5995327d1ab-Paper.pdf) bounds how soon a zero-probability action could recover, revisits it by then
+and accounts for missed updates to regrets and averages. This preserves convergence, though
+individual iterations can differ. Clipping or discounting negative regrets changes the bound.
+
+### Who wrote the papers?
+
+[Michael Bowling led Alberta's poker group](https://poker.cs.ualberta.ca/members.html) and coauthored the original CFR paper.
+[Noam Brown](https://noambrown.com/) worked on Libratus at Carnegie Mellon and coauthored the pruning and DCFR
+papers with Tuomas Sandholm. The attribution to Professor Brown at Alberta mixes the two.
+
+### Does a solver require C++ or Rust?
+
+C++ and Rust are options for fast inner loops. [OpenSpiel's Python CFR implementation](https://github.com/google-deepmind/open_spiel/blob/master/open_spiel/python/algorithms/cfr.py)
+shows the algorithm has no such language requirement.
+
+## Why the alpha uses Chop
+
+[WSolver](../Cargo.toml) depends on [chop-solver 0.7.0](https://github.com/Dacello/chop-solver/blob/c2b110025710dbf4002ca0e7f313c5949de0b3ce/README.md). Its Rust API lets the CLI
+estimate memory before training and return both strategy and a measured gap in one job.
+The [Rust wrapper](../src/lib.rs) creates a private Rayon thread pool and checks the heads-up tree budget.
+Chop holds the tree in memory. It alternates DCFR updates between players, enumerates
+legal runouts with suit sharing and evaluates the average strategy. A solve returns the
+[requested decisions on the starting street](https://docs.rs/crate/chop-solver/0.7.0/source/src/solve/report.rs). To study a later street, supply the ranges
+that reached it and solve again.
+
+Other Rust engines offer different ways to retain results or control a solve.
+
+| Project | What a client can do |
+| --- | --- |
+| [b-inary postflop-solver](https://github.com/b-inary/postflop-solver/blob/9d1509fe5077d019825f833eed04b16d342dfda1/src/game/interpreter.rs) | Move through a retained tree by action or dealt card. |
+| [native-solver 0.2.0](https://docs.rs/crate/native-solver/0.2.0/source/CHANGELOG.md) | Read policy snapshots while training continues on a compiled tree. |
+| [Equilibrium Poker](https://github.com/pedrohasf/equilibrium-poker/blob/94924ae70080fa2c4ea61de8410dd4d0a7dd2ff8/core/src/ffi.rs) | Use a C interface from Swift to receive progress and request a stop. |
+| [GTOpen](https://github.com/MatthewPDingle/GTOpen/blob/a64e17d9347f6d02fdba674fa7416d14b733e359/docs/technical_reference.md) | Request DCFR or CFR+ over local HTTP with [CPU or CUDA execution](https://github.com/MatthewPDingle/GTOpen/blob/a64e17d9347f6d02fdba674fa7416d14b733e359/README.md). Predictive CFR+ runs on the CPU. |
+
+## What recent research changes
+
+[Li and Huang at ICLR 2025](https://proceedings.iclr.cc/paper_files/paper/2025/hash/8c1b5863a6b0f925617b917bb2f55be0-Abstract-Conference.html) estimate values to prune actions and group information sets.
+That changes the choices or distinctions available to a player. Measure the resulting strategy
+against the original game. [Zhang, McAleer and Sandholm at AAAI 2026](https://doi.org/10.1609/aaai.v40i20.38784) instead vary discount
+exponents over a planned run. Their [Apple M2 poker experiments](https://arxiv.org/html/2404.09097) motivated the Mac comparison
+on fixed trees. The alpha uses [Chop's fixed DCFR schedule](mac-experiment.md).
+
+Three 2026 preprints explore other approaches. [Visiting a subset of public cards](https://arxiv.org/html/2608.14761v2) helped early
+on the authors' turn problems. Full coverage performed better later. [GPU-CFR](https://arxiv.org/html/2609.11923v1) arranges
+tree operations into batches for CUDA graph replay. Its timings depend on that hardware.
+[Last-iterate research](https://arxiv.org/html/2609.38162v2) gives conditions for local linear convergence of a different update
+in two-player zero-sum matrix games. Its poker experiments do not certify the last DCFR strategy here.
+
+## How GTO Wizard connects study and practice
+
+In GTO Wizard's [Study mode](https://help.gtowizard.com/study-mode/), choose an available cash preset and a single-raised pot
+between the button and big blind. Try `As 7d 2c` and a big blind check. Pick a button hand
+and compare betting with checking. Use the [controller icon](https://blog.gtowizard.com/how-to-use-practice-mode-in-gto-wizard-to-improve-your-game/) to turn the decision into
+a drill. Select [Spot mode](https://help.gtowizard.com/how-to-use-the-trainer/), play it again, then review the hand and its
+[EV loss](https://help.gtowizard.com/measure-performance/). The example assumes access to that preset.
+
+This comparison covers public workflows through December 2026. It makes no assumptions about
+which algorithms GTO Wizard runs.
+
+| Study task | GTO Wizard documents | WSolver CLI alpha |
+| --- | --- | --- |
+| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Local Hold'em examples, weighted ranges and per-hand JSON results. No library browser. |
+| Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | Heads-up flop through river, specified menus, no rake and heads-up postflop locks. |
+| Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Rerun an input by hand. No trainer or session history. |
+| Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Enter a spot manually. No hand importer, tracker or aggregate reports. |
+| Change player count | [Up to nine seats preflop](https://blog.gtowizard.com/introducing-multiway-preflop-solving/), [up to six reaching the flop in that model](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [three-way postflop solves](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/) | Restricted [heads-up preflop](../examples/preflop.json) with opens, shoves, calls against shoves, folds and fixed all-in equities. [Three players](../examples/three.json) on turn or river only, without locks. |
+| Change game or payout | [Four-card Omaha and tournament payout comparisons](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Hold'em chip payoffs only. No Omaha or independent chip model (ICM). |
+
+For three players, inspect each player's `gains_pct`. A small mean can hide one large gain.
+DCFR has no general convergence guarantee for this three-player game.
+
+## What would help a beginner next?
+
+Start with a drill that hides the river answer until the player chooses. Then show the
+cost in bb and offer the locked version for a retry. Save the inputs, allowed sizes and measured
+gap locally so the player can revisit the decision. For later hand imports,
+show the actual size beside any substitute and flag decisions the model cannot evaluate.
