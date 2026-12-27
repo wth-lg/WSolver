@@ -1,5 +1,6 @@
 mod equity;
 mod review;
+mod tools;
 
 use super::{Desk, State, library, paint::*, saved::Shelf};
 use eframe::egui::*;
@@ -13,6 +14,7 @@ enum Page {
     Library,
     Equity,
     Review,
+    Tools,
 }
 
 #[derive(Default)]
@@ -21,6 +23,7 @@ pub struct Workspace {
     shelf: Shelf,
     equity: Option<equity::Calculator>,
     review: Option<review::Table>,
+    tools: Option<tools::Tools>,
 }
 
 impl eframe::App for Desk {
@@ -36,6 +39,11 @@ impl eframe::App for Desk {
         self.workspace.header(ui, bar, &mut self.state);
         match self.workspace.page {
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
+            Page::Tools => self
+                .workspace
+                .tools
+                .get_or_insert_default()
+                .show(ui, body, gap),
             Page::Review => self
                 .workspace
                 .review
@@ -89,9 +97,10 @@ impl Workspace {
             (Page::Library, "Library"),
             (Page::Equity, "Equity"),
             (Page::Review, "Review"),
+            (Page::Tools, "Tools"),
         ];
         let start = r.left() + 182.;
-        let status_end = pos2(r.right() - 200., y);
+        let status_end = pos2(r.right() - if r.width() < 1150. { 148. } else { 200. }, y);
         let step = ((status_end.x - 228. - start) / pages.len() as f32).min(112.);
         for (i, (page, name)) in pages.into_iter().enumerate() {
             let tab = rect(start + i as f32 * step, y - 19., step - 4., 38.);
@@ -103,6 +112,9 @@ impl Workspace {
                     .on_hover_text(
                         "Solve a spot and select a decision with live hands to practice.",
                     );
+            }
+            if let Some(tab) = &response {
+                tab.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
             }
             let hot = response
                 .as_ref()
@@ -169,6 +181,14 @@ impl Workspace {
                 14.,
                 MUTED,
             );
+        } else if self.page == Page::Tools {
+            right(
+                ui,
+                pos2(r.right() - 24., y),
+                "Calculated on this Mac",
+                14.,
+                MUTED,
+            );
         } else if self.page == Page::Library {
             right(
                 ui,
@@ -189,6 +209,12 @@ fn icon(p: &Painter, center: Pos2, page: Page, color: Color32) {
     let line = Stroke::new(1.7, color);
     let at = |x, y| center + vec2(x, y);
     match page {
+        Page::Tools => {
+            for (x, y) in [(-3., -5.), (4., 0.), (-1., 5.)] {
+                p.line_segment([at(-8., y), at(8., y)], line);
+                p.circle_filled(at(x, y), 2.5, color);
+            }
+        }
         Page::Review => {
             p.circle_stroke(center, 8.5, line);
             p.line_segment([at(0., -5.), center], line);
