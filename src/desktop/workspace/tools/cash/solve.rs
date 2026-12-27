@@ -1,4 +1,4 @@
-use super::results::Comparison;
+use super::{results::Comparison, study::StudyDraft};
 use chop_solver::{cards::parse_board, solve::NodeReport};
 use eframe::egui::Context;
 use std::{
@@ -56,6 +56,11 @@ pub(super) struct Run {
     pub nodes: Vec<NodeReport>,
 }
 
+pub(super) enum Request {
+    Quick(Box<Draft>),
+    Study(Box<StudyDraft>),
+}
+
 pub(super) struct Job {
     pub cancel: Arc<AtomicBool>,
     pub reply: Receiver<Result<Comparison, String>>,
@@ -69,7 +74,7 @@ impl Drop for Job {
 }
 
 impl Job {
-    pub fn start(ctx: Context, draft: Draft) -> Result<Self, String> {
+    pub fn start(ctx: Context, request: Request) -> Result<Self, String> {
         let (tx, reply) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let latest = Arc::new(Mutex::new(None));
@@ -81,9 +86,11 @@ impl Job {
         thread::Builder::new()
             .spawn(move || {
                 // Keep one measurement even if Tools is off screen for the whole solve.
-                let result = draft.compare(&cancel, |phase, p| {
-                    *latest.lock().unwrap() = Some((phase, p));
-                });
+                let notify = |phase, p| *latest.lock().unwrap() = Some((phase, p));
+                let result = match request {
+                    Request::Quick(draft) => draft.compare(&cancel, notify),
+                    Request::Study(draft) => draft.compare(&cancel, notify),
+                };
                 let _ = tx.send(result);
                 ctx.request_repaint();
             })

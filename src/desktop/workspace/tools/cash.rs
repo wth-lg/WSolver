@@ -1,20 +1,25 @@
+mod form;
 mod results;
 mod solve;
+mod study;
 
-use crate::desktop::{fields, paint::*};
+use crate::desktop::{fields, model::Setup, paint::*};
 use chop_solver::cards::parse_board;
 use eframe::egui::*;
 use results::{Comparison, number};
-use solve::{Draft, Job};
+use solve::{Draft, Job, Request};
 use std::{
     sync::{atomic::Ordering, mpsc::TryRecvError},
     time::Duration,
 };
+use study::StudyDraft;
 use wsolver::river::Schedule;
 
 #[derive(Default)]
 pub(super) struct Cash {
     draft: Draft,
+    from_study: bool,
+    compact: Box<StudyDraft>,
     job: Option<Job>,
     screen: Screen,
 }
@@ -116,13 +121,7 @@ impl Draft {
 
     fn preview(&self, ui: &Ui, r: Rect, rule: &str) {
         heading(ui, r.min + vec2(0., 11.), "River", 18., TEXT);
-        right(
-            ui,
-            r.right_top() + vec2(0., 11.),
-            "No prior rake",
-            14.,
-            MUTED,
-        );
+        right(ui, r.right_top() + vec2(0., 11.), "No raises", 14., MUTED);
         let w = ((r.width() - 20.) / 5.).min(44.);
         if let Ok(cards) = parse_board(&self.board)
             && cards.len() == 5
@@ -148,13 +147,39 @@ impl Draft {
         paragraph(
             ui,
             r.with_min_y(y + 16.),
-            "Even on a fold, uncalled chips return before the house takes its share. Ties split the rest.",
+            "Blank bets mean check only. Uncalled chips return before rake. Ties split the rest.",
             TEXT,
         );
     }
 }
 
 impl Cash {
+    pub fn modes(&mut self, ui: &Ui, area: Rect) {
+        for (study, name, x) in [(false, "Quick river", 0.), (true, "From Study", 110.)] {
+            let active = self.from_study == study;
+            if button(
+                ui,
+                rect(area.left() + x, area.top(), 102., area.height()),
+                name,
+                active.then_some(MINT),
+            ) && !active
+            {
+                self.from_study = study;
+                self.invalidate(Ok(true));
+                ui.ctx().request_discard("Switch cash game");
+            }
+        }
+    }
+
+    fn invalidate(&mut self, edit: Result<bool, String>) {
+        if edit != Ok(false) {
+            if let Some(job) = &self.job {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
+            self.screen = edit.err().map_or(Screen::Edited, Screen::Error);
+        }
+    }
+
     fn poll(&mut self) {
         let Some(job) = &self.job else { return };
         let result = match job.reply.try_recv() {
@@ -173,19 +198,22 @@ impl Cash {
         self.job = None;
     }
 
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
         self.poll();
-        let ui = &mut ui.new_child(UiBuilder::new().id_salt("cash river").max_rect(body));
+        let ui = &mut ui.new_child(
+            UiBuilder::new()
+                .id_salt(("cash", self.from_study))
+                .max_rect(body),
+        );
         let setup = body.with_max_x(body.left() + (body.width() * 0.285).clamp(284., 352.));
         panel(ui, setup);
         let form = setup.shrink(14.);
-        let edit = self.draft.edit(ui, form);
-        if edit != Ok(false) {
-            if let Some(job) = &self.job {
-                job.cancel.store(true, Ordering::Relaxed);
-            }
-            self.screen = edit.err().map_or(Screen::Edited, Screen::Error);
-        }
+        let edit = if self.from_study {
+            self.compact.edit(ui, form, study)
+        } else {
+            self.draft.edit(ui, form)
+        };
+        self.invalidate(edit);
         let run = form.with_min_y(form.bottom() - 42.);
         if let Some(job) = &self.job {
             ui.ctx().request_repaint_after(Duration::from_millis(60));
@@ -196,7 +224,12 @@ impl Cash {
                 self.screen = Screen::Cancelled;
             }
         } else if matches!(self.screen, Screen::First) || button(ui, run, "Compare", Some(MINT)) {
-            match Job::start(ui.ctx().clone(), self.draft.clone()) {
+            let request = if self.from_study {
+                Request::Study(self.compact.clone())
+            } else {
+                Request::Quick(Box::new(self.draft.clone()))
+            };
+            match Job::start(ui.ctx().clone(), request) {
                 Ok(job) => {
                     self.job = Some(job);
                     self.screen = Screen::Running;
@@ -217,7 +250,11 @@ impl Cash {
             Screen::Ready(pair) if pair.rule.len() <= 27 => pair.rule.as_str(),
             _ => "How rake works",
         };
-        self.draft.preview(ui, board.shrink(14.), rule);
+        if self.from_study {
+            self.compact.preview(ui, board.shrink(14.), &self.screen);
+        } else {
+            self.draft.preview(ui, board.shrink(14.), rule);
+        }
         let summary = summary.shrink(14.);
         let detail = detail.shrink(14.);
         let (title, message, color) = match &mut self.screen {
@@ -234,10 +271,10 @@ impl Cash {
                     .as_ref()
                     .and_then(|job| *job.latest.lock().unwrap());
                 let progress = latest.map_or_else(
-                    || "Preparing the river tree…".into(),
+                    || "Preparing the game…".into(),
                     |(phase, p)| {
                         format!(
-                            "{phase}  ·  {} rounds  ·  {}% mean gain\n{:.1} s elapsed in this run",
+                            "{phase}  ·  Round {}  ·  {}% mean gain\nCheckpoint at {:.1} s in this run",
                             p.iterations,
                             number(p.mean_gain_pct),
                             p.seconds
@@ -251,6 +288,11 @@ impl Cash {
                 "Compare again to start from a fresh strategy.".into(),
                 GOLD,
             ),
+            _ if self.from_study => (
+                "Compare the same spot",
+                "Run two fresh Compact solves. Both players can adapt to the fee. Compare each seat’s expected value (EV) and what it could gain by changing its own strategy alone.\n\nThe target uses their mean gain as a percentage of the gross starting pot. Variable rake can prevent convergence.".into(),
+                MINT,
+            ),
             _ => (
                 "Inputs changed",
                 "Compare to solve this river with and without the fee.".into(),
@@ -259,6 +301,9 @@ impl Cash {
         };
         heading(ui, summary.min + vec2(0., 18.), title, 20., color);
         paragraph(ui, summary.with_min_y(summary.top() + 50.), message, TEXT);
+        if self.from_study {
+            return self.compact.guide(ui, detail);
+        }
         let tips = [
             (
                 "Set the river",
