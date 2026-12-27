@@ -32,6 +32,7 @@ pub enum Reason {
 pub struct Decision {
     pub street: Street,
     pub board: Vec<String>,
+    pub big_blind_cents: i64,
     pub pot_start_bb: f64,
     /// Smaller stack behind before any action on this street.
     pub stack_start_bb: f64,
@@ -70,6 +71,20 @@ pub struct Observed {
 }
 
 impl Decision {
+    // Two different cent amounts can collapse to the same f32 bet size.
+    pub(super) fn fits_solver_precision(&self) -> bool {
+        let exact =
+            |bb: f64| (bb - f64::from(bb as f32)).abs() * (self.big_blind_cents as f64) < 0.5;
+        [self.pot_start_bb, self.stack_start_bb, self.pot_before_bb]
+            .into_iter()
+            .all(exact)
+            && self
+                .line
+                .iter()
+                .chain([&self.observed])
+                .all(|step| exact(step.to_bb) && exact(step.amount_bb) && exact(step.to_call_bb))
+    }
+
     /// Request every prefix in Spot::lines so the caller can verify actual menu sizes.
     pub fn study_lines(&self) -> Option<Vec<Vec<String>>> {
         let mut lines = vec![Vec::new()];
@@ -92,7 +107,7 @@ impl Decision {
     /// A node echoes the requested line even if the solver chose a nearby size.
     pub fn matched_action(&self, nodes: &[NodeReport]) -> Option<usize> {
         let lines = self.study_lines()?;
-        if nodes.len() != lines.len() {
+        if nodes.len() != lines.len() || !self.fits_solver_precision() {
             return None;
         }
         let mut matched = None;
@@ -211,6 +226,7 @@ impl Review {
                 self.decisions.push(Decision {
                     street: frame.street,
                     board: frame.board.clone(),
+                    big_blind_cents: hand.big_blind,
                     pot_start_bb: bb(frame.pot_start),
                     stack_start_bb: bb(stack),
                     oop: identity(oop),

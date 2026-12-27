@@ -1,0 +1,10 @@
+{
+  "hand_index": 2,
+  "decision_index": 4,
+  "assumptions": {
+    "oop_range": "88,77,66,55",
+    "ip_range": "Q8s,KJs,AJs",
+    "target_exploitability": 0.1,
+    "threads": 1
+  }
+}
