@@ -143,7 +143,7 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
         );
     } else if name == "Bet sizes (% of pot)" {
         response.on_hover_text(
-            "Enter one or two sizes, like 50, 100. Later streets offer a half-pot bet. No raises.",
+            "Simple sizes apply to both seats. Enter one or two percentages, like 50, 100. Later streets use 50%. Open Advanced sizes for raises and separate menus.",
         );
     } else if name == "Community cards" {
         response.on_hover_text("Type 3, 4 or 5 cards. Suits are s, h, d or c. Use T for a ten.");
