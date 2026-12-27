@@ -1,18 +1,62 @@
 use super::{
+    fields::INLINE_BYTES,
     model::Setup,
     paint::*,
     store::{self, Saved},
 };
+use chop_solver::cards::{Card, card_name, parse_board};
 use eframe::egui::*;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct Shelf {
-    spots: Vec<Saved>,
+    spots: Vec<Row>,
     query: String,
     problem: Option<String>,
     dialog: Option<Dialog>,
     saved: Option<Instant>,
+}
+
+// Cache the bounded preview once per refresh, including for padded legacy
+// boards. Keep the full saved setup out of text layout and search.
+struct Row {
+    spot: Saved,
+    board: String,
+    cards: Vec<Card>,
+    amounts: String,
+    oversized: bool,
+}
+
+impl Row {
+    fn new(spot: Saved) -> Self {
+        let s = &spot.setup;
+        let cards = parse_board(&s.board).unwrap_or_default();
+        let board = if s.board.len() > INLINE_BYTES {
+            cards
+                .iter()
+                .copied()
+                .map(card_name)
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            s.board.clone()
+        };
+        let oversized = s.check_size().is_err();
+        let amounts = if oversized {
+            "Over 1 MiB · Shorten in Study".into()
+        } else if s.pot.len() + s.stack.len() > 128 {
+            "Open to see pot and stack".into()
+        } else {
+            format!("{} bb pot   ·   {} bb stack", s.pot.trim(), s.stack.trim())
+        };
+        Self {
+            spot,
+            cards,
+            board: board.to_lowercase(),
+            amounts,
+            oversized,
+        }
+    }
 }
 
 enum Action {
@@ -28,10 +72,14 @@ struct Dialog {
 impl Shelf {
     pub fn refresh(&mut self) {
         self.problem = None;
-        self.spots = store::load().unwrap_or_else(|error| {
-            self.problem = Some(error);
-            Vec::new()
-        });
+        self.spots = store::load()
+            .unwrap_or_else(|error| {
+                self.problem = Some(error);
+                Vec::new()
+            })
+            .into_iter()
+            .map(Row::new)
+            .collect();
     }
 
     pub fn save_button(&mut self, ui: &Ui, r: Rect) {
@@ -130,7 +178,7 @@ impl Shelf {
                     };
                     match result {
                         Ok(spots) => {
-                            self.spots = spots;
+                            self.spots = spots.into_iter().map(Row::new).collect();
                             self.problem = None;
                             if matches!(draft.action, Action::Save { .. }) {
                                 self.saved = Some(Instant::now());
@@ -186,10 +234,11 @@ impl Shelf {
         let mut open = None;
         ScrollArea::vertical().show(&mut child, |ui| {
             let mut matches = 0;
-            for spot in &self.spots {
+            for preview in &self.spots {
+                let spot = &preview.spot;
                 if !query.is_empty()
                     && !spot.name.to_lowercase().contains(&query)
-                    && !spot.setup.board.to_lowercase().contains(&query)
+                    && !preview.board.contains(&query)
                 {
                     continue;
                 }
@@ -203,20 +252,22 @@ impl Shelf {
                         rect(x, y, row.width(), 24.),
                         RichText::new(&spot.name).font(bold(17.)).color(TEXT),
                     );
-                    for (i, c) in spot.setup.cards().unwrap_or_default().iter().enumerate() {
+                    for (i, c) in preview.cards.iter().enumerate() {
                         card(ui, rect(x + i as f32 * 33., y + 31., 28., 40.), *c);
                     }
-                    let amounts = format!(
-                        "{} bb pot   ·   {} bb stack",
-                        spot.setup.pot.trim(),
-                        spot.setup.stack.trim()
-                    );
                     row_label(
                         ui,
                         rect(x, y + 80., row.width() - 94., 20.),
-                        RichText::new(amounts).size(13.).color(MUTED),
+                        RichText::new(&preview.amounts)
+                            .size(13.)
+                            .color(if preview.oversized { GOLD } else { MUTED }),
                     );
-                    if !busy && button(ui, rect(row.right() - 88., y + 25., 88., 32.), "Open", None)
+                    let action = if preview.oversized {
+                        "Edit copy"
+                    } else {
+                        "Open"
+                    };
+                    if !busy && button(ui, rect(row.right() - 88., y + 25., 88., 32.), action, None)
                     {
                         open = Some(spot.setup.clone());
                     }
