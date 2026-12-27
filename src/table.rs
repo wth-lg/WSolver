@@ -2,6 +2,7 @@
 //! use the same integer tick. A terminal closes preflop, even with chips behind.
 //! Supply ranks from a runout to settle it. There is no postflop play or rake.
 
+pub mod deals;
 mod settlement;
 pub use settlement::Settlement;
 
