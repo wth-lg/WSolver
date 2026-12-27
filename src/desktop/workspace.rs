@@ -272,7 +272,8 @@ impl Workspace {
             }
         } else {
             status(ui, status_area, state);
-            self.shelf.save_button(ui, save);
+            let reopened = matches!(state, State::Ready(s) if s.study.reopened);
+            self.shelf.save_button(ui, save, reopened);
         }
     }
 }
@@ -374,9 +375,6 @@ fn status(ui: &Ui, area: Rect, state: &State) {
     };
     heading(ui, title + vec2(21., 0.), outcome, 13., col);
     label(ui, title + vec2(21., 18.), &gap, 13., TEXT);
-    if study.reopened {
-        right(ui, end - vec2(27., 0.), "Reopened", 12., MINT);
-    }
     p.add(Shape::line(
         vec![
             end - vec2(19., 2.),

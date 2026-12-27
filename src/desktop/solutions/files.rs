@@ -6,8 +6,10 @@ use super::super::{
     store::{self, Saved},
 };
 use chop_solver::cards::Card;
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::OpenOptionsExt;
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io::{ErrorKind, Read, Write},
@@ -182,7 +184,7 @@ pub(super) fn delete(entry: &Entry) -> Result<Vec<Entry>, String> {
     Ok(scan(&dir))
 }
 
-pub(crate) fn save(saved: Saved, solved: &Solved) -> Result<(), String> {
+pub(super) fn save(saved: Saved, solved: &Solved) -> Result<(), String> {
     if !store::valid_name(&saved.name) {
         return Err("Enter a name of up to 64 characters.".into());
     }

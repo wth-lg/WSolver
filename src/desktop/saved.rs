@@ -77,6 +77,7 @@ struct Dialog {
 
 impl Shelf {
     pub fn refresh(&mut self) {
+        self.saved = None;
         self.problem = None;
         self.spots = store::load()
             .unwrap_or_else(|error| {
@@ -88,7 +89,7 @@ impl Shelf {
             .collect();
     }
 
-    pub fn save_button(&mut self, ui: &Ui, r: Rect) {
+    pub fn save_button(&mut self, ui: &Ui, r: Rect, reopened: bool) {
         if button(ui, r, "Save spot", Some(MINT)) {
             self.saved = None;
             self.dialog = Some(Dialog {
@@ -105,7 +106,11 @@ impl Shelf {
             if !remaining.is_zero() {
                 right(ui, r.left_center() - vec2(12., 0.), "Saved", 14., MINT);
                 ui.ctx().request_repaint_after(remaining);
+                return;
             }
+        }
+        if reopened {
+            right(ui, r.left_center() - vec2(9., 0.), "Reopened", 13., MINT);
         }
     }
 
@@ -136,11 +141,21 @@ impl Shelf {
             )
             .backdrop_color(Color32::from_black_alpha(185))
             .show(ctx, |ui| {
-                let extra = if matches!(draft.action, Action::Save { .. }) { 88. } else { 0. };
+                let extra = if matches!(draft.action, Action::Save { .. }) {
+                    92.
+                } else {
+                    0.
+                };
                 let height = extra + if draft.error.is_some() { 246. } else { 186. };
                 if self.saving.is_some() {
                     let (_, r) = ui.allocate_space(vec2(422., 64.));
-                    heading(ui, r.left_top()+vec2(0., 28.), "Saving solution on this Mac…", 19., MINT);
+                    heading(
+                        ui,
+                        r.left_top() + vec2(0., 28.),
+                        "Saving solution on this Mac…",
+                        19.,
+                        MINT,
+                    );
                     return false;
                 }
                 let (_, r) = ui.allocate_space(vec2(422., height));
@@ -148,7 +163,11 @@ impl Shelf {
                 let y = r.top();
                 let mut enter = false;
                 let (action, accent) = match &mut draft.action {
-                    Action::Save { name, focus, include } => {
+                    Action::Save {
+                        name,
+                        focus,
+                        include,
+                    } => {
                         heading(ui, pos2(x, y + 12.), "Save to Library", 23., TEXT);
                         label(
                             ui,
@@ -167,21 +186,10 @@ impl Shelf {
                         if std::mem::take(focus) {
                             ui.memory_mut(|m| m.request_focus(id));
                         }
-                        let option=rect(x,y+132.,r.width(),32.);
-                        if study.is_some() {
-                            if ui.put(option, Checkbox::new(include, RichText::new("Include solved results").font(bold(15.)).color(TEXT))).changed(){
-                                draft.error=None;
-                            }
-                        } else {
-                            *include=false;
-                            label(ui,option.left_center(),"Solve this spot to include results.",15.,MUTED);
+                        let area = rect(x, y + 132., r.width(), 32.);
+                        if solution_option(ui, area, include, study) {
+                            draft.error = None;
                         }
-                        let note=if *include {
-                            "Save this decision and its strategy in Saved solutions on this Mac. Reopen without solving again."
-                        } else {
-                            "Save the setup in Saved spots. Opening it runs a new solve."
-                        };
-                        paragraph(ui,rect(x,y+168.,r.width(),46.),note,MUTED);
                         (if *include { "Save solution" } else { "Save" }, MINT)
                     }
                     Action::Delete(spot) => {
@@ -199,7 +207,12 @@ impl Shelf {
                     }
                 };
                 if let Some(message) = &draft.error {
-                    paragraph(ui, rect(x, y + 134. + extra, r.width(), 60.), message, CORAL);
+                    paragraph(
+                        ui,
+                        rect(x, y + 134. + extra, r.width(), 60.),
+                        message,
+                        CORAL,
+                    );
                 }
                 if button(
                     ui,
@@ -221,15 +234,19 @@ impl Shelf {
                             Err("Name too long. Shorten it to 64 characters or fewer.".into())
                         }
                         Action::Save { name, include, .. } => {
-                            let saved=Saved {name:name.trim().into(),setup:setup.clone()};
+                            let saved = Saved {
+                                name: name.trim().into(),
+                                setup: setup.clone(),
+                            };
                             if *include {
-                                let Some(study)=study else {return false};
-                                self.saving=Some(solutions::save(ctx,saved,study.solved.clone()));
+                                let Some(study) = study else { return false };
+                                self.saving =
+                                    Some(solutions::save(ctx, saved, study.solved.clone()));
                                 ctx.request_repaint();
                                 return false;
                             }
                             store::save(saved)
-                        },
+                        }
                         Action::Delete(spot) => store::delete(spot),
                     };
                     match result {
@@ -367,7 +384,49 @@ impl Shelf {
     }
 }
 
-fn row_label(ui: &mut Ui, r: Rect, text: RichText) {
+fn solution_option(ui: &mut Ui, area: Rect, include: &mut bool, study: Option<&Study>) -> bool {
+    let mut changed = false;
+    if study.is_some() {
+        let mut row = ui.new_child(
+            UiBuilder::new()
+                .max_rect(area)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        row.spacing_mut().icon_width = 19.;
+        row.visuals_mut().widgets.inactive.fg_stroke = Stroke::new(2., MINT);
+        let title = RichText::new("Include solved results")
+            .font(bold(15.))
+            .color(TEXT);
+        changed = row.checkbox(include, title).changed();
+    } else {
+        *include = false;
+        label(
+            ui,
+            area.left_center(),
+            "Solve this spot to include results.",
+            15.,
+            MUTED,
+        );
+    }
+    let note = match study {
+        Some(s) if *include && s.stopped != wsolver::Stop::Target => {
+            "This solve missed its target. Save the provisional strategy on this Mac and reopen it as is."
+        }
+        Some(_) if *include => {
+            "Store the setup and strategy in Saved solutions on this Mac. Reopen here without solving again."
+        }
+        _ => "Save the setup in Saved spots. Opening it runs a new solve.",
+    };
+    paragraph(
+        ui,
+        Rect::from_min_size(area.left_bottom() + vec2(0., 4.), vec2(area.width(), 46.)),
+        note,
+        MUTED,
+    );
+    changed
+}
+
+pub(super) fn row_label(ui: &mut Ui, r: Rect, text: RichText) {
     ui.new_child(
         UiBuilder::new()
             .max_rect(r)
