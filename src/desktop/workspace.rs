@@ -1,4 +1,5 @@
 mod equity;
+mod flops;
 mod home;
 mod review;
 mod tools;
@@ -24,6 +25,8 @@ pub struct Workspace {
     page: Page,
     shelf: Shelf,
     solutions: Option<solutions::View>,
+    flops: Option<flops::Browser>,
+    browsing: bool,
     equity: Option<equity::Calculator>,
     review: Option<review::Table>,
     tools: Option<tools::Tools>,
@@ -95,6 +98,13 @@ impl eframe::App for Desk {
             Page::Library => {
                 if let Some(view) = &mut self.workspace.solutions {
                     view.show(ui, body, busy || self.report.is_some(), &mut self.limits);
+                } else if self.workspace.browsing {
+                    open = self
+                        .workspace
+                        .flops
+                        .get_or_insert_default()
+                        .show(ui, body, gap, &self.setup, busy || self.report.is_some())
+                        .map(|setup| (setup, None));
                 } else {
                     open = library::show(ui, body, &mut self.workspace.shelf, busy);
                 }
@@ -252,6 +262,15 @@ impl Workspace {
                 MUTED,
             );
         } else if self.page == Page::Library {
+            let browse = if self.browsing {
+                "Guides & spots"
+            } else {
+                "Flop reports"
+            };
+            if button(ui, rect(r.right() - 316., y - 18., 136., 36.), browse, None) {
+                self.solutions = None;
+                self.browsing = !self.browsing;
+            }
             let title = if self.solutions.is_some() {
                 "Guides & spots"
             } else {
@@ -263,6 +282,7 @@ impl Workspace {
                 title,
                 Some(MINT),
             ) {
+                self.browsing = false;
                 self.solutions = if self.solutions.is_some() {
                     None
                 } else {

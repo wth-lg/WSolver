@@ -166,7 +166,10 @@ impl Filter {
 
     fn refresh(&mut self, records: &[Record]) {
         let query = self.query.trim().to_lowercase();
-        let number = query.strip_prefix('#').unwrap_or(&query);
+        let id_query = query
+            .strip_prefix('#')
+            .unwrap_or(&query)
+            .to_ascii_uppercase();
         let cards = query.split_whitespace().collect::<String>();
         self.hits.clear();
         self.reset_scroll = true;
@@ -175,7 +178,7 @@ impl Filter {
                 && !record
                     .id
                     .as_ref()
-                    .is_some_and(|id| !number.is_empty() && id.contains(number))
+                    .is_some_and(|id| !id_query.is_empty() && id.contains(&id_query))
                 && !key.table.contains(&query)
                 && !key.holding.split_ascii_whitespace().any(|s| s == cards)
             {
