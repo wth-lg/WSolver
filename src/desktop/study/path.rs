@@ -21,30 +21,8 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
     right(ui, pos2(r.right(), y + 13.), amounts, 13., MUTED);
 
     let start = ["Flop start", "Turn start", "River start"][session.study.board.len() - 3];
-    let mut left = x;
-    for (depth, (index, name)) in std::iter::once((0, start))
-        .chain(node.path.iter().map(|(i, s)| (*i, s.as_str())))
-        .enumerate()
-    {
-        if index != 0 {
-            label(ui, pos2(left + 6., y + 45.), "›", 19., MUTED);
-            left += 20.;
-        }
-        if index == session.node {
-            heading(ui, pos2(left, y + 45.), name, 14., MINT);
-        } else {
-            let w = ui
-                .painter()
-                .layout_no_wrap(name.into(), bold(14.), TEXT)
-                .size()
-                .x
-                + 18.;
-            if button(ui, rect(left, y + 31., w, 28.), name, None) {
-                focus_after_key(ui, ("follow", node.path[depth].0));
-                return Some(index);
-            }
-            left += w;
-        }
+    if let Some(index) = trail(ui, rect(x, y + 31., r.width(), 28.), start, node) {
+        return Some(index);
     }
 
     let step = (r.width() + 8.) / native.choices.len() as f32;
@@ -53,7 +31,9 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
         let area = rect(x + i as f32 * step, y + 69., step - 8., 44.);
         let a = &node.actions[i];
         let (mut name, color) = action(a, i);
-        if !matches!(a.kind, Kind::Check | Kind::Fold) && name.len() <= 10 {
+        if a.kind == Kind::Raise {
+            name = format!("Raise to {} bb", chips(a.amount));
+        } else if !matches!(a.kind, Kind::Check | Kind::Fold) {
             name.push_str(" bb");
         }
         let outcome = match choice.next {
@@ -62,8 +42,7 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
             }
             Next::Decision(child) => {
                 if follow(ui, area, &name, color, child) {
-                    let parent = node.path.last().map_or(start, |(_, name)| name.as_str());
-                    focus_after_key(ui, parent);
+                    focus_after_key(ui, ("step", session.node));
                     return Some(child);
                 }
                 continue;
@@ -80,13 +59,91 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
             fit(ui, &name, 14., area.width() - 8.),
             color,
         );
+        let outcome_font = fit(ui, &outcome, 12., area.width() - 6.);
+        let outcome = if outcome_font.size < 10.5 {
+            ui.interact(area, ui.make_persistent_id(("outcome", i)), Sense::hover())
+                .on_hover_text(&outcome);
+            outcome
+                .replace("Next street", "Next")
+                .replace("Showdown", "Final")
+        } else {
+            outcome
+        };
         ui.painter().text(
             area.center() + vec2(0., 9.),
             Align2::CENTER_CENTER,
-            outcome,
-            FontId::proportional(12.),
+            &outcome,
+            fit(ui, &outcome, 12., area.width() - 6.),
             MUTED,
         );
+    }
+    None
+}
+
+fn trail<'a>(ui: &Ui, r: Rect, start: &'a str, node: &'a Decision) -> Option<usize> {
+    let steps = std::iter::once((0, start)).chain(node.path.iter().map(|(i, s)| (*i, s.as_str())));
+    let width = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.into(), bold(14.), TEXT)
+            .size()
+            .x
+    };
+    let compact = steps.clone().map(|(_, name)| width(name)).sum::<f32>()
+        + 38. * node.path.len() as f32
+        > r.width();
+    let short = |name: &'a str| {
+        if !compact {
+            name
+        } else if name == start {
+            "Start"
+        } else {
+            name.split_once(' ').map_or(name, |(_, action)| action)
+        }
+    };
+    let gap = if compact { 12. } else { 20. };
+    let total = steps
+        .clone()
+        .map(|(_, name)| width(short(name)))
+        .sum::<f32>()
+        + (gap + 18.) * node.path.len() as f32;
+    let scale = (r.width() / total).min(1.);
+    let mut left = r.left();
+    for (depth, (index, name)) in steps.clone().enumerate() {
+        let text = short(name);
+        if index != 0 {
+            label(ui, pos2(left + 2., r.center().y), "›", 16., MUTED);
+            left += gap * scale;
+        }
+        let Some((next, _)) = node.path.get(depth) else {
+            heading(ui, pos2(left, r.center().y), text, 14. * scale, MINT);
+            break;
+        };
+        let area = rect(left, r.top(), (width(text) + 18.) * scale, r.height());
+        let response = hit(ui, area, ("step", index));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+        let hot = response.hovered() || response.has_focus();
+        ui.painter().rect_filled(area, 8, rgb(34, 44, 60));
+        outline(ui, area, 8, if hot { MUTED } else { LINE });
+        ui.painter().text(
+            area.center(),
+            Align2::CENTER_CENTER,
+            text,
+            bold(14. * scale),
+            TEXT,
+        );
+        if response.clicked() {
+            focus_after_key(ui, ("follow", *next));
+            return Some(index);
+        }
+        left = area.right();
+    }
+    if compact {
+        let full = steps
+            .map(|(_, name)| name)
+            .collect::<Vec<_>>()
+            .join("  ›  ");
+        ui.interact(r, ui.make_persistent_id("full path"), Sense::hover())
+            .on_hover_text(full);
     }
     None
 }
@@ -101,6 +158,7 @@ fn focus_after_key(ui: &Ui, target: impl AsIdSalt) {
 
 fn follow(ui: &Ui, area: Rect, name: &str, color: Color32, child: usize) -> bool {
     let pressed = hit(ui, area, ("follow", child));
+    pressed.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let hot = pressed.hovered() || pressed.has_focus();
     ui.painter().rect_filled(
         area,
@@ -117,11 +175,17 @@ fn follow(ui: &Ui, area: Rect, name: &str, color: Color32, child: usize) -> bool
             PANEL.lerp_to_gamma(color, 0.54)
         },
     );
+    let mut text = name.to_owned();
+    if fit(ui, name, 15., area.width() - 34.).size < 12.
+        && let Some(n) = name.find(|c: char| c.is_ascii_digit())
+    {
+        text = format!("{}\n{}", name[..n].trim_end(), &name[n..]);
+    }
     ui.painter().text(
         area.center() - vec2(6., 0.),
         Align2::CENTER_CENTER,
-        name,
-        fit(ui, name, 15., area.width() - 34.),
+        &text,
+        fit(ui, &text, 15., area.width() - 34.),
         color,
     );
     label(ui, area.right_center() - vec2(20., 1.), "›", 22., color);
