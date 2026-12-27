@@ -449,7 +449,7 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
             color,
         );
         let ev = bb(hand.ev[i].into());
-        let mix = reach(hand.frequency[i]);
+        let mix = hand_mix(hand.frequency[i]);
         let values = if dense {
             format!("{ev} bb\n{mix}")
         } else {
@@ -490,6 +490,14 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
         13.,
         MUTED,
     );
+}
+
+fn hand_mix(frequency: f32) -> String {
+    if frequency > 0.999 && frequency < 1. {
+        ">99.9%".into()
+    } else {
+        reach(frequency)
+    }
 }
 
 // Keep small measured differences visible in both action EVs and the total.
