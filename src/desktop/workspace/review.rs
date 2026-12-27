@@ -1,13 +1,17 @@
-//! Review owns the current import and never writes to the Study setup or shelf.
+//! Review keeps the import in memory. Only a confirmed public setup leaves this page.
 mod filter;
 mod grading;
 mod import;
 mod replay;
 mod results;
 mod session;
+mod study;
 
 use crate::{
-    desktop::{model::chips, paint::*},
+    desktop::{
+        model::{Setup, chips},
+        paint::*,
+    },
     history::{
         self, Hand, Outcome, Record, Street,
         analysis::Request,
@@ -100,7 +104,14 @@ impl Table {
         self.source == Source::Examples && self.selected == example().hand_index
     }
 
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, bar: Rect) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        gap: f32,
+        bar: Rect,
+        study_busy: bool,
+    ) -> Option<Setup> {
         self.import(ui, bar);
         self.session(ui, bar);
         // A rejected drop opens the import dialog even with filters open.
@@ -137,7 +148,7 @@ impl Table {
                 self.first();
                 ui.ctx().request_repaint();
             }
-            return;
+            return None;
         }
         let record = &self.hands[self.selected];
         let hand = match &record.outcome {
@@ -163,7 +174,7 @@ impl Table {
                     "Include the full English PokerStars or PokerCraft USD cash hand and summary. Other hands in this batch remain available.",
                     MUTED,
                 );
-                return;
+                return None;
             }
         };
         let review = record
@@ -191,9 +202,10 @@ impl Table {
             ui.ctx().request_repaint();
         }
         panel(ui, right);
-        self.grade.show(
+        let area = right.shrink(16.);
+        let offer = self.grade.show(
             ui,
-            right.shrink(16.),
+            area,
             hand,
             review,
             filter::Hit {
@@ -201,7 +213,8 @@ impl Table {
                 cursor: self.cursor,
             },
             &mut self.queue,
-        );
+        )?;
+        offer.show(ui, area, study_busy)
     }
 
     fn list(&mut self, ui: &mut Ui, r: Rect) {
