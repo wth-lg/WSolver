@@ -223,15 +223,29 @@ impl Editor {
                     changed = true;
                 }
             }
-            paragraph(
-                ui,
-                rect(x, y + 368., r.width(), 80.),
-                "50 bets half the pot. Use geo to bet the same pot fraction on each street and go all-in by the river.\n\
-                 2.5x multiplies their total. 40% adds 40% of the pot after calling. 27bb sets your street total.\n\
-                 All-in adds a shove. Sizes reaching the threshold of chips behind become shoves. Equal sizes merge.\n\
-                 Raises below the last increase drop out unless all-in. Separate sizes with commas or leave a list blank.",
-                MUTED,
-            );
+            let guide = [
+                (
+                    "Bets",
+                    "50 or 50% means half the pot. 9bb is fixed. Mix sizes with commas or leave a list blank.",
+                ),
+                (
+                    "geo",
+                    "Use on each remaining street to bet the same fraction of the pot and go all-in by the river.",
+                ),
+                (
+                    "Raises",
+                    "2.5 or 2.5x multiplies their total. 40% adds 40% of the pot after calling. 27bb sets your street total.",
+                ),
+                (
+                    "Limits",
+                    "At the stack threshold, sizes become shoves. Equal sizes merge. Match the last increase or go all-in.",
+                ),
+            ];
+            for (i, (title, detail)) in guide.iter().enumerate() {
+                let row = pos2(x, y + 376. + 18. * i as f32);
+                heading(ui, row, title, 14., TEXT);
+                label(ui, row + vec2(68., 0.), detail, 14., MUTED);
+            }
         } else {
             heading(ui, pos2(x, y + 102.), "One menu for both seats", 20., TEXT);
             paragraph(
@@ -291,14 +305,14 @@ fn seat(ui: &mut Ui, r: Rect, sizes: &mut Sizes, i: usize) -> bool {
     changed |= super::field(
         ui,
         rect(x, y + 78., w, 36.),
-        "Bets   ·   50 or 50%, 9bb, geo",
+        "Bets   ·   50, 9bb, geo",
         &mut sizes.bets,
         false,
     );
     changed |= super::field(
         ui,
         rect(x, y + 148., w, 36.),
-        "Raises   ·   2.5 or 2.5x, 40%, 27bb",
+        "Raises   ·   2.5x, 40%, 27bb",
         &mut sizes.raises,
         false,
     );
