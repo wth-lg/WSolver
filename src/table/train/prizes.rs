@@ -132,6 +132,10 @@ impl Prizes {
         })
     }
 
+    pub(super) fn spread(&self) -> f64 {
+        self.payouts[0]
+    }
+
     pub(super) fn baseline(&self) -> Vec<f64> {
         self.before.iter().map(|v| v + self.floor).collect()
     }

@@ -1,13 +1,14 @@
-//! Compact information sets and terminal ticks for a finite street game.
+//! Compact information sets and terminal values for a finite street game.
 //! Each betting node owns separate rows. Only the actor's combo and visible
 //! board split them. At a best response sum over each row's scenarios before
 //! choosing an action. Accumulate a strategy sum once per row.
 //!
 //! Selected boards condition even preflop play. [Plan::solve] trains only
-//! this finite game, with no rake or tournament adjustments.
+//! this finite game for chips. [Plan::solve_prizes] uses expected prize
+//! changes on a single tournament table. Neither game charges rake.
 
 mod solve;
-pub use solve::{Hand, Report};
+pub use solve::{Hand, PrizeReport, Report};
 
 use super::plan::STACK;
 use crate::table::{
@@ -195,12 +196,16 @@ impl<'a> Plan<'a> {
     /// Unweighted net ticks relative to original stacks in seat order.
     /// Returns None for a decision or invalid index.
     pub fn net(&self, node: usize, scenario: usize) -> Option<&[i64]> {
+        Some(&self.net[self.payoff(node, scenario)?])
+    }
+
+    fn payoff(&self, node: usize, scenario: usize) -> Option<Range<usize>> {
         let Entry::Leaf(base) = *self.nodes.get(node)? else {
             return None;
         };
         let n = self.tree.root().committed().len();
         let start = (base + *self.order.get(scenario)? as usize) * n;
-        Some(&self.net[start..start + n])
+        Some(start..start + n)
     }
 
     /// Use a complete result of [crate::table::deals::streets::exact].
