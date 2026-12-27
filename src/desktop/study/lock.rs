@@ -157,7 +157,7 @@ impl Lab {
                 label(
                     ui,
                     min + vec2(0., 44.),
-                    "Each rule sets one mix per hand. Pins stay here. Study is unchanged.",
+                    "One mix for every hand in a rule. Nothing is saved or applied to Study.",
                     14.,
                     MUTED,
                 );
@@ -270,7 +270,13 @@ fn start(
         let answer = Tree::new(spot).and_then(|tree| match method {
             Method::Native => tree.solve(),
             Method::Compact(info) => {
-                tree.solve_compact(info.schedule, info.requested, &stop, |_| {})
+                tree.solve_compact(info.schedule, info.requested, &stop, |_| {}).map_err(|e| {
+                    if e.ends_with("above max_memory_mb") {
+                        "Separate runouts exceed this memory limit. Narrow the ranges or raise Memory in Solve settings, then solve Study again.".to_owned()
+                    } else {
+                        e
+                    }
+                })
             }
         });
         let _ = tx.send(answer);

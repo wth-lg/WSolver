@@ -1,5 +1,7 @@
 use super::*;
+use crate::desktop::model::schedule_name;
 use chop_solver::solve::ComboReport;
+use wsolver::postflop::sharing::Mode;
 use wsolver::{Solution, Stop};
 
 pub(super) fn live(c: &ComboReport) -> bool {
@@ -29,11 +31,63 @@ fn status(ui: &Ui, at: Pos2, name: &str, result: &Solution) {
     label(ui, at, format!("{name} gap   {gap}% pot"), 14., TEXT);
     label(
         ui,
-        at + vec2(232., 0.),
+        at + vec2(258., 0.),
         format!("{stop}   ·   {}", iterations(result.iterations)),
         14.,
         color,
     );
+}
+
+fn storage(original: &Solved, locked: Option<&Solved>) -> String {
+    let Method::Compact(info) = original.method() else {
+        return "Native   ·   Unlocked hands can adjust to your rules.".into();
+    };
+    let name = schedule_name(info.schedule);
+    let Some(result) = locked else {
+        return format!(
+            "Compact · {name}   ·   Locks keep runouts separate and can use more memory."
+        );
+    };
+    let use_of = |s: &Solved| {
+        let kind = match s.method() {
+            Method::Compact(data) if data.storage == Mode::Suits => "shared",
+            _ => "separate",
+        };
+        format!("{:.2} {kind}", s.estimate().total_mb)
+    };
+    format!(
+        "Compact · {name}   ·   Est. MiB   ·   Original {}   ·   With rules {}",
+        use_of(original),
+        use_of(result)
+    )
+}
+
+// Rule::lock writes an exact comma-separated list of physical hands.
+fn forced_cost(solved: &Solved, node: usize, hand: &ComboReport) -> Option<String> {
+    let line = &solved.tree().decisions()[node].line;
+    let forced = solved.tree().spot().locks.iter().any(|lock| {
+        &lock.line == line
+            && lock
+                .hands
+                .as_ref()
+                .is_some_and(|s| s.split(',').any(|h| h == hand.cards))
+    });
+    if !forced {
+        return None;
+    }
+    let best = hand.ev.iter().flatten().copied().reduce(f32::max)?;
+    let loss: f64 = hand
+        .ev
+        .iter()
+        .zip(&hand.strategy)
+        .map(|(ev, &p)| (f64::from(best) - f64::from(ev.unwrap())) * f64::from(p))
+        .sum();
+    let cost = if loss > 0. && loss < 0.001 {
+        "<0.001".into()
+    } else {
+        format!("{loss:.3}")
+    };
+    Some(format!("Forced mix cost vs best action   {cost} bb"))
 }
 
 pub(super) struct Selection {
@@ -75,7 +129,7 @@ impl Selection {
         let y = r.top();
         let original = study.solved.solution();
         let locked = match phase {
-            Phase::Ready(solved) => Some(solved.solution()),
+            Phase::Ready(solved) => Some(solved.as_ref()),
             _ => None,
         };
         heading(ui, pos2(x, y + 17.), "Compare decisions", 20., TEXT);
@@ -118,12 +172,13 @@ impl Selection {
             }
         }
         let before = live(current).then_some(current);
-        let after = locked.and_then(|result| {
-            result.nodes[self.decision]
+        let changed = locked.and_then(|s| {
+            s.solution().nodes[self.decision]
                 .combos
                 .iter()
-                .find(|c| c.cards == current.cards && live(c))
+                .find(|c| c.cards == current.cards)
         });
+        let after = changed.filter(|c| live(c));
         label(
             ui,
             pos2(x, y + 95.),
@@ -135,18 +190,34 @@ impl Selection {
             14.,
             MUTED,
         );
-        let note = match (before, locked, after) {
-            (None, Some(_), None) => "Unreachable or no EV in both",
-            (None, _, _) => "Unreachable or no EV in original",
-            (_, Some(_), None) => "Unreachable or no EV with lock",
+        let note = match (before, changed, after) {
+            (_, Some(c), None) if c.reach <= 0. => "With rules · This hand never reaches this line",
+            (_, Some(_), None) if matches!(study.solved.method(), Method::Compact(_)) => {
+                "With rules · No compatible opponent here"
+            }
+            (_, Some(_), None) => "With rules · Action values unavailable",
+            (None, _, _) => "Original · Hand unreachable or EV unavailable",
+            (_, None, _) if locked.is_some() => "With rules · Hand unavailable",
             _ => "",
         };
+        let edge = pos2(r.right() - 9., y + 95.);
         if !note.is_empty() {
-            right(ui, pos2(r.right() - 9., y + 95.), note, 14., GOLD);
+            right(ui, edge, note, 14., GOLD);
+        } else if let (Some(result), Some(hand)) = (locked, after)
+            && let Some(cost) = forced_cost(result, self.decision, hand)
+        {
+            right(ui, edge, cost, 14., TEXT);
         }
         let heading = if count == 0 { "With lock" } else { "With pins" };
         table(ui, pos2(x, y + 126.), node, before, after, heading);
 
+        label(
+            ui,
+            pos2(x, y + 355.),
+            storage(&study.solved, locked),
+            14.,
+            TEXT,
+        );
         let spot = study.solved.tree().spot();
         let time = spot
             .max_seconds
@@ -154,18 +225,19 @@ impl Selection {
             .unwrap_or_default();
         label(
             ui,
-            pos2(x, y + 357.),
+            pos2(x, y + 377.),
             format!(
-                "Target {}% pot   ·   Up to {}{time}",
+                "Target {}% pot   ·   Up to {}{time}   ·   {} MiB limit",
                 chips(spot.target_exploitability),
-                iterations(spot.max_iterations)
+                iterations(spot.max_iterations),
+                spot.max_memory_mb
             ),
             13.,
             MUTED,
         );
-        let bottom = pos2(x, y + 384.);
+        let bottom = pos2(x, y + 400.);
         status(ui, bottom, "Original", original);
-        let second = bottom + vec2(0., 26.);
+        let second = bottom + vec2(0., 23.);
         match phase {
             Phase::Draft => label(
                 ui,
@@ -198,18 +270,22 @@ impl Selection {
             ),
             Phase::Failed(message) => paragraph(
                 ui,
-                rect(second.x, second.y - 9., r.width(), 38.),
+                rect(second.x, second.y - 9., r.width(), 66.),
                 message,
                 CORAL,
             ),
             Phase::Ready(solved) => status(ui, second, "Constrained", solved.solution()),
         }
-        paragraph(
-            ui,
-            rect(x, y + 442., r.width(), 50.),
-            "Unlocked hands can adjust. The new gap covers only play allowed by the locks. Frequency changes are in percentage points (pp).",
-            MUTED,
-        );
+        if !matches!(phase, Phase::Failed(_)) {
+            let help = if after.is_none() && changed.is_some() {
+                "Both hands must reach this line without sharing a card. A dash means there is no value to compare. Try an earlier decision."
+            } else if locked.is_some() {
+                "The gap counts only changes your rules allow. EV estimates each choice here, even a forbidden one. pp = percentage points."
+            } else {
+                "Back to Study discards the result. Pins stay until you choose Clear all in Pinned rules or open a new study."
+            };
+            paragraph(ui, rect(x, y + 447., r.width(), 45.), help, MUTED);
+        }
     }
 }
 
@@ -298,11 +374,18 @@ fn table(
             }
         }
         if let (Some(a), Some(b)) = (before, after) {
-            pair(
-                2,
-                format!("{:+.2} pp", (b.strategy[i] - a.strategy[i]) * 100.),
-                value(b.ev[i].unwrap() - a.ev[i].unwrap(), true),
-            );
+            let delta = (b.strategy[i] - a.strategy[i]) * 100.;
+            let change = if delta != 0. && delta.abs() < 0.005 {
+                if delta < 0. {
+                    "down <0.01 pp"
+                } else {
+                    "up <0.01 pp"
+                }
+                .into()
+            } else {
+                format!("{delta:+.2} pp")
+            };
+            pair(2, change, value(b.ev[i].unwrap() - a.ev[i].unwrap(), true));
         } else {
             pair(2, "—".into(), "—".into());
         }
