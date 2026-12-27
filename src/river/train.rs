@@ -65,16 +65,26 @@ impl State {
         let reach = &self.reach[player];
         let n = reach.len();
         let uniform = n as f64 / source.len() as f64;
-        for (i, &weight) in reach.iter().enumerate() {
-            let total: f64 = source[i..].iter().step_by(n).map(|v| v.max(0.)).sum();
-            for k in (i..source.len()).step_by(n) {
-                let p = if total > 0. {
-                    source[k].max(0.) / total
+        let totals = &mut self.value[player];
+        totals.fill(0.);
+        for row in source.chunks_exact(n) {
+            for (total, &x) in totals.iter_mut().zip(row) {
+                *total += x.max(0.);
+            }
+        }
+        for ((row, policy), branch) in source
+            .chunks_exact(n)
+            .zip(self.policy.chunks_exact_mut(n))
+            .zip(self.branch.chunks_exact_mut(n))
+        {
+            for i in 0..n {
+                let p = if totals[i] > 0. {
+                    row[i].max(0.) / totals[i]
                 } else {
                     uniform
                 };
-                self.policy[k] = p;
-                self.branch[k] = (f64::from(weight) * p) as f32;
+                policy[i] = p;
+                branch[i] = (f64::from(reach[i]) * p) as f32;
             }
         }
     }
@@ -126,19 +136,24 @@ impl State {
 }
 
 impl Trainer {
-    // Tree order visits each parent before its children.
-    pub(super) fn forward(&mut self, average: bool) {
+    // A seat's policy and reach depend only on its own regrets and ancestors.
+    pub(super) fn forward(&mut self, seat: usize, average: bool) {
         for d in self.tree.decisions() {
             let (prior, rest) = self.states.split_at_mut(d.index + 1);
             let s = &mut prior[d.index];
             let p = d.player;
-            s.choose(p, average);
+            if seat == p {
+                s.choose(p, average);
+            }
             let n = s.reach[p].len();
             for (c, branch) in d.choices.iter().zip(s.branch.chunks_exact(n)) {
                 if let Next::Decision(child) = c.next {
                     let next = &mut rest[child - d.index - 1];
-                    next.reach[p].copy_from_slice(branch);
-                    next.reach[1 - p].copy_from_slice(&s.reach[1 - p]);
+                    next.reach[seat].copy_from_slice(if seat == p {
+                        branch
+                    } else {
+                        &s.reach[seat]
+                    });
                     next.committed = s.committed;
                     next.committed[p] = c.action.amount;
                 }
@@ -166,6 +181,10 @@ impl Trainer {
                         out.copy_from_slice(&rest[child - d.index - 1].value[hero])
                     }
                     Next::Fold | Next::Showdown => {
+                        if c.next == Next::Fold && player == hero && s.committed[hero] == 0. {
+                            out.fill(0.);
+                            continue;
+                        }
                         let mut terminal = Terminal::new(self.tree.spot().pot, s.committed);
                         terminal.committed[player] = c.action.amount;
                         terminal.folder = (c.next == Next::Fold).then_some(player);
