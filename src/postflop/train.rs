@@ -1,0 +1,310 @@
+mod walk;
+
+use super::{
+    Layout,
+    update::{self, Schedule},
+};
+use crate::{
+    Spot, Stop,
+    equity::{runouts::Runouts, sweep::Board},
+};
+use chop_solver::{
+    cards::{card_name, parse_board},
+    range::parse_range,
+};
+use std::{
+    fmt::Write,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
+};
+use walk::Pass;
+
+/// One complete average-profile measurement. All pairs are OOP, IP.
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    pub iterations: u32,
+    /// Wall seconds since setup began, at this measurement.
+    pub seconds: f64,
+    /// Net chips from the start of the spot. These sum to the starting pot.
+    pub ev: [f64; 2],
+    pub best_response_ev: [f64; 2],
+    /// Chip improvements from deviating alone against the same average profile.
+    pub gain: [f64; 2],
+    /// Mean of the two improvements as a percentage of the starting pot.
+    pub exploitability_pct: f64,
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub stopped: Stop,
+    pub progress: Progress,
+    pub layout: Layout,
+    /// One column per root choice in layout.tree().decisions()[0], each in
+    /// layout.ranges()[0] order. Unreachable rows have no effect on EV.
+    pub root_policy: Vec<f32>,
+    pub estimated_bytes: usize,
+}
+
+/// Experimental serial alternating DCFR. The private pool only builds runouts.
+/// No locks, rake, prior actions, compressed storage or suit merging.
+pub struct Trainer {
+    layout: Layout,
+    runouts: Runouts,
+    initial: [Vec<f32>; 2],
+    mass: f64,
+    regrets: Vec<f32>,
+    sums: Vec<f32>,
+    scratch: Vec<f32>,
+    root_policy: Vec<f32>,
+    estimated_bytes: usize,
+    clock: Clock,
+}
+
+struct Clock {
+    start: Instant,
+    limit: f64,
+}
+
+const DEADLINE: &str = "time limit reached before a complete measurement";
+const CANCELLED: &str = "postflop training cancelled";
+
+impl Clock {
+    fn check(&self, cancel: &AtomicBool) -> Result<(), &'static str> {
+        if cancel.load(Ordering::Relaxed) {
+            Err(CANCELLED)
+        } else if self.start.elapsed().as_secs_f64() >= self.limit {
+            Err(DEADLINE)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+// Tree validation multiplies weights in f32. Rescale uniformly tiny ranges
+// before that product, using the native parser's board and overwrite rules.
+fn prepare(spot: &mut Spot) -> Result<(), String> {
+    if spot.pot < 1e-6 {
+        return Err("use a starting pot of at least 0.000001 chips".into());
+    }
+    if spot.board.len() + spot.oop_range.len() + spot.ip_range.len() > crate::MAX_INPUT_BYTES {
+        return Err("board and ranges exceed 1 MiB".into());
+    }
+    let board = parse_board(&spot.board)?;
+    for text in [&mut spot.oop_range, &mut spot.ip_range] {
+        if !text.contains(':') {
+            continue;
+        }
+        let hands = parse_range(text, &board)?;
+        let max = hands.iter().map(|h| h.weight).fold(0., f32::max);
+        if hands.iter().any(|h| h.weight / max < 1e-12) {
+            return Err("keep positive weights within a factor of 1e12 in each range".into());
+        }
+        if max < 1e-6 {
+            text.clear();
+            for hand in hands {
+                let [a, b] = hand.cards.map(card_name);
+                write!(text, "{a}{b}:{},", hand.weight / max).unwrap();
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Trainer {
+    /// Compile a street start with pot >= 1e-6 and positive parsed weights
+    /// within a factor of 1e12 per seat. A range whose maximum is below 1e-6
+    /// is rescaled to unit maximum in the returned layout.
+    ///
+    /// The time budget starts here (default 60 seconds, maximum 3600).
+    /// Setup polls between phases. Runouts also poll cancellation between boards.
+    pub fn new(mut spot: Spot, cancel: &AtomicBool) -> Result<Self, String> {
+        let clock = Clock {
+            start: Instant::now(),
+            limit: spot.max_seconds.unwrap_or(60.),
+        };
+        clock.check(cancel)?;
+        prepare(&mut spot)?;
+        let layout = Layout::new(spot)?;
+        clock.check(cancel)?;
+        let ranges = layout.ranges();
+        let widths = ranges.map(<[_]>::len);
+        let root = widths[0] * layout.tree().decisions()[0].choices.len();
+        let scratch = walk::workspace(layout.nodes(), 0, widths) + widths[0].max(widths[1]);
+        let plans = Runouts::estimate(layout.board(), ranges)?;
+        let size = layout.estimate();
+        let estimated_bytes = size.payload_bytes.saturating_add(
+            size.template_bytes
+                + plans
+                + Board::SCRATCH_BYTES
+                + ranges.into_iter().map(size_of_val).sum::<usize>()
+                + (widths[0] + widths[1] + root + scratch) * size_of::<f32>(),
+        );
+        let spot = layout.tree().spot();
+        if estimated_bytes > spot.max_memory_mb << 20 {
+            return Err(format!(
+                "compact training needs {estimated_bytes} bytes, above max_memory_mb"
+            ));
+        }
+        let initial = ranges.map(|range| {
+            let max = range.iter().map(|h| h.weight).fold(0., f32::max);
+            range.iter().map(|h| h.weight / max).collect::<Vec<_>>()
+        });
+        let mut mass = 0.;
+        for (a, &x) in ranges[0].iter().zip(&initial[0]) {
+            for (b, &y) in ranges[1].iter().zip(&initial[1]) {
+                if !a.overlaps(b) {
+                    mass += f64::from(x) * f64::from(y);
+                }
+            }
+        }
+        if !mass.is_finite() || mass <= 0. {
+            return Err("no compatible positive-weight hands".into());
+        }
+        clock.check(cancel)?;
+        let mut seconds = spot.max_seconds;
+        let pool = crate::pool(spot.threads, &mut seconds)?;
+        let runouts = Runouts::new(layout.board(), ranges, &pool, plans, cancel)?;
+        drop(pool);
+        clock.check(cancel)?;
+        let trainer = Self {
+            layout,
+            runouts,
+            initial,
+            mass,
+            estimated_bytes,
+            clock,
+            regrets: vec![0.; size.cells],
+            sums: vec![0.; size.cells],
+            scratch: vec![0.; scratch],
+            root_policy: vec![0.; root],
+        };
+        trainer.clock.check(cancel)?;
+        Ok(trainer)
+    }
+
+    /// Logical upper bound for template, starting combos, plans, strategy
+    /// arrays, root output, reach and traversal buffers including sweep scratch.
+    /// Excludes input/navigation, builder temporaries, thread and allocator overhead.
+    pub fn estimated_bytes(&self) -> usize {
+        self.estimated_bytes
+    }
+
+    /// Visit OOP then IP, using updated regrets immediately. Measure after
+    /// round one, every ten rounds and the cap. On timeout return only the last
+    /// measured root and progress, or an error if none exists. Cancellation
+    /// discards the run. Callbacks run synchronously and should return promptly.
+    pub fn run(
+        mut self,
+        schedule: Schedule,
+        cancel: &AtomicBool,
+        mut notify: impl FnMut(Progress),
+    ) -> Result<Outcome, String> {
+        let spot = self.layout.tree().spot();
+        let cap = spot.max_iterations;
+        let target = f64::from(spot.target_exploitability);
+        let mut last = None;
+        let mut stopped = Stop::Iterations;
+        for t in 1..=cap {
+            let step = self.round(t, schedule, cancel);
+            let measurement = match step {
+                Ok(progress) => progress,
+                Err(DEADLINE) if last.is_some() => {
+                    stopped = Stop::Deadline;
+                    break;
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if let Some(progress) = measurement {
+                let width = self.initial[0].len();
+                let count = if self.root_policy.len() == width {
+                    0
+                } else {
+                    self.root_policy.len()
+                };
+                update::policy(width, &self.sums[..count], &mut self.root_policy);
+                last = Some(progress);
+                notify(progress);
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(CANCELLED.into());
+                }
+                if progress.exploitability_pct <= target {
+                    stopped = Stop::Target;
+                    break;
+                }
+            }
+        }
+        Ok(Outcome {
+            stopped,
+            progress: last.ok_or(DEADLINE)?,
+            layout: self.layout,
+            root_policy: self.root_policy,
+            estimated_bytes: self.estimated_bytes,
+        })
+    }
+
+    fn round(
+        &mut self,
+        iterations: u32,
+        schedule: Schedule,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Progress>, &'static str> {
+        let cap = self.layout.tree().spot().max_iterations;
+        let discount = schedule.discount(iterations, cap)?;
+        for hero in 0..2 {
+            self.pass(hero, Pass::Train(discount), cancel)?;
+        }
+        if iterations != 1 && !iterations.is_multiple_of(10) && iterations != cap {
+            return Ok(None);
+        }
+        let mut ev = [0.; 2];
+        let mut best_response_ev = [0.; 2];
+        let mut gain = [0.; 2];
+        let pot = f64::from(self.layout.tree().spot().pot);
+        for hero in 0..2 {
+            ev[hero] = self.pass(hero, Pass::Profile, cancel)?.0;
+            (best_response_ev[hero], gain[hero]) = self.pass(hero, Pass::Best, cancel)?;
+            let residual = best_response_ev[hero] - ev[hero] - gain[hero];
+            if !residual.is_finite() || residual.abs() > 1e-5 * pot {
+                return Err("best-response and profile values disagree at f32 precision");
+            }
+        }
+        if (ev[0] + ev[1] - pot).abs() > 1e-5 * pot {
+            return Err("profile payouts do not balance at f32 precision");
+        }
+        self.clock.check(cancel)?;
+        Ok(Some(Progress {
+            iterations,
+            seconds: self.clock.start.elapsed().as_secs_f64(),
+            ev,
+            best_response_ev,
+            gain,
+            exploitability_pct: 50. * (gain[0] + gain[1]) / pot,
+        }))
+    }
+}
+
+#[test]
+fn uniform_turn_shove_runs_out_before_each_response_is_measured() {
+    let spot: Spot = crate::from_json(
+        br#"{
+        "board":"Ah Ad Ac As","pot":44,"stack":44,
+        "oop_range":"KhKd","ip_range":"QcQd",
+        "turn":{"bet":[],"allin":true},"turn_ip":{"bet":[],"allin":false},
+        "river":{"bet":[],"allin":false},
+        "max_iterations":1,"target_exploitability":0
+    }"#,
+    )
+    .unwrap();
+    let cancel = AtomicBool::new(false);
+    let result = Trainer::new(spot, &cancel)
+        .unwrap()
+        .run(Schedule::Stock, &cancel, |_| {})
+        .unwrap();
+    // Two of 44 rivers split. OOP earns 43 on check, 44 on a fold and 85
+    // on a call. IP can always fold to the shove, but cannot see the river.
+    assert_eq!(result.stopped, Stop::Iterations);
+    assert_eq!(result.root_policy, [0.5, 0.5]);
+    assert_eq!(result.progress.ev, [53.75, -9.75]);
+    assert_eq!(result.progress.best_response_ev, [64.5, 0.5]);
+    assert_eq!(result.progress.gain, [10.75, 10.25]);
+}
