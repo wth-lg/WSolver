@@ -12,7 +12,7 @@ const MAX_WORK: u64 = 2_000_000_000;
 /// Additional controls for a single solve. Workers come from the prepared layout.
 #[derive(Clone, Copy, Debug)]
 pub struct TrainOptions {
-    /// Planned horizon, from 1 to 100,000 complete simultaneous updates.
+    /// Planned horizon, from 1 to 100,000 complete rounds.
     pub max_iterations: u32,
     pub schedule: Schedule,
     /// Mean unilateral gain as a percentage of starting pot. Check every
@@ -43,6 +43,7 @@ pub struct TrainEstimate {
     /// Maximum number of full average-profile measurements.
     pub evaluations: u32,
     /// Two node-world traversals plus two units per cell per update or measurement.
+    /// Alternating also scans the nodes and refreshes OOP cells once per round.
     pub work: u64,
     /// Prepared layout, worker stacks, scratch, learned arrays and returned output.
     /// Excludes the borrowed tree and deals, callback and runtime/allocator overhead.
@@ -127,6 +128,18 @@ impl Discount {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Order {
+    Simultaneous,
+    Alternating,
+}
+
+enum Profile {
+    Current,
+    UpdatedOop,
+    Average,
+}
+
 impl Prepared<'_> {
     /// Project the full horizon before any training allocations, even when
     /// over budget. A terminal start only pays for a single evaluation.
@@ -165,6 +178,20 @@ impl Prepared<'_> {
         })
     }
 
+    /// Full-horizon cost for [Self::train_alternating]. Reuse the same policy
+    /// buffer, charging for an extra node scan and each refreshed OOP cell.
+    pub fn train_alternating_estimate(
+        &self,
+        options: TrainOptions,
+    ) -> Result<TrainEstimate, String> {
+        let mut cost = self.train_estimate(options)?;
+        if self.stats().rows != 0 {
+            let refresh = self.nodes.len() as u64 + self.split.cell as u64;
+            cost.work += refresh * u64::from(options.max_iterations);
+        }
+        Ok(cost)
+    }
+
     /// Both seats regret-match the same frozen profile on rounds t=1..=T.
     /// Before adding current counterfactual regrets, multiply prior regrets
     /// by 1/(1+t^(-x)), using α for positive and β otherwise. Discount the
@@ -186,12 +213,39 @@ impl Prepared<'_> {
         &self,
         options: TrainOptions,
         cancel: &AtomicBool,
+        notify: impl FnMut(Progress) + Send,
+    ) -> Result<Option<Solution>, String> {
+        self.train_ordered(Order::Simultaneous, options, cancel, notify)
+    }
+
+    /// Like [Self::train], but OOP updates against current IP, then IP
+    /// updates against the new OOP policy. Each seat averages its own
+    /// pre-update play once. Only complete rounds can trigger progress,
+    /// measurement or a deadline stop. The two updates run serially,
+    /// while average-profile evaluation can still use both workers.
+    pub fn train_alternating(
+        &self,
+        options: TrainOptions,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress) + Send,
+    ) -> Result<Option<Solution>, String> {
+        self.train_ordered(Order::Alternating, options, cancel, notify)
+    }
+
+    fn train_ordered(
+        &self,
+        order: Order,
+        options: TrainOptions,
+        cancel: &AtomicBool,
         mut notify: impl FnMut(Progress) + Send,
     ) -> Result<Option<Solution>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let cost = self.train_estimate(options)?;
+        let cost = match order {
+            Order::Simultaneous => self.train_estimate(options)?,
+            Order::Alternating => self.train_alternating_estimate(options)?,
+        };
         if cost.work > options.max_work.min(MAX_WORK) {
             return Err(format!(
                 "{} training work units exceed budget. Reduce rounds, ranges or choices.",
@@ -230,13 +284,23 @@ impl Prepared<'_> {
             };
             for t in rounds {
                 if t > 1 {
-                    sweep.freeze(self, &mut strategy, false, cancel)?;
+                    sweep.freeze(self, &mut strategy, Profile::Current, cancel)?;
                 }
                 if t > 0 {
-                    sweep.run(&strategy, Some(Discount::new(options, t)))?;
+                    let discount = Some(Discount::new(options, t));
+                    match order {
+                        Order::Simultaneous => {
+                            sweep.run(&strategy, discount)?;
+                        }
+                        Order::Alternating => {
+                            sweep.passes[0].run(&strategy, &mut sweep.buffers[0], discount)?;
+                            sweep.freeze(self, &mut strategy, Profile::UpdatedOop, cancel)?;
+                            sweep.passes[1].run(&strategy, &mut sweep.buffers[1], discount)?;
+                        }
+                    }
                 }
                 let mut measure = || {
-                    sweep.freeze(self, &mut strategy, true, cancel)?;
+                    sweep.freeze(self, &mut strategy, Profile::Average, cancel)?;
                     evaluations += 1;
                     sweep.run(&strategy, None)
                 };
@@ -294,16 +358,18 @@ impl Prepared<'_> {
 }
 
 impl Sweep<'_> {
-    // Finish both seats before overwriting this shared policy buffer.
     fn freeze(
         &self,
         game: &Prepared<'_>,
         policy: &mut [f64],
-        average: bool,
+        profile: Profile,
         cancel: &AtomicBool,
     ) -> Result<(), &'static str> {
         for b in game.nodes.iter().flatten() {
             let seat = b.slot / 3;
+            if matches!(profile, Profile::UpdatedOop) && seat != 0 {
+                continue;
+            }
             let start = b.first.cell;
             let local = if seat == 0 {
                 start
@@ -321,7 +387,11 @@ impl Sweep<'_> {
                 }
                 let mut sum = 0.;
                 for (p, c) in row.iter_mut().zip(cells) {
-                    *p = if average { c.sum } else { c.regret.max(0.) };
+                    *p = if matches!(profile, Profile::Average) {
+                        c.sum
+                    } else {
+                        c.regret.max(0.)
+                    };
                     sum += *p;
                 }
                 if sum > 0. {
