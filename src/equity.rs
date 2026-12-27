@@ -10,6 +10,8 @@ use chop_solver::{
 };
 use rayon::prelude::*;
 
+pub mod omaha;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     /// Rayon workers in this job's private pool (1 to 64).
