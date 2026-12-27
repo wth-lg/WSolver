@@ -1,4 +1,5 @@
 //! Chip strategies from fresh chance batches. Keep the native report and its tree together.
+mod boards;
 mod evaluation;
 mod view;
 
@@ -56,6 +57,7 @@ struct Profile {
     tree: Arc<Tree>,
     report: Arc<Report>,
     evaluation: evaluation::Panel,
+    boards: boards::Panel,
     line: Vec<(usize, Action)>,
     selected: [usize; MAX_SEATS],
     search: String,
@@ -63,7 +65,7 @@ struct Profile {
 
 impl Default for Wide {
     fn default() -> Self {
-        Self::example(true, false)
+        Self::example(1, false)
     }
 }
 
@@ -74,15 +76,16 @@ impl Drop for Wide {
 }
 
 impl Wide {
-    fn example(three: bool, editing: bool) -> Self {
+    fn example(preset: usize, editing: bool) -> Self {
+        let (draft, batches) = match preset {
+            Draft::BLOCKERS => (Draft::blockers(), "2"),
+            1 => (Draft::wide(), "100"),
+            _ => (Draft::preset(0), "1000"),
+        };
         Self {
-            draft: if three {
-                Draft::wide()
-            } else {
-                Draft::preset(0)
-            },
+            draft,
             budget: Budget {
-                batches: if three { "100" } else { "1000" }.into(),
+                batches: batches.into(),
                 size: "512".into(),
                 seed: "42".into(),
             },
@@ -110,12 +113,21 @@ impl Wide {
             let tree = Tree::new(&game, 4096)?;
             let report =
                 sampled::solve(&tree, &draft.ranges(), options, cancel)?.ok_or("Stopped")?;
+            let demo = draft.preset == Some(Draft::BLOCKERS);
+            let line = if demo {
+                let line = vec![(0, Action::Call), (1, Action::Fold), (2, Action::Check)];
+                tree.replay(&line)?;
+                line
+            } else {
+                Vec::new()
+            };
             Ok(Profile {
+                boards: boards::Panel::new(demo),
                 evaluation: evaluation::Panel::new(game.stacks.len()),
                 game,
                 tree: Arc::new(tree),
                 report: Arc::new(report),
-                line: Vec::new(),
+                line,
                 selected: [0; MAX_SEATS],
                 search: String::new(),
             })
@@ -140,6 +152,12 @@ impl Wide {
             return false;
         }
         if let Screen::Ready(profile) = &mut self.screen
+            && profile.boards.open
+        {
+            profile.show_boards(ui, row, area, gap);
+            return false;
+        }
+        if let Screen::Ready(profile) = &mut self.screen
             && profile.evaluation.open
         {
             profile.evaluate(ui, row, area, gap);
@@ -150,16 +168,20 @@ impl Wide {
         if button(ui, tile(0., 122.), "Exact table", None) {
             return true;
         }
-        for (three, dx, name) in [(true, 150., "Three seats"), (false, 282., "Heads-up")] {
-            let active = self.draft.preset == Some(usize::from(three));
+        for (preset, dx, name) in [
+            (1, 150., "Three seats"),
+            (0, 282., "Heads-up"),
+            (Draft::BLOCKERS, 414., "Blocker demo"),
+        ] {
+            let active = self.draft.preset == Some(preset);
             if button(ui, tile(dx, 124.), name, active.then_some(BLUE)) {
-                *self = Self::example(three, self.editing);
+                *self = Self::example(preset, self.editing);
                 ui.ctx().request_discard("Load sampled example");
                 return false;
             }
         }
-        let note = "Sampled chips   ·   Check down after preflop";
-        label(ui, pos2(row.left() + 432., row.center().y), note, 15., TEXT);
+        let note = "Sampled · Check-down";
+        label(ui, pos2(row.left() + 554., row.center().y), note, 15., TEXT);
         let end = row.with_min_x(row.right() - 124.);
         if self.editing {
             if matches!(self.screen, Screen::Ready(_)) && button(ui, end, "Back to study", None) {

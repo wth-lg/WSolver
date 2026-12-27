@@ -1,10 +1,93 @@
-//! One pass through the graded decisions. Only row and action indices identify a choice.
+//! Retry a retained grade, alone or in a Session. Choices keep the solver’s action order.
 mod scene;
 
 use super::{panel::loss, *};
 use chop_solver::tree::Kind;
-use history::{analysis::ActionValue, batch::Status, review::Position};
+use history::{
+    analysis::{ActionValue, Analysis, Grade},
+    batch::Status,
+    review::Position,
+};
 use std::cmp::Reverse;
+
+/// A standalone attempt only remembers the selected action while its grade is open.
+#[derive(Default)]
+pub struct Single {
+    picked: Option<usize>,
+}
+
+impl Single {
+    pub fn show(&mut self, ctx: &Context, analysis: &Analysis, record: &Record) -> bool {
+        let Grade::Graded {
+            actions,
+            observed_index,
+            ev_loss_bb,
+            ..
+        } = &analysis.grade
+        else {
+            return true;
+        };
+        let d = &analysis.decision;
+        let modal = Modal::new(Id::unique("review decision retry"))
+            .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
+            .backdrop_color(BG)
+            .show(ctx, |ui| {
+                let (_, r) = ui.allocate_space(vec2(800., 540.));
+                let p = r.min;
+                heading(ui, p + vec2(0., 17.), "Decision retry", 23., TEXT);
+                if let Outcome::Replayed { hand } = &record.outcome {
+                    scene::earlier(ui, p, &hand.streets[..d.street as usize], d);
+                }
+                if button(
+                    ui,
+                    rect(r.right() - 152., p.y, 152., 34.),
+                    "Back to Review",
+                    None,
+                ) && !repeating(ui)
+                {
+                    return true;
+                }
+                let key = shortcut(ui);
+                let question = Question {
+                    decision: d,
+                    actions,
+                    original: *observed_index,
+                    recorded: f64::from(*ev_loss_bb),
+                };
+                ui.painter()
+                    .hline(r.x_range(), p.y + 478., Stroke::new(1., LINE));
+                label(
+                    ui,
+                    p + vec2(0., 498.),
+                    "Practice only  ·  Your grade, cash results and Session stay unchanged.",
+                    15.,
+                    TEXT,
+                );
+                label(
+                    ui,
+                    p + vec2(0., 525.),
+                    "Esc to return to Review",
+                    14.,
+                    MUTED,
+                );
+                if let Some((i, _)) = question.show(ui, r, self.picked, key) {
+                    self.picked = Some(i);
+                } else if self.picked.is_some()
+                    && button(
+                        ui,
+                        rect(r.right() - 152., p.y + 495., 152., 42.),
+                        "Try again",
+                        Some(MINT),
+                    )
+                    && !repeating(ui)
+                {
+                    self.picked = None;
+                }
+                false
+            });
+        modal.inner || modal.should_close()
+    }
+}
 
 pub(super) struct Drill {
     order: Vec<usize>,
@@ -88,38 +171,14 @@ impl Drill {
             return true;
         }
         self.footer(ui, r);
-        scene::show(ui, p + vec2(0., 54.), d);
-        let area = rect(p.x + 370., p.y + 54., 430., 408.);
-        let name = |i: usize| action(actions[i].kind, actions[i].to_bb, d.observed.to_call_bb);
-        let (top, best) = actions
-            .iter()
-            .enumerate()
-            .max_by(|(_, a), (_, b)| a.ev_bb.total_cmp(&b.ev_bb))
-            .expect("graded menu");
-        // Match the original grade's f32 subtraction before widening for totals.
-        let cost = |i: usize| f64::from(best.ev_bb - actions[i].ev_bb);
-        if let Some(choice) = self.picked {
-            let delta = ev_loss_bb - cost(choice);
-            let (title, color) = if delta > 0. {
-                (format!("{} less EV loss", loss(delta)), MINT)
-            } else if delta < 0. {
-                (format!("{} more EV loss", loss(-delta)), GOLD)
-            } else {
-                ("Same EV loss".into(), TEXT)
-            };
-            heading(ui, area.min + vec2(0., 19.), title, 22., color);
-            label(
-                ui,
-                area.min + vec2(0., 55.),
-                format!(
-                    "Your loss   {}     ·     Recorded loss   {}",
-                    loss(cost(choice)),
-                    loss(*ev_loss_bb)
-                ),
-                15.,
-                TEXT,
-            );
-            feedback(ui, area, actions, choice, *observed_index, top, name);
+        let question = Question {
+            decision: d,
+            actions,
+            original: *observed_index,
+            recorded: *ev_loss_bb,
+        };
+        let answer = question.show(ui, r, self.picked, key);
+        if self.picked.is_some() {
             let last = self.index + 1 == self.order.len();
             if !last {
                 right(
@@ -151,11 +210,11 @@ impl Drill {
                     self.picked = None;
                 }
             }
-        } else if let Some(i) = choices(ui, area, actions, name, key) {
+        } else if let Some((i, cost)) = answer {
             self.picked = Some(i);
             if self.answered == self.index {
                 self.answered += 1;
-                self.cost += cost(i);
+                self.cost += cost;
                 self.recorded += ev_loss_bb;
             }
         }
@@ -212,6 +271,68 @@ impl Drill {
     }
 }
 
+// The caller owns progression and scoring. A question only borrows the retained menu.
+struct Question<'a> {
+    decision: &'a Decision,
+    actions: &'a [ActionValue],
+    original: usize,
+    recorded: f64,
+}
+
+impl Question<'_> {
+    fn show(
+        self,
+        ui: &mut Ui,
+        r: Rect,
+        picked: Option<usize>,
+        key: Option<Key>,
+    ) -> Option<(usize, f64)> {
+        let Self {
+            decision: d,
+            actions,
+            original,
+            recorded,
+        } = self;
+        let p = r.min;
+        scene::show(ui, p + vec2(0., 54.), d);
+        let area = rect(p.x + 370., p.y + 54., 430., 408.);
+        let name = |i: usize| action(actions[i].kind, actions[i].to_bb, d.observed.to_call_bb);
+        let (top, best) = actions
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.ev_bb.total_cmp(&b.ev_bb))
+            .expect("graded menu");
+        // Match the original grade's f32 subtraction before widening for totals.
+        let cost = |i: usize| f64::from(best.ev_bb - actions[i].ev_bb);
+        if let Some(choice) = picked {
+            let delta = recorded - cost(choice);
+            let (title, color) = if delta > 0. {
+                (format!("{} less EV loss", loss(delta)), MINT)
+            } else if delta < 0. {
+                (format!("{} more EV loss", loss(-delta)), GOLD)
+            } else {
+                ("Same EV loss".into(), TEXT)
+            };
+            heading(ui, area.min + vec2(0., 19.), title, 22., color);
+            label(
+                ui,
+                area.min + vec2(0., 55.),
+                format!(
+                    "Your loss   {}     ·     Recorded loss   {}",
+                    loss(cost(choice)),
+                    loss(recorded)
+                ),
+                15.,
+                TEXT,
+            );
+            feedback(ui, area, actions, choice, original, top, name);
+            None
+        } else {
+            choices(ui, area, actions, name, key).map(|i| (i, cost(i)))
+        }
+    }
+}
+
 fn action(kind: Kind, to: f32, price: f64) -> String {
     match kind {
         Kind::Fold => "Fold".into(),
@@ -244,6 +365,7 @@ fn choices(
         let n = (i + 1).to_string();
         let b = rect(p.x, p.y + 88. + step * i as f32, r.width(), step - 9.);
         let response = hit(ui, b, ("retry action", i));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name(i)));
         let hot = response.hovered() || response.has_focus();
         let color = match a.kind {
             Kind::Fold => BLUE,
@@ -266,14 +388,16 @@ fn choices(
         ui.painter()
             .text(k, Align2::CENTER_CENTER, &n, bold(15.), INK);
         heading(ui, k + vec2(34., 0.), name(i), 18., TEXT);
-        if response.clicked() || key.is_some_and(|k| Some(k) == Key::from_name(&n)) {
+        if (response.clicked() && !repeating(ui))
+            || key.is_some_and(|k| Some(k) == Key::from_name(&n))
+        {
             return Some(i);
         }
     }
     paragraph(
         ui,
         r.with_min_y(p.y + 365.),
-        "This uses the same ranges and sizes as your session, with no rake. The cash result stays hidden.",
+        "This uses the graded ranges and sizes, with no rake. The cash result stays hidden.",
         MUTED,
     );
     None

@@ -11,6 +11,7 @@ pub(super) fn show(
     gap: f32,
     setup: &Setup,
     state: &State,
+    resume_review: bool,
 ) -> (Option<Page>, Option<&'static library::Lesson>) {
     let size = (body.size() - vec2(2. * gap, 2. * gap)).min(vec2(1360., 820.));
     let r = Rect::from_center_size(body.center(), size);
@@ -20,7 +21,7 @@ pub(super) fn show(
     let feature = top.with_max_x(study.left() - gap);
     let lesson = lesson::show(ui, feature, matches!(state, State::Running { .. }));
     let resume = current(ui, study, setup, state);
-    let page = shortcuts(ui, links, state);
+    let page = shortcuts(ui, links, state, resume_review);
     (page.or(resume.then_some(Page::Study)), lesson)
 }
 
@@ -114,7 +115,7 @@ fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State) -> bool {
     button(ui, button_area, message, None)
 }
 
-fn shortcuts(ui: &Ui, r: Rect, state: &State) -> Option<Page> {
+fn shortcuts(ui: &Ui, r: Rect, state: &State, resume_review: bool) -> Option<Page> {
     let practice = playable(state);
     let p = ui.painter();
     let y = r.top() - 24.;
@@ -160,7 +161,11 @@ fn shortcuts(ui: &Ui, r: Rect, state: &State) -> Option<Page> {
         (
             Page::Review,
             "Review hands",
-            "Replay a hand history privately on this Mac.",
+            if resume_review {
+                "Continue your review on this Mac."
+            } else {
+                "Grade a sample and try the decision."
+            },
             CORAL,
         ),
         (
