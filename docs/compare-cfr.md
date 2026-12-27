@@ -2,6 +2,7 @@
 
 Run the same Hold’em spot through Stock, HS-15, HS-30, CFR+, DCFR+ and
 DCFR. Add `--predictive` last to include PCFR+, PDCFR+ and Half.
+See [all nine on a Mac](compact-experiment.md) at a 0.01% target on two different trees.
 
 ```sh
 cargo run --release --locked -- compare-cfr examples/river.json
@@ -38,7 +39,7 @@ command without a partial report.
 Copy [river.json](../examples/river.json) to `tight.json`. Set
 `target_exploitability` to `0.0001` (% of pot) and `max_iterations` to `5000`.
 Run `cargo run --release --locked -- compare-cfr tight.json 9 --predictive`.
-Check `target_hits` before comparing times. On this small river, PCFR+
+Check `target_hits` before comparing times. At this tighter target on `84c70eb`, PCFR+
 first met the target at round 260, PDCFR+ at 50 and Half at 230. The six
 standard methods reached the round limit above target. Other trees and
 targets can change the order.
@@ -51,7 +52,7 @@ the round number `t`.
 - PCFR+ uses the full immediate regret signal and weights rounds by `t²`.
 - PDCFR+ uses the full signal, discounts past regrets and weights rounds by `t⁵`.
 - Experimental Half keeps PCFR+’s `t²` weights and halves the signal to
-  isolate that change. The [research guide](cfr-research.md) explains
+  isolate that change. The [research guide](cfr-research.md#what-does-compact-predict) explains
   how averaging differs in the published experiments.
 
 ## Read the JSON

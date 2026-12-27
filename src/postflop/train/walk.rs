@@ -1,5 +1,5 @@
 use super::{
-    Clock, Trainer,
+    Clock, Tables, Trainer,
     report::{Capture, Reports},
 };
 use crate::{
@@ -117,7 +117,7 @@ struct Walk<'a, const SHARED: bool> {
     nodes: &'a [Node],
     locks: &'a [Fixed],
     cursor: Option<Cursor<'a>>,
-    runouts: &'a Runouts,
+    runouts: &'a Tables,
     pot: f32,
     clock: &'a Clock,
     cancel: &'a AtomicBool,
@@ -227,7 +227,13 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                 stride,
                 ..
             } => {
-                let edges = self.runouts.children(board);
+                let edges = match self.runouts {
+                    Tables::Full(all) => all.children(board),
+                    Tables::Forced(table) => {
+                        table.values(hero, reach[1 - hero], self.pot, self.nodes, id, out)?;
+                        return Ok(0.);
+                    }
+                };
 
                 out.fill(0.);
                 if should_split(
@@ -402,11 +408,14 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
         value: &mut [f32],
         work: &mut [f32],
     ) -> Result<f64, &'static str> {
+        let Tables::Full(all) = self.runouts else {
+            unreachable!("only a full traversal deals individual cards");
+        };
         let (oop, rest) = work.split_at_mut(reach[0].len());
         let (ip, scratch) = rest.split_at_mut(reach[1].len());
         for (seat, row) in [&mut *oop, &mut *ip].into_iter().enumerate() {
             row.copy_from_slice(reach[seat]);
-            for &blocked in self.runouts.blocked(seat, edge.card) {
+            for &blocked in all.blocked(seat, edge.card) {
                 row[blocked as usize] = 0.;
             }
         }
