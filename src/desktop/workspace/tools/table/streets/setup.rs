@@ -119,25 +119,31 @@ impl Draft {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let [raise, flop, turn, river] = &self.sizes;
-        let menu = |n| {
-            vec![Menu {
-                to: vec![n],
+        let menu = |value: &str, label: &str, min| -> Result<_, String> {
+            if value.trim() == "0" {
+                return Ok(Vec::new());
+            }
+            let size = number(value, label, min, 100).map_err(|_| {
+                format!("{label} needs 0 (off) or a whole number from {min} to 100.")
+            })?;
+            Ok(vec![Menu {
+                to: vec![size],
                 all_in: false,
-            }]
+            }])
         };
         let game = Game {
-            stacks: stacks.clone(),
+            stacks,
             button: 0,
             small_blind: 1,
             big_blind: 2,
             ante: 0,
-            raises: menu(number(raise, "Raise to", 4, 100)?),
+            raises: menu(raise, "Raise to", 4)?,
             allow_limps: true,
         };
         let post = Postflop {
-            flop: menu(number(flop, "Flop bet", 2, 100)?),
-            turn: menu(number(turn, "Turn bet", 2, 100)?),
-            river: menu(number(river, "River bet", 2, 100)?),
+            flop: menu(flop, "Flop bet", 2)?,
+            turn: menu(turn, "Turn bet", 2)?,
+            river: menu(river, "River bet", 2)?,
         };
         let options = Options {
             threads: 3,
@@ -192,8 +198,11 @@ impl Draft {
             .map_err(|err| format!("{err} Check for cards shared by two seats or the board."))?
             .ok_or("Stopped")?;
         rivers.retain(|&(card, _)| deals.iter().any(|s| s.board(Street::River)[4] == card));
-        let tree = Tree::new(&game, &post, 5000)?;
-        Explorer::train(self, stacks, tree, deals, rivers, options, cancel)
+        let tree = Tree::new(&game, &post, 5000).map_err(|err| match err {
+            "betting tree exceeds node budget" => "Over 5,000 nodes. Try 0 for Raise to, Flop bet and Turn bet, or load Six seats for shorter stacks.",
+            _ => err,
+        })?;
+        Explorer::train(self, game.stacks, tree, deals, rivers, options, cancel)
     }
 }
 
@@ -203,8 +212,15 @@ impl Panel {
         label(
             ui,
             row.left_center() + vec2(143., 0.),
-            "All streets   ·   Blinds 1 / 2   ·   No ante or rake",
+            "Blinds 1 / 2   ·   No ante or rake",
             15.,
+            MUTED,
+        );
+        right(
+            ui,
+            row.right_center() - vec2(452., 0.),
+            "Examples",
+            14.,
             MUTED,
         );
         if button(
@@ -383,10 +399,10 @@ impl Panel {
         paragraph(
             ui,
             b.with_min_y(y + 102.),
-            "One raise to 4–100, then one bet of 2–100 per street. Betting the full stack goes all-in. Larger bets are skipped.",
+            "One raise to 4–100, then one bet of 2–100 per street. Use 0 for no raise or to check a street through. Betting your last chip is all-in. Larger sizes are skipped.",
             MUTED,
         );
-        let y = y + 151. + extra * 0.35;
+        let y = y + 163. + extra * 0.35;
         heading(ui, pos2(x, y + 17.), "Solve for", 19., TEXT);
         let previous = d.prizes;
         for (prizes, title, offset) in [(false, "Chips", 252.), (true, "Prize ICM", 122.)] {
@@ -394,7 +410,7 @@ impl Panel {
                 right(
                     ui,
                     pos2(b.right(), y + 17.),
-                    "Prize ICM · 3 only",
+                    "ICM · 3 seats only",
                     14.,
                     MUTED,
                 );
@@ -423,7 +439,7 @@ impl Panel {
             label(
                 ui,
                 pos2(x, y + 121.),
-                "0–9999, highest first. Other table sizes use Chips.",
+                "Only these three compete. Enter 0–9999, highest first.",
                 14.,
                 MUTED,
             );
@@ -439,13 +455,13 @@ impl Panel {
                         "Play for the biggest expected chip gain. Switch to Prize ICM to see how tournament payouts affect the same decisions."
                     }
                     _ => {
-                        "Seat 4 acts first preflop. After the flop, play starts left of the button. Try Six seats for a small game with short stacks."
+                        "Seat 4 acts first preflop. After the flop, play starts left of the button. Use short stacks or fewer bets to fit 5,000 nodes."
                     }
                 },
                 MUTED,
             );
         }
-        let y = y + 147. + extra * 0.30;
+        let y = y + 135. + extra * 0.30;
         label(ui, pos2(x, y + 17.), "Rounds (1–512)", 15., TEXT);
         field(
             ui,

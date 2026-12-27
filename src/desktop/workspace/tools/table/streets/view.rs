@@ -126,11 +126,11 @@ impl Explorer {
                     ui,
                     r.with_min_y(y + 92.),
                     if fold {
-                        "Everyone else folded. The last player takes the pot, including any uncalled chips."
+                        "Everyone else folded. Uncalled chips return to the bettor. The remaining player takes the pot."
                     } else if f.river.is_none() {
                         "No more betting. Final stacks average over the remaining compatible boards and hands. Only live hands can win."
                     } else {
-                        "Only live hands can win. These results average the compatible deals after the actions and cards you chose."
+                        "Final stacks average the deals that fit this line. Tied winners split each pot. The first winner left of the button gets the first odd chip."
                     },
                     TEXT,
                 );
@@ -591,11 +591,16 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
         .collect::<Vec<_>>()
         .join(" / ");
     let [raise, flop, turn, river] = study.draft.sizes.each_ref().map(|s| s.trim());
+    let preflop = if raise == "0" {
+        "No preflop raises.".to_owned()
+    } else {
+        format!("One preflop raise to {raise}.")
+    };
     let game = format!(
         "Starting chips in seat order are {stacks}. Blinds are 1 and 2. No ante or rake. The fixed flop, turn and selected rivers affect play from the blinds."
     );
     let bets = format!(
-        "Preflop allows limps and one raise to {raise}. Opening bets are {flop} on the flop, {turn} on the turn and {river} on the river. Sizes above a stack are skipped."
+        "Limps allowed. {preflop} One bet per street. Flop {flop}, turn {turn}, river {river}. A zero checks that street through. Sizes above a stack are skipped."
     );
     let actions = format!(
         "Frequency shows average play. Net EV is the change in {} from before blinds if you take the action and resume average play. Inspecting a hand keeps all ranges intact.",
