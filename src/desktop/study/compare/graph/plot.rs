@@ -57,7 +57,7 @@ impl Chart {
         let draw = ui.painter();
         heading(ui, p + vec2(0., 94.), "Showdown equity", 18., TEXT);
         for (s, c) in self.curves.iter().enumerate() {
-            let start = p + vec2(215. + s as f32 * 154., 94.);
+            let start = p + vec2(193. + s as f32 * 176., 94.);
             stroke(ui, s, vec![start, start + vec2(26., 0.)]);
             heading(
                 ui,
