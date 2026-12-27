@@ -1,5 +1,6 @@
 mod equity;
 mod review;
+mod tools;
 
 use super::{Desk, State, library, paint::*, saved::Shelf};
 use eframe::egui::*;
@@ -13,6 +14,7 @@ enum Page {
     Library,
     Equity,
     Review,
+    Tools,
 }
 
 #[derive(Default)]
@@ -21,6 +23,7 @@ pub struct Workspace {
     shelf: Shelf,
     equity: Option<equity::Calculator>,
     review: Option<review::Table>,
+    tools: Option<tools::Tools>,
 }
 
 impl eframe::App for Desk {
@@ -36,6 +39,11 @@ impl eframe::App for Desk {
         self.workspace.header(ui, bar, &mut self.state);
         match self.workspace.page {
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
+            Page::Tools => self
+                .workspace
+                .tools
+                .get_or_insert_default()
+                .show(ui, body, gap),
             Page::Review => self
                 .workspace
                 .review
@@ -89,10 +97,14 @@ impl Workspace {
             (Page::Library, "Library"),
             (Page::Equity, "Equity"),
             (Page::Review, "Review"),
+            (Page::Tools, "Tools"),
         ];
         let start = r.left() + 182.;
-        let status_end = pos2(r.right() - 200., y);
-        let step = ((status_end.x - 228. - start) / pages.len() as f32).min(112.);
+        let save = rect(r.right() - 128., y - 18., 108., 36.);
+        // Shelf draws its temporary “Saved” label just left of the button.
+        let status_end = save.left() - 72.;
+        let status_area = rect(status_end - 208., y - 22., 208., 44.);
+        let step = ((status_area.left() - start) / pages.len() as f32).min(112.);
         for (i, (page, name)) in pages.into_iter().enumerate() {
             let tab = rect(start + i as f32 * step, y - 19., step - 4., 38.);
             let active = self.page == page;
@@ -103,6 +115,9 @@ impl Workspace {
                     .on_hover_text(
                         "Solve a spot and select a decision with live hands to practice.",
                     );
+            }
+            if let Some(tab) = &response {
+                tab.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
             }
             let hot = response
                 .as_ref()
@@ -169,6 +184,14 @@ impl Workspace {
                 14.,
                 MUTED,
             );
+        } else if self.page == Page::Tools {
+            right(
+                ui,
+                pos2(r.right() - 24., y),
+                "Calculated on this Mac",
+                14.,
+                MUTED,
+            );
         } else if self.page == Page::Library {
             right(
                 ui,
@@ -178,9 +201,8 @@ impl Workspace {
                 MUTED,
             );
         } else {
-            status(ui, status_end, state);
-            self.shelf
-                .save_button(ui, rect(r.right() - 128., y - 18., 108., 36.));
+            status(ui, status_area, state);
+            self.shelf.save_button(ui, save);
         }
     }
 }
@@ -189,6 +211,12 @@ fn icon(p: &Painter, center: Pos2, page: Page, color: Color32) {
     let line = Stroke::new(1.7, color);
     let at = |x, y| center + vec2(x, y);
     match page {
+        Page::Tools => {
+            for (x, y) in [(-3., -5.), (4., 0.), (-1., 5.)] {
+                p.line_segment([at(-8., y), at(8., y)], line);
+                p.circle_filled(at(x, y), 2.5, color);
+            }
+        }
         Page::Review => {
             p.circle_stroke(center, 8.5, line);
             p.line_segment([at(0., -5.), center], line);
@@ -225,14 +253,14 @@ fn icon(p: &Painter, center: Pos2, page: Page, color: Color32) {
     }
 }
 
-fn status(ui: &Ui, end: Pos2, state: &State) {
+fn status(ui: &Ui, area: Rect, state: &State) {
     let State::Ready(s) = state else {
         let (text, color) = match state {
             State::Running { .. } => ("Solving locally…", MINT),
             State::Failed(_) => ("Check setup", CORAL),
             _ => ("Setup changed", MUTED),
         };
-        right(ui, end, text, 14., color);
+        right(ui, area.right_center(), text, 14., color);
         return;
     };
     let study = &s.study;
@@ -241,26 +269,31 @@ fn status(ui: &Ui, end: Pos2, state: &State) {
         Stop::Iterations => ("Iteration limit", GOLD),
         Stop::Deadline => ("Time limit", GOLD),
     };
-    let gap = if study.gap > 0. && study.gap < 0.001 {
-        "<0.001".to_string()
+    let gap = if !study.gap.is_finite() || study.gap < 0. {
+        "Gap unavailable".to_string()
+    } else if study.gap > 0. && study.gap < 0.001 {
+        "Gap  <0.001% pot".to_string()
+    } else if study.gap >= 1000. {
+        format!("Gap  {:.2e}% pot", study.gap)
     } else {
-        format!("{:.3}", study.gap)
+        format!("Gap  {:.3}% pot", study.gap)
     };
-    let area = rect(end.x - 228., end.y - 18., 228., 36.);
     let b = hit(ui, area, "solve details");
     let p = ui.painter();
     if b.hovered() || b.has_focus() {
         p.rect_filled(area, 8, PANEL);
     }
-    p.circle_filled(area.left_center() + vec2(11., 0.), 4., col);
-    heading(ui, area.left_center() + vec2(21., 0.), reason, 13., col);
-    right(
-        ui,
-        end - vec2(28., 0.),
-        format!("Gap  {gap}% pot"),
-        13.,
-        TEXT,
-    );
+    let title = area.left_center() - vec2(0., 9.);
+    let end = area.right_center() + vec2(0., 9.);
+    p.circle_filled(title + vec2(11., 0.), 4., col);
+    let outcome = if matches!(study.stopped, Stop::Target) {
+        reason
+    } else {
+        right(ui, pos2(area.right() - 10., title.y), reason, 12., MUTED);
+        "Target missed"
+    };
+    heading(ui, title + vec2(21., 0.), outcome, 13., col);
+    label(ui, title + vec2(21., 18.), &gap, 13., TEXT);
     p.add(Shape::line(
         vec![
             end - vec2(19., 2.),
@@ -276,6 +309,6 @@ fn status(ui: &Ui, end: Pos2, state: &State) {
         right(ui,r.right_top()+vec2(0.,9.),reason,14.,col);
         let memory=if study.mib<0.01 { format!("{:.1} KiB",study.mib*1024.) } else {format!("{:.2} MiB",study.mib)};
         label(ui,min+vec2(0.,42.),format!("{} iterations   ·   Est. {memory}",study.iterations),14.,TEXT);
-        paragraph(ui,r.with_min_y(r.top()+66.),format!("Gap  {gap}% of the pot. This estimates how much a player can gain by adjusting to the other strategy. Smaller is closer to equilibrium."), MUTED);
+        paragraph(ui,r.with_min_y(r.top()+66.),format!("{gap}. This estimates how much a player can gain by adjusting to the other strategy. Smaller is closer to equilibrium."), MUTED);
     });
 }
