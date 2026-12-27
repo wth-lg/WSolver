@@ -23,12 +23,13 @@ pub struct Menu {
 pub struct Game {
     /// Starting stacks before all forced bets. Everyone must cover their posts.
     pub stacks: Vec<u32>,
+    /// Heads-up the button posts the small blind. Otherwise the next seat does.
     pub button: usize,
     pub small_blind: u32,
     pub big_blind: u32,
     /// Paid by everyone. This never counts towards a call or raise.
     pub ante: u32,
-    /// One menu per aggression, starting with the first raise over the blind.
+    /// One menu per raise, starting with the first raise over the blind.
     /// Short raises also consume a menu. Calls and overcalls remain at the cap.
     pub raises: Vec<Menu>,
     /// Turn off to omit voluntary limps where a raise is available.
@@ -206,8 +207,9 @@ pub struct Node<'a> {
 }
 
 impl Tree {
-    /// Includes root and terminals in the budget. Fails instead of pruning a
-    /// branch. At most seven choices per node and 9 × (8 + 1) actions per line.
+    /// A budget of 1 through [MAX_NODES] includes the root and terminals.
+    /// Exceeding it fails the build. At most seven choices per node and
+    /// 9 × (8 + 1) actions per line.
     pub fn new(game: &Game, max_nodes: usize) -> Result<Self, &'static str> {
         if !(1..=MAX_NODES).contains(&max_nodes) {
             return Err("node budget must be between 1 and 262144");
@@ -221,6 +223,12 @@ impl Tree {
                 for action in state.actions(game, actor as usize) {
                     if states.len() == max_nodes {
                         return Err("preflop tree exceeds node budget");
+                    }
+                    if states.len() == states.capacity() {
+                        let growth = states.len().min(max_nodes - states.len());
+                        states
+                            .try_reserve_exact(growth)
+                            .map_err(|_| "cannot allocate preflop tree")?;
                     }
                     states.push(state.play(game, actor as usize, action));
                 }
@@ -273,7 +281,7 @@ impl<'a> Node<'a> {
         self.state().actor.map(usize::from)
     }
 
-    /// Live bets by seat, including chips put in before folding. Excludes ante.
+    /// Amounts committed by seat, including chips put in before folding. Excludes ante.
     pub fn bets(self) -> &'a [u32] {
         &self.state().bets[..self.tree.seats]
     }
@@ -304,4 +312,37 @@ impl<'a> Node<'a> {
             .map(|(_, child)| child)
             .ok_or("action unavailable at this node")
     }
+}
+
+#[cfg(test)]
+#[test]
+fn short_shoves_reopen_only_for_the_seat_facing_a_full_raise() -> Result<(), &'static str> {
+    use Action::*;
+    let game = Game {
+        stacks: vec![20, 8, 20, 10],
+        button: 1,
+        small_blind: 1,
+        big_blind: 2,
+        ante: 0,
+        raises: [6, 8, 10, 14]
+            .into_iter()
+            .map(|to| Menu {
+                to: vec![to],
+                all_in: false,
+            })
+            .collect(),
+        allow_limps: true,
+    };
+    let tree = Tree::new(&game, 1_000)?;
+    let opener = tree.replay(&[
+        (0, RaiseTo(6)),
+        (1, RaiseTo(8)),
+        (2, Call),
+        (3, RaiseTo(10)),
+    ])?;
+    opener.play(0, RaiseTo(14))?;
+    let caller = opener.play(0, Call)?;
+    assert!(caller.play(2, RaiseTo(14)).is_err());
+    caller.play(2, Call)?;
+    Ok(())
 }
