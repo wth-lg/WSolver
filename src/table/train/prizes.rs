@@ -59,7 +59,7 @@ pub fn solve_prizes(
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let prices = Prizes::new(tree, payouts)?;
+    let prices = Prizes::new(&tree.stacks, payouts)?;
     let limits = super::Limits {
         threads: options.threads,
         max_iterations: options.max_iterations,
@@ -68,7 +68,7 @@ pub fn solve_prizes(
     };
     let result = super::run(tree, table, limits, Some(&prices), cancel)?;
     Ok(result.map(|changes| PrizeReport {
-        baseline: prices.before.iter().map(|v| v + prices.floor).collect(),
+        baseline: prices.baseline(),
         changes,
     }))
 }
@@ -84,8 +84,8 @@ pub fn settle_prizes<T: Ord>(
     payouts: &[f64],
 ) -> Result<Vec<f64>, String> {
     let paid = node.settle(strengths)?;
-    let prices = Prizes::new(node.tree, payouts)?;
-    let after = prices.after(node.tree, &paid)?;
+    let prices = Prizes::new(&node.tree.stacks, payouts)?;
+    let after = prices.after(&node.tree.stacks, &paid.net)?;
     Ok(after[..node.tree.seats]
         .iter()
         .map(|v| v + prices.floor)
@@ -99,16 +99,16 @@ pub(super) struct Prizes {
 }
 
 impl Prizes {
-    fn new(tree: &Tree, payouts: &[f64]) -> Result<Self, String> {
-        let stacks: Vec<_> = tree.stacks.iter().copied().map(f64::from).collect();
+    pub(super) fn new(stacks: &[u32], payouts: &[f64]) -> Result<Self, String> {
+        let stacks: Vec<_> = stacks.iter().copied().map(f64::from).collect();
         let field = icm::calculate(&stacks, payouts)?;
         // Leave room for up to C(48,5) board weights or 100,000 regret updates.
         if payouts[0] > 1e300 {
             return Err("rescale payouts to at most 1e300 per place".into());
         }
         let mut payouts = payouts.to_vec();
-        payouts.resize(tree.seats, 0.);
-        let floor = payouts[tree.seats - 1];
+        payouts.resize(stacks.len(), 0.);
+        let floor = payouts[stacks.len() - 1];
         // Keep the guaranteed last prize out of both sides of each subtraction.
         for p in &mut payouts {
             *p -= floor;
@@ -132,22 +132,34 @@ impl Prizes {
         })
     }
 
+    pub(super) fn spread(&self) -> f64 {
+        self.payouts[0]
+    }
+
+    pub(super) fn baseline(&self) -> Vec<f64> {
+        self.before.iter().map(|v| v + self.floor).collect()
+    }
+
     // If only first pays above the guaranteed floor, ICM is exactly linear.
     // Price net ticks directly to retain small changes on very deep stacks.
     pub(super) fn per_tick(&self, tree: &Tree) -> Option<f64> {
+        self.rate(&tree.stacks)
+    }
+
+    pub(super) fn rate(&self, stacks: &[u32]) -> Option<f64> {
         (self.payouts[1] == 0.).then(|| {
-            let chips: f64 = tree.stacks.iter().copied().map(f64::from).sum();
+            let chips: f64 = stacks.iter().copied().map(f64::from).sum();
             self.payouts[0] / chips
         })
     }
 
-    fn after(&self, tree: &Tree, paid: &Settlement) -> Result<[f64; MAX_SEATS], String> {
+    fn after(&self, stacks: &[u32], net: &[i64]) -> Result<[f64; MAX_SEATS], String> {
         let mut result = [0.; MAX_SEATS];
-        let mut live = Vec::with_capacity(tree.seats);
-        let mut seats = Vec::with_capacity(tree.seats);
-        let mut out = Vec::with_capacity(tree.seats);
-        for (i, &stack) in tree.stacks.iter().enumerate() {
-            let chips = i64::from(stack) + paid.net[i];
+        let mut live = Vec::with_capacity(stacks.len());
+        let mut seats = Vec::with_capacity(stacks.len());
+        let mut out = Vec::with_capacity(stacks.len());
+        for (i, &stack) in stacks.iter().enumerate() {
+            let chips = i64::from(stack) + net[i];
             if chips == 0 {
                 out.push(i);
             } else {
@@ -165,9 +177,9 @@ impl Prizes {
             }
         }
 
-        out.sort_unstable_by_key(|&i| std::cmp::Reverse(tree.stacks[i]));
+        out.sort_unstable_by_key(|&i| std::cmp::Reverse(stacks[i]));
         let mut place = n;
-        for group in out.chunk_by(|&i, &j| tree.stacks[i] == tree.stacks[j]) {
+        for group in out.chunk_by(|&i, &j| stacks[i] == stacks[j]) {
             let prizes = &self.payouts[place..place + group.len()];
             let share = prizes.iter().sum::<f64>() / group.len() as f64;
             for &i in group {
@@ -178,6 +190,14 @@ impl Prizes {
         Ok(result)
     }
 
+    pub(super) fn changes(&self, stacks: &[u32], net: &[i64]) -> Result<[f64; MAX_SEATS], String> {
+        let mut after = self.after(stacks, net)?;
+        for (v, before) in after.iter_mut().zip(&self.before) {
+            *v -= before;
+        }
+        Ok(after)
+    }
+
     pub(super) fn accumulate(
         &self,
         tree: &Tree,
@@ -185,9 +205,9 @@ impl Prizes {
         boards: u32,
         sums: &mut [f64],
     ) -> Result<(), String> {
-        let after = self.after(tree, paid)?;
-        for (i, sum) in sums.iter_mut().enumerate() {
-            *sum += (after[i] - self.before[i]) * f64::from(boards);
+        let changes = self.changes(&tree.stacks, &paid.net)?;
+        for (sum, v) in sums.iter_mut().zip(changes) {
+            *sum += v * f64::from(boards);
         }
         Ok(())
     }
