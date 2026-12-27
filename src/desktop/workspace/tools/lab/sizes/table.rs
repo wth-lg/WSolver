@@ -85,7 +85,7 @@ fn interval(ui: &Ui, track: Rect, scale: [f64; 2], m: &Measurement, value: f64, 
     label(ui, pos2(track.left() - 5., y + 10.), range, 12., TEXT);
 }
 
-pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report) -> Option<usize> {
+pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report<Method>) -> Option<usize> {
     let seat = report.seat as usize;
     let name = ["OOP", "IP"][seat];
     let (title, tint) = match report.verdict {
@@ -105,7 +105,11 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report) -> Option<usize> {
     right(
         ui,
         r.right_top() + vec2(0., 12.),
-        format!("{:.3} s", report.seconds),
+        format!(
+            "{}  ·  {:.3} s",
+            method_name(report.options.schedule),
+            report.seconds
+        ),
         14.,
         MUTED,
     );
@@ -235,7 +239,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report) -> Option<usize> {
     detail
 }
 
-fn explain(ui: &mut Ui, report: &Report, i: usize) {
+fn explain(ui: &mut Ui, report: &Report<Method>, i: usize) {
     let row = &report.rows[i];
     if i != 0 && !report.rows[0].choices.is_empty() {
         ui.label(format!("Current (bb)    {}", choices(&report.rows[0])));
@@ -294,19 +298,30 @@ fn explain(ui: &mut Ui, report: &Report, i: usize) {
         Mode::Suits => "Shared suits",
         Mode::Physical => "Separate suits",
     };
+    let opening = row
+        .root_mix
+        .iter()
+        .enumerate()
+        .map(|(i, (a, f))| format!("{}  {}", action(a, i).0, results::percent(*f)))
+        .collect::<Vec<_>>()
+        .join("   ·   ");
+    ui.label(format!("OOP opening across legal deals (bb)    {opening}"));
+    ui.separator();
+    memory_details(
+        ui,
+        report.options.schedule,
+        m.payload_bytes,
+        m.physical_payload_bytes,
+        m.estimated_bytes,
+    );
     ui.label(format!(
-        "{mode}    ·    {} learned bytes    ·    {} logical bytes (est.)",
-        bytes(m.payload_bytes),
-        bytes(m.estimated_bytes)
-    ));
-    ui.label(format!(
-        "{:.3} s at measurement. Peak app memory can be higher.",
+        "{mode}   ·   {:.3} s at measurement. Peak app memory can be higher.",
         p.seconds
     ));
     ui.label("Run this menu again in Solver lab to inspect OOP hands. Study stays unchanged.");
 }
 
-pub(super) fn details(ctx: &Context, report: &Report, i: usize) -> (bool, bool) {
+pub(super) fn details(ctx: &Context, report: &Report<Method>, i: usize) -> (bool, bool) {
     let row = &report.rows[i];
     let name = ["OOP", "IP"][report.seat as usize];
     let mut load = false;

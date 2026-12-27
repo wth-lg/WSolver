@@ -29,7 +29,7 @@ pub enum Storage {
     I16,
 }
 
-/// Only compact setups store a discount schedule. Unmarked spots use Native.
+/// Only compact setups store a training method. Unmarked spots use Native.
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Compact {
     #[serde(rename = "stock")]
@@ -44,17 +44,26 @@ pub enum Compact {
     DcfrPlus,
     #[serde(rename = "dcfr")]
     Dcfr,
+    #[serde(rename = "pcfr-plus")]
+    PcfrPlus,
+    #[serde(rename = "pdcfr-plus")]
+    PdcfrPlus,
+    #[serde(rename = "half")]
+    Half,
 }
 
 impl Compact {
-    pub fn schedule(self) -> Schedule {
+    pub fn schedule(self) -> TrainingMethod {
         match self {
-            Self::Stock => Schedule::Stock,
-            Self::Hs15 => Schedule::Hs15,
-            Self::Hs30 => Schedule::Hs30,
-            Self::CfrPlus => Schedule::CfrPlus,
-            Self::DcfrPlus => Schedule::DcfrPlus,
-            Self::Dcfr => Schedule::Dcfr,
+            Self::Stock => TrainingMethod::Standard(Schedule::Stock),
+            Self::Hs15 => TrainingMethod::Standard(Schedule::Hs15),
+            Self::Hs30 => TrainingMethod::Standard(Schedule::Hs30),
+            Self::CfrPlus => TrainingMethod::Standard(Schedule::CfrPlus),
+            Self::DcfrPlus => TrainingMethod::Standard(Schedule::DcfrPlus),
+            Self::Dcfr => TrainingMethod::Standard(Schedule::Dcfr),
+            Self::PcfrPlus => TrainingMethod::Predictive(Predictive::PcfrPlus),
+            Self::PdcfrPlus => TrainingMethod::Predictive(Predictive::PdcfrPlus),
+            Self::Half => TrainingMethod::Predictive(Predictive::Half),
         }
     }
 }
@@ -729,6 +738,9 @@ mod tests {
             ("cfr-plus", "CFR+"),
             ("dcfr-plus", "DCFR+"),
             ("dcfr", "DCFR"),
+            ("pcfr-plus", "PCFR+"),
+            ("pdcfr-plus", "PDCFR+"),
+            ("half", "Half"),
         ] {
             let method: Compact = serde_json::from_value(json!(key)).unwrap();
             assert_eq!(schedule_name(method.schedule()), name);

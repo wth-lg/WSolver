@@ -110,7 +110,7 @@ impl Panel {
             )
             .backdrop_color(Color32::from_black_alpha(185))
             .show(ctx, |ui| {
-                let (_, area) = ui.allocate_space(vec2(720., 534.));
+                let (_, area) = ui.allocate_space(vec2(720., 568.));
                 draft.draw(ui, area, solving, self.job.is_some())
             });
         if escape || modal.should_close() {
@@ -249,7 +249,7 @@ impl Draft {
             ui,
             pos2(x, y + 152.),
             if compact {
-                "Time includes setup. If time runs out, Study can only show a fully measured strategy."
+                "Time includes setup. The gap measures the average strategy at the last completed check."
             } else {
                 "Time is checked after each iteration. Estimates, setup and reporting can add time."
             },
@@ -260,7 +260,7 @@ impl Draft {
         let col = x + 370.;
         heading(
             ui,
-            pos2(col, y + 196.),
+            pos2(col, y + 185.),
             if compact {
                 "Runout suit symmetry"
             } else {
@@ -269,25 +269,24 @@ impl Draft {
             16.,
             TEXT,
         );
-        let row = rect(x, y + 216., 348., 35.);
+        let row = rect(x, y + 203., 348., 33.);
         if compact {
-            heading(ui, pos2(x, y + 196.), "Training schedule", 16., TEXT);
-            for (i, methods) in [
-                [Compact::Stock, Compact::Hs15, Compact::Hs30],
-                [Compact::CfrPlus, Compact::DcfrPlus, Compact::Dcfr],
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            heading(ui, pos2(x, y + 185.), "Training schedule", 16., TEXT);
+            heading(ui, pos2(x, y + 297.), "Local predictors", 16., TEXT);
+            for (offset, methods) in [
+                (0., [Compact::Stock, Compact::Hs15, Compact::Hs30]),
+                (41., [Compact::CfrPlus, Compact::DcfrPlus, Compact::Dcfr]),
+                (112., [Compact::PcfrPlus, Compact::PdcfrPlus, Compact::Half]),
+            ] {
                 let buttons = methods.map(|s| (s, schedule_name(s.schedule())));
-                let area = row.translate(vec2(0., i as f32 * 43.));
+                let area = row.translate(vec2(0., offset));
                 if choices(ui, area, &mut self.schedule, &buttons) {
                     ui.ctx()
                         .request_discard("Update selected training schedule");
                 }
             }
         } else {
-            heading(ui, pos2(x, y + 196.), "Training tables", 16., TEXT);
+            heading(ui, pos2(x, y + 185.), "Training tables", 16., TEXT);
             changed |= choices(
                 ui,
                 row,
@@ -299,7 +298,7 @@ impl Draft {
             );
             paragraph(
                 ui,
-                rect(x, y + 262., 340., 48.),
+                rect(x, y + 246., 340., 48.),
                 "Reduced tables use less memory but lose precision and can take longer to train.",
                 MUTED,
             );
@@ -312,7 +311,7 @@ impl Draft {
         );
         paragraph(
             ui,
-            rect(col, y + 262., 350., 48.),
+            rect(col, y + 246., 350., 48.),
             if compact {
                 "Turns and rivers can share work if a suit swap preserves the board and both weighted ranges."
             } else {
@@ -320,11 +319,22 @@ impl Draft {
             },
             MUTED,
         );
+        if compact {
+            heading(ui, pos2(col, y + 297.), "Prediction cost", 16., TEXT);
+            paragraph(
+                ui,
+                rect(col, y + 314., 350., 40.),
+                "A third table raises memory for learned data by 50%. Speed depends on the spot.",
+                MUTED,
+            );
+        }
         if changed {
             self.preview = Preview::Idle;
         }
         let limits = self.limits();
-        let area = rect(x, y + 316., r.width(), 154.);
+        let area = r
+            .with_min_y(y + if compact { 362. } else { 316. })
+            .with_max_y(r.bottom() - 52.);
         let estimate = self.estimate_card(ui, area, &limits, solving, pending);
         let bottom = r.bottom() - 38.;
         label(
@@ -495,6 +505,18 @@ fn guide(schedule: Compact) -> (&'static str, &'static str) {
         Compact::Dcfr => (
             "Reference rule",
             "Discounts positive and negative regrets using completed rounds. Doubling the round number gives it four times the weight.",
+        ),
+        Compact::PcfrPlus => (
+            "Quadratic average",
+            "Keeps positive regrets. Predicts the latest regret here will repeat. Round 2 counts four times as much as round 1.",
+        ),
+        Compact::PdcfrPlus => (
+            "Fifth-power average",
+            "Discounts past positive regrets. Predicts the latest regret here will repeat. Round 2 counts 32 times as much as round 1.",
+        ),
+        Compact::Half => (
+            "Quadratic average",
+            "Uses half the latest regret here as a forecast. Like PCFR+, keeps positive regrets and weights rounds by their square.",
         ),
     }
 }

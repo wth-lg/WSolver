@@ -1,11 +1,14 @@
 # Compare Compact CFR methods
 
 Run the same Hold’em spot through Stock, HS-15, HS-30, CFR+, DCFR+ and
-DCFR. From the checkout, try a quick river or repeat a weighted turn.
+DCFR. Add `--predictive` last to include PCFR+, PDCFR+ and Half.
+See [all nine on a Mac](compact-experiment.md) at a 0.01% target on two different trees.
 
 ```sh
 cargo run --release --locked -- compare-cfr examples/river.json
 cargo run --release --locked -- compare-cfr - 3 < examples/turn.json
+cargo run --release --locked -- compare-cfr examples/river.json 9 --predictive
+cargo run --release --locked -- compare-cfr - --predictive < examples/turn.json
 ```
 
 With the app in Applications, use
@@ -18,10 +21,39 @@ flop, turn or river with empty `after` and `f32` storage. Report lines and
 locks must name exact starting-street decisions. The report omits hands
 and strategies. Keep the input file to reproduce its `fnv1a64` byte checksum.
 
-`REPEATS` defaults to 1 run per method. With 2–6 repeats the command first
-warms up each method once, then rotates the order each pass. Six repeats
-give each method every position once. Solves run sequentially. Each gets
-the full spot budget, including warmups. Six repeats cost 42 solves.
+Choose 1–6 repeats, or 1–9 with `--predictive`. The default is one run per
+method. Multiple repeats add one discarded warmup per eligible method,
+then rotate the order each pass. Six repeats for six methods (42 solves)
+or nine for nine (90 solves) give each method every position once.
+Solves run one at a time. Each gets the full spot budget.
+
+If adding predictions would put the trainer over `max_memory_mb`, the
+command keeps the standard results. Skipped methods report `status: "memory_limit"`,
+`required_bytes`, `allowed_bytes` and `prediction_bytes`. They have no warmup,
+an empty `runs` list and null time and gap summaries. Other methods keep
+their scheduled positions. Invalid inputs and trainer errors stop the
+command without a partial report.
+
+## Try Catch a bluff
+
+Copy [river.json](../examples/river.json) to `tight.json`. Set
+`target_exploitability` to `0.0001` (% of pot) and `max_iterations` to `5000`.
+Run `cargo run --release --locked -- compare-cfr tight.json 9 --predictive`.
+Check `target_hits` before comparing times. At this tighter target on `84c70eb`, PCFR+
+first met the target at round 260, PDCFR+ at 50 and Half at 230. The six
+standard methods reached the round limit above target. Other trees and
+targets can change the order.
+
+The [predictors](../src/postflop/update.rs) reuse each decision’s last
+immediate regret. The out-of-position player updates first. Each player’s
+average weights the policies they played by their own reach and a power of
+the round number `t`.
+
+- PCFR+ uses the full immediate regret signal and weights rounds by `t²`.
+- PDCFR+ uses the full signal, discounts past regrets and weights rounds by `t⁵`.
+- Experimental Half keeps PCFR+’s `t²` weights and halves the signal to
+  isolate that change. The [research guide](cfr-research.md#what-does-compact-predict) explains
+  how averaging differs in the published experiments.
 
 ## Read the JSON
 
@@ -36,6 +68,8 @@ the full spot budget, including warmups. Six repeats cost 42 solves.
   max include misses. `median_target_seconds` is null unless every measured
   run hit the target. A deadline reports the last complete measurement.
   If none finished, increase `max_seconds` or reduce the tree.
-- `payload_bytes` counts regrets and strategy sums. `estimated_bytes` bounds
-  trainer data including scratch. It excludes navigation, temporary setup,
-  worker stacks and allocator overhead. Process RSS is unmeasured.
+- `payload_bytes` counts regrets, strategy sums and any predictions.
+  Predictive runs break out `prediction_bytes`, one extra `f32` per stored
+  hand-action cell. `estimated_bytes` is the trainer’s logical peak including
+  scratch. It excludes navigation, temporary setup, worker stacks and
+  allocator overhead. Process RSS is unmeasured.
