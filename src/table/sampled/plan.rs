@@ -1,4 +1,4 @@
-use super::{Action, Cell, Coverage, Decision, Hand, Lane, Options, Tree};
+use super::{Action, Cell, Coverage, Decision, Hand, Lane, Options, Tree, evaluate};
 use crate::table::{MAX_SEATS, deals::sample::Sample};
 use chop_solver::equity::COMBOS;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,6 +7,12 @@ pub(super) const STACK: usize = 512 * 1024;
 
 // For a prior action, the cell for private hand h is offset + h * stride.
 type Previous = Option<(usize, usize)>;
+
+#[derive(Clone, Copy)]
+pub(super) enum Task {
+    Train(Options),
+    Evaluate(evaluate::Options),
+}
 
 pub(super) struct Branch {
     pub node: usize,
@@ -30,7 +36,7 @@ pub(super) struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    pub fn new(tree: &'a Tree, ranges: &[Vec<(u16, f32)>], o: Options) -> Result<Self, String> {
+    pub fn new(tree: &'a Tree, ranges: &[Vec<(u16, f32)>], task: Task) -> Result<Self, String> {
         // Bounds before products: 2^18 nodes, 1326 hands per seat, 9 seats,
         // 2^16 proposals per batch, 100000 batches. Count all leaves even
         // when folded out. Each internal edge needs one cell per actor hand.
@@ -49,11 +55,38 @@ impl<'a> Plan<'a> {
         }
         let n = tree.node_count() as u64;
         let s = ranges.len() as u64;
-        let batch = o.batch_size as u64;
+        let (batch, threads, mb) = match task {
+            Task::Train(o) => (o.batch_size, o.threads, o.max_memory_mb),
+            Task::Evaluate(o) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
+        };
+        let batch = batch as u64;
         let lanes = batch.div_ceil(64).min(8);
-        // Sampling, forward and reverse visits, side pots and dense updates.
-        let work = u64::from(o.batches)
-            * (batch * s * (16 + 2 * n + leaves * s) + cells * (4 + 2 * lanes));
+        // Include sampling, tree visits and side pots for every proposal.
+        let visits = s * (16 + 2 * n + leaves * s);
+        let (work, scratch) = match task {
+            Task::Train(o) => (
+                u64::from(o.batches) * (batch * visits + cells * (4 + 2 * lanes)),
+                cells * (size_of::<Cell>() + size_of::<f64>()) as u64
+                    + rows * (size_of::<Hand>() + 32) as u64
+                    + lanes
+                        * (n * size_of::<[f64; MAX_SEATS]>() as u64
+                            + cells * 8
+                            + rows * size_of::<Coverage>() as u64),
+            ),
+            Task::Evaluate(o) => {
+                let hands = ranges.iter().map(|r| r.len() as u64).sum::<u64>();
+                // Each lane aggregates by hand and leaf. Test scratch holds
+                // paired values per seat. Count both phases conservatively.
+                let work = (u64::from(o.fit) + u64::from(o.test)) * (visits + n * s)
+                    + hands * n * (lanes + 2)
+                    + cells;
+                let bytes = rows * size_of::<evaluate::Choice>() as u64
+                    + n * 8
+                    + batch * MAX_SEATS as u64 * 16
+                    + lanes * (hands * leaves * 8 + rows * 4 + n * MAX_SEATS as u64 * 24);
+                (work, bytes)
+            }
+        };
         if work > 2_000_000_000 {
             return Err(format!(
                 "{work} work units exceed 2000000000. Reduce the tree, ranges or batch budget."
@@ -63,7 +96,7 @@ impl<'a> Plan<'a> {
         // range strings and small buffers (at most 9 x 1326 combos, 16 KiB
         // text per seat). Include staging, scratch and output together.
         let bytes = (1 << 20)
-            + o.threads as u64 * STACK as u64
+            + threads as u64 * STACK as u64
             + batch * size_of::<Sample>() as u64
             + n * (size_of::<[Previous; MAX_SEATS]>()
                 + size_of::<Branch>()
@@ -71,16 +104,14 @@ impl<'a> Plan<'a> {
                 + size_of::<Decision>()
                 + size_of::<Action>()
                 + 64) as u64
-            + cells * (size_of::<Cell>() + size_of::<f64>()) as u64
-            + rows * (size_of::<Hand>() + 32) as u64
-            + lanes
-                * (n * size_of::<[f64; MAX_SEATS]>() as u64
-                    + cells * 8
-                    + rows * size_of::<Coverage>() as u64);
-        if bytes > (o.max_memory_mb as u64) << 20 {
+            + scratch;
+        if bytes > (mb as u64) << 20 {
+            let phase = match task {
+                Task::Train(_) => "training",
+                Task::Evaluate(_) => "evaluation",
+            };
             return Err(format!(
-                "Estimated {bytes} bytes exceed the {} MiB training budget.",
-                o.max_memory_mb
+                "Estimated {bytes} bytes exceed the {mb} MiB {phase} budget."
             ));
         }
 
