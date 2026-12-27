@@ -58,8 +58,9 @@ pub struct Trainer {
     layout: Layout,
     sharing: Option<Plan>,
     runouts: Runouts,
+    // Original weights until the optional snapshots are initialized,
+    // then normalized in place for the traversal.
     initial: [Vec<f32>; 2],
-    original_weights: [Vec<f32>; 2],
     mass: f64,
     regrets: Vec<f32>,
     sums: Vec<f32>,
@@ -164,7 +165,7 @@ impl Trainer {
             return Err("max_seconds must be positive and at most 3600".into());
         }
         clock.check(cancel)?;
-        let original_weights = prepare(&mut spot)?;
+        let mut initial = prepare(&mut spot)?;
         clock.check(cancel)?;
         let layout = Layout::new(spot)?;
         clock.check(cancel)?;
@@ -206,10 +207,6 @@ impl Trainer {
                 + size.template_bytes
                 + plans
                 + sweep
-                + original_weights
-                    .iter()
-                    .map(|w| size_of_val(w.as_slice()))
-                    .sum::<usize>()
                 + ranges.into_iter().map(size_of_val).sum::<usize>()
                 + (widths[0] + widths[1] + root + scratch) * size_of::<f32>(),
         );
@@ -219,20 +216,10 @@ impl Trainer {
                 "compact training needs {estimated_bytes} bytes, above max_memory_mb"
             ));
         }
-        let initial = ranges.map(|range| {
-            let max = range.iter().map(|h| h.weight).fold(0., f32::max);
-            range.iter().map(|h| h.weight / max).collect::<Vec<_>>()
-        });
-        let mut mass = 0.;
-        for (a, &x) in ranges[0].iter().zip(&initial[0]) {
-            for (b, &y) in ranges[1].iter().zip(&initial[1]) {
-                if !a.overlaps(b) {
-                    mass += f64::from(x) * f64::from(y);
-                }
+        for (weights, range) in initial.iter_mut().zip(ranges) {
+            if weights.is_empty() {
+                *weights = range.iter().map(|h| h.weight).collect();
             }
-        }
-        if !mass.is_finite() || mass <= 0. {
-            return Err("no compatible positive-weight hands".into());
         }
         clock.check(cancel)?;
         let mut seconds = spot.max_seconds;
@@ -246,8 +233,7 @@ impl Trainer {
             sharing,
             runouts,
             initial,
-            original_weights,
-            mass,
+            mass: 0.,
             estimated_bytes,
             clock,
             regrets: vec![0.; cells],
@@ -296,6 +282,29 @@ impl Trainer {
         self.run_inner(schedule, cancel, notify, None)
     }
 
+    fn normalize_reach(&mut self) -> Result<(), String> {
+        for weights in &mut self.initial {
+            let max = weights.iter().copied().fold(0., f32::max);
+            for w in weights {
+                *w /= max;
+            }
+        }
+        let ranges = self.layout.ranges();
+        let mut mass = 0.;
+        for (a, &x) in ranges[0].iter().zip(&self.initial[0]) {
+            for (b, &y) in ranges[1].iter().zip(&self.initial[1]) {
+                if !a.overlaps(b) {
+                    mass += f64::from(x) * f64::from(y);
+                }
+            }
+        }
+        if !mass.is_finite() || mass <= 0. {
+            return Err("no compatible positive-weight hands".into());
+        }
+        self.mass = mass;
+        Ok(())
+    }
+
     fn run_inner(
         mut self,
         schedule: Schedule,
@@ -303,6 +312,8 @@ impl Trainer {
         mut notify: impl FnMut(Progress),
         mut reports: Option<&mut Reports>,
     ) -> Result<Outcome, String> {
+        self.clock.check(cancel)?;
+        self.normalize_reach()?;
         let spot = self.layout.tree().spot();
         let cap = spot.max_iterations;
         let target = f64::from(spot.target_exploitability);

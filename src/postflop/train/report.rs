@@ -52,6 +52,8 @@ impl Trainer {
 
     /// Like [Self::run], with opening-street reports from the last completed
     /// measurement. Checks the combined budget before allocating either snapshot.
+    /// Returns an error if restoring the input scale would turn a positive
+    /// reach into zero in the f32 report. Rescale the input range in that case.
     pub fn run_with_reports(
         mut self,
         schedule: Schedule,
@@ -90,10 +92,7 @@ impl Trainer {
                 .enumerate()
                 .map(|(i, h)| ComboReport {
                     cards: h.cards.map(card_name).concat(),
-                    weight: self.original_weights[player]
-                        .get(i)
-                        .copied()
-                        .unwrap_or(h.weight),
+                    weight: self.initial[player][i],
                     reach: 0.,
                     strategy: vec![1.; count],
                     ev: vec![None; count],
