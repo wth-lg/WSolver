@@ -7,6 +7,7 @@
 //! The resulting strategy is for inspection or independent evaluation. This
 //! routine measures no payoffs or deviation gains for the returned profile.
 
+pub mod evaluate;
 mod plan;
 mod sweep;
 
@@ -53,7 +54,7 @@ impl Default for Options {
 
 /// Counts of accepted deals at a public decision under the training policies.
 /// All actions are traversed, even when played with zero probability.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Coverage {
     pub dealt: u32,
     /// Deals with positive opponent reach, including off-policy own actions.
@@ -84,6 +85,8 @@ pub struct Decision {
 
 #[derive(Debug, PartialEq)]
 pub struct Report {
+    // Binds evaluation to this training run, including terminal contributions.
+    identity: u64,
     pub seed: u64,
     /// Original inputs in seat order. Keep the supplied tree with this report.
     pub ranges: Vec<String>,
@@ -154,7 +157,7 @@ pub fn solve(
     }
 
     let mut sampler = Sampler::new(ranges, o.seed, o.start)?;
-    let plan = Plan::new(tree, sampler.ranges(), o)?;
+    let plan = Plan::new(tree, sampler.ranges(), plan::Task::Train(o))?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(o.threads)
         .stack_size(plan::STACK)
@@ -196,7 +199,8 @@ pub fn solve(
     let Some(decisions) = plan.report(sampler.ranges(), &cells, &lanes, cancel) else {
         return Ok(None);
     };
-    Ok(Some(Report {
+    let mut report = Report {
+        identity: 0,
         seed: o.seed,
         ranges: ranges.iter().map(|s| s.to_string()).collect(),
         proposals: o.start..sampler.position(),
@@ -206,7 +210,9 @@ pub fn solve(
         iterations,
         empty_batches: o.batches - iterations,
         decisions,
-    }))
+    };
+    report.identity = report.identity_for(tree);
+    Ok(Some(report))
 }
 
 #[test]
