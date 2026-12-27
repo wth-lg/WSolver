@@ -10,6 +10,12 @@ impl Queue {
         busy: bool,
     ) -> Option<usize> {
         let (_, r) = ui.allocate_space(vec2(800., 540.));
+        if let (Some(drill), Some(report)) = (&mut self.retry, &self.report) {
+            if drill.show(ui, r, report, records) {
+                self.retry = None;
+            }
+            return None;
+        }
         let p = r.min;
         heading(ui, p + vec2(0., 17.), "Session review", 23., TEXT);
         let source_name = match source {
@@ -75,6 +81,16 @@ impl Queue {
         let count = self.requests.len();
         let y = p.y + 61.;
         if let Some(report) = &self.report {
+            if !report.ranked.is_empty()
+                && button(
+                    ui,
+                    rect(r.right() - 244., p.y, 148., 34.),
+                    "Retry graded",
+                    Some(MINT),
+                )
+            {
+                self.retry = Some(retry::Drill::new(report));
+            }
             let (total, order, color) = match report.total_ev_loss_bb {
                 Some(value) => (loss(value), "Highest loss first", MINT),
                 None => ("Unavailable".into(), "Check skipped decisions", GOLD),
@@ -240,7 +256,7 @@ impl Queue {
     }
 }
 
-fn loss(value: f64) -> String {
+pub(super) fn loss(value: f64) -> String {
     if value > 0. && value < 0.001 {
         "<0.001 bb".into()
     } else {
@@ -308,6 +324,7 @@ fn draw_row(
         Status::Graded {
             ev_loss_bb,
             convergence,
+            ..
         } => {
             heading(
                 ui,

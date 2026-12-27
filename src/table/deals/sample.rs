@@ -1,0 +1,188 @@
+//! Seeded preflop chance for offline simulation. Each accepted deal has equal
+//! weight. At a decision, expose only the acting seat's combo. Keep other hands
+//! and the runout ranks hidden. Draw fresh batches and reserve disjoint proposal
+//! intervals for evaluation. Never use this generator for dealing or security.
+
+use super::{Cards, MAX_SEATS, Order, finish};
+use crate::equity::multiway::sample::{Abort, Sampler as Draw};
+use chop_solver::{cards::Card, equity::combo_index};
+use rayon::{ThreadPool, prelude::*};
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+/// Maximum attempts per call, including collisions.
+pub const MAX_BATCH: usize = 65_536;
+/// Exclusive proposal limit per seed. Each proposal reserves 256 random draws.
+pub const STREAM_END: u64 = Draw::END;
+
+fn index([a, b]: [Card; 2]) -> u16 {
+    combo_index(a, b) as u16
+}
+
+/// One common runout with every seat's private cards removed, even for folds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sample {
+    combos: [u16; MAX_SEATS],
+    ranks: Order,
+    seats: u8,
+}
+
+impl Sample {
+    const EMPTY: Self = Self {
+        combos: [0; MAX_SEATS],
+        ranks: [0; MAX_SEATS],
+        seats: 0,
+    };
+
+    fn score(board: [Card; 5], hands: &[[Card; 2]]) -> Self {
+        let mut combos = [0; MAX_SEATS];
+        for (id, &hand) in combos.iter_mut().zip(hands) {
+            *id = index(hand);
+        }
+        Self {
+            combos,
+            ranks: finish(board.into_iter().fold(Cards::default(), Cards::add), hands),
+            seats: hands.len() as u8,
+        }
+    }
+
+    /// Native combo indices in seat order.
+    pub fn combos(&self) -> &[u16] {
+        &self.combos[..self.seats as usize]
+    }
+
+    /// Pass to [crate::table::Node::settle]. Higher wins, equal ranks tie.
+    pub fn ranks(&self) -> &[u8] {
+        &self.ranks[..self.seats as usize]
+    }
+}
+
+#[derive(Debug)]
+pub struct Batch<'a> {
+    /// Consumed interval, including rejected attempts.
+    pub proposals: Range<u64>,
+    pub collisions: usize,
+    /// Accepted deals in proposal order. An empty slice gives no estimate.
+    pub deals: &'a [Sample],
+}
+
+/// A cursor over a seeded stream. Retains one reusable batch buffer.
+pub struct Sampler {
+    source: Draw,
+    ranges: Vec<Vec<(u16, f32)>>,
+    seed: u64,
+    next: u64,
+    slots: Vec<Sample>,
+}
+
+impl Sampler {
+    /// Start at zero or resume at a previous batch's exclusive end with the
+    /// same seed and ranges. Supply 2–9 ranges of up to 16 KiB each.
+    pub fn new(ranges: &[&str], seed: u64, start: u64) -> Result<Self, String> {
+        if start >= STREAM_END {
+            return Err(format!("Start before proposal {STREAM_END}."));
+        }
+        let (source, hands) = Draw::preflop(ranges)?;
+        let ranges = hands
+            .iter()
+            .map(|seat| seat.iter().map(|c| (index(c.cards), c.weight)).collect())
+            .collect();
+        Ok(Self {
+            source,
+            ranges,
+            seed,
+            next: start,
+            slots: Vec::new(),
+        })
+    }
+
+    /// All positive (native combo index, input weight) pairs by seat, including
+    /// hands that other seats may block. Weights are already used in sampling.
+    pub fn ranges(&self) -> &[Vec<(u16, f32)>] {
+        &self.ranges
+    }
+
+    /// Index of the next attempt, or [STREAM_END] when exhausted.
+    pub fn position(&self) -> u64 {
+        self.next
+    }
+
+    /// Consume 1 through [MAX_BATCH] proposals on a caller-owned private pool.
+    /// Any overlap rejects the whole deal. Even an empty batch advances the
+    /// cursor. Errors and cancellation (Ok(None)) leave it unchanged.
+    pub fn next_batch(
+        &mut self,
+        count: usize,
+        pool: &ThreadPool,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Batch<'_>>, String> {
+        if !(1..=MAX_BATCH).contains(&count) {
+            return Err(format!("Choose between 1 and {MAX_BATCH} proposals."));
+        }
+        if pool.current_num_threads() > 64 {
+            return Err("Use at most 64 workers.".into());
+        }
+        let start = self.next;
+        let end = start
+            .checked_add(count as u64)
+            .filter(|&end| end <= STREAM_END)
+            .ok_or_else(|| format!("This batch goes past the stream limit of {STREAM_END}."))?;
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        // Each proposal writes its own slot. Compact in order after all workers finish.
+        self.slots
+            .reserve_exact(count.saturating_sub(self.slots.len()));
+        self.slots.resize(count, Sample::EMPTY);
+        let result = pool.install(|| {
+            self.slots
+                .par_iter_mut()
+                .enumerate()
+                .try_for_each(|(i, slot)| {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(Abort::Cancelled);
+                    }
+                    *slot = self
+                        .source
+                        .draw(self.seed, start + i as u64, Sample::score)?
+                        .unwrap_or(Sample::EMPTY);
+                    Ok(())
+                })
+        });
+        if let Err(reason) = result {
+            return reason.result();
+        }
+        self.slots.retain(|s| s.seats != 0);
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        self.next = end;
+        Ok(Some(Batch {
+            proposals: start..end,
+            collisions: count - self.slots.len(),
+            deals: &self.slots,
+        }))
+    }
+}
+
+#[test]
+fn splitting_at_a_proposal_preserves_the_accepted_sequence() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let cancel = AtomicBool::new(false);
+    let stream = || Sampler::new(&["AsAd,KhKc:0.5", "AsAh,TsTd:0.5"], 42, 0).unwrap();
+    let mut one = stream();
+    let all = one.next_batch(1000, &pool, &cancel).unwrap().unwrap();
+    let mut split = stream();
+    let first = split.next_batch(317, &pool, &cancel).unwrap().unwrap();
+    assert!(first.collisions > 0);
+    let (head, tail) = all.deals.split_at(first.deals.len());
+    assert_eq!(first.deals, head);
+    let rest = split.next_batch(683, &pool, &cancel).unwrap().unwrap();
+    assert_eq!(rest.proposals, 317..1000);
+    assert_eq!(rest.deals, tail);
+}
