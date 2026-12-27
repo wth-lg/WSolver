@@ -85,7 +85,7 @@ impl Lab {
                 match reply {
                     Ok(Reply::Copy(draft)) => self.draft = draft,
                     Ok(Reply::Solved(report)) => self.result = Some(report),
-                    Ok(Reply::Compared(report)) => self.sizes.report = Some(report),
+                    Ok(Reply::Sizes(report)) => self.sizes.report = Some(report),
                     Ok(Reply::Methods) => {}
                     Err(e) => {
                         self.clear_result();
@@ -105,6 +105,7 @@ impl Lab {
         }
         let enter = form.is_enabled()
             && !self.details
+            && self.sizes.detail.is_none()
             && self.inspector.is_none()
             && form.memory(|m| {
                 LIMIT_FIELDS
@@ -127,8 +128,24 @@ impl Lab {
             }
         } else {
             let (start, switch, next) = match self.view {
+                View::Single | View::Methods
+                    if self.sizes.simplify && self.sizes.original.is_some() =>
+                {
+                    (
+                        if self.view == View::Single {
+                            "Run solver"
+                        } else {
+                            "Run both"
+                        },
+                        "Restore",
+                        View::Sizes,
+                    )
+                }
                 View::Single => ("Run solver", "Compare sizes", View::Sizes),
                 View::Methods => ("Run both", "Compare sizes", View::Sizes),
+                View::Sizes if self.sizes.simplify => {
+                    ("Run simplification", "Single solve", View::Single)
+                }
                 View::Sizes => ("Run comparison", "Single solve", View::Single),
             };
             let split = run.center().x;
@@ -286,7 +303,8 @@ impl Lab {
         );
         label(ui, pos2(p.x, y + 209.), limits, 14., MUTED);
         if changed {
-            self.reset();
+            self.sizes.invalidate();
+            self.clear_result();
             if oversized {
                 self.error = Some("Enter a shorter number. The pasted value was cleared.".into());
             }

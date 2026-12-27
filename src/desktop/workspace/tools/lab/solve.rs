@@ -15,6 +15,7 @@ use std::{
 };
 use wsolver::{
     Spot, Stop,
+    navigation::Tree,
     postflop::{Outcome, Progress, Trainer, sharing::Mode, update::Method},
     reports::sizes,
 };
@@ -23,6 +24,7 @@ pub(super) struct Draft {
     pub source: &'static str,
     pub spot: Spot,
     pub board: Vec<Card>,
+    pub openings: [Vec<Action>; 2],
     pub rounds: String,
     pub target: String,
     pub memory: String,
@@ -53,8 +55,15 @@ impl Draft {
     }
 
     pub(super) fn new(source: &'static str, spot: Spot) -> Result<Self, String> {
+        let tree = Tree::new(spot.clone())?;
+        Self::from_tree(source, spot, &tree)
+    }
+
+    fn from_tree(source: &'static str, spot: Spot, tree: &Tree) -> Result<Self, String> {
         Ok(Self {
             source,
+            openings: [&tree.decisions()[0], tree.decision(&["check"])?]
+                .map(|node| node.choices.iter().map(|c| c.action).collect()),
             rounds: spot.max_iterations.to_string(),
             target: spot.target_exploitability.to_string(),
             memory: spot.max_memory_mb.to_string(),
@@ -156,7 +165,7 @@ pub(super) enum Reply {
     Copy(Draft),
     Solved(Report),
     Methods,
-    Compared(sizes::Report<Method>),
+    Sizes(super::sizes::Output),
 }
 
 pub(super) struct Job {
@@ -186,7 +195,7 @@ impl Job {
                 "Study copy · line ignored"
             };
             let tree = input.tree().map_err(|e| format!("Study not copied. {e}"))?;
-            Draft::new(source, tree.spot().clone()).map(Reply::Copy)
+            Draft::from_tree(source, tree.spot().clone(), &tree).map(Reply::Copy)
         })
     }
 
@@ -273,7 +282,24 @@ impl Job {
             sizes::compare(&spot, seat, &percentages, options, cancel, |i, p| {
                 trace.lock().unwrap().size_checks[i] = Some(p);
             })
-            .map(Reply::Compared)
+            .map(|report| Reply::Sizes(super::sizes::Output::Comparison(report)))
+        })
+    }
+
+    pub fn simplify(
+        ctx: Context,
+        spot: Spot,
+        seat: sizes::Seat,
+        loss: f64,
+        options: sizes::Options<Method>,
+    ) -> Result<Self, String> {
+        Self::start(ctx, move |cancel, trace| {
+            sizes::simplify(&spot, seat, loss, options, cancel, |i, p| {
+                let mut trace = trace.lock().unwrap();
+                trace.size_checks.resize(i + 1, None);
+                trace.size_checks[i] = Some(p);
+            })
+            .map(|report| Reply::Sizes(super::sizes::Output::Advice(report)))
         })
     }
 
