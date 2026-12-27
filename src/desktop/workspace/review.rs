@@ -160,7 +160,7 @@ impl Table {
                 paragraph(
                     ui,
                     r.shrink(24.).with_min_y(p.y + 70.),
-                    "Import a complete English PokerStars USD no-limit Hold’em cash hand, including the summary. Other hands in this batch remain available.",
+                    "Include the full English PokerStars or PokerCraft USD cash hand and summary. Other hands in this batch remain available.",
                     MUTED,
                 );
                 return;
@@ -256,7 +256,13 @@ impl Table {
                 if selected {
                     outline(ui, row, 9, MINT);
                 }
-                b.on_hover_text(format!("Hand {} · Line {}", i + 1, item.line));
+                let hint = match item.id.as_deref() {
+                    Some(id) if (13..=64).contains(&id.len()) => {
+                        format!("Hand {} · Line {} · #{id}", i + 1, item.line)
+                    }
+                    _ => format!("Hand {} · Line {}", i + 1, item.line),
+                };
+                b.on_hover_text(hint);
                 let inner = row.shrink(10.);
                 let id = hand_id(item);
                 fit(
@@ -335,7 +341,7 @@ impl Table {
         paragraph(
             ui,
             r.with_min_y(y + 83.),
-            "Drop a PokerStars text file here or paste hands above. Up to 1 MiB.",
+            "Drop PokerStars or PokerCraft text. USD cash only, up to 1 MiB.",
             MUTED,
         );
     }
@@ -343,6 +349,13 @@ impl Table {
 
 fn hand_id(record: &Record) -> String {
     match record.id.as_deref() {
+        Some(id) if id.starts_with("HD") || id.starts_with("RC") => {
+            if id.len() <= 14 {
+                format!("#{id}")
+            } else {
+                format!("#{}…{}", &id[..2], &id[id.len() - 8..])
+            }
+        }
         Some(id) if id.len() > 12 => format!("#…{}", &id[id.len() - 10..]),
         Some(id) => format!("#{id}"),
         None => "Unknown".into(),

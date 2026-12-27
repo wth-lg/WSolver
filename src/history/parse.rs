@@ -1,6 +1,13 @@
-use super::{Disclosure, Hand, Outcome, Parsed, Player, Record, Showdown, Street};
+use super::{Disclosure, Hand, Outcome, Parsed, Player, Record, Showdown, Street, pokercraft};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Site {
+    Stars,
+    PokerCraft,
+}
 
 pub(super) struct Lines<'a> {
+    pub(super) site: Site,
     rest: &'a [(usize, &'a str)],
     number: usize,
     known: Vec<[u8; 2]>,
@@ -19,19 +26,31 @@ impl<'a> Lines<'a> {
 }
 
 pub(super) fn record(block: &[(usize, &str)]) -> Record {
-    let line = block.first().map_or(1, |b| b.0);
+    let (line, first) = block.first().copied().unwrap_or((1, ""));
+    let (site, text) = match first.strip_prefix("Poker Hand #") {
+        Some(s) => (Site::PokerCraft, Some(s)),
+        None => (Site::Stars, first.strip_prefix("PokerStars Hand #")),
+    };
     let mut lines = Lines {
+        site,
         rest: block,
         number: line,
         known: Vec::new(),
     };
-    let header = lines
-        .peek()
-        .strip_prefix("PokerStars Hand #")
+    let header = text
         .and_then(|s| s.split_once(": "))
-        .filter(|(id, _)| digits(id));
+        .filter(|(id, _)| match site {
+            Site::Stars => digits(id),
+            Site::PokerCraft => id
+                .strip_prefix("HD")
+                .or_else(|| id.strip_prefix("RC"))
+                .is_some_and(digits),
+        });
     let result = header
-        .ok_or("expected PokerStars Hand #...")
+        .ok_or(match site {
+            Site::Stars => "expected PokerStars Hand #...",
+            Site::PokerCraft => "expected a PokerCraft HD or RC cash hand number",
+        })
         .and_then(|(_, game)| {
             lines.next()?;
             let mut hand = Hand::start(game.trim_start(), &mut lines)?;
@@ -86,12 +105,15 @@ fn seat_line(line: &str) -> Parsed<(u8, &str)> {
 
 impl Hand {
     fn start(game: &str, lines: &mut Lines<'_>) -> Parsed<Self> {
-        let stakes = game
-            .strip_prefix("Hold'em No Limit (")
-            .and_then(|s| s.split_once(" USD)"))
-            .filter(|(_, tail)| tail.is_empty() || tail.starts_with(" - "))
-            .and_then(|(s, _)| s.split_once('/'))
-            .ok_or("only USD Hold'em No Limit cash hands are supported")?;
+        let stakes = match lines.site {
+            Site::PokerCraft => pokercraft::stakes(game)?,
+            Site::Stars => game
+                .strip_prefix("Hold'em No Limit (")
+                .and_then(|s| s.split_once(" USD)"))
+                .filter(|(_, tail)| tail.is_empty() || tail.starts_with(" - "))
+                .and_then(|(s, _)| s.split_once('/'))
+                .ok_or("only USD Hold'em No Limit cash hands are supported")?,
+        };
         let (small_blind, big_blind) = (cents(stakes.0)?, cents(stakes.1)?);
         if small_blind == 0 || small_blind >= big_blind {
             return Err("invalid stakes");
@@ -278,6 +300,9 @@ impl Hand {
                         {
                             return Err("invalid show");
                         }
+                        if lines.site == Site::PokerCraft {
+                            pokercraft::check_description(label)?;
+                        }
                         player.reveal(cards, lines)?;
                         Disclosure::Shown
                     }
@@ -293,7 +318,10 @@ impl Hand {
             .strip_prefix("Total pot ")
             .and_then(|s| s.split_once(" | Rake "))
             .ok_or("expected total pot and rake")?;
-        self.rake = cents(rake)?;
+        self.rake = match lines.site {
+            Site::Stars => cents(rake)?,
+            Site::PokerCraft => pokercraft::rake(rake)?,
+        };
         if cents(pot)? != self.total_pot
             || collected == 0
             || collected + self.rake != self.total_pot
@@ -302,9 +330,12 @@ impl Hand {
         }
         let board = &self.streets.last().unwrap().board;
         if lines.peek().starts_with("Board ")
-            && (board.is_empty() || lines.next()? != format!("Board [{}]", board.join(" ")))
+            || (lines.site == Site::PokerCraft && !board.is_empty())
         {
-            return Err("summary board differs from play");
+            let summary = lines.next()?;
+            if board.is_empty() || summary != format!("Board [{}]", board.join(" ")) {
+                return Err("summary board differs from play");
+            }
         }
         let mut seen = [false; 11];
         while !lines.rest.is_empty() {
@@ -337,6 +368,9 @@ impl Hand {
             }
             player.summary(desc, lines)?;
         }
+        if lines.site == Site::PokerCraft && self.players.iter().any(|p| !seen[p.seat as usize]) {
+            return Err("incomplete PokerCraft seat summary");
+        }
         Ok(())
     }
 
@@ -363,6 +397,11 @@ impl Player {
 
     fn summary(&mut self, mut desc: &str, lines: &mut Lines<'_>) -> Parsed<()> {
         let bad = "summary seat differs from play";
+        if lines.site == Site::PokerCraft
+            && let Some((_, label)) = desc.split_once(" with ")
+        {
+            pokercraft::check_description(label)?;
+        }
         if let Some(street) = self.folded_on {
             let expected = match street {
                 Street::Preflop => "folded before Flop",
