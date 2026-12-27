@@ -14,6 +14,43 @@ cargo run --release --locked -- compare-cfr - --predictive < examples/turn.json
 With the app in Applications, use
 `/Applications/WSolver.app/Contents/MacOS/wsolver compare-cfr spot.json 3`.
 
+## Check method in Study
+
+1. Follow the first three steps of [Review a rare decision](local-tools.md#review-a-rare-decision)
+   with `QhQs` and **Native**. Stop at **Tree → Check → Bet 5 bb → Raise to 15 bb → Open in Study**.
+2. Choose **Explain hand → Check method**. Select **PDCFR+** and click
+   **Run check** to retrain both players locally with the same cards,
+   bets, locks, limits and target. **Cancel** stops the check. **Back**
+   returns to the explanation. Your Study, grades and **Save on Mac**
+   choice stay unchanged.
+
+| Solve | Gap | Line reach | Call 10 mix | Fold EV | Call EV |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | 0.043% | 0.000020705% | 66.577% | −5 bb | −10.15316 bb |
+| PDCFR+ | 0.057% | 0.000003431% | >99.999% | −5 bb | +21.18695 bb |
+
+These values on `ec359af` are net from the river start. Folding costs
+only the 5 bb already paid. Calling adds 10 to a pot of 30, so queens need 25% equity. Under **Opponent given
+your cards**, each solve starts with the opponent’s range, accounts
+for earlier actions and removes hands that overlap yours. Aces and kings together
+fall from 87.73% to 9.53%. Sixes rise from 7.973% to 60.311%. Queens’
+equity rises from 12.12% to 90.47%. Calling loses 5.15316 bb versus folding
+in Native. Folding loses 26.18695 bb versus calling in PDCFR+.
+
+**Line reach** measures how often play gets here from the street start.
+**Mix** measures what queens do here. Both gaps met the 0.1% target.
+This rare line barely affects the two players’ average gain from a best
+response across the whole game.
+Even two solves that agree can both be wrong here.
+
+- For **Missed** or **Timed out**, treat prices as provisional. Locks
+  restrict which changes count toward the gap.
+- If no deals or compatible hands reach the decision, try an earlier
+  live line. The missing EV is unknown.
+- Use a regular solve without extra root values. For reduced storage,
+  choose **Solve settings → Standard · f32** and solve again. If memory
+  runs short, try Stock or raise **Memory** and solve Study again.
+
 ## Solve one method and inspect queens
 
 Use `solve-compact FILE METHOD` for one local JSON report. **The output
