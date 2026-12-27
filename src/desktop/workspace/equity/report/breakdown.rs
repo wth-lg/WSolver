@@ -76,13 +76,14 @@ impl Breakdown {
         let share = r.width() * 0.75;
         heading(ui, r.min + vec2(6., 10.), "Made hand", 15., TEXT);
         for (x, title) in [
-            (live, "Live"),
+            (live, "Combos"),
             (share, "Deal share"),
             (r.width() - 6., "Equity"),
         ] {
             right(ui, r.min + vec2(x, 10.), title, 13., MUTED);
         }
-        let step = ((r.height() - 182.) / self.groups.len() as f32).min(38.);
+        // Leave space for two visible holdings even on a compact river with seven groups.
+        let step = ((r.height() - 209.) / self.groups.len() as f32).min(38.);
         let mut y = r.top() + 28.;
         for (i, group) in self.groups.iter().enumerate() {
             let tile = rect(r.left(), y, r.width(), step - 3.);
@@ -92,6 +93,9 @@ impl Breakdown {
                 combo = 0;
                 reveal = true;
             }
+            b.widget_info(|| {
+                WidgetInfo::selected(Role::RadioButton, true, i == selected, group.name())
+            });
             let color = if i == selected { MINT } else { TEXT };
             if i == selected || b.hovered() || b.has_focus() {
                 ui.painter().rect_filled(tile, 6, rgb(33, 69, 74));
@@ -120,21 +124,21 @@ impl Breakdown {
         paragraph(
             ui,
             rect(r.left(), y + 6., r.width(), 52.),
-            "Deal share uses both ranges after card removal. Equity is the group’s weighted share of the pot.",
+            "Deal share counts all legal deals by weight.\nEquity is the group’s average share of the pot.",
             MUTED,
         );
         let group = &self.groups[selected];
         heading(
             ui,
-            pos2(r.left(), y + 76.),
+            pos2(r.left(), y + 60.),
             format!("{} combinations", group.name()),
             16.,
             TEXT,
         );
-        right_label(ui, r, y - r.top() + 76., "Select a hand");
+        right_label(ui, r, y - r.top() + 60., "Select a hand");
         combo_table(
             ui,
-            r.with_min_y(y + 98.),
+            r.with_min_y(y + 80.),
             &group.hands,
             &mut combo,
             reveal,
@@ -159,6 +163,7 @@ fn explain(ui: &Ui, r: Rect, row: &Row<Holding>, river: bool) {
         MINT,
     );
     heading(ui, at(46.), hand.label(), 18., TEXT);
+    let share = format!("{} of all legal deals", pct(row.reach));
     let why = match hand.detail {
         Some(Detail::Overpair) => "Your pair is higher than every board card.",
         Some(Detail::Underpair) => "Your pair is lower than every board card.",
@@ -168,19 +173,9 @@ fn explain(ui: &Ui, r: Rect, row: &Row<Holding>, river: bool) {
         Some(Detail::Set) => "Your pocket pair matches a board card.",
         Some(Detail::Trips) => "One hole card matches a pair on the board.",
         _ if hand.plays_board() => "Neither hole card improves the board.",
-        _ => "",
+        _ => &share,
     };
-    if why.is_empty() {
-        label(
-            ui,
-            at(69.),
-            format!("{} of all legal deals", pct(row.reach)),
-            13.,
-            MUTED,
-        );
-    } else {
-        label(ui, at(69.), why, 13., MUTED);
-    }
+    label(ui, at(69.), why, 13., MUTED);
     heading(ui, at(99.), "Best five", 15., TEXT);
     let used = match hand.hole_cards_used {
         0 => "Plays the board",
@@ -214,7 +209,11 @@ fn explain(ui: &Ui, r: Rect, row: &Row<Holding>, river: bool) {
         outcomes(ui, rect(r.left(), y + 24., r.width(), 30.), row.outcome);
         return;
     }
-    let draws = hand.draws;
+    next_cards(ui, r.with_min_y(y), hand.draws);
+}
+
+fn next_cards(ui: &Ui, r: Rect, draws: features::Draws) {
+    let y = r.top();
     let count = (draws.completions() | draws.redraws).count_ones();
     heading(ui, pos2(r.left(), y), "Next card", 17., TEXT);
     right(
@@ -228,12 +227,18 @@ fn explain(ui: &Ui, r: Rect, row: &Row<Holding>, river: bool) {
         15.,
         MINT,
     );
+    let shared = draws.straight & draws.flush;
+    let shared_note = if shared == draws.straight_flush {
+        "   ·   Straight flush"
+    } else {
+        ""
+    };
     let mut top = y + 32.;
-    for (title, mask) in [
-        ("Straight", draws.straight),
-        ("Flush", draws.flush),
-        ("Shared", draws.straight & draws.flush),
-        ("Redraw", draws.redraws),
+    for (title, mask, suffix) in [
+        ("Straight", draws.straight, ""),
+        ("Flush", draws.flush, ""),
+        ("Shared", shared, shared_note),
+        ("Redraw", draws.redraws, ""),
     ] {
         if mask == 0 {
             continue;
@@ -241,7 +246,7 @@ fn explain(ui: &Ui, r: Rect, row: &Row<Holding>, river: bool) {
         label(
             ui,
             pos2(r.left(), top),
-            format!("{title}  {}", mask.count_ones()),
+            format!("{title}  {}{suffix}", mask.count_ones()),
             14.,
             TEXT,
         );
@@ -264,7 +269,7 @@ fn explain(ui: &Ui, r: Rect, row: &Row<Holding>, river: bool) {
     }
     let note = if draws.redraws != 0 {
         "Redraws improve a made straight or flush. "
-    } else if draws.straight & draws.flush != 0 {
+    } else if shared != 0 {
         "Shared cards count once. "
     } else {
         ""
@@ -273,7 +278,7 @@ fn explain(ui: &Ui, r: Rect, row: &Row<Holding>, river: bool) {
         ui,
         r.with_min_y(top - 2.),
         format!(
-            "{note}Draws must improve your hand beyond the board. Draws ignore opposing cards. Equity uses both ranges. An improvement can still lose."
+            "{note}Board-only draws are excluded. Draws ignore opposing cards. Equity uses both ranges. An improvement can still lose."
         ),
         MUTED,
     );

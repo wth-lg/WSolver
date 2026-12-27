@@ -182,21 +182,14 @@ fn overview(ui: &Ui, r: Rect, game: &Game, seat: usize, by_category: &mut bool) 
                 13.,
                 MUTED,
             );
-            if button(
-                ui,
-                rect(x, y, 62., 30.),
-                "Grid",
-                (!*by_category).then_some(MINT),
-            ) {
-                *by_category = false;
-            }
-            if button(
-                ui,
-                rect(x + 68., y, 110., 30.),
-                "Breakdown",
-                (*by_category).then_some(MINT),
-            ) {
-                *by_category = true;
+            for (category, title, slot) in [
+                (false, "Grid", rect(x, y, 62., 30.)),
+                (true, "Breakdown", rect(x + 68., y, 110., 30.)),
+            ] {
+                let accent = (*by_category == category).then_some(MINT);
+                if button(ui, slot, title, accent) {
+                    *by_category = category;
+                }
             }
         }
         Game::Holdem(_, Street::Preflop(n)) => right_label(
@@ -235,6 +228,7 @@ fn overview(ui: &Ui, r: Rect, game: &Game, seat: usize, by_category: &mut bool) 
         let b = hit(ui, block, ("explore seat", i));
         let hot = b.hovered() || b.has_focus();
         let current = i == seat;
+        b.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, current, SEATS[i]));
         p.rect_filled(
             block,
             9,
@@ -517,6 +511,7 @@ fn combo_table<T>(
                 right(ui, org + vec2(xs[col+1],0.), pct(value), 13., color);
             }
             let name = hand.iter().copied().map(card_name).collect::<String>();
+            b.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, *selected == i, &name));
             b.on_hover_text(format!(
                 "{name}   ·   Input weight {weight}\nDeal share counts weighted matchups after card removal."
             ));
