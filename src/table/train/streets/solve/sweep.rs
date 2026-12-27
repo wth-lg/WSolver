@@ -71,6 +71,23 @@ impl Schedule {
     }
 }
 
+// Compensate for rounding across hidden worlds. A tiny positive regret
+// at a tie can turn a uniform policy into a pure one.
+#[derive(Clone, Copy, Default)]
+struct Sum {
+    total: f64,
+    correction: f64,
+}
+
+impl Sum {
+    fn add(&mut self, value: f64) {
+        let x = value - self.correction;
+        let next = self.total + x;
+        self.correction = (next - self.total) - x;
+        self.total = next;
+    }
+}
+
 impl Job {
     fn visit(
         &mut self,
@@ -86,7 +103,7 @@ impl Job {
             f.own = 1.;
             f.mass = w.probability * SCALE;
         }
-        let mut gain = 0.;
+        let mut gain = Sum::default();
         for &step in steps {
             if cancel.load(Ordering::Relaxed) {
                 return None;
@@ -137,19 +154,24 @@ impl Job {
                         let probs = &policy[hand.cells.clone()];
                         let first = hand.scenarios[0] as usize;
                         let own = parent[first].own;
-                        let mut mass = 0.;
-                        let mut q = [0.; MAX_SIZES + 3];
-                        let mut br = [0.; MAX_SIZES + 3];
+                        let mut mass = Sum::default();
+                        let mut q = [Sum::default(); MAX_SIZES + 3];
+                        let mut br = [Sum::default(); MAX_SIZES + 3];
                         for &w in hand.scenarios {
                             let w = w as usize;
-                            mass += parent[w].mass;
+                            if discount.is_none() {
+                                mass.add(parent[w].mass);
+                            }
                             parent[w].ev = 0.;
                             parent[w].best = 0.;
                             for (a, child) in children.chunks_exact(n).enumerate() {
-                                q[a] += child[w].ev;
-                                br[a] += child[w].best;
+                                q[a].add(child[w].ev);
+                                if discount.is_none() {
+                                    br[a].add(child[w].best);
+                                }
                             }
                         }
+                        let q = q.map(|v| v.total);
                         // This seat remembers all earlier visible cards and actions.
                         // Its row stays together at every earlier decision of its own,
                         // so carry the aggregate once, in the first member's slot.
@@ -164,6 +186,8 @@ impl Job {
                             }
                         } else {
                             // Maximize only after summing compatible hidden worlds.
+                            let mass = mass.total;
+                            let br = br.map(|v| v.total);
                             let mut best = 0;
                             for a in 1..b.width {
                                 if br[a] > br[best] {
@@ -180,18 +204,25 @@ impl Job {
                             for (a, c) in cells.iter_mut().enumerate() {
                                 c.value = if mass > 0. { q[a] / mass } else { 0. };
                                 // Local deviations telescope to BR minus profile EV.
-                                gain += own * probs[a] * (br[best] - br[a]);
+                                gain.add(own * probs[a] * (br[best] - br[a]));
                             }
                         }
                     }
                 }
             }
         }
-        self.value = Seat {
-            ev: flow[..n].iter().map(|f| f.ev).sum::<f64>() / SCALE,
-            best_response_ev: flow[..n].iter().map(|f| f.best).sum::<f64>() / SCALE,
-            gain: gain / SCALE,
-        };
+        if discount.is_none() {
+            let (mut ev, mut best) = (Sum::default(), Sum::default());
+            for f in &flow[..n] {
+                ev.add(f.ev);
+                best.add(f.best);
+            }
+            self.value = Seat {
+                ev: ev.total / SCALE,
+                best_response_ev: best.total / SCALE,
+                gain: gain.total / SCALE,
+            };
+        }
         Some(())
     }
 }
