@@ -1,3 +1,5 @@
+mod first;
+
 use super::{model::Setup, paint::*, saved::Shelf};
 use eframe::egui::*;
 
@@ -10,8 +12,26 @@ pub struct Lesson {
     spot: fn() -> Setup,
 }
 
-static LESSONS: [Lesson; 4] = [
-    Lesson {
+static CATCH: Lesson = Lesson {
+    title: "Catch a bluff",
+    focus: "Face a pot-sized bet with queens. You beat a bluff but lose to a set. Compare calling and folding.",
+    line: &["bet:10"],
+    level: "Starter",
+    color: GOLD,
+    spot: || Setup {
+        board: "Kc Td 7h 4s 2c".into(),
+        oop: "KhKs,3d3s".into(),
+        ip: "QQ".into(),
+        pot: "10".into(),
+        stack: "30".into(),
+        bets: "100".into(),
+        target: "0.03".into(),
+        ..Setup::default()
+    },
+};
+
+static LESSONS: [&Lesson; 4] = [
+    &Lesson {
         title: "Read a split",
         focus: "Act first on the river. Pick a split square and compare the EV of checking and betting.",
         line: &[],
@@ -19,24 +39,8 @@ static LESSONS: [Lesson; 4] = [
         color: MINT,
         spot: Setup::default,
     },
-    Lesson {
-        title: "Catch a bluff",
-        focus: "Face a pot-sized bet with queens. You beat a bluff but lose to a set. Compare calling and folding.",
-        line: &["bet:10"],
-        level: "Starter",
-        color: GOLD,
-        spot: || Setup {
-            board: "Kc Td 7h 4s 2c".into(),
-            oop: "KhKs,3d3s".into(),
-            ip: "QQ".into(),
-            pot: "10".into(),
-            stack: "30".into(),
-            bets: "100".into(),
-            target: "0.03".into(),
-            ..Setup::default()
-        },
-    },
-    Lesson {
+    &CATCH,
+    &Lesson {
         title: "Play a draw",
         focus: "The turn checks to you. Compare a heart draw with a made pair. How often does each bet?",
         line: &["check"],
@@ -50,7 +54,7 @@ static LESSONS: [Lesson; 4] = [
             ..Setup::default()
         },
     },
-    Lesson {
+    &Lesson {
         title: "Push or check",
         focus: "With one pot left to bet, compare a set of sevens with six-five against top pair.",
         line: &[],
@@ -80,32 +84,45 @@ pub fn show(
     let lesson = guides(ui, inner.with_max_x(split), busy);
     let saved = shelf.list(ui, inner.with_min_x(split + 22.), busy);
     lesson
-        .map(|(setup, guide)| (setup, Some(guide)))
+        .map(|guide| {
+            let mut setup = (guide.spot)();
+            setup.line = guide.line.iter().map(|s| s.to_string()).collect();
+            (setup, Some(guide))
+        })
         .or_else(|| saved.map(|setup| (setup, None)))
 }
 
-fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<(Setup, &'static Lesson)> {
+fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
     heading(ui, r.left_top() + vec2(0., 19.), "Guided spots", 27., TEXT);
     label(
         ui,
         r.left_top() + vec2(0., 52.),
         if busy {
-            "A solve is running. Open a spot when it finishes."
+            "A solve is running. You can still try the first lesson."
         } else {
-            "Open a spot to solve it locally. Choose Practice to try the decision."
+            "Learn to price a call or open any spot to solve it on this Mac."
         },
         15.,
         MUTED,
     );
+    let start = button(
+        ui,
+        rect(r.right() - 128., r.top() + 9., 128., 42.),
+        "Start here",
+        Some(MINT),
+    );
+    if first::show(ui, start, busy) {
+        return Some(&CATCH);
+    }
     let grid = r.with_min_y(r.top() + 84.);
     let tile = (grid.size() - Vec2::splat(16.)) / 2.;
-    for (i, lesson) in LESSONS.iter().enumerate() {
+    for (i, &lesson) in LESSONS.iter().enumerate() {
         let min = grid.min + (tile + Vec2::splat(16.)) * vec2((i % 2) as f32, (i / 2) as f32);
         let outer = Rect::from_min_size(min, tile);
         let open = (!busy).then(|| hit(ui, outer, ("lesson", i)));
         let hot = open.as_ref().is_some_and(|b| b.hovered() || b.has_focus());
         let color = lesson.color;
-        let mut setup = (lesson.spot)();
+        let setup = (lesson.spot)();
         let board = setup.cards().expect("lesson board");
         let street = ["FLOP", "TURN", "RIVER"][board.len() - 3];
         let p = ui.painter();
@@ -155,8 +172,7 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<(Setup, &'static Lesson)> {
             );
         }
         if open.is_some_and(|b| b.clicked()) {
-            setup.line = lesson.line.iter().map(|s| s.to_string()).collect();
-            return Some((setup, lesson));
+            return Some(lesson);
         }
     }
     None
