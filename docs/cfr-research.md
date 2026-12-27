@@ -2,7 +2,7 @@
 
 **It’s worth comparing CFR methods on the same spot.** Look for the one that reaches
 your target gap sooner and fits in memory. Fewer rounds can still take more time. A river
-and a wide flop can favor different rules. The Apple M3 Max comparison remains open.
+and a wide flop can favor different rules.
 
 Take [queens facing a pot-sized bet](README.md#why-queens-sometimes-call). If two runs
 disagree on how often to call, compare the values of calling and folding. Near a tie,
@@ -11,8 +11,8 @@ a big change in frequency can cost very little.
 ## What a small gap tells you
 
 [Andrew Kuznetsov's poker-ai.org article](https://poker-ai.org/how-cfr-shapes-the-future-of-online-poker-ai/)
-gives good study advice. Review the alternatives even when you won the hand. The page dates
-from November 26, 2024 and marks an update in November 2026. This guide covers that update.
+gives good study advice. Review the alternatives even when you won the hand. The copy
+we read showed a November 26, 2024 publication date and a November 2026 update.
 It promotes a commercial service. The research below cannot establish how private products
 work, how reliably anyone can spot a bot or how much a player will win.
 
@@ -71,26 +71,36 @@ repaired a proof for alternating CFR+. Changing the timing requires care.
   the observed difference and clip at zero. PDCFR+ also discounts the base for the next
   prediction. Xu and colleagues tested regret and averaging exponents of (1.5, 4) for
   DCFR+ and (2.3, 5) for PDCFR+.
-- [Predictive CFR+](https://arxiv.org/html/2007.14358v2) (PCFR+) uses the last round's
-  immediate regret again to guide the next choice. Half-prediction halves that extra signal.
-  The forecast stays out of the accumulated observations. No opponent history or network
-  training is needed. Compare the resulting strategies separately. Blending their action
-  percentages at a decision would ignore how often each strategy reaches it.
+- **Predictive CFR+** (PCFR+) uses a forecast to guide the next choice. In the
+  [sequence-form approach of Farina and colleagues](https://arxiv.org/html/2007.14358v2#A6.SSx2),
+  local forecasts combine last round’s losses on action sequences with this round’s choices
+  further down the tree. [GTOpen](https://github.com/MatthewPDingle/GTOpen/blob/a64e17d9347f6d02fdba674fa7416d14b733e359/crates/solver/src/cfr.rs#L26-L29) reuses each decision’s last immediate regret.
+  These forecasts can differ. [Half-prediction](https://arxiv.org/html/2611.02521v1#A2.SS3) gives the local signal half weight.
+
+These updates need no opponent history or network training. Compare strategies separately.
+Blending action percentages at a decision ignores how often each strategy reaches it.
 
 In [WSolver 0.11.0](https://github.com/wth-lg/WSolver/blob/1e060d8768653b2090b07729a9c90f7d6b57103b/src/postflop/update.rs),
 Compact uses alternating signed DCFR. **Stock** uses (1.5, 0, 3). For **HS-15** and **HS-30**,
 let `u` be round `t`, starting at one, divided by the planned limit. The exponents
 are `1 + 3u`, `−1 − 2u` and `15 − 5u` or `30 − 5u`. A higher averaging exponent `γ` gives
-old rounds less weight. Changing the limit changes early HS rounds. All three schedules
-discount old sums before adding the new sample, using the seat's policy before its update.
+old rounds less weight. Changing the limit changes early HS rounds. Stock, HS-15 and
+HS-30 multiply old strategy sums by `(t/(t+1))^γ` before adding the policy the seat played,
+weighted by its own reach.
 
 ### Why implementation details matter
 
 A fresh [OpenSpiel CFR+ solver](https://github.com/google-deepmind/open_spiel/blob/d7c4fc2dac825cb34b50131042a151b43c12edc5/open_spiel/algorithms/cfr.h#L341-L347)
 uses linear averaging. [native-solver](https://github.com/N-K-Kota/native-solver/blob/50c52c4d1190c5fe70171962d6b7b5efe94d1530/src/solver/discount.rs#L75-L99)
 uses uniform averaging for CFR+ and tests the regret sign **after** addition for DCFR.
-Round indexing also matters. At round `t`, Compact scales old average sums by `(t/(t+1))^γ`.
-Table 1 in Xu et al. uses `((t−1)/t)^γ` before adding the new sample.
+
+A [later Rust revision](https://github.com/wth-lg/WSolver/blob/9f536e7c7d323660a4f580f15dffe3f8387b02fa/src/postflop/update.rs#L80-L115) adds three methods that count **completed** rounds, `n = t − 1`.
+Before adding the new sample, `CfrPlus` scales old strategy sums by `n/t`, `DcfrPlus` by
+`(n/t)^4` and reference `Dcfr` by `(n/t)^2`. The [turn example](https://github.com/wth-lg/WSolver/blob/9f536e7c7d323660a4f580f15dffe3f8387b02fa/examples/cfr_methods.rs) compares all six methods.
+
+For DCFR+, WSolver follows [Xu et al., Table 1](https://arxiv.org/html/2404.13891v2#S2.T1) and keeps `n^1.5 / (n^1.5 + 1)` of old regret.
+The [authors’ Python code](https://github.com/rpSebastian/PDCFRPlus/blob/d81089530a2a14dc3318984c828393ebcea139ee/pdcfrplus/cfr/dcfr_plus.py#L9) uses `n^1.5 + 1.5` in the denominator. At the start of round
+two, WSolver keeps 50% and that code keeps 40%.
 
 [Compact's learned tables](../src/postflop/layout.rs) need two 32-bit floats per stored
 hand-action entry, or 8 bytes. Keeping a prediction of the same size would raise that to
