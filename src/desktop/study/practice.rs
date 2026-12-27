@@ -78,7 +78,7 @@ impl Practice {
                 "{} answered    ·    {} graded    ·    EV cost  {} bb",
                 self.answered,
                 self.graded,
-                cost(self.loss)
+                bb(self.loss)
             ),
             15.,
             MUTED,
@@ -238,12 +238,19 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
     let footer = pos2(r.left(), r.bottom() - 18.);
 
     let loss = hand.loss(choice);
+    let best_ev = hand.best_ev();
+    let close = loss <= CLOSE
+        && hand
+            .ev
+            .iter()
+            .enumerate()
+            .any(|(i, &ev)| i != choice && best_ev - ev <= CLOSE);
     let (verdict, color) = if !graded {
         ("Provisional · not graded", GOLD)
+    } else if close {
+        ("Close · within 0.01 bb", MINT)
     } else if loss == 0. {
         ("Best EV", MINT)
-    } else if loss <= CLOSE {
-        ("Close · within 0.01 bb", MINT)
     } else {
         ("Lower EV", GOLD)
     };
@@ -251,7 +258,7 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
     right(
         ui,
         end,
-        format!("EV loss  {} bb", cost(f64::from(loss))),
+        format!("EV loss  {} bb", bb(f64::from(loss))),
         17.,
         TEXT,
     );
@@ -281,7 +288,7 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
         );
         let values = format!(
             "{} bb   ·   {}",
-            ev_text(hand.ev[i]),
+            bb(hand.ev[i].into()),
             reach(hand.frequency[i])
         );
         ui.painter().text(
@@ -294,15 +301,16 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
     }
 
     let tip = if graded && loss > CLOSE {
-        let best_ev = hand.best_ev();
         let best = hand.ev.iter().position(|v| *v == best_ev).unwrap();
         format!(
-            "{} is worth {} bb more on average.",
+            "{} leads by {} bb in this solve.",
             move_label(&node.actions[best], best).0,
-            cost(loss.into())
+            bb(loss.into())
         )
     } else if !graded {
         "The target was missed. Session cost is unchanged.".into()
+    } else if close {
+        "The mix shows how often the solver plays each action.".into()
     } else {
         "EV loss compares your choice to the best average payoff.".into()
     };
@@ -310,17 +318,26 @@ fn feedback(ui: &Ui, r: Rect, node: &Decision, hand: &Hand, choice: usize, grade
     label(
         ui,
         footer + vec2(0., 10.),
-        "EV in bb  ·  Play frequency     /     Return or Space to deal",
+        if graded && close {
+            "Tiny EV gaps can change with more solving.   /   Return or Space"
+        } else {
+            "Percentages show the solver’s mix.   /   Return or Space to deal"
+        },
         13.,
         MUTED,
     );
 }
 
-fn cost(loss: f64) -> String {
-    if loss > 0. && loss < 0.001 {
-        "<0.001".into()
+// Keep small measured differences visible in both action EVs and the total.
+fn bb(value: f64) -> String {
+    if value == 0. {
+        "0.000".into()
+    } else if value.abs() < 0.000001 {
+        format!("{value:.2e}")
+    } else if value.abs() < f64::from(CLOSE) {
+        format!("{value:.6}")
     } else {
-        format!("{loss:.3}")
+        format!("{value:.3}")
     }
 }
 
