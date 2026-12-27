@@ -6,6 +6,7 @@ use report::Reports;
 
 use super::{
     Layout, NodeKind,
+    locks::Fixed,
     sharing::{Mode, Plan},
     update::{self, Schedule},
 };
@@ -32,10 +33,12 @@ pub struct Progress {
     pub seconds: f64,
     /// Net chips from the start of the spot. These sum to the starting pot.
     pub ev: [f64; 2],
+    /// Best responses must obey each seat's own fixed policies.
     pub best_response_ev: [f64; 2],
     /// Chip improvements from deviating alone against the same average profile.
     pub gain: [f64; 2],
-    /// Mean of the two improvements as a percentage of the starting pot.
+    /// Mean gain as a percentage of the starting pot. With locks this measures
+    /// only permitted deviations, not unrestricted exploitability.
     pub exploitability_pct: f64,
 }
 
@@ -52,7 +55,8 @@ pub struct Outcome {
 
 /// Experimental alternating DCFR. One private pool builds runouts and
 /// visits substantial chance branches. Small games stay serial in training.
-/// No locks, rake, prior actions or reduced-precision storage.
+/// Locks apply to starting-street decisions only. No rake, prior actions
+/// or reduced-precision storage.
 pub struct Trainer {
     pool: Option<rayon::ThreadPool>,
     layout: Layout,
@@ -175,6 +179,10 @@ impl Trainer {
     /// probabilities. A range with maximum below 1e-6 is rescaled to unit
     /// maximum in the layout. Nonzero weights that parse as zero are rejected.
     ///
+    /// Starting-street locks use exact navigation keys. A prescribed positive
+    /// action must carry at least 1e-24 normalized single-seat reach when
+    /// reached, or training fails. Free actions retain ordinary f32 precision.
+    ///
     /// The time budget starts here (default 60 seconds, maximum 3600).
     /// Setup polls between phases. Runouts also poll cancellation between boards.
     pub fn new(spot: Spot, cancel: &AtomicBool) -> Result<Self, String> {
@@ -183,7 +191,7 @@ impl Trainer {
 
     /// Like [Self::new], but train one public history per exact suit class of
     /// the board and both weighted ranges. Independent of Spot::isomorphism.
-    /// With no interchangeable future cards this uses physical storage.
+    /// Locks or no interchangeable future cards select physical storage.
     /// Grouped f32 sums can change the training trajectory and stopping round.
     pub fn with_suit_sharing(spot: Spot, cancel: &AtomicBool) -> Result<Self, String> {
         Self::build(spot, cancel, Mode::Suits)
@@ -200,7 +208,8 @@ impl Trainer {
         clock.check(cancel)?;
         let (layout, initial) = Self::prepare_layout(spot, || clock.check(cancel))?;
         clock.check(cancel)?;
-        let sharing = if mode == Mode::Suits && layout.board().len() < 5 {
+        let sharing = if mode == Mode::Suits && layout.locks.is_empty() && layout.board().len() < 5
+        {
             let plan = Plan::new(&layout, mode)?;
             // Even a forced runout can share work with no learned cells.
             let chance = layout
@@ -363,6 +372,9 @@ impl Trainer {
                     self.root_policy.len()
                 };
                 update::policy(width, &self.sums[..count], &mut self.root_policy);
+                if let Some(lock) = Fixed::at(&self.layout.locks, 0) {
+                    lock.apply(&mut self.root_policy, &self.initial[0], false)?;
+                }
                 if let Some(staging) = reports.as_deref_mut() {
                     staging.commit();
                 }
