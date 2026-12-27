@@ -15,7 +15,7 @@ use wsolver::table::{
 pub(super) const TARGET: f64 = 0.001;
 const PLACES: [&str; 3] = ["1st prize", "2nd prize", "3rd prize"];
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(super) struct Draft {
     stacks: [String; 3],
     ranges: [String; 3],
@@ -46,10 +46,11 @@ impl Default for Draft {
 
 fn number(value: &str, label: &str, min: u32, max: u32) -> Result<u32, String> {
     let value = value.trim();
+    let digits = max.ilog10() as usize + 1;
     value
         .parse::<u32>()
         .ok()
-        .filter(|v| value.len() <= if max > 999 { 4 } else { 3 } && (min..=max).contains(v))
+        .filter(|v| value.len() <= digits && (min..=max).contains(v))
         .ok_or_else(|| format!("{label} needs a whole number from {min} to {max}."))
 }
 
@@ -157,7 +158,9 @@ impl Draft {
                 "{count} hand and river combinations exceed 64. Try fewer rivers or specific hands like AcAh instead of AA."
             ));
         }
-        let deals = exact(&ranges, &boards, options.threads, cancel)?.ok_or("Stopped")?;
+        let deals = exact(&ranges, &boards, options.threads, cancel)
+            .map_err(|err| format!("{err} Check for cards shared by two seats or the board."))?
+            .ok_or("Stopped")?;
         rivers.retain(|&(card, _)| deals.iter().any(|s| s.board(Street::River)[4] == card));
         let tree = Tree::new(&game, &post, 5000)?;
         Explorer::train(self, stacks, tree, deals, rivers, options, cancel)
@@ -309,7 +312,7 @@ impl Panel {
         paragraph(
             ui,
             b.with_min_y(y + 102.),
-            "Raise to 4–100 once. Open for 2–100 once per later street. Exact stacks go all-in. Larger sizes are skipped.",
+            "One raise to 4–100, then one bet of 2–100 per street. Betting the full stack goes all-in. Larger bets are skipped.",
             MUTED,
         );
         let y = y + 151. + extra * 0.35;
@@ -341,7 +344,7 @@ impl Panel {
             label(
                 ui,
                 pos2(x, y + 121.),
-                "Only these seats compete. Use 0–9999 per place, highest first.",
+                "Only these seats compete. Enter 0–9999 per place, highest first.",
                 14.,
                 MUTED,
             );
@@ -367,7 +370,7 @@ impl Panel {
         right(
             ui,
             pos2(b.right(), y + 17.),
-            format_args!("Gain target  {TARGET} {}", d.unit()),
+            format_args!("Mean gain target  {TARGET} {}", d.unit()),
             14.,
             TEXT,
         );
@@ -377,7 +380,7 @@ impl Panel {
             "Up to 64 hand and river combinations before blockers. Three workers share 32 MiB for planning and 32 MiB for training.",
             MUTED,
         );
-        let note = b.with_min_y(b.bottom() - 94.).with_max_y(b.bottom() - 41.);
+        let note = b.with_min_y(b.bottom() - 89.).with_max_y(b.bottom() - 41.);
         if let Screen::Error(message) = &self.screen {
             paragraph(ui, note, message, CORAL);
         } else {
@@ -385,7 +388,7 @@ impl Panel {
                 ui,
                 note,
                 if self.saved.as_ref().is_some_and(|s| s.draft.same_game(d)) {
-                    "Solving keeps your current line. Cancel returns to the previous results."
+                    "Solve to compare this line. Cancel keeps the last result."
                 } else {
                     "These boards shape play from the blinds. Solving this setup starts a new line."
                 },

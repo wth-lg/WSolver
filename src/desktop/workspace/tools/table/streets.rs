@@ -127,6 +127,7 @@ impl Explorer {
         options: Options,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
+        let ladder = draft.ladder()?;
         let plan = Plan::new(
             &tree,
             &deals,
@@ -135,7 +136,7 @@ impl Explorer {
             cancel,
         )?
         .ok_or("Stopped")?;
-        let profile = if let Some(ladder) = draft.ladder()? {
+        let profile = if let Some(ladder) = ladder {
             let settings = PrizeOptions {
                 threads: options.threads,
                 max_memory_mb: options.max_memory_mb,
@@ -445,7 +446,9 @@ impl Panel {
         ) || switch
         {
             self.draft = study.draft.clone();
-            self.draft.prizes ^= switch;
+            if switch {
+                self.draft.prizes = !prizes;
+            }
             if let Screen::Ready(old) = std::mem::replace(&mut self.screen, Screen::Edited) {
                 self.saved = Some(old);
             }

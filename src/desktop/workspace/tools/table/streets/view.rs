@@ -170,6 +170,9 @@ impl Explorer {
                             TEXT,
                         );
                         let change = |x, value: f64| {
+                            if value.abs() < 0.0005 {
+                                return right(ui, pos2(x, cy), "0.000", 16., TEXT);
+                            }
                             right(
                                 ui,
                                 pos2(x, cy),
@@ -196,7 +199,7 @@ impl Explorer {
                     ui,
                     r.with_min_y(r.bottom() - 56.),
                     if prize {
-                        "Net prize EV averages each deal’s change in expected payout from before the blinds. Use Back to try a different action."
+                        "Net prize EV measures the change from before the blinds. Each deal is valued from its final stacks, then averaged for this line."
                     } else {
                         "Choose Back to change the last action or Start over to try a different line."
                     },
@@ -484,7 +487,7 @@ fn decision(
         }
     }
     let hint = if root {
-        "Raise to 4, call twice and check around twice to compare rivers. Switch objectives to revisit the same decision."
+        "Try both objectives on this hand. To compare rivers, raise to 4, call twice and check around twice."
     } else if hands.len() > 1 {
         "Switch hands to compare strategies. Only the action passes to the next player."
     } else {
@@ -582,13 +585,13 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
         "Preflop allows limps and one raise to {raise}. Opening bets are {flop} on the flop, {turn} on the turn and {river} on the river. Sizes above a stack are skipped."
     );
     let actions = format!(
-        "Frequency shows average play. Net EV counts {} from before blinds if you take that action and resume average play. Inspecting a hand leaves the other ranges unchanged.",
+        "Frequency shows average play. Net EV is the change in {} from before blinds if you take the action and resume average play. Inspecting a hand keeps all ranges intact.",
         study.draft.unit()
     );
     let last = if study.draft.prizes {
         (
             "Prize ICM",
-            "Only these three seats compete. ICM uses final stacks to estimate payouts. If seats bust together, the larger starting stack places higher. Equal stacks split those prizes.",
+            "ICM estimates prizes from final stacks at this table only. If seats bust together, the larger starting stack places higher. Equal starting stacks split those prizes.",
         )
     } else {
         (
