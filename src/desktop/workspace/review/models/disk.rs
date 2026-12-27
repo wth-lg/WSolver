@@ -23,7 +23,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Pair {
+pub struct Pair {
     pub name: String,
     #[serde(deserialize_with = "street")]
     pub street: Street,
@@ -138,7 +138,7 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 #[derive(Default)]
-pub(super) struct Library {
+pub struct Library {
     pub rows: Vec<Pair>,
     original: Option<Vec<u8>>,
 }

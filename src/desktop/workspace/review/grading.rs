@@ -17,6 +17,7 @@ pub(super) struct Grader {
     pub(super) ranges: [String; 2],
     result: Option<Reply>,
     retry: Option<session::retry::Single>,
+    chooser: Option<models::Chooser>,
     job: Option<Receiver<Reply>>,
     retired: bool,
     demo: bool,
@@ -29,6 +30,7 @@ impl Grader {
         self.result = None;
         self.retired = true;
         self.retry = None;
+        self.chooser = None;
     }
 
     pub fn retry(&mut self, ctx: &Context, records: &[Record], selected: usize) -> bool {
@@ -40,6 +42,14 @@ impl Grader {
             ctx.request_discard("Return to the graded decision");
         }
         true
+    }
+
+    fn edited(&mut self, queued: bool, queue: &mut session::Queue) {
+        self.defaults = false;
+        self.invalidate();
+        if queued {
+            queue.invalidate();
+        }
     }
 
     pub fn reset(&mut self, demo: bool) {
@@ -155,20 +165,48 @@ impl Grader {
         heading(
             ui,
             pos2(x, y + 88.),
-            format!("{:?} starting ranges", d.street),
+            format!("{:?} ranges", d.street),
             15.,
             TEXT,
         );
         let queued = queue.index(hit.index, index).is_some();
+        let status = pos2(r.right() - 116., y + 88.);
         if self.defaults {
-            right(ui, pos2(r.right(), y + 88.), "Sample", 13., GOLD);
+            right(ui, status, "Sample", 13., GOLD);
         } else if self.demo
             && d.street == Street::River
-            && editor_link(ui, pos2(r.right(), y + 88.), "Reset", "review ranges")
+            && editor_link(ui, status, "Reset", "review ranges")
         {
             self.reset(true);
             if queued {
                 queue.invalidate();
+            }
+        }
+        if !self.busy()
+            && !queue.busy()
+            && button(
+                ui,
+                rect(r.right() - 106., y + 74., 106., 28.),
+                "Saved ranges",
+                None,
+            )
+            && !repeating(ui)
+        {
+            TextEdit::store_state(ui.ctx(), Id::unique("review pair name"), Default::default());
+            self.chooser = Some(models::Chooser::new(d, &self.ranges));
+        }
+        if let Some(chooser) = &mut self.chooser {
+            let action = chooser.show(ui.ctx(), d, &self.ranges, queued);
+            if !matches!(action, models::Choice::Stay) {
+                self.chooser = None;
+                ui.ctx().request_discard("Return to Review ranges");
+            }
+            if let models::Choice::Apply(pair) = action
+                && self.ranges != pair
+            {
+                self.ranges = pair;
+                self.reset_editors = true;
+                self.edited(queued, queue);
             }
         }
         let reset_editors = std::mem::take(&mut self.reset_editors);
@@ -197,11 +235,7 @@ impl Grader {
             let id = ui.make_persistent_id(("review range", i));
             let edit = range_input(ui, field, id, reset_editors, &mut self.ranges[i]);
             if edit != Ok(false) {
-                self.defaults = false;
-                self.invalidate();
-                if queued {
-                    queue.invalidate();
-                }
+                self.edited(queued, queue);
                 if edit.is_err() {
                     self.result =
                         Some(Err("Range cleared. Enter at most 32 KiB per player.".into()));
