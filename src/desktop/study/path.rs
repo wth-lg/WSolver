@@ -1,8 +1,8 @@
 use super::*;
 use wsolver::navigation::{Kind, Next};
 
-pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
-    let node = session.current();
+pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
+    let node = &session.study.decisions[session.node];
     let native = &session.study.solved.tree().decisions()[session.node];
     let x = r.left();
     let y = r.top();
@@ -49,7 +49,34 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
             }
             Next::Fold => format!("{} wins", ["IP", "OOP"][native.player]),
             Next::Showdown => format!("Showdown  ·  {} bb", chips(node.pot + a.amount)),
-            Next::Deal { pot, .. } => format!("Next street  ·  {} bb", chips(pot)),
+            Next::Deal { pot, stack } => {
+                let street = if session.study.board.len() == 3 {
+                    "turn"
+                } else {
+                    "river"
+                };
+                let caption = format!("Deal {street}  ·  {} bb", chips(pot));
+                let pressed = link(ui, area, color, ("deal", session.node, i));
+                pressed.widget_info(|| {
+                    WidgetInfo::labeled(Role::Button, true, format!("{name}, {caption}"))
+                });
+                for (text, dy, size, ink) in [(&name, -9., 14., color), (&caption, 9., 12., TEXT)] {
+                    ui.painter().text(
+                        area.center() + vec2(-6., dy),
+                        Align2::CENTER_CENTER,
+                        text,
+                        fit(ui, text, size, area.width() - 26.),
+                        ink,
+                    );
+                }
+                if pressed.clicked() {
+                    let mut line = native.line.clone();
+                    line.push(choice.key.clone());
+                    let closing = format!("{} {name}", ["OOP", "IP"][native.player]);
+                    session.picker = Some(deal::Picker::new(line, node, closing, pot, stack));
+                }
+                continue;
+            }
         };
         ui.painter().rect_filled(area, 8, WELL);
         ui.painter().text(
@@ -63,9 +90,7 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &Session) -> Option<usize> {
         let outcome = if outcome_font.size < 10.5 {
             ui.interact(area, ui.make_persistent_id(("outcome", i)), Sense::hover())
                 .on_hover_text(&outcome);
-            outcome
-                .replace("Next street", "Next")
-                .replace("Showdown", "Final")
+            outcome.replace("Showdown", "Final")
         } else {
             outcome
         };
@@ -156,9 +181,13 @@ fn focus_after_key(ui: &Ui, target: impl AsIdSalt) {
     }
 }
 
-fn follow(ui: &Ui, area: Rect, name: &str, color: Color32, child: usize) -> bool {
-    let pressed = hit(ui, area, ("follow", child));
-    pressed.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+fn link(
+    ui: &Ui,
+    area: Rect,
+    color: Color32,
+    id: impl std::hash::Hash + std::fmt::Debug,
+) -> Response {
+    let pressed = hit(ui, area, id);
     let hot = pressed.hovered() || pressed.has_focus();
     ui.painter().rect_filled(
         area,
@@ -175,6 +204,13 @@ fn follow(ui: &Ui, area: Rect, name: &str, color: Color32, child: usize) -> bool
             PANEL.lerp_to_gamma(color, 0.54)
         },
     );
+    label(ui, area.right_center() - vec2(20., 1.), "›", 22., color);
+    pressed
+}
+
+fn follow(ui: &Ui, area: Rect, name: &str, color: Color32, child: usize) -> bool {
+    let pressed = link(ui, area, color, ("follow", child));
+    pressed.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let mut text = name.to_owned();
     if fit(ui, name, 15., area.width() - 34.).size < 12.
         && let Some(n) = name.find(|c: char| c.is_ascii_digit())
@@ -188,6 +224,5 @@ fn follow(ui: &Ui, area: Rect, name: &str, color: Color32, child: usize) -> bool
         fit(ui, &text, 15., area.width() - 34.),
         color,
     );
-    label(ui, area.right_center() - vec2(20., 1.), "›", 22., color);
     pressed.clicked()
 }
