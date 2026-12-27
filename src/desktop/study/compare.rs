@@ -1,4 +1,5 @@
 //! Deal shares are the marginals on this line. A group only filters the lists.
+mod graph;
 mod view;
 use super::*;
 use chop_solver::{cards::card_name, range::Combo};
@@ -7,6 +8,9 @@ use wsolver::{
     equity::features::{self, Category},
     navigation::distribution::Distribution,
 };
+
+const SEAT: [&str; 2] = ["OOP", "IP"];
+const COLOR: [Color32; 2] = [MINT, GOLD];
 
 struct Holding {
     combo: Combo,
@@ -58,6 +62,9 @@ struct Focus {
 }
 
 pub(super) struct Comparison {
+    graph: graph::Graph,
+    show_graph: bool,
+    opened_hands: bool,
     actor: usize,
     hands: [Vec<Holding>; 2],
     groups: Vec<Group>,
@@ -75,7 +82,7 @@ fn distribution(study: &Study, index: usize) -> Result<Distribution<'_>, String>
 }
 
 impl Comparison {
-    fn new(study: &Study, index: usize) -> Result<Self, String> {
+    fn new(ctx: &Context, study: &Study, index: usize) -> Result<Self, String> {
         let deals = distribution(study, index)?;
         let actor = deals.decision.player;
         let mut hands = [Vec::new(), Vec::new()];
@@ -125,6 +132,9 @@ impl Comparison {
             .chain(groups.into_values().rev())
             .collect();
         Ok(Self {
+            graph: graph::Graph::start(ctx, study, index, actor),
+            show_graph: true,
+            opened_hands: false,
             actor,
             hands,
             groups,
@@ -208,7 +218,7 @@ impl Session {
                 None,
             );
         if opened {
-            self.comparison = Some(Comparison::new(&self.study, self.node));
+            self.comparison = Some(Comparison::new(ui.ctx(), &self.study, self.node));
         }
         let Some(state) = self.comparison.as_mut() else {
             return;
@@ -226,7 +236,7 @@ impl Session {
                 let (_, area) = ui.allocate_space(vec2(918., 572.));
                 let mut jump = None;
                 match state {
-                    Ok(view) => match view.show(ui, area, &self.study, self.node, opened) {
+                    Ok(view) => match view.show(ui, area, &self.study, self.node) {
                         Ok(index) => jump = index,
                         Err(message) => *state = Err(message),
                     },
