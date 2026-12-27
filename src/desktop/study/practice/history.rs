@@ -59,6 +59,18 @@ struct Answer {
     live: Option<(Arc<()>, usize)>,
 }
 
+impl Answer {
+    // Saved choices end in a round-trip amount unless the action is Check or Fold.
+    fn choice_label(&self) -> String {
+        if let Some((verb, n)) = self.choice.rsplit_once(' ')
+            && let Ok(amount) = n.parse::<f32>()
+        {
+            return format!("{verb} {}", display_chips(amount));
+        }
+        self.choice.clone()
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Journal {
     answers: Vec<Answer>,
@@ -104,7 +116,7 @@ impl History {
                 board: study.board.clone(),
                 hand: hand.cards,
                 ip: study.solved.tree().decisions()[index].player == 1,
-                choice: move_label(&node.actions[choice], choice).0,
+                choice: move_with(&node.actions[choice], choice, chips).0,
                 grade,
                 live: Some((self.study.clone(), index)),
             },
@@ -316,11 +328,12 @@ impl History {
                     card(ui, rect(x + 104. + j as f32 * 29., y - 18., 25., 35.), *c);
                 }
                 combo(ui, rect(x + 285., y - 16., 64., 32.), a.hand);
+                let choice = a.choice_label();
                 ui.painter().text(
                     pos2(x + 388., y),
                     Align2::LEFT_CENTER,
-                    &a.choice,
-                    fit(ui, &a.choice, 15., 150.),
+                    &choice,
+                    fit(ui, &choice, 15., 150.),
                     TEXT,
                 );
                 let (title, col) = match a.grade {

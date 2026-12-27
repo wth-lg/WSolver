@@ -6,6 +6,20 @@ is under the WSolver name. You can also
 [run the bundled commands in Terminal](#replay-a-history-and-review-a-choice)
 or [build the Rust examples](#rust-examples) from source.
 
+## Practice a decision
+
+From a solved Study spot, choose **Practice → Drill**. **This decision**
+keeps the current line. **Whole street** draws from reached decisions
+and lets you filter by seat or by whether you face a bet. Hands can
+repeat because the draw follows the model’s frequencies and card removal.
+
+Choose **5**, **10** or **20** questions and **Start drill**. Answer with
+a button or its number key. Choose **Next question**, then **See results**
+after the last answer. EV loss is how much expected value you give up
+compared with the best action in that model. The recap counts first
+attempts only. **History** includes retries. If the solve missed its
+target, answers stay ungraded.
+
 ## Compare ranges
 
 What changes when one player holds an ace the other player needs?
@@ -85,10 +99,14 @@ In **Review**, use **Examples** if you have replaced the sample hands.
 Choose **Session → Load sample queue → Grade session**. With the
 [sample ranges](../examples/session.json), three of five requests receive
 grades for a total EV loss of **9.229 bb**. One choice is unsupported and one
-is a duplicate. Choose **Inspect** on the first row to revisit hand #103.
-Under those assumptions, folding the eights costs **9.184 bb** compared
-with calling. Choose **Grade decision** to check that choice on its own.
-[View the sample report in 0.2.0](https://github.com/wth-lg/WSolver/releases/download/v0.2.0/Session.png).
+is a duplicate.
+
+Choose **Retry graded**. In hand #103, your eights face a 9 bb river bet.
+Choose **Call 9 bb**. The model shows **9.184 bb less EV loss** than
+the recorded fold. This compares action values under the original ranges
+and sizes with no rake. It leaves the [recorded result](#read-recorded-results)
+of −9 bb unchanged. **Try again** lets you experiment. Only your first
+answer counts toward the retry total. Choose **Next decision** to advance.
 
 To find the same decision by action, open **Filter** in Review. Choose
 **River → Bet → Fold → Apply**. Only hand #103 matches in the sample.
@@ -101,7 +119,9 @@ See [supported histories](#replay-a-history-and-review-a-choice).
 Find a heads-up postflop decision, enter both players’ ranges at the
 start of that street and choose **Queue decision**. Add up to 32 choices.
 **Grade session** starts the solves. Cancellation takes effect between
-choices. Only graded choices count. If none qualify, there is no total.
+choices. Choose **Retry graded** to practice the graded decisions with
+the same action values, without solving again. If none qualify, there
+is no total.
 
 ## Compare river fees
 
@@ -140,10 +160,10 @@ general-sum game, so a small mean does not guarantee convergence.
    The raise is a total of 15 bb. The first player already put in 5 bb,
    so **Call 10 bb** adds 10 to the 30 bb pot. Select a colored square and
    a card combination to compare the EV of folding and calling.
-3. Before calling, choose **Save spot**, enter a unique name and press Return.
-   In **Library**, search by name or board and choose **Open**. WSolver
-   solves the saved setup again at the same decision. Practice answers and
-   solver results stay out of the file.
+3. Before calling, choose **Save spot** and enter a unique name. Leave
+   **Include solved results** unchecked and choose **Save**. In **Library**,
+   find the name under **Saved spots** and choose **Open**. WSolver runs
+   a fresh solve and returns to the same decision.
 
 **River start** returns to the first decision. Editing the setup clears the
 line. If the saved line is unavailable, **Solve from start** keeps the setup.
@@ -155,6 +175,22 @@ after you save a custom sizing menu or a line of actions. Back up
 If the file is unreadable, WSolver leaves it unchanged. Restore a valid copy
 and choose **Refresh**. Guided lessons remain available. **Delete** asks
 for confirmation.
+
+## Reopen a saved solution
+
+To keep the original strategy, choose **Save spot** in Study, enter a
+name, check **Include solved results** and choose **Save solution**.
+Go to **Library → Saved solutions → Reopen**. For the queens lesson,
+look for **Reopened** and the same call frequency, then try **Practice**.
+
+The report covers the selected street only. You can inspect it without
+solving again. A missed target stays provisional, including in Practice.
+**Solve spot** starts fresh because the report contains no training state.
+
+WSolver keeps up to 16 solutions in separate, unencrypted files private
+to your Mac account in `~/Library/Application Support/WSolver/Solutions`.
+Each report snapshot can be up to 8 MiB, plus the setup. To free a slot,
+choose **Delete** and confirm with **Delete solution**.
 
 ## Set up a different spot
 
@@ -183,8 +219,10 @@ or river. **Simple** offers one or two bet sizes, half-pot bets on later
 streets and no raises. **Advanced sizes** lets each seat use different
 bets and raise multiples on each street, with up to two raises per street.
 Sizes reaching the threshold (95% of chips behind by default) become all-ins.
-Each decision allows **three actions total**. Check leaves room for two
-bets. Fold and call leave room for one raise. An extra all-in counts too.
+Study and Practice allow **up to five actions per decision**. For example,
+enter `25,50,75,100` under **Bets** with **All-in** off for four bets
+plus a check. Facing a bet, fold and call leave room for three raise
+sizes. An extra all-in uses one of the available choices.
 
 In **Study** → **Solve settings**, choose **Estimate** to preview the tree
 without training. Set the memory, iteration and time limits here. They
@@ -237,13 +275,49 @@ one all-in. The board blocks a hand containing `Kc`. Two more pairings
 share a card, leaving seven legal pairs. Both examples are heads-up
 river games without raises or rake.
 
+## Sample wide ranges
+
+Choose **Equity → Multiway → Sample → Broad preflop**. With the default
+seed of 42, the first seat gets an estimated **27.73%** of one shared
+pot. The sample accepted 100,000 deals from 152,632 attempts, skipping
+hands that share cards. There are no side pots, bets or fees.
+
+**Run sample** repeats the same draws. Change the seed in **Sample settings**
+and choose **Apply and run** for another estimate. With independent draws,
+the 95% sampling bound of **±0.43 percentage points** applies to one
+seat’s equity at a time. If the attempt limit stops a run early, check
+the accepted count and the wider bound. For narrow ranges, choose
+**Exact → AA vs KK vs QQ** to count every legal board.
+
+## Play a preflop table
+
+In **Tools → Table**, choose **Shove or fold**. Both players start with
+10 chips. The blinds are 1 and 2 chips. The small blind holds `AcAh`
+or `7c2d` with equal weight and can only fold or go all-in. Select
+**7c2d** to see it shove about **46%** of the time. Choose **Shove to 10**.
+The big blind calls about **31%** with kings against the whole shoving
+range. The big blind sees the bet, never your selected cards.
+
+Try **Unequal stacks → Shove to 5 → Call 4 → Shove to 15 → Call 5 all-in**.
+The main pot holds 15 chips, the side pot holds 10 and seat 3 gets 5 back.
+Live hands go straight to showdown after preflop, even with chips left.
+There is no rake. **Net EV** measures change from the starting stack.
+**Gain** measures how much one seat could improve against the others’
+average strategies. Check every seat even when the mean meets its target.
+
+**Edit setup** supports 2–9 seats. Start with one distinct hand per seat.
+The model uses exact deal weights and board counts to train an approximate
+strategy for the allowed actions. With three or more seats, gains are
+diagnostics without a general convergence guarantee. See the
+[table limits](#settle-a-preflop-table) before widening ranges.
+
 ## More Mac examples
 
 - **Equity** → **Preflop** → **Example** compares `AsAh` with `KdKc`.
   The aces have 81.26% equity across all possible boards. **Use Study**
   copies the Hold’em board and starting ranges before any actions.
   In **Omaha 4** → **Example**, each high hand uses exactly two hole cards
-  and three board cards. All three modes split ties and ignore betting.
+  and three board cards. All Equity modes split ties and ignore betting.
 - **Tools** → **Preflop** → **Load example** → **Solve preflop** starts
   with kings and 20 bb. Choose **Respond** to see who shoves over a raise
   to 2.5 bb, then **Face shove** to compare calling 17.5 bb with folding.
@@ -335,11 +409,15 @@ evaluations means the exact counts came from the local table.
 
 ```sh
 cargo run --release --locked --example preflop_table
+cargo run --release --locked --example table_values
+cargo run --release --locked --example table_samples
+cargo run --release --locked --example table_study
+cargo run --release --locked --example table_sampled
 ```
 
-With stacks of 5, 10 and 15 chips, the button shoves for 5. The small
-blind calls, the big blind shoves for 15 and the small blind calls for
-10 total. The example assigns ranks `[3, 2, 1]` in seat order. Higher ranks win.
+In `preflop_table`, stacks are 5, 10 and 15 chips. The button shoves
+for 5. The small blind calls, the big blind shoves for 15 and the small
+blind calls for 10 total. Ranks are `[3, 2, 1]` in seat order. Higher wins.
 The button wins the 15-chip main pot. The small blind wins the 10-chip
 side pot. The big blind gets 5 uncalled chips back. Net changes are
 `[+10, 0, −10]`.
@@ -351,16 +429,37 @@ cover its full ante and assigned blind. Supply one rank per seat at
 settlement, even if players still have chips. Play stops preflop without
 rake. The example allows 1,000 nodes. The library limit is 262,144.
 
+- `table_values` averages net chip changes for `AcAh`, `KcKs`, `QdQs`
+  over 1,370,754 boards. When kings fold, their cards still block the deck.
+- `table_samples` compares sampled and exact **gross payouts** for the
+  all-in line, including the 5 chips returned. Both examples price a
+  specified line without choosing a strategy.
+- `table_study` trains the [heads-up shove game](#play-a-preflop-table)
+  and reports action frequencies, values and gains. Rust seats start at 0.
+- [`table_sampled`](../examples/table_sampled.rs) trains on fresh batches of
+  random deals for three wider ranges. At each displayed decision, coverage
+  counts hands seen when opponents could reach that point. A fallback row
+  has no such observations. This run measures neither payoffs nor gains.
+
+Exact Table allows up to 65,536 candidate hand pairs heads-up. For
+three or more seats the caps are 20 million candidate boards and
+1,048,576 potential finish orders across all deals. The estimates
+include overlapping hands. At nine seats, two candidate deals fit these
+limits, but four exceed the order cap. The desktop also caps the tree at
+32,768 nodes. If training is too large, reduce hands, raises or rounds.
+
 ### Split a pot among several players
 
 ```sh
 cargo run --release --locked --example multiway_equity
 cargo run --release --locked --example multiway_equity -- '' AsAh KdKc QdQc
+cargo run --release --locked --example sample_equity
 ```
 
-Give a board followed by 2–9 Hold’em ranges. Use `''` before the flop
-or give three, four or five board cards. The default turn has five legal
-sets of hands and 42 possible rivers each, for 210 completed deals.
+For `multiway_equity`, give a board followed by 2–9 Hold’em ranges.
+Use `''` before the flop or give three, four or five board cards.
+The default turn has five legal sets of hands and 42 possible rivers
+each, for 210 completed deals.
 The second command gives aces 67.23% equity over 1,370,754 boards.
 
 Each legal deal gets the product of its hand weights. Equity includes
@@ -370,6 +469,9 @@ The library allows 1–64 workers and up to 20 million candidates.
 The estimate removes hands blocked by the board and counts all possible
 board completions. Hands that overlap between seats still count against
 the limit. Narrow the ranges if the estimate is too high.
+
+Use `sample_equity` for the [wide preflop estimate](#sample-wide-ranges).
+It accepts the same board and range arguments.
 
 ### Compare weighted ranges at showdown
 
@@ -399,6 +501,17 @@ cargo run --release --locked --example hand_features
 The [first hand](../examples/hand_features.rs) matches the [draw in Equity](#count-a-draw-once).
 Read `Shared` to see which cards complete both draws.
 
+### Count flops before betting
+
+```sh
+cargo run --release --locked --example flops
+```
+
+[`flops`](../examples/flops.rs) weights all 22,100 flops using both Hold’em
+ranges. Blocked boards have zero probability. Coverage is the chance of
+matching the filter, such as a pair with three different suits. Individual
+probabilities within that selection assume the filter already matched.
+
 ### Follow a Hold’em line and compare rivers
 
 ```sh
@@ -419,6 +532,22 @@ player on each river. They can differ from the original turn strategy.
 The last command restricts strategy to three cards while keeping all rivers
 for equity. Only solves that reach the target enter the weighted strategy
 average. Check the share of deals covered before comparing averages.
+
+### Reopen a report or play a hand
+
+```sh
+cargo run --release --locked --example reopen
+cargo run --release --locked --example play_hand
+```
+
+`reopen` demonstrates the Rust snapshot API behind [Saved solutions](#reopen-a-saved-solution).
+It restores a public report in memory given the matching input spot.
+It requires a street start without locks or `root_values` and saves no
+training state.
+
+`play_hand` scripts a turn call, keeps the opponent’s hidden cards
+fixed and solves the river afresh. Winning the hand can still mean
+losing expected value on the call.
 
 ### Check card removal on the river
 
