@@ -412,6 +412,7 @@ impl Comparison {
             MUTED,
         );
         right(ui, p + vec2(r.width(), 197.), "Change", 13., MUTED);
+        let step = (104. / node.actions.len() as f32).min(27.);
         for (i, ((a, base), given)) in node
             .actions
             .iter()
@@ -419,7 +420,7 @@ impl Comparison {
             .zip(&focus.mix)
             .enumerate()
         {
-            let y = 225. + i as f32 * 27.;
+            let y = 225. + i as f32 * step;
             let (name, color) = action(a, i);
             ui.painter().text(
                 p + vec2(0., y),
@@ -440,7 +441,7 @@ impl Comparison {
                 )
             };
             right(ui, p + vec2(r.width(), y), text, 14., ink);
-            let area = rect(p.x, p.y + y - 13., r.width(), 26.);
+            let area = rect(p.x, p.y + y - step * 0.5, r.width(), step);
             ui.interact(
                 area,
                 ui.make_persistent_id(("probability", i)),
