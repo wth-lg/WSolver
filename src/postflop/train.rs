@@ -45,9 +45,11 @@ pub struct Outcome {
     pub estimated_bytes: usize,
 }
 
-/// Experimental serial alternating DCFR. The private pool only builds runouts.
+/// Experimental alternating DCFR. One private pool builds runouts and
+/// visits substantial chance branches. Small games stay serial in training.
 /// No locks, rake, prior actions, compressed storage or suit merging.
 pub struct Trainer {
+    pool: Option<rayon::ThreadPool>,
     layout: Layout,
     runouts: Runouts,
     initial: [Vec<f32>; 2],
@@ -144,13 +146,22 @@ impl Trainer {
         let ranges = layout.ranges();
         let widths = ranges.map(<[_]>::len);
         let root = widths[0] * layout.tree().decisions()[0].choices.len();
-        let scratch = walk::workspace(layout.nodes(), 0, widths) + widths[0].max(widths[1]);
+        let mut parallel = false;
+        let threads = layout.tree().spot().threads;
+        let scratch = walk::workspace(layout.nodes(), 0, widths, threads, &mut parallel)
+            + widths[0].max(widths[1]);
         let plans = Runouts::estimate(layout.board(), ranges)?;
         let size = layout.estimate();
+        let sweep = if parallel {
+            threads.min(walk::MAX_CARDS) * Board::SCRATCH_BYTES
+                + size_of::<[f64; walk::MAX_CARDS]>()
+        } else {
+            Board::SCRATCH_BYTES
+        };
         let estimated_bytes = size.payload_bytes.saturating_add(
             size.template_bytes
                 + plans
-                + Board::SCRATCH_BYTES
+                + sweep
                 + ranges.into_iter().map(size_of_val).sum::<usize>()
                 + (widths[0] + widths[1] + root + scratch) * size_of::<f32>(),
         );
@@ -179,9 +190,10 @@ impl Trainer {
         let mut seconds = spot.max_seconds;
         let pool = crate::pool(spot.threads, &mut seconds)?;
         let runouts = Runouts::new(layout.board(), ranges, &pool, plans, cancel)?;
-        drop(pool);
+        let pool = parallel.then_some(pool);
         clock.check(cancel)?;
         let trainer = Self {
+            pool,
             layout,
             runouts,
             initial,
@@ -219,10 +231,15 @@ impl Trainer {
         let spot = self.layout.tree().spot();
         let cap = spot.max_iterations;
         let target = f64::from(spot.target_exploitability);
+        let pool = self.pool.take();
         let mut last = None;
         let mut stopped = Stop::Iterations;
         for t in 1..=cap {
-            let step = self.round(t, schedule, cancel);
+            let mut round = || self.round(t, schedule, cancel);
+            let step = match &pool {
+                Some(pool) => pool.install(round),
+                None => round(),
+            };
             let measurement = match step {
                 Ok(progress) => progress,
                 Err(DEADLINE) if last.is_some() => {
