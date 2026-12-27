@@ -1,3 +1,4 @@
+mod methods;
 mod results;
 mod sizes;
 mod solve;
@@ -12,6 +13,7 @@ use solve::{Draft, Job, Reply, Report, Trace};
 use std::time::Duration;
 use wsolver::postflop::update::Schedule;
 
+const LIMIT_FIELDS: [&str; 3] = ["Max rounds", "Gap (% pot)", "Limit (MiB)"];
 const SCHEDULES: [Schedule; 6] = [
     Schedule::Stock,
     Schedule::Hs15,
@@ -21,12 +23,20 @@ const SCHEDULES: [Schedule; 6] = [
     Schedule::Dcfr,
 ];
 
+#[derive(Default, PartialEq, Clone, Copy)]
+enum View {
+    #[default]
+    Single,
+    Methods,
+    Sizes,
+}
+
 #[derive(Default)]
 pub(super) struct Lab {
     draft: Draft,
-    comparing: bool,
+    view: View,
     sizes: sizes::Comparison,
-    schedule: usize,
+    methods: methods::Methods,
     share: bool,
     job: Option<Job>,
     trace: Trace,
@@ -53,7 +63,7 @@ impl Lab {
 
     fn start(&mut self, job: Result<Job, String>) {
         self.clear_result();
-        if self.comparing {
+        if self.view == View::Sizes {
             self.sizes.clear();
         }
         match job {
@@ -72,7 +82,11 @@ impl Lab {
                     Ok(Reply::Copy(draft)) => self.draft = draft,
                     Ok(Reply::Solved(report)) => self.result = Some(report),
                     Ok(Reply::Compared(report)) => self.sizes.report = Some(report),
-                    Err(e) => self.error = Some(e),
+                    Ok(Reply::Methods) => {}
+                    Err(e) => {
+                        self.trace = Trace::default();
+                        self.error = Some(e);
+                    }
                 }
             } else {
                 ui.ctx().request_repaint_after(Duration::from_millis(80));
@@ -85,9 +99,18 @@ impl Lab {
         if self.job.is_some() {
             form.disable();
         }
+        let enter = self.view == View::Methods
+            && form.is_enabled()
+            && !self.details
+            && form.memory(|m| {
+                LIMIT_FIELDS
+                    .iter()
+                    .any(|name| m.has_focus(form.make_persistent_id(*name)))
+            })
+            && form.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         self.controls(&mut form, r, study);
         let output = body.with_min_x(left.right() + 14.);
-        let enter = self.comparing && self.size_controls(ui, output);
+        let enter = enter || (self.view == View::Sizes && self.size_controls(ui, output));
         let run = r.with_min_y(r.bottom() - 42.);
         if let Some(job) = &self.job {
             let action = if job.stopping() {
@@ -99,42 +122,49 @@ impl Lab {
                 job.stop();
             }
         } else {
-            let (start, switch) = if self.comparing {
-                ("Run comparison", "Single solve")
-            } else {
-                ("Run solver", "Compare sizes")
+            let (start, switch, next) = match self.view {
+                View::Single => ("Run solver", "Compare sizes", View::Sizes),
+                View::Methods => ("Run both", "Compare sizes", View::Sizes),
+                View::Sizes => ("Run comparison", "Single solve", View::Single),
             };
             let split = run.center().x;
             if button(ui, run.with_min_x(split + 4.), switch, None) {
-                self.clear_result();
-                self.comparing = !self.comparing;
-                if let Some(original) = self.sizes.original.take() {
-                    self.draft = original;
-                }
-                ui.ctx().request_discard("Switch lab mode");
+                self.switch(ui, next);
                 return;
             }
             if button(ui, run.with_max_x(split - 4.), start, Some(MINT)) || enter {
-                let schedule = SCHEDULES[self.schedule];
+                let [first, second] = self.methods.0;
                 self.start(self.draft.configured().and_then(|spot| {
                     let ctx = ui.ctx().clone();
-                    if self.comparing {
-                        self.sizes.run(ctx, spot, schedule, self.share)
+                    if self.view == View::Sizes {
+                        self.sizes.run(ctx, spot, first, self.share)
                     } else {
-                        Job::solve(ctx, spot, schedule, self.share)
+                        let other = (self.view == View::Methods).then_some(second);
+                        Job::solve(ctx, spot, first, other, self.share)
                     }
                 }));
                 ui.ctx().request_repaint();
             }
         }
-        if self.comparing {
-            self.size_results(ui, output);
-        } else {
-            self.results(ui, output);
+        match self.view {
+            View::Single => self.results(ui, output),
+            View::Sizes => self.size_results(ui, output),
+            View::Methods => self.method_results(ui, output),
         }
         if self.details {
             self.details = self.model_details(ui.ctx());
         }
+    }
+
+    fn switch(&mut self, ui: &Ui, view: View) {
+        self.clear_result();
+        self.view = view;
+        if view == View::Sizes
+            && let Some(original) = self.sizes.original.take()
+        {
+            self.draft = original;
+        }
+        ui.ctx().request_discard("Switch lab mode");
     }
 
     fn controls(&mut self, ui: &mut Ui, r: Rect, study: &Setup) {
@@ -199,18 +229,19 @@ impl Lab {
             label(ui, pos2(p.x + 47., y), value, 14., TEXT);
         }
         let y = r.bottom() - 277.;
-        heading(ui, pos2(p.x, y), "Method & suit storage", 15., TEXT);
-        let mut changed = false;
-        let mut oversized = false;
-        for (i, method) in SCHEDULES.into_iter().enumerate() {
-            let name = schedule_name(method);
-            let active = (self.schedule == i).then_some(BLUE);
-            let cell = slot(i % 3, y + 17. + 39. * (i / 3) as f32);
-            if button(ui, cell, name, active) && self.schedule != i {
-                self.schedule = i;
-                changed = true;
-            }
+        let pair = self.view == View::Methods;
+        let (title, switch, next) = if pair {
+            ("Run in order", "Single solve", View::Single)
+        } else {
+            ("Method", "Compare methods", View::Methods)
+        };
+        heading(ui, pos2(p.x, y), title, 15., TEXT);
+        if button(ui, rect(r.right() - 150., y - 14., 150., 28.), switch, None) {
+            self.switch(ui, next);
+            return;
         }
+        let mut changed = self.methods.controls(ui, rect(p.x, y + 20., w, 69.), pair);
+        let mut oversized = false;
         let half = (w + 6.) / 2.;
         for (share, name) in [(false, "Separate suits"), (true, "Share suits")] {
             let area = rect(p.x + if share { half } else { 0. }, y + 95., half - 6., 31.);
@@ -220,13 +251,10 @@ impl Lab {
                 changed = true;
             }
         }
-        for (i, (name, field)) in [
-            ("Max rounds", &mut d.rounds),
-            ("Gap (% pot)", &mut d.target),
-            ("Limit (MiB)", &mut d.memory),
-        ]
-        .into_iter()
-        .enumerate()
+        for (i, (name, field)) in LIMIT_FIELDS
+            .into_iter()
+            .zip([&mut d.rounds, &mut d.target, &mut d.memory])
+            .enumerate()
         {
             let area = slot(i, y + 153.);
             label(ui, area.left_top() - vec2(0., 13.), name, 13., MUTED);
@@ -236,8 +264,9 @@ impl Lab {
                 oversized = true;
             }
         }
+        let unit = if pair { "method" } else { "solve" };
         let limits = format!(
-            "{} s per solve   ·   Thread limit  {}",
+            "{} s per {unit}   ·   Thread limit  {}",
             s.max_seconds.unwrap_or(60.),
             s.threads
         );
@@ -265,7 +294,7 @@ impl Lab {
             ui.label("Learned arrays store regrets and average strategies. The logical estimate includes these arrays and working buffers. Peak app memory can be higher.");
             ui.separator();
             ScrollArea::vertical().max_height(305.).show(ui, |ui| {
-                if let (Some(report), Some(memory)) = (&self.result, self.trace.memory) {
+                if let (Some(report), Some(memory)) = (&self.result, self.trace.runs[0].memory) {
                     let separate = report.outcome.layout.estimate().payload_bytes;
                     let saved = bytes(separate - memory.learned);
                     let learned = bytes(memory.learned);
