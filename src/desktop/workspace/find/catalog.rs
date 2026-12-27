@@ -72,7 +72,7 @@ pub(super) const TASKS: &[Task] = &[
         Tab(Page::Equity),
         "Equity",
         "Check win and tie chances for two hands or several ranges.",
-        "odds chance win calculator multiway hold'em omaha preflop",
+        "odds chance win calculator multiway hold em holdem omaha plo preflop",
     ),
     task(
         Tab(Page::Study),
@@ -177,26 +177,12 @@ pub(super) fn search(query: &str) -> Vec<&'static Task> {
     if query.is_empty() {
         return TASKS.iter().collect();
     }
+    const FILLER: &[&str] = &[
+        "", "a", "an", "the", "what", "should", "i", "my", "can", "how", "do", "to", "is", "for",
+    ];
     let words = query
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| {
-            !matches!(
-                *s,
-                "" | "a"
-                    | "an"
-                    | "the"
-                    | "what"
-                    | "should"
-                    | "i"
-                    | "my"
-                    | "can"
-                    | "how"
-                    | "do"
-                    | "to"
-                    | "is"
-                    | "for"
-            )
-        })
+        .filter(|s| !FILLER.contains(s))
         .collect::<Vec<_>>();
     if words.is_empty() {
         return Vec::new();
@@ -217,9 +203,9 @@ pub(super) fn search(query: &str) -> Vec<&'static Task> {
                 starts(task.terms, word)
             }
         }) {
-            matches.push((title == query, score, task));
+            matches.push((title == query, score, task.terms.starts_with(&query), task));
         }
     }
-    matches.sort_by_key(|&(exact, score, _)| std::cmp::Reverse((exact, score)));
-    matches.into_iter().map(|(_, _, task)| task).collect()
+    matches.sort_by_key(|&(exact, score, prefix, _)| std::cmp::Reverse((exact, score, prefix)));
+    matches.into_iter().map(|(_, _, _, task)| task).collect()
 }

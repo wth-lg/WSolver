@@ -4,6 +4,10 @@ use super::{tools::Tool, *};
 use catalog::{Destination, Task};
 
 const QUERY_LIMIT: usize = 96;
+const ROW: f32 = 56.;
+const GAP: f32 = 6.;
+const STEP: f32 = ROW + GAP;
+const VISIBLE: usize = 6;
 
 pub(super) struct Find {
     query: String,
@@ -40,16 +44,31 @@ impl Workspace {
         let ctx = ui.ctx();
         if self.find.is_none()
             && ui.is_enabled()
-            && ui.input(|i| i.focused && i.key_pressed(Key::K))
+            && ui.input(|i| {
+                i.focused
+                    && i.events.iter().any(|event| match event {
+                        Event::Key {
+                            key: Key::K,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                            ..
+                        } => modifiers.matches_exact(Modifiers::COMMAND),
+                        _ => false,
+                    })
+            })
             && !ctx.text_edit_focused()
             && ui.memory(|m| m.top_modal_layer().is_none())
             && !Popup::is_any_open(ctx)
-            && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K))
         {
             self.find = Some(Find::new());
         }
         let Some(find) = &mut self.find else { return };
-        let modal = Modal::new(Id::unique("find task"))
+        // Anchor the search field while the results shrink to fit.
+        let id = Id::unique("find task");
+        let top = (ctx.content_rect().height() - 584.) * 0.5;
+        let modal = Modal::new(id)
+            .area(Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0., top.max(0.))))
             .frame(Frame::new().fill(PANEL).inner_margin(22).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(160))
             .show(ctx, |ui| find.show(ui, playable(state)));
@@ -93,7 +112,7 @@ impl Find {
     }
 
     fn show(&mut self, ui: &mut Ui, can_practice: bool) -> Option<Destination> {
-        let (_, r) = ui.allocate_space(vec2(668., 540.));
+        let (_, r) = ui.allocate_space(vec2(668., 94.));
         let p = r.min;
         heading(ui, p + vec2(0., 16.), "Find a task", 24., TEXT);
         if button(ui, rect(r.right() - 82., p.y, 82., 32.), "Close", None) {
@@ -140,6 +159,14 @@ impl Find {
             self.active = 0;
         }
         let n = self.matches.len();
+        let height = if n == 0 {
+            124.
+        } else {
+            n.min(VISIBLE) as f32 * STEP - GAP
+        };
+        let list = rect(p.x, p.y + 137., r.width(), height);
+        let r = r.with_max_y(list.bottom() + 37.);
+        ui.expand_to_include_rect(r);
         let title = if self.query.trim().is_empty() {
             "Start here"
         } else {
@@ -148,7 +175,7 @@ impl Find {
         heading(ui, p + vec2(0., 117.), title, 15., MUTED);
         label(
             ui,
-            p + vec2(0., 528.),
+            r.left_bottom() - vec2(0., 12.),
             "Up / Down to move     Enter to open     Esc to close",
             14.,
             MUTED,
@@ -186,20 +213,23 @@ impl Find {
             14.,
             MUTED,
         );
-        let list = rect(p.x, p.y + 137., r.width(), 366.);
         let mut child = ui.new_child(UiBuilder::new().max_rect(list));
         child.shrink_clip_rect(list);
         let mut scroll = ScrollArea::vertical();
-        child.spacing_mut().item_spacing.y = 6.;
+        child.spacing_mut().item_spacing.y = GAP;
         if first || edit.changed() || up || down {
-            scroll = scroll.vertical_scroll_offset(self.active.saturating_sub(3) as f32 * 62.);
+            let first_row = self
+                .active
+                .saturating_sub(VISIBLE / 2)
+                .min(n.saturating_sub(VISIBLE));
+            scroll = scroll.vertical_scroll_offset(first_row as f32 * STEP);
         }
         let mut chosen = None;
-        let shown = scroll.show_rows(&mut child, 56., n, |ui, range| {
+        let shown = scroll.show_rows(&mut child, ROW, n, |ui, range| {
             for index in range {
                 let item = self.matches[index];
                 let enabled = can_practice || item.destination.page() != Page::Practice;
-                let (_, tile) = ui.allocate_space(vec2(list.width() - 12., 56.));
+                let (_, tile) = ui.allocate_space(vec2(list.width() - 12., ROW));
                 let selected = index == self.active;
                 if item.row(ui, tile, enabled, selected) || (selected && enter && enabled) {
                     chosen = Some(item.destination);
@@ -207,10 +237,13 @@ impl Find {
             }
         });
         // Keep Enter tied to a visible row after a wheel or trackpad scroll.
-        let offset = shown.state.offset().y / 62.;
+        let offset = shown.state.clamped_offset().y / STEP;
         self.active = self
             .active
-            .clamp(offset.ceil() as usize, offset.floor() as usize + 5)
+            .clamp(
+                offset.ceil() as usize,
+                offset.floor() as usize + VISIBLE - 1,
+            )
             .min(n - 1);
         chosen
     }
