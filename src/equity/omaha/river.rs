@@ -103,6 +103,7 @@ struct Pair {
 
 struct Hand {
     combo: Combo,
+    prior: f64,
     pairs: Vec<Pair>,
     open: Choice<4>,
     reply: [Choice<2>; 3],
@@ -221,9 +222,14 @@ fn prepare(
     if count == 0 {
         return Err("no legal pair of hands on this board".into());
     }
+    // Condition on the acting hand before multiplying by action probabilities.
+    // Its prior cancels in regret matching and conditional action EVs. Applying
+    // it inside those calculations can underflow for rare hands.
     for hand in oop.iter_mut().chain(&mut ip) {
+        let mass: f64 = hand.pairs.iter().map(|pair| pair.mass).sum();
+        hand.prior = mass / total;
         for pair in &mut hand.pairs {
-            pair.mass /= total;
+            pair.mass /= mass;
         }
     }
     Ok(([oop, ip], count))
@@ -247,7 +253,7 @@ fn nodes(
             if v.open_mass > 0. {
                 combos.push(Row {
                     hand: h.combo,
-                    reach: v.open_mass,
+                    reach: h.prior * v.open_mass,
                     strategy: h.open.policy(true)[..n].to_vec(),
                     ev: v.open[..n].iter().map(|x| x / v.open_mass * pot).collect(),
                 });
@@ -274,7 +280,7 @@ fn nodes(
                 if mass > 0. {
                     combos.push(Row {
                         hand: h.combo,
-                        reach: mass * own,
+                        reach: h.prior * mass * own,
                         strategy: h.reply[i].policy(true).to_vec(),
                         ev: vec![0., v.call[i] / mass * pot],
                     });
@@ -332,8 +338,8 @@ pub fn solve(spot: Spot<'_>, options: Options) -> Result<Solution, String> {
             for seat in 0..2 {
                 for (v, h) in values[seat].iter_mut().zip(&hands[seat]) {
                     *v = h.values(&hands[1 - seat], &bets, seat == 0, true);
-                    ev[seat] += v.ev;
-                    best[seat] += v.best;
+                    ev[seat] += h.prior * v.ev;
+                    best[seat] += h.prior * v.best;
                 }
             }
             let gain_pct = [0, 1].map(|i| (best[i] - ev[i]).max(0.) * 100.);
@@ -387,5 +393,35 @@ mod tests {
         assert!(catcher.ev[1].abs() < 1.);
         assert!((result.ev[0] - 25.).abs() < 0.1);
         assert!((result.ev[0] + result.ev[1] - 100.).abs() < 1e-10);
+    }
+
+    #[test]
+    fn capped_bets_and_card_removal_at_the_first_average() {
+        let result = solve(
+            Spot {
+                board: "KcTd7h4s2c",
+                ranges: ["QhQdJh3s:0.5,KdKh5c5d,KcKs4h9d", "KhKs9h8d,QcJs9s8c"],
+                pot: 100.,
+                stack: 60.,
+                bet_fractions: &[0.75, 1.],
+                ip_only: false,
+            },
+            Options {
+                max_iterations: 1,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        // The three legal deals have mass 1/4, 1/4 and 1/2. Against
+        // uniform play the queens face an equal mix of value and air.
+        assert_eq!(result.stopped, Stop::Iterations);
+        assert_eq!(result.matchups, 3);
+        assert_eq!(result.nodes[0].actions, [Action::Check, Action::Bet(60.)]);
+        let queens = &result.nodes[3].combos[0];
+        assert_eq!(queens.reach, 0.125);
+        assert_eq!(queens.ev, [0., 50.]);
+        assert!((result.ev[0] - 83.125).abs() < 1e-10);
+        assert!((result.best_response_ev[0] - 102.5).abs() < 1e-10);
+        assert!((result.best_response_ev[1] - 43.75).abs() < 1e-10);
     }
 }

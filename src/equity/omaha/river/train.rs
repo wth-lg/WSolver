@@ -71,13 +71,14 @@ impl Hand {
     pub(super) fn new(combo: Combo, sizes: usize) -> Self {
         Self {
             combo,
+            prior: 0.,
             pairs: Vec::new(),
             open: Choice::new(1 + sizes),
             reply: [Choice::new(2); 3],
         }
     }
 
-    // Counterfactual values include chance and the opponent's actions only.
+    // Given this hand, weight each opponent by chance and their actions.
     // All amounts here use the original pot as one unit.
     pub(super) fn values(
         &self,
