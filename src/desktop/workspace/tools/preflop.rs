@@ -15,7 +15,7 @@ type Reply = Result<Results, String>;
 pub(super) struct Preflop {
     draft: Draft,
     job: Option<Receiver<Reply>>,
-    retired: bool,
+    edited: bool,
     result: Option<Reply>,
 }
 
@@ -28,6 +28,8 @@ struct Draft {
     responder_post: String,
     dead: String,
     iterations: String,
+    threads: String,
+    target: String,
     may_fold: bool,
 }
 
@@ -42,6 +44,8 @@ impl Default for Draft {
             responder_post: "1".into(),
             dead: "0.5".into(),
             iterations: "2000".into(),
+            threads: "8".into(),
+            target: "0.05".into(),
             may_fold: false,
         }
     }
@@ -73,10 +77,21 @@ impl Draft {
                 .trim()
                 .parse()
                 .map_err(|_| "Enter a whole number of iterations from 1 to 100,000.")?,
-            target_exploitability: 0.05,
-            threads: 8,
+            target_exploitability: number(&self.target, "the target gap")?,
+            threads: self
+                .threads
+                .trim()
+                .parse()
+                .ok()
+                .filter(|n| (1..=8).contains(n))
+                .ok_or("Choose 1 to 8 threads.")?,
             max_seconds: Some(15.),
         };
+        if !spot.target_exploitability.is_finite() || spot.target_exploitability < 0. {
+            return Err(
+                "Enter a target of zero or more, as a percentage of the starting pot.".into(),
+            );
+        }
         spot.validate()?;
         Ok(spot)
     }
@@ -122,7 +137,7 @@ impl Draft {
         );
         top += h;
         let hint = top + 15.;
-        top += 54. + extra;
+        top += 50. + extra;
         for ((a, left), (b, right)) in [
             (
                 ("Effective stack", &mut self.stack),
@@ -134,12 +149,16 @@ impl Draft {
             ),
             (
                 ("Dead money", &mut self.dead),
+                ("Threads (1–8)", &mut self.threads),
+            ),
+            (
                 ("Max iterations", &mut self.iterations),
+                ("Target (% pot)", &mut self.target),
             ),
         ] {
             field(rect(x, top, half, 32.), a, left, false);
             field(rect(x + half + 10., top, half, 32.), b, right, false);
-            top += 57. + extra;
+            top += 54. + extra;
         }
         label(
             ui,
@@ -150,14 +169,14 @@ impl Draft {
         );
         changed |= ui
             .put(
-                rect(x, top - 10., w, 24.),
+                rect(x, top - 17., w, 24.),
                 Checkbox::new(&mut self.may_fold, "Allow opener to fold"),
             )
             .changed();
         label(
             ui,
-            pos2(x, r.bottom() - 65.),
-            "Target 0.05% pot  ·  8 threads  ·  15 s",
+            pos2(x, r.bottom() - 61.),
+            "15 s limit  ·  Gap uses starting pot",
             13.,
             MUTED,
         );
@@ -176,7 +195,7 @@ impl Preflop {
             }
         };
         self.job = None;
-        if !self.retired {
+        if !self.edited {
             self.result = Some(reply);
         }
     }
@@ -194,13 +213,14 @@ impl Preflop {
         let main = main.shrink(14.);
         let info = info.shrink(14.);
         let edit = self.draft.edit(ui, setup);
+        // Any edit retires the current reply, even if the original text is restored.
         if edit != Ok(false) {
             self.result = edit.err().map(Err);
-            self.retired = true;
+            self.edited = true;
         }
         let solve = setup.with_min_y(setup.bottom() - 42.);
         if self.job.is_some() {
-            let status = if self.retired {
+            let status = if self.edited {
                 "Finishing previous solve…"
             } else {
                 "Solving on this Mac…"
@@ -212,7 +232,7 @@ impl Preflop {
                 Ok(spot) => {
                     let (tx, rx) = mpsc::channel();
                     self.result = None;
-                    self.retired = false;
+                    self.edited = false;
                     self.job = Some(rx);
                     let ctx = ui.ctx().clone();
                     thread::spawn(move || {
@@ -222,55 +242,74 @@ impl Preflop {
                 }
             }
         }
-        match &mut self.result {
-            Some(Ok(result)) => result.show(ui, main, info),
-            _ => guide(
-                ui,
-                main,
-                info,
-                self.result.as_ref().and_then(|r| r.as_ref().err()),
+        let message = match &mut self.result {
+            Some(Ok(result)) => return result.show(ui, main, info),
+            Some(Err(s)) if s.len() > 115 => (
+                "Check the ranges",
+                "Separate hands with commas and use weights from 0 to 1.",
+                CORAL,
             ),
-        }
+            Some(Err(s)) => ("Check the spot", s.as_str(), CORAL),
+            None if self.edited => (
+                "Inputs changed",
+                "Solve preflop to see the new frequencies and values for all three decisions.",
+                GOLD,
+            ),
+            None => (
+                "Try the example",
+                "Load the example and solve kings against aces and seven-deuce. Choose Respond, then pick 72o to inspect its shove frequency.",
+                GOLD,
+            ),
+        };
+        guide(ui, main, info, message);
     }
 }
 
 const STEPS: [&str; 3] = ["1  Open", "2  Respond", "3  Face shove"];
 
-fn guide(ui: &Ui, main: Rect, info: Rect, error: Option<&String>) {
+fn guide(ui: &Ui, main: Rect, info: Rect, (title, help, color): (&str, &str, Color32)) {
     heading(ui, main.min + vec2(0., 18.), "Follow the action", 22., TEXT);
     let step = (main.height() - 64.) / 3.;
-    for (i,explanation) in [
+    let steps = [
         "Raise to the total shown, including the opener’s post. With folding off, every hand in the opening range raises.",
         "The responder can fold or move all in. Their post already counts toward the effective stack.",
         "The opener can call the difference or fold. Folding loses the raise above the opener’s original post.",
-    ].iter().enumerate(){
-        let row=rect(main.left(),main.top()+60.+step*i as f32,main.width(),step-9.);
-        ui.painter().rect_filled(row,10,WELL);
-        heading(ui,row.min+vec2(14.,25.),STEPS[i],17.,MINT);
-        paragraph(ui,row.shrink(14.).with_min_y(row.top()+48.),explanation,TEXT);
+    ];
+    for (i, explanation) in steps.iter().enumerate() {
+        let row = rect(
+            main.left(),
+            main.top() + 60. + step * i as f32,
+            main.width(),
+            step - 9.,
+        );
+        ui.painter().rect_filled(row, 10, WELL);
+        heading(ui, row.min + vec2(14., 25.), STEPS[i], 17., MINT);
+        paragraph(
+            ui,
+            row.shrink(14.).with_min_y(row.top() + 48.),
+            explanation,
+            TEXT,
+        );
     }
-    let (title, help, color) = match error {
-        Some(s) if s.len() > 140 => (
-            "Check the ranges",
-            "Separate hands with commas and use weights from 0 to 1.",
-            CORAL,
-        ),
-        Some(s) => ("Check the spot", s.as_str(), CORAL),
-        None => (
-            "Try the example",
-            "Solve kings against aces and seven-deuce. At Respond, select 72o to inspect the shove frequency.",
-            GOLD,
-        ),
-    };
     heading(ui, info.min + vec2(0., 18.), title, 18., color);
     paragraph(ui, info.with_min_y(info.top() + 46.), help, TEXT);
-    for (i,(title,copy)) in [
-        ("What counts as a post?","Include blinds and antes. The stack includes these chips. Dead money comes from folded players."),
-        ("How to read the values","EV starts after posts. Folding immediately is worth zero. Only the two ranges you enter are modeled."),
-        ("Solve quality","The gap measures exploitability as a percentage of the starting pot. More iterations may reduce it."),
-    ].iter().enumerate() {
-        let y=info.top()+166.+i as f32*((info.height()-166.)/3.);
-        heading(ui,pos2(info.left(),y),title,15.,MINT);
-        paragraph(ui,info.with_min_y(y+19.),copy,MUTED);
+    let primer = [
+        (
+            "What counts as a post?",
+            "Include blinds and antes. The stack includes these chips. Dead money comes from folded players.",
+        ),
+        (
+            "How to read the values",
+            "EV starts after posts. Folding immediately is worth zero. Only the two ranges you enter are modeled.",
+        ),
+        (
+            "Solve quality",
+            "The gap measures exploitability as a percentage of the starting pot. More iterations may reduce it.",
+        ),
+    ];
+    for (i, (title, copy)) in primer.iter().enumerate() {
+        let y = info.top() + 166. + i as f32 * ((info.height() - 166.) / 3.);
+        heading(ui, pos2(info.left(), y), title, 15., MINT);
+        paragraph(ui, info.with_min_y(y + 19.), copy, MUTED);
     }
 }

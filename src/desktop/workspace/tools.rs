@@ -53,7 +53,7 @@ impl Tools {
                 "Explore prize value. In an all-in, each seat risks the smaller stack."
             }
             Tool::Preflop => {
-                "Heads-up chip EV   ·   Raise or fold, shove or fold, call or fold. No flats, limps or postflop."
+                "Heads-up chip EV in big blinds   ·   No limps, flat calls, postflop play or ICM."
             }
         };
         label(ui, pos2(x + gap, strip.center().y), description, 15., MUTED);

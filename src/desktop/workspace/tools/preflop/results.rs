@@ -39,6 +39,7 @@ struct Cell {
 struct Grid {
     cells: Vec<Cell>,
     count: usize,
+    supplied: usize,
     play: f64,
 }
 
@@ -110,6 +111,7 @@ impl Grid {
         Ok(Self {
             cells,
             count,
+            supplied: node.combos.len(),
             play: if total > 0. { play / total } else { 0. },
         })
     }
@@ -194,19 +196,35 @@ impl Results {
         };
         let play = ACTIVE[self.step];
         let title = format!("{actor}   ·   {play} adds {} bb", chips(cost));
-        heading(ui, main.min + vec2(0., 58.), title, 15., TEXT);
-        right(
-            ui,
-            main.right_top() + vec2(0., 58.),
-            format!("Pot {} bb", chips(pot)),
-            14.,
+        let pot = format!("Pot {} bb", chips(pot));
+        let title = ui.painter().text(
+            main.min + vec2(0., 58.),
+            Align2::LEFT_CENTER,
+            title,
+            bold(15.),
+            TEXT,
+        );
+        let pot = ui
+            .painter()
+            .layout_no_wrap(pot, FontId::proportional(14.), MUTED);
+        let wrap = if title.right() + 12. + pot.size().x > main.right() {
+            20.
+        } else {
+            0.
+        };
+        ui.painter().galley(
+            main.right_top() + vec2(-pot.size().x, 58. + wrap - pot.size().y / 2.),
+            pot,
             MUTED,
         );
         let grid = &self.grids[self.step];
         let (stop, hint, color) = match self.stop {
-            Stop::Target => ("Target met", "Gap as a share of the starting pot", MINT),
+            Stop::Target if grid.count < grid.supplied => {
+                ("Target met", "Only hands with live EVs are shown.", MINT)
+            }
+            Stop::Target => ("Target met", "Select a colored hand to inspect it.", MINT),
             Stop::Iterations => ("Target missed", "Iteration limit. Try a higher cap.", GOLD),
-            Stop::Deadline => ("Target missed", "Time limit. Try narrower ranges.", GOLD),
+            Stop::Deadline => ("Target missed", "Time limit. Try a looser target.", GOLD),
         };
         heading(ui, info.min + vec2(0., 14.), stop, 18., color);
         right(
@@ -219,7 +237,7 @@ impl Results {
         label(
             ui,
             info.min + vec2(0., 42.),
-            format!("Gap {}% pot", value(self.gap)),
+            format!("Gap {}% of starting pot", value(self.gap)),
             16.,
             TEXT,
         );
@@ -228,13 +246,13 @@ impl Results {
             paragraph(
                 ui,
                 main.with_min_y(main.top() + 108.),
-                "No live deals with an EV at this step. Check earlier folds and shared cards.",
+                "No live deals with an EV here. Check shared cards, earlier folds and very small range weights.",
                 GOLD,
             );
             return;
         }
         let matrix = main
-            .with_min_y(main.top() + 80.)
+            .with_min_y(main.top() + 80. + wrap)
             .with_max_y(main.bottom() - 60.);
         if let Some(index) = grid.draw(ui, matrix, self.selected, play) {
             self.selected = index;
@@ -263,8 +281,8 @@ impl Results {
             ui,
             pos2(main.left(), legend + 28.),
             format!(
-                "{} live combos   ·   Weighted by reach and blockers",
-                grid.count
+                "Live combos  {} of {}   ·   Weighted by reach and blockers",
+                grid.count, grid.supplied
             ),
             13.,
             MUTED,
