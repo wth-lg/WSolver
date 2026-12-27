@@ -70,13 +70,28 @@ enum Page {
     },
     Draw(Vec<Draw>),
     Finish {
-        net: Option<Outcome>,
+        net: Option<Vec<Outcome>>,
     },
 }
 
+#[derive(Clone, Default)]
 struct Outcome {
-    chips: Vec<f64>,
-    prizes: [f64; 3],
+    final_chips: f64,
+    net_chips: f64,
+    prize_ev: f64,
+    net_prize: f64,
+}
+
+// Keep small nonzero gains and changes distinguishable from zero.
+fn amount(value: f64, digits: usize, signed: bool) -> String {
+    let sign = if signed && value > 0. { "+" } else { "" };
+    if value == 0. {
+        format!("{:.digits$}", 0.)
+    } else if value.abs() < 0.5 * 10f64.powi(-(digits as i32)) {
+        format!("{sign}{value:.1e}")
+    } else {
+        format!("{sign}{value:.digits$}")
+    }
 }
 
 struct Holding {
@@ -126,7 +141,7 @@ impl Explorer {
         options: Options,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        let ladder = draft.ladder()?;
+        let ladder = draft.prizes.then(|| draft.ladder()).transpose()?;
         let plan = Plan::new(
             &tree,
             &deals,
@@ -168,14 +183,14 @@ impl Explorer {
             Stop::Terminal => "Forced finish",
         };
         let status = format!(
-            "{stop}  ·  {} {}  ·  Mean gain {:.5} {}",
+            "{stop} · {} {} · Mean gain {} {}",
             report.iterations,
             if report.iterations == 1 {
                 "round"
             } else {
                 "rounds"
             },
-            report.mean_gain,
+            amount(report.mean_gain, 5, false),
             draft.unit()
         );
         let mass = deals.iter().map(|s| s.probability).collect();
@@ -255,7 +270,7 @@ impl Explorer {
                                 frequency: percent(probability, false),
                                 value: hand
                                     .action_ev
-                                    .map_or_else(|| "—".into(), |ev| format!("{:+.3}", ev[j])),
+                                    .map_or_else(|| "—".into(), |ev| amount(ev[j], 3, true)),
                             }
                         })
                         .collect();
@@ -271,24 +286,28 @@ impl Explorer {
             Page::Decision { hands, selected: 0 }
         } else {
             let net = (total > 0.).then(|| {
-                let mut net = Outcome {
-                    chips: vec![0.; self.stacks.len()],
-                    prizes: [0.; 3],
-                };
+                let mut net = vec![Outcome::default(); self.stacks.len()];
                 for (world, (s, &p)) in self.deals.iter().zip(&mass).enumerate() {
                     if p == 0. {
                         continue;
                     }
                     let outcome = node.settle(s.ranks()).unwrap();
                     let weight = p / total;
-                    for (v, delta) in net.chips.iter_mut().zip(outcome.net) {
-                        *v += weight * delta as f64;
-                    }
-                    // ICM is nonlinear. Price each settlement before averaging.
-                    if let Profile::Prizes(report) = &self.profile {
-                        let changes = report.net(id, world).unwrap();
-                        for (v, delta) in net.prizes.iter_mut().zip(changes) {
-                            *v += weight * delta;
+                    // Price each compatible settlement before averaging. A
+                    // surviving stack can be worth different prizes on each deal.
+                    let prizes = match &self.profile {
+                        Profile::Prizes(report) => {
+                            Some((&report.baseline, report.net(id, world).unwrap()))
+                        }
+                        Profile::Chips(_) => None,
+                    };
+                    for (i, row) in net.iter_mut().enumerate() {
+                        let delta = outcome.net[i] as f64;
+                        row.net_chips += weight * delta;
+                        row.final_chips += weight * (self.stacks[i] as f64 + delta);
+                        if let Some((before, changes)) = prizes {
+                            row.net_prize += weight * changes[i];
+                            row.prize_ev += weight * (before[i] + changes[i]);
                         }
                     }
                 }
@@ -428,29 +447,19 @@ impl Panel {
             ui,
             row.left_center() + vec2(290., 0.),
             format_args!(
-                "{objective}   ·   Blinds 1 / 2   ·   Rivers  {}",
+                "{objective}   ·   {} seats   ·   Rivers  {}",
+                study.stacks.len(),
                 study.rivers.len()
             ),
             15.,
             BLUE,
         );
-        let switch = if study.stacks.len() == 3 {
-            button(
-                ui,
-                rect(row.right() - 412., row.top(), 136., 34.),
-                if prizes { "Try chips" } else { "Try Prize ICM" },
-                None,
-            )
-        } else {
-            right(
-                ui,
-                row.right_center() - vec2(290., 0.),
-                format_args!("{} seats", study.stacks.len()),
-                16.,
-                TEXT,
-            );
-            false
-        };
+        let switch = button(
+            ui,
+            rect(row.right() - 412., row.top(), 136., 34.),
+            if prizes { "Try chips" } else { "Try Prize ICM" },
+            None,
+        );
         if button(
             ui,
             rect(row.right() - 266., row.top(), 120., 34.),
