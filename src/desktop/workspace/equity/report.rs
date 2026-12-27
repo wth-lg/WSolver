@@ -10,7 +10,7 @@ const COLORS: [Color32; 2] = [MINT, BLUE];
 const SEATS: [&str; 2] = ["First seat", "Second seat"];
 
 enum Game {
-    Holdem(equity::Equity),
+    Holdem(equity::Equity, Option<usize>),
     Omaha(omaha::Equity, [Vec<omaha::Selection>; 2]),
 }
 
@@ -23,7 +23,10 @@ pub struct Report {
 
 impl Report {
     pub fn holdem(data: equity::Equity) -> Self {
-        Self::new(Game::Holdem(data))
+        Self::new(Game::Holdem(data, None))
+    }
+    pub fn preflop(data: equity::preflop::Report) -> Self {
+        Self::new(Game::Holdem(data.equity, Some(data.pairs)))
     }
     pub fn omaha(data: omaha::Equity) -> Result<Self, String> {
         let choices = |player: &omaha::Player| {
@@ -47,11 +50,17 @@ impl Report {
 
     pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32) {
         let summary = r.with_max_y(r.top() + if gap < 15. { 157. } else { 172. });
-        let data = [0, 1].map(|i| match &self.game {
-            Game::Holdem(e) => (e.players[i].overall, e.players[i].combos.len()),
-            Game::Omaha(e, _) => (e.players[i].overall, e.players[i].combos.len()),
-        });
-        if let Some(seat) = overview(ui, summary, data, self.seat)
+        let (data, pairs) = match &self.game {
+            Game::Holdem(e, n) => (
+                e.players.each_ref().map(|p| (p.overall, p.combos.len())),
+                *n,
+            ),
+            Game::Omaha(e, _) => (
+                e.players.each_ref().map(|p| (p.overall, p.combos.len())),
+                None,
+            ),
+        };
+        if let Some(seat) = overview(ui, summary, data, self.seat, pairs)
             && seat != self.seat
         {
             self.seat = seat;
@@ -68,7 +77,7 @@ impl Report {
         let left = first.shrink(gap + 2.);
         let right = second.shrink(gap + 2.);
         match &self.game {
-            Game::Holdem(e) => {
+            Game::Holdem(e, _) => {
                 let player = &e.players[self.seat];
                 let index = self.class.get_or_insert_with(|| {
                     player
@@ -128,7 +137,13 @@ fn pct(value: f64) -> String {
     }
 }
 
-fn overview(ui: &Ui, r: Rect, players: [(Outcome, usize); 2], seat: usize) -> Option<usize> {
+fn overview(
+    ui: &Ui,
+    r: Rect,
+    players: [(Outcome, usize); 2],
+    seat: usize,
+    pairs: Option<usize>,
+) -> Option<usize> {
     panel(ui, r);
     let p = ui.painter();
     let r = r.shrink(if r.height() > 160. { 19. } else { 14. });
@@ -136,7 +151,10 @@ fn overview(ui: &Ui, r: Rect, players: [(Outcome, usize); 2], seat: usize) -> Op
     right(
         ui,
         r.right_top() + vec2(0., 10.),
-        "Select a seat   ·   No betting   ·   Each tie earns half the pot",
+        match pairs {
+            Some(n) => format!("Legal matchups  {n}   ·   No betting   ·   Ties split the pot"),
+            None => "Select a seat   ·   No betting   ·   Each tie earns half the pot".into(),
+        },
         14.,
         MUTED,
     );
@@ -253,7 +271,9 @@ fn shade(value: f64) -> Color32 {
 
 fn matrix(ui: &Ui, r: Rect, player: &equity::Player, selected: usize) -> Option<usize> {
     heading(ui, r.min + vec2(0., 11.), "Hand equity", 18., TEXT);
-    right_label(ui, r, 11., format!("{} live classes", player.classes.len()));
+    let n = player.classes.len();
+    let unit = if n == 1 { "class" } else { "classes" };
+    right_label(ui, r, 11., format!("{n} live {unit}"));
     let grid = r.with_min_y(r.top() + 35.).with_max_y(r.bottom() - 30.);
     let step = grid.size() / 13.;
     let mut next = None;
