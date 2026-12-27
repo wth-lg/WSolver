@@ -9,6 +9,7 @@ impl Solved {
     /// Enumerate all legal remaining boards, with no further bets or rake.
     /// Uses the reported strategies, including any locks or provisional play.
     /// An unknown decision is an error. An unreachable one returns `Ok(None)`.
+    /// A live hand whose deal share underflows to zero returns an error.
     ///
     /// Players are OOP then IP. Each player's live combos are in class order,
     /// then physical combo index, so match to [Self::distribution] by cards.
@@ -31,6 +32,18 @@ impl Solved {
         let Some(deals) = self.distribution(index)? else {
             return Ok(None);
         };
+        // A positive reach can have zero share because every opponent is
+        // blocked, or because normalization rounded a legal deal to zero.
+        for (seat, range) in deals.hands.iter().enumerate() {
+            for hand in range.iter().filter(|h| h.reach > 0. && h.probability == 0.) {
+                if deals.hands[1 - seat]
+                    .iter()
+                    .any(|other| other.reach > 0. && !hand.combo.overlaps(&other.combo))
+                {
+                    return Err("conditional deal probability too small for f64".into());
+                }
+            }
+        }
         // Two weights, check, bet and at most eight raises give up to 12
         // f32 factors per deal. Scaling both reaches by 2^400 cancels in
         // normalization and keeps even (2^-149)^12 * 2^800 normal in f64.
