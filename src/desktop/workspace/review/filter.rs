@@ -155,12 +155,22 @@ pub(super) struct Filter {
     pub reset_scroll: bool,
 }
 
+// Match batch grading's numeric identity while keeping every source row.
+pub(super) fn number(r: &Record) -> Option<&str> {
+    r.id.as_deref().map(|id| id.trim_start_matches('0'))
+}
+
 impl Filter {
     pub fn load(records: &[Record]) -> Self {
-        // Match batch grading's numeric identity while keeping every source row.
-        fn number(r: &Record) -> Option<&str> {
-            r.id.as_deref().map(|id| id.trim_start_matches('0'))
-        }
+        let mut filter = Self {
+            reset_editor: true,
+            ..Default::default()
+        };
+        filter.extend(records);
+        filter
+    }
+
+    pub fn extend(&mut self, records: &[Record]) {
         let mut counts = HashMap::new();
         for (i, record) in records.iter().enumerate() {
             if let Some(id) = number(record) {
@@ -171,7 +181,7 @@ impl Filter {
                 }
             }
         }
-        let keys = records
+        self.keys = records
             .iter()
             .enumerate()
             .map(|(i, r)| {
@@ -181,13 +191,7 @@ impl Filter {
                 key
             })
             .collect();
-        let mut filter = Self {
-            keys,
-            reset_editor: true,
-            ..Default::default()
-        };
-        filter.refresh(records);
-        filter
+        self.refresh(records);
     }
 
     pub fn clear(&mut self, records: &[Record]) {

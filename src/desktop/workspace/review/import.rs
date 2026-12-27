@@ -1,6 +1,13 @@
+mod batch;
+mod preview;
+
 use super::*;
-use std::{fs::File, io::Read, path::Path};
+use batch::{List, Preview};
+use preview::Choice;
+use std::{fs::OpenOptions, io::Read, path::Path};
 use wsolver::MAX_INPUT_BYTES;
+
+const FILES: usize = 6;
 
 #[derive(Default)]
 pub(super) struct Draft {
@@ -8,39 +15,47 @@ pub(super) struct Draft {
     error: Option<String>,
 }
 
-fn read(path: &Path) -> Result<String, String> {
-    let regular = "Drop a regular UTF-8 text file.";
-    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Err(regular.into());
+fn read(path: &Path, left: &mut usize) -> Result<String, &'static str> {
+    let regular = "Use a regular UTF-8 text file without links.";
+    let large = "Drop up to 1 MiB in total, including rejected hands.";
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(0x20000000 | 0x0004); // Darwin O_NOFOLLOW_ANY | O_NONBLOCK
     }
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err(regular.into());
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err(regular);
+    }
+    let file = options.open(path).map_err(|_| regular)?;
+    let meta = file.metadata().map_err(|_| regular)?;
+    if !meta.is_file() {
+        return Err(regular);
+    }
+    if meta.len() > *left as u64 {
+        return Err(large);
     }
     let mut bytes = Vec::new();
-    file.take(MAX_INPUT_BYTES as u64 + 1)
+    file.take(*left as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_INPUT_BYTES {
-        return Err("File exceeds 1 MiB.".into());
-    }
-    String::from_utf8(bytes).map_err(|_| regular.into())
+        .map_err(|_| regular)?;
+    *left = left.checked_sub(bytes.len()).ok_or(large)?;
+    String::from_utf8(bytes).map_err(|_| regular)
 }
 
 pub(super) struct Pending {
     source: Source,
-    text: String,
-    records: Vec<Record>,
+    list: List,
     filter: filter::Filter,
     counts: String,
-    cleared: Option<String>,
+    cleared: String,
+    preview: Option<Preview>,
     refused_drop: bool,
 }
 
 impl Table {
-    pub(super) fn load(&mut self, source: Source, text: String, graded: bool) {
-        let records = history::replay(&text);
-        let filter = filter::Filter::load(&records);
+    pub(super) fn load(&mut self, source: Source, mut files: Vec<String>, graded: bool) {
         let mut cleared = Vec::new();
         let marked = self.filter.marks.rows.len();
         if marked > 0 {
@@ -55,26 +70,45 @@ impl Table {
             cleared.push("Pending decision analysis".into());
         }
 
-        // A fresh import can show the parser's rejected rows. Never displace
-        // an imported list or working session with only errors.
-        let rejected = records.iter().filter(|r| r.review.is_none()).count();
-        let replayed = records.len() - rejected;
-        if cleared.is_empty() && (replayed > 0 || self.source != Source::Imported) {
-            self.install(source, text, records, filter);
+        let imported = self.source == Source::Imported && source == Source::Imported;
+        let (preview, list) = if imported || files.len() > 1 {
+            let current = imported.then_some((self.text.as_str(), self.hands.as_ref()));
+            match Preview::prepare(files, current) {
+                Ok((preview, list)) => (Some(preview), list),
+                Err(error) => {
+                    self.draft = Some(Draft {
+                        error: Some(error.into()),
+                        ..Draft::default()
+                    });
+                    return;
+                }
+            }
+        } else {
+            (None, List::parse(files.pop().unwrap()))
+        };
+        let filter = filter::Filter::load(&list.records);
+        if preview.is_none() && cleared.is_empty() {
+            self.install(source, list.text, list.records, filter);
             return;
         }
-        let duplicates = (0..records.len()).filter(|&i| filter.repeated(i)).count();
-        let usable = replayed - duplicates;
+        if imported {
+            cleared.insert(0, format!("Current list ({} records)", self.hands.len()));
+        }
+        let rejected = list.records.iter().filter(|r| r.review.is_none()).count();
+        let duplicates = (0..list.records.len())
+            .filter(|&i| filter.repeated(i))
+            .count();
+        let usable = list.records.len() - rejected - duplicates;
         let counts = format!(
             "Usable  {usable}    ·    Duplicates  {duplicates}    ·    Rejected  {rejected}"
         );
         self.pending = Some(Box::new(Pending {
             source,
-            text,
-            records,
+            list,
             filter,
             counts,
-            cleared: (usable > 0).then(|| cleared.join(" · ")),
+            cleared: cleared.join(" · "),
+            preview,
             refused_drop: false,
         }));
     }
@@ -83,61 +117,62 @@ impl Table {
         let Some(mut pending) = self.pending.take() else {
             return false;
         };
-        pending.refused_drop |= ctx.input(|i| !i.raw.dropped_files.is_empty());
+        let extra = ctx.input(|i| !i.raw.dropped_files.is_empty());
+        pending.refused_drop |= extra;
         let modal = Modal::new(Id::unique("replace review list"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
             .backdrop_color(BG)
-            .show(ctx, |ui| {
-                let (_, r) = ui.allocate_space(vec2(482., 258.));
-                let title = if pending.cleared.is_some() {
-                    "Replace this hand list?"
-                } else {
-                    "No hands could be replayed"
-                };
-                heading(ui, r.min + vec2(0., 14.), title, 22., TEXT);
-                let source = match pending.source {
-                    Source::Examples => "Examples",
-                    Source::AllIns => "All-ins",
-                    Source::Imported => "Incoming hands",
-                };
-                label(ui, r.min + vec2(0., 55.), source, 14., MUTED);
-                heading(ui, r.min + vec2(0., 79.), &pending.counts, 16., MINT);
-                let (what, detail) = match &pending.cleared {
-                    Some(work) => ("Work that will be cleared", work.as_str()),
-                    None => ("Your current list is unchanged", "Include each complete English USD cash hand with its header and summary, then try again."),
-                };
-                label(ui, r.min + vec2(0., 117.), what, 14., MUTED);
-                paragraph(ui, r.with_min_y(r.top() + 133.), detail, TEXT);
-                let note = r.min + vec2(0., 190.);
-                if pending.refused_drop {
-                    label(ui, note, "Extra drop ignored. Finish here before dropping another file.", 14., GOLD);
-                } else if pending.cleared.is_some() {
-                    label(ui, note, "Saved copies stay on this Mac.", 14., MUTED);
+            .show(ctx, |ui| match &pending.preview {
+                Some(preview) => {
+                    preview.show(ui, pending.refused_drop, !pending.cleared.is_empty())
                 }
-                let y = r.bottom() - 38.;
-                if button(ui, rect(r.left(), y, 154., 38.), "Keep current list", None) {
-                    ui.close();
-                }
-                pending.cleared.is_some() && button(
-                    ui, rect(r.right() - 146., y, 146., 38.), "Replace list", Some(CORAL),
-                )
+                None => pending.warning(ui),
             });
-        if modal.inner {
-            self.install(
-                pending.source,
-                pending.text,
-                pending.records,
-                pending.filter,
-            );
-        } else if !modal.should_close() {
-            self.pending = Some(pending);
-            return true;
+        let choice = if modal.should_close() {
+            Some(Choice::Cancel)
+        } else if extra || ctx.input(|i| i.key_pressed(Key::Enter)) {
+            None
+        } else {
+            modal.inner
+        };
+        match choice {
+            Some(Choice::Add) => {
+                let Some(Ok(list)) = pending.preview.unwrap().add else {
+                    unreachable!()
+                };
+                // Keep the original indices, including errors and duplicates. Any running
+                // analysis still owns the exact same prefix through its Arc.
+                let empty = self.filter.hits.is_empty();
+                self.filter.extend(&list.records);
+                self.text = list.text;
+                self.hands = list.records.into();
+                if empty {
+                    self.first();
+                }
+            }
+            Some(Choice::Replace) if pending.preview.is_some() && !pending.cleared.is_empty() => {
+                pending.preview = None;
+                self.pending = Some(pending);
+            }
+            Some(Choice::Replace) => {
+                self.install(
+                    pending.source,
+                    pending.list.text,
+                    pending.list.records,
+                    pending.filter,
+                );
+            }
+            Some(Choice::Cancel) => {}
+            None => {
+                self.pending = Some(pending);
+                return true;
+            }
         }
         ctx.request_discard("Review source choice");
         true
     }
 
-    pub(super) fn import(&mut self, ui: &mut Ui, bar: Rect) -> Option<String> {
+    pub(super) fn import(&mut self, ui: &mut Ui, bar: Rect) -> Option<Vec<String>> {
         if button(
             ui,
             rect(bar.right() - 146., bar.center().y - 18., 126., 36.),
@@ -155,8 +190,22 @@ impl Table {
                 || ui.memory(|m| m.top_modal_layer().is_none()))
             && let Some(result) = ui.input(|i| match i.raw.dropped_files.as_slice() {
                 [] => None,
-                [one] => Some(read(one.path())),
-                _ => Some(Err("Drop one file at a time.".into())),
+                files if files.len() > FILES => {
+                    Some(Err(format!("Drop up to {FILES} files together.")))
+                }
+                files => {
+                    let mut left = MAX_INPUT_BYTES;
+                    Some(
+                        files
+                            .iter()
+                            .enumerate()
+                            .map(|(i, file)| {
+                                read(file.path(), &mut left)
+                                    .map_err(|e| format!("File {}. {e}", i + 1))
+                            })
+                            .collect::<Result<Vec<_>, _>>(),
+                    )
+                }
             })
         {
             match result {
@@ -177,8 +226,8 @@ impl Table {
         // contain the hand, especially its future board and showdown.
         ui.input_mut(|input| {
             input.events.retain(|e| {
-                let (Event::Paste(s) | Event::Text(s)) = e else {
-                    return true;
+                let Event::Paste(s) = e else {
+                    return !matches!(e, Event::Text(_));
                 };
                 if s.len() > MAX_INPUT_BYTES {
                     draft.text.clear();
@@ -197,8 +246,66 @@ impl Table {
         if modal.inner.is_some() || modal.should_close() {
             let draft = self.draft.take().unwrap();
             if modal.inner == Some(true) {
-                return Some(draft.text);
+                return Some(vec![draft.text]);
             }
+        }
+        None
+    }
+}
+
+impl Pending {
+    fn warning(&self, ui: &mut Ui) -> Option<Choice> {
+        let (_, r) = ui.allocate_space(vec2(556., 294.));
+        let usable = self.list.records.iter().any(|r| r.review.is_some());
+        let title = if usable {
+            "Replace this hand list?"
+        } else {
+            "No hands could be replayed"
+        };
+        heading(ui, r.min + vec2(0., 14.), title, 22., TEXT);
+        let source = match self.source {
+            Source::Examples => "Examples",
+            Source::AllIns => "All-ins",
+            Source::Imported => "Incoming hands only",
+        };
+        label(ui, r.min + vec2(0., 55.), source, 14., MUTED);
+        heading(ui, r.min + vec2(0., 79.), &self.counts, 16., MINT);
+        let (what, detail) = if usable {
+            ("Work that will be cleared", self.cleared.as_str())
+        } else {
+            (
+                "Your current list is unchanged",
+                "Include each complete English USD cash hand with its header and summary, then try again.",
+            )
+        };
+        label(ui, r.min + vec2(0., 117.), what, 14., MUTED);
+        paragraph(ui, r.with_min_y(r.top() + 137.), detail, TEXT);
+        let note = r.min + vec2(0., 221.);
+        if self.refused_drop {
+            label(
+                ui,
+                note,
+                "Extra drop ignored. Finish here before importing again.",
+                14.,
+                GOLD,
+            );
+        } else if usable {
+            label(ui, note, "Saved copies stay on this Mac.", 14., MUTED);
+        }
+        let y = r.bottom() - 38.;
+        if button(ui, rect(r.left(), y, 154., 38.), "Keep current list", None) {
+            return Some(Choice::Cancel);
+        }
+        if usable
+            && button(
+                ui,
+                rect(r.right() - 146., y, 146., 38.),
+                "Replace list",
+                Some(CORAL),
+            )
+            && !repeating(ui)
+        {
+            return Some(Choice::Replace);
         }
         None
     }
@@ -218,7 +325,7 @@ impl Draft {
         let field = rect(p.x, p.y + 96., r.width(), 90.);
         ui.painter().rect_filled(field, 8, WELL);
         let status = if self.text.is_empty() {
-            "Press Cmd+V or drop a UTF-8 text file".into()
+            "Press Cmd+V or drop up to 6 files".into()
         } else {
             format!("{} bytes ready · Results hidden", self.text.len())
         };
@@ -226,7 +333,7 @@ impl Draft {
         label(
             ui,
             field.left_center() + vec2(16., 14.),
-            "1 MiB limit  ·  Replaces the current list",
+            "1 MiB total  ·  Preview before adding",
             14.,
             MUTED,
         );
