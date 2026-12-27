@@ -2,7 +2,6 @@
 //! For offline analysis only. Never use this generator for dealing or security.
 
 mod draw;
-mod rank;
 
 use super::{Player, SEATS, Table};
 use chop_solver::cards::Card;

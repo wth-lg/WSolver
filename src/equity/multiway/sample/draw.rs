@@ -1,4 +1,5 @@
-use super::{Abort, SEATS, Table, rank::winners};
+use super::super::rank::winners;
+use super::{Abort, SEATS, Table};
 use chop_solver::cards::Card;
 
 // SplitMix64 for simulation only. Each proposal owns 256 consecutive
