@@ -103,7 +103,32 @@ impl View {
     }
 
     fn board(&self, ui: &Ui, r: Rect, pos: &Position<'_>) {
-        let w = ((r.height() - 39.) / 1.36).min(60.);
+        let line = self
+            .line
+            .iter()
+            .map(|step| match *step {
+                Step::Deal(c) => card_name(c),
+                Step::Play(i, a) => format!("{} {}", SEAT[i], action_name(a).to_lowercase()),
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let street = match pos.board.len() {
+            3 => "Flop",
+            4 => "Turn",
+            _ => "River",
+        };
+        let text = if line.is_empty() {
+            "OOP acts first   ·   IP acts second   ·   All amounts in chips"
+        } else {
+            &line
+        };
+        let line = ui.painter().layout(
+            text.into(),
+            FontId::proportional(14.),
+            TEXT,
+            r.width() - 52.,
+        );
+        let w = ((r.height() - (line.size().y + 5.).max(39.)) / 1.36).min(60.);
         let y = r.top() + w * 0.68;
         let x = r.left();
         cards(ui, r.min, w, pos.board, &[]);
@@ -142,31 +167,6 @@ impl View {
                 if i == 0 { GOLD } else { TEXT },
             );
         }
-        let line = self
-            .line
-            .iter()
-            .map(|step| match *step {
-                Step::Deal(c) => card_name(c),
-                Step::Play(i, a) => format!("{} {}", SEAT[i], action_name(a).to_lowercase()),
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let street = match pos.board.len() {
-            3 => "Flop",
-            4 => "Turn",
-            _ => "River",
-        };
-        let text = if line.is_empty() {
-            "OOP acts first   ·   IP acts second   ·   All amounts in chips"
-        } else {
-            &line
-        };
-        let line = ui.painter().layout(
-            text.into(),
-            FontId::proportional(14.),
-            TEXT,
-            r.width() - 52.,
-        );
         let y = r.bottom() - line.size().y;
         heading(ui, pos2(x, y + 9.), format!("{street}  ·"), 14., MINT);
         ui.painter().galley(pos2(x + 52., y), line, TEXT);
@@ -197,7 +197,7 @@ impl View {
             MUTED,
         );
         let guide = match (actions.len(), seat, hands.len()) {
-            (1, 0, _) => "Only IP can bet here. Check to see how IP plays.",
+            (1, 0, _) => "Check to pass the action to IP.",
             (1, _, _) => "Check to close the betting on this street.",
             (_, _, 1) => "Only one hand fits this line. Its frequencies match the entire range.",
             _ => "Choose a hand to compare actions. The range still plays as a whole.",
