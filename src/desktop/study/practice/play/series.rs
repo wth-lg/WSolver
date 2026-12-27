@@ -1,7 +1,8 @@
-//! One fresh solve per attempt. The recap keeps only the cards shown and the feedback.
+//! Solve each board once. Keep only the visible decision and its action values for retries.
 mod review;
 use super::*;
 use chop_solver::cards::card_name;
+use wsolver::{navigation::Choice, play::Played};
 
 const COUNT: usize = 5;
 
@@ -18,6 +19,10 @@ enum Step {
     Asking(Question),
     Feedback,
     Recap,
+    Retry {
+        row: usize,
+        picked: Option<usize>,
+    },
 }
 
 struct Question {
@@ -30,12 +35,44 @@ struct Row {
     board: Vec<Card>,
     cards: Option<[Card; 2]>,
     choice: Option<String>,
-    result: Result<Answer, &'static str>,
+    result: Result<Box<Answer>, &'static str>,
 }
 
 struct Answer {
     grade: Evaluation,
-    values: Vec<(String, f32)>,
+    picked: usize,
+    values: Vec<Value>,
+    hero: usize,
+    history: Vec<Played>,
+    pot: f32,
+    behind: [f32; 2],
+    price: f32,
+    choices: Vec<Choice>,
+}
+
+struct Value {
+    ev: f32,
+    frequency: f32,
+}
+
+impl Answer {
+    fn label(&self, i: usize) -> String {
+        move_label(&priced(self.choices[i].action, self.price), i).0
+    }
+
+    fn view<'a>(&'a self, row: &'a Row) -> View<'a> {
+        View {
+            phase: Phase::Hero,
+            hero: self.hero,
+            board: &row.board,
+            cards: row.cards.expect("Graded board has a hand"),
+            history: &self.history,
+            pot: self.pot,
+            behind: self.behind,
+            price: self.price,
+            choices: &self.choices,
+        }
+    }
 }
 
 impl Row {
@@ -75,30 +112,60 @@ impl Question {
         let mut row = Row::skipped(v.board.to_vec(), "Stopped before answering.");
         row.cards = Some(v.cards);
         let Some(i) = selection else { return row };
-        let key = v.choices[i].key.clone();
-        let labels: Vec<_> = v
-            .choices
-            .iter()
-            .enumerate()
-            .map(|(i, c)| move_label(&priced(c.action, v.price), i).0)
-            .collect();
-        row.choice = Some(labels[i].clone());
+        let View {
+            hero,
+            history,
+            pot,
+            behind,
+            price,
+            choices,
+            ..
+        } = v;
+        row.choice = Some(move_label(&priced(choices[i].action, price), i).0);
         let name = v.cards.map(card_name).concat();
-        row.result = self.hand.choose(&key).and_then(|grade| {
+        let history = history
+            .iter()
+            .map(|a| Played {
+                key: a.key.clone(),
+                ..*a
+            })
+            .collect();
+        let choices: Vec<_> = choices
+            .iter()
+            .map(|c| Choice {
+                key: c.key.clone(),
+                ..*c
+            })
+            .collect();
+        row.result = self.hand.choose(&choices[i].key).and_then(|grade| {
             if let Phase::Stopped(reason) = self.hand.view().phase {
                 return Err(reason);
             }
-            let ev = self.solved.solution().nodes[self.index]
+            let hand = self.solved.solution().nodes[self.index]
                 .combos
                 .iter()
                 .find(|c| c.cards == name)
                 .ok_or("No values for this hand.")?;
-            let values = labels
-                .into_iter()
-                .zip(&ev.ev)
-                .map(|(label, v)| Ok((label, v.ok_or("Missing action value.")?)))
+            let values = choices
+                .iter()
+                .map(|c| {
+                    Ok(Value {
+                        ev: hand.ev[c.column].ok_or("Missing action value.")?,
+                        frequency: hand.strategy[c.column],
+                    })
+                })
                 .collect::<Result<_, &str>>()?;
-            Ok(Answer { grade, values })
+            Ok(Box::new(Answer {
+                grade,
+                picked: i,
+                values,
+                hero,
+                history,
+                pot,
+                behind,
+                price,
+                choices,
+            }))
         });
         row
     }
@@ -132,7 +199,14 @@ impl Run {
     pub(super) fn show(&mut self, ui: &mut Ui, r: Rect, study: &Study, index: usize) -> bool {
         let key = shortcut(ui);
         if matches!(self.step, Step::Recap) {
-            return review::recap(ui, r, &self.rows, key);
+            return review::recap(ui, r, &self.rows, key, &mut self.step);
+        }
+        if let Step::Retry { row, picked } = &mut self.step {
+            if review::retry(ui, r, &self.rows[*row], *row + 1, picked, key) {
+                self.step = Step::Recap;
+                ui.ctx().request_repaint();
+            }
+            return false;
         }
         let number = self.rows.len() + usize::from(!matches!(self.step, Step::Feedback));
         let top = r.min + vec2(0., 18.);
@@ -218,7 +292,7 @@ impl Run {
                 let last = number == COUNT;
                 if stop {
                     self.step = Step::Recap;
-                } else if review::feedback(ui, r, &self.rows[number - 1], last) {
+                } else if review::feedback(ui, r, &self.rows[number - 1], last, None) {
                     if last {
                         self.step = Step::Recap;
                     } else {
@@ -228,7 +302,7 @@ impl Run {
                     return false;
                 }
             }
-            Step::Recap => unreachable!(),
+            Step::Recap | Step::Retry { .. } => unreachable!(),
         }
         ui.ctx().request_repaint();
         false

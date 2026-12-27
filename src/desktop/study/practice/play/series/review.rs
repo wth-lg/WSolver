@@ -10,8 +10,8 @@ fn cards(ui: &Ui, p: Pos2, cards: &[Card], h: f32) {
     }
 }
 
-fn grade(answer: &Answer) -> (&'static str, Color32) {
-    match answer.grade.loss {
+fn grade(loss: f32) -> (&'static str, Color32) {
+    match loss {
         0. => ("Top EV", MINT),
         loss if loss <= CLOSE => ("Close", TEXT),
         _ => ("Lower EV", GOLD),
@@ -28,7 +28,48 @@ fn value(ui: &Ui, p: Pos2, text: &str, width: f32, color: Color32) {
     );
 }
 
-pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool) -> bool {
+pub(super) fn retry(
+    ui: &mut Ui,
+    r: Rect,
+    row: &Row,
+    number: usize,
+    picked: &mut Option<usize>,
+    key: Option<Key>,
+) -> bool {
+    let at = r.min + vec2(0., 18.);
+    heading(ui, at, format!("Retry board {number}"), 23., TEXT);
+    label(
+        ui,
+        at + vec2(180., 0.),
+        "Same decision   ·   Your original score stays on the recap",
+        14.,
+        MUTED,
+    );
+    let back = rect(r.right() - 156., r.top(), 156., 36.);
+    if key == Some(Key::Escape) || (button(ui, back, "Back to recap", None) && !repeating(ui)) {
+        return true;
+    }
+    if picked.is_some() {
+        if feedback(ui, r, row, false, *picked) {
+            *picked = None;
+            ui.ctx().request_repaint();
+        }
+    } else {
+        let v = row
+            .result
+            .as_ref()
+            .expect("Only graded boards offer retries")
+            .view(row);
+        let controls = table(ui, r, &v, v.history.len());
+        *picked = question(ui, controls, &v, key);
+        if picked.is_some() {
+            ui.ctx().request_repaint();
+        }
+    }
+    false
+}
+
+pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool, retry: Option<usize>) -> bool {
     let p = r.min + vec2(0., 62.);
     let panel = r.with_min_y(p.y).with_max_y(p.y + 144.);
     ui.painter().rect_filled(panel, 14, WELL);
@@ -42,41 +83,74 @@ pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool) -> bool {
     let result = pos2(right_x + 16., p.y + 52.);
     let body = p + vec2(0., 180.);
     if let Ok(answer) = &row.result {
-        let (title, color) = grade(answer);
+        let pick = retry.unwrap_or(answer.picked);
+        let loss = retry.map_or(answer.grade.loss, |i| {
+            answer.grade.best_ev - answer.values[i].ev
+        });
+        let (title, color) = grade(loss);
         heading(ui, result, title, 23., color);
-        let loss = format!("EV loss   {} bb", bb(answer.grade.loss.into()));
-        value(ui, result + vec2(0., 38.), &loss, 280., TEXT);
+        let detail = format!("EV loss   {} bb", bb(loss.into()));
+        value(ui, result + vec2(0., 38.), &detail, 280., TEXT);
         heading(ui, body, "Action", 16., MUTED);
+        let mix = right_x - 155.;
+        right(ui, pos2(mix, body.y), "Solver mix", 15., MUTED);
         right(
             ui,
             pos2(right_x - 32., body.y),
-            "EV from street start (bb)",
+            "Street EV (bb)",
             15.,
             MUTED,
         );
-        for (i, (name, ev)) in answer.values.iter().enumerate() {
+        for (i, action) in answer.values.iter().enumerate() {
             let at = body + vec2(0., 45. + i as f32 * 48.);
-            let picked = row.choice.as_ref() == Some(name);
-            let best = *ev == answer.grade.best_ev;
+            let picked = pick == i;
+            let best = action.ev == answer.grade.best_ev;
             let area = rect(at.x, at.y - 20., right_x - at.x - 18., 41.);
             ui.painter().rect_filled(area, 8, WELL);
             if picked {
                 outline(ui, area, 8, color);
             }
-            value(ui, at + vec2(14., 0.), name, 157., TEXT);
+            value(ui, at + vec2(14., 0.), &answer.label(i), 150., TEXT);
+            right(ui, pos2(mix, at.y), reach(action.frequency), 16., TEXT);
             if picked {
-                heading(ui, at + vec2(184., 0.), "Your choice", 14., color);
+                heading(ui, at + vec2(174., 0.), "Your choice", 14., color);
             }
             if best {
-                heading(ui, at + vec2(302., 0.), "Top EV", 14., MINT);
+                heading(ui, at + vec2(278., 0.), "Top EV", 14., MINT);
             }
             right(
                 ui,
                 area.right_center() - vec2(14., 0.),
-                bb((*ev).into()),
+                bb(action.ev.into()),
                 16.,
                 TEXT,
             );
+        }
+        if retry.is_some() {
+            let start = pos2(result.x, body.y);
+            for (dy, title, i, amount) in [
+                (0., "Original", answer.picked, answer.grade.loss),
+                (84., "Retry", pick, loss),
+            ] {
+                let at = start + vec2(0., dy);
+                heading(ui, at, title, 15., MUTED);
+                right(
+                    ui,
+                    pos2(r.right(), at.y),
+                    format!("{} bb lost", bb(amount.into())),
+                    15.,
+                    TEXT,
+                );
+                value(
+                    ui,
+                    at + vec2(0., 30.),
+                    &format!("{}   {}", i + 1, answer.label(i)),
+                    290.,
+                    TEXT,
+                );
+            }
+            let again = rect(start.x, start.y + 162., 300., 48.);
+            return button(ui, again, "Try again", Some(MINT)) && !repeating(ui);
         }
     } else if let Err(reason) = row.result {
         heading(ui, result, "Ungraded", 23., GOLD);
@@ -128,7 +202,7 @@ pub(super) fn feedback(ui: &Ui, r: Rect, row: &Row, last: bool) -> bool {
         })
 }
 
-pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>) -> bool {
+pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>, step: &mut Step) -> bool {
     let p = r.min;
     heading(ui, p + vec2(0., 18.), "Board recap", 25., TEXT);
     let answers = rows
@@ -163,20 +237,23 @@ pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>) -> bool {
         (0.06, "Board"),
         (0.32, "Hand"),
         (0.46, "Your choice"),
-        (0.69, "Grade"),
+        (0.64, "Grade"),
     ] {
         heading(ui, pos2(x(offset), p.y + 102.), name, 14., MUTED);
     }
     right(
         ui,
-        pos2(r.right() - 16., p.y + 102.),
+        pos2(r.right() - 120., p.y + 102.),
         "EV loss (bb)",
         14.,
         MUTED,
     );
-    let step = (r.height() - 216.) / COUNT as f32;
+    let review = answers
+        .filter(|(_, a)| a.grade.loss > CLOSE)
+        .min_by(|(_, a), (_, b)| b.grade.loss.total_cmp(&a.grade.loss));
+    let stride = (r.height() - 216.) / COUNT as f32;
     for (i, row) in rows.iter().enumerate() {
-        let area = rect(p.x, p.y + 124. + i as f32 * step, r.width(), step - 6.);
+        let area = rect(p.x, p.y + 124. + i as f32 * stride, r.width(), stride - 6.);
         let y = area.center().y;
         ui.painter().rect_filled(area, 10, WELL);
         heading(ui, pos2(x(0.016), y), i + 1, 16., MUTED);
@@ -185,23 +262,35 @@ pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>) -> bool {
             cards(ui, pos2(x(0.32), y - 24.), &hand, 48.);
         }
         if let Some(choice) = &row.choice {
-            value(ui, pos2(x(0.46), y), choice, r.width() * 0.21, TEXT);
+            value(ui, pos2(x(0.46), y), choice, r.width() * 0.17, TEXT);
         }
         match &row.result {
             Ok(a) => {
-                let (title, color) = grade(a);
-                heading(ui, pos2(x(0.69), y), title, 16., color);
+                let (title, color) = grade(a.grade.loss);
+                heading(ui, pos2(x(0.64), y), title, 16., color);
                 right(
                     ui,
-                    pos2(r.right() - 16., y),
+                    pos2(r.right() - 120., y),
                     bb(a.grade.loss.into()),
                     16.,
                     color,
                 );
+                let area = rect(r.right() - 100., y - 19., 88., 38.);
+                let accent = review.filter(|(j, _)| *j == i).map(|_| MINT);
+                let shortcut = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5][i];
+                if (button(ui, area, &format!("Retry {}", i + 1), accent) && !repeating(ui))
+                    || key == Some(shortcut)
+                {
+                    *step = Step::Retry {
+                        row: i,
+                        picked: None,
+                    };
+                    ui.ctx().request_repaint();
+                }
             }
             Err(reason) => {
                 let left = if row.choice.is_some() {
-                    x(0.69)
+                    x(0.64)
                 } else {
                     x(0.46)
                 };
@@ -215,23 +304,8 @@ pub(super) fn recap(ui: &Ui, r: Rect, rows: &[Row], key: Option<Key>) -> bool {
             }
         }
     }
-    let review = answers
-        .filter(|(_, a)| a.grade.loss > CLOSE)
-        .min_by(|(_, a), (_, b)| b.grade.loss.total_cmp(&a.grade.loss));
     let text = match review {
-        Some((i, a)) => {
-            let best = a
-                .values
-                .iter()
-                .find(|(_, ev)| *ev == a.grade.best_ev)
-                .expect("Grade and actions share the same report row");
-            format!(
-                "Review board {} first   ·   {} had the highest EV at {} bb.",
-                i + 1,
-                best.0,
-                bb(best.1.into())
-            )
-        }
+        Some((i, _)) => format!("Try board {} again for the largest EV gap.", i + 1),
         None if total > 0. => "All graded choices were within 0.01 bb of the top EV.".into(),
         None if n > 0 => "All graded choices matched the top EV.".into(),
         None => "No grades this time. Check the reasons above.".into(),
