@@ -6,7 +6,6 @@ use chop_solver::tree::Kind;
 use history::{analysis::ActionValue, batch::Status, review::Position};
 use std::cmp::Reverse;
 
-#[derive(Default)]
 pub(super) struct Drill {
     order: Vec<usize>,
     index: usize,
@@ -17,16 +16,33 @@ pub(super) struct Drill {
 }
 
 impl Drill {
-    pub(super) fn new(report: &Report, mut order: Vec<usize>) -> Self {
+    pub(super) fn new(report: &Report, subset: Option<&[usize]>) -> Option<Self> {
+        let mut order: Vec<_> = report
+            .ranked
+            .iter()
+            .map(|r| r.request_index)
+            .filter(|i| subset.is_none_or(|items| items.contains(i)))
+            .collect();
+        if order.is_empty() {
+            return None;
+        }
         // Start with the last hand in the list. Keep its streets in order so
         // a river question can't give away the next card on a turn question.
         order.sort_by_key(|&i| {
             let row = &report.rows[i];
             (Reverse(row.hand_index), row.decision_index)
         });
+        Some(Self::start(order))
+    }
+
+    fn start(order: Vec<usize>) -> Self {
         Self {
             order,
-            ..Self::default()
+            index: 0,
+            picked: None,
+            answered: 0,
+            cost: 0.,
+            recorded: 0.,
         }
     }
 
@@ -129,10 +145,7 @@ impl Drill {
             ) || matches!(key, Some(Key::Enter | Key::Space)) && !last
             {
                 if last {
-                    *self = Self {
-                        order: std::mem::take(&mut self.order),
-                        ..Self::default()
-                    };
+                    *self = Self::start(std::mem::take(&mut self.order));
                 } else {
                     self.index += 1;
                     self.picked = None;

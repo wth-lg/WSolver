@@ -105,21 +105,22 @@ impl Queue {
                     Some(MINT),
                 )
             {
-                let order = report
-                    .ranked
-                    .iter()
-                    .map(|entry| entry.request_index)
-                    .collect();
-                self.retry = Some(retry::Drill::new(report, order));
+                self.retry = retry::Drill::new(report, None);
             }
             let (total, order, color) = match report.total_ev_loss_bb {
                 Some(value) => (loss(value), "Highest loss first", MINT),
                 None => ("Unavailable".into(), "Check skipped decisions", GOLD),
             };
-            heading(ui, pos2(p.x, y), format!("EV loss   {total}"), 20., color);
+            heading(
+                ui,
+                pos2(p.x, y),
+                format!("Model EV loss   {total}"),
+                19.,
+                color,
+            );
             label(
                 ui,
-                pos2(p.x + 263., y),
+                pos2(p.x + 292., y),
                 format!(
                     "{} of {count} graded   ·   {order}   ·   No rake",
                     report.counts.graded
@@ -150,6 +151,7 @@ impl Queue {
             self.view = breakdown::summary(ui, rect(p.x, p.y + 81., r.width(), 34.), report);
             if !matches!(self.view, breakdown::View::All) {
                 self.scroll_to = Some(0);
+                return None;
             }
             list.min.y = p.y + 126.;
         }

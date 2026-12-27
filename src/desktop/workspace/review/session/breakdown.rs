@@ -110,7 +110,7 @@ pub(super) fn summary(ui: &Ui, r: Rect, report: &Report) -> View {
     if button(ui, r.with_max_x(r.left() + 136.), "Breakdown", Some(BLUE)) {
         return View::Groups(Split::Both);
     }
-    let Some(top) = report.groups.iter().max_by(|a, b| {
+    let Some(top) = report.groups.iter().rev().max_by(|a, b| {
         a.ev_loss_bb
             .total_cmp(&b.ev_loss_bb)
             .then(a.graded.cmp(&b.graded))
@@ -121,7 +121,7 @@ pub(super) fn summary(ui: &Ui, r: Rect, report: &Report) -> View {
     let caption = if top.ev_loss_bb > 0. {
         "Most EV loss"
     } else {
-        "Most decisions"
+        "View group"
     };
     let name = format!(
         "{caption}   ·   {} ×{}   ·   {}",
@@ -131,23 +131,32 @@ pub(super) fn summary(ui: &Ui, r: Rect, report: &Report) -> View {
     );
     if button(
         ui,
-        rect(r.left() + 146., r.top(), 386., r.height()),
+        rect(r.left() + 146., r.top(), 360., r.height()),
         &name,
         None,
     ) {
         return View::Detail(bucket);
     }
-    right(
-        ui,
-        r.right_center(),
-        format!(
-            "{} groups   ·   {} skipped",
-            report.groups.len(),
-            report.counts.requested - report.counts.graded
-        ),
-        14.,
-        MUTED,
-    );
+    if let Some(most) = report.groups.iter().max_by_key(|g| g.graded)
+        && most.graded > top.graded
+    {
+        let key = Bucket::Both(most.street, most.action);
+        let text = format!("Most frequent   ·   {} ×{}", key.title(), most.graded);
+        if button(ui, r.with_min_x(r.left() + 516.), &text, None) {
+            return View::Detail(key);
+        }
+    } else {
+        let n = report.groups.len();
+        let unit = if n == 1 { "group" } else { "groups" };
+        let skipped = report.counts.requested - report.counts.graded;
+        right(
+            ui,
+            r.right_center(),
+            format!("{n} {unit}   ·   {skipped} skipped"),
+            14.,
+            MUTED,
+        );
+    }
     View::All
 }
 
@@ -167,7 +176,9 @@ impl Queue {
         let View::Detail(key) = self.view else {
             if let View::Groups(by) = self.view {
                 self.view = overview(ui, r, report, by);
-                self.scroll_to = Some(0);
+                if matches!(self.view, View::Detail(_)) {
+                    self.scroll_to = Some(0);
+                }
             }
             return None;
         };
@@ -185,7 +196,7 @@ impl Queue {
             "Retry group",
             Some(MINT),
         ) {
-            self.retry = Some(retry::Drill::new(report, group.items));
+            self.retry = retry::Drill::new(report, Some(&group.items));
             return None;
         }
         if button(ui, rect(p.x + 506., p.y, 141., 34.), "Breakdown", None) {
@@ -197,7 +208,7 @@ impl Queue {
         heading(
             ui,
             p + vec2(0., 63.),
-            format!("{count} of {graded} graded"),
+            format!("{count} of {graded} grades"),
             17.,
             MINT,
         );
@@ -316,14 +327,14 @@ fn overview(ui: &mut Ui, r: Rect, report: &Report, by: Split) -> View {
     label(
         ui,
         p + vec2(0., 495.),
-        "Bars show each group’s share of graded EV loss. Values round to 0.001 bb. Ranking uses full precision.",
+        "Bars show each group’s share of total EV loss. Values round to 0.001 bb. Ranking uses full precision.",
         14.,
         TEXT,
     );
     label(
         ui,
         p + vec2(0., 523.),
-        "These estimates use this session’s ranges with no rake. They don’t measure cash results or long-term habits.",
+        "Only these grades count, including zero loss. A small sample can’t establish a habit. Cash results stay separate.",
         14.,
         MUTED,
     );
