@@ -3,6 +3,7 @@ mod filter;
 mod grading;
 mod import;
 mod replay;
+mod results;
 mod session;
 
 use crate::{
@@ -32,6 +33,7 @@ pub struct Table {
     source: Source,
     hands: Arc<[Record]>,
     queue: session::Queue,
+    results: Option<results::Results>,
     selected: usize,
     filter: filter::Filter,
     cursor: Cursor,
@@ -46,6 +48,7 @@ impl Table {
             source: Source::Examples,
             hands: Arc::default(),
             queue: session::Queue::default(),
+            results: None,
             selected: 0,
             filter: filter::Filter::default(),
             cursor: Cursor::default(),
@@ -66,6 +69,7 @@ impl Table {
     }
 
     fn first(&mut self) {
+        self.results = None;
         let index = if !self.filter.active() && self.source == Source::Examples {
             example().hand_index
         } else {
@@ -102,6 +106,7 @@ impl Table {
         // A rejected drop opens the import dialog even with filters open.
         if self.draft.is_some() {
             self.filter.dismiss();
+            self.results = None;
         }
         let left = body.with_max_x(body.left() + (body.width() * 0.207).clamp(211., 270.));
         let right = body.with_min_x(body.right() - (body.width() * 0.328).clamp(330., 410.));
@@ -110,6 +115,7 @@ impl Table {
             .with_max_x(right.left() - gap);
         panel(ui, left);
         self.list(ui, left.shrink(14.));
+        self.show_results(ui.ctx());
         if self.filter.hits.is_empty() {
             let r = body.with_min_x(center.left());
             panel(ui, r);
@@ -204,7 +210,11 @@ impl Table {
         if changed {
             self.first();
         }
-        let list = r.with_min_y(top).with_max_y(r.bottom() - 148.);
+        let results = rect(r.left(), r.bottom() - 188., r.width(), 36.);
+        if button(ui, results, "Results", None) {
+            self.results = Some(results::Results::new(&self.hands, &self.filter.hits));
+        }
+        let list = r.with_min_y(top).with_max_y(results.top() - 10.);
         let mut child = ui.new_child(
             UiBuilder::new()
                 .id_salt(("review list", imported))
@@ -248,16 +258,7 @@ impl Table {
                 }
                 b.on_hover_text(format!("Hand {} · Line {}", i + 1, item.line));
                 let inner = row.shrink(10.);
-                let id = item.id.as_ref().map_or_else(
-                    || "Unknown".into(),
-                    |id| {
-                        if id.len() > 12 {
-                            format!("#…{}", &id[id.len() - 10..])
-                        } else {
-                            format!("#{id}")
-                        }
-                    },
-                );
+                let id = hand_id(item);
                 fit(
                     ui,
                     inner
@@ -337,6 +338,14 @@ impl Table {
             "Drop a PokerStars text file here or paste hands above. Up to 1 MiB.",
             MUTED,
         );
+    }
+}
+
+fn hand_id(record: &Record) -> String {
+    match record.id.as_deref() {
+        Some(id) if id.len() > 12 => format!("#…{}", &id[id.len() - 10..]),
+        Some(id) => format!("#{id}"),
+        None => "Unknown".into(),
     }
 }
 
