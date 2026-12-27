@@ -167,7 +167,7 @@ impl Table {
                 self.editing = true;
                 ui.ctx().request_discard("Edit table");
             }
-            study.show(ui, area, gap);
+            study.show(ui, area, gap, self.draft.preset);
         }
     }
 }

@@ -175,7 +175,7 @@ impl Draft {
         heading(
             ui,
             pos2(x, top + 16.),
-            format!("{} seats", self.seats.len()),
+            format_args!("{} seats", self.seats.len()),
             19.,
             TEXT,
         );
@@ -210,17 +210,23 @@ impl Draft {
         for (i, player) in self.seats.iter_mut().enumerate() {
             let y = top + 68. + i as f32 * step;
             heading(ui, pos2(x + 8., y + 15.), i + 1, 15., TEXT);
+            let ui = &mut ui.new_child(UiBuilder::new().id_salt(("table seat", i)).max_rect(rect(
+                x,
+                y,
+                a.width(),
+                30.,
+            )));
             changed |= fields::input(
                 ui,
                 rect(x + 50., y, 88., 30.),
-                &format!("Seat {} stack", i + 1),
+                "Stack",
                 &mut player.stack,
                 false,
             );
             changed |= fields::input(
                 ui,
                 rect(x + 148., y, a.width() - 148., 30.),
-                &format!("Seat {} range", i + 1),
+                "Range",
                 &mut player.range,
                 false,
             );
@@ -283,7 +289,7 @@ impl Draft {
         paragraph(
             ui,
             b.with_min_y(top + 303.),
-            "Limits · 32,768 nodes, 4 workers, 128 MiB trainer, 500M work units. Use fewer hands, raises or rounds for large games.",
+            "Up to 32,768 nodes, 65,536 heads-up pairs or 20M boards for 3–9 seats. Training limits · 4 workers, 128 MiB, 500M work units. To fit, reduce hands, raises or rounds.",
             MUTED,
         );
         if let Some(message) = error {
