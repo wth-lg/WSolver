@@ -19,10 +19,24 @@ use wsolver::table::{
     deals::streets::{Key, Scenario, Street},
     streets::{Node, Tree},
     train::{
-        Options, Stop,
-        streets::{Plan, Report},
+        Options, PrizeOptions, Stop,
+        streets::{Plan, PrizeReport, Report},
     },
 };
+
+enum Profile {
+    Chips(Report),
+    Prizes(PrizeReport),
+}
+
+impl Profile {
+    fn report(&self) -> &Report {
+        match self {
+            Self::Chips(r) => r,
+            Self::Prizes(r) => &r.changes,
+        }
+    }
+}
 
 struct Explorer {
     stacks: [u32; 3],
@@ -31,7 +45,7 @@ struct Explorer {
     tree: Tree,
     deals: Vec<Scenario>,
     rivers: Vec<(Card, f32)>,
-    report: Report,
+    profile: Profile,
     // Offsets into both the flat key list and the report, in plan row order.
     first: Vec<usize>,
     keys: Vec<Key>,
@@ -41,6 +55,7 @@ struct Explorer {
 }
 
 struct Frame {
+    via: usize,
     node: usize,
     river: Option<Card>,
     mass: Vec<f64>,
@@ -55,8 +70,14 @@ enum Page {
     },
     Draw(Vec<Draw>),
     Finish {
-        net: Option<[f64; 3]>,
+        net: Option<Outcome>,
     },
+}
+
+#[derive(Default)]
+struct Outcome {
+    chips: [f64; 3],
+    prizes: [f64; 3],
 }
 
 struct Holding {
@@ -114,7 +135,21 @@ impl Explorer {
             cancel,
         )?
         .ok_or("Stopped")?;
-        let report = plan.solve(options, cancel)?.ok_or("Stopped")?;
+        let profile = if let Some(ladder) = draft.ladder()? {
+            let settings = PrizeOptions {
+                threads: options.threads,
+                max_memory_mb: options.max_memory_mb,
+                max_iterations: options.max_iterations,
+                target_prize: Some(setup::TARGET),
+            };
+            Profile::Prizes(
+                plan.solve_prizes(&ladder, settings, cancel)?
+                    .ok_or("Stopped")?,
+            )
+        } else {
+            Profile::Chips(plan.solve(options, cancel)?.ok_or("Stopped")?)
+        };
+        let report = profile.report();
         let mut first = Vec::with_capacity(tree.node_count() + 1);
         let mut keys = Vec::with_capacity(plan.stats().rows);
         for n in 0..tree.node_count() {
@@ -133,30 +168,37 @@ impl Explorer {
             Stop::Terminal => "Forced finish",
         };
         let status = format!(
-            "{stop}  ·  {} rounds  ·  Mean gain {:.4} chips",
-            report.iterations, report.mean_gain
+            "{stop}  ·  {} {}  ·  Mean gain {:.5} {}",
+            report.iterations,
+            if report.iterations == 1 {
+                "round"
+            } else {
+                "rounds"
+            },
+            report.mean_gain,
+            draft.unit()
         );
         let mass = deals.iter().map(|s| s.probability).collect();
         let mut study = Self {
             stacks,
-            example: draft == Draft::default(),
+            example: draft.same_game(&Draft::default()),
             draft,
             tree,
             deals,
             rivers,
-            report,
+            profile,
             first,
             keys,
             line: Vec::new(),
             guide: false,
             status,
         };
-        study.push(0, None, mass, "Blinds posted".into());
+        study.push(0, None, mass, "Blinds posted".into(), 0);
         Ok(study)
     }
 
     // Cache only the current path's presentation. Frames preserve hand selection on Back.
-    fn push(&mut self, id: usize, river: Option<Card>, mass: Vec<f64>, last: String) {
+    fn push(&mut self, id: usize, river: Option<Card>, mass: Vec<f64>, last: String, via: usize) {
         let node = self.tree.node(id).unwrap();
         let total = mass.iter().sum::<f64>();
         let page = if node.board_len() == 5 && river.is_none() {
@@ -189,7 +231,7 @@ impl Explorer {
             let hands = (self.first[id]..self.first[id + 1])
                 .filter(|&i| self.keys[i].board().get(4).copied() == river)
                 .map(|i| {
-                    let hand = self.report.row(i).unwrap();
+                    let hand = self.profile.report().row(i).unwrap();
                     let combo = self.keys[i].combo;
                     let cards = combo_cards(combo as usize);
                     let [a, b] = cards.map(card_name);
@@ -229,14 +271,22 @@ impl Explorer {
             Page::Decision { hands, selected: 0 }
         } else {
             let net = (total > 0.).then(|| {
-                let mut net = [0.; 3];
-                for (s, &p) in self.deals.iter().zip(&mass) {
+                let mut net = Outcome::default();
+                for (world, (s, &p)) in self.deals.iter().zip(&mass).enumerate() {
                     if p == 0. {
                         continue;
                     }
                     let outcome = node.settle(s.ranks()).unwrap();
-                    for (v, delta) in net.iter_mut().zip(outcome.net) {
-                        *v += p / total * delta as f64;
+                    let weight = p / total;
+                    for (v, delta) in net.chips.iter_mut().zip(outcome.net) {
+                        *v += weight * delta as f64;
+                    }
+                    // ICM is nonlinear. Price each settlement before averaging.
+                    if let Profile::Prizes(report) = &self.profile {
+                        let changes = report.net(id, world).unwrap();
+                        for (v, delta) in net.prizes.iter_mut().zip(changes) {
+                            *v += weight * delta;
+                        }
                     }
                 }
                 net
@@ -244,6 +294,7 @@ impl Explorer {
             Page::Finish { net }
         };
         self.line.push(Frame {
+            via,
             node: id,
             river,
             mass,
@@ -277,6 +328,7 @@ impl Explorer {
                         actor + 1,
                         c.name
                     ),
+                    which,
                 );
             }
             Page::Draw(draws) => {
@@ -295,6 +347,7 @@ impl Explorer {
                         self.line.len(),
                         d.name
                     ),
+                    which,
                 );
             }
             Page::Finish { .. } => {}
@@ -336,7 +389,26 @@ impl Panel {
         let Screen::Ready(study) = &mut self.screen else {
             return self.edit(ui, row, area, gap);
         };
-        self.saved = None;
+        // The same game has identical action, river and hand order. Replay
+        // the public choices with fresh reaches from the new strategy.
+        if let Some(old) = self.saved.take()
+            && old.draft.same_game(&study.draft)
+        {
+            for (i, frame) in old.line.iter().enumerate() {
+                if i > 0 {
+                    study.advance(frame.via);
+                }
+                if let (
+                    Page::Decision { selected, .. },
+                    Page::Decision {
+                        selected: previous, ..
+                    },
+                ) = (&mut study.line[i].page, &frame.page)
+                {
+                    *selected = *previous;
+                }
+            }
+        }
         if button(ui, row.with_max_x(row.left() + 145.), "Preflop table", None) {
             return true;
         }
@@ -347,23 +419,33 @@ impl Panel {
             19.,
             TEXT,
         );
+        let prizes = study.draft.prizes;
+        let objective = if prizes { "Prize ICM" } else { "Chips" };
         label(
             ui,
             row.left_center() + vec2(290., 0.),
             format_args!(
-                "Three seats   ·   Blinds 1 / 2   ·   Rivers in play  {}",
+                "{objective}   ·   Blinds 1 / 2   ·   Rivers  {}",
                 study.rivers.len()
             ),
             15.,
-            MUTED,
+            BLUE,
+        );
+        let switch = button(
+            ui,
+            rect(row.right() - 412., row.top(), 136., 34.),
+            if prizes { "Try chips" } else { "Try Prize ICM" },
+            None,
         );
         if button(
             ui,
             rect(row.right() - 266., row.top(), 120., 34.),
             "Edit game",
             Some(MINT),
-        ) {
+        ) || switch
+        {
             self.draft = study.draft.clone();
+            self.draft.prizes ^= switch;
             if let Screen::Ready(old) = std::mem::replace(&mut self.screen, Screen::Edited) {
                 self.saved = Some(old);
             }

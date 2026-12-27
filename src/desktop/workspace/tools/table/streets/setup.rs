@@ -12,6 +12,9 @@ use wsolver::table::{
     train::Options,
 };
 
+pub(super) const TARGET: f64 = 0.001;
+const PLACES: [&str; 3] = ["1st prize", "2nd prize", "3rd prize"];
+
 #[derive(Clone, PartialEq)]
 pub(super) struct Draft {
     stacks: [String; 3],
@@ -21,6 +24,8 @@ pub(super) struct Draft {
     rivers: String,
     pub(super) sizes: [String; 4],
     rounds: String,
+    pub(super) prizes: bool,
+    pub(super) payouts: [String; 3],
 }
 
 impl Default for Draft {
@@ -33,6 +38,8 @@ impl Default for Draft {
             rivers: "8s, Kd:2, Kc, 9d:2, Qh".into(),
             sizes: ["4", "2", "2", "2"].map(String::from),
             rounds: "256".into(),
+            prizes: false,
+            payouts: ["60", "40", "0"].map(String::from),
         }
     }
 }
@@ -42,11 +49,38 @@ fn number(value: &str, label: &str, min: u32, max: u32) -> Result<u32, String> {
     value
         .parse::<u32>()
         .ok()
-        .filter(|v| value.len() <= 3 && (min..=max).contains(v))
+        .filter(|v| value.len() <= if max > 999 { 4 } else { 3 } && (min..=max).contains(v))
         .ok_or_else(|| format!("{label} needs a whole number from {min} to {max}."))
 }
 
 impl Draft {
+    pub(super) fn same_game(&self, other: &Self) -> bool {
+        self.stacks == other.stacks
+            && self.ranges == other.ranges
+            && self.flop == other.flop
+            && self.turn == other.turn
+            && self.rivers == other.rivers
+            && self.sizes == other.sizes
+    }
+
+    pub(super) fn unit(&self) -> &'static str {
+        if self.prizes { "prize units" } else { "chips" }
+    }
+
+    pub(super) fn ladder(&self) -> Result<Option<[f64; 3]>, String> {
+        if !self.prizes {
+            return Ok(None);
+        }
+        let mut ladder = [0.; 3];
+        for (i, amount) in self.payouts.iter().enumerate() {
+            ladder[i] = number(amount, PLACES[i], 0, 9999)? as f64;
+        }
+        if ladder[0] < ladder[1] || ladder[1] < ladder[2] {
+            return Err("Enter prizes from highest to lowest. Equal prizes are allowed.".into());
+        }
+        Ok(Some(ladder))
+    }
+
     pub(super) fn solve(self, cancel: &AtomicBool) -> Result<Explorer, String> {
         let [btn, sb, bb] = &self.stacks;
         let stacks = [
@@ -78,7 +112,7 @@ impl Draft {
         let options = Options {
             threads: 3,
             max_iterations: number(&self.rounds, "Round limit", 1, 512)?,
-            target_ticks: Some(0.001),
+            target_ticks: Some(TARGET),
             max_memory_mb: 32,
         };
         if self.ranges.iter().any(|r| r.len() > 256 || !r.is_ascii()) {
@@ -154,6 +188,8 @@ impl Panel {
                 rivers: "Ac:3, 9d".into(),
                 sizes: ["5", "3", "4", "2"].map(String::from),
                 rounds: "128".into(),
+                prizes: self.draft.prizes,
+                payouts: self.draft.payouts.clone(),
             };
             self.screen = Screen::Edited;
         }
@@ -168,11 +204,11 @@ impl Panel {
         }
 
         let left = area.with_max_x(area.left() + area.width() * 0.52);
-        let right = area.with_min_x(left.right() + gap);
+        let side = area.with_min_x(left.right() + gap);
         panel(ui, left);
-        panel(ui, right);
+        panel(ui, side);
         let a = left.shrink(18.);
-        let b = right.shrink(18.);
+        let b = side.shrink(18.);
         let extra = (a.height() - 470.).clamp(0., 110.);
         let mut field = |ui: &mut Ui, r: Rect, id: &str, v: &mut String| {
             if fields::input(ui, r, id, v, false) {
@@ -262,51 +298,97 @@ impl Panel {
             .enumerate()
         {
             let left = x + i as f32 * w;
-            label(ui, pos2(left, y + 50.), title, 14., MUTED);
+            label(ui, pos2(left, y + 44.), title, 14., MUTED);
             field(
                 ui,
-                rect(left, y + 68., w - 10., 35.),
+                rect(left, y + 58., w - 10., 35.),
                 title,
                 &mut d.sizes[i],
             );
         }
         paragraph(
             ui,
-            b.with_min_y(y + 118.),
-            "Allow one preflop raise to 4–100 and one opening bet of 2–100 per later street. Sizes above a stack are skipped. An exact stack bet is all-in.",
+            b.with_min_y(y + 102.),
+            "Raise to 4–100 once. Open for 2–100 once per later street. Exact stacks go all-in. Larger sizes are skipped.",
             MUTED,
         );
-        let y = y + 196. + extra * 0.42;
-        heading(ui, pos2(x, y + 10.), "Solve limits", 20., TEXT);
-        label(ui, pos2(x, y + 55.), "Rounds   ·   1–512", 15., TEXT);
-        field(
-            ui,
-            rect(b.right() - 95., y + 37., 95., 35.),
-            "Round limit",
-            &mut d.rounds,
-        );
-        paragraph(
-            ui,
-            b.with_min_y(y + 88.),
-            "Up to 64 hand and river combinations before blockers. Target mean gain is 0.001 chips. Three workers share 32 MiB for planning and 32 MiB for training.",
-            MUTED,
-        );
-        if let Screen::Error(message) = &self.screen {
-            paragraph(ui, b.with_min_y(b.bottom() - 116.), message, CORAL);
-            if self.saved.is_some() {
-                label(
+        let y = y + 151. + extra * 0.35;
+        heading(ui, pos2(x, y + 17.), "Solve for", 19., TEXT);
+        let previous = d.prizes;
+        for (prizes, title, offset) in [(false, "Chips", 252.), (true, "Prize ICM", 122.)] {
+            if button(
+                ui,
+                rect(b.right() - offset, y, 122., 35.),
+                title,
+                (prizes == d.prizes).then_some(BLUE),
+            ) {
+                d.prizes = prizes;
+                ui.ctx().request_discard("Switch solve objective");
+            }
+        }
+        if d.prizes {
+            let width = (b.width() + 10.) / 3.;
+            for (i, title) in PLACES.iter().enumerate() {
+                let left = x + i as f32 * width;
+                label(ui, pos2(left, y + 54.), title, 14., MUTED);
+                field(
                     ui,
-                    pos2(x, b.bottom() - 54.),
-                    "Cancel to return to your last line.",
-                    14.,
-                    MUTED,
+                    rect(left, y + 68., width - 10., 35.),
+                    title,
+                    &mut d.payouts[i],
                 );
             }
+            label(
+                ui,
+                pos2(x, y + 121.),
+                "Only these seats compete. Use 0–9999 per place, highest first.",
+                14.,
+                MUTED,
+            );
         } else {
             paragraph(
                 ui,
-                b.with_min_y(b.bottom() - 116.),
-                "These boards shape play from the blinds. A successful solve starts a new line.",
+                b.with_min_y(y + 59.),
+                "Play for the biggest expected chip gain. Switch to Prize ICM to see how tournament payouts affect the same decisions.",
+                MUTED,
+            );
+        }
+        let y = y + 147. + extra * 0.30;
+        label(ui, pos2(x, y + 17.), "Rounds (1–512)", 15., TEXT);
+        field(
+            ui,
+            rect(x + 121., y, 74., 35.),
+            "Round limit",
+            &mut d.rounds,
+        );
+        if previous != d.prizes {
+            self.screen = Screen::Edited;
+        }
+        right(
+            ui,
+            pos2(b.right(), y + 17.),
+            format_args!("Gain target  {TARGET} {}", d.unit()),
+            14.,
+            TEXT,
+        );
+        paragraph(
+            ui,
+            b.with_min_y(y + 43.),
+            "Up to 64 hand and river combinations before blockers. Three workers share 32 MiB for planning and 32 MiB for training.",
+            MUTED,
+        );
+        let note = b.with_min_y(b.bottom() - 94.).with_max_y(b.bottom() - 41.);
+        if let Screen::Error(message) = &self.screen {
+            paragraph(ui, note, message, CORAL);
+        } else {
+            paragraph(
+                ui,
+                note,
+                if self.saved.as_ref().is_some_and(|s| s.draft.same_game(d)) {
+                    "Solving keeps your current line. Cancel returns to the previous results."
+                } else {
+                    "These boards shape play from the blinds. Solving this setup starts a new line."
+                },
                 BLUE,
             );
         }
