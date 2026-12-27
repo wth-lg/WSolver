@@ -93,6 +93,29 @@ pub fn hit(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> Resp
         .on_hover_cursor(CursorIcon::PointingHand)
 }
 
+pub fn editor_link(ui: &Ui, end: Pos2, title: &str, id: &str) -> bool {
+    let r = rect(end.x - 78., end.y - 11., 78., 22.);
+    let response = hit(ui, r, (title, id));
+    let hot = response.hovered() || response.has_focus();
+    ui.painter().rect_filled(
+        r,
+        6,
+        if hot {
+            rgb(33, 87, 85)
+        } else {
+            rgb(26, 55, 60)
+        },
+    );
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        title,
+        bold(12.),
+        if hot { TEXT } else { MINT },
+    );
+    response.clicked()
+}
+
 pub fn button(ui: &Ui, r: Rect, s: &str, accent: Option<Color32>) -> bool {
     let response = hit(ui, r, s);
     let hot = response.hovered() || response.has_focus();
