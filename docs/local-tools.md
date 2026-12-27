@@ -34,6 +34,22 @@ compared with the best action in that model. The recap counts first
 attempts only. **History** includes retries. If the solve missed its
 target, answers stay ungraded.
 
+### Save a drill preset
+
+1. From **Library → Catch a bluff**, open **Practice → Drill**. Choose
+   **Whole street**, **In position**, **Facing a bet** and **5** questions.
+2. Enter `Call practice` under **Preset name** and choose **Save preset**.
+   Look for **Saved on this Mac**.
+3. To reuse it, open **Practice → Drill → Saved presets** and choose **Load**.
+   Check how many decisions match the current solve, then choose **Start drill**.
+   If no hands qualify, try **Either seat** or **Any action**.
+
+The private `drills.json` file on your Mac holds up to 16 presets. Give
+each a unique name (1–32 characters, case insensitive, no leading or
+trailing spaces or line breaks). Only the name, scope, seat, action filter
+and question count are saved. [History](#read-practice-progress) records
+answers separately. Saving answers requires **Save on Mac**.
+
 ## Read Practice progress
 
 After answering in **Practice**, open **History → Progress** to see your
@@ -105,6 +121,22 @@ Use **Edit picks** to return to all 22,100 physical flops. **Copy Study**
 uses your own flop setup. Filter by cards or texture and pick up to 32
 boards. Picks stay in memory. You can also [run the comparison in Rust](#count-flops-before-betting).
 
+## Read the equity graph
+
+1. Choose **Library → Catch a bluff → River start → Compare ranges**.
+   The in-position player (IP) holds queens with **50%** showdown equity.
+2. Choose **Close → Bet 10 bb → Compare ranges**. IP equity falls to about
+   **33.34%** because kings bet more often than threes. Equity counts
+   half of ties and assumes no more betting.
+3. Hover to preview, then click the graph to pin a point. **Home** jumps
+   to the weakest hands and **End** to the strongest. The horizontal
+   axis, **Cumulative deal share**, gives each hand its share of legal
+   deals at this decision. At 25%, you’ve covered the weakest quarter
+   of each range by deal probability.
+4. Choose the **25 to <50%** interval, then **IP**. Select `QsQh` in
+   the list and choose **Show IP QsQh in Study**. You can open a hand
+   for the player whose turn it is.
+
 ## Compare ranges
 
 What changes when one player holds an ace the other player needs?
@@ -119,7 +151,8 @@ What changes when one player holds an ace the other player needs?
    `AsAh`. That leaves `AsAd` against tens (weight 0.5) and kings against
    either hand (0.5 + 0.25). So `AsAd` accounts for **0.5 / 1.25 = 40%**
    of legal deals.
-4. Choose **Bet 12 bb → Compare ranges**. Select `AsAd` on the OOP side.
+4. Choose **Bet 12 bb → Compare ranges → Hands & blockers**. Select
+   `AsAd` on the OOP side.
    In the **Call 12** row, compare **All deals** (3.9841%) with
    **Given AsAd** (0.0075%). Only the tens can face those aces.
    The mix changes because of which hands remain possible. IP still
@@ -757,6 +790,7 @@ limits, but four exceed the order cap. The desktop also caps the tree at
 ```sh
 cargo run --release --locked --example table_streets
 cargo run --release --locked --example street_deals
+cargo run --release --locked --example street_plan
 ```
 
 [`table_streets`](../examples/table_streets.rs) follows three players
@@ -776,8 +810,13 @@ is 60% with the selected boards and 66.67% with all continuations of the flop.
 The limits are 4,096 input boards and 1,048,576 candidate scenarios before
 removing overlaps. Use `Scenario::key` with the seat and public betting line.
 The key contains only that seat’s hand and the public cards visible so far.
-These examples cover betting and chance separately. Neither trains a
-full-deck strategy.
+
+[`street_plan`](../examples/street_plan.rs) builds a
+`table::train::streets::Plan` in Rust. With `AcAh`, the player sees the
+same turn in all five scenarios, so they share one decision row. Each of
+the three rivers gets its own row. The plan caches payouts by terminal
+node and finish order. It trains no strategy. Betting in **Tools → Table**
+ends preflop.
 
 ### Split a pot among several players
 
@@ -925,6 +964,7 @@ Those timings exclude setup and the pairwise check.
 ```sh
 cargo run --release --locked --example shared_solve
 cargo run --release --locked --example compact_solve
+cargo run --release --locked --example compact_reports
 cargo run --release --locked --example suit_orbits
 cargo run --release --locked --example shared_layout
 ```
@@ -943,6 +983,14 @@ root frequencies and gap for `Stock`, `Hs15` and `Hs30`. On the flop,
 This example uses separate suits. The trainer’s private thread pool
 prepares boards and can split larger chance branches across workers.
 Small branches stay serial. The trainer excludes locks, rake and prior actions.
+
+[`compact_reports`](../examples/compact_reports.rs) uses
+`Trainer::run_with_reports` for every decision on the starting street.
+It reports each hand’s reach, action frequencies and net EVs from the
+start of the spot. Facing the 10 bb bet, `QsQh` calls about half the time.
+EV is unavailable when no compatible opponent reaches the line.
+These reports are Rust-only. Solver lab shows the opening mix. In Study,
+**Compact · i16** changes storage precision and keeps the usual solver.
 
 [`suit_orbits`](../examples/suit_orbits.rs) uses
 `wsolver::equity::symmetry::Symmetry` on `Qs 9s 4s 2s`. Here,
