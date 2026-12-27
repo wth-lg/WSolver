@@ -96,14 +96,15 @@ impl Chart {
         let ends = self
             .curves
             .each_ref()
-            .map(|c| y(c.points.last().unwrap().equity));
+            .map(|c| y(c.points.last().unwrap().outcome.equity()));
         let close = (ends[0] - ends[1]).abs() < 20.;
         for (s, c) in self.curves.iter().enumerate() {
             let mut path = Vec::with_capacity(c.points.len() * 2);
             let mut left = plot.left();
             for point in &c.points {
                 let right = x(point.end);
-                path.extend([pos2(left, y(point.equity)), pos2(right, y(point.equity))]);
+                let level = y(point.outcome.equity());
+                path.extend([pos2(left, level), pos2(right, level)]);
                 left = right;
             }
             path.dedup();
@@ -124,6 +125,9 @@ impl Chart {
             );
             heading(ui, pos2(plot.right() + 18., text_y), SEAT[s], 13., COLOR[s]);
         }
+        if self.preview.is_some() {
+            draw.vline(x(self.pin.fraction), plot.y_range(), Stroke::new(1., MUTED));
+        }
         draw.vline(x(pin.fraction), plot.y_range(), Stroke::new(1., TEXT));
         let body = rect(p.x, p.y + 371., 531., 79.);
         draw.rect_filled(body, 9, WELL);
@@ -136,13 +140,13 @@ impl Chart {
         heading(
             ui,
             body.min + vec2(13., 49.),
-            equity(pin.fraction),
+            percent(pin.fraction, pin.fraction == 1.),
             17.,
             TEXT,
         );
         for (s, c) in self.curves.iter().enumerate() {
             let point = &c.points[pin.rows[s]];
-            let mark = pos2(x(pin.fraction), y(point.equity));
+            let mark = pos2(x(pin.fraction), y(point.outcome.equity()));
             let radius = if s == 0 { 7. } else { 4. };
             draw.circle(mark, radius, COLOR[s], Stroke::new(1., WELL));
             let a = body.min + vec2(111., 21. + s as f32 * 36.);
@@ -159,7 +163,7 @@ impl Chart {
             right(
                 ui,
                 a + vec2(408., 0.),
-                format!("{} equity", equity(point.equity)),
+                format!("{} equity", equity(point.outcome)),
                 14.,
                 COLOR[s],
             );

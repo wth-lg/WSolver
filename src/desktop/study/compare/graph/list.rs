@@ -145,7 +145,7 @@ impl Chart {
                 right(
                     ui,
                     a + vec2(334., 0.),
-                    equity(hand.equity),
+                    equity(hand.outcome),
                     14.,
                     COLOR[self.seat],
                 );

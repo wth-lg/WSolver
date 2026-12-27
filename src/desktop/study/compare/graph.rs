@@ -8,7 +8,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, TryRecvError},
 };
-use wsolver::equity::{Options, Player};
+use wsolver::equity::{Options, Outcome, Player};
 
 pub(super) struct Graph {
     cancel: Arc<AtomicBool>,
@@ -90,7 +90,7 @@ impl Graph {
 struct Point {
     cards: [Card; 2],
     name: String,
-    equity: f64,
+    outcome: Outcome,
     share: f64,
     end: f64,
 }
@@ -104,7 +104,7 @@ const BANDS: [&str; 5] = [
 ];
 
 struct Curve {
-    overall: f64,
+    overall: Outcome,
     points: Vec<Point>,
     bands: [std::ops::Range<usize>; 5],
     shares: [f64; 5],
@@ -119,12 +119,12 @@ impl Curve {
             .map(|row| Point {
                 cards: row.hand.cards,
                 name: row.hand.cards.map(card_name).concat(),
-                equity: row.outcome.equity(),
+                outcome: row.outcome,
                 share: row.reach,
                 end: 0.,
             })
             .collect();
-        points.sort_by(|a, b| a.equity.total_cmp(&b.equity));
+        points.sort_by(|a, b| a.outcome.equity().total_cmp(&b.outcome.equity()));
         let mut total = 0.;
         for p in &mut points {
             total += p.share;
@@ -132,14 +132,15 @@ impl Curve {
         }
         // Preserve internal boundaries. Only the last step absorbs summation error.
         points.last_mut().unwrap().end = 1.;
-        let cut = [0.25, 0.5, 0.75].map(|limit| points.partition_point(|p| p.equity < limit));
+        let cut =
+            [0.25, 0.5, 0.75].map(|limit| points.partition_point(|p| p.outcome.equity() < limit));
         let n = points.len();
         let bands = [0..n, 0..cut[0], cut[0]..cut[1], cut[1]..cut[2], cut[2]..n];
         let shares = bands
             .each_ref()
             .map(|b| points[b.clone()].iter().fold(0., |sum, p| sum + p.share));
         Self {
-            overall: player.overall.equity(),
+            overall: player.overall,
             points,
             bands,
             shares,
@@ -186,8 +187,9 @@ fn percent(p: f64, full: bool) -> String {
     }
 }
 
-fn equity(p: f64) -> String {
-    percent(p, p >= 1.)
+fn equity(outcome: Outcome) -> String {
+    // A rare loss can survive in its own field even when win rounds to one.
+    percent(outcome.equity(), outcome.loss == 0. && outcome.tie == 0.)
 }
 
 impl Chart {
@@ -209,7 +211,7 @@ impl Chart {
         paragraph(
             ui,
             rect(origin.x, origin.y + 459., 531., 64.),
-            "The 25th percentile is a quarter of the way through each range by deal share. The higher curve earns more of the pot if betting stops. Ties split the pot. The two hands shown may share cards.",
+            "The 25th percentile is a quarter of the way through each range by deal share. The higher curve has a larger expected share of the pot if betting stops. Ties split the pot. The hands shown may share cards.",
             MUTED,
         );
         label(
