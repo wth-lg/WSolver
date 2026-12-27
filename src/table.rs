@@ -197,6 +197,7 @@ impl State {
 #[derive(Debug)]
 pub struct Tree {
     states: Vec<State>,
+    stacks: Vec<u32>,
     seats: usize,
     ante: u32,
     button: usize,
@@ -242,6 +243,7 @@ impl Tree {
         }
         Ok(Self {
             states,
+            stacks: game.stacks.clone(),
             seats: game.stacks.len(),
             ante: game.ante,
             button: game.button,

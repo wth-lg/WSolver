@@ -20,7 +20,10 @@ Try wsolver session examples/replay.txt examples/session.json for a ranked, no-r
 Session accepts 1-32 requests, up to 8 threads per solve and max_seconds up to 120 (default 30).
 Keep the requests for the ranges. Only the first replayable copy and first request per choice count.
 Use zero-based hand_index and decision_index from replay, with explicit street-start ranges.
-Replay reads English PokerStars USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
+Replay accepts a subset of English USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
+Headers start with 'PokerStars Hand #' or, for PokerCraft, 'Poker Hand #HD' or 'Poker Hand #RC'.
+PokerCraft allows rake. Jackpot, Bingo, Fortune and Tax must be absent or zero.
+Include the summary. Try wsolver replay examples/pokercraft.txt
 Check each JSON record's status for errors. All-ins require two dealt players and one board.
 Try wsolver replay examples/all-in.txt. Wagers above the effective stack cannot be graded.
 Hand amounts are in cents. Review lists observed heads-up postflop decisions in big blinds
