@@ -308,6 +308,7 @@ fn draw_row(
         Status::Graded {
             ev_loss_bb,
             convergence,
+            ..
         } => {
             heading(
                 ui,
