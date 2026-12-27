@@ -85,7 +85,17 @@ impl Explorer {
                 decision(ui, r, hands, selected, actor, f.node == 0 && self.example)
             }
             Page::Draw(draws) => {
-                heading(ui, pos2(x, y + 16.), "Choose the river", 22., TEXT);
+                heading(
+                    ui,
+                    pos2(x, y + 16.),
+                    if draws.len() == 1 {
+                        "Deal the river"
+                    } else {
+                        "Choose the river"
+                    },
+                    22.,
+                    TEXT,
+                );
                 draw(ui, r, draws, f.mass.iter().any(|&p| p > 0.))
             }
             Page::Finish { net } => {
@@ -485,7 +495,11 @@ fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
     label(
         ui,
         pos2(x, r.bottom() - 9.),
-        "Number keys deal cards from left to right.",
+        if draws.len() == 1 {
+            "Press 1 to deal this card."
+        } else {
+            "Number keys deal cards from left to right."
+        },
         14.,
         MUTED,
     );
@@ -496,11 +510,10 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
     let [a, b, c] = study.stacks;
     let [raise, flop, turn, river] = &study.draft.sizes;
     let game = format!(
-        "Seats start with {a}, {b} and {c} chips. Blinds are 1 and 2. No ante or rake. The fixed flop, turn and selected rivers affect play from the blinds. Rivers in play · {}.",
-        study.rivers.len()
+        "Seats start with {a}, {b} and {c} chips. Blinds are 1 and 2. No ante or rake. The fixed flop, turn and selected rivers affect play from the blinds."
     );
     let bets = format!(
-        "Limp or raise to {raise} preflop. One opening per street allows {flop} on the flop, {turn} on the turn and {river} on the river. Sizes above a stack are skipped."
+        "Preflop allows limps and one raise to {raise}. Opening bets are {flop} on the flop, {turn} on the turn and {river} on the river. Sizes above a stack are skipped."
     );
     heading(ui, r.min + vec2(0., 16.), "How this hand works", 22., TEXT);
     for (i,(title,text)) in [
