@@ -1,5 +1,6 @@
 //! Exact Hold’em showdown for two to nine seats sharing one pot.
 //! No betting, side pots or rake. All remaining boards are equally likely.
+//! For a seeded estimate on broader ranges, opt in to [`sample::calculate`].
 
 use chop_solver::{
     cards::{Card, parse_board},
@@ -9,6 +10,8 @@ use chop_solver::{
 };
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+pub mod sample;
 
 const SEATS: usize = 9;
 /// Hard limit before removing overlaps between seats.
