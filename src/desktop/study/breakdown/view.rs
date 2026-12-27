@@ -2,7 +2,7 @@ use super::*;
 use chop_solver::cards::card_name;
 use wsolver::Stop;
 
-fn percent(p: f64) -> String {
+pub(super) fn percent(p: f64) -> String {
     if p > 0. && p < 0.0001 {
         "<0.01%".into()
     } else if p > 0.9999 && p < 1. - 1e-12 {
@@ -112,6 +112,20 @@ impl Breakdown {
         if button(ui, area(824., 5., 94., 38.), "Close", None) {
             return true;
         }
+        let toggle = if self.range.is_some() {
+            "Back to mixes"
+        } else {
+            "Action range"
+        };
+        if button(ui, area(164., 0., 133., 31.), toggle, None) {
+            let selection = self.selection(session.selected);
+            self.range = if self.range.is_some() {
+                None
+            } else {
+                Some(ActionRange::default())
+            };
+            self.refresh(node, selection);
+        }
         let mut x = 0.;
         for i in 0..self.sections.len() {
             let name = self.sections[i].title;
@@ -123,12 +137,9 @@ impl Breakdown {
                 (self.section == i).then_some(MINT),
             ) && self.section != i
             {
-                let hand = self
-                    .groups()
-                    .get(self.group)
-                    .map_or(session.selected, |g| g.indices[self.hand]);
+                let selection = self.selection(session.selected);
                 self.section = i;
-                self.focus(hand);
+                self.refresh(node, selection);
             }
             x += width + 7.;
         }
@@ -139,11 +150,26 @@ impl Breakdown {
             14.,
             MUTED,
         );
+        if self
+            .range
+            .as_mut()
+            .is_some_and(|range| range.controls(ui, p, node))
+        {
+            self.refresh(node, self.selection(session.selected));
+            ui.ctx().request_discard("Changed action or hand filter");
+        }
+        if let Some(range) = &self.range {
+            range.overall(ui, p, node);
+        }
         if self.groups().is_empty() {
             label(
                 ui,
-                p + vec2(0., 155.),
-                "No matching hands with EVs here. Try Made hands.",
+                p + vec2(0., 249.),
+                if self.range.is_some() {
+                    "No matching hands with EVs. Try All hands or Made hands."
+                } else {
+                    "No matching hands with EVs here. Try Made hands."
+                },
                 17.,
                 MUTED,
             );
@@ -151,14 +177,17 @@ impl Breakdown {
         }
 
         let reveal = std::mem::take(&mut self.reveal);
-        let groups = &self.sections[self.section].groups;
+        let range = self.range.as_ref();
+        let groups = range.map_or(&self.sections[self.section].groups, |r| &r.groups);
+        let top = if range.is_some() { 211. } else { 120. };
         let prior = self.group;
-        let list = area(0., 120., 491., 262.);
+        let list = area(0., top, 491., 262.);
         select(
             ui,
             list,
             node,
             Rows::Groups(groups),
+            range,
             &mut self.group,
             reveal,
         );
@@ -171,36 +200,50 @@ impl Breakdown {
                 .position(|&id| id == previous)
                 .unwrap_or(0);
         }
-        let hands = area(512., 120., 406., 262.);
+        let hands = area(512., top, 406., 262.);
         select(
             ui,
             hands,
             node,
             Rows::Hands(&group.indices),
+            range,
             &mut self.hand,
             reveal || self.group != prior,
         );
         let index = group.indices[self.hand];
         let hand = &node.hands[index];
-        summary(ui, area(0., 396., 918., 116.), node, group, hand);
-        label(
-            ui,
-            p + vec2(0., 528.),
-            "Deal share is how often you hold these cards here, after actions and card removal.",
-            14.,
-            MUTED,
-        );
-        label(
-            ui,
-            p + vec2(0., 548.),
-            "EV is the mix’s average net payoff in bb from the start of this street.",
-            14.,
-            MUTED,
-        );
+        let (first, second) = if let Some(range) = range {
+            let (name, color) = action(&node.actions[range.column], range.column);
+            let cards = hand.cards.map(card_name).concat();
+            let ev = ev_text(hand.ev[range.column]);
+            let title = format!(
+                "{}   ·   {}    |    {cards}   ·   {name} EV   {ev} bb",
+                group.name,
+                combos(group.indices.len())
+            );
+            ui.painter().rect_filled(area(0., 479., 918., 36.), 8, WELL);
+            heading(ui, p + vec2(12., 497.), title, 15., color);
+            (
+                "Plays it = how often these hands choose the action, weighted by live deals.",
+                "Share = their part of all plays of this action. Filters keep that total fixed.",
+            )
+        } else {
+            summary(ui, area(0., 396., 918., 116.), node, group, hand);
+            (
+                "Deal share is how often you hold these cards here, after actions and card removal.",
+                "EV is the mix’s average net payoff in bb from the start of this street.",
+            )
+        };
+        label(ui, p + vec2(0., 528.), first, 14., MUTED);
+        label(ui, p + vec2(0., 548.), second, 14., MUTED);
         label(
             ui,
             p + vec2(0., 568.),
-            "Up and down change groups. Left and right change hands.",
+            if range.is_some() {
+                "Largest shares first. Up and down change groups. Left and right change hands."
+            } else {
+                "Up and down change groups. Left and right change hands."
+            },
             13.,
             MUTED,
         );
@@ -229,6 +272,7 @@ fn select(
     r: Rect,
     node: &Decision,
     rows: Rows<'_>,
+    range: Option<&ActionRange>,
     selected: &mut usize,
     reveal: bool,
 ) {
@@ -248,9 +292,14 @@ fn select(
             MUTED,
         );
     }
-    right(ui, pos2(x + name_width + 68., y), "Deal share", 13., MUTED);
-    label(ui, pos2(x + name_width + 86., y), "Action mix", 13., MUTED);
-    right(ui, pos2(r.right() - 20., y), "EV (bb)", 13., MUTED);
+    if range.is_some() {
+        right(ui, pos2(x + name_width + 68., y), "Plays it", 13., MUTED);
+        right(ui, pos2(r.right() - 20., y), "Share of action", 13., MUTED);
+    } else {
+        right(ui, pos2(x + name_width + 68., y), "Deal share", 13., MUTED);
+        label(ui, pos2(x + name_width + 86., y), "Action mix", 13., MUTED);
+        right(ui, pos2(r.right() - 20., y), "EV (bb)", 13., MUTED);
+    }
 
     let old = *selected;
     if ui.input_mut(|i| i.consume_key(Modifiers::NONE, prev)) {
@@ -268,8 +317,8 @@ fn select(
             selected.saturating_sub(2) as f32 * (36. + ui.spacing().item_spacing.y),
         );
     }
-    scroll.show_rows(&mut child, 36., length, |ui, range| {
-        for i in range {
+    scroll.show_rows(&mut child, 36., length, |ui, visible| {
+        for i in visible {
             let (_, tile) = ui.allocate_space(vec2(list.width() - 12., 36.));
             let hit = hit(ui, tile, ("group row", i));
             if hit.clicked() {
@@ -298,38 +347,57 @@ fn select(
                 tile.right() - x - name_width - 177.,
                 14.,
             );
+            let frequency = |j: usize| match rows {
+                Rows::Groups(groups) => groups[i].mix[j],
+                Rows::Hands(ids) => f64::from(node.hands[ids[i]].frequency[j]),
+            };
             let (share, ev) = match rows {
                 Rows::Groups(groups) => {
                     let g = &groups[i];
                     heading(ui, pos2(x, mid), &g.name, 14., TEXT);
-                    bar(ui, track, node, &g.mix);
+                    if range.is_none() {
+                        bar(ui, track, node, &g.mix);
+                    }
                     (g.share, g.ev)
                 }
                 Rows::Hands(ids) => {
                     let h = &node.hands[ids[i]];
                     combo(ui, rect(x, mid - 14., 58., 28.), h.cards);
-                    bar(ui, track, node, &h.frequency);
+                    if range.is_none() {
+                        bar(ui, track, node, &h.frequency);
+                    }
                     (h.deal_share, mix_ev(h))
                 }
+            };
+            hit.on_hover_ui(|ui| {
+                for (j, a) in node.actions.iter().enumerate() {
+                    let (name, color) = action(a, j);
+                    ui.colored_label(color, format!("{name}   {}", percent(frequency(j))));
+                }
+            });
+            let (left, value) = if let Some(range) = range {
+                let rate = frequency(range.column);
+                let part = range.share(share, rate);
+                if let Some(f) = part {
+                    let color = action(&node.actions[range.column], range.column).1;
+                    ui.painter().rect_filled(track, 4, LINE);
+                    ui.painter().rect_filled(
+                        track.with_max_x(track.left() + track.width() * f as f32),
+                        4,
+                        color,
+                    );
+                }
+                (rate, part.map_or_else(|| "—".into(), percent))
+            } else {
+                (share, ev_text(ev))
             };
             right(
                 ui,
                 pos2(x + name_width + 68., mid),
-                percent(share),
+                percent(left),
                 14.,
                 TEXT,
             );
-            hit.on_hover_ui(|ui| {
-                for (j, a) in node.actions.iter().enumerate() {
-                    let (name, color) = action(a, j);
-                    let f = match rows {
-                        Rows::Groups(groups) => groups[i].mix[j],
-                        Rows::Hands(ids) => f64::from(node.hands[ids[i]].frequency[j]),
-                    };
-                    ui.colored_label(color, format!("{name}   {}", percent(f)));
-                }
-            });
-            let value = ev_text(ev);
             ui.painter().text(
                 pos2(tile.right() - 8., mid),
                 Align2::RIGHT_CENTER,
