@@ -80,8 +80,15 @@ fn load() -> Result<Journal, &'static str> {
     let Some(bytes) = read(&directory()?.join("practice.json"))? else {
         return Ok(Journal::default());
     };
+    // Serde accepts positional arrays for structs. Only named records can
+    // indicate opt-in. Decode the original bytes to reject duplicate keys too.
+    let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    let rows = json["answers"].as_array().ok_or(INVALID)?;
+    if rows.len() > LIMIT || !rows.iter().all(serde_json::Value::is_object) {
+        return Err(INVALID);
+    }
     let file: Archive = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    if file.version != 1 || file.answers.len() > LIMIT || !file.answers.iter().all(valid) {
+    if file.version != 1 || !file.answers.iter().all(valid) {
         return Err(INVALID);
     }
     Ok(Journal {
