@@ -9,6 +9,7 @@ mod locks;
 pub mod sharing;
 mod train;
 pub mod update;
+pub use crate::river::RakedProgress;
 pub use chop_solver::tree::{Action, Street};
 pub use layout::Layout;
 pub use train::{Outcome, Progress, ReportedOutcome, Trainer};

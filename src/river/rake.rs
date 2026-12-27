@@ -44,6 +44,7 @@ impl Rake {
         t
     }
 
+    #[inline]
     pub(crate) fn deduction(self, pot: f32, [a, b]: [f32; 2]) -> f32 {
         if self.rate == 0. || self.cap == Some(0.) {
             return 0.;
