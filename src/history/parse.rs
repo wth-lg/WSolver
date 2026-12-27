@@ -42,6 +42,7 @@ pub(super) fn record(block: &[(usize, &str)]) -> Record {
     Record {
         line,
         id: header.map(|(id, _)| id.to_owned()),
+        review: result.as_ref().ok().map(super::review::Review::from_hand),
         outcome: match result {
             Ok(hand) => Outcome::Replayed { hand },
             Err(message) => Outcome::Error {
