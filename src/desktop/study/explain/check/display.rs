@@ -244,12 +244,12 @@ fn column(ui: &Ui, p: Pos2, title: &str, stop: Stop, count: u32, gap: f64, reach
         14.,
         TEXT,
     );
-    for (x, s) in [(90., "Mix"), (212., "EV (bb)"), (333., "Loss (bb)")] {
-        right(ui, p + vec2(x, 74.), s, 14., MUTED);
-    }
 }
 
 fn values(ui: &Ui, p: Pos2, hand: &Hand, spacing: f32) {
+    for (x, s) in [(90., "Mix"), (212., "EV (bb)"), (333., "Loss (bb)")] {
+        right(ui, p + vec2(x, 74.), s, 14., MUTED);
+    }
     for (i, &ev) in hand.ev.iter().enumerate() {
         let row = p + vec2(0., 88. + spacing * (i as f32 + 0.5));
         right(
