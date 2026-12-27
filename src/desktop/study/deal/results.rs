@@ -9,7 +9,7 @@ pub(super) fn chance(row: &Row) -> String {
     }
 }
 
-fn coverage(value: f64, complete: bool) -> String {
+pub(super) fn coverage(value: f64, complete: bool) -> String {
     if !complete && value >= 0.9995 {
         ">99.9%".into()
     } else {

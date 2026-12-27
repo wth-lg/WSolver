@@ -4,7 +4,7 @@ pub(super) fn show(
     ui: &Ui,
     study: &Study,
     current: usize,
-    focus: &mut Focus,
+    dialog: &mut Dialog,
     drill: Option<&Drill>,
 ) -> ModalResponse<bool> {
     Modal::new(Id::unique("practice drill"))
@@ -17,11 +17,25 @@ pub(super) fn show(
         )
         .backdrop_color(Color32::from_black_alpha(190))
         .show(ui.ctx(), |ui| {
-            let height = if drill.is_some() { 244. } else { 402. };
+            let height = if drill.is_some() {
+                244.
+            } else {
+                dialog.presets.height()
+            };
             let (_, r) = ui.allocate_space(vec2(552., height));
             let (start, leave) = match drill {
                 Some(set) => (set.results(ui, r), "Free play"),
-                None => (focus.configure(ui, r, study, current), "Cancel"),
+                None => {
+                    if dialog.presets.overlay(ui, r, &mut dialog.focus) {
+                        return false;
+                    }
+                    let before = dialog.focus;
+                    let ready = dialog.focus.configure(ui, r, study, current);
+                    dialog
+                        .presets
+                        .editor(ui, r, dialog.focus, before != dialog.focus);
+                    (ready, "Cancel")
+                }
             };
             if button(ui, rect(r.left(), r.bottom() - 38., 120., 38.), leave, None) {
                 ui.close();
@@ -110,7 +124,7 @@ impl Focus {
         label(
             ui,
             at(49.),
-            "Each question independently samples a line and hand by their odds in this solve.",
+            "This decision follows the selected Study line. Whole street uses all reached lines.",
             14.,
             MUTED,
         );
@@ -158,8 +172,8 @@ impl Focus {
         if count == 0 {
             heading(
                 ui,
-                at(301.),
-                "No matching decisions. Try another seat or action.",
+                at(293.),
+                "No eligible hands. Try Whole street, Either seat or Any action.",
                 16.,
                 GOLD,
             );
@@ -167,7 +181,7 @@ impl Focus {
             let noun = if count == 1 { "decision" } else { "decisions" };
             heading(
                 ui,
-                at(301.),
+                at(293.),
                 format!("{count} reached {noun}  ·  Only hands with EVs. Draws can repeat."),
                 15.,
                 MINT,
@@ -175,8 +189,8 @@ impl Focus {
         }
         label(
             ui,
-            at(329.),
-            "Retries pause the drill. Leaving Practice or resetting ends it.",
+            at(318.),
+            "Draws follow line and hand odds. Retries pause the set. Leaving Practice ends it.",
             14.,
             MUTED,
         );
