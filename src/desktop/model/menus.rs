@@ -1,9 +1,11 @@
 //! Street indices are absolute. Changing from turn to flop must not shift the turn menu.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use wsolver::navigation::{Kind, Tree};
 
 pub const STREETS: [&str; 3] = ["Flop", "Turn", "River"];
-pub const MAX_ACTIONS: usize = 4;
+// A fourth row would overlap the feedback in the compact Practice view.
+pub const MAX_ACTIONS: usize = 3;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +77,44 @@ impl Menus {
                 let name = format!("{} · {}", STREETS[i], ["OOP", "IP"][player]);
                 let key = STREETS[i].to_lowercase() + ["", "_ip"][player];
                 spec[key] = seat.native(self.cap).map_err(|e| format!("{name} — {e}"))?;
+                // A future street has no fixed pot yet, but a shove can never be raised.
+                let other = &pair[1 - player];
+                let can_reraise = self.cap == 2
+                    && !seat.bets.trim().is_empty()
+                    && !other.raises.trim().is_empty();
+                if i > first
+                    && !seat.raises.trim().is_empty()
+                    && other.bets.trim().is_empty()
+                    && !can_reraise
+                {
+                    return Err(format!(
+                        "{name} — No bet to raise. Add a bet for the other seat or clear this raise."
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Pot or stack edits can merge bets or remove every opportunity to raise.
+    pub fn check_tree(&self, tree: &Tree, first: usize) -> Result<(), String> {
+        let opening = [&tree.decisions()[0], tree.decision(&["check"])?];
+        for (i, seat) in self.streets[first].iter().flatten().enumerate() {
+            let name = format!("{} · {}", STREETS[first], ["OOP", "IP"][i]);
+            let bets = seat.bets.trim().split_terminator(',').count() + usize::from(seat.allin);
+            if opening[i].choices.len() != 1 + bets {
+                return Err(format!(
+                    "{name} — Bets merge or are too small. Change the sizes or the all-in threshold."
+                ));
+            }
+            if !seat.raises.trim().is_empty()
+                && !tree.decisions().iter().any(|d| {
+                    d.player == i && d.choices.len() > 2 && d.choices[1].action.kind == Kind::Call
+                })
+            {
+                return Err(format!(
+                    "{name} — No bet to raise. Clear the raise or give the other seat a smaller bet."
+                ));
             }
         }
         Ok(())
@@ -99,7 +139,7 @@ impl Sizes {
         let extra = usize::from(self.allin);
         if bets.len() + 1 + extra > MAX_ACTIONS || raises.len() + 2 + extra > MAX_ACTIONS {
             return Err(format!(
-                "At most {MAX_ACTIONS} actions, including Check or Fold and Call. Remove a size or turn off All-in."
+                "Only {MAX_ACTIONS} actions fit. Remove a size or turn off All-in. Check or Fold and Call count too."
             ));
         }
         Ok(json!({"bet":bets, "raise_x":raises, "allin":self.allin}))
@@ -122,8 +162,13 @@ fn values(text: &str, min: f32, hint: &str) -> Result<Vec<f32>, String> {
         if !value.is_finite() || value < min {
             return Err(hint.into());
         }
-        if part.parse::<f64>().ok() != value.to_string().parse::<f64>().ok() {
-            return Err("Use fewer digits so the solver can represent this size.".into());
+        // Accept plain decimals only when the engine can round-trip the input.
+        let mut digits = part.trim_start_matches('0');
+        if digits.contains('.') {
+            digits = digits.trim_end_matches('0').trim_end_matches('.');
+        }
+        if digits != value.to_string() {
+            return Err("Use a plain decimal with fewer digits to avoid rounding.".into());
         }
         if sizes.contains(&value) {
             return Err("Remove repeated sizes.".into());

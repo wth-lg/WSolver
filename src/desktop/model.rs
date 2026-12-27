@@ -168,6 +168,9 @@ impl Setup {
         self.check_size()?;
         let board = self.cards()?;
         let tree = Tree::new(self.spot(board.len())?).map_err(range_error)?;
+        if let Some(menus) = &self.menus {
+            menus.check_tree(&tree, board.len() - 3)?;
+        }
         if tree
             .decisions()
             .iter()

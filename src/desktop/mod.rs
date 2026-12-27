@@ -5,6 +5,7 @@ mod model;
 mod paint;
 mod range;
 mod saved;
+mod sizing;
 mod store;
 mod study;
 mod workspace;
@@ -55,6 +56,7 @@ pub struct Desk {
     example: Setup,
     setup: Setup,
     editor: Option<Editor>,
+    sizing: Option<sizing::Editor>,
     state: State,
 }
 
@@ -67,6 +69,7 @@ impl Desk {
             setup: example.clone(),
             example,
             editor: None,
+            sizing: None,
             state: State::Editing,
         };
         desk.start(ctx, None);
@@ -149,10 +152,22 @@ impl Desk {
         {
             self.editor = None;
         }
-        if form(ui, body, &mut self.setup, &mut self.editor)
+        let applied = sizing::show(ui.ctx(), &mut self.sizing, &mut self.setup);
+        if form(
+            ui,
+            body,
+            &mut self.setup,
+            &mut self.editor,
+            &mut self.sizing,
+        ) || applied
             || prior.is_some_and(|before| before != self.setup)
         {
             self.setup.line.clear();
+            if let Ok(board) = self.setup.cards()
+                && let Some(menus) = &mut self.setup.menus
+            {
+                menus.set_start(board.len() - 3);
+            }
             if !busy {
                 self.state = State::Editing;
             }
@@ -247,7 +262,13 @@ fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) -> b
     fields::input(ui, r, name, value, multi)
 }
 
-fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) -> bool {
+fn form(
+    ui: &mut Ui,
+    r: Rect,
+    s: &mut Setup,
+    editor: &mut Option<Editor>,
+    sizing: &mut Option<sizing::Editor>,
+) -> bool {
     let x = r.left();
     let w = r.width();
     let half = (w - 12.) / 2.;
@@ -317,13 +338,7 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) -> boo
         }
         y += range_h + dy;
     }
-    changed |= field(
-        ui,
-        rect(x, y, w, field_h),
-        "Bet sizes (% of pot)",
-        &mut s.bets,
-        false,
-    );
+    changed |= sizing::field(ui, rect(x, y, w, field_h), s, sizing);
     y += field_h + dy;
     changed |= field(
         ui,
