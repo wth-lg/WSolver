@@ -1,4 +1,4 @@
-use super::{Draw, Explorer, Frame, Holding, Page, STACKS, Street};
+use super::{Draw, Explorer, Frame, Holding, Page, Street};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::Action;
@@ -32,12 +32,12 @@ impl Explorer {
         self.table(ui, left.shrink(18.));
         let r = side.shrink(18.);
         if self.guide {
-            guide(ui, r);
+            guide(ui, r, self);
             return;
         }
         let x = r.left();
         let y = r.top();
-        if self.line.last().unwrap().river.is_some() {
+        if self.rivers.len() > 1 && self.line.last().unwrap().river.is_some() {
             let change = rect(left.center().x - 62., left.top() + 14., 124., 34.);
             if button(ui, change, "Change river", None) {
                 let draw = self
@@ -82,10 +82,20 @@ impl Explorer {
                     23.,
                     TEXT,
                 );
-                decision(ui, r, hands, selected, actor, f.node == 0)
+                decision(ui, r, hands, selected, actor, f.node == 0 && self.example)
             }
             Page::Draw(draws) => {
-                heading(ui, pos2(x, y + 16.), "Choose the river", 22., TEXT);
+                heading(
+                    ui,
+                    pos2(x, y + 16.),
+                    if draws.len() == 1 {
+                        "Deal the river"
+                    } else {
+                        "Choose the river"
+                    },
+                    22.,
+                    TEXT,
+                );
                 draw(ui, r, draws, f.mass.iter().any(|&p| p > 0.))
             }
             Page::Finish { net } => {
@@ -107,6 +117,8 @@ impl Explorer {
                     r.with_min_y(y + 92.),
                     if fold {
                         "Everyone else folded. The last player takes the pot, including any uncalled chips."
+                    } else if f.river.is_none() {
+                        "No more betting. Final stacks average over the remaining compatible boards and hands. Only live hands can win."
                     } else {
                         "Only live hands can win. These results average the compatible deals after the actions and cards you chose."
                     },
@@ -135,7 +147,7 @@ impl Explorer {
                         right(
                             ui,
                             pos2(x + 156., cy),
-                            format_args!("{:.3}", STACKS[i] as f64 + delta),
+                            format_args!("{:.3}", self.stacks[i] as f64 + delta),
                             15.,
                             TEXT,
                         );
@@ -230,7 +242,7 @@ impl Explorer {
         }
         for (i, value) in self.report.seats.iter().enumerate() {
             let active = !draw && n.actor() == Some(i);
-            let left = STACKS[i] - n.committed()[i];
+            let left = self.stacks[i] - n.committed()[i];
             let folded = n.live_mask() & (1 << i) == 0;
             let role = if folded {
                 ["BTN · Folded", "SB · Folded", "BB · Folded"][i]
@@ -306,7 +318,27 @@ fn decision(
         16.,
         TEXT,
     );
-    if hands.len() > 1 {
+    if hands.len() > 3 {
+        let top = y + 105. + extra * 0.09;
+        if button(ui, rect(hx, top, 84., 32.), "Previous", None) {
+            *selected = (*selected + hands.len() - 1) % hands.len();
+        }
+        if button(ui, rect(hx + 222., top, 66., 32.), "Next", None) {
+            *selected = (*selected + 1) % hands.len();
+        }
+        heading(
+            ui,
+            pos2(hx + 94., top + 16.),
+            format_args!(
+                "{}   {} / {}",
+                hands[*selected].name,
+                *selected + 1,
+                hands.len()
+            ),
+            15.,
+            BLUE,
+        );
+    } else if hands.len() > 1 {
         for (i, h) in hands.iter().enumerate() {
             if button(
                 ui,
@@ -409,12 +441,13 @@ fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
     let tip = if !reached {
         "This line has zero reach. River chances are unavailable."
     } else {
-        "Choose one of the five selected rivers. Each percentage includes the earlier actions and all compatible hands."
+        "These chances include earlier actions and all compatible hands. Folded cards still block the draw."
     };
     paragraph(ui, r.with_min_y(y + 88.), tip, TEXT);
-    let w = r.width() / draws.len() as f32;
+    let w = (r.width() / draws.len() as f32).min(152.);
+    let x0 = r.center().x - w * draws.len() as f32 / 2.;
     for (i, d) in draws.iter().enumerate() {
-        let tile = rect(x + i as f32 * w + 2., y + 154., w - 4., 188.);
+        let tile = rect(x0 + i as f32 * w + 2., y + 154., w - 4., 188.);
         let click = hit(ui, tile, ("river", d.card));
         click.widget_info(|| {
             WidgetInfo::labeled(
@@ -452,24 +485,40 @@ fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
     paragraph(
         ui,
         r.with_min_y(r.bottom() - 80.),
-        "Weights set the starting mix. A blocked card rules out that deal. Use Change river to compare the same line.",
+        if draws.len() == 1 {
+            "Only one river fits the starting ranges. Choose it to continue."
+        } else {
+            "Weights set the starting mix. Use Change river to compare the same line on another card."
+        },
         BLUE,
     );
     label(
         ui,
         pos2(x, r.bottom() - 9.),
-        "Press 1–5 to deal a card from left to right.",
+        if draws.len() == 1 {
+            "Press 1 to deal this card."
+        } else {
+            "Number keys deal cards from left to right."
+        },
         14.,
         MUTED,
     );
     None
 }
 
-fn guide(ui: &Ui, r: Rect) {
+fn guide(ui: &Ui, r: Rect, study: &Explorer) {
+    let [a, b, c] = study.stacks;
+    let [raise, flop, turn, river] = study.draft.sizes.each_ref().map(|s| s.trim());
+    let game = format!(
+        "Seats start with {a}, {b} and {c} chips. Blinds are 1 and 2. No ante or rake. The fixed flop, turn and selected rivers affect play from the blinds."
+    );
+    let bets = format!(
+        "Preflop allows limps and one raise to {raise}. Opening bets are {flop} on the flop, {turn} on the turn and {river} on the river. Sizes above a stack are skipped."
+    );
     heading(ui, r.min + vec2(0., 16.), "How this hand works", 22., TEXT);
     for (i,(title,text)) in [
-        ("One selected game","Three seats start with 10, 16 and 22 chips. Blinds are 1 and 2. There is no ante or rake. One fixed flop and turn lead to five weighted rivers. This selection affects play from the blinds."),
-        ("Limited bets","Limp or raise to 4 before the flop. Each later street allows one bet of 2. Check around to see the next card."),
+        ("One selected game",game.as_str()),
+        ("Limited bets",bets.as_str()),
         ("Reading the actions","Frequency is the average strategy. Net EV counts chips from the start if you take this action and resume average play. Hand + line counts both the hand and the previous actions."),
         ("Changing hands","Only public actions pass to the next seat. Changing hands lets you inspect a range. Training targets a mean gain of 0.001 chips. Small gains don’t guarantee equilibrium in multiplayer.")
     ].into_iter().enumerate(){

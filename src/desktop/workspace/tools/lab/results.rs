@@ -4,7 +4,7 @@ use wsolver::{
     postflop::{Progress, sharing::Mode},
 };
 
-fn number(n: f64, digits: usize) -> String {
+pub(super) fn number(n: f64, digits: usize) -> String {
     if n != 0. && (n.abs() < 10f64.powi(-(digits as i32)) || n.abs() >= 1e5) {
         format!("{n:.4e}")
     } else {
@@ -137,6 +137,12 @@ impl Lab {
                 }
                 "Suited flop" => {
                     "JsTs flopped a flush. Compare JcTc, JdTd and JhTh to see why the other suits can share work. Try both modes. Rounding can shift the strategy and stopping round."
+                }
+                "OOP size test" => {
+                    "Run solver to see the new opening mix by hand. Choose Compare sizes to return to the original comparison."
+                }
+                "IP size test" => {
+                    "IP opens after a check. Run solver to see how OOP starts against that menu. Choose Compare sizes to return to the comparison."
                 }
                 "Flop shove" => {
                     "With one pot left behind, compare a set of sevens and six-five against top pair. A call goes straight to showdown."

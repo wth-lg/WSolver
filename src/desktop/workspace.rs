@@ -1,4 +1,5 @@
 mod equity;
+mod find;
 mod flops;
 mod home;
 mod review;
@@ -23,6 +24,7 @@ enum Page {
 #[derive(Default)]
 pub struct Workspace {
     page: Page,
+    find: Option<find::Find>,
     shelf: Shelf,
     solutions: Option<solutions::View>,
     flops: Option<flops::Browser>,
@@ -54,6 +56,7 @@ impl eframe::App for Desk {
         let top = if small { 60. } else { 68. };
         let bar = screen.with_max_y(screen.top() + top);
         let body = screen.shrink(gap).with_min_y(bar.bottom() + 6.);
+        self.workspace.find_task(ui, &mut self.state);
         self.workspace.header(ui, bar, &mut self.state);
         let busy = matches!(self.state, State::Running { .. });
         let mut open = None;
@@ -261,11 +264,12 @@ impl Workspace {
         } else if matches!(self.page, Page::Tools | Page::Home) {
             right(
                 ui,
-                pos2(r.right() - 24., y),
+                pos2(r.right() - 178., y),
                 "Calculated on this Mac",
                 14.,
                 MUTED,
             );
+            self.find_button(ui, rect(r.right() - 158., y - 18., 138., 36.));
         } else if self.page == Page::Library {
             let browse = if self.browsing {
                 "Guides & spots"
