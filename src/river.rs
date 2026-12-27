@@ -1,7 +1,10 @@
-//! Serial, no-rake heads-up training on one fixed river. [`Trainer`] reuses its
+//! Serial heads-up training on one fixed river. [`Trainer`] reuses its
 //! tree and buffers across independent runs. The default [crate::solve] is unchanged.
-//! Both best responses face the same average profile. Exploitability is half
+//! Both best responses face the same average profile. Without rake, exploitability is half
 //! the sum of their gains, expressed as a percentage of the starting pot.
+
+mod rake;
+pub use rake::{Rake, RakedOutcome, RakedProgress};
 
 #[cfg(test)]
 mod tests;
@@ -135,7 +138,10 @@ impl Trainer {
             .iter()
             .zip(&mass)
             .map(|(&w, m)| f64::from(w) * live(m))
-            .sum();
+            .sum::<f64>();
+        if !deals.is_finite() || deals <= 0. {
+            return Err("expected positive live deal weight".into());
+        }
         Ok(Self {
             tree,
             plan,
@@ -161,6 +167,44 @@ impl Trainer {
         cancel: &AtomicBool,
         mut notify: impl FnMut(Progress),
     ) -> Result<Outcome, String> {
+        let result = self.run_raked(Rake::default(), schedule, cancel, |p| notify(p.no_rake()))?;
+        Ok(match result {
+            RakedOutcome::Cancelled(p) => Outcome::Cancelled(p.no_rake()),
+            RakedOutcome::Finished {
+                progress,
+                stopped,
+                seconds,
+                tree_nodes,
+                nodes,
+                root_values,
+                root_gains,
+            } => Outcome::Finished {
+                solution: Solution {
+                    stopped,
+                    iterations: progress.iterations,
+                    exploitability_pct: progress.mean_gain_pct,
+                    seconds,
+                    tree_nodes,
+                    nodes,
+                    root_values,
+                },
+                progress: progress.no_rake(),
+                root_gains,
+            },
+        })
+    }
+
+    /// Start a fresh cash river run with the same budgets and callbacks as [Self::run].
+    /// The spot's `target_exploitability` sets the threshold for [RakedProgress::mean_gain_pct].
+    /// With variable rake the game is general-sum. This measures unilateral
+    /// deviations from the observed profile, with no guarantee of convergence.
+    pub fn run_raked(
+        &mut self,
+        rake: Rake,
+        schedule: Schedule,
+        cancel: &AtomicBool,
+        mut notify: impl FnMut(RakedProgress),
+    ) -> Result<RakedOutcome, String> {
         let start = Instant::now();
         let limit = self.tree.spot().max_seconds.unwrap_or(60.);
         let cap = self.tree.spot().max_iterations;
@@ -178,7 +222,7 @@ impl Trainer {
                 for hero in 0..2 {
                     // Only the opponent has updated since this seat last played.
                     self.forward(1 - hero, false);
-                    self.backward(hero, pass)?;
+                    self.backward(hero, pass, rake)?;
                 }
             }
             if !iterations.is_multiple_of(32)
@@ -188,11 +232,11 @@ impl Trainer {
             {
                 continue;
             }
-            let progress = self.measure(iterations, start)?;
+            let progress = self.measure(iterations, start, rake)?;
             notify(progress);
             let stopped = if cancel.load(Ordering::Relaxed) {
-                return Ok(Outcome::Cancelled(progress));
-            } else if iterations > 0 && progress.exploitability_pct <= target {
+                return Ok(RakedOutcome::Cancelled(progress));
+            } else if iterations > 0 && progress.mean_gain_pct <= target {
                 Stop::Target
             } else if start.elapsed().as_secs_f64() >= limit {
                 Stop::Deadline
@@ -207,7 +251,12 @@ impl Trainer {
         }
     }
 
-    fn measure(&mut self, iterations: u32, start: Instant) -> Result<Progress, String> {
+    fn measure(
+        &mut self,
+        iterations: u32,
+        start: Instant,
+        rake: Rake,
+    ) -> Result<RakedProgress, String> {
         self.forward(0, true);
         self.forward(1, true);
         let mut ev = [0.; 2];
@@ -215,32 +264,43 @@ impl Trainer {
         let mut gain = [0.; 2];
         for hero in 0..2 {
             self.gain[hero].fill(0.);
-            self.backward(hero, Pass::Best)?;
+            self.backward(hero, Pass::Best, rake)?;
             gain[hero] = self.gain[hero].iter().sum::<f64>() / self.deals;
             best_response_ev[hero] = self.root_ev(hero);
-            self.backward(hero, Pass::Average)?;
+            self.backward(hero, Pass::Average, rake)?;
             ev[hero] = self.root_ev(hero);
         }
-        let exploitability_pct = 50. * (gain[0] + gain[1]) / f64::from(self.tree.spot().pot);
+        let pot = f64::from(self.tree.spot().pot);
+        let mean_gain_pct = 50. * (gain[0] + gain[1]) / pot;
+        let expected_rake = self.expected_rake(rake)?;
+        let balance_residual = ev[0] + ev[1] + expected_rake - pot;
         if !ev
             .into_iter()
             .chain(best_response_ev)
             .chain(gain)
+            .chain([mean_gain_pct, expected_rake, balance_residual])
             .all(f64::is_finite)
         {
             return Err("non-finite river value".into());
         }
-        Ok(Progress {
+        Ok(RakedProgress {
             iterations,
             seconds: start.elapsed().as_secs_f64(),
             ev,
             best_response_ev,
             gain,
-            exploitability_pct,
+            mean_gain_pct,
+            expected_rake,
+            balance_residual,
         })
     }
 
-    fn report(&mut self, p: Progress, stopped: Stop, start: Instant) -> Result<Outcome, String> {
+    fn report(
+        &mut self,
+        p: RakedProgress,
+        stopped: Stop,
+        start: Instant,
+    ) -> Result<RakedOutcome, String> {
         let combos = self.plan.combos();
         let mut roots = [Vec::new(), Vec::new()];
         let mut gains = [Vec::new(), Vec::new()];
@@ -303,17 +363,12 @@ impl Trainer {
                 combos: rows,
             });
         }
-        let solution = Solution {
+        Ok(RakedOutcome::Finished {
             stopped,
-            iterations: p.iterations,
-            exploitability_pct: p.exploitability_pct,
             seconds: start.elapsed().as_secs_f64(),
             tree_nodes,
             nodes,
             root_values: self.tree.spot().root_values.then_some(roots),
-        };
-        Ok(Outcome::Finished {
-            solution,
             progress: p,
             root_gains: self.tree.spot().root_values.then_some(gains),
         })
