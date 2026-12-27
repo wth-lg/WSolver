@@ -24,6 +24,7 @@ pub mod equity;
 pub mod icm;
 pub mod navigation;
 pub mod play;
+pub mod postflop;
 pub mod reports;
 pub mod river;
 pub mod table;
