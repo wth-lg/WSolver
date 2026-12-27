@@ -32,7 +32,7 @@ static LESSONS: [Lesson; 4] = [
             pot: "10".into(),
             stack: "30".into(),
             bets: "100".into(),
-            target: "0.05".into(),
+            target: "0.03".into(),
             ..Setup::default()
         },
     },
