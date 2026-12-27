@@ -109,6 +109,7 @@ pub(super) struct Trace {
 pub(super) struct Run {
     pub started: Option<Instant>,
     pub memory: Option<Memory>,
+    pub checks: usize,
     pub points: Vec<Progress>,
     pub finished: Option<(Duration, Result<Opening, String>)>,
 }
@@ -217,7 +218,9 @@ impl Job {
                 let mut stride = 10;
                 let outcome = trainer.run(method, cancel, |p| {
                     let mut trace = trace.lock().unwrap();
-                    let points = &mut trace.runs[i].points;
+                    let run = &mut trace.runs[i];
+                    run.checks += 1;
+                    let points = &mut run.points;
                     let sample =
                         |p: &Progress| p.iterations == 1 || p.iterations.is_multiple_of(stride);
                     if points.last().is_some_and(|last| !sample(last)) {

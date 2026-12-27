@@ -7,7 +7,7 @@ pub use report::ReportedOutcome;
 use report::Reports;
 
 use super::{
-    Layout, NodeKind,
+    Layout, NodeKind, RakedProgress,
     locks::Fixed,
     sharing::{Mode, Plan},
     update::{self, Method},
@@ -15,6 +15,7 @@ use super::{
 use crate::{
     Spot, Stop,
     equity::{runouts::Runouts, sweep::Board},
+    river::Rake,
 };
 use chop_solver::{
     cards::{card_name, parse_board},
@@ -47,10 +48,23 @@ pub struct Progress {
     pub exploitability_pct: f64,
 }
 
+impl Progress {
+    fn unraked(p: RakedProgress) -> Self {
+        Self {
+            iterations: p.iterations,
+            seconds: p.seconds,
+            ev: p.ev,
+            best_response_ev: p.best_response_ev,
+            gain: p.gain,
+            exploitability_pct: p.mean_gain_pct,
+        }
+    }
+}
+
 #[derive(Debug)]
-pub struct Outcome {
+pub struct Outcome<P = Progress> {
     pub stopped: Stop,
-    pub progress: Progress,
+    pub progress: P,
     pub layout: Layout,
     /// One column per root choice in `layout.tree().decisions()[0]`, each in
     /// `layout.ranges()[0]` order. Unreachable rows have no effect on EV.
@@ -59,16 +73,29 @@ pub struct Outcome {
     pub estimated_bytes: usize,
 }
 
+impl Outcome<RakedProgress> {
+    fn unraked(self) -> Outcome {
+        Outcome {
+            stopped: self.stopped,
+            progress: Progress::unraked(self.progress),
+            layout: self.layout,
+            root_policy: self.root_policy,
+            estimated_bytes: self.estimated_bytes,
+        }
+    }
+}
+
 /// Alternating full-width CFR. Small forced showdowns count legal
 /// completions once. Otherwise a private pool builds runouts and visits
 /// substantial chance branches.
-/// Locks apply to starting-street decisions only. No rake, prior actions
-/// or reduced-precision storage.
+/// Locks apply to starting-street decisions only. No prior actions or
+/// reduced-precision storage. Use [Self::run_raked] for cash games.
 pub struct Trainer {
     pool: Option<rayon::ThreadPool>,
     layout: Layout,
     sharing: Option<Plan>,
     runouts: Tables,
+    rake: Rake,
     // Original weights until the optional snapshots are initialized,
     // then normalized in place for the traversal.
     initial: [Vec<f32>; 2],
@@ -282,6 +309,7 @@ impl Trainer {
             layout,
             sharing,
             runouts,
+            rake: Rake::default(),
             initial,
             mass: 0.,
             estimated_bytes,
@@ -364,11 +392,30 @@ impl Trainer {
     /// Reject payout or gain discrepancies above 0.001% of the pot. This
     /// consistency check does not adjust the measured gap or stopping target.
     pub fn run(
-        mut self,
+        self,
         method: impl Into<Method>,
         cancel: &AtomicBool,
-        notify: impl FnMut(Progress),
+        mut notify: impl FnMut(Progress),
     ) -> Result<Outcome, String> {
+        self.run_raked(Rake::default(), method, cancel, |p| {
+            notify(Progress::unraked(p))
+        })
+        .map(Outcome::unraked)
+    }
+
+    /// Like [Self::run], with [Rake] charged once on the matched pot at
+    /// every fold or showdown. The starting pot is gross. The spot's
+    /// `target_exploitability` sets the threshold for [RakedProgress::mean_gain_pct].
+    /// Best responses respect locks. A variable fee makes this a general-sum
+    /// diagnostic with no guarantee of convergence.
+    pub fn run_raked(
+        mut self,
+        rake: Rake,
+        method: impl Into<Method>,
+        cancel: &AtomicBool,
+        notify: impl FnMut(RakedProgress),
+    ) -> Result<Outcome<RakedProgress>, String> {
+        self.rake = rake;
         let method = method.into();
         self.prepare_run(method, false, cancel)?;
         self.run_inner(method, cancel, notify, None)
@@ -396,9 +443,9 @@ impl Trainer {
         mut self,
         method: Method,
         cancel: &AtomicBool,
-        mut notify: impl FnMut(Progress),
+        mut notify: impl FnMut(RakedProgress),
         mut reports: Option<&mut Reports>,
-    ) -> Result<Outcome, String> {
+    ) -> Result<Outcome<RakedProgress>, String> {
         self.clock.check(cancel)?;
         self.normalize_reach()?;
         let spot = self.layout.tree().spot();
@@ -440,7 +487,7 @@ impl Trainer {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(CANCELLED.into());
                 }
-                if progress.exploitability_pct <= target {
+                if progress.mean_gain_pct <= target {
                     stopped = Stop::Target;
                     break;
                 }
@@ -461,7 +508,7 @@ impl Trainer {
         method: Method,
         cancel: &AtomicBool,
         mut reports: Option<&mut Reports>,
-    ) -> Result<Option<Progress>, &'static str> {
+    ) -> Result<Option<RakedProgress>, &'static str> {
         let cap = self.layout.tree().spot().max_iterations;
         let train = match method {
             Method::Standard(schedule) => Pass::Train(schedule.discount(iterations, cap)?),
@@ -478,27 +525,31 @@ impl Trainer {
         let mut gain = [0.; 2];
         let pot = f64::from(self.layout.tree().spot().pot);
         let tolerance = 1e-5 * pot;
+        let mut expected_rake = 0.;
         for hero in 0..2 {
-            ev[hero] = self
-                .pass(hero, Pass::Profile, cancel, reports.as_deref_mut())?
-                .0;
+            let (value, fee) = self.pass(hero, Pass::Profile, cancel, reports.as_deref_mut())?;
+            ev[hero] = value;
+            expected_rake += fee;
             (best_response_ev[hero], gain[hero]) = self.pass(hero, Pass::Best, cancel, None)?;
             let residual = best_response_ev[hero] - ev[hero] - gain[hero];
             if !residual.is_finite() || residual.abs() > tolerance {
                 return Err("best-response and profile values disagree at f32 precision");
             }
         }
-        if (ev[0] + ev[1] - pot).abs() > tolerance {
+        let balance_residual = ev[0] + ev[1] + expected_rake - pot;
+        if !balance_residual.is_finite() || balance_residual.abs() > tolerance {
             return Err("profile payouts do not balance at f32 precision");
         }
         self.clock.check(cancel)?;
-        Ok(Some(Progress {
+        Ok(Some(RakedProgress {
             iterations,
             seconds: self.clock.start.elapsed().as_secs_f64(),
             ev,
             best_response_ev,
             gain,
-            exploitability_pct: 50. * (gain[0] + gain[1]) / pot,
+            expected_rake,
+            balance_residual,
+            mean_gain_pct: 50. * (gain[0] + gain[1]) / pot,
         }))
     }
 }
@@ -508,20 +559,31 @@ fn flop_check_and_called_shove_use_different_pots_on_the_same_boards() {
     let mut spot: Spot = crate::from_json(include_bytes!("../../examples/flop.json")).unwrap();
     spot.max_iterations = 1;
     let cancel = AtomicBool::new(false);
-    let report = Trainer::new(spot, &cancel)
+    let report = Trainer::new(spot.clone(), &cancel)
         .unwrap()
         .run_with_reports(Schedule::Stock, &cancel, |_| {})
         .unwrap();
-    // At uniform play IP calls half the time. Checking earns 10E,
-    // shoving earns (10 + 30E - 10)/2, where E is showdown equity.
-    for hand in &report.nodes[0].combos {
+    let rake = Rake::new(10., Some(2.)).unwrap();
+    let cash = Trainer::new(spot, &cancel)
+        .unwrap()
+        .run_raked_with_reports(rake, Schedule::Stock, &cancel, |_| {})
+        .unwrap();
+    // At uniform play a check or fold costs the pot 1. Only a called
+    // shove (one deal in four) reaches the cap of 2.
+    assert_eq!(cash.outcome.progress.expected_rake, 1.25);
+    assert!(cash.outcome.progress.balance_residual.abs() < 1e-5);
+    for (hand, paid) in report.nodes[0].combos.iter().zip(&cash.nodes[0].combos) {
         let equity = match hand.cards.as_str() {
             "6h5h" => 63. / 990.,
             "7s7h" => 974. / 990.,
             _ => panic!("unexpected hand"),
         };
+        // IP calls half the shoves. OOP wins the starting pot on a fold.
         assert!((hand.ev[0].unwrap() - 10. * equity).abs() < 1e-5);
         assert!((hand.ev[1].unwrap() - 15. * equity).abs() < 1e-5);
+        assert!((paid.ev[0].unwrap() - 9. * equity).abs() < 1e-5);
+        let shove = (9. + 28. * equity - 10.) / 2.;
+        assert!((paid.ev[1].unwrap() - shove).abs() < 1e-5);
     }
 }
 

@@ -2,10 +2,10 @@
 //! checksum, creation time, length-prefixed Saved JSON and a solver snapshot.
 //! The listing previews the setup. Reopening checks the report against it.
 use super::super::{
-    model::{Setup, Study, schedule_name},
+    model::{Setup, Study, chips, display_chips, menus::STREETS, schedule_name},
     store::{self, Saved},
 };
-use chop_solver::cards::Card;
+use chop_solver::cards::{Card, card_name};
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(unix)]
@@ -31,7 +31,81 @@ const ACCESS: &str = "Check access to the WSolver Solutions folder on this Mac."
 pub(super) struct Preview {
     pub name: String,
     pub cards: Vec<Card>,
-    pub solver: String,
+    pub street: &'static str,
+    pub method: Option<&'static str>,
+    pub pot: Option<f32>,
+    pub amounts: String,
+    pub decision: String,
+    pub board_key: String,
+    pub name_key: String,
+}
+
+impl Preview {
+    // Keep only bounded labels. Even a valid number or board can contain a megabyte of spaces.
+    fn new(saved: Saved, cards: Vec<Card>) -> Self {
+        let setup = saved.setup;
+        let pot = number(&setup.pot);
+        let amounts = match (pot, number(&setup.stack), number(&setup.target)) {
+            (Some(p), Some(s), Some(t)) => format!(
+                "Starting pot {} bb   ·   Stack {} bb   ·   Target gap {}% pot",
+                chips(p),
+                chips(s),
+                chips(t)
+            ),
+            _ => "Invalid pot, stack or target".into(),
+        };
+        Self {
+            street: STREETS[cards.len() - 3],
+            method: setup.limits.compact.map(|c| schedule_name(c.schedule())),
+            board_key: cards
+                .iter()
+                .copied()
+                .map(card_name)
+                .collect::<String>()
+                .to_ascii_lowercase(),
+            cards,
+            name_key: saved.name.to_lowercase(),
+            name: saved.name,
+            pot,
+            amounts,
+            decision: decision(&setup.line).unwrap_or_else(|| "Unknown action line".into()),
+        }
+    }
+}
+
+fn number(raw: &str) -> Option<f32> {
+    raw.trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|n| n.is_finite() && *n > 0.)
+}
+
+fn decision(line: &[String]) -> Option<String> {
+    if line.is_empty() {
+        return Some("Start of street   ·   Out of position to act".into());
+    }
+    let mut actions = Vec::new();
+    for key in line {
+        actions.push(match key.as_str() {
+            "check" => "Check".into(),
+            "allin" => "All-in".into(),
+            _ => {
+                let (kind, raw) = key.split_once(':')?;
+                let amount = display_chips(number(raw)?);
+                match kind {
+                    "bet" => format!("Bet {amount} bb"),
+                    "raise" => format!("Raise to {amount} bb"),
+                    _ => return None,
+                }
+            }
+        });
+    }
+    let seat = if line.len().is_multiple_of(2) {
+        "Out of position"
+    } else {
+        "In position"
+    };
+    Some(format!("{}   ·   {seat} to act", actions.join("  ›  ")))
 }
 
 #[derive(Clone)]
@@ -151,15 +225,7 @@ fn scan(dir: &Path) -> Vec<Entry> {
                 if let Ok((saved, _)) = decode(&bytes)
                     && let Ok(cards) = saved.setup.cards()
                 {
-                    let solver = match saved.setup.limits.compact {
-                        Some(c) => format!("Compact {}", schedule_name(c.schedule())),
-                        None => "Native".into(),
-                    };
-                    entry.preview = Some(Preview {
-                        name: saved.name,
-                        cards,
-                        solver,
-                    });
+                    entry.preview = Some(Preview::new(saved, cards));
                 }
             }
             Err(_) => {}

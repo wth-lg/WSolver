@@ -1,5 +1,6 @@
 use super::{
-    Clock, Tables, Trainer,
+    Clock, Rake, Tables, Trainer,
+    forced::settlement,
     report::{Capture, Reports},
 };
 use crate::{
@@ -110,7 +111,7 @@ impl Cells<'_> {
     }
 }
 
-struct Walk<'a, const SHARED: bool> {
+struct Walk<'a, const SHARED: bool, const CASH: bool> {
     threads: usize,
     hero: usize,
     pass: Pass,
@@ -119,6 +120,7 @@ struct Walk<'a, const SHARED: bool> {
     cursor: Option<Cursor<'a>>,
     runouts: &'a Tables,
     pot: f32,
+    rake: Rake,
     clock: &'a Clock,
     cancel: &'a AtomicBool,
     visits: usize,
@@ -133,22 +135,25 @@ impl Trainer {
         cancel: &AtomicBool,
         reports: Option<&mut Reports>,
     ) -> Result<(f64, f64), &'static str> {
-        if self.sharing.is_some() {
-            self.traverse::<true>(hero, pass, cancel, reports)
-        } else {
-            self.traverse::<false>(hero, pass, cancel, reports)
-        }
+        // Specialize once per pass. Keep cursor lookups and terminal
+        // pricing out of the ordinary physical traversal.
+        let traverse = match (self.sharing.is_some(), self.rake.enabled()) {
+            (false, false) => Self::traverse::<false, false>,
+            (false, true) => Self::traverse::<false, true>,
+            (true, false) => Self::traverse::<true, false>,
+            (true, true) => Self::traverse::<true, true>,
+        };
+        traverse(self, hero, pass, cancel, reports)
     }
 
-    // Specialize once per pass so physical decisions pay no cursor lookup.
-    fn traverse<const SHARED: bool>(
+    fn traverse<const SHARED: bool, const CASH: bool>(
         &mut self,
         hero: usize,
         pass: Pass,
         cancel: &AtomicBool,
         reports: Option<&mut Reports>,
     ) -> Result<(f64, f64), &'static str> {
-        let mut walk = Walk::<SHARED> {
+        let mut walk = Walk::<SHARED, CASH> {
             threads: self.layout.tree().spot().threads,
             hero,
             pass,
@@ -157,6 +162,7 @@ impl Trainer {
             cursor: self.sharing.as_ref().map(Plan::root),
             runouts: &self.runouts,
             pot: self.layout.tree().spot().pot,
+            rake: self.rake,
             clock: &self.clock,
             cancel,
             visits: 0,
@@ -173,17 +179,20 @@ impl Trainer {
             sum: &mut self.sums,
             prediction: self.prediction.as_deref_mut(),
         };
-        let gain = walk.visit(0, Runouts::ROOT, reach, cells, out, work)?;
-        let total = reach[hero]
-            .iter()
-            .zip(out)
-            .map(|(&w, v)| f64::from(w) * f64::from(*v))
-            .sum::<f64>();
-        Ok((total / self.mass, gain / self.mass))
+        let weighted = walk.visit(0, Runouts::ROOT, reach, cells, out, work)?;
+        Ok((dot(reach[hero], out) / self.mass, weighted / self.mass))
     }
 }
 
-impl<'a, const SHARED: bool> Walk<'a, SHARED> {
+fn dot(reach: &[f32], values: &[f32]) -> f64 {
+    reach
+        .iter()
+        .zip(values)
+        .map(|(&w, &v)| f64::from(w) * f64::from(v))
+        .sum()
+}
+
+impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
     fn frame(&self) -> Option<Cursor<'a>> {
         if SHARED { self.cursor } else { None }
     }
@@ -192,8 +201,32 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
         self.frame().map_or(self.nodes[id].cells, |c| c.cells(id))
     }
 
-    // out is a counterfactual value per hero hand. The scalar return is
-    // the reach-weighted sum of local deviation gains in a best-response pass.
+    // Only the OOP profile pass counts fees. Use the output row as scratch
+    // before pricing the player. Both reaches already include their actions.
+    #[inline]
+    fn terminal(
+        &self,
+        board: Index,
+        reach: [&[f32]; 2],
+        total: [f32; 2],
+        out: &mut [f32],
+    ) -> Result<(Terminal, f64), &'static str> {
+        let mut terminal = Terminal::new(self.pot, total);
+        if !CASH {
+            return Ok((terminal, 0.));
+        }
+        terminal.deduction = self.rake.deduction(self.pot, total);
+        let mut fee = 0.;
+        if terminal.deduction > 0. && self.hero == 0 && matches!(self.pass, Pass::Profile) {
+            self.runouts.board(board).compatible(0, reach[1], out)?;
+            fee = dot(reach[0], out) * f64::from(terminal.deduction);
+        }
+        Ok((terminal, fee))
+    }
+
+    // out is a counterfactual value per hero hand. The scalar carries
+    // reach-weighted deviation gains on Best or house fees on Profile.
+    // Both need the same chance normalization and orbit multiplicities.
     fn visit(
         &mut self,
         id: usize,
@@ -213,13 +246,14 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
         let kind = &self.nodes[id].kind;
         match kind {
             NodeKind::Fold { total, .. } | NodeKind::Showdown { total } => {
-                let mut terminal = Terminal::new(self.pot, *total);
+                let (mut terminal, fee) = self.terminal(board, reach, *total, out)?;
                 if let NodeKind::Fold { folder, .. } = kind {
                     terminal.folder = Some(*folder);
                 }
                 self.runouts
                     .board(board)
                     .values(hero, reach[1 - hero], terminal, out)?;
+                return Ok(fee);
             }
             NodeKind::Chance {
                 denominator,
@@ -230,8 +264,10 @@ impl<'a, const SHARED: bool> Walk<'a, SHARED> {
                 let edges = match self.runouts {
                     Tables::Full(all) => all.children(board),
                     Tables::Forced(table) => {
-                        table.values(hero, reach[1 - hero], self.pot, self.nodes, id, out)?;
-                        return Ok(0.);
+                        let total = settlement(self.nodes, id).expect("validated forced showdown");
+                        let (terminal, fee) = self.terminal(board, reach, total, out)?;
+                        table.values(hero, reach[1 - hero], terminal, out)?;
+                        return Ok(fee);
                     }
                 };
 
@@ -488,9 +524,9 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    fn run<const SHARED: bool>(
+    fn run<const SHARED: bool, const CASH: bool>(
         self,
-        mut walk: Walk<'_, SHARED>,
+        mut walk: Walk<'_, SHARED, CASH>,
         id: usize,
         reach: [&[f32]; 2],
         jobs: usize,

@@ -1,3 +1,4 @@
+mod costs;
 mod disk;
 mod filters;
 mod progress;
@@ -62,6 +63,18 @@ struct Answer {
 }
 
 impl Answer {
+    fn street(&self) -> &'static str {
+        ["Flop", "Turn", "River"][self.board.len() - 3]
+    }
+
+    fn position(&self) -> &'static str {
+        if self.ip {
+            "In position"
+        } else {
+            "Out of position"
+        }
+    }
+
     // Saved choices end in a round-trip amount unless the action is Check or Fold.
     fn choice_label(&self) -> String {
         if let Some((verb, n)) = self.choice.rsplit_once(' ')
@@ -88,13 +101,23 @@ enum Confirm {
     Clear,
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Tab {
+    #[default]
+    Answers,
+    Progress,
+    Costs,
+}
+
 #[derive(Default)]
 pub(super) struct History {
     pub(super) open: bool,
     study: Arc<()>,
     confirm: Option<Confirm>,
     filters: filters::Filters,
+    tab: Tab,
     progress: progress::Progress,
+    costs: costs::Costs,
     reset_scroll: bool,
 }
 
@@ -102,6 +125,7 @@ impl History {
     pub(super) fn open(&mut self) {
         self.open = true;
         self.progress.latest();
+        self.costs.first();
         self.reset_scroll = true;
     }
 
@@ -155,26 +179,38 @@ impl History {
                 if self.confirm.is_some() {
                     ui.disable();
                 }
-                if self.filters.show(ui, r, self.progress.active) {
+                let progress = self.tab == Tab::Progress;
+                let previous = self.filters;
+                if self.filters.show(ui, r, progress) {
+                    if !self.filters.same_selection(previous) {
+                        self.costs.first();
+                    }
                     self.progress.latest();
                     self.reset_scroll = true;
                 }
-                let rows = self.filters.select(&journal.answers, self.progress.active);
+                let mut rows = self.filters.select(&journal.answers);
                 if self.confirm.is_none() && journal.error.is_none() {
-                    let count = if self.progress.active {
+                    let count = if self.tab != Tab::Answers {
                         format!("{} of {} answers match", rows.len(), journal.answers.len())
                     } else {
                         format!("Showing {} of {} answers", rows.len(), journal.answers.len())
                     };
                     right(ui, r.right_top() + vec2(0., 49.), count, 14., TEXT);
                 }
-                let (visible, top, note) = if self.progress.active {
+                let (visible, top, note) = if self.tab == Tab::Costs {
+                    let top = self.costs.show(ui, r, &mut rows, &mut self.reset_scroll);
+                    (0..rows.len(), top, "Loss is the gap to the best choice in big blinds (bb). Close counts. Missed targets don’t. These hands can’t predict future losses.")
+                } else if progress {
                     let (group, top) = self.progress.show(ui, r, &rows, &mut self.reset_scroll);
                     (group, top, "Averages include Close and skip ungraded answers. Changes can reflect different pots or a different mix of spots.")
                 } else {
                     summary(ui, r, &rows);
                     (0..rows.len(), r.top() + 239., "EV loss in big blinds (bb) depends on pot size. Missed targets are ungraded and have no loss estimate.")
                 };
+                // Group the journal in its recorded order. Sort only the answers being reviewed.
+                if !progress {
+                    self.filters.sort(&mut rows);
+                }
                 label(ui, r.left_bottom() - vec2(0., 31.), note, 14., MUTED);
                 let tip = "Retry deals the same cards on this line. Other lines and earlier solves are review only.";
                 label(ui, r.left_bottom() - vec2(0., 9.), tip, 14., MUTED);
@@ -258,8 +294,22 @@ impl History {
             (true, None) => ("Saved on this Mac", MINT),
             (false, _) => ("In memory only", MUTED),
         };
-        self.reset_scroll |= self.progress.tabs(ui, r);
-        heading(ui, at + vec2(413., 0.), mode, 14., color);
+        for (i, (tab, name)) in [
+            (Tab::Answers, "Answers"),
+            (Tab::Progress, "Progress"),
+            (Tab::Costs, "Costs"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let area = rect(r.left() + 196. + i as f32 * 105., r.top(), 99., 34.);
+            if select(ui, area, name, self.tab == tab) && self.tab != tab {
+                self.tab = tab;
+                self.reset_scroll = true;
+            }
+        }
+        heading(ui, info, mode, 14., color);
+        let info = info + vec2(144., 0.);
         if let Some(error) = journal.error {
             label(ui, info, error, 14., CORAL);
         } else {
@@ -267,7 +317,7 @@ impl History {
                 ui,
                 info,
                 format!(
-                    "Up to {LIMIT} recent answers across studies, including retries. Reset session keeps this list."
+                    "Up to {LIMIT} answers. Retries count separately. Reset session keeps history."
                 ),
                 14.,
                 MUTED,
@@ -336,28 +386,30 @@ impl History {
         }
         let height = if list.height() < 320. { 48. } else { 52. };
         scroll.show_rows(&mut child, height, rows.len(), |ui, visible| {
+            if self.tab == Tab::Costs && ui.is_enabled() {
+                let step = height + ui.spacing().item_spacing.y;
+                let page = (list.height() / step).floor() * step;
+                match shortcut(ui) {
+                    Some(Key::PageDown) => ui.scroll_with_delta(vec2(0., -page)),
+                    Some(Key::PageUp) => ui.scroll_with_delta(vec2(0., page)),
+                    _ => {}
+                }
+            }
             for &(i, a) in &rows[visible] {
                 let (_, row) = ui.allocate_space(vec2(list.width() - 10., height));
                 let y = row.center().y;
                 ui.painter().rect_filled(row, 8, WELL);
-                let street = ["Flop", "Turn", "River"][a.board.len() - 3];
-                heading(ui, pos2(x, y - 10.), street, 15., TEXT);
-                label(
-                    ui,
-                    pos2(x, y + 10.),
-                    if a.ip {
-                        "In position"
-                    } else {
-                        "Out of position"
-                    },
-                    13.,
-                    MUTED,
-                );
+                heading(ui, pos2(x, y - 10.), a.street(), 15., TEXT);
+                label(ui, pos2(x, y + 10.), a.position(), 13., MUTED);
                 for (j, c) in a.board.iter().enumerate() {
                     card(ui, rect(x + 104. + j as f32 * 29., y - 18., 25., 35.), *c);
                 }
                 combo(ui, rect(x + 285., y - 16., 64., 32.), a.hand);
-                let choice = a.choice_label();
+                let choice = if self.tab == Tab::Costs {
+                    a.choice.clone()
+                } else {
+                    a.choice_label()
+                };
                 ui.painter().text(
                     pos2(x + 388., y),
                     Align2::LEFT_CENTER,
@@ -403,10 +455,27 @@ impl History {
 
 #[derive(Default)]
 struct Stats {
+    count: usize,
     graded: usize,
     total: f64,
 }
 impl Stats {
+    fn add(&mut self, grade: Grade) {
+        self.count += 1;
+        if let Some(loss) = grade.loss() {
+            self.graded += 1;
+            self.total += f64::from(loss);
+        }
+    }
+
+    fn sum(&self) -> String {
+        if self.graded == 0 {
+            "—".into()
+        } else {
+            format!("{} bb", bb(self.total))
+        }
+    }
+
     fn avg(&self) -> String {
         if self.graded == 0 {
             "—".into()
@@ -419,18 +488,9 @@ fn summary(ui: &Ui, r: Rect, rows: &[(usize, &Answer)]) {
     let mut seats = [Stats::default(), Stats::default()];
     let mut all = Stats::default();
     for &(_, a) in rows {
-        if let Some(loss) = a.grade.loss() {
-            for stat in [&mut all, &mut seats[usize::from(a.ip)]] {
-                stat.graded += 1;
-                stat.total += f64::from(loss);
-            }
-        }
+        all.add(a.grade);
+        seats[usize::from(a.ip)].add(a.grade);
     }
-    let total = if all.graded == 0 {
-        "—".into()
-    } else {
-        format!("{} bb", bb(all.total))
-    };
     let items = [
         ("Graded", format!("{} of {}", all.graded, rows.len()), MINT),
         (
@@ -438,7 +498,7 @@ fn summary(ui: &Ui, r: Rect, rows: &[(usize, &Answer)]) {
             (rows.len() - all.graded).to_string(),
             if rows.len() > all.graded { GOLD } else { TEXT },
         ),
-        ("Total EV loss", total, TEXT),
+        ("Total EV loss", all.sum(), TEXT),
         ("Per graded answer", all.avg(), TEXT),
     ];
     let w = (r.width() + 10.) / 4.;
@@ -474,4 +534,33 @@ fn summary(ui: &Ui, r: Rect, rows: &[(usize, &Answer)]) {
     }
     ui.painter()
         .hline(r.x_range(), r.top() + 230., Stroke::new(1., LINE));
+}
+
+fn select(ui: &Ui, r: Rect, name: &str, selected: bool) -> bool {
+    let response = hit(ui, r, ("history", name));
+    response
+        .widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), selected, name));
+    ui.painter().rect_filled(r, 7, WELL);
+    highlight(ui, r, &response, selected);
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        name,
+        bold(14.),
+        if selected { MINT } else { TEXT },
+    );
+    response.clicked()
+}
+
+fn highlight(ui: &Ui, r: Rect, response: &Response, selected: bool) {
+    if selected {
+        ui.painter().rect_filled(r, 7, rgb(26, 55, 60));
+    }
+    if response.has_focus() {
+        outline(ui, r, 7, TEXT);
+    } else if selected {
+        outline(ui, r, 7, MINT);
+    } else if response.hovered() {
+        outline(ui, r, 7, MUTED);
+    }
 }

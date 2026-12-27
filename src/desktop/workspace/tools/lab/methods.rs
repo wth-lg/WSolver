@@ -105,7 +105,7 @@ impl Methods {
 }
 
 impl Lab {
-    pub(super) fn method_results(&self, ui: &mut Ui, area: Rect) {
+    pub(super) fn method_results(&mut self, ui: &mut Ui, area: Rect) {
         panel(ui, area);
         let r = area.shrink(18.);
         let p = r.min;
@@ -116,9 +116,7 @@ impl Lab {
             paragraph(ui, r.with_min_y(p.y + 50.), error, CORAL);
             return;
         }
-        let status = if self.job.as_ref().is_some_and(Job::stopping) {
-            "Stopping…"
-        } else if self.job.is_some() {
+        let status = if self.job.is_some() {
             match runs.iter().filter(|run| run.started.is_some()).count() {
                 0 => "Preparing…",
                 1 => "Running 1 of 2",
@@ -169,12 +167,7 @@ impl Lab {
             }
             return;
         }
-        let rounds = runs
-            .iter()
-            .filter_map(|v| v.points.last())
-            .map(|v| v.iterations)
-            .max();
-        let Some(rounds) = rounds else {
+        if runs.iter().all(|run| run.points.is_empty()) {
             label(
                 ui,
                 p + vec2(0., 255.),
@@ -183,7 +176,7 @@ impl Lab {
                 MUTED,
             );
             return;
-        };
+        }
         let target = self.trace.target;
         let chart = rect(
             p.x,
@@ -193,8 +186,8 @@ impl Lab {
         );
         label(
             ui,
-            pos2(p.x, p.y + 242.),
-            format!("Gap by round  ·  log scale  ·  through round {rounds}"),
+            pos2(p.x + 148., p.y + 242.),
+            "Gap by round  ·  log axes",
             14.,
             MUTED,
         );
@@ -205,8 +198,27 @@ impl Lab {
             14.,
             GOLD,
         );
-        results::plot(ui, chart, runs, target.into());
-        openings(ui, r.with_min_y(chart.bottom() + 13.), names, runs);
+        self.preview(ui, chart);
+        openings(
+            ui,
+            r.with_min_y(chart.bottom() + 13.),
+            names,
+            &self.trace.runs,
+        );
+    }
+}
+
+pub(super) fn status(run: &Run) -> (&'static str, Color32) {
+    match &run.finished {
+        Some((_, Ok(result))) => match result.stop {
+            Stop::Target => ("Target met", MINT),
+            Stop::Iterations => ("Round limit · missed", GOLD),
+            Stop::Deadline => ("Time limit · missed", GOLD),
+        },
+        Some((_, Err(_))) => ("Failed", CORAL),
+        None if run.started.is_none() => ("Waiting", MUTED),
+        None if run.points.is_empty() => ("Preparing…", BLUE),
+        None => ("Training", BLUE),
     }
 }
 
@@ -222,17 +234,7 @@ fn column(ui: &Ui, r: Rect, method: Method, run: &Run, i: usize) {
         18.,
         color,
     );
-    let (status, tint) = match &run.finished {
-        Some((_, Ok(result))) => match result.stop {
-            Stop::Target => ("Target met", MINT),
-            Stop::Iterations => ("Round limit · missed", GOLD),
-            Stop::Deadline => ("Time limit · missed", GOLD),
-        },
-        Some((_, Err(_))) => ("Failed", CORAL),
-        None if run.started.is_none() => ("Waiting", MUTED),
-        None if run.points.is_empty() => ("Preparing…", BLUE),
-        None => ("Training", BLUE),
-    };
+    let (status, tint) = status(run);
     right(ui, r.right_top() + vec2(0., 10.), status, 14., tint);
     let Some(start) = run.started else {
         paragraph(
