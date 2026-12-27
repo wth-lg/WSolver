@@ -240,13 +240,14 @@ fn question(ui: &Ui, r: Rect, answer: &mut Option<Answer>) {
     paragraph(ui, r.with_min_y(p.y + 311.), text, TEXT);
 }
 
+fn pair(a: &str, b: &str) -> [Card; 2] {
+    [a, b].map(|s| parse_card(s).expect("lesson card"))
+}
+
 pub(in crate::desktop) fn cards() -> (&'static [Card], [Card; 2]) {
     static BOARD: std::sync::LazyLock<Vec<Card>> =
         std::sync::LazyLock::new(|| (CATCH.spot)().cards().expect("lesson board"));
-    (
-        &BOARD,
-        ["Qd", "Qc"].map(|s| parse_card(s).expect("lesson card")),
-    )
+    (&BOARD, pair("Qd", "Qc"))
 }
 
 fn table(ui: &Ui, r: Rect) {
@@ -270,7 +271,6 @@ fn table(ui: &Ui, r: Rect) {
             card(ui, rect(start + i as f32 * 52., y + top, 44., 60.), c);
         }
     };
-    let pair = |a: &str, b: &str| [a, b].map(|s| parse_card(s).expect("lesson card"));
     center(22., "Opponent  ·  bets 10 bb", TEXT);
     cards(x - 77., 42., &pair("Kh", "Ks"));
     cards(x + 77., 42., &pair("3d", "3s"));

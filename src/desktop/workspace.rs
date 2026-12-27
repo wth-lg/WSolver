@@ -128,7 +128,8 @@ impl Workspace {
         } else {
             MUTED
         };
-        heading(ui, pos2(r.left() + 67., y + 13.), "Home", 12., color);
+        icon(p, pos2(r.left() + 73., y + 13.), Page::Home, color);
+        heading(ui, pos2(r.left() + 84., y + 13.), "Home", 12., color);
         p.vline(r.left() + 174., y - 12. ..=y + 12., Stroke::new(1., LINE));
         p.hline(r.x_range(), r.bottom() - 3., Stroke::new(1., LINE));
         let playable = playable(state);
@@ -263,7 +264,17 @@ fn icon(p: &Painter, center: Pos2, page: Page, color: Color32) {
                 p.rect_filled(rect(at(x, 8.).x - 2., at(x, 8.).y - h, 4., h), 1, color);
             }
         }
-        Page::Home | Page::Study => {
+        Page::Home => {
+            p.add(Shape::line(
+                vec![at(-6., 0.), at(0., -5.), at(6., 0.)],
+                line,
+            ));
+            p.add(Shape::line(
+                vec![at(-4., -1.), at(-4., 5.), at(4., 5.), at(4., -1.)],
+                line,
+            ));
+        }
+        Page::Study => {
             for x in [-5., 5.] {
                 for y in [-5., 5.] {
                     p.rect_stroke(

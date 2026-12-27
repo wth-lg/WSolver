@@ -19,7 +19,7 @@ pub(super) fn show(
     let feature = top.with_max_x(study.left() - gap);
     let start = lesson(ui, feature);
     let resume = current(ui, study, setup, state);
-    let page = shortcuts(ui, links, playable(state));
+    let page = shortcuts(ui, links, state);
     (page.or(resume.then_some(Page::Study)), start)
 }
 
@@ -55,12 +55,9 @@ fn lesson(ui: &Ui, r: Rect) -> bool {
     };
     copy(
         -40.,
-        "You hold two queens. Your opponent bets 10 big blinds into a pot of 10.",
+        "You hold two queens. A bet of 10 big blinds (bb) doubles the pot to 20.",
     );
-    copy(
-        24.,
-        "How often do you need to win to make the call worth it?",
-    );
+    copy(24., "How often must you win to break even on a call?");
     let cta = Rect::from_center_size(pos2(x + 85., y + 119. * scale), vec2(170., 48.));
     let action = hit(ui, cta, "start lesson");
     action.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Start lesson"));
@@ -95,11 +92,21 @@ fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State) -> bool {
     let x = inner.left();
     let y = inner.top();
     let w = inner.width();
-    let cards = setup.cards().unwrap_or_default();
+    let draft;
+    let cards = if let State::Ready(session) = state {
+        &session.study.board
+    } else {
+        draft = setup.cards().unwrap_or_default();
+        &draft
+    };
     heading(ui, pos2(x, y + 13.), "Current study", 22., TEXT);
-    if let Some(street) = ["Flop", "Turn", "River"].get(cards.len().wrapping_sub(3)) {
-        right(ui, pos2(inner.right(), y + 13.), street, 15., MINT);
-    }
+    let street = match cards.len() {
+        3 => "Flop",
+        4 => "Turn",
+        5 => "River",
+        _ => "Draft",
+    };
+    right(ui, pos2(inner.right(), y + 13.), street, 15., MINT);
     let cw = ((w - 28.) / 5.).min(inner.height() * 0.16);
     let h = cw * 1.33;
     let top = y + inner.height() * 0.145;
@@ -113,7 +120,6 @@ fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State) -> bool {
     }
     let note = pos2(x, top + h + 35.);
     let button_area = inner.with_min_y(inner.bottom() - 44.);
-    let details = rect(x - 6., button_area.top() - 65., 208., 44.);
     let message = match state {
         State::Ready(session) => {
             let node = session.current();
@@ -125,10 +131,12 @@ fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State) -> bool {
             } else {
                 amounts
             };
-            let text = ui
-                .painter()
-                .layout(line, FontId::proportional(14.), MUTED, w);
-            ui.painter().galley(note + vec2(0., 16.), text, MUTED);
+            let mut summary = text::LayoutJob::simple(line, FontId::proportional(14.), MUTED, w);
+            summary.wrap.max_rows = 2;
+            let p = ui.painter();
+            p.galley(note + vec2(0., 16.), p.layout_job(summary), MUTED);
+            let details = rect(x, button_area.top() - 60., w, 44.);
+            p.rect_filled(details, 8, WELL);
             status(ui, details, state);
             "Resume Study"
         }
@@ -168,7 +176,8 @@ fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State) -> bool {
     button(ui, button_area, message, None)
 }
 
-fn shortcuts(ui: &Ui, r: Rect, practice: bool) -> Option<Page> {
+fn shortcuts(ui: &Ui, r: Rect, state: &State) -> Option<Page> {
+    let practice = playable(state);
     let p = ui.painter();
     let y = r.top() - 24.;
     heading(ui, pos2(r.left(), y), "Explore", 19., TEXT);
@@ -177,10 +186,12 @@ fn shortcuts(ui: &Ui, r: Rect, practice: bool) -> Option<Page> {
         (
             Page::Practice,
             "Practice a hand",
-            if practice {
-                "Try a decision from your current study."
+            if !practice {
+                "Solve a spot to try a decision here."
+            } else if matches!(state, State::Ready(s) if s.study.stopped != Stop::Target) {
+                "Try this provisional result without a grade."
             } else {
-                "Available after solving a spot with live hands."
+                "Try a decision from your current study."
             },
             MINT,
         ),
