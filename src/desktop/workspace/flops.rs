@@ -53,6 +53,7 @@ struct Data {
     copied: bool,
     catalog: Catalog,
     details: String,
+    ranges: [String; 2],
     hits: filters::Hits,
 }
 
@@ -76,11 +77,12 @@ impl Data {
                 .join("  ·  "))
         };
         let details = format!(
-            "Pot {} bb   ·   Stack {} bb\nOOP: {}\nIP after check: {}\n{} iterations   ·   {} s   ·   {} MiB\n{} threads   ·   Target {}% pot",
+            "Pot {} bb   ·   Stack {} bb\nOOP   {}\nIP after check   {}\nRaise cap   {}\n{} iterations   ·   {} s   ·   {} MiB\n{} threads   ·   Target {}% pot",
             chips(s.pot),
             chips(s.stack),
             opening(&[])?,
             opening(&["check"])?,
+            s.raise_cap,
             s.max_iterations,
             setup.limits.max_seconds,
             s.max_memory_mb,
@@ -90,7 +92,17 @@ impl Data {
         let catalog =
             flops::calculate([&setup.oop, &setup.ip], s.threads, cancel)?.ok_or("Cancelled")?;
         let hits = filters::Filters::default().apply(&catalog);
+        // Bound layout, including pasted blank lines. Study and Copy use the original text.
+        let ranges = [&setup.oop, &setup.ip].map(|text| {
+            let mut chars = text.split_whitespace().flat_map(|w| w.chars().chain([' ']));
+            let mut preview: String = chars.by_ref().take(160).collect();
+            if chars.next().is_some() {
+                preview.push('…');
+            }
+            preview
+        });
         Ok(Self {
+            ranges,
             setup,
             copied,
             catalog,
@@ -240,36 +252,34 @@ fn source(ui: &Ui, r: Rect, data: &Data) {
     };
     heading(ui, p + vec2(0., 12.), title, 18., TEXT);
     let b = hit(ui, rect(r.right() - 72., p.y, 72., 25.), "flop details");
-    ui.painter()
-        .rect_filled(b.rect, 6, if b.hovered() { LINE } else { WELL });
+    ui.painter().rect_filled(
+        b.rect,
+        6,
+        if b.hovered() || b.has_focus() {
+            LINE
+        } else {
+            WELL
+        },
+    );
     let at = b.rect.left_center() + vec2(11., 0.);
     heading(ui, at, "Details", 13., MINT);
-    Popup::menu(&b).show(|ui| {
+    let frame = Frame::popup(ui.style()).fill(PANEL).inner_margin(12);
+    Popup::menu(&b).frame(frame).show(|ui| {
         ui.set_width(290.);
-        ui.label(RichText::new("Flop model").color(MINT).strong());
+        ui.label(RichText::new("Flop model  ·  bb").color(MINT).strong());
         ui.label(&data.details);
-        for (title, text) in [("Copy OOP range", &s.oop), ("Copy IP range", &s.ip)] {
-            if text.len() > 28 {
-                let preview: String = text.chars().take(160).collect();
-                let more = if preview.len() < text.len() {
-                    "…"
-                } else {
-                    ""
-                };
-                ui.label(format!("{preview}{more}"));
-            }
-            if ui.button(title).clicked() {
+        for (i, text) in [&s.oop, &s.ip].into_iter().enumerate() {
+            ui.separator();
+            let title = ["Copy OOP range", "Copy IP range"][i];
+            if ui.button(RichText::new(title).color(MINT)).clicked() {
                 ui.ctx().copy_text(text.clone());
             }
+            ui.label(data.ranges[i].trim_end());
         }
     });
     let draw = |at: Pos2, text: &str, color| {
-        let mut preview = text.chars().take(48).collect::<String>();
-        if preview.len() < text.len() {
-            preview.push('…');
-        }
         let font = FontId::proportional(14.);
-        let mut job = text::LayoutJob::simple_singleline(preview, font, color);
+        let mut job = text::LayoutJob::simple_singleline(text.into(), font, color);
         job.wrap = epaint::text::TextWrapping::truncate_at_width(r.right() - at.x);
         let g = ui.painter().layout_job(job);
         ui.painter()
@@ -277,10 +287,10 @@ fn source(ui: &Ui, r: Rect, data: &Data) {
     };
     let summary = data.details.lines().next().unwrap_or_default();
     draw(p + vec2(0., 40.), summary, MUTED);
-    for (i, (name, text)) in [("OOP", &s.oop), ("IP", &s.ip)].into_iter().enumerate() {
+    for (i, name) in ["OOP", "IP"].into_iter().enumerate() {
         let at = p + vec2(0., 69. + i as f32 * 24.);
         heading(ui, at, name, 12., if i == 0 { MINT } else { BLUE });
-        draw(at + vec2(44., 0.), text, TEXT);
+        draw(at + vec2(44., 0.), data.ranges[i].trim_end(), TEXT);
     }
     ui.painter()
         .hline(r.x_range(), p.y + 117., Stroke::new(1., LINE));
