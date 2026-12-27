@@ -1,4 +1,4 @@
-mod first;
+pub(super) mod first;
 
 use super::{model::Setup, paint::*, saved::Shelf};
 use eframe::egui::*;
@@ -12,7 +12,15 @@ pub struct Lesson {
     spot: fn() -> Setup,
 }
 
-static CATCH: Lesson = Lesson {
+impl Lesson {
+    pub(super) fn setup(&self) -> Setup {
+        let mut setup = (self.spot)();
+        setup.line = self.line.iter().map(|s| s.to_string()).collect();
+        setup
+    }
+}
+
+pub(super) static CATCH: Lesson = Lesson {
     title: "Catch a bluff",
     focus: "Face a pot-sized bet with queens. You beat a bluff but lose to a set. Compare calling and folding.",
     line: &["bet:10"],
@@ -84,11 +92,7 @@ pub fn show(
     let lesson = guides(ui, inner.with_max_x(split), busy);
     let saved = shelf.list(ui, inner.with_min_x(split + 22.), busy);
     lesson
-        .map(|guide| {
-            let mut setup = (guide.spot)();
-            setup.line = guide.line.iter().map(|s| s.to_string()).collect();
-            (setup, Some(guide))
-        })
+        .map(|guide| (guide.setup(), Some(guide)))
         .or_else(|| saved.map(|setup| (setup, None)))
 }
 
