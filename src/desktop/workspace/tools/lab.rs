@@ -1,4 +1,5 @@
 mod results;
+mod sizes;
 mod solve;
 
 use crate::desktop::{
@@ -16,6 +17,8 @@ const SCHEDULES: [Schedule; 3] = [Schedule::Stock, Schedule::Hs15, Schedule::Hs3
 #[derive(Default)]
 pub(super) struct Lab {
     draft: Draft,
+    comparing: bool,
+    sizes: sizes::Comparison,
     schedule: usize,
     share: bool,
     job: Option<Job>,
@@ -29,6 +32,11 @@ pub(super) struct Lab {
 
 impl Lab {
     fn reset(&mut self) {
+        self.sizes.clear();
+        self.clear_result();
+    }
+
+    fn clear_result(&mut self) {
         self.result = None;
         self.trace = Trace::default();
         self.error = None;
@@ -37,7 +45,10 @@ impl Lab {
     }
 
     fn start(&mut self, job: Result<Job, String>) {
-        self.reset();
+        self.clear_result();
+        if self.comparing {
+            self.sizes.clear();
+        }
         match job {
             Ok(job) => self.job = Some(job),
             Err(e) => self.error = Some(e),
@@ -53,6 +64,7 @@ impl Lab {
                 match reply {
                     Ok(Reply::Copy(draft)) => self.draft = draft,
                     Ok(Reply::Solved(report)) => self.result = Some(report),
+                    Ok(Reply::Compared(report)) => self.sizes.report = Some(report),
                     Err(e) => self.error = Some(e),
                 }
             } else {
@@ -67,6 +79,8 @@ impl Lab {
             form.disable();
         }
         self.controls(&mut form, r, study);
+        let output = body.with_min_x(left.right() + 14.);
+        let enter = self.comparing && self.size_controls(ui, output);
         let run = r.with_min_y(r.bottom() - 42.);
         if let Some(job) = &self.job {
             let action = if job.stopping() {
@@ -77,13 +91,40 @@ impl Lab {
             if button(ui, run, action, Some(CORAL)) {
                 job.stop();
             }
-        } else if button(ui, run, "Run solver", Some(MINT)) {
-            self.start(self.draft.configured().and_then(|spot| {
-                Job::solve(ui.ctx().clone(), spot, SCHEDULES[self.schedule], self.share)
-            }));
-            ui.ctx().request_repaint();
+        } else {
+            let (start, switch) = if self.comparing {
+                ("Run comparison", "Single solve")
+            } else {
+                ("Run solver", "Compare sizes")
+            };
+            let split = run.center().x;
+            if button(ui, run.with_min_x(split + 4.), switch, None) {
+                self.clear_result();
+                self.comparing = !self.comparing;
+                if let Some(original) = self.sizes.original.take() {
+                    self.draft = original;
+                }
+                ui.ctx().request_discard("Switch lab mode");
+                return;
+            }
+            if button(ui, run.with_max_x(split - 4.), start, Some(MINT)) || enter {
+                let schedule = SCHEDULES[self.schedule];
+                self.start(self.draft.configured().and_then(|spot| {
+                    let ctx = ui.ctx().clone();
+                    if self.comparing {
+                        self.sizes.run(ctx, spot, schedule, self.share)
+                    } else {
+                        Job::solve(ctx, spot, schedule, self.share)
+                    }
+                }));
+                ui.ctx().request_repaint();
+            }
         }
-        self.results(ui, body.with_min_x(left.right() + 14.));
+        if self.comparing {
+            self.size_results(ui, output);
+        } else {
+            self.results(ui, output);
+        }
         if self.details {
             self.details = self.model_details(ui.ctx());
         }
@@ -99,6 +140,7 @@ impl Lab {
         let copy = rect(r.right() - 192., p.y, 101., 28.);
         let copied = self.draft.source.starts_with("Study");
         if button(ui, copy, "Copy Study", copied.then_some(BLUE)) {
+            self.reset();
             self.start(Job::copy(ui.ctx().clone(), study));
             ui.ctx().request_discard("Copy Study setup");
             return;
@@ -186,7 +228,7 @@ impl Lab {
             }
         }
         let limits = format!(
-            "{} s limit   ·   Thread limit  {}",
+            "{} s per solve   ·   Thread limit  {}",
             s.max_seconds.unwrap_or(60.),
             s.threads
         );
