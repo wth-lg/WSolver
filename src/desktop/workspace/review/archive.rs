@@ -252,7 +252,7 @@ impl Copies {
             Choice::Open(i) => (
                 i,
                 "Open this copy?",
-                "This replaces your open list and clears the session queue. Any unsaved notes and tags will be lost.",
+                "This replaces your list and clears unsaved notes, tags, queued decisions and grades, including any work in progress.",
                 "Open copy",
                 MINT,
             ),
@@ -286,7 +286,9 @@ impl Copies {
             match choice {
                 Choice::Open(_) => {
                     let (text, records, marks) = entry.open()?.restore()?;
-                    table.install(Source::Imported, text, records, marks);
+                    let mut filter = filter::Filter::load(&records);
+                    filter.marks = marks;
+                    table.install(Source::Imported, text, records, filter);
                     return Ok(true);
                 }
                 Choice::Remove(_) => {

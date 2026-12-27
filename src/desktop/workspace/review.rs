@@ -49,7 +49,7 @@ pub struct Table {
     draft: Option<import::Draft>,
     editor: Option<annotations::Editor>,
     copies: Option<archive::Copies>,
-    pending: Option<(Source, String)>,
+    pending: Option<Box<import::Pending>>,
     reveal: bool,
 }
 
@@ -71,25 +71,8 @@ impl Table {
             pending: None,
             reveal: false,
         };
-        table.load(Source::Examples, EXAMPLES);
+        table.load(Source::Examples, EXAMPLES.to_owned(), false);
         table
-    }
-
-    fn load(&mut self, source: Source, text: &str) {
-        if !self.filter.marks.rows.is_empty() {
-            self.pending = Some((source, text.to_owned()));
-            return;
-        }
-        self.replace(source, text);
-    }
-
-    fn replace(&mut self, source: Source, text: &str) {
-        self.install(
-            source,
-            text.to_owned(),
-            history::replay(text),
-            Default::default(),
-        );
     }
 
     fn install(
@@ -97,14 +80,13 @@ impl Table {
         source: Source,
         text: String,
         records: Vec<Record>,
-        marks: annotations::Book,
+        filter: filter::Filter,
     ) {
         self.source = source;
         self.text = text;
         self.queue.reset();
         self.hands = records.into();
-        self.filter = filter::Filter::load(&self.hands);
-        self.filter.marks = marks;
+        self.filter = filter;
         self.first();
     }
 
@@ -148,12 +130,13 @@ impl Table {
         bar: Rect,
         study_busy: bool,
     ) -> Option<(Setup, Focus)> {
-        self.import(ui, bar);
+        if self.confirm_replace(ui.ctx()) {
+            return None;
+        }
+        let imported = self.import(ui, bar);
         self.session(ui, bar);
-        // A rejected drop opens the import dialog even with filters open.
         if self.draft.is_some() {
             self.filter.dismiss();
-            self.results = None;
         }
         let left = body.with_max_x(body.left() + (body.width() * 0.207).clamp(211., 270.));
         let right = body.with_min_x(body.right() - (body.width() * 0.328).clamp(330., 410.));
@@ -161,11 +144,29 @@ impl Table {
             .with_min_x(left.right() + gap)
             .with_max_x(right.left() - gap);
         panel(ui, left);
-        self.list(ui, left.shrink(14.));
+        let source = self.list(ui, left.shrink(14.));
         self.saved_copies(ui.ctx());
         self.edit_notes(ui.ctx());
-        self.confirm_replace(ui.ctx());
         self.show_results(ui.ctx());
+        // The grader returns a Study offer for every graded decision, even
+        // when its particular setup can't be opened in Study.
+        let offer = self.decision(ui, body, center, right);
+        let graded = offer.is_some();
+        let transfer = offer.and_then(|o| o.show(ui, right.shrink(16.), study_busy));
+        if let Some((source, text)) = imported.map(|s| (Source::Imported, s)).or(source) {
+            self.load(source, text, graded);
+            ui.ctx().request_discard("Review hand list changed");
+        }
+        transfer
+    }
+
+    fn decision(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        center: Rect,
+        right: Rect,
+    ) -> Option<&mut study::Offer> {
         if self.filter.hits.is_empty() {
             let r = body.with_min_x(center.left());
             panel(ui, r);
@@ -241,10 +242,9 @@ impl Table {
             ui.ctx().request_repaint();
         }
         panel(ui, right);
-        let area = right.shrink(16.);
-        let offer = self.grade.show(
+        self.grade.show(
             ui,
-            area,
+            right.shrink(16.),
             hand,
             review,
             filter::Hit {
@@ -252,11 +252,10 @@ impl Table {
                 cursor: self.cursor,
             },
             &mut self.queue,
-        )?;
-        offer.show(ui, area, study_busy)
+        )
     }
 
-    fn list(&mut self, ui: &mut Ui, r: Rect) {
+    fn list(&mut self, ui: &mut Ui, r: Rect) -> Option<(Source, String)> {
         let imported = self.source == Source::Imported;
         let (top, changed) = self.filter.header(ui, r, &self.hands, imported);
         if changed {
@@ -394,8 +393,9 @@ impl Table {
         ) {
             self.copies = Some(archive::Copies::new());
         }
+        let mut next = None;
         if imported && button(ui, rect(x + w + 6., y - 5., w, 32.), "Clear import", None) {
-            self.load(Source::Examples, EXAMPLES);
+            next = Some((Source::Examples, EXAMPLES.to_owned()));
         }
         for (i, (source, name, text)) in [
             (Source::Examples, "Examples", EXAMPLES),
@@ -410,7 +410,7 @@ impl Table {
                 name,
                 (self.source == source).then_some(MINT),
             ) {
-                self.load(source, text);
+                next = Some((source, text.to_owned()));
             }
         }
         paragraph(
@@ -419,6 +419,7 @@ impl Table {
             "Drop PokerStars or PokerCraft text. USD cash only, up to 1 MiB.",
             MUTED,
         );
+        next
     }
 }
 
