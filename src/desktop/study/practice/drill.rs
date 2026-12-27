@@ -83,7 +83,35 @@ pub(super) struct Drill {
     paused: Option<Deal>,
 }
 
+impl Session {
+    pub(in crate::desktop) fn saved_drill(study: Study) -> Result<Self, String> {
+        let focus = Focus {
+            current: true,
+            ..Focus::default()
+        };
+        let (drill, deal) = Drill::start(focus, &study, study.entry).ok_or(
+            "No playable hands reach this saved decision. Reopen and try an earlier step.",
+        )?;
+        let mut session = Self::new(study, None);
+        session.practice.drill = Some(drill);
+        session.practice.deal = Some(deal);
+        Ok(session)
+    }
+}
+
 impl Drill {
+    fn start(focus: Focus, study: &Study, current: usize) -> Option<(Self, Deal)> {
+        let (node, hand) = focus.draw(study, current, random_unit())?;
+        let set = Self {
+            focus,
+            node,
+            number: 1,
+            grades: vec![],
+            paused: None,
+        };
+        Some((set, Deal::new(hand)))
+    }
+
     pub(super) fn progress(&self, ui: &Ui, at: Pos2) {
         let text = format!("Question {} of {}", self.number, self.focus.size);
         heading(ui, at, text, 16., TEXT);
@@ -150,16 +178,10 @@ impl Practice {
         let modal = panel::show(ui, study, current, dialog, self.drill.as_ref());
         let focus = dialog.focus;
         if modal.inner
-            && let Some((node, hand)) = focus.draw(study, current, random_unit())
+            && let Some((drill, deal)) = Drill::start(focus, study, current)
         {
-            self.drill = Some(Drill {
-                focus,
-                node,
-                number: 1,
-                grades: vec![],
-                paused: None,
-            });
-            self.deal = Some(Deal::new(hand));
+            self.drill = Some(drill);
+            self.deal = Some(deal);
         } else if modal.should_close() {
             if dialog.presets.back() {
                 return;
