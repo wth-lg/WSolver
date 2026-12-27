@@ -1,3 +1,4 @@
+mod simplify;
 mod table;
 
 use super::*;
@@ -5,18 +6,29 @@ use results::number;
 use wsolver::{
     Spot, Stop,
     postflop::sharing::Mode,
-    reports::sizes::{Issue, MAX_SIZES, Options, Report, Row, Seat, Verdict},
+    reports::sizes::{Issue, MAX_SIZES, Options, Report, Row, Seat, Simplification, Verdict},
 };
 
 const SAMPLE: &str = "50, 150, 285, 300";
 const FIELD: &str = "Opening percentages";
+const LOSS: &str = "Maximum loss";
+const TIME: &str = "Total seconds";
+
+pub(super) enum Output {
+    Comparison(Report<Method>),
+    Advice(Simplification<Method>),
+}
 
 pub(super) struct Comparison {
     seat: Seat,
     input: String,
-    pub report: Option<Report<Method>>,
+    pub simplify: bool,
+    loss: String,
+    seconds: String,
+    page: usize,
+    pub report: Option<Output>,
     pub original: Option<Draft>,
-    detail: Option<usize>,
+    pub detail: Option<usize>,
 }
 
 impl Default for Comparison {
@@ -24,6 +36,10 @@ impl Default for Comparison {
         Self {
             seat: Seat::Oop,
             input: SAMPLE.into(),
+            simplify: false,
+            loss: "0.1".into(),
+            seconds: Options::default().max_seconds.to_string(),
+            page: 0,
             report: None,
             original: None,
             detail: None,
@@ -33,9 +49,14 @@ impl Default for Comparison {
 
 impl Comparison {
     pub fn clear(&mut self) {
+        self.invalidate();
+        self.original = None;
+    }
+
+    pub fn invalidate(&mut self) {
         self.report = None;
         self.detail = None;
-        self.original = None;
+        self.page = 0;
     }
 
     pub fn run(
@@ -45,6 +66,28 @@ impl Comparison {
         schedule: Method,
         share: bool,
     ) -> Result<Job, String> {
+        let mut options = Options {
+            schedule,
+            sharing: if share { Mode::Suits } else { Mode::Physical },
+            max_seconds: Options::default().max_seconds,
+        };
+        if self.simplify {
+            let loss = self
+                .loss
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite() && *n >= 0.)
+                .ok_or("Enter a maximum loss in bb of 0 or more, such as 0.1.")?;
+            options.max_seconds = self
+                .seconds
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| *n > 0. && *n <= options.max_seconds)
+                .ok_or("Choose a total time above 0 and up to 60 seconds.")?;
+            return Job::simplify(ctx, spot, self.seat, loss, options);
+        }
         let percentages = self
             .input
             .split(',')
@@ -63,18 +106,7 @@ impl Comparison {
         if percentages.len() > MAX_SIZES {
             return Err(format!("Compare up to {MAX_SIZES} sizes at once."));
         }
-        let sharing = if share { Mode::Suits } else { Mode::Physical };
-        Job::compare(
-            ctx,
-            spot,
-            self.seat,
-            percentages,
-            Options {
-                schedule,
-                sharing,
-                max_seconds: Options::default().max_seconds,
-            },
-        )
+        Job::compare(ctx, spot, self.seat, percentages, options)
     }
 }
 
@@ -84,28 +116,26 @@ impl Lab {
         let r = area.shrink(18.);
         let p = r.min;
         let mut form = ui.new_child(UiBuilder::new().max_rect(r));
-        if self.job.is_some() {
+        if self.job.is_some() || self.details || self.sizes.detail.is_some() {
             form.disable();
         }
         let ui = &mut form;
-        heading(ui, p + vec2(0., 13.), "Compare sizes", 22., TEXT);
-        let total = Options::default().max_seconds;
-        right(
-            ui,
-            r.right_top() + vec2(0., 13.),
-            format!("{total} s total   ·   Values in bb"),
-            14.,
-            MUTED,
-        );
-        label(ui, p + vec2(0., 46.), "Opening seat", 14., MUTED);
-        label(
-            ui,
-            p + vec2(244., 46.),
-            format!("Bet sizes (% pot)   ·   Up to {MAX_SIZES}   ·   Enter to run"),
-            14.,
-            MUTED,
-        );
         let mut changed = false;
+        for (simple, x, title) in [(false, 0., "Compare sizes"), (true, 146., "Simplify sizes")] {
+            let active = self.sizes.simplify == simple;
+            if button(
+                ui,
+                rect(p.x + x, p.y - 3., 140., 32.),
+                title,
+                active.then_some(BLUE),
+            ) && !active
+            {
+                self.sizes.simplify = simple;
+                changed = true;
+            }
+        }
+        let simple = self.sizes.simplify;
+        label(ui, p + vec2(0., 46.), "Opening seat", 14., MUTED);
         let y = p.y + 60.;
         for (seat, name, x, w) in [
             (Seat::Oop, "OOP · first", 0., 97.),
@@ -118,36 +148,66 @@ impl Lab {
             }
         }
         let enter = ui.is_enabled()
-            && ui.memory(|m| m.has_focus(ui.make_persistent_id(FIELD)))
+            && ui.memory(|m| {
+                [FIELD, LOSS, TIME]
+                    .iter()
+                    .any(|name| m.has_focus(ui.make_persistent_id(*name)))
+            })
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-        let field = rect(p.x + 244., y, r.width() - 324., 34.);
-        changed |= fields::input(ui, field, FIELD, &mut self.sizes.input, false);
-        if button(ui, rect(r.right() - 73., y, 73., 34.), "Reset", None) {
-            self.sizes.input = SAMPLE.into();
-            changed = true;
+        if simple {
+            changed |= self.simplify_controls(ui, r);
+        } else {
+            let total = Options::default().max_seconds;
+            right(
+                ui,
+                r.right_top() + vec2(0., 13.),
+                format!("{total} s total   ·   Values in bb"),
+                14.,
+                MUTED,
+            );
+            label(
+                ui,
+                p + vec2(244., 46.),
+                format!("Bet sizes (% pot)   ·   Up to {MAX_SIZES}   ·   Enter to run"),
+                14.,
+                MUTED,
+            );
+            let field = rect(p.x + 244., y, r.width() - 324., 34.);
+            changed |= fields::input(ui, field, FIELD, &mut self.sizes.input, false);
+            if button(ui, rect(r.right() - 73., y, 73., 34.), "Reset", None) {
+                self.sizes.input = SAMPLE.into();
+                changed = true;
+            }
+            let fixed = if self.sizes.seat == Seat::Oop {
+                "IP"
+            } else {
+                "OOP"
+            };
+            let threshold = chips(self.draft.spot.allin_threshold * 100.);
+            label(
+                ui,
+                p + vec2(0., 116.),
+                format!(
+                    "{fixed} keeps its menu. Both players adapt. All-in threshold {threshold}% of stack."
+                ),
+                14.,
+                MUTED,
+            );
         }
         if changed {
             self.reset();
-            if self.sizes.input.len() > 128 {
-                self.sizes.input.clear();
-                self.error = Some("Use a shorter list. The pasted value was cleared.".into());
+            for field in [
+                &mut self.sizes.input,
+                &mut self.sizes.loss,
+                &mut self.sizes.seconds,
+            ] {
+                if field.len() > 128 {
+                    field.clear();
+                    self.error = Some("Use a shorter entry. The pasted value was cleared.".into());
+                }
             }
+            ui.ctx().request_discard("Changed size settings");
         }
-        let fixed = if self.sizes.seat == Seat::Oop {
-            "IP"
-        } else {
-            "OOP"
-        };
-        let threshold = chips(self.draft.spot.allin_threshold * 100.);
-        label(
-            ui,
-            p + vec2(0., 116.),
-            format!(
-                "{fixed} keeps its menu. Both players adapt. All-in threshold {threshold}% of stack."
-            ),
-            14.,
-            MUTED,
-        );
         ui.painter()
             .hline(r.x_range(), p.y + 136., Stroke::new(1., LINE));
         enter
@@ -184,9 +244,12 @@ impl Lab {
                 14.,
                 MUTED,
             );
-            for (i, check) in checks.iter().enumerate() {
-                let y = r.top() + 82. + i as f32 * 30.;
-                let request = if i == 0 {
+            let offset = checks.len().saturating_sub(9);
+            for (i, check) in checks.iter().enumerate().skip(offset) {
+                let y = r.top() + 82. + (i - offset) as f32 * 30.;
+                let request = if self.sizes.simplify {
+                    simplify::title(i)
+                } else if i == 0 {
                     "Current".into()
                 } else {
                     format!("Request {i}")
@@ -218,7 +281,11 @@ impl Lab {
                 );
             }
         } else if let Some(report) = &self.sizes.report {
-            if let Some(i) = table::show(ui, r, report) {
+            let selected = match report {
+                Output::Comparison(report) => table::show(ui, r, report),
+                Output::Advice(report) => simplify::show(ui, r, report, &mut self.sizes.page),
+            };
+            if let Some(i) = selected {
                 self.sizes.detail = Some(i);
             }
             if let Some(i) = self.sizes.detail {
@@ -227,12 +294,17 @@ impl Lab {
                     self.sizes.detail = None;
                 }
                 if use_row {
-                    let source = if report.seat == Seat::Oop {
-                        "OOP size test"
-                    } else {
-                        "IP size test"
+                    let (source, spot) = match report {
+                        Output::Comparison(report) => (
+                            ["OOP size test", "IP size test"][report.seat as usize],
+                            &report.rows[i].spot,
+                        ),
+                        Output::Advice(report) => (
+                            ["OOP menu test", "IP menu test"][report.seat as usize],
+                            &report.rows[i].spot,
+                        ),
                     };
-                    match Draft::new(source, report.rows[i].spot.clone()) {
+                    match Draft::new(source, spot.clone()) {
                         Ok(draft) => {
                             self.sizes.original = Some(std::mem::replace(&mut self.draft, draft));
                             self.view = View::Single;
@@ -258,7 +330,12 @@ impl Lab {
                     "Choose View on a measured row to see the exact bets and load them for a fresh single solve. Study stays unchanged.",
                 ),
             ];
-            for (i, (title, body)) in steps.into_iter().enumerate() {
+            let guide = if self.sizes.simplify {
+                simplify::GUIDE
+            } else {
+                steps
+            };
+            for (i, (title, body)) in guide.into_iter().enumerate() {
                 let y = r.top() + 20. + i as f32 * r.height() / 3.;
                 heading(
                     ui,
@@ -271,4 +348,36 @@ impl Lab {
             }
         }
     }
+}
+
+pub(super) fn preview(
+    tree: &wsolver::navigation::Tree,
+    cards: usize,
+) -> Result<[String; 2], String> {
+    use crate::desktop::model::display_chips;
+    use wsolver::navigation::{Decision, Kind};
+    let spot = tree.spot();
+    let (oop, ip) = match cards {
+        3 => (spot.flop.as_ref(), &spot.flop_ip),
+        4 => (spot.turn.as_ref(), &spot.turn_ip),
+        _ => (Some(&spot.river), &spot.river_ip),
+    };
+    let oop = oop.ok_or("Missing opening menu.")?;
+    let describe = |node: &Decision, fixed: bool| {
+        node.choices
+            .iter()
+            .map(|c| {
+                let mut label = action_with(&c.action, c.column, display_chips).0;
+                if c.action.kind == Kind::AllIn {
+                    label.push_str(if fixed { " (fixed)" } else { " (from bet)" });
+                }
+                label
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    Ok([
+        describe(&tree.decisions()[0], oop.allin),
+        describe(tree.decision(&["check"])?, ip.as_ref().unwrap_or(oop).allin),
+    ])
 }
