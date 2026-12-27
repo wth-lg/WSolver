@@ -27,50 +27,117 @@ fn read(path: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| regular.into())
 }
 
+pub(super) struct Pending {
+    source: Source,
+    text: String,
+    records: Vec<Record>,
+    filter: filter::Filter,
+    counts: String,
+    cleared: Option<String>,
+    refused_drop: bool,
+}
+
 impl Table {
-    pub(super) fn confirm_replace(&mut self, ctx: &Context) {
-        let Some((source, text)) = self.pending.take() else {
+    pub(super) fn load(&mut self, source: Source, text: String, graded: bool) {
+        let records = history::replay(&text);
+        let filter = filter::Filter::load(&records);
+        let mut cleared = Vec::new();
+        let marked = self.filter.marks.rows.len();
+        if marked > 0 {
+            cleared.push(format!("Notes and tags ({marked} marked)"));
+        }
+        if let Some(session) = self.queue.replacement_summary() {
+            cleared.push(session);
+        }
+        if graded {
+            cleared.push("Decision grade".into());
+        } else if self.grade.busy() {
+            cleared.push("Pending decision analysis".into());
+        }
+
+        // A fresh import can show the parser's rejected rows. Never displace
+        // an imported list or working session with only errors.
+        let rejected = records.iter().filter(|r| r.review.is_none()).count();
+        let replayed = records.len() - rejected;
+        if cleared.is_empty() && (replayed > 0 || self.source != Source::Imported) {
+            self.install(source, text, records, filter);
             return;
+        }
+        let duplicates = (0..records.len()).filter(|&i| filter.repeated(i)).count();
+        let usable = replayed - duplicates;
+        let counts = format!(
+            "Usable  {usable}    ·    Duplicates  {duplicates}    ·    Rejected  {rejected}"
+        );
+        self.pending = Some(Box::new(Pending {
+            source,
+            text,
+            records,
+            filter,
+            counts,
+            cleared: (usable > 0).then(|| cleared.join(" · ")),
+            refused_drop: false,
+        }));
+    }
+
+    pub(super) fn confirm_replace(&mut self, ctx: &Context) -> bool {
+        let Some(mut pending) = self.pending.take() else {
+            return false;
         };
-        let modal = Modal::new(Id::unique("replace marked list"))
+        pending.refused_drop |= ctx.input(|i| !i.raw.dropped_files.is_empty());
+        let modal = Modal::new(Id::unique("replace review list"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
-            .backdrop_color(Color32::from_black_alpha(185))
+            .backdrop_color(BG)
             .show(ctx, |ui| {
-                let (_, r) = ui.allocate_space(vec2(452., 152.));
-                heading(
-                    ui,
-                    r.min + vec2(0., 14.),
-                    "Replace this hand list?",
-                    22.,
-                    TEXT,
-                );
-                let n = self.filter.marks.rows.len();
-                let noun = if n == 1 { "hand" } else { "hands" };
-                let message = format!(
-                    "This clears your working notes and tags on {n} {noun} and resets the session queue. Saved copies stay on this Mac."
-                );
-                paragraph(ui, r.with_min_y(r.top() + 46.), message, TEXT);
+                let (_, r) = ui.allocate_space(vec2(482., 258.));
+                let title = if pending.cleared.is_some() {
+                    "Replace this hand list?"
+                } else {
+                    "No hands could be replayed"
+                };
+                heading(ui, r.min + vec2(0., 14.), title, 22., TEXT);
+                let source = match pending.source {
+                    Source::Examples => "Examples",
+                    Source::AllIns => "All-ins",
+                    Source::Imported => "Incoming hands",
+                };
+                label(ui, r.min + vec2(0., 55.), source, 14., MUTED);
+                heading(ui, r.min + vec2(0., 79.), &pending.counts, 16., MINT);
+                let (what, detail) = match &pending.cleared {
+                    Some(work) => ("Work that will be cleared", work.as_str()),
+                    None => ("Your current list is unchanged", "Include each complete English USD cash hand with its header and summary, then try again."),
+                };
+                label(ui, r.min + vec2(0., 117.), what, 14., MUTED);
+                paragraph(ui, r.with_min_y(r.top() + 133.), detail, TEXT);
+                let note = r.min + vec2(0., 190.);
+                if pending.refused_drop {
+                    label(ui, note, "Extra drop ignored. Finish here before dropping another file.", 14., GOLD);
+                } else if pending.cleared.is_some() {
+                    label(ui, note, "Saved copies stay on this Mac.", 14., MUTED);
+                }
                 let y = r.bottom() - 38.;
                 if button(ui, rect(r.left(), y, 154., 38.), "Keep current list", None) {
                     ui.close();
                 }
-                button(
-                    ui,
-                    rect(r.right() - 146., y, 146., 38.),
-                    "Replace list",
-                    Some(CORAL),
+                pending.cleared.is_some() && button(
+                    ui, rect(r.right() - 146., y, 146., 38.), "Replace list", Some(CORAL),
                 )
             });
         if modal.inner {
-            self.replace(source, &text);
+            self.install(
+                pending.source,
+                pending.text,
+                pending.records,
+                pending.filter,
+            );
         } else if !modal.should_close() {
-            self.pending = Some((source, text));
-            return;
+            self.pending = Some(pending);
+            return true;
         }
         ctx.request_discard("Review source choice");
+        true
     }
 
-    pub(super) fn import(&mut self, ui: &mut Ui, bar: Rect) {
+    pub(super) fn import(&mut self, ui: &mut Ui, bar: Rect) -> Option<String> {
         if button(
             ui,
             rect(bar.right() - 146., bar.center().y - 18., 126., 36.),
@@ -82,9 +149,9 @@ impl Table {
         if !self.reveal
             && self.copies.is_none()
             && self.editor.is_none()
-            && self.pending.is_none()
+            && self.results.is_none()
             && (self.draft.is_some()
-                || self.filter.marks.rows.is_empty()
+                || self.queue.accepts_drop()
                 || ui.memory(|m| m.top_modal_layer().is_none()))
             && let Some(result) = ui.input(|i| match i.raw.dropped_files.as_slice() {
                 [] => None,
@@ -95,7 +162,7 @@ impl Table {
             match result {
                 Ok(text) => {
                     self.draft = None;
-                    self.load(Source::Imported, &text);
+                    return Some(text);
                 }
                 Err(error) => {
                     self.draft = Some(Draft {
@@ -105,7 +172,7 @@ impl Table {
                 }
             }
         }
-        let Some(draft) = &mut self.draft else { return };
+        let draft = self.draft.as_mut()?;
         // Take the paste directly. Neither a text layout nor an undo buffer should
         // contain the hand, especially its future board and showdown.
         ui.input_mut(|input| {
@@ -130,9 +197,10 @@ impl Table {
         if modal.inner.is_some() || modal.should_close() {
             let draft = self.draft.take().unwrap();
             if modal.inner == Some(true) {
-                self.load(Source::Imported, &draft.text);
+                return Some(draft.text);
             }
         }
+        None
     }
 }
 
