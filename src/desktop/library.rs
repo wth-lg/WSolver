@@ -1,4 +1,5 @@
 pub(super) mod first;
+mod sets;
 
 use super::{model::Setup, paint::*, saved::Shelf};
 use eframe::egui::*;
@@ -96,34 +97,109 @@ pub fn show(
         .or_else(|| saved.map(|setup| (setup, None)))
 }
 
+static THEMES: [(&str, &[&Lesson; 4]); 3] = [
+    ("Essentials", &LESSONS),
+    ("River pressure", &sets::RIVER),
+    ("Draws & blockers", &sets::DRAWS),
+];
+
+#[derive(Clone, Copy, Default)]
+struct Place {
+    theme: usize,
+    last: [Option<usize>; THEMES.len()],
+}
+
+fn selector(ui: &Ui, r: Rect, theme: &mut usize) {
+    let width = (r.width() + 6.) / THEMES.len() as f32;
+    for (index, &(name, _)) in THEMES.iter().enumerate() {
+        let tab = rect(
+            r.left() + index as f32 * width,
+            r.top(),
+            width - 6.,
+            r.height(),
+        );
+        let response = hit(ui, tab, ("guided theme", index));
+        let active = index == *theme;
+        response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
+        let hot = response.hovered() || response.has_focus();
+        ui.painter()
+            .rect_filled(tab, 8, if active { rgb(24, 57, 61) } else { PANEL });
+        outline(
+            ui,
+            tab,
+            8,
+            if hot {
+                MINT
+            } else if active {
+                rgb(49, 124, 117)
+            } else {
+                LINE
+            },
+        );
+        ui.painter().text(
+            tab.center(),
+            Align2::CENTER_CENTER,
+            name,
+            bold(14.),
+            if active { MINT } else { TEXT },
+        );
+        if response.clicked() && !active {
+            *theme = index;
+            ui.ctx().request_discard("Switch guided spots");
+        }
+    }
+}
+
 fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
     heading(ui, r.left_top() + vec2(0., 19.), "Guided spots", 27., TEXT);
     label(
         ui,
-        r.left_top() + vec2(0., 52.),
+        r.left_top() + vec2(215., 19.),
         if busy {
-            "A solve is running. You can still try the first lesson."
+            "Solve in progress"
         } else {
-            "Learn to price a call or open any spot to solve it on this Mac."
+            "Pick a spot to solve on this Mac."
         },
-        15.,
-        MUTED,
+        14.,
+        if busy { GOLD } else { MUTED },
     );
     let start = button(
         ui,
-        rect(r.right() - 128., r.top() + 9., 128., 42.),
+        rect(r.right() - 128., r.top(), 128., 37.),
         "Start here",
         Some(MINT),
     );
     if first::show(ui, start, busy) {
         return Some(&CATCH);
     }
-    let grid = r.with_min_y(r.top() + 84.);
+    let id = ui.make_persistent_id("guided spots");
+    let mut place = ui.data(|d| d.get_temp::<Place>(id)).unwrap_or_default();
+    let previous = place.theme;
+    selector(
+        ui,
+        rect(r.left(), r.top() + 47., r.width(), 34.),
+        &mut place.theme,
+    );
+    if previous != place.theme {
+        ui.data_mut(|d| d.insert_temp(id, place));
+    }
+    let (_, lessons) = THEMES[place.theme];
+    let last = place.last[place.theme];
+    let grid = r.with_min_y(r.top() + 94.);
     let tile = (grid.size() - Vec2::splat(16.)) / 2.;
-    for (i, &lesson) in LESSONS.iter().enumerate() {
+    for (i, &lesson) in lessons.iter().enumerate() {
         let min = grid.min + (tile + Vec2::splat(16.)) * vec2((i % 2) as f32, (i / 2) as f32);
         let outer = Rect::from_min_size(min, tile);
-        let open = (!busy).then(|| hit(ui, outer, ("lesson", i)));
+        let open = (!busy).then(|| hit(ui, outer, ("lesson", lesson.title)));
+        if let Some(b) = &open {
+            b.widget_info(|| {
+                WidgetInfo::labeled(
+                    Role::Button,
+                    true,
+                    format!("Open study · {} · {}", lesson.title, lesson.focus),
+                )
+            });
+        }
         let hot = open.as_ref().is_some_and(|b| b.hovered() || b.has_focus());
         let color = lesson.color;
         let setup = (lesson.spot)();
@@ -155,17 +231,22 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
         let y = body.top();
         heading(ui, pos2(x, y + 7.), street, 12., color);
         label(ui, pos2(x + 61., y + 7.), lesson.level, 14., MUTED);
+        if last == Some(i) {
+            right(ui, pos2(body.right(), y + 7.), "Last opened", 13., color);
+        } else if last.map(|n| n + 1) == Some(i) {
+            right(ui, pos2(body.right(), y + 7.), "Try next", 13., color);
+        }
         let h = (body.height() * 0.26).clamp(48., 70.);
         for j in 0..5 {
-            let slot = rect(x + j as f32 * (h * 0.72 + 7.), y + 32., h * 0.72, h);
+            let slot = rect(x + j as f32 * (h * 0.72 + 7.), y + 27., h * 0.72, h);
             if let Some(c) = board.get(j) {
                 card(ui, slot, *c);
             } else {
                 outline(ui, slot, 7, tone.lerp_to_gamma(color, 0.23));
             }
         }
-        heading(ui, pos2(x, y + h + 60.), lesson.title, 22., TEXT);
-        paragraph(ui, body.with_min_y(y + h + 80.), lesson.focus, MUTED);
+        heading(ui, pos2(x, y + h + 55.), lesson.title, 22., TEXT);
+        paragraph(ui, body.with_min_y(y + h + 75.), lesson.focus, MUTED);
         let bottom = body.bottom() - 8.;
         if !busy {
             heading(ui, pos2(x, bottom), "Open study", 14., color);
@@ -176,6 +257,8 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
             );
         }
         if open.is_some_and(|b| b.clicked()) {
+            place.last[place.theme] = Some(i);
+            ui.data_mut(|d| d.insert_temp(id, place));
             return Some(lesson);
         }
     }
