@@ -59,6 +59,16 @@ figures with the **Call 12** row to see how often each hand calls and
 what it earns on average. Equity counts half of each tie and assumes
 no more betting. When bets remain, use action EV to compare choices.
 
+### Read the EV map
+
+1. Open **Library → Draws & blockers → Draw two ways → EV map**.
+   Read **Call 12 minus Fold**. A positive difference favors calling.
+2. The `QJs` cell shows **+0.24 bb**. Compare the two rows on the right.
+   Hearts favor calling by **3.164 bb** and spades favor folding by
+   **2.691 bb**. Both hands occur equally often here.
+3. Select the spades with the right arrow and choose **Show in Study**.
+   Check the two action values in **Hand detail**.
+
 ## Play a hand
 
 Open **Library → Catch a bluff**, then **Practice → Play hand**. You get a
@@ -157,22 +167,29 @@ can change the average.
 2. Choose **Run both**. Each method starts fresh on the same game with
    its own time limit. The gap averages the two players’ possible gains
    if each changed strategy alone. A smaller gap leaves less room to improve.
-3. Read **OOP opening**. How often does the first player bet 10 bb
+3. Under **Run in order**, open the **Stock** menu and pick **PCFR+**.
+   Change **DCFR+** to **PDCFR+** and choose **Run both** again.
+4. Read **OOP opening**. How often does the first player bet 10 bb
    across all legal deals? Here’s one run per method on an Apple Silicon
-   Mac with 0.12.0.
+   Mac with 0.13.0.
 
 | Method | Round | Gap (% pot) | Result | Bet 10 | Wall |
 | --- | ---: | ---: | --- | ---: | ---: |
-| Stock | 1,500 | 0.023306% | Round limit · missed | 74.99% | 1.13 ms |
-| DCFR+ | 1,380 | 0.009857% | Target met | 74.98% | 0.89 ms |
+| Stock | 1,500 | 0.023306% | Round limit · missed | 74.99% | 1.44 ms |
+| DCFR+ | 1,380 | 0.009857% | Target met | 74.98% | 1.14 ms |
+| PCFR+ | 60 | 0.007198% | Target met | 75.00% | 0.12 ms |
+| PDCFR+ | 30 | 0.002000% | Target met | 75.00% | 0.08 ms |
 
-The opening frequencies nearly agree. Only DCFR+ met the target, so
-treat the Stock result as provisional. To see how a single hand plays,
-choose **Single solve → Run solver**. With Stock, `3s3d` bets 49.98%.
+The opening frequencies nearly agree. Stock missed the target, so
+treat its result as provisional. The predictors used 144 bytes each
+for learned arrays, up from 96. To inspect a hand, choose **Single solve**,
+set **Method** to **Stock** and choose **Run solver**. With these limits,
+`3s3d` bets 49.98%.
 
 **Wall** includes setup. The methods run one after the other. Timings
 vary and a different spot can favor another method. Use
-[compare-cfr](compare-cfr.md) to repeat all six in rotating order.
+[compare-cfr](compare-cfr.md) to repeat the six standard methods in
+rotating order. Append `--predictive` for all nine.
 The [CFR research guide](cfr-research.md) explains how to compare results.
 
 ## Compare suit storage
@@ -214,8 +231,12 @@ unchanged.
 3. Read **Legal openings** for the actual bets. The 285% request reaches
    28.5 bb, or 95% of the stack, so it becomes **All-in 30**. The 300%
    row reuses that game. Its 8.75 bb leads among the tested menus.
-   Choose **View** on that row, then
-   **Use in single solve → Run solver** to inspect hands in the lab.
+4. Open the **Stock** menu under **Method**. Pick **Half** under
+   **Local forecasts** and choose **Run comparison** again. The same method
+   runs on the current menu and every distinct alternative. Check
+   **Target / gap** for each.
+5. Choose **View** on the 300% row, then **Use in single solve → Run solver**
+   to inspect hands in the lab.
 
 Each alternative replaces one seat’s opening sizes. The other seat’s
 menu, any separate all-in options, raises and later streets stay fixed.
@@ -546,7 +567,7 @@ line. If the saved line is unavailable, **Solve from start** keeps the setup.
 
 Older simple setups still open. For a setup over the 1 MiB Study limit,
 use **Edit copy** to shorten it. An older app may reject the whole archive
-after you save a custom sizing menu or a line of actions. Back up
+after you save a custom sizing menu, a line of actions or a predictor. Back up
 `~/Library/Application Support/WSolver/spots.json` before switching versions.
 If the file is unreadable, WSolver leaves it unchanged. Restore a valid copy
 and choose **Refresh**. Guided lessons remain available. **Delete** asks
@@ -562,8 +583,9 @@ for confirmation.
    about half the time. You can inspect the decision or try **Practice**
    without solving again.
 
-Native uses v1 snapshots. Compact uses v2 for all six training methods.
-Each stores a street report with the setup. A missed target stays
+Native uses v1 snapshots. Compact uses v2 for all nine methods.
+Versions before 0.13.0 cannot reopen PCFR+, PDCFR+ or Half results.
+Each file stores a street report with the setup. A missed target stays
 provisional, including in Practice. **Solve spot** starts fresh because
 the report contains no training state.
 
@@ -641,8 +663,19 @@ to run the new method.
 - **CFR+** and **DCFR+** reset negative accumulated regrets to zero.
   DCFR+ also discounts past regrets and favors recent play more heavily.
 
-[Compare two methods in Solver lab](#compare-training-methods) to see
-how these choices affect the same spot.
+In **Solve settings → Compact solver**, find **Local predictors**.
+Choose **Half → Apply → Solve spot**.
+Click the gap. In **Catch a bluff** with the default limits, **Training tables**
+rose from 256 B with Stock to 384 B with Half. A third table adds 50% to
+learned storage for the same layout. The **Solver estimate** also includes
+reports. [Save the solution](#reopen-a-saved-solution) to reopen it with Half.
+
+The predictors use regret, the difference between a move’s payoff and
+the strategy’s average payoff that round. **PCFR+** predicts the latest
+regret will repeat. The experimental **Half** uses half that forecast.
+Both weight rounds by their square. **PDCFR+** uses the full forecast,
+discounts past positive regrets and weights rounds by their fifth power.
+[Compare methods in Solver lab](#compare-training-methods) on your spot.
 
 **Share equivalent** can reuse work when swapping suits preserves the
 board and both weighted ranges. Native shares eligible rivers. Compact
@@ -736,8 +769,9 @@ player can now bet 50 chips into 100.
 1. In **Explore streets → Edit game**, choose **Wide river**. Eight
    hands face six. Only 33 of the 48 pairs can share the board without
    repeating a card.
-2. Choose **Training method** to set one of the [six methods](#choose-a-study-solver)
-   and the seat order. With the default **Stock** and **Simultaneous**,
+2. Choose **Training method**. Omaha offers the [six standard methods](#choose-a-study-solver)
+   and two seat orders. The three predictors are for Hold’em only.
+   With the default **Stock** and **Simultaneous**,
    both players update from the same strategies. With **Alternating**,
    OOP updates first and IP responds to that change in the same round.
    This takes extra work.
@@ -796,7 +830,10 @@ diagnostics without a general convergence guarantee. See the
 
 ## Play all streets
 
-1. Open **Tools → Table → All streets**. With aces on the button,
+In **Tools → Table → All streets**, play for chips with 2–6 seats.
+**Prize ICM** requires exactly three. Both use the boards you specify.
+
+1. Start with the default three seats. With aces on the button,
    choose **Raise to 4**. Switch between kings and queens in the small
    blind to inspect each strategy. The next seat sees the public action
    and responds to the whole range. Choose **Call 3**, then **Call 2**.
@@ -843,13 +880,26 @@ to return to the chip game.
    odds, even when the player holding a blocking card folded.
 
 Use one flop, one turn and one to five distinct rivers with weights from
-0.01 to 99. Multiply the three hand counts by each other and by the
-river count. The limit is 64 combinations before card removal. This edit
-uses 1 × 2 × 1 × 2 = 4.
+0.01 to 99. Multiply the hand counts for all seats together, then multiply
+by the river count. The limit is 64 combinations before card removal.
+This edit uses 1 × 2 × 1 × 2 = 4.
 
 Stacks include blinds and range from 1 to 100 chips (at least 2 for the
 big blind). Set one preflop raise total and one bet per later street.
-Sizes above the stack are skipped. Allow 1–512 rounds.
+Sizes above the stack are skipped. Allow 1–512 rounds. If the game exceeds
+5,000 nodes, set a size to `0` to remove that raise or bet.
+
+### Follow a side pot
+
+1. Choose **Tools → Table → All streets → Edit game → Six seats → Solve game**.
+   Seat 4 acts first. Press `2 2 1 2 2 1` in order. Seats 4 and 5 call
+   all-in, Seat 6 folds and the remaining players see the flop.
+2. Choose **Check** three times on the flop and three times on the turn.
+   Five seats have each put in 2 chips. The main pot holds 10.
+3. Pick `Jd`, then press `2 2 2` to bet 2 and call twice.
+   Seat 4 makes three jacks and wins the main pot. Only Seats 1–3
+   paid into the 6-chip side pot. Seat 1 wins it with aces and finishes
+   with 8 chips, including 2 left behind.
 
 ## Train wide preflop ranges
 
@@ -1375,7 +1425,9 @@ Those timings exclude setup and the pairwise check.
 
 ```sh
 cargo run --release --locked --example cfr_methods
+cargo run --release --locked --example predictive
 cargo run --release --locked -- compare-cfr examples/river.json
+cargo run --release --locked -- compare-cfr examples/river.json --predictive
 cargo run --release --locked --example shared_solve
 cargo run --release --locked --example compact_solve
 cargo run --release --locked --example compact_reports
@@ -1386,11 +1438,17 @@ cargo run --release --locked --example suit_orbits
 cargo run --release --locked --example shared_layout
 ```
 
-[`cfr_methods`](../examples/cfr_methods.rs) gives each of the six Compact
-methods 80 rounds on the same turn. Read the gap, each player’s gain in
-chips, learned bytes and elapsed time. [`compare-cfr`](compare-cfr.md)
-uses the limits in your JSON file. The river example allows 20,000 rounds
-per method. Set `max_iterations` to 1500 and `isomorphism` to `false`
+[`cfr_methods`](../examples/cfr_methods.rs) gives the six standard methods
+80 rounds each on the same turn. Read the gap, each player’s gain in
+chips, learned bytes and elapsed time. [`predictive`](../examples/predictive.rs)
+solves a suited turn with each predictor and reopens each Compact report
+in memory with the same method and requested suit sharing.
+
+[`compare-cfr`](compare-cfr.md) uses your JSON limits. Add `--predictive`
+last to include the three forecasts. Check `target_hits` before comparing
+times. A `memory_limit` entry means the solver skipped that method.
+The river example allows 20,000 rounds per method.
+Set `max_iterations` to 1500 and `isomorphism` to `false`
 in a copy to match the [lab exercise](#compare-training-methods).
 
 [`shared_solve`](../examples/shared_solve.rs) repeats the
