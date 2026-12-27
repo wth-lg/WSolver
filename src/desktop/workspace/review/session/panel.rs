@@ -1,0 +1,385 @@
+use super::*;
+use history::batch::Status;
+
+impl Queue {
+    pub(super) fn draw(
+        &mut self,
+        ui: &mut Ui,
+        records: &Arc<[Record]>,
+        source: Source,
+        busy: bool,
+    ) -> Option<usize> {
+        let (_, r) = ui.allocate_space(vec2(800., 540.));
+        let p = r.min;
+        heading(ui, p + vec2(0., 17.), "Session review", 23., TEXT);
+        let source_name = match source {
+            Source::Examples => "Examples",
+            Source::AllIns => "All-ins",
+            Source::Imported => "Imported hands",
+        };
+        label(
+            ui,
+            p + vec2(190., 18.),
+            format!("{source_name}   ·   In memory"),
+            14.,
+            MUTED,
+        );
+        if let Some(job) = &self.job
+            && !job.retired
+        {
+            job.show(ui, r);
+            return None;
+        }
+        if button(ui, rect(r.right() - 84., p.y, 84., 34.), "Close", None) {
+            self.open = false;
+        }
+        if self.requests.is_empty() {
+            heading(
+                ui,
+                p + vec2(0., 115.),
+                "Compare decisions from this list",
+                20.,
+                MINT,
+            );
+            paragraph(
+                ui,
+                rect(p.x, p.y + 148., 530., 90.),
+                "Choose a postflop decision in Review, enter both street-start ranges, then select Queue decision. Add up to 32 choices. Grading starts only when you ask.",
+                TEXT,
+            );
+            if source == Source::Examples
+                && button(
+                    ui,
+                    rect(p.x, p.y + 232., 192., 40.),
+                    "Load sample queue",
+                    Some(MINT),
+                )
+            {
+                let sample = Session::from_json(SAMPLE).expect("bundled session");
+                self.requests = sample.requests;
+                self.seconds = sample.max_seconds;
+                self.error = None;
+            }
+            label(
+                ui,
+                p + vec2(0., 505.),
+                self.error
+                    .as_deref()
+                    .unwrap_or("Private on this Mac. Replacing the hand list clears this session."),
+                14.,
+                MUTED,
+            );
+            return None;
+        }
+
+        let count = self.requests.len();
+        let y = p.y + 61.;
+        if let Some(report) = &self.report {
+            let (total, order, color) = match report.total_ev_loss_bb {
+                Some(value) => (loss(value), "Highest loss first", MINT),
+                None => ("Unavailable".into(), "Check skipped decisions", GOLD),
+            };
+            heading(ui, pos2(p.x, y), format!("EV loss   {total}"), 20., color);
+            label(
+                ui,
+                pos2(p.x + 263., y),
+                format!(
+                    "{} of {count} graded   ·   {order}   ·   No rake",
+                    report.counts.graded
+                ),
+                15.,
+                TEXT,
+            );
+        } else {
+            heading(ui, pos2(p.x, y), format!("{count} of 32 queued"), 18., MINT);
+            label(
+                ui,
+                pos2(p.x + 186., y),
+                "Saved street-start ranges    ·    No rake    ·    0.1% target gap",
+                14.,
+                MUTED,
+            );
+        }
+        let list = r.with_min_y(y + 28.).with_max_y(r.bottom() - 97.);
+        let (inspect, remove) = self.rows(ui, list, records);
+        if let Some(i) = remove {
+            self.remove(i);
+        } else {
+            self.footer(ui, r, records, busy);
+        }
+        inspect
+    }
+
+    fn rows(
+        &mut self,
+        ui: &mut Ui,
+        list: Rect,
+        records: &[Record],
+    ) -> (Option<usize>, Option<usize>) {
+        let mut inner = ui.new_child(UiBuilder::new().id_salt("session rows").max_rect(list));
+        inner.shrink_clip_rect(list);
+        let mut scroll = ScrollArea::vertical();
+        const HEIGHT: f32 = 60.;
+        if let Some(row) = self.scroll_to.take() {
+            scroll =
+                scroll.vertical_scroll_offset(row as f32 * (HEIGHT + ui.spacing().item_spacing.y));
+        }
+        let mut inspect = None;
+        let mut remove = None;
+        scroll.show(&mut inner, |ui| {
+            let w = list.width() - 10.;
+            let mut row = |ui: &mut Ui, i: usize| {
+                let req = &self.requests[i];
+                let (_, r) = ui.allocate_space(vec2(w, HEIGHT));
+                if !ui.is_rect_visible(r) {
+                    return;
+                }
+                let mut child = ui.new_child(UiBuilder::new().id_salt(i).max_rect(r));
+                let status = self.report.as_ref().map(|report| &report.rows[i].status);
+                let valid = draw_row(&mut child, r, &records[req.hand_index], req, i, status);
+                let y = r.top() + 13.;
+                if button(
+                    &child,
+                    rect(r.right() - 181., y, 83., 34.),
+                    if valid { "Inspect" } else { "Replay" },
+                    None,
+                ) {
+                    inspect = Some(i);
+                }
+                if button(&child, rect(r.right() - 91., y, 82., 34.), "Remove", None) {
+                    remove = Some(i);
+                }
+            };
+            if let Some(report) = &self.report {
+                for groups in report.groups.chunks(3) {
+                    let (_, line) = ui.allocate_space(vec2(w, 33.));
+                    for (i, g) in groups.iter().enumerate() {
+                        let cell = rect(
+                            line.left() + i as f32 * w / 3.,
+                            line.top(),
+                            w / 3. - 5.,
+                            line.height(),
+                        );
+                        ui.painter().rect_filled(cell, 7, rgb(25, 60, 62));
+                        fit(
+                            ui,
+                            cell.shrink2(vec2(9., 0.)),
+                            &format!(
+                                "{:?} {:?} ×{}   ·   {}",
+                                g.street,
+                                g.action,
+                                g.graded,
+                                loss(g.ev_loss_bb)
+                            ),
+                            14.,
+                            MINT,
+                        );
+                    }
+                }
+                for ranked in &report.ranked {
+                    row(ui, ranked.request_index);
+                }
+                for entry in &report.rows {
+                    if !matches!(entry.status, Status::Graded { .. }) {
+                        row(ui, entry.request_index);
+                    }
+                }
+            } else {
+                for i in 0..self.requests.len() {
+                    row(ui, i);
+                }
+            }
+        });
+        (inspect, remove)
+    }
+
+    fn footer(&mut self, ui: &Ui, r: Rect, records: &Arc<[Record]>, busy: bool) {
+        let p = r.min;
+        let y = r.bottom() - 79.;
+        let note = "Shared time budget. Setup and final evaluation can run over. Only graded decisions count.";
+        label(
+            ui,
+            pos2(p.x, y),
+            self.error.as_deref().unwrap_or(note),
+            14.,
+            if self.error.is_some() { GOLD } else { MUTED },
+        );
+        label(ui, pos2(p.x, y + 52.), "Budget", 14., TEXT);
+        for (i, seconds) in [0.01, 5., 30., 120.].into_iter().enumerate() {
+            let active = self.seconds.unwrap_or(30.) == seconds;
+            let b = rect(p.x + 61. + i as f32 * 75., y + 34., 68., 36.);
+            if button(ui, b, &format!("{seconds} s"), active.then_some(MINT)) && !active {
+                self.seconds = Some(seconds);
+                self.invalidate();
+            }
+        }
+        if button(
+            ui,
+            rect(r.right() - 303., y + 34., 122., 36.),
+            "Reset queue",
+            None,
+        ) {
+            self.reset();
+            self.open = true;
+        } else if busy || self.busy() {
+            right(
+                ui,
+                pos2(r.right(), y + 52.),
+                "Finishing prior solve…",
+                14.,
+                GOLD,
+            );
+        } else if button(
+            ui,
+            rect(r.right() - 168., y + 34., 168., 36.),
+            "Grade session",
+            Some(MINT),
+        ) {
+            self.start(ui.ctx(), records.clone());
+        }
+    }
+}
+
+fn loss(value: f64) -> String {
+    if value > 0. && value < 0.001 {
+        "<0.001 bb".into()
+    } else {
+        format!("{value:.3} bb")
+    }
+}
+
+fn draw_row(
+    ui: &mut Ui,
+    r: Rect,
+    record: &Record,
+    req: &Request,
+    i: usize,
+    status: Option<&Status>,
+) -> bool {
+    ui.painter().rect_filled(r, 8, WELL);
+    let d = record
+        .review
+        .as_ref()
+        .and_then(|r| r.decisions.get(req.decision_index));
+    let p = r.min + vec2(12., 0.);
+    let id = record.id.as_deref().unwrap_or("?");
+    let id = if id.len() > 14 {
+        format!("…{}", &id[id.len() - 10..])
+    } else {
+        id.into()
+    };
+    let title = d.map_or_else(
+        || format!("#{id}   ·   No decision"),
+        |d| format!("#{id}   ·   {:?} {:?}", d.street, d.observed.kind),
+    );
+    fit(ui, rect(p.x, p.y + 6., 238., 24.), &title, 15., TEXT);
+    label(
+        ui,
+        p + vec2(0., 42.),
+        format!(
+            "Item {}    Record {}    Decision {}",
+            i + 1,
+            req.hand_index + 1,
+            req.decision_index + 1
+        ),
+        13.,
+        MUTED,
+    );
+    let info = rect(p.x + 246., p.y + 7., 335., 46.);
+    let Some(status) = status else {
+        let a = &req.assumptions;
+        for (n, (name, range)) in [("OOP", &a.oop_range), ("IP", &a.ip_range)]
+            .into_iter()
+            .enumerate()
+        {
+            let y = info.top() + 23. * n as f32;
+            label(ui, pos2(info.left(), y + 11.), name, 13., MUTED);
+            fit(
+                ui,
+                rect(info.left() + 43., y, 280., 22.),
+                &range.chars().take(64).collect::<String>(),
+                14.,
+                TEXT,
+            );
+        }
+        return d.is_some();
+    };
+    let text = match status {
+        Status::Graded {
+            ev_loss_bb,
+            convergence,
+        } => {
+            heading(
+                ui,
+                info.left_center(),
+                loss(*ev_loss_bb),
+                18.,
+                if *ev_loss_bb > 0.001 { GOLD } else { MINT },
+            );
+            label(
+                ui,
+                info.left_center() + vec2(120., 0.),
+                format!("Graded   ·   {:.3}% gap", convergence.exploitability_pct),
+                14.,
+                MUTED,
+            );
+            return true;
+        }
+        Status::MissedTarget { convergence } => format!(
+            "Missed target · {:.3}% gap after {} iterations",
+            convergence.exploitability_pct, convergence.iterations
+        ),
+        Status::Unsupported { reason } => format!("Unsupported · {reason}"),
+        Status::Failed { reason } => format!("Failed · {reason}"),
+        Status::DuplicateHand { first_hand_index } => {
+            format!("Duplicate hand · See record {}", first_hand_index + 1)
+        }
+        Status::DuplicateRequest {
+            first_request_index,
+        } => format!("Duplicate decision · See item {}", first_request_index + 1),
+        Status::BudgetExhausted => "Time budget exhausted".into(),
+        Status::Cancelled => "Cancelled".into(),
+    };
+    paragraph(ui, info.with_min_y(info.top() + 5.), text, GOLD);
+    d.is_some()
+}
+
+impl Job {
+    fn show(&self, ui: &Ui, r: Rect) {
+        let done = self.progress.done.load(Ordering::Relaxed);
+        let cancelling = self.progress.cancel.load(Ordering::Relaxed);
+        let p = r.min + vec2(100., 188.);
+        heading(
+            ui,
+            p,
+            format!("{} of {} processed", done, self.total),
+            22.,
+            TEXT,
+        );
+        let track = rect(p.x, p.y + 32., r.width() - 200., 8.);
+        ui.painter().rect_filled(track, 4, WELL);
+        ui.painter().rect_filled(
+            track.with_max_x(track.left() + track.width() * done as f32 / self.total as f32),
+            4,
+            MINT,
+        );
+        label(
+            ui,
+            p + vec2(0., 76.),
+            "Cancel stops before the next decision. Completed grades stay available.",
+            15.,
+            MUTED,
+        );
+        if cancelling {
+            heading(
+                ui,
+                p + vec2(0., 137.),
+                "Finishing current solve…",
+                16.,
+                GOLD,
+            );
+        } else if button(ui, rect(p.x, p.y + 120., 140., 36.), "Cancel", None) {
+            self.progress.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
