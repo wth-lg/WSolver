@@ -96,11 +96,7 @@ fn preview(setup: &Setup, first: usize) -> Result<(String, String), String> {
             "{}   ·   {count} of {MAX_DECISIONS} decisions   ·   Opening bets (bb)",
             STREETS[first]
         ),
-        format!(
-            "OOP   {}      ·      IP   {}",
-            opening(root),
-            opening(checked)
-        ),
+        format!("OOP   {}\nIP   {}", opening(root), opening(checked)),
     ))
 }
 
@@ -128,8 +124,8 @@ pub(super) fn show(ctx: &Context, editor: &mut Option<Editor>, setup: &mut Setup
             let apply = rect(r.right() - 112., y, 112., 38.);
             match &sizes.preview {
                 Ok((info, sizes)) => {
-                    heading(ui, status.left_top() + vec2(0., 10.), info, 14., MINT);
-                    label(ui, status.left_top() + vec2(0., 33.), sizes, 13., TEXT);
+                    heading(ui, status.left_top(), info, 14., MINT);
+                    label(ui, status.left_top() + vec2(0., 28.), sizes, 13., TEXT);
                     if button(ui, apply, "Apply", Some(MINT)) {
                         return Some(true);
                     }
