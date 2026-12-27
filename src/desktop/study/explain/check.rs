@@ -39,6 +39,14 @@ struct Report {
     opponents: Vec<Swing>,
 }
 
+pub(super) fn control(ui: &Ui, r: Rect, name: &str, accent: Option<Color32>) -> bool {
+    let clicked = button(ui, r, name, accent);
+    if ui.memory(|m| m.has_focus(ui.make_persistent_id(name))) {
+        outline(ui, r.expand(2.), 10, TEXT);
+    }
+    clicked
+}
+
 impl View {
     pub(super) fn new(study: &Study) -> Self {
         let method = match study.solved.method() {

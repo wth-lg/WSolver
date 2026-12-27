@@ -173,7 +173,7 @@ impl Session {
                 for (i, c) in self.study.board.iter().enumerate() {
                     card(ui, rect(p.x + 458. + 53. * i as f32, p.y, 46., 66.), *c);
                 }
-                if button(
+                if check::control(
                     ui,
                     rect(p.x + 728., p.y + 14., 118., 38.),
                     "Check method",

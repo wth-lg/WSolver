@@ -16,23 +16,8 @@ impl View {
         let spot = study.solved.tree().spot();
         let p = r.min;
         let busy = self.job.is_some();
-        for (i, c) in hand.cards.iter().chain(&study.board).enumerate() {
-            let gap = if i < 2 { 0. } else { 10. };
-            card(ui, rect(p.x + gap + i as f32 * 35., p.y, 31., 44.), *c);
-        }
-        let title = format!("{}   ·   {}", node.position, node.amounts());
-        text(ui, p + vec2(269., 10.), &title, 17., 443., TEXT);
-        let path = if node.path.is_empty() {
-            "First to act".into()
-        } else {
-            node.path
-                .iter()
-                .map(|(_, s)| s.as_str())
-                .collect::<Vec<_>>()
-                .join("  ·  ")
-        };
-        text(ui, p + vec2(269., 35.), &path, 14., 443., MUTED);
-        if button(
+        header(ui, p, node, hand, &study.board);
+        if control(
             ui,
             rect(p.x + 725., p.y + 3., 121., 38.),
             if busy { "Cancel" } else { "Back" },
@@ -65,7 +50,7 @@ impl View {
             .enumerate()
             {
                 let selected = self.method == m;
-                if button(
+                if control(
                     ui,
                     rect(p.x + 81. * i as f32, run.top(), 75., 36.),
                     schedule_name(m.schedule()),
@@ -78,7 +63,7 @@ impl View {
                 }
             }
         });
-        if !busy && unavailable.is_none() && button(ui, run, "Run check", Some(MINT)) {
+        if !busy && unavailable.is_none() && control(ui, run, "Run check", Some(MINT)) {
             self.start(ui.ctx(), study.solved.clone(), index, hand.cards);
             ui.ctx().request_discard("Check started");
         }
@@ -93,6 +78,19 @@ impl View {
         );
         text(ui, p + vec2(0., 115.), &info, 14., 846., MUTED);
 
+        self.results(ui, p + vec2(0., 135.), study, node, hand, unavailable);
+        false
+    }
+
+    fn results(
+        &self,
+        ui: &Ui,
+        p: Pos2,
+        study: &Study,
+        node: &Decision,
+        hand: &Hand,
+        unavailable: Option<&str>,
+    ) {
         let original = match study.solved.method() {
             Method::Native => "Native",
             Method::Compact(info) => schedule_name(info.schedule),
@@ -101,7 +99,7 @@ impl View {
         let report = self.result.as_ref().and_then(|v| v.as_ref().ok());
         let spacing = (140. / node.actions.len() as f32).min(40.);
         let height = 96. + spacing * node.actions.len() as f32;
-        let table = rect(p.x, p.y + 135., 846., height);
+        let table = rect(p.x, p.y, 846., height);
         ui.painter().rect_filled(table, 12, WELL);
         let a = table.min + vec2(146., 0.);
         let b = a + vec2(350., 0.);
@@ -155,7 +153,7 @@ impl View {
                     (_, Some(Err(e)), _) => (e.as_str(), GOLD),
                     (_, _, Some(reason)) => (reason, GOLD),
                     _ => (
-                        "Choose a method and run a fresh solve on this same line. Your study stays open and unchanged.",
+                        "Pick a method above and choose Run check. Compare how each player reaches this decision.",
                         TEXT,
                     ),
                 };
@@ -171,16 +169,27 @@ impl View {
         }
         let bottom = table.left_bottom() + vec2(0., 17.);
         opponents(ui, bottom, original, method, report);
-        explain(
-            ui,
-            bottom + vec2(459., 0.),
-            node,
-            hand,
-            report,
-            !spot.locks.is_empty(),
-        );
-        false
+        explain(ui, bottom + vec2(459., 0.), node, hand, report, study);
     }
+}
+
+fn header(ui: &Ui, p: Pos2, node: &Decision, hand: &Hand, board: &[Card]) {
+    for (i, c) in hand.cards.iter().chain(board).enumerate() {
+        let gap = if i < 2 { 0. } else { 10. };
+        card(ui, rect(p.x + gap + i as f32 * 35., p.y, 31., 44.), *c);
+    }
+    let title = format!("{}   ·   {}", node.position, node.amounts());
+    text(ui, p + vec2(269., 10.), &title, 17., 443., TEXT);
+    let path = if node.path.is_empty() {
+        "First to act".into()
+    } else {
+        node.path
+            .iter()
+            .map(|(_, s)| s.as_str())
+            .collect::<Vec<_>>()
+            .join("  ·  ")
+    };
+    text(ui, p + vec2(269., 35.), &path, 14., 443., MUTED);
 }
 
 fn text(ui: &Ui, p: Pos2, s: &str, size: f32, width: f32, color: Color32) {
@@ -288,14 +297,25 @@ fn opponents(ui: &Ui, p: Pos2, original: &str, method: &str, report: Option<&Rep
     label(
         ui,
         p + vec2(0., 37.),
-        "Largest shifts in share   ·   pp = percentage points",
+        if r.opponents.iter().all(|(_, [a, b])| a == b) {
+            "All shares unchanged   ·   pp = percentage points"
+        } else {
+            "Largest shifts in share   ·   pp = percentage points"
+        },
         14.,
         MUTED,
     );
     for (x, s) in [
         (0., "Hand"),
-        (112., original),
-        (218., method),
+        (
+            112.,
+            if original == method {
+                "Study"
+            } else {
+                original
+            },
+        ),
+        (218., if original == method { "Check" } else { method }),
         (325., "Change"),
     ] {
         heading(ui, p + vec2(x, 64.), s, 14., MUTED);
@@ -335,7 +355,7 @@ fn opponents(ui: &Ui, p: Pos2, original: &str, method: &str, report: Option<&Rep
     }
 }
 
-fn explain(ui: &Ui, p: Pos2, node: &Decision, hand: &Hand, report: Option<&Report>, locked: bool) {
+fn explain(ui: &Ui, p: Pos2, node: &Decision, hand: &Hand, report: Option<&Report>, study: &Study) {
     let best = |h: &Hand| {
         let mut top = (0..h.ev.len()).filter(|&i| h.loss(i) == 0.);
         let Some(i) = top.next() else {
@@ -353,17 +373,22 @@ fn explain(ui: &Ui, p: Pos2, node: &Decision, hand: &Hand, report: Option<&Repor
         None => "Reading the check".into(),
     };
     text(ui, p + vec2(0., 11.), &title, 18., 386., TEXT);
-    let close = |h: &Hand| h.ev.iter().filter(|&&v| h.best_ev() - v <= 0.01).count() > 1;
+    let close = |h: &Hand| {
+        let best = h.best_ev();
+        h.ev.iter().filter(|&&v| best - v <= 0.01).count() > 1
+    };
     let caution = if report.is_none() {
-        "The two solves use the same cards, bets and limits. Comparing them never changes your study."
+        "Both columns keep the same cards, bets and limits. The check leaves your study unchanged."
     } else if second.is_none() {
         "Compare an earlier decision with live hands in both solves."
+    } else if node.actions.len() == 1 {
+        "Checking is the only action here. Compare values at a different decision to see a choice."
     } else if close(hand) || second.is_some_and(close) {
         "Two moves are within 0.01 bb in at least one solve. The order uses unrounded EVs."
     } else if second.is_some_and(|other| best(hand) != best(other)) {
-        "The top move changed. Retraining can change which hands reach this point and how they play."
+        "The top move changed. Training can change the hands that reach this line and how they play."
     } else {
-        "Both solves give the same top result. Agreement alone cannot establish accuracy."
+        "The top EV choice stayed the same. Agreement alone cannot establish accuracy."
     };
     paragraph(ui, rect(p.x, p.y + 31., 386., 44.), caution, GOLD);
     paragraph(
@@ -372,8 +397,10 @@ fn explain(ui: &Ui, p: Pos2, node: &Decision, hand: &Hand, report: Option<&Repor
         "Reach starts at the street root. Mix is how often these cards take each action here. EV is net from street start. Loss is the cost versus the highest EV.",
         TEXT,
     );
-    let warning = if locked {
+    let warning = if !study.solved.tree().spot().locks.is_empty() {
         "Locks stay in place. The gap counts only allowed changes. Rare decisions can still be uncertain."
+    } else if !target_met(study) || report.is_some_and(|r| r.stop != Stop::Target) {
+        "Provisional · A solve missed the target. The gap covers the whole game and can hide large errors on rare lines."
     } else {
         "A rare line or hand counts very little toward the whole-game gap. Even a small gap can hide a large local error."
     };
