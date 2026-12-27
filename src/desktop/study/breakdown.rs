@@ -1,8 +1,10 @@
 //! A read-only index into the acting player's live, EV-bearing hands.
 //! Built when opened and discarded when the decision changes.
+mod range;
 mod view;
 
 use super::*;
+use range::ActionRange;
 use std::{cmp::Reverse, collections::BTreeMap};
 use wsolver::equity::features::{self, Category, Detail};
 
@@ -58,6 +60,7 @@ struct Section {
 pub(super) struct Breakdown {
     sections: Vec<Section>,
     section: usize,
+    range: Option<ActionRange>,
     group: usize,
     hand: usize,
     reveal: bool,
@@ -143,30 +146,48 @@ impl Breakdown {
         let mut view = Self {
             section: if by_class { sections.len() - 1 } else { 0 },
             sections,
+            range: None,
             group: 0,
             hand: 0,
             reveal: true,
         };
-        view.focus(selected);
+        view.focus((None, selected));
         view
     }
 
     fn groups(&self) -> &[Group] {
-        &self.sections[self.section].groups
+        self.range
+            .as_ref()
+            .map_or(&self.sections[self.section].groups, |r| &r.groups)
     }
 
-    fn focus(&mut self, selected: usize) {
-        (self.group, self.hand) = self
-            .groups()
+    fn selection(&self, fallback: usize) -> (Option<String>, usize) {
+        self.groups()
+            .get(self.group)
+            .map(|g| (Some(g.name.clone()), g.indices[self.hand]))
+            .unwrap_or((None, fallback))
+    }
+
+    fn refresh(&mut self, node: &Decision, selection: (Option<String>, usize)) {
+        if let Some(range) = &mut self.range {
+            range.rebuild(node, &self.sections[self.section]);
+        }
+        self.focus(selection);
+    }
+
+    fn focus(&mut self, (name, hand): (Option<String>, usize)) {
+        // A combo can belong to multiple draws. Keep the chosen row when reordering.
+        let groups = self.groups();
+        let group = groups
             .iter()
-            .enumerate()
-            .find_map(|(i, g)| {
-                g.indices
-                    .iter()
-                    .position(|&id| id == selected)
-                    .map(|j| (i, j))
-            })
-            .unwrap_or_default();
+            .position(|g| Some(&g.name) == name.as_ref())
+            .or_else(|| groups.iter().position(|g| g.indices.contains(&hand)))
+            .unwrap_or(0);
+        self.hand = groups
+            .get(group)
+            .and_then(|g| g.indices.iter().position(|&i| i == hand))
+            .unwrap_or(0);
+        self.group = group;
         self.reveal = true;
     }
 }
