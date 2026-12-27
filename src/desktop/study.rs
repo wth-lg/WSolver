@@ -226,10 +226,43 @@ fn fit(ui: &Ui, name: &str, size: f32, width: f32) -> FontId {
     bold(size * (width / measured).min(1.))
 }
 
+fn line_reach(p: f64) -> String {
+    let pct = p * 100.;
+    let chance = if p == 0. || p == 1. {
+        format!("{pct:.0}%")
+    } else if p > 0.99999 {
+        ">99.999%".into()
+    } else if p < 1e-9 {
+        format!("{pct:.2e}%")
+    } else if p < 0.001 {
+        let deals = 1. / p;
+        let odds = if deals >= 1e6 {
+            format!("{:.2} million", deals / 1e6)
+        } else {
+            format!("{deals:.0}")
+        };
+        let digits = (-p.log10()).ceil() as usize;
+        format!("{pct:.digits$}%  (about 1 in {odds})")
+    } else {
+        format!("{pct:.3}%")
+    };
+    format!("Line reach from street start   {chance}")
+}
+
+fn gap_note(locked: bool) -> &'static str {
+    if locked {
+        "Locks limit play. The game-wide gap counts only allowed changes."
+    } else {
+        "The target covers the whole game. Rare lines can have large EV gaps."
+    }
+}
+
 fn reach(weight: impl Into<f64>) -> String {
     let weight = weight.into();
     if weight > 0. && weight < 0.001 {
         "<0.1%".into()
+    } else if weight > 0.999 && weight < 1. {
+        ">99.9%".into()
     } else {
         format!("{:.1}%", weight * 100.)
     }
@@ -422,7 +455,7 @@ fn details(
         r.with_min_y(table_top).with_max_y(note.top() - 8.),
         node,
         hand,
-        |frequency, ev| (format!("{:.1}%", frequency * 100.), ev_text(ev)),
+        |frequency, ev| (reach(frequency), ev_text(ev)),
     );
     ui.painter().rect_filled(note, 10, WELL);
     heading(
