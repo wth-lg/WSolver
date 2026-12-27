@@ -11,17 +11,18 @@ use crate::desktop::{
 use eframe::egui::*;
 use solve::{Draft, Job, Reply, Report, Trace};
 use std::time::Duration;
-use wsolver::postflop::update::Schedule;
+use wsolver::postflop::update::{Method, Predictive, Schedule};
 
 const LIMIT_FIELDS: [&str; 3] = ["Max rounds", "Gap (% pot)", "Limit (MiB)"];
-const SCHEDULES: [Schedule; 6] = [
-    Schedule::Stock,
-    Schedule::Hs15,
-    Schedule::Hs30,
-    Schedule::CfrPlus,
-    Schedule::DcfrPlus,
-    Schedule::Dcfr,
-];
+
+fn method_name(method: Method) -> &'static str {
+    match method {
+        Method::Standard(s) => schedule_name(s),
+        Method::Predictive(Predictive::PcfrPlus) => "PCFR+",
+        Method::Predictive(Predictive::PdcfrPlus) => "PDCFR+",
+        Method::Predictive(Predictive::Half) => "Half",
+    }
+}
 
 #[derive(Default, PartialEq, Clone, Copy)]
 enum View {
@@ -99,8 +100,7 @@ impl Lab {
         if self.job.is_some() {
             form.disable();
         }
-        let enter = self.view == View::Methods
-            && form.is_enabled()
+        let enter = form.is_enabled()
             && !self.details
             && form.memory(|m| {
                 LIMIT_FIELDS
@@ -110,7 +110,7 @@ impl Lab {
             && form.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         self.controls(&mut form, r, study);
         let output = body.with_min_x(left.right() + 14.);
-        let enter = enter || (self.view == View::Sizes && self.size_controls(ui, output));
+        let enter = (self.view == View::Sizes && self.size_controls(ui, output)) || enter;
         let run = r.with_min_y(r.bottom() - 42.);
         if let Some(job) = &self.job {
             let action = if job.stopping() {
@@ -291,17 +291,15 @@ impl Lab {
             ui.label("The solver prepares runouts in a private thread pool. It can reuse those threads to split training across many possible next cards. Small branches and fixed rivers train on one thread.");
             ui.label("Stock and DCFR discount earlier rounds differently. HS uses the planned round limit. CFR+ and DCFR+ reset negative regrets to zero. The lab uses f32, with no locks or rake.");
             ui.label("Suits can share work only if swapping them preserves the board and both weighted ranges. Every card still counts. Grouping changes the order of f32 sums, so strategies and stopping rounds can differ.");
-            ui.label("Learned arrays store regrets and average strategies. The logical estimate includes these arrays and working buffers. Peak app memory can be higher.");
+            ui.label("PCFR+, PDCFR+ and Half forecast the next regret at each decision. They make no prediction about your opponent. Half uses half the signal and is experimental.");
+            ui.label("Forecasts add a third array to regrets and average strategies (+50% learned bytes). Estimates also include working buffers. Peak app memory can be higher.");
             ui.separator();
             ScrollArea::vertical().max_height(305.).show(ui, |ui| {
-                if let (Some(report), Some(memory)) = (&self.result, self.trace.runs[0].memory) {
-                    let separate = report.outcome.layout.estimate().payload_bytes;
-                    let saved = bytes(separate - memory.learned);
-                    let learned = bytes(memory.learned);
-                    let separate = bytes(separate);
-                    ui.strong("Learned arrays in bytes");
-                    ui.label(format!("Separate suits  {separate}     This run  {learned}     Saved  {saved}"));
-                    ui.separator();
+                for (run, method) in self.trace.runs.iter().zip(self.methods.0) {
+                    if let Some(memory) = run.memory && let Some(physical) = memory.physical {
+                        memory_details(ui, method, memory.learned, physical, memory.estimate);
+                        ui.separator();
+                    }
                 }
                 for (seat, range) in [("Out of position", &s.oop_range), ("In position", &s.ip_range)] {
                     ui.strong(seat);
@@ -332,6 +330,20 @@ impl Lab {
         });
         !popup.should_close()
     }
+}
+
+fn memory_details(ui: &mut Ui, method: Method, learned: usize, physical: usize, estimate: usize) {
+    ui.strong(format!(
+        "{}   ·   Learned arrays in bytes",
+        method_name(method)
+    ));
+    ui.label(format!(
+        "Separate suits  {}    This run  {}    Saved  {}",
+        bytes(physical),
+        bytes(learned),
+        bytes(physical - learned)
+    ));
+    ui.label(format!("Training estimate   {} bytes", bytes(estimate)));
 }
 
 fn bytes(n: usize) -> String {

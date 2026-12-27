@@ -14,7 +14,7 @@ const FIELD: &str = "Opening percentages";
 pub(super) struct Comparison {
     seat: Seat,
     input: String,
-    pub report: Option<Report>,
+    pub report: Option<Report<Method>>,
     pub original: Option<Draft>,
     detail: Option<usize>,
 }
@@ -42,7 +42,7 @@ impl Comparison {
         &self,
         ctx: Context,
         spot: Spot,
-        schedule: Schedule,
+        schedule: Method,
         share: bool,
     ) -> Result<Job, String> {
         let percentages = self
@@ -72,7 +72,7 @@ impl Comparison {
             Options {
                 schedule,
                 sharing,
-                ..Options::default()
+                max_seconds: Options::default().max_seconds,
             },
         )
     }
