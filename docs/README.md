@@ -4,10 +4,10 @@ Why does a solver call a river bet with queens only half the time?
 Try the [river demo](../examples/river.json), then remove the bluffs. The change in the answer
 shows how much a strategy depends on the hands and actions you give the solver.
 
-This historical guide and its feature comparisons describe the WSolver CLI
-at `0.1.0-alpha.1` (commit `25de672`). For the current app, start with the
+The original engine comparison and [Mac experiment](mac-experiment.md)
+are historical. They used the CLI at `0.1.0-alpha.1` (commit `25de672`).
+The workflow table below covers 0.2.0. Start with the
 [Mac quick start](../README.md#mac-quick-start) or [local tools](local-tools.md).
-The [Mac experiment](mac-experiment.md) gives the original timing data and inputs.
 
 ## Why queens sometimes call
 
@@ -60,7 +60,8 @@ approach a Nash equilibrium, where neither player gains by changing strategy alo
 The current strategy can still oscillate.
 
 The rake-free heads-up game has a fixed total payoff, so subtracting a constant per player gives a
-zero-sum game. [Chop's best-response check](https://docs.rs/crate/chop-solver/0.7.0/source/src/solve.rs) holds one strategy fixed and measures the other's
+zero-sum game. Rake that varies with the final pot can change that total.
+[Chop's best-response check](https://docs.rs/crate/chop-solver/0.7.0/source/src/solve.rs) holds one strategy fixed and measures the other's
 gain from switching to its best legal response, then swaps roles. Locks constrain those responses.
 `exploitability_pct` is the **mean** of the two gains divided by the starting pot, times 100.
 In a 10 bb pot, 0.15% means 0.015 bb on average. Individual hands can lose more.
@@ -135,7 +136,9 @@ Other Rust engines offer different ways to retain results or control a solve.
 That changes the choices or distinctions available to a player. Measure the resulting strategy
 against the original game. [Zhang, McAleer and Sandholm at AAAI 2026](https://doi.org/10.1609/aaai.v40i20.38784) instead vary discount
 exponents over a planned run. Their [Apple M2 poker experiments](https://arxiv.org/html/2404.09097) motivated the Mac comparison
-on fixed trees. The alpha uses [Chop's fixed DCFR schedule](mac-experiment.md).
+on fixed trees. Study and CLI `solve` still use [Chop's fixed DCFR schedule](mac-experiment.md).
+The [river study](local-tools.md#compare-river-training-schedules) compares it with a
+separate serial Rust trainer that offers both fixed and horizon-based discounts on one river.
 
 Three 2026 preprints explore other approaches. [Visiting a subset of public cards](https://arxiv.org/html/2608.14761v2) helped early
 on the authors' turn problems. Full coverage performed better later. [GPU-CFR](https://arxiv.org/html/2609.11923v1) arranges
@@ -151,24 +154,22 @@ and compare betting with checking. Use the [controller icon](https://blog.gtowiz
 a drill. Select [Spot mode](https://help.gtowizard.com/how-to-use-the-trainer/), play it again, then review the hand and its
 [EV loss](https://help.gtowizard.com/measure-performance/). The example assumes access to that preset.
 
-This comparison covers public workflows through December 2026. It makes no assumptions about
-which algorithms GTO Wizard runs.
+The middle column summarizes public workflows through December 2026. The last column
+updates the original CLI comparison with the local tools in WSolver 0.2.0.
+These examples do not establish feature parity or identify GTO Wizard’s algorithms.
 
-| Study task | GTO Wizard documents | WSolver CLI alpha |
+| Study task | GTO Wizard documents | WSolver 0.2.0 |
 | --- | --- | --- |
-| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Local Hold'em examples, weighted ranges and per-hand JSON results. No library browser. |
-| Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | Heads-up flop through river, specified menus, no rake and heads-up postflop locks. |
-| Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Rerun an input by hand. No trainer or session history. |
-| Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Enter a spot manually. No hand importer, tracker or aggregate reports. |
-| Change player count | [Up to nine seats preflop](https://blog.gtowizard.com/introducing-multiway-preflop-solving/), [up to six reaching the flop in that model](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [three-way postflop solves](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/) | Restricted [heads-up preflop](../examples/preflop.json) with opens, shoves, calls against shoves, folds and fixed all-in equities. [Three players](../examples/three.json) on turn or river only, without locks. |
-| Change game or payout | [Four-card Omaha and tournament payout comparisons](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Hold'em chip payoffs only. No Omaha or independent chip model (ICM). |
+| Inspect a hand | A solution library and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | Library lessons and saved setups. Study shows hand frequencies and EVs weighted by legal deals at the decision. |
+| Change assumptions | [Fixed, automatic and dynamic sizes, rake](https://help.gtowizard.com/how-to-build-custom-solutions/) and [strategy locks](https://help.gtowizard.com/how-to-use-nodelocking/) | Study supports heads-up Hold’em from the flop through the river with custom sizes, strategy locks and no rake. |
+| Practice | [Saved drills and stats](https://help.gtowizard.com/manage-training-drills/), plus [fresh boards for a line](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Practice deals hands at the selected decision and tracks graded EV loss for the session. |
+| Review past play | [Uploads with approximate or partial matches](https://help.gtowizard.com/how-to-upload-your-hand-histories/), [hand tracking](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [weighted board reports](https://help.gtowizard.com/aggregate-reports-guide/) | Review filters supported English PokerStars USD no-limit Hold’em cash hands. CLI `session` ranks selected heads-up postflop decisions with explicit ranges and exact actions. |
+| Change player count | [Up to nine seats preflop](https://blog.gtowizard.com/introducing-multiway-preflop-solving/), [up to six reaching the flop in that model](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) and [three-way postflop solves](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/) | Tools and CLI [heads-up preflop](../examples/preflop.json) cover a raise, shove, call or folds. CLI [three-player solves](../examples/three.json) cover turn or river without locks. |
+| Change game or payout | [Four-card Omaha and tournament payout comparisons](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/) | Equity compares Omaha high hands. Rust also offers a limited Omaha river solve. In Tools, compare tournament stacks or weigh a shove and call in chips and expected prizes. |
 
 For three players, inspect each player's `gains_pct`. A small mean can hide one large gain.
 DCFR has no general convergence guarantee for this three-player game.
 
-## What would help a beginner next?
-
-Start with a drill that hides the river answer until the player chooses. Then show the
-cost in bb and offer the locked version for a retry. Save the inputs, allowed sizes and measured
-gap locally so the player can revisit the decision. For later hand imports,
-show the actual size beside any substitute and flag decisions the model cannot evaluate.
+To try the study loop locally, open **Library** → **Catch a bluff** and play
+the river in **Practice**. Return to **Study** and choose **River start**
+to see how often each hand bets.

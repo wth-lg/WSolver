@@ -15,15 +15,17 @@ solver=./WSolver.app/Contents/MacOS/wsolver
 "$solver" replay examples/replay.txt
 "$solver" replay examples/all-in.txt
 "$solver" analyze examples/replay.txt examples/analyze.json
+"$solver" session examples/replay.txt examples/session.json
 ```
 
 From a source checkout, run `cargo build --release --locked` and use
 `solver=./target/release/wsolver` instead. A single `-` can replace one
 input path to read from standard input.
 
-**Replay** accepts single-board English PokerStars USD no-limit Hold’em
+**Replay** accepts a subset of single-board English PokerStars USD no-limit Hold’em
 cash histories (UTF-8, up to 1 MiB). Check each record’s `status` for
-errors. Hand amounts are in cents. In [the all-in sample](../examples/all-in.txt), hand 202
+errors. Hand amounts are in cents. The `review` decisions use big blinds
+(bb). In [the all-in sample](../examples/all-in.txt), hand 202
 returns $5 to Ash, shown as a payment of `-500`. All-ins require two dealt
 players. Side pots are unsupported.
 
@@ -31,7 +33,7 @@ players. Side pots are unsupported.
 Check `review.omissions` for gaps. Both indices start at zero. In
 [the request](../examples/analyze.json), `hand_index: 2` picks the third
 [record](../examples/replay.txt) and `decision_index: 4` picks Pine’s
-river fold with two eights facing 9 big blinds (bb).
+river fold with two eights facing 9 bb.
 
 Supply both players’ ranges at the start of that street. Replay never
 infers them. Analysis solves a limited betting tree without rake. Inspect
@@ -41,9 +43,27 @@ beats folding by about 9.18 bb under the supplied ranges. A missed target
 or a wager above the effective stack can produce `no_grade`. Read the
 reason before changing the ranges or budget.
 
+### Rank decisions in Terminal
+
+**Session** processes 1–32 requests in order. In [the sample](../examples/session.json),
+three choices cost about 9.23 bb in total under the supplied ranges.
+Pine’s fold tops `ranked`. Check `rows` for one unsupported choice and one
+`duplicate_request`. Only graded choices enter `total_ev_loss_bb` and
+`groups` by street and action. A missed target contributes nothing to the
+totals. These losses measure the cost of each choice in the model.
+
+Only the first replayable copy of a hand ID and the first request for each
+pair of indices are eligible, even if the first attempt fails. Run a separate
+analysis to try different ranges. Save the requests to reproduce the setup.
+
+Keep each range within 16 KiB and each input file within 1 MiB. The session
+budget (`max_seconds`) defaults to 30 seconds and allows up to 120. Each
+solve can use up to eight threads and 15 seconds of training. Setup, an
+iteration and reporting can run past the deadline.
+
 ## Rust examples
 
-Use a [source checkout](https://github.com/wth-lg/WSolver/tree/v0.1.0) with
+Use a source checkout matching this guide with
 [Rust and the build tools](../README.md#build-from-source). Run Cargo from
 the folder containing `Cargo.toml`. The first build may download dependencies.
 
@@ -99,6 +119,19 @@ The last command restricts strategy to three cards while keeping all rivers
 for equity. Only solves that reach the target enter the weighted strategy
 average. Check the share of deals covered before comparing averages.
 
+### Compare river training schedules
+
+```sh
+cargo run --release --locked --example river_study
+```
+
+Study and the `solve` command use Chop’s native discounted CFR (DCFR).
+The [Rust example](../examples/river_study.rs) also runs
+`wsolver::river::Trainer` on a fixed heads-up river without rake. This
+trainer runs serially. Compare the fixed exponents in `Stock` with
+`Hs15`, which varies them over the planned iteration budget. Check the
+measured gap for each run.
+
 ### Study an Omaha river or tournament payouts
 
 ```sh
@@ -126,9 +159,14 @@ comparison transfers the smaller stack and assumes no ties or dead chips.
 cargo run --release --locked --example shove
 ```
 
-The Rust API `wsolver::icm::shove` models a preflop shove or fold followed
-by a call or fold. Only two seats act. In the first two examples, `AcKc`
-calls against `QdQh` for chip EV but folds for prize EV with a third stack
-still in the tournament. Check each player’s gain from changing strategy
-alone. A missed target means the result is still an estimate. This betting
-model is available only in Rust. The desktop ICM tool prices stacks.
+In **Tools** → **Push / fold**, choose **Example** → **Compare**.
+The app and this example use `wsolver::icm::shove`. Stacks `8,6,6`
+include posts of 0.5 and 1. The third seat sits out. A tie restores the
+starting stacks. Against a shove from `QdQh`, the model calls with `AcKc`
+for chips and folds for prizes. Calling gains 0.55 chips over folding but
+costs 4.82 expected prize units with payouts `60,40`. The idle seat can
+benefit when another player busts.
+
+Read each seat’s gain from changing strategy alone in that model’s units.
+A missed target means the result is still an estimate. Small gains do
+not prove convergence in the general-sum tournament game.

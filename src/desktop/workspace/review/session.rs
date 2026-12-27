@@ -1,0 +1,235 @@
+//! Requests identify a record and a review decision within this import.
+//! The worker borrows no editor state. It returns the queue with its report.
+mod panel;
+
+use super::*;
+use history::{
+    analysis::Assumptions,
+    batch::{Report, Session},
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc::{self, Receiver, TryRecvError},
+};
+
+const SAMPLE: &[u8] = include_bytes!("../../../../examples/session.json");
+
+#[derive(Default)]
+struct Progress {
+    done: AtomicUsize,
+    cancel: AtomicBool,
+}
+
+struct Job {
+    progress: Arc<Progress>,
+    total: usize,
+    reply: Receiver<(Session, Result<Report, String>)>,
+    retired: bool,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.progress.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Queue {
+    pub open: bool,
+    // Two sample requests target the same choice with different ranges.
+    pub inspected: Option<usize>,
+    requests: Vec<Request>,
+    seconds: Option<f64>,
+    job: Option<Job>,
+    report: Option<Report>,
+    error: Option<String>,
+    scroll_to: Option<usize>,
+}
+
+impl Queue {
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn reset(&mut self) {
+        // Keep the slot occupied until the old solve actually exits.
+        let mut job = self.job.take();
+        if let Some(job) = &mut job {
+            job.retired = true;
+            job.progress.cancel.store(true, Ordering::Relaxed);
+        }
+        *self = Self {
+            job,
+            ..Self::default()
+        };
+    }
+
+    pub fn index(&self, hand: usize, decision: usize) -> Option<usize> {
+        let matches = |r: &Request| (r.hand_index, r.decision_index) == (hand, decision);
+        self.inspected
+            .filter(|&i| self.requests.get(i).is_some_and(matches))
+            .or_else(|| self.requests.iter().position(matches))
+    }
+
+    pub fn invalidate(&mut self) {
+        self.report = None;
+        self.error = None;
+    }
+
+    pub fn save(
+        &mut self,
+        hand_index: usize,
+        decision_index: usize,
+        ranges: &[String; 2],
+    ) -> Result<(), String> {
+        if ranges
+            .iter()
+            .any(|s| s.trim().is_empty() || s.len() > 16 * 1024)
+        {
+            return Err("Enter both street-start ranges, up to 16 KiB each.".into());
+        }
+        self.open = true;
+        let item = if let Some(i) = self.index(hand_index, decision_index) {
+            let a = &mut self.requests[i].assumptions;
+            if a.oop_range == ranges[0] && a.ip_range == ranges[1] {
+                return Ok(());
+            }
+            a.oop_range.clone_from(&ranges[0]);
+            a.ip_range.clone_from(&ranges[1]);
+            i
+        } else {
+            if self.requests.len() == 32 {
+                self.error = Some("Session full. Remove a decision before adding another.".into());
+                return Ok(());
+            }
+            let [oop_range, ip_range] = ranges.clone();
+            self.requests.push(Request {
+                hand_index,
+                decision_index,
+                assumptions: Assumptions {
+                    oop_range,
+                    ip_range,
+                    target_exploitability: None,
+                    threads: None,
+                    max_iterations: None,
+                },
+            });
+            self.requests.len() - 1
+        };
+        self.invalidate();
+        self.scroll_to = Some(item);
+        Ok(())
+    }
+
+    fn remove(&mut self, i: usize) {
+        self.requests.remove(i);
+        self.inspected = self
+            .inspected
+            .filter(|&item| item != i)
+            .map(|item| if item > i { item - 1 } else { item });
+        self.invalidate();
+    }
+
+    fn start(&mut self, ctx: &Context, records: Arc<[Record]>) {
+        self.invalidate();
+        let session = Session {
+            requests: std::mem::take(&mut self.requests),
+            max_seconds: self.seconds,
+        };
+        let progress = Arc::new(Progress::default());
+        let (tx, reply) = mpsc::channel();
+        self.job = Some(Job {
+            progress: progress.clone(),
+            total: session.requests.len(),
+            reply,
+            retired: false,
+        });
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = session.analyze(&records, |done| {
+                progress.done.store(done, Ordering::Relaxed);
+                ctx.request_repaint();
+                progress.cancel.load(Ordering::Relaxed)
+            });
+            let _ = tx.send((session, result));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn poll(&mut self) {
+        let Some(job) = &self.job else { return };
+        match job.reply.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            _ if job.retired => (),
+            Err(TryRecvError::Disconnected) => {
+                self.error = Some("Session stopped. Queue the decisions again.".into())
+            }
+            Ok((session, result)) => {
+                self.requests = session.requests;
+                self.scroll_to = Some(0);
+                match result {
+                    Ok(report) => self.report = Some(report),
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+        self.job = None;
+    }
+}
+
+impl Table {
+    pub(super) fn session(&mut self, ui: &Ui, bar: Rect) {
+        self.grade.poll();
+        self.queue.poll();
+        if self.draft.is_some() {
+            self.queue.open = false;
+            return;
+        }
+        let b = rect(bar.right() - 402., bar.center().y - 18., 116., 36.);
+        let q = &mut self.queue;
+        if button(ui, b, "Session", q.report.is_some().then_some(MINT)) {
+            q.open = true;
+        }
+        if !q.open {
+            return;
+        }
+        let modal = Modal::new(Id::unique("review session"))
+            .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
+            .backdrop_color(Color32::from_black_alpha(185))
+            .show(ui.ctx(), |ui| {
+                q.draw(ui, &self.hands, self.source, self.grade.busy())
+            });
+        if let Some(i) = modal.inner {
+            let request = &q.requests[i];
+            let index = request.hand_index;
+            let decision = self.hands[index]
+                .review
+                .as_ref()
+                .and_then(|r| r.decisions.get(request.decision_index));
+            if self
+                .filter
+                .hits
+                .binary_search_by_key(&index, |h| h.index)
+                .is_err()
+            {
+                self.filter.clear(&self.hands);
+            }
+            self.filter.reset_scroll = true;
+            self.selected = index;
+            self.reveal = false;
+            self.cursor = decision.map(Cursor::at).unwrap_or_default();
+            let demo = self.source == Source::Examples
+                && index == example().hand_index
+                && self.cursor.street == Street::River as usize;
+            self.grade.reset(demo);
+            if decision.is_some() {
+                self.grade.restore(&request.assumptions);
+            }
+            q.inspected = Some(i);
+            q.open = false;
+        } else if modal.should_close() && !q.busy() {
+            q.open = false;
+        }
+    }
+}
