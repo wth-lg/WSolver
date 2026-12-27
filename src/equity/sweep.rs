@@ -1,0 +1,375 @@
+//! Heads-up counterfactual values in starting-range order, including dead rows.
+//! Each update is linear and uses fixed stack buffers, with no heap allocation.
+//! Showdown requires a river. Folds and compatible reach work on any postflop street.
+
+use super::{COMBOS, Card, Combo, combo_cards, combo_index, evaluate, river::Terminal};
+
+const NONE: u16 = u16::MAX;
+
+struct Hand {
+    cards: [Card; 2],
+    row: u16,
+    twin: u16,
+}
+
+/// Immutable runout data shared by both seat orientations and all betting lines.
+/// Keep the original ranges for interpreting rows. This plan owns only live
+/// indices, their cards and the boundaries between equal-strength hands.
+pub struct Board {
+    lengths: [usize; 2],
+    hands: [Box<[Hand]>; 2],
+    tiers: Box<[[u16; 2]]>,
+    river: bool,
+}
+
+impl Board {
+    /// Supply three to five distinct public cards and two nonempty ranges
+    /// with unique physical hands. Ranges may contain cards on this board.
+    /// A runout that kills every deal is valid and has all-zero values.
+    pub fn new(board: &[Card], ranges: [&[Combo]; 2]) -> Result<Self, &'static str> {
+        if !(3..=5).contains(&board.len()) {
+            return Err("expected three to five board cards");
+        }
+        let mut dead = 0u64;
+        for &card in board {
+            if card >= 52 || dead & (1 << card) != 0 {
+                return Err("invalid or repeated board card");
+            }
+            dead |= 1 << card;
+        }
+
+        let lengths = ranges.map(<[_]>::len);
+        let mut rows = [[NONE; 2]; COMBOS];
+        for (seat, range) in ranges.into_iter().enumerate() {
+            if !(1..=COMBOS).contains(&range.len()) {
+                return Err("expected 1 to 1326 hands per seat");
+            }
+            for (row, hand) in range.iter().enumerate() {
+                let [a, b] = hand.cards;
+                if a >= 52 || b >= 52 || a == b || !(0.0..=1.0).contains(&hand.weight) {
+                    return Err("invalid hand or weight");
+                }
+                let slot = &mut rows[combo_index(a.min(b), a.max(b))][seat];
+                if *slot != NONE {
+                    return Err("repeated hand in range");
+                }
+                *slot = row as u16;
+            }
+        }
+
+        let mut ranked = Vec::new();
+        for (id, pair) in rows.into_iter().enumerate() {
+            if pair == [NONE; 2] {
+                continue;
+            }
+            let [a, b] = combo_cards(id);
+            if dead & ((1 << a) | (1 << b)) != 0 {
+                continue;
+            }
+            let strength = match *board {
+                [c, d, e, f, g] => evaluate(&[a, b, c, d, e, f, g]),
+                _ => 0,
+            };
+            ranked.push((strength, [a, b], pair));
+        }
+        ranked.sort_unstable_by_key(|h| h.0);
+        let mut hands = lengths.map(Vec::with_capacity);
+        let mut tiers = Vec::new();
+        for group in ranked.chunk_by(|a, b| a.0 == b.0) {
+            let mut sizes = [0; 2];
+            for &(_, cards, pair) in group {
+                for (seat, row) in pair.into_iter().enumerate() {
+                    if row != NONE {
+                        hands[seat].push(Hand {
+                            cards,
+                            row,
+                            twin: pair[1 - seat],
+                        });
+                        sizes[seat] += 1;
+                    }
+                }
+            }
+            if board.len() == 5 {
+                tiers.push(sizes);
+            }
+        }
+        Ok(Self {
+            lengths,
+            hands: hands.map(Vec::into_boxed_slice),
+            tiers: tiers.into_boxed_slice(),
+            river: board.len() == 5,
+        })
+    }
+
+    /// Retained heap payload. Add `size_of::<Board>()` for the plan itself.
+    pub fn heap_bytes(&self) -> usize {
+        self.hands.iter().map(|h| size_of_val(&**h)).sum::<usize>() + size_of_val(&*self.tiers)
+    }
+
+    /// Peak live stack buffer payload on the single-band path (four lanes
+    /// plus their sum). Excludes local scalars, spills and caller I/O.
+    pub const NORMAL_SCRATCH_BYTES: usize = size_of::<[Sums; 5]>();
+
+    /// Maximum live stack buffer payload including the skewed-reach fallback.
+    pub const SCRATCH_BYTES: usize = Self::NORMAL_SCRATCH_BYTES + size_of::<Band>();
+
+    /// Write the sum of compatible opponent reach at each starting hero row.
+    /// This is the value of winning one chip by fold with nothing invested.
+    pub fn compatible(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        out: &mut [f32],
+    ) -> Result<(), &'static str> {
+        self.values(
+            hero,
+            reach,
+            Terminal {
+                folder: Some(hero ^ 1),
+                ..Terminal::new(1., [0.; 2])
+            },
+            out,
+        )
+    }
+
+    /// Write net chips relative to the starting street, including the hero's
+    /// commitments as costs. Seat 0 is OOP. Supply finite nonnegative opponent
+    /// reach in original order, replacing the parsed weights. No hero reach
+    /// or normalization is applied. Board-blocked rows contribute zero on both sides.
+    /// Pass the actual capped deduction in [`Terminal`]. Discard output on error.
+    pub fn values(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        terminal: Terminal,
+        out: &mut [f32],
+    ) -> Result<(), &'static str> {
+        if hero > 1 || reach.len() != self.lengths[1 - hero] || out.len() != self.lengths[hero] {
+            return Err("expected a valid seat and one entry per starting hand");
+        }
+        if terminal.folder.is_none() && !self.river {
+            return Err("showdown requires five board cards");
+        }
+        let pay = Pay::new(terminal, hero)?;
+        // Both zeros are valid. Any other negative, NaN or infinity sorts
+        // above the bit pattern of the largest finite positive weight.
+        let mut lo = u32::MAX;
+        let mut hi = 0;
+        for &w in reach {
+            let bits = if w == 0. { 0 } else { w.to_bits() };
+            lo = lo.min(if bits == 0 { u32::MAX } else { bits });
+            hi = hi.max(bits);
+        }
+        if hi > f32::MAX.to_bits() {
+            return Err("reach must be finite and nonnegative");
+        }
+        if hi == 0 || self.hands[1 - hero].is_empty() {
+            out.fill(0.);
+            return Ok(());
+        }
+        // At most 1326 terms: 24 bits per f32 + 11 for additions leave
+        // 18 exponent steps for exact inclusion-exclusion in a 53-bit sum.
+        if (hi >> 23) - (lo >> 23) <= 18 {
+            if out.len() != self.hands[hero].len() {
+                out.fill(0.);
+            }
+            self.run(hero, reach, pay, |row, value| out[row] = value as f32);
+        } else {
+            self.skewed(hero, reach, pay, hi >> 23, out);
+        }
+        if pay.max_abs() * f64::from(f32::from_bits(hi)) * reach.len() as f64 >= f64::from(f32::MAX)
+            && out.iter().any(|v| !v.is_finite())
+        {
+            return Err("value exceeds f32 range");
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn skewed(&self, hero: usize, reach: &[f32], pay: Pay, mut top: u32, out: &mut [f32]) {
+        // Skip empty exponent intervals, combining chip values before the f32 cast.
+        let mut band = Band {
+            weights: [0.; COMBOS],
+            chips: [0.; COMBOS],
+        };
+        loop {
+            let mut next = 0;
+            let low = top.saturating_sub(18);
+            for (&w, slot) in reach.iter().zip(&mut band.weights) {
+                let exp = w.to_bits() >> 23;
+                *slot = if (low..=top).contains(&exp) { w } else { 0. };
+                if exp < low {
+                    next = next.max(w.to_bits());
+                }
+            }
+            self.run(hero, &band.weights[..reach.len()], pay, |i, v| {
+                band.chips[i] += v
+            });
+            if next == 0 {
+                break;
+            }
+            top = next >> 23;
+        }
+        for (slot, v) in out.iter_mut().zip(&band.chips) {
+            *slot = *v as f32;
+        }
+    }
+
+    fn run(&self, hero: usize, reach: &[f32], pay: Pay, mut emit: impl FnMut(usize, f64)) {
+        let mut us = &self.hands[hero][..];
+        let mut them = &self.hands[1 - hero][..];
+        let mut all = Sums::default();
+        if them.len() < 52 {
+            for h in them {
+                all.add(h, reach);
+            }
+        } else {
+            let mut lanes = [Sums::default(); 4];
+            for (i, h) in them.iter().enumerate() {
+                lanes[i % 4].add(h, reach);
+            }
+            for lane in &lanes {
+                all.total += lane.total;
+                for (x, y) in all.card.iter_mut().zip(&lane.card) {
+                    *x += y;
+                }
+            }
+        }
+        if let Some(chips) = pay.fold {
+            for h in us {
+                emit(h.row as usize, chips * all.available(h, h.twin_mass(reach)));
+            }
+            return;
+        }
+
+        // Below counts weaker opponents. Through also includes the current
+        // tier, so only through and all need identical-hand correction.
+        let mut below = Sums::default();
+        let mut through = Sums::default();
+        for counts in &self.tiers {
+            let (ours, rest) = us.split_at(counts[hero] as usize);
+            us = rest;
+            let (opps, rest) = them.split_at(counts[1 - hero] as usize);
+            them = rest;
+            for h in opps {
+                through.add(h, reach);
+            }
+            for h in ours {
+                let twin = h.twin_mass(reach);
+                let wins = below.available(h, 0.);
+                let unbeaten = through.available(h, twin);
+                let losses = all.available(h, twin) - unbeaten;
+                emit(
+                    h.row as usize,
+                    wins * pay.win + (unbeaten - wins) * pay.tie + losses * pay.loss,
+                );
+            }
+            // Only these cards changed. Carry their totals into the next tier.
+            below.total = through.total;
+            for h in opps {
+                for c in h.cards {
+                    below.card[c as usize] = through.card[c as usize];
+                }
+            }
+        }
+    }
+}
+
+struct Band {
+    weights: [f32; COMBOS],
+    chips: [f64; COMBOS],
+}
+
+#[derive(Clone, Copy)]
+struct Pay {
+    win: f64,
+    tie: f64,
+    loss: f64,
+    fold: Option<f64>,
+}
+
+impl Pay {
+    fn new(t: Terminal, hero: usize) -> Result<Self, &'static str> {
+        let pot = f64::from(t.pot);
+        let own = f64::from(t.committed[hero]);
+        let other = f64::from(t.committed[1 - hero]);
+        let rake = f64::from(t.deduction);
+        let total = pot + own + other;
+        if !total.is_finite()
+            || pot <= 0.
+            || own < 0.
+            || other < 0.
+            || !(0.0..=total).contains(&rake)
+            || t.folder.is_some_and(|i| i > 1)
+        {
+            return Err("invalid terminal");
+        }
+        let win = (pot - rake) + other;
+        let tie = ((pot - rake) + (other - own)) * 0.5;
+        let loss = -own;
+        Ok(Self {
+            win,
+            tie,
+            loss,
+            fold: t.folder.map(|i| if i == hero { loss } else { win }),
+        })
+    }
+
+    fn max_abs(self) -> f64 {
+        self.win.abs().max(-self.loss)
+    }
+}
+
+impl Hand {
+    fn twin_mass(&self, reach: &[f32]) -> f64 {
+        f64::from(reach.get(self.twin as usize).copied().unwrap_or(0.))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Sums {
+    card: [f64; 52],
+    total: f64,
+}
+
+impl Default for Sums {
+    fn default() -> Self {
+        Self {
+            card: [0.; 52],
+            total: 0.,
+        }
+    }
+}
+
+impl Sums {
+    fn add(&mut self, h: &Hand, reach: &[f32]) {
+        let w = f64::from(reach[h.row as usize]);
+        self.total += w;
+        for c in h.cards {
+            self.card[c as usize] += w;
+        }
+    }
+
+    fn available(&self, h: &Hand, twin: f64) -> f64 {
+        // Identical hole cards intersect both blockers, always in the tie tier.
+        let [a, b] = h.cards;
+        self.total - self.card[a as usize] - self.card[b as usize] + twin
+    }
+}
+
+#[test]
+fn dead_rows_and_tiny_live_tie_keep_their_starting_indices() {
+    use super::{parse_board, parse_range};
+    let board = parse_board("AhKhQhJhTh").unwrap();
+    let mut us = parse_range("ThTs,AcKd", &board[..4]).unwrap();
+    let them = parse_range("ThTc,AcKd,AcKs,AdKc:1e-30", &board[..4]).unwrap();
+    let reach: Vec<_> = them.iter().map(|h| h.weight).collect();
+    us.sort_by_key(|h| !h.holds(board[4]));
+    let plan = Board::new(&board, [&us, &them]).unwrap();
+    let mut out = [1.; 2];
+    plan.compatible(0, &reach, &mut out).unwrap();
+    assert_eq!(out, [0., 1e-30]);
+    plan.values(0, &reach, Terminal::new(8., [1e25; 2]), &mut out)
+        .unwrap();
+    assert_eq!(out, [0., 4e-30]);
+}
