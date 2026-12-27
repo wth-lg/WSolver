@@ -28,6 +28,49 @@ fn read(path: &Path) -> Result<String, String> {
 }
 
 impl Table {
+    pub(super) fn confirm_replace(&mut self, ctx: &Context) {
+        let Some((source, text)) = self.pending.take() else {
+            return;
+        };
+        let modal = Modal::new(Id::unique("replace marked list"))
+            .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
+            .backdrop_color(Color32::from_black_alpha(185))
+            .show(ctx, |ui| {
+                let (_, r) = ui.allocate_space(vec2(452., 152.));
+                heading(
+                    ui,
+                    r.min + vec2(0., 14.),
+                    "Replace this hand list?",
+                    22.,
+                    TEXT,
+                );
+                let n = self.filter.marks.rows.len();
+                let noun = if n == 1 { "hand" } else { "hands" };
+                let message = format!(
+                    "Replacing this list clears your notes and tags on {n} {noun}, \
+                     along with the session queue. You can’t undo this."
+                );
+                paragraph(ui, r.with_min_y(r.top() + 46.), message, TEXT);
+                let y = r.bottom() - 38.;
+                if button(ui, rect(r.left(), y, 154., 38.), "Keep current list", None) {
+                    ui.close();
+                }
+                button(
+                    ui,
+                    rect(r.right() - 146., y, 146., 38.),
+                    "Replace list",
+                    Some(CORAL),
+                )
+            });
+        if modal.inner {
+            self.replace(source, &text);
+        } else if !modal.should_close() {
+            self.pending = Some((source, text));
+            return;
+        }
+        ctx.request_discard("Review source choice");
+    }
+
     pub(super) fn import(&mut self, ui: &mut Ui, bar: Rect) {
         if button(
             ui,
@@ -38,6 +81,11 @@ impl Table {
             self.draft = Some(Draft::default());
         }
         if !self.reveal
+            && self.editor.is_none()
+            && self.pending.is_none()
+            && (self.draft.is_some()
+                || self.filter.marks.rows.is_empty()
+                || ui.memory(|m| m.top_modal_layer().is_none()))
             && let Some(result) = ui.input(|i| match i.raw.dropped_files.as_slice() {
                 [] => None,
                 [one] => Some(read(one.path())),

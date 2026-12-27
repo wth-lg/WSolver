@@ -1,4 +1,4 @@
-use super::{Branch, Estimate, Node, NodeKind, Street};
+use super::{Branch, Estimate, Node, NodeKind, Street, locks::Fixed};
 use crate::{
     Spot,
     navigation::{MAX_DECISIONS, Tree},
@@ -19,19 +19,20 @@ const TOO_LARGE: &str = "postflop layout is too large, reduce bet sizes or the r
 pub struct Layout {
     tree: Tree,
     board: Vec<Card>,
-    ranges: [Vec<Combo>; 2],
+    ranges: [Box<[Combo]>; 2],
     nodes: Box<[Node]>,
     starting: Box<[usize]>,
+    pub(super) locks: Box<[Fixed]>,
     estimate: Estimate,
 }
 
 impl Layout {
-    /// Compile from a street start, without locks, in f32. The temporary native
-    /// tree uses one combo per player and at most 4 MiB of builder budget.
+    /// Compile a street start in f32, including starting-street locks. The temporary
+    /// native tree uses one combo per player and at most 4 MiB of builder budget.
     /// Check [Estimate::fits] before considering any strategy allocation.
     pub fn new(spot: Spot) -> Result<Self, String> {
-        if !spot.locks.is_empty() || spot.storage != Storage::F32 {
-            return Err("postflop layout requires f32 storage and no locks".into());
+        if spot.storage != Storage::F32 {
+            return Err("postflop layout requires f32 storage".into());
         }
         if !(1..=64).contains(&spot.threads) || spot.max_seconds.is_some_and(|t| t > 3600.) {
             return Err("expected 1 to 64 threads and at most 3600 seconds".into());
@@ -41,12 +42,17 @@ impl Layout {
         if [&spot.board, &spot.oop_range, &spot.ip_range]
             .into_iter()
             .chain(spot.lines.iter().take(MAX_DECISIONS).flatten())
+            .chain(
+                spot.locks
+                    .iter()
+                    .flat_map(|l| l.line.iter().chain(l.hands.iter()).chain(l.strategy.keys())),
+            )
             .try_fold(crate::MAX_INPUT_BYTES, |left, s| {
                 left.checked_sub(s.len() + 1)
             })
             .is_none()
         {
-            return Err("board, ranges and report lines exceed 1 MiB".into());
+            return Err("board, ranges, report lines and locks exceed 1 MiB".into());
         }
         let tree = Tree::new(spot)?;
         let spot = tree.spot();
@@ -86,7 +92,9 @@ impl Layout {
             branches: 0,
         };
         let cells = out.visit(&root, board.len(), 0, 1)?;
-        let template_bytes = out.nodes.len() * size_of::<Node>()
+        let locks = Fixed::compile(&tree, &out.starting, &board, &ranges)?;
+        let template_bytes = locks.iter().map(Fixed::bytes).sum::<usize>()
+            + out.nodes.len() * size_of::<Node>()
             + out.branches * size_of::<Branch>()
             + out.starting.len() * size_of::<usize>();
         let payload_bytes = cells.checked_mul(2 * size_of::<f32>()).ok_or(TOO_LARGE)?;
@@ -100,9 +108,10 @@ impl Layout {
         Ok(Self {
             tree,
             board,
-            ranges,
+            ranges: ranges.map(Vec::into_boxed_slice),
             nodes: out.nodes.into_boxed_slice(),
             starting: out.starting.into_boxed_slice(),
+            locks,
             estimate,
         })
     }
@@ -118,7 +127,7 @@ impl Layout {
 
     /// Starting-board combos in native row order, OOP then IP.
     pub fn ranges(&self) -> [&[Combo]; 2] {
-        self.ranges.each_ref().map(Vec::as_slice)
+        self.ranges.each_ref().map(AsRef::as_ref)
     }
 
     /// Preorder, root at zero. At a decision split off its own cells, then

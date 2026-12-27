@@ -1,4 +1,4 @@
-//! Match only public betting actions and the player's own dealt cards.
+//! Combine the player's marks with public actions and their own dealt cards.
 mod controls;
 
 use super::*;
@@ -40,8 +40,37 @@ impl Step {
 }
 
 #[derive(Clone, Default, PartialEq)]
+enum Scope {
+    #[default]
+    Any,
+    Marked,
+    Note,
+    Tagged,
+    Tag(String),
+}
+
+impl Scope {
+    fn matches(&self, mark: Option<&annotations::Mark>, query: &str) -> bool {
+        let Some(mark) = mark else {
+            return *self == Self::Any && query.is_empty();
+        };
+        if !query.is_empty() && !mark.note.to_lowercase().contains(query) {
+            return false;
+        }
+        match self {
+            Self::Any | Self::Marked => true,
+            Self::Note => !mark.note.is_empty(),
+            Self::Tagged => !mark.tags.is_empty(),
+            Self::Tag(name) => mark.tags.iter().any(|t| t.name == *name),
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
 struct Criteria {
     records: Records,
+    scope: Scope,
+    note: String,
     street: Option<Street>,
     line: Vec<Step>,
     hero: bool,
@@ -116,6 +145,7 @@ pub(super) struct Hit {
 #[derive(Default)]
 pub(super) struct Filter {
     keys: Vec<Key>,
+    pub marks: annotations::Book,
     pub hits: Vec<Hit>,
     query: String,
     labels: Vec<String>,
@@ -186,7 +216,16 @@ impl Filter {
         !self.query.trim().is_empty() || self.criteria != Criteria::default()
     }
 
+    pub fn keep_selection(&mut self, records: &[Record], index: usize) -> bool {
+        if self.criteria.scope == Scope::Any && self.criteria.note.is_empty() {
+            return true;
+        }
+        self.refresh(records);
+        self.hits.binary_search_by_key(&index, |h| h.index).is_ok()
+    }
+
     fn refresh(&mut self, records: &[Record]) {
+        let note = self.criteria.note.trim().to_lowercase();
         let query = self.query.trim().to_lowercase();
         let id_query = query
             .strip_prefix('#')
@@ -203,6 +242,13 @@ impl Filter {
                     .is_some_and(|id| !id_query.is_empty() && id.contains(&id_query))
                 && !key.table.contains(&query)
                 && !key.holding.split_ascii_whitespace().any(|s| s == cards)
+            {
+                continue;
+            }
+            if !self
+                .criteria
+                .scope
+                .matches(self.marks.rows.get(&index), &note)
             {
                 continue;
             }
