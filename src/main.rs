@@ -1,3 +1,5 @@
+mod desktop;
+
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     env,
@@ -47,6 +49,15 @@ fn run(args: &[String]) -> Result<String, String> {
 
 fn main() -> ExitCode {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.is_empty() {
+        return match desktop::launch() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("WSolver: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run(&args).and_then(|s| writeln!(io::stdout().lock(), "{s}").map_err(|e| e.to_string())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
