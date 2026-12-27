@@ -1,10 +1,14 @@
+mod draft;
+mod editor;
 mod spots;
 mod view;
 
 use super::{Job, report::cards};
 use crate::desktop::paint::*;
+use draft::{Draft, STREETS};
+use editor::Command;
 use eframe::egui::*;
-use spots::{Spot, TARGET};
+use spots::Spot;
 use std::sync::atomic::Ordering;
 use wsolver::{
     equity::omaha::{
@@ -18,6 +22,9 @@ pub(super) struct Panel {
     spot: Spot,
     job: Option<Job<Explorer>>,
     state: State,
+    solved: Option<Box<(Spot, Explorer)>>,
+    editor: Option<Box<Draft>>,
+    error: Option<String>,
     view: view::View,
 }
 
@@ -25,8 +32,7 @@ enum State {
     Start,
     Running,
     Stopped,
-    Failed(String),
-    Ready(Box<Explorer>),
+    Idle,
 }
 
 impl Default for Panel {
@@ -34,6 +40,9 @@ impl Default for Panel {
         Self {
             spot: Spot::new(Street::Turn),
             state: State::Start,
+            solved: None,
+            editor: None,
+            error: None,
             job: None,
             view: Default::default(),
         }
@@ -41,13 +50,27 @@ impl Default for Panel {
 }
 
 impl Panel {
-    fn request(&mut self, street: Street) {
+    fn request(&mut self, spot: Spot) {
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
         }
-        self.spot = Spot::new(street);
+        self.spot = spot;
+        self.error = None;
         self.state = State::Start;
-        self.view = view::View::default();
+    }
+
+    fn cancel(&mut self) {
+        if let Some(job) = &self.job {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        self.editor = None;
+        self.error = None;
+        if let Some(game) = &self.solved {
+            self.spot = game.0.clone();
+            self.state = State::Idle;
+        } else {
+            self.state = State::Stopped;
+        }
     }
 
     fn poll(&mut self, ui: &Ui) {
@@ -55,10 +78,15 @@ impl Panel {
             self.job = None;
             // A new selection or cancellation supersedes even a queued answer.
             if matches!(self.state, State::Running) {
-                self.state = match result {
-                    Ok(x) => State::Ready(Box::new(x)),
-                    Err(e) => State::Failed(e),
-                };
+                self.state = State::Idle;
+                match result {
+                    Ok(x) => {
+                        self.editor = None;
+                        self.view = Default::default();
+                        self.solved = Some(Box::new((self.spot.clone(), x)));
+                    }
+                    Err(e) => self.error = Some(e),
+                }
             }
         }
         if matches!(self.state, State::Start) && self.job.is_none() {
@@ -68,48 +96,78 @@ impl Panel {
                     self.job = Some(job);
                     State::Running
                 }
-                Err(e) => State::Failed(e),
+                Err(e) => {
+                    self.error = Some(e);
+                    State::Idle
+                }
             };
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("Omaha explorer").max_rect(body));
+        self.poll(ui);
+        if self.job.is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if let Some(draft) = &mut self.editor {
+            match draft.edit(ui, body, gap, self.job.is_some(), &mut self.error) {
+                Command::Solve(spot) => self.request(*spot),
+                Command::Back => self.cancel(),
+                Command::Stay => return,
+            }
+            ui.ctx().request_discard("Edit Omaha game");
+            return;
+        }
+        let ready = matches!(self.state, State::Idle) && self.error.is_none();
         let menu = body.with_max_x(body.left() + (body.width() * 0.315).clamp(308., 390.));
         let desk = body.with_min_x(menu.right() + gap);
         panel(ui, menu);
         let r = menu.shrink(16.);
         heading(ui, r.min + vec2(0., 11.), "Omaha high", 20., TEXT);
-        right(
-            ui,
-            r.right_top() + vec2(0., 11.),
-            "Heads-up  ·  No rake",
-            13.,
-            MUTED,
-        );
-        let w = (r.width() - 12.) / 3.;
-        for (i, street) in [Street::Flop, Street::Turn, Street::River]
-            .into_iter()
-            .enumerate()
+        if ready
+            && button(
+                ui,
+                rect(r.right() - 100., r.top() - 4., 100., 31.),
+                "Edit game",
+                Some(MINT),
+            )
         {
-            let active = street == self.spot.game.start;
+            self.editor = Some(Box::new(Draft::from(&self.spot)));
+            ui.ctx().request_discard("Open Omaha editor");
+            return;
+        }
+        let w = (r.width() - 12.) / 3.;
+        for (i, street) in STREETS.into_iter().enumerate() {
+            let active = !self.spot.custom && street == self.spot.game.start;
+            let title = if self.spot.custom {
+                format!("{street:?} demo")
+            } else {
+                format!("{street:?}")
+            };
             let row = rect(r.left() + i as f32 * (w + 6.), r.top() + 36., w, 34.);
-            if button(ui, row, &format!("{street:?}"), active.then_some(BLUE)) && !active {
-                self.request(street);
+            if button(ui, row, &title, active.then_some(BLUE)) && !active {
+                self.request(Spot::new(street));
                 ui.ctx().request_discard("Change Omaha example");
+                return;
             }
         }
-        self.poll(ui);
-        self.setup(ui, r);
-        if let State::Ready(game) = &self.state {
+        let game = self
+            .solved
+            .as_deref()
+            .filter(|_| ready)
+            .map(|(_, game)| game);
+        self.setup(ui, r, game);
+        if let Some(game) = game {
             self.view.show(ui, desk, gap, game);
             return;
         }
         panel(ui, desk);
         let p = desk.min + vec2(28., 42.);
-        let (title, detail) = match &self.state {
-            State::Failed(e) => ("Could not solve this spot", e.as_str()),
-            State::Stopped => (
+        let (title, detail) = match (&self.state, &self.error) {
+            (_, Some(e)) => ("Could not solve this spot", e.as_str()),
+            (State::Stopped, _) => (
                 "Solve stopped",
                 "Run this example again or choose a different street.",
             ),
@@ -126,20 +184,18 @@ impl Panel {
             MUTED,
         );
         let action = rect(p.x, p.y + 108., 128., 38.);
-        if let Some(job) = &self.job {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
+        if self.job.is_some() {
             if !matches!(self.state, State::Stopped) && button(ui, action, "Cancel", Some(GOLD)) {
-                job.cancel.store(true, Ordering::Relaxed);
-                self.state = State::Stopped;
+                self.cancel();
+                ui.ctx().request_discard("Stop Omaha solve");
             }
         } else if button(ui, action, "Solve again", Some(MINT)) {
-            self.request(self.spot.game.start);
+            self.request(self.spot.clone());
             ui.ctx().request_discard("Retry Omaha");
         }
     }
 
-    fn setup(&self, ui: &Ui, r: Rect) {
+    fn setup(&self, ui: &Ui, r: Rect, game: Option<&Explorer>) {
         let x = r.left();
         let extra = (r.height() - 520.).clamp(0., 160.);
         let p = |y: f32| pos2(x, r.top() + y);
@@ -148,10 +204,20 @@ impl Panel {
         paragraph(
             ui,
             Rect::from_min_size(p(116.), vec2(r.width(), 68.)),
-            s.lesson,
+            &s.lesson,
             TEXT,
         );
-        let top = 184. + extra * 0.15;
+        right(ui, p(97.) + vec2(r.width(), 0.), "No rake", 13., MUTED);
+        if s.custom {
+            label(
+                ui,
+                p(141.),
+                format!("Max rounds {}  ·  Workers {}", s.rounds, s.threads),
+                14.,
+                MUTED,
+            );
+        }
+        let top = if s.custom { 166. } else { 184. } + extra * 0.15;
         let [a, b] = s.game.stacks;
         heading(ui, p(top), "Start  ·  Stacks & hands", 15., TEXT);
         right(
@@ -161,22 +227,43 @@ impl Panel {
             14.,
             GOLD,
         );
-        let w = ((r.width() - 104.) / 8.).min(31.);
+        let w = ((r.width() - 104.) / 8.).min(if s.custom { 24. } else { 31. });
+        let stride = w * 1.36 + if s.custom { 25. } else { 13. };
         for (i, (seat, stack)) in [("OOP", a), ("IP", b)].into_iter().enumerate() {
-            let at = p(top + 18. + i as f32 * (w * 1.36 + 13.));
+            let at = p(top + 18. + i as f32 * stride);
             heading(ui, at + vec2(0., 7.), seat, 14., TEXT);
             label(ui, at + vec2(0., 25.), stack, 13., MUTED);
             for (j, h) in s.hands[i].split(',').enumerate() {
                 let at = at + vec2(44. + j as f32 * (4. * w + 34.), 0.);
-                cards(ui, at, w, &parse_hand(h).unwrap(), &[]);
+                let (name, weight) = h.split_once(':').unwrap_or((h, "1"));
+                let hand = parse_hand(name.trim()).expect("validated holding");
+                cards(ui, at, w, &hand, &[]);
+                if s.custom {
+                    let point = at + vec2(0., w * 1.36 + 10.);
+                    if s.blocked.iter().any(|b| hand.iter().all(|c| b.contains(c))) {
+                        label(ui, point, "Blocked", 12., GOLD);
+                    } else {
+                        label(ui, point, format!("Weight {}", weight.trim()), 12., MUTED);
+                    }
+                }
             }
         }
-        let rules = top + 2. * (w * 1.36 + 13.) + 32. + extra * 0.1;
-        heading(ui, p(rules), "Pot limit  ·  Preset sizes only", 15., TEXT);
+        let rules = top + 2. * stride + 32. + extra * 0.1;
+        heading(
+            ui,
+            p(rules),
+            if s.custom {
+                "Pot limit  ·  OOP / IP opens"
+            } else {
+                "Pot limit  ·  Preset sizes only"
+            },
+            15.,
+            TEXT,
+        );
         paragraph(
             ui,
             Rect::from_min_size(p(rules + 14.), vec2(r.width(), 68.)),
-            s.sizes,
+            &s.sizes,
             MUTED,
         );
         label(
@@ -188,7 +275,7 @@ impl Panel {
         );
         let y = r.bottom() - 104.;
         ui.painter().hline(r.x_range(), y, Stroke::new(1., LINE));
-        if let State::Ready(xp) = &self.state {
+        if let Some(xp) = game {
             let z = xp.solution();
             let (status, col) = match z.stopped {
                 Stop::Target => ("Target met", MINT),
@@ -207,31 +294,28 @@ impl Panel {
             label(
                 ui,
                 pos2(x, y + 45.),
-                format!(
-                    "Gap {:.4}% of starting pot  ·  Goal {TARGET}%",
-                    z.report.gap_pct
-                ),
+                format!("Gap {:.4}% of pot  ·  Goal {}%", z.report.gap_pct, s.target),
                 14.,
                 TEXT,
             );
             paragraph(
                 ui,
                 r.with_min_y(y + 60.),
-                "Gap is the average gain from switching to a best reply in this game.",
+                "Gap is the average best-reply gain as a share of the starting pot.",
                 MUTED,
             );
         } else {
             label(
                 ui,
                 pos2(x, y + 25.),
-                format!("Up to {} rounds  ·  2 workers", s.rounds),
+                format!("Up to {} rounds  ·  Workers {}", s.rounds, s.threads),
                 14.,
                 TEXT,
             );
             label(
                 ui,
                 pos2(x, y + 52.),
-                format!("Target gap {TARGET}% of pot"),
+                format!("Target gap {}% of pot", s.target),
                 14.,
                 MUTED,
             );

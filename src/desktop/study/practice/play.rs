@@ -1,6 +1,7 @@
 //! A separate deal from the Study decision. Free practice stays paused behind it.
 mod board;
 mod felt;
+mod series;
 
 use super::*;
 use std::{sync::Arc, thread, time::Duration};
@@ -13,7 +14,7 @@ pub(super) struct Table {
     state: State,
     prior: usize,
     board_seed: Option<u64>,
-    confirming: bool,
+    confirming: Option<board::Preview>,
     last: Option<(String, Evaluation)>,
 }
 
@@ -22,6 +23,7 @@ enum State {
     Playing(Game, Option<(Arc<Solved>, usize)>),
     Solving(thread::JoinHandle<State>, &'static str),
     Unavailable(&'static str),
+    Series(Box<series::Run>),
 }
 
 fn seed() -> u64 {
@@ -50,7 +52,8 @@ enum Command {
     Advance,
     Deal,
     New,
-    Preview,
+    Preview(board::Preview),
+    Start,
     Cancel,
     Redraw,
     Original,
@@ -62,7 +65,7 @@ impl Table {
         Self {
             state: State::start(study.solved.clone(), index),
             board_seed: None,
-            confirming: false,
+            confirming: None,
             prior: study.decisions[index].path.len(),
             last: None,
         }
@@ -82,7 +85,10 @@ impl Table {
                 let size =
                     (ui.ctx().content_rect().size() - Vec2::splat(92.)).min(vec2(1080., 690.));
                 let (_, r) = ui.allocate_space(size);
-                self.draw(ui, r, &study.board)
+                if let State::Series(run) = &mut self.state {
+                    return run.show(ui, r, study, index).then_some(Command::Leave);
+                }
+                self.draw(ui, r, study)
             });
 
         // Keep the modal exclusive until the single worker has returned, even on Escape.
@@ -93,10 +99,14 @@ impl Table {
         match modal.inner {
             Some(Command::Leave) => return true,
             Some(Command::Original) => *self = Self::new(study, index),
-            Some(Command::Preview) => self.confirming = true,
-            Some(Command::Cancel) => self.confirming = false,
+            Some(Command::Preview(mode)) => self.confirming = Some(mode),
+            Some(Command::Start) => {
+                self.confirming = None;
+                self.state = State::Series(Box::new(series::Run::start(study, index)));
+            }
+            Some(Command::Cancel) => self.confirming = None,
             Some(Command::Redraw) => {
-                self.confirming = false;
+                self.confirming = None;
                 self.board_seed = Some(seed());
                 self.restart(study, index, false);
             }
@@ -175,7 +185,7 @@ impl Table {
         ctx.request_repaint();
     }
 
-    fn draw(&self, ui: &mut Ui, r: Rect, original: &[Card]) -> Option<Command> {
+    fn draw(&self, ui: &mut Ui, r: Rect, study: &Study) -> Option<Command> {
         let top = r.min + vec2(0., 18.);
         heading(ui, top, "Play hand", 24., TEXT);
         let fresh = self.board_seed.is_some();
@@ -212,8 +222,8 @@ impl Table {
             return None;
         }
         let key = shortcut(ui);
-        if self.confirming {
-            return board::preview(ui, r, original, key);
+        if let Some(mode) = self.confirming {
+            return board::preview(ui, r, study, mode, key);
         }
         if key == Some(Key::Escape)
             || (button(ui, back, "Back to Practice", None) && !repeating(ui))
@@ -237,7 +247,19 @@ impl Table {
             && button(ui, change, "New board", None)
             && !repeating(ui)
         {
-            return Some(Command::Preview);
+            return Some(Command::Preview(board::Preview::One));
+        }
+        if !fresh
+            && matches!(self.state, State::Playing(..))
+            && button(
+                ui,
+                change.translate(vec2(-124., 0.)),
+                "Five boards",
+                Some(MINT),
+            )
+            && !repeating(ui)
+        {
+            return Some(Command::Preview(board::Preview::Five));
         }
         if fresh
             && button(
@@ -273,26 +295,9 @@ impl Table {
         if active && button(ui, skip, "New hand", None) && !repeating(ui) {
             return Some(Command::New);
         }
-        let controls = r.with_min_y(r.bottom() - 127.);
-        let body = r.with_min_y(r.top() + 58.).with_max_y(controls.top() - 19.);
-        let line = body.with_min_x(body.right() - 282.);
-        felt::show(ui, body.with_max_x(line.left() - 18.), &v);
-        felt::line(ui, line, &v, self.prior);
-        ui.painter()
-            .hline(r.x_range(), controls.top() - 4., Stroke::new(1., LINE));
+        let controls = table(ui, r, &v, self.prior);
         if v.phase == Phase::Hero {
-            let at = controls.min + vec2(0., 23.);
-            heading(ui, at, "Your turn", 21., TEXT);
-            right(
-                ui,
-                pos2(r.right(), at.y),
-                format!("Press 1–{} or click   ·   Amounts in bb", v.choices.len()),
-                14.,
-                MUTED,
-            );
-            let actions = v.choices.iter().map(|c| priced(c.action, v.price));
-            return action_buttons(ui, controls.with_min_y(controls.top() + 48.), actions, key)
-                .map(Command::Choose);
+            return question(ui, controls, &v, key).map(Command::Choose);
         }
         self.feedback(ui, controls, &v)
     }
@@ -369,4 +374,29 @@ fn priced(mut action: Action, price: f32) -> Action {
         action.amount = price;
     }
     action
+}
+
+fn table(ui: &mut Ui, r: Rect, v: &View<'_>, prior: usize) -> Rect {
+    let controls = r.with_min_y(r.bottom() - 127.);
+    let body = r.with_min_y(r.top() + 58.).with_max_y(controls.top() - 19.);
+    let line = body.with_min_x(body.right() - 282.);
+    felt::show(ui, body.with_max_x(line.left() - 18.), v);
+    felt::line(ui, line, v, prior);
+    ui.painter()
+        .hline(r.x_range(), controls.top() - 4., Stroke::new(1., LINE));
+    controls
+}
+
+fn question(ui: &Ui, controls: Rect, v: &View<'_>, key: Option<Key>) -> Option<usize> {
+    let at = controls.min + vec2(0., 23.);
+    heading(ui, at, "Your turn", 21., TEXT);
+    right(
+        ui,
+        pos2(controls.right(), at.y),
+        format!("Press 1–{} or click   ·   Amounts in bb", v.choices.len()),
+        14.,
+        MUTED,
+    );
+    let actions = v.choices.iter().map(|c| priced(c.action, v.price));
+    action_buttons(ui, controls.with_min_y(controls.top() + 48.), actions, key)
 }

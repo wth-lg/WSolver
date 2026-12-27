@@ -181,7 +181,19 @@ fn shortcuts(ui: &Ui, r: Rect, state: &State) -> Option<Page> {
     let p = ui.painter();
     let y = r.top() - 24.;
     heading(ui, pos2(r.left(), y), "Explore", 19., TEXT);
-    p.hline(r.left() + 88. ..=r.right(), y, Stroke::new(1., LINE));
+    let x = r.right() - 192.;
+    p.hline(r.left() + 88. ..=x - 158., y, Stroke::new(1., LINE));
+    right(ui, pos2(x - 12., y), "Deck this session", 14., MUTED);
+    let deck = Deck::current(ui);
+    for (mode, name, left, width) in [
+        (Deck::Classic, "Classic", x, 84.),
+        (Deck::FourColor, "Four colors", x + 90., 102.),
+    ] {
+        let bounds = rect(left, y - 16., width, 32.);
+        if button(ui, bounds, name, (deck == mode).then_some(MINT)) && mode != deck {
+            mode.select(ui);
+        }
+    }
     let links = [
         (
             Page::Practice,

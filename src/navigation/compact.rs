@@ -48,6 +48,9 @@ impl Tree {
     /// independent of the native `Spot::isomorphism` setting. The input spot
     /// and decision indices stay with the returned solution.
     ///
+    /// Starting-street locks force physical storage and constrain each player's
+    /// best response. The measured gap includes only permitted deviations.
+    /// Locked results cannot be saved as snapshots.
     /// No rake. For fixed-river fees use [crate::river::Trainer::run_raked].
     /// Run off the UI thread. Cancellation discards the run. A deadline can
     /// return the last complete measurement, with elapsed time through that
@@ -60,9 +63,6 @@ impl Tree {
         notify: impl FnMut(Progress),
     ) -> Result<Solved, String> {
         let spot = self.spot();
-        if !spot.locks.is_empty() {
-            return Err("Remove strategy locks or solve in native mode.".into());
-        }
         if spot.storage != Storage::F32 {
             return Err("Choose f32 storage for compact training or solve in native mode.".into());
         }
@@ -203,5 +203,32 @@ fn compact_reopens_a_rare_bluff_and_rejects_excessive_joint_skew() -> Result<(),
 
     spot.ip_range = "KhQs,QhQs:1e-10".into();
     assert!(Trainer::new(spot, &false.into()).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_forced_fold_keeps_the_call_value_out_of_the_gain() -> Result<(), String> {
+    let mut spot: crate::Spot = crate::from_json(crate::DEMO.as_bytes())?;
+    spot.locks = crate::from_json(
+        br#"[
+        {"line":[],"strategy":{"check":1}},
+        {"line":[],"hands":"3s3d","strategy":{"check":0.75,"bet:10":0.25}},
+        {"line":["check"],"strategy":{"check":1}},
+        {"line":["bet:10"],"strategy":{"fold":1}}
+    ]"#,
+    )?;
+    let solved =
+        Tree::new(spot)?.solve_compact(Schedule::Stock, Mode::Suits, &false.into(), |_| {})?;
+    let Method::Compact(info) = solved.method() else {
+        unreachable!()
+    };
+    assert_eq!(info.progress.ev, [6.25, 3.75]);
+    assert_eq!(info.progress.gain, [0.; 2]);
+    let facing = solved.tree().decision(&["bet:10"])?;
+    let reply = &solved.solution().nodes[facing.index];
+    assert_eq!(reply.opponent_reach, 0.125);
+    assert_eq!(reply.combos[0].strategy, [1., 0.]);
+    assert_eq!(reply.combos[0].ev, [Some(0.), Some(20.)]);
+    assert!(solved.compact_snapshot().is_err());
     Ok(())
 }
