@@ -1,10 +1,11 @@
-use super::{model::Setup, paint::*};
+use super::{model::Setup, paint::*, range::RangeEditor};
 use chop_solver::cards::{Card, card_name, parse_board};
 use eframe::egui::*;
 use std::hash::{BuildHasher, RandomState};
 
 pub enum Editor {
     Board(Vec<Card>),
+    Range(Box<RangeEditor>),
 }
 
 impl Editor {
@@ -31,6 +32,7 @@ impl Editor {
                 let (_, r) = ui.allocate_space(vec2(806., 588.));
                 let valid = match self {
                     Self::Board(cards) => board(ui, r, cards),
+                    Self::Range(range) => range.show(ui, r),
                 };
                 let y = r.bottom() - 38.;
                 ui.painter()
@@ -38,6 +40,7 @@ impl Editor {
                 if button(ui, rect(r.left(), y, 105., 38.), "Clear", None) {
                     match self {
                         Self::Board(cards) => cards.clear(),
+                        Self::Range(range) => range.clear(),
                     }
                 }
                 if button(ui, rect(r.right() - 234., y, 104., 38.), "Cancel", None) {
@@ -54,6 +57,7 @@ impl Editor {
                     );
                 } else if button(ui, apply, "Apply", Some(MINT)) {
                     match self {
+                        Self::Range(range) => range.apply(setup),
                         Self::Board(cards) => {
                             if parse_board(&setup.board).as_ref() != Ok(cards) {
                                 setup.board = cards

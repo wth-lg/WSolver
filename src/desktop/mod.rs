@@ -1,12 +1,14 @@
 mod editor;
 mod model;
 mod paint;
+mod range;
 mod study;
 
 use editor::Editor;
 use eframe::egui::*;
 use model::Setup;
 use paint::*;
+use range::{RangeEditor, Seat};
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
@@ -347,7 +349,7 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
     let mut y = r.top() + 53. - compact * 8.;
     let strip = rect(x, y + 16., w, card_h);
     let open = hit(ui, strip, "board picker");
-    if editor_link(ui, pos2(r.right(), y), "Pick cards") || open.clicked() {
+    if editor_link(ui, pos2(r.right(), y), "Pick cards", "board") || open.clicked() {
         *editor = Some(Editor::board(s));
     }
     if let Ok(cards) = s.cards() {
@@ -397,22 +399,13 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
     );
     y += field_h + dy;
     let range_h = (r.bottom() - y - 62. - 2. * field_h - 3. * dy) / 2.;
-    field(
-        ui,
-        rect(x, y, w, range_h),
-        "Out of position  ·  acts first",
-        &mut s.oop,
-        true,
-    );
-    y += range_h + dy;
-    field(
-        ui,
-        rect(x, y, w, range_h),
-        "In position  ·  acts second",
-        &mut s.ip,
-        true,
-    );
-    y += range_h + dy;
+    for seat in [Seat::First, Seat::Second] {
+        field(ui, rect(x, y, w, range_h), seat.label(), seat.text(s), true);
+        if editor_link(ui, pos2(r.right(), y - 15.), "Paint range", seat.label()) {
+            *editor = Some(Editor::Range(Box::new(RangeEditor::new(seat, s))));
+        }
+        y += range_h + dy;
+    }
     field(
         ui,
         rect(x, y, w, field_h),

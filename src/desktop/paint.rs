@@ -93,9 +93,9 @@ pub fn hit(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> Resp
         .on_hover_cursor(CursorIcon::PointingHand)
 }
 
-pub fn editor_link(ui: &Ui, end: Pos2, title: &str) -> bool {
+pub fn editor_link(ui: &Ui, end: Pos2, title: &str, id: &str) -> bool {
     let r = rect(end.x - 78., end.y - 11., 78., 22.);
-    let response = hit(ui, r, title);
+    let response = hit(ui, r, (title, id));
     let hot = response.hovered() || response.has_focus();
     ui.painter().rect_filled(
         r,

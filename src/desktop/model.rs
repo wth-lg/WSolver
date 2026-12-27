@@ -184,16 +184,19 @@ impl Hand {
     }
 
     pub fn cell(&self) -> usize {
-        let [a, b] = self.cards;
-        let (x, y) = (12 - rank(a), 12 - rank(b));
-        let (high, low) = (x.min(y), x.max(y));
-        let (r, c) = if suit(a) == suit(b) {
-            (high, low)
-        } else {
-            (low, high)
-        };
-        r as usize * 13 + c as usize
+        class_index(self.cards)
     }
+}
+
+pub fn class_index([a, b]: [Card; 2]) -> usize {
+    let (x, y) = (12 - rank(a), 12 - rank(b));
+    let (high, low) = (x.min(y), x.max(y));
+    let (r, c) = if suit(a) == suit(b) {
+        (high, low)
+    } else {
+        (low, high)
+    };
+    r as usize * 13 + c as usize
 }
 
 pub struct Cell {
