@@ -1,3 +1,5 @@
+mod breakdown;
+
 use super::*;
 use crate::desktop::model::{class, class_index};
 use chop_solver::{
@@ -9,8 +11,13 @@ use equity::{Outcome, Row};
 const COLORS: [Color32; 2] = [MINT, BLUE];
 const SEATS: [&str; 2] = ["First seat", "Second seat"];
 
+enum Street {
+    Preflop(usize),
+    Postflop([breakdown::Breakdown; 2]),
+}
+
 enum Game {
-    Holdem(equity::Equity, Option<usize>),
+    Holdem(equity::Equity, Street),
     Omaha(omaha::Equity, [Vec<omaha::Selection>; 2]),
 }
 
@@ -19,14 +26,17 @@ pub struct Report {
     seat: usize,
     class: Option<usize>,
     selected: usize,
+    by_category: bool,
 }
 
 impl Report {
-    pub fn holdem(data: equity::Equity) -> Self {
-        Self::new(Game::Holdem(data, None))
+    pub fn holdem(data: equity::Equity) -> Result<Self, String> {
+        let build = |seat| breakdown::Breakdown::new(&data.board, &data.players[seat]);
+        let groups = [build(0)?, build(1)?];
+        Ok(Self::new(Game::Holdem(data, Street::Postflop(groups))))
     }
     pub fn preflop(data: equity::preflop::Report) -> Self {
-        Self::new(Game::Holdem(data.equity, Some(data.pairs)))
+        Self::new(Game::Holdem(data.equity, Street::Preflop(data.pairs)))
     }
     pub fn omaha(data: omaha::Equity) -> Result<Self, String> {
         let choices = |player: &omaha::Player| {
@@ -45,22 +55,14 @@ impl Report {
             seat: 0,
             class: None,
             selected: 0,
+            by_category: false,
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32) {
         let summary = r.with_max_y(r.top() + if gap < 15. { 157. } else { 172. });
-        let (data, pairs) = match &self.game {
-            Game::Holdem(e, n) => (
-                e.players.each_ref().map(|p| (p.overall, p.combos.len())),
-                *n,
-            ),
-            Game::Omaha(e, _) => (
-                e.players.each_ref().map(|p| (p.overall, p.combos.len())),
-                None,
-            ),
-        };
-        if let Some(seat) = overview(ui, summary, data, self.seat, pairs)
+        let previous = self.by_category;
+        if let Some(seat) = overview(ui, summary, &self.game, self.seat, &mut self.by_category)
             && seat != self.seat
         {
             self.seat = seat;
@@ -77,8 +79,9 @@ impl Report {
         let left = first.shrink(gap + 2.);
         let right = second.shrink(gap + 2.);
         match &self.game {
-            Game::Holdem(e, _) => {
+            Game::Holdem(e, street) => {
                 let player = &e.players[self.seat];
+                let mut reveal = self.class.is_none() || previous != self.by_category;
                 let index = self.class.get_or_insert_with(|| {
                     player
                         .classes
@@ -88,19 +91,41 @@ impl Report {
                         .unwrap()
                         .0
                 });
+                let start = |class| {
+                    player
+                        .combos
+                        .partition_point(|c| class_index(c.hand.cards) < class)
+                };
+                if let Street::Postflop(groups) = street
+                    && self.by_category
+                {
+                    let current = start(player.classes[*index].hand) + self.selected;
+                    let next = groups[self.seat].show(
+                        ui,
+                        left,
+                        right,
+                        current,
+                        e.board.len() == 5,
+                        reveal,
+                    );
+                    if current != next {
+                        let class = class_index(player.combos[next].hand.cards);
+                        *index = player.classes.partition_point(|row| row.hand < class);
+                        self.selected = next - start(class);
+                    }
+                    return;
+                }
                 if let Some(next) = matrix(ui, left, player, *index)
                     && *index != next
                 {
                     *index = next;
                     self.selected = 0;
+                    reveal = true;
                 }
                 let row = &player.classes[*index];
-                let start = player
-                    .combos
-                    .partition_point(|c| class_index(c.hand.cards) < row.hand);
-                let group = &player.combos[start..];
+                let group = &player.combos[start(row.hand)..];
                 let len = group.partition_point(|c| class_index(c.hand.cards) == row.hand);
-                detail(ui, right, row, &group[..len], &mut self.selected);
+                detail(ui, right, row, &group[..len], &mut self.selected, reveal);
             }
             Game::Omaha(e, choices) => {
                 let hands = &e.players[self.seat].combos;
@@ -109,7 +134,7 @@ impl Report {
                 let table = left
                     .with_min_y(left.top() + 43.)
                     .with_max_y(left.bottom() - 64.);
-                combo_table(ui, table, hands, &mut self.selected, |h| {
+                combo_table(ui, table, hands, &mut self.selected, false, |h| {
                     (h.cards.as_slice(), h.weight)
                 });
                 paragraph(
@@ -137,27 +162,56 @@ fn pct(value: f64) -> String {
     }
 }
 
-fn overview(
-    ui: &Ui,
-    r: Rect,
-    players: [(Outcome, usize); 2],
-    seat: usize,
-    pairs: Option<usize>,
-) -> Option<usize> {
+fn overview(ui: &Ui, r: Rect, game: &Game, seat: usize, by_category: &mut bool) -> Option<usize> {
     panel(ui, r);
     let p = ui.painter();
     let r = r.shrink(if r.height() > 160. { 19. } else { 14. });
     heading(ui, r.min + vec2(0., 10.), "Showdown equity", 20., TEXT);
-    right(
-        ui,
-        r.right_top() + vec2(0., 10.),
-        match pairs {
-            Some(n) => format!("Legal matchups  {n}   ·   No betting   ·   Ties split the pot"),
-            None => "Select a seat   ·   No betting   ·   Each tie earns half the pot".into(),
-        },
-        14.,
-        MUTED,
-    );
+    let players = match game {
+        Game::Holdem(e, _) => e.players.each_ref().map(|p| (p.overall, p.combos.len())),
+        Game::Omaha(e, _) => e.players.each_ref().map(|p| (p.overall, p.combos.len())),
+    };
+    match game {
+        Game::Holdem(_, Street::Postflop(_)) => {
+            let x = r.right() - 178.;
+            let y = r.top() - 5.;
+            right(
+                ui,
+                pos2(x - 18., y + 15.),
+                "Select a seat  ·  No betting  ·  Ties split the pot",
+                13.,
+                MUTED,
+            );
+            if button(
+                ui,
+                rect(x, y, 62., 30.),
+                "Grid",
+                (!*by_category).then_some(MINT),
+            ) {
+                *by_category = false;
+            }
+            if button(
+                ui,
+                rect(x + 68., y, 110., 30.),
+                "Breakdown",
+                (*by_category).then_some(MINT),
+            ) {
+                *by_category = true;
+            }
+        }
+        Game::Holdem(_, Street::Preflop(n)) => right_label(
+            ui,
+            r,
+            10.,
+            format!("Legal matchups  {n}   ·   No betting   ·   Ties split the pot"),
+        ),
+        Game::Omaha(_, _) => right_label(
+            ui,
+            r,
+            10.,
+            "Select a seat   ·   No betting   ·   Each tie earns half the pot",
+        ),
+    }
     let bar = rect(r.left(), r.top() + 34., r.width(), 10.);
     let boundary = bar.left() + bar.width() * players[0].0.equity() as f32;
     let mut next = None;
@@ -327,7 +381,14 @@ fn matrix(ui: &Ui, r: Rect, player: &equity::Player, selected: usize) -> Option<
     next
 }
 
-fn detail(ui: &mut Ui, r: Rect, group: &Row<usize>, hands: &[Row<Combo>], selected: &mut usize) {
+fn detail(
+    ui: &mut Ui,
+    r: Rect,
+    group: &Row<usize>,
+    hands: &[Row<Combo>],
+    selected: &mut usize,
+    reveal: bool,
+) {
     let pos = r.min;
     heading(ui, pos + vec2(0., 13.), class(group.hand), 23., TEXT);
     label(
@@ -361,7 +422,7 @@ fn detail(ui: &mut Ui, r: Rect, group: &Row<usize>, hands: &[Row<Combo>], select
         MUTED,
     );
     let table = r.with_min_y(r.top() + 100.).with_max_y(r.bottom() - 94.);
-    combo_table(ui, table, hands, selected, |h| {
+    combo_table(ui, table, hands, selected, reveal, |h| {
         (h.cards.as_slice(), h.weight as f64)
     });
     let row = &hands[*selected];
@@ -398,6 +459,7 @@ fn combo_table<T>(
     r: Rect,
     hands: &[Row<T>],
     selected: &mut usize,
+    reveal: bool,
     cards: impl Fn(&T) -> (&[Card], f64),
 ) {
     let width = r.width() - 12.;
@@ -424,7 +486,13 @@ fn combo_table<T>(
             .id_salt(("equity list", cards(&hands[0].hand).0)),
     );
     child.shrink_clip_rect(start);
-    ScrollArea::vertical().show_rows(&mut child, 33., hands.len(), |ui, visible| {
+    let mut scroll = ScrollArea::vertical();
+    if reveal {
+        let step = 33. + child.spacing().item_spacing.y;
+        let offset = *selected as f32 * step - (start.height() - 33.) / 2.;
+        scroll = scroll.vertical_scroll_offset(offset.max(0.));
+    }
+    scroll.show_rows(&mut child, 33., hands.len(), |ui, visible| {
         for i in visible {
             let row = &hands[i];
             let (hand, weight) = cards(&row.hand);
