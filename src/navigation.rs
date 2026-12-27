@@ -4,7 +4,7 @@
 //! asks for every decision in one solve. Decision indices match solution
 //! node indices within that solve. Keep the canonical line for later lookup.
 
-use crate::{Solution, Spot};
+use crate::{Estimate, Solution, Spot};
 use chop_solver::{
     cards::{Card, card_name, parse_board},
     range::{Combo, parse_range},
@@ -219,7 +219,7 @@ impl Tree {
 
     /// Train once and keep the reports paired with their source tree.
     pub fn solve(self) -> Result<Solved, String> {
-        let solution = crate::solve(self.spot.clone())?;
+        let (estimate, solution) = crate::solve_with_estimate(self.spot.clone())?;
         if solution.nodes.len() != self.decisions.len()
             || solution
                 .nodes
@@ -238,6 +238,7 @@ impl Tree {
         }
         Ok(Solved {
             tree: self,
+            estimate,
             solution,
         })
     }
@@ -249,12 +250,18 @@ const TOO_WIDE: &str = "street exceeds 64 decisions, reduce bet sizes or the rai
 #[derive(Debug)]
 pub struct Solved {
     tree: Tree,
+    estimate: Estimate,
     solution: Solution,
 }
 
 impl Solved {
     pub fn tree(&self) -> &Tree {
         &self.tree
+    }
+
+    /// The memory and node estimate checked before this solve began.
+    pub fn estimate(&self) -> &Estimate {
+        &self.estimate
     }
 
     pub fn solution(&self) -> &Solution {

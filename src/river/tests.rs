@@ -136,3 +136,74 @@ fn fractional_raise_shove_and_rare_live_opponent() {
             == 1)
     );
 }
+
+#[test]
+fn forced_river_tie() {
+    let mut spot = bluff();
+    spot.board = "As Ks Qs Js Ts".into();
+    spot.oop_range = "3d3h".into();
+    spot.ip_range = "QhQd".into();
+    spot.river.bet.clear();
+    spot.lines.clear();
+    let RakedOutcome::Finished {
+        progress,
+        stopped,
+        nodes,
+        ..
+    } = Trainer::new(spot)
+        .unwrap()
+        .run_raked(
+            Rake::new(5., None).unwrap(),
+            Schedule::Stock,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(stopped, Stop::Target);
+    assert_eq!(progress.ev, [4.75; 2]);
+    assert_eq!(progress.expected_rake, 0.5);
+    assert_eq!(progress.gain, [0.; 2]);
+    assert_eq!(nodes[0].combos[0].ev, [Some(4.75)]);
+}
+
+#[test]
+fn rake_excludes_the_uncalled_raise() {
+    let mut spot = bluff();
+    spot.oop_range = "KhKs".into();
+    spot.river_ip.as_mut().unwrap().raise_x = vec![2.5];
+    spot.raise_cap = 1;
+    spot.max_iterations = 1; // Uniform average strategy, including after the raise.
+    let mut trainer = Trainer::new(spot).unwrap();
+    let facing_bet = trainer.tree().decision(&["bet:10"]).unwrap().index;
+    let facing_raise = trainer
+        .tree()
+        .decision(&["bet:10", "raise:25"])
+        .unwrap()
+        .index;
+    for (cap, fold_fee, call_fee) in [(None, 1.5, 3.), (Some(1.), 1., 1.), (Some(0.), 0., 0.)] {
+        let RakedOutcome::Finished { nodes, .. } = trainer
+            .run_raked(
+                Rake::new(5., cap).unwrap(),
+                Schedule::Stock,
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        // The raiser wins 20 less rake on 30 when folded to, or loses 25.
+        let raise_ev = (20. - fold_fee - 25.) / 2.;
+        assert_eq!(
+            nodes[facing_bet].combos[0].ev,
+            [Some(0.), Some(-10.), Some(raise_ev)]
+        );
+        assert_eq!(
+            nodes[facing_raise].combos[0].ev,
+            [Some(-10.), Some(35. - call_fee)]
+        );
+    }
+}

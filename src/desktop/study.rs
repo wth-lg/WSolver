@@ -69,7 +69,11 @@ impl Session {
             paragraph(
                 ui,
                 r.with_min_y(r.center().y),
-                "No live combos reach this decision. Choose an earlier step.",
+                if node.line_probability == 0. {
+                    "No live combos reach this decision. Choose an earlier step."
+                } else {
+                    "No action EVs are available here. Check the range weights or choose an earlier step."
+                },
                 MUTED,
             );
             return;
@@ -111,8 +115,8 @@ fn hand_grid(ui: &Ui, r: Rect, node: &Decision, selected: usize) -> Option<usize
             rgb(124, 141, 163)
         } else {
             let mut x = tile.left();
-            for (j, share) in cell.mix.iter().enumerate() {
-                let end = x + tile.width() * share;
+            for (j, &share) in cell.mix.iter().enumerate() {
+                let end = x + tile.width() * share as f32;
                 if end > x {
                     let clip = tile.with_min_x(x).with_max_x(end);
                     p.with_clip_rect(clip)
@@ -136,9 +140,10 @@ fn hand_grid(ui: &Ui, r: Rect, node: &Decision, selected: usize) -> Option<usize
             }
             response.on_hover_ui(|ui| {
                 ui.strong(format!("{text}   ·   {} live combos", cell.indices.len()));
+                ui.label(format!("Deal share  {}", reach(cell.deal_share)));
                 for (j, f) in cell.mix.iter().enumerate() {
                     let (name, col) = action(&node.actions[j], j);
-                    ui.colored_label(col, format!("{name}    {:.1}%", 100. * f));
+                    ui.colored_label(col, format!("{name}    {}", reach(*f)));
                 }
             });
             INK
@@ -157,7 +162,8 @@ fn fit(ui: &Ui, name: &str, size: f32, width: f32) -> FontId {
     bold(size * (width / measured).min(1.))
 }
 
-fn reach(weight: f32) -> String {
+fn reach(weight: impl Into<f64>) -> String {
+    let weight = weight.into();
     if weight > 0. && weight < 0.001 {
         "<0.1%".into()
     } else {
@@ -166,20 +172,21 @@ fn reach(weight: f32) -> String {
 }
 
 fn legend(ui: &Ui, r: Rect, node: &Decision) {
-    let w = r.width() / node.mix.len() as f32;
-    for (i, f) in node.mix.iter().enumerate() {
-        let (name, col) = action(&node.actions[i], i);
-        let x = r.left() + w * i as f32;
-        let y = r.top() + 12.;
-        ui.painter().rect_filled(rect(x, y - 5., 10., 10.), 3, col);
-        let text = format!("{name}  {:.1}%", f * 100.);
-        ui.painter().text(
-            pos2(x + 16., y),
-            Align2::LEFT_CENTER,
-            &text,
-            fit(ui, &text, if w < 144. { 12. } else { 14. }, w - 20.),
-            TEXT,
+    if node.missing_ev > 0. {
+        let missing = if node.missing_ev > 0.999 {
+            ">99.9%".into()
+        } else {
+            reach(node.missing_ev)
+        };
+        label(
+            ui,
+            r.left_top() + vec2(0., 12.),
+            format!("Mix hidden · {missing} of deals lack EVs and are skipped"),
+            13.,
+            GOLD,
         );
+    } else {
+        action_mix(ui, r, node);
     }
     label(
         ui,
@@ -188,20 +195,48 @@ fn legend(ui: &Ui, r: Rect, node: &Decision) {
         13.,
         MUTED,
     );
-    ui.painter().text(
+    let line = ui.painter().text(
         r.center_bottom() + vec2(12., -12.),
         Align2::CENTER_CENTER,
-        format!("Opp. reach  {}", reach(node.opponent_reach)),
+        format!("Line  {}", reach(node.line_probability)),
         FontId::proportional(13.),
         MUTED,
     );
+    ui.interact(line, ui.make_persistent_id("line probability"), Sense::hover())
+        .on_hover_ui(|ui| {
+            ui.label("Chance of reaching this decision from the street start, including both players’ actions and card conflicts.");
+            ui.label(format!("Opponent’s own reach before card removal  {}", reach(node.opponent_reach)));
+        });
+    let count = node.hands.len();
     right(
         ui,
         r.right_bottom() - vec2(0., 12.),
-        format!("{} live combos", node.hands.len()),
+        if count == 1 {
+            "1 live combo".into()
+        } else {
+            format!("{count} live combos")
+        },
         13.,
         MUTED,
     );
+}
+
+fn action_mix(ui: &Ui, r: Rect, node: &Decision) {
+    let w = r.width() / node.mix.len() as f32;
+    for (i, f) in node.mix.iter().enumerate() {
+        let (name, col) = action(&node.actions[i], i);
+        let x = r.left() + w * i as f32;
+        let y = r.top() + 12.;
+        ui.painter().rect_filled(rect(x, y - 5., 10., 10.), 3, col);
+        let text = format!("{name}  {}", reach(*f));
+        ui.painter().text(
+            pos2(x + 16., y),
+            Align2::LEFT_CENTER,
+            &text,
+            fit(ui, &text, if w < 144. { 12. } else { 14. }, w - 20.),
+            TEXT,
+        );
+    }
 }
 
 fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Option<&Lesson>) {
@@ -243,7 +278,11 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Opti
     }
     let hand = &node.hands[*selected];
     heading(ui, pos2(x, y + 14.), "Hand detail", 20., TEXT);
-    let h = if compact { 70. } else { 90. };
+    let h = if compact || r.width() < 275. {
+        70.
+    } else {
+        90.
+    };
     right(
         ui,
         pos2(r.right(), y + 47. + h * 0.34),
@@ -257,13 +296,18 @@ fn details(ui: &Ui, r: Rect, node: &Decision, selected: &mut usize, lesson: Opti
     }
     let meta = x + 2. * w + 26.;
     heading(ui, pos2(meta, y + 47. + h * 0.34), class(cell), 28., TEXT);
-    label(
-        ui,
+    let share = ui.painter().text(
         pos2(meta, y + 47. + h * 0.72),
-        format!("Reach  {}", reach(hand.weight)),
-        13.,
+        Align2::LEFT_CENTER,
+        format!("Deal share  {}", reach(hand.deal_share)),
+        FontId::proportional(13.),
         MUTED,
     );
+    ui.interact(share, ui.make_persistent_id("deal share"), Sense::hover())
+        .on_hover_ui(|ui| {
+            ui.label("Chance of holding these two cards at this decision. It includes both ranges, prior actions and which opposing cards are still possible.");
+            ui.label(format!("This hand’s own reach before card removal  {}", reach(hand.weight)));
+        });
     let table_top = top + group.len().div_ceil(3) as f32 * row + 20.;
     action_table(ui, rect(x, table_top, r.width(), 162.), node, hand);
     let note = r.with_min_y(r.bottom() - if compact { 106. } else { 128. });
