@@ -1,6 +1,7 @@
 mod editor;
 mod fields;
 mod library;
+mod limits;
 mod model;
 mod paint;
 mod range;
@@ -57,6 +58,7 @@ pub struct Desk {
     setup: Setup,
     editor: Option<Editor>,
     sizing: Option<sizing::Editor>,
+    limits: limits::Panel,
     state: State,
 }
 
@@ -70,6 +72,7 @@ impl Desk {
             example,
             editor: None,
             sizing: None,
+            limits: limits::Panel::default(),
             state: State::Editing,
         };
         desk.start(ctx, None);
@@ -82,6 +85,7 @@ impl Desk {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        let prior_estimate = self.limits.take_job();
         let input = self.setup.clone();
         let ctx = ctx.clone();
         self.state = State::Running {
@@ -91,6 +95,10 @@ impl Desk {
             rx,
         };
         thread::spawn(move || {
+            // A dismissed estimate may still own a Rayon pool. Drain it off the UI thread.
+            if let Some(job) = prior_estimate {
+                let _ = job.recv();
+            }
             let _ = tx.send(input.solve());
             ctx.request_repaint();
         });
@@ -153,32 +161,63 @@ impl Desk {
             self.editor = None;
         }
         let applied = sizing::show(ui.ctx(), &mut self.sizing, &mut self.setup);
-        if form(
+        let limits_changed = self.limits.show(ui.ctx(), &mut self.setup, busy);
+        let edited = form(
             ui,
             body,
             &mut self.setup,
             &mut self.editor,
             &mut self.sizing,
         ) || applied
-            || prior.is_some_and(|before| before != self.setup)
-        {
+            || prior.is_some_and(|before| before != self.setup);
+        if edited {
+            self.limits.dismiss();
             self.setup.line.clear();
             if let Ok(board) = self.setup.cards()
                 && let Some(menus) = &mut self.setup.menus
             {
                 menus.set_start(board.len() - 3);
             }
-            if !busy {
-                self.state = State::Editing;
-            }
         }
-        let solve = rect(x, body.bottom() - 42., w, 42.);
-        let restart = matches!(self.state, State::Failed(_)) && !self.setup.line.is_empty();
+        if !busy && (edited || limits_changed) {
+            self.state = State::Editing;
+        }
+        let settings = rect(x, body.bottom() - 42., (w - 8.) / 2., 42.);
+        let solve = settings.translate(vec2(settings.width() + 8., 0.));
+        if button(ui, settings, "Solve settings", None) {
+            self.limits.open(self.setup.limits);
+        }
+        let limits = self.setup.limits;
+        let summary = if matches!(&self.state, State::Ready(s) if s.study.stopped != wsolver::Stop::Target)
+        {
+            Some(("Provisional strategy".to_owned(), GOLD))
+        } else if !limits.is_default() {
+            Some((
+                format!(
+                    "Custom · {} iter · {} s · {} MiB",
+                    limits.max_iterations, limits.max_seconds, limits.max_memory_mb
+                ),
+                MUTED,
+            ))
+        } else {
+            None
+        };
+        if let Some((text, color)) = summary {
+            ui.painter().text(
+                pos2(body.center().x, solve.top() - 10.),
+                Align2::CENTER_CENTER,
+                text,
+                bold(12.),
+                color,
+            );
+        }
+        // A budget refusal leaves the decision reachable after changing limits.
+        let restart = matches!(&self.state, State::Failed(e) if e == model::LINE_UNAVAILABLE);
         if busy {
             ui.painter().text(
                 solve.center(),
                 Align2::CENTER_CENTER,
-                "Solving locally…",
+                "Solving…",
                 bold(15.),
                 MINT,
             );
@@ -223,9 +262,12 @@ impl Desk {
             },
             State::Running { started, input, .. } => {
                 let message = if **input != self.setup {
-                    "Settings changed. This result will be discarded. Solve again when the current job finishes."
+                    "Settings changed. This result will be discarded. Solve again when the current job finishes.".into()
                 } else {
-                    "The solver checks its 15-second limit after each iteration. Large trees may take longer."
+                    format!(
+                        "The solver checks its {}-second limit after each iteration. Setup and reporting can add time.",
+                        input.limits.max_seconds
+                    )
                 };
                 (
                     "Solving locally",
@@ -246,10 +288,15 @@ impl Desk {
             body,
             MUTED,
         );
+        let tip = if matches!(self.state, State::Failed(_)) && !self.setup.limits.is_default() {
+            "If the tree exceeds your budget, try compact tables in Solve settings or fewer bet sizes. Estimate again before solving."
+        } else {
+            "Use 3 to 5 cards, for example Qs 9h 4d. Suits are s, h, d and c. For ranges, try 22+, AJs+, KQo, 76s:0.5."
+        };
         paragraph(
             ui,
             Rect::from_min_size(p + vec2(0., 170.), vec2(430., 70.)),
-            "Use 3 to 5 cards, for example Qs 9h 4d. Suits are s, h, d and c. For ranges, try 22+, AJs+, KQo, 76s:0.5.",
+            tip,
             MUTED,
         );
     }

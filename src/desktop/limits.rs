@@ -1,0 +1,395 @@
+//! Manual estimates use the same bounded tree as Solve, without training.
+use super::{
+    fields,
+    model::{Limits, Setup, Storage},
+    paint::*,
+};
+use eframe::egui::*;
+use std::{
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+    time::Duration,
+};
+use wsolver::Estimate;
+
+type EstimateResult = Result<Estimate, String>;
+
+#[derive(Default)]
+pub(super) struct Panel {
+    draft: Option<Draft>,
+    // Keep a cancelled job here until it finishes so repeated clicks cannot
+    // start a pool per edit. Only the draft that requested it can be Waiting.
+    job: Option<Receiver<EstimateResult>>,
+}
+
+enum Preview {
+    Idle,
+    Waiting,
+    Done(EstimateResult),
+}
+
+struct Draft {
+    iterations: String,
+    seconds: String,
+    memory: String,
+    storage: Storage,
+    share: bool,
+    preview: Preview,
+}
+
+impl From<Limits> for Draft {
+    fn from(limits: Limits) -> Self {
+        Self {
+            iterations: limits.max_iterations.to_string(),
+            seconds: limits.max_seconds.to_string(),
+            memory: limits.max_memory_mb.to_string(),
+            storage: limits.storage,
+            share: limits.isomorphism,
+            preview: Preview::Idle,
+        }
+    }
+}
+
+enum Action {
+    Estimate(Limits),
+    Apply(Limits),
+    Cancel,
+}
+
+impl Panel {
+    pub fn open(&mut self, limits: Limits) {
+        self.draft = Some(limits.into());
+    }
+
+    pub fn dismiss(&mut self) {
+        self.draft = None;
+    }
+
+    pub fn take_job(&mut self) -> Option<Receiver<EstimateResult>> {
+        self.dismiss();
+        self.job.take()
+    }
+
+    fn poll(&mut self, ctx: &Context) {
+        let Some(rx) = &self.job else { return };
+        let result = match rx.try_recv() {
+            Ok(value) => value,
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => {
+                Err("The estimator stopped. Try a smaller tree.".into())
+            }
+        };
+        self.job = None;
+        if let Some(draft) = &mut self.draft
+            && matches!(draft.preview, Preview::Waiting)
+        {
+            draft.preview = Preview::Done(result);
+        }
+    }
+
+    pub fn show(&mut self, ctx: &Context, setup: &mut Setup, solving: bool) -> bool {
+        self.poll(ctx);
+        let Some(draft) = &mut self.draft else {
+            return false;
+        };
+        let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+        let modal = Modal::new(Id::unique("solve settings"))
+            .frame(
+                Frame::new()
+                    .inner_margin(24)
+                    .corner_radius(18)
+                    .fill(PANEL)
+                    .stroke(Stroke::new(1., LINE)),
+            )
+            .backdrop_color(Color32::from_black_alpha(185))
+            .show(ctx, |ui| {
+                let (_, area) = ui.allocate_space(vec2(720., 534.));
+                draft.draw(ui, area, solving, self.job.is_some())
+            });
+        if escape || modal.should_close() {
+            self.dismiss();
+            return false;
+        }
+        match modal.inner {
+            Some(Action::Apply(limits)) => {
+                self.dismiss();
+                let changed = setup.limits != limits;
+                setup.limits = limits;
+                return changed;
+            }
+            Some(Action::Cancel) => self.dismiss(),
+            Some(Action::Estimate(limits)) => {
+                if let Err(message) = setup.check_size() {
+                    draft.preview = Preview::Done(Err(message));
+                    return false;
+                }
+                let mut input = setup.clone();
+                input.limits = limits;
+                let ctx = ctx.clone();
+                let (tx, rx) = mpsc::sync_channel(1);
+                let worker = thread::Builder::new().spawn(move || {
+                    let result = input
+                        .tree()
+                        .and_then(|tree| wsolver::estimate(tree.spot().clone()));
+                    let _ = tx.send(result);
+                    ctx.request_repaint();
+                });
+                if let Err(e) = worker {
+                    draft.preview = Preview::Done(Err(format!("Could not start estimate. {e}")));
+                } else {
+                    self.job = Some(rx);
+                    draft.preview = Preview::Waiting;
+                }
+            }
+            None => {}
+        }
+        false
+    }
+}
+
+impl Draft {
+    fn limits(&self) -> Result<Limits, String> {
+        let whole = |s: &str, name: &str| {
+            if s.len() > fields::INLINE_BYTES {
+                return Err(format!(
+                    "Clear the long {name} entry and enter a whole number."
+                ));
+            }
+            s.trim()
+                .parse()
+                .map_err(|_| format!("Enter the {name} limit as a whole number without commas."))
+        };
+        let limits = Limits {
+            max_iterations: whole(&self.iterations, "iteration")?,
+            max_seconds: whole(&self.seconds, "time")?,
+            max_memory_mb: whole(&self.memory, "memory")?,
+            storage: self.storage,
+            isomorphism: self.share,
+        };
+        limits.validate()?;
+        Ok(limits)
+    }
+
+    fn draw(&mut self, ui: &mut Ui, r: Rect, solving: bool, pending: bool) -> Option<Action> {
+        let x = r.left();
+        let y = r.top();
+        heading(ui, pos2(x, y + 15.), "Solve settings", 24., TEXT);
+        if button(
+            ui,
+            rect(r.right() - 148., y, 148., 32.),
+            "Restore defaults",
+            None,
+        ) {
+            *self = Limits::default().into();
+        }
+        label(
+            ui,
+            pos2(x, y + 47.),
+            "More iterations can narrow the gap. Results are provisional if the solver misses your target.",
+            14.,
+            MUTED,
+        );
+        let mut changed = false;
+        for (i, (title, value)) in [
+            ("Iterations  ·  1–100,000", &mut self.iterations),
+            ("Time  ·  1–60 seconds", &mut self.seconds),
+            ("Memory  ·  1–1,536 MiB", &mut self.memory),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            changed |= super::field(
+                ui,
+                rect(x + i as f32 * 246., y + 96., 228., 37.),
+                title,
+                value,
+                false,
+            );
+        }
+        label(
+            ui,
+            pos2(x, y + 152.),
+            "Time is checked after each iteration. Estimates, setup and reporting can add time.",
+            14.,
+            MUTED,
+        );
+
+        let col = x + 370.;
+        heading(ui, pos2(x, y + 196.), "Training tables", 16., TEXT);
+        heading(ui, pos2(col, y + 196.), "River suit symmetry", 16., TEXT);
+        for (i, (storage, title)) in [
+            (Storage::F32, "Standard · f32"),
+            (Storage::I16, "Compact · i16"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let area = rect(x + i as f32 * 178., y + 216., 170., 35.);
+            if button(ui, area, title, (self.storage == storage).then_some(MINT))
+                && self.storage != storage
+            {
+                self.storage = storage;
+                changed = true;
+            }
+        }
+        for (i, (share, title)) in [(true, "Share equivalent"), (false, "Keep separate")]
+            .into_iter()
+            .enumerate()
+        {
+            let area = rect(col + i as f32 * 178., y + 216., 170., 35.);
+            if button(ui, area, title, (self.share == share).then_some(MINT)) && self.share != share
+            {
+                self.share = share;
+                changed = true;
+            }
+        }
+        paragraph(
+            ui,
+            rect(x, y + 262., 340., 48.),
+            "Compact tables use less memory but lose precision and can take longer to train.",
+            MUTED,
+        );
+        paragraph(
+            ui,
+            rect(col, y + 262., 350., 48.),
+            "Future rivers can share work when swapping suits preserves the board and both weighted ranges.",
+            MUTED,
+        );
+        if changed {
+            self.preview = Preview::Idle;
+        }
+        let limits = self.limits();
+        let area = rect(x, y + 316., r.width(), 154.);
+        let estimate = self.estimate_card(ui, area, &limits, solving, pending);
+        let bottom = r.bottom() - 38.;
+        label(
+            ui,
+            pos2(x, bottom + 19.),
+            "Applying changes clears the answer and keeps your line.",
+            14.,
+            MUTED,
+        );
+        if button(
+            ui,
+            rect(r.right() - 226., bottom, 103., 38.),
+            "Cancel",
+            None,
+        ) {
+            return Some(Action::Cancel);
+        }
+        let apply = rect(r.right() - 112., bottom, 112., 38.);
+        if let Ok(settings) = limits {
+            if button(ui, apply, "Apply", Some(MINT)) {
+                return Some(Action::Apply(settings));
+            }
+            if estimate {
+                return Some(Action::Estimate(settings));
+            }
+        } else {
+            ui.painter().text(
+                apply.center(),
+                Align2::CENTER_CENTER,
+                "Apply",
+                bold(14.),
+                MUTED,
+            );
+        }
+        None
+    }
+
+    fn estimate_card(
+        &self,
+        ui: &Ui,
+        area: Rect,
+        limits: &Result<Limits, String>,
+        solving: bool,
+        pending: bool,
+    ) -> bool {
+        ui.painter().rect_filled(area, 12, WELL);
+        let inner = area.shrink(16.);
+        let calculate = rect(inner.right() - 120., inner.top(), 120., 34.);
+        let can_run = limits.is_ok() && !pending && !solving;
+        let requested = can_run && button(ui, calculate, "Estimate", None);
+        if !can_run {
+            ui.painter().text(
+                calculate.center(),
+                Align2::CENTER_CENTER,
+                if pending { "Estimating…" } else { "Estimate" },
+                bold(14.),
+                MUTED,
+            );
+        }
+        let info = inner
+            .with_max_x(calculate.left() - 12.)
+            .with_max_y(inner.bottom() - 28.);
+        match (limits, &self.preview) {
+            (Err(e), _) | (_, Preview::Done(Err(e))) => paragraph(ui, info, e, CORAL),
+            (Ok(settings), Preview::Done(Ok(estimate))) => {
+                results(ui, inner, estimate, settings.max_memory_mb)
+            }
+            (_, _) => {
+                heading(
+                    ui,
+                    info.left_top() + vec2(0., 16.),
+                    "Tree estimate",
+                    17.,
+                    TEXT,
+                );
+                let message = if solving {
+                    "Wait for the current solve to finish before estimating."
+                } else if matches!(self.preview, Preview::Waiting) {
+                    "Counting nodes and sizing the tables on this Mac…"
+                } else if pending {
+                    "Finishing the previous estimate. Estimate again for the new settings."
+                } else {
+                    "Check the current board, ranges and bet sizes across all remaining streets before training."
+                };
+                paragraph(ui, info.with_min_y(info.top() + 43.), message, MUTED);
+            }
+        }
+        label(
+            ui,
+            inner.left_bottom() - vec2(0., 7.),
+            "Total includes the tree, training tables and showdown tables. The app can use more memory.",
+            13.,
+            MUTED,
+        );
+
+        requested
+    }
+}
+
+fn results(ui: &Ui, r: Rect, estimate: &Estimate, budget: u32) {
+    let (status, color) = if estimate.fits {
+        ("Fits memory and node limits", MINT)
+    } else if estimate.total_mb > f64::from(budget) {
+        ("Over memory budget · Training blocked", CORAL)
+    } else {
+        ("Tree too large · Use fewer sizes or raises", CORAL)
+    };
+    heading(ui, r.left_top() + vec2(0., 16.), status, 17., color);
+    let memory = |mib: f64| {
+        if mib < 1. / 1024. {
+            format!("{:.0} B", mib * 1048576.)
+        } else if mib < 0.01 {
+            format!("{:.2} KiB", mib * 1024.)
+        } else {
+            format!("{mib:.3} MiB")
+        }
+    };
+    for (i, (title, value)) in [
+        ("Tree nodes", estimate.tree_nodes.to_string()),
+        ("Training tables", memory(estimate.cells_mb)),
+        ("Total memory", memory(estimate.total_mb)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = r.left_top() + vec2(i as f32 * 232., 51.);
+        label(ui, p, title, 13., MUTED);
+        heading(ui, p + vec2(0., 26.), value, 20., TEXT);
+    }
+}

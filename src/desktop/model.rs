@@ -12,6 +12,8 @@ use wsolver::{
     navigation::{Next, Solved, Tree},
 };
 
+pub const LINE_UNAVAILABLE: &str = "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.";
+
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Storage {
@@ -245,9 +247,10 @@ impl Setup {
     pub fn solve(&self) -> Result<Study, String> {
         let tree = self.tree()?;
         let board = self.cards()?;
-        let entry = tree.decision(&self.line).map_err(|_| {
-            "This line is unavailable. Choose Solve from start to keep these settings and return to the first decision.".to_string()
-        })?.index;
+        let entry = tree
+            .decision(&self.line)
+            .map_err(|_| LINE_UNAVAILABLE)?
+            .index;
         let estimate = wsolver::estimate(tree.spot().clone())?;
         let solved = tree.solve()?;
         let result = solved.solution();
