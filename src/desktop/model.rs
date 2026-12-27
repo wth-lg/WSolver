@@ -50,6 +50,9 @@ impl Compact {
 pub fn schedule_name(schedule: Schedule) -> &'static str {
     match schedule {
         Schedule::Stock => "Stock",
+        Schedule::CfrPlus => "CFR+",
+        Schedule::DcfrPlus => "DCFR+",
+        Schedule::Dcfr => "DCFR",
         Schedule::Hs15 => "HS-15",
         Schedule::Hs30 => "HS-30",
     }

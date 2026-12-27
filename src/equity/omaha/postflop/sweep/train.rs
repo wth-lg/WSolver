@@ -1,5 +1,6 @@
 use super::super::Schedule;
 use super::{Prepared, Report, Sweep, gap, pool};
+use crate::postflop::update::Regret;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -84,47 +85,18 @@ pub(super) struct Cell {
     sum: f64,
 }
 
+pub(super) type Discount = (Regret<f64>, f64);
+
 impl Cell {
-    pub(super) fn update(&mut self, d: Discount, delta: f64, reach: f64) {
-        let keep = if self.regret > 0. {
-            d.positive
-        } else {
-            d.negative
-        };
-        self.regret = self.regret * keep + delta;
-        self.sum = self.sum * d.average + reach;
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Discount {
-    positive: f64,
-    negative: f64,
-    average: f64,
-}
-
-impl Discount {
-    // Same exponents as postflop::update, keeping all coefficients in f64.
-    fn new(options: TrainOptions, t: u32) -> Self {
-        let t = f64::from(t);
-        let u = t / f64::from(options.max_iterations);
-        let (alpha, beta, gamma) = match options.schedule {
-            Schedule::Stock => (1.5, 0., 3.),
-            Schedule::Hs15 | Schedule::Hs30 => {
-                let initial = if matches!(options.schedule, Schedule::Hs15) {
-                    15.
-                } else {
-                    30.
-                };
-                (1. + 3. * u, -1. - 2. * u, initial - 5. * u)
+    pub(super) fn update(&mut self, (rule, average): Discount, delta: f64, reach: f64) {
+        self.regret = match rule {
+            Regret::Clipped(keep) => (self.regret * keep + delta).max(0.),
+            Regret::Signed { positive, negative } => {
+                let keep = if self.regret > 0. { positive } else { negative };
+                self.regret * keep + delta
             }
         };
-        let keep = |x: f64| 1. / (1. + t.powf(-x));
-        Self {
-            positive: keep(alpha),
-            negative: keep(beta),
-            average: (t / (t + 1.)).powf(gamma),
-        }
+        self.sum = self.sum * average + reach;
     }
 }
 
@@ -193,16 +165,10 @@ impl Prepared<'_> {
     }
 
     /// Both seats regret-match the same frozen profile on rounds t=1..=T.
-    /// Before adding current counterfactual regrets, multiply prior regrets
-    /// by 1/(1+t^(-x)), using α for positive and β otherwise. Discount the
-    /// previous strategy sum by (t/(t+1))^γ, then add own reach times that
-    /// frozen policy once per visible row. Zero totals use uniform play.
-    /// The evaluator's common power-of-two chance scale also scales all
-    /// regrets. It cancels in regret matching and leaves rare deals intact.
-    ///
-    /// Stock uses (1.5, 0, 3). For HS-15/30 let u=t/T with T fixed at
-    /// max_iterations even on early stop. Use α=1+3u, β=−1−2u and
-    /// γ=15−5u or γ=30−5u, respectively (HS-DCFR, Eq. 4).
+    /// Apply [Schedule] once per seat, adding own reach times the frozen
+    /// policy once per visible row. Zero totals use uniform play. The
+    /// evaluator's common power-of-two chance scale also scales all regrets.
+    /// It cancels in regret matching and leaves rare deals intact.
     /// All updates use f64. The measured gap concerns only this finite game.
     ///
     /// Hard limits are 512 MiB and two billion work units. The callback
@@ -287,7 +253,7 @@ impl Prepared<'_> {
                     sweep.freeze(self, &mut strategy, Profile::Current, cancel)?;
                 }
                 if t > 0 {
-                    let discount = Some(Discount::new(options, t));
+                    let discount = Some(options.schedule.coefficients(t, options.max_iterations)?);
                     match order {
                         Order::Simultaneous => {
                             sweep.run(&strategy, discount)?;
