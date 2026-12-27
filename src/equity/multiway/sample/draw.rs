@@ -1,0 +1,142 @@
+use super::super::rank::winners;
+use super::{Abort, SEATS, Table};
+use chop_solver::cards::Card;
+
+// SplitMix64 for simulation only. Each proposal owns 256 consecutive
+// outputs, enough for (9 hands + 5 board cards) * 16 attempts per draw.
+struct Stream(u64);
+
+impl Stream {
+    const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
+
+    fn new(seed: u64, proposal: usize) -> Self {
+        Self(seed.wrapping_add((proposal as u64 * 256).wrapping_mul(Self::STEP)))
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(Self::STEP);
+        let x = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ (x >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> Result<u64, Abort> {
+        if n == 1 {
+            return Ok(0);
+        }
+        // Discard the short interval so each remainder has the same count.
+        let skip = n.wrapping_neg() % n;
+        for _ in 0..16 {
+            let x = self.next();
+            if x >= skip {
+                return Ok(x % n);
+            }
+        }
+        Err(Abort::RetryLimit)
+    }
+}
+
+struct Range {
+    seat: usize,
+    ends: Vec<(u64, [Card; 2])>,
+    total: u64,
+}
+
+pub(super) struct Sampler {
+    ranges: Vec<Range>,
+    board: [Card; 5],
+    known: usize,
+    deck: u64,
+}
+
+impl Sampler {
+    pub fn new(table: &Table, texts: &[&str]) -> Result<Self, String> {
+        let mut ranges = Vec::new();
+        for (seat, combos) in table.ranges.iter().enumerate() {
+            // The native parser drops zeroes. Detect nonzero literals rounded to zero.
+            for weight in texts[seat]
+                .split(',')
+                .filter_map(|t| t.split_once(':').map(|(_, w)| w.trim()))
+            {
+                if weight.parse::<f32>() == Ok(0.)
+                    && weight
+                        .bytes()
+                        .take_while(|b| !matches!(b, b'e' | b'E'))
+                        .any(|b| matches!(b, b'1'..=b'9'))
+                {
+                    return Err(format!(
+                        "A weight in seat {} rounds to zero. Increase it or remove the hand.",
+                        seat + 1
+                    ));
+                }
+            }
+
+            // f32 weights are dyadic. A shared power of two gives exact
+            // integer tickets (at most 149 doublings across the entire seat).
+            let mut scale = 1.;
+            for c in combos {
+                while (f64::from(c.weight) * scale).fract() != 0. {
+                    scale *= 2.;
+                }
+            }
+            let mut total = 0_u64;
+            let mut ends = Vec::with_capacity(combos.len());
+            for c in combos {
+                let tickets = (f64::from(c.weight) * scale) as u64;
+                // Keep the probability of a retry below 1/16 on each draw.
+                total = total
+                    .checked_add(tickets)
+                    .filter(|&n| n <= 1 << 60)
+                    .ok_or_else(|| format!(
+                        "Seat {} has weights too far apart to sample. Use simpler weights or try exact equity.",
+                        seat + 1
+                    ))?;
+                ends.push((total, c.cards));
+            }
+            ranges.push(Range { seat, ends, total });
+        }
+        ranges.sort_unstable_by_key(|r| (r.ends.len(), r.seat));
+        let mut board = [0; 5];
+        let known = table.board.len();
+        board[..known].copy_from_slice(&table.board);
+        let mut deck = (1u64 << 52) - 1;
+        for &c in &table.board {
+            deck ^= 1 << c;
+        }
+        Ok(Self {
+            ranges,
+            board,
+            known,
+            deck,
+        })
+    }
+
+    // A zero mask rejects the entire proposal. Never redraw only a blocked seat.
+    pub fn draw(&self, seed: u64, proposal: usize) -> Result<u16, Abort> {
+        let mut rng = Stream::new(seed, proposal);
+        let mut hands = [[0; 2]; SEATS];
+        let mut deck = self.deck;
+        for r in &self.ranges {
+            let ticket = rng.below(r.total)?;
+            let i = r.ends.partition_point(|&(end, _)| end <= ticket);
+            let [a, b] = r.ends[i].1;
+            let mask = (1 << a) | (1 << b);
+            if deck & mask != mask {
+                return Ok(0);
+            }
+            deck ^= mask;
+            hands[r.seat] = [a, b];
+        }
+        let mut board = self.board;
+        for c in &mut board[self.known..] {
+            // Pick a uniform set bit and remove that card before drawing again.
+            let mut bits = deck;
+            for _ in 0..rng.below(u64::from(deck.count_ones()))? {
+                bits &= bits - 1;
+            }
+            *c = bits.trailing_zeros() as Card;
+            deck ^= 1 << *c;
+        }
+        Ok(winners(board, &hands[..self.ranges.len()]))
+    }
+}

@@ -1,14 +1,17 @@
 //! Exact Hold’em showdown for two to nine seats sharing one pot.
 //! No betting, side pots or rake. All remaining boards are equally likely.
+//! For a seeded estimate on broader ranges, opt in to [`sample::calculate`].
 
 use chop_solver::{
     cards::{Card, parse_board},
     equity::{COMBOS, combo_cards},
-    eval::evaluate,
     range::{Combo, parse_range},
 };
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+mod rank;
+pub mod sample;
 
 const SEATS: usize = 9;
 /// Hard limit before removing overlaps between seats.
@@ -280,22 +283,16 @@ impl Tally {
         }
 
         self.deals += 1;
-        let [c, d, e, f, g] = *board;
-        let mut ranks = [0; SEATS];
-        let ranks = &mut ranks[..hands.len()];
-        for (rank, &[a, b]) in ranks.iter_mut().zip(hands) {
-            *rank = evaluate(&[a, b, c, d, e, f, g]);
-        }
-        let best = *ranks.iter().max().unwrap();
-        let winners = ranks.iter().filter(|&&r| r == best).count();
-        for (p, &rank) in self.players.iter_mut().zip(ranks.iter()) {
-            if rank != best {
+        let winners = rank::winners(*board, hands);
+        let count = winners.count_ones();
+        for (seat, p) in self.players[..hands.len()].iter_mut().enumerate() {
+            if winners & (1 << seat) == 0 {
                 p.loss += weight;
-            } else if winners == 1 {
+            } else if count == 1 {
                 p.win += weight;
             } else {
                 p.tie += weight;
-                p.tie_share += weight / winners as f64;
+                p.tie_share += weight / f64::from(count);
             }
         }
     }

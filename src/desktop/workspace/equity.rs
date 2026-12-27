@@ -1,5 +1,6 @@
 //! Equity owns its draft. Study is only read on entry or an explicit copy.
 mod report;
+mod table;
 
 use super::super::{
     editor::Editor,
@@ -11,37 +12,75 @@ use super::super::{
 use eframe::egui::*;
 use report::Report;
 use std::{
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
 };
 use wsolver::equity::{self, Options, omaha};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Mode {
+    Pair(Game),
+    Multiway,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Game {
     Postflop,
     Preflop,
     Omaha,
 }
 
-pub struct Calculator {
-    drafts: [Setup; 3],
-    mode: Mode,
-    editor: Option<(Editor, Setup)>,
-    result: Option<Result<Report, String>>,
-    job: Option<Receiver<Result<Report, String>>>,
-    requested: bool,
-    edited: bool,
+enum Answer {
+    Pair(Box<Report>),
+    Multiway(table::Summary),
+    Cancelled,
 }
 
-fn example(mode: Mode) -> Setup {
+struct Job {
+    rx: Receiver<Result<Answer, String>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Job {
+    fn start(
+        ctx: &Context,
+        work: impl FnOnce(&AtomicBool) -> Result<Answer, String> + Send + 'static,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(work(&stop));
+            ctx.request_repaint();
+        });
+        Self { rx, cancel }
+    }
+}
+
+pub struct Calculator {
+    drafts: [Setup; 3],
+    table: table::Draft,
+    mode: Mode,
+    editor: Option<(Editor, Setup)>,
+    result: Option<Result<Answer, String>>,
+    job: Option<Job>,
+    requested: bool,
+}
+
+fn example(mode: Game) -> Setup {
     let (board, oop, ip) = match mode {
-        Mode::Preflop => ("", "AsAh", "KdKc"),
-        Mode::Omaha => (
+        Game::Preflop => ("", "AsAh", "KdKc"),
+        Game::Omaha => (
             "Ah 7h 2c",
             "KhQhJcTc:0.5,AdAs9d8d,AhJsKsQd",
             "Ac7d6s5s,KhTh9s8s:0.5,Ad7s6d5d:0.25",
         ),
-        Mode::Postflop => (
+        Game::Postflop => (
             "2c 3d 4h 5s",
             "AsAd,6c6d:0.5,2c2d",
             "AsAd,AcAh:0.25,6cKh:0.5",
@@ -58,87 +97,103 @@ fn example(mode: Mode) -> Setup {
 impl Calculator {
     pub fn new(study: &Setup) -> Self {
         Self {
-            drafts: [study.clone(), example(Mode::Preflop), example(Mode::Omaha)],
-            mode: Mode::Postflop,
+            drafts: [study.clone(), example(Game::Preflop), example(Game::Omaha)],
+            table: table::Draft::preflop(),
+            mode: Mode::Pair(Game::Postflop),
             editor: None,
             result: None,
             job: None,
             requested: true,
-            edited: false,
         }
     }
 
     pub fn copy_study(&mut self, study: &Setup) {
-        self.mode = Mode::Postflop;
-        self.drafts[self.mode as usize].clone_from(study);
+        self.mode = Mode::Pair(Game::Postflop);
+        self.drafts[Game::Postflop as usize].clone_from(study);
         self.invalidate(true);
     }
 
     fn invalidate(&mut self, run: bool) {
         self.result = None;
-        self.edited = true;
+        if let Some(job) = &self.job {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
         self.requested = run;
     }
 
-    // Only one calculation runs at a time. Edits retire it immediately, even
-    // if a later edit restores the old text, and a new request waits its turn.
+    fn busy(&self) -> bool {
+        self.requested
+            || self
+                .job
+                .as_ref()
+                .is_some_and(|job| !job.cancel.load(Ordering::Relaxed))
+    }
+
+    // Keep one worker across all modes. Retire its answer even if the user
+    // edits the draft back to its original text before the worker finishes.
     fn poll(&mut self, ctx: &Context) {
-        if let Some(rx) = &self.job {
-            let value = match rx.try_recv() {
+        if let Some(job) = &self.job {
+            let value = match job.rx.try_recv() {
                 Ok(report) => report,
                 Err(TryRecvError::Disconnected) => {
                     Err("Calculation stopped. Try smaller ranges.".into())
                 }
                 Err(TryRecvError::Empty) => return,
             };
-            self.job = None;
-            if !self.edited {
+            if !job.cancel.load(Ordering::Relaxed) {
                 self.result = Some(value);
+                ctx.request_repaint();
             }
+            self.job = None;
         }
         if std::mem::take(&mut self.requested) {
-            let mode = self.mode;
-            let setup = &self.drafts[mode as usize];
-            if setup.board.len() + setup.oop.len() + setup.ip.len() > wsolver::MAX_INPUT_BYTES {
-                self.result = Some(Err(
-                    "Equity input exceeds 1 MiB. Shorten the inputs and try again.".into(),
-                ));
-                return;
+            match self.start(ctx) {
+                Ok(job) => self.job = Some(job),
+                Err(message) => self.result = Some(Err(message)),
             }
-            let (tx, rx) = mpsc::channel();
-            let ctx = ctx.clone();
-            let board = setup.board.clone();
-            let oop = setup.oop.clone();
-            let ip = setup.ip.clone();
-            self.job = Some(rx);
-            self.edited = false;
-            thread::spawn(move || {
-                let options = Options::default();
-                let ranges = [oop.as_str(), ip.as_str()];
-                let result = match mode {
-                    Mode::Preflop => {
-                        equity::preflop::calculate(ranges, options.threads).map(Report::preflop)
-                    }
-                    Mode::Postflop => {
-                        equity::calculate(&board, ranges, options).and_then(Report::holdem)
-                    }
-                    Mode::Omaha => {
-                        omaha::calculate(&board, ranges, options).and_then(Report::omaha)
-                    }
-                };
-                let _ = tx.send(result);
-                ctx.request_repaint();
-            });
         }
     }
 
+    fn start(&self, ctx: &Context) -> Result<Job, String> {
+        let Mode::Pair(game) = self.mode else {
+            let draft = self.table.snapshot()?;
+            return Ok(Job::start(ctx, move |stop| draft.calculate(stop)));
+        };
+        let setup = &self.drafts[game as usize];
+        if setup.board.len() + setup.oop.len() + setup.ip.len() > wsolver::MAX_INPUT_BYTES {
+            return Err("Equity input exceeds 1 MiB. Shorten the inputs and try again.".into());
+        }
+        let board = setup.board.clone();
+        let oop = setup.oop.clone();
+        let ip = setup.ip.clone();
+        Ok(Job::start(ctx, move |_| {
+            let options = Options::default();
+            let ranges = [oop.as_str(), ip.as_str()];
+            let report = match game {
+                Game::Preflop => {
+                    equity::preflop::calculate(ranges, options.threads).map(Report::preflop)
+                }
+                Game::Postflop => {
+                    equity::calculate(&board, ranges, options).and_then(Report::holdem)
+                }
+                Game::Omaha => omaha::calculate(&board, ranges, options).and_then(Report::omaha),
+            }?;
+            Ok(Answer::Pair(Box::new(report)))
+        }))
+    }
+
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
-        let left = body.with_max_x(body.left() + (body.width() * 0.255).clamp(266., 332.));
+        let width = match self.mode {
+            Mode::Pair(_) => (body.width() * 0.255).clamp(266., 332.),
+            Mode::Multiway => (body.width() * 0.34).clamp(340., 412.),
+        };
+        let left = body.with_max_x(body.left() + width);
         let main = body.with_min_x(left.right() + gap);
-        if let Some((editor, draft)) = &mut self.editor
+        if let Mode::Pair(game) = self.mode
+            && let Some((editor, draft)) = &mut self.editor
             && editor.show(ui.ctx(), draft)
         {
-            let setup = &mut self.drafts[self.mode as usize];
+            let setup = &mut self.drafts[game as usize];
             if *draft != *setup {
                 std::mem::swap(draft, setup);
                 self.invalidate(false);
@@ -146,11 +201,15 @@ impl Calculator {
             self.editor = None;
         }
         panel(ui, left);
-        ui.push_id(("equity setup", self.mode), |ui| {
-            self.form(ui, left.shrink(16.))
-        });
+        let setup = left.shrink(16.);
+        self.modes(ui, setup);
+        let Mode::Pair(game) = self.mode else {
+            ui.push_id("multiway", |ui| self.multiway(ui, setup, main));
+            return;
+        };
+        ui.push_id(("equity setup", self.mode), |ui| self.form(ui, setup, game));
         self.poll(ui.ctx());
-        if let Some(Ok(report)) = &mut self.result {
+        if let Some(Ok(Answer::Pair(report))) = &mut self.result {
             report.show(ui, main, gap);
             return;
         }
@@ -164,9 +223,9 @@ impl Calculator {
                 "Your latest inputs will run next.",
                 MINT,
             ),
-            _ if self.job.is_some() && !self.edited => (
+            _ if self.busy() => (
                 "Calculating equity…",
-                if self.mode == Mode::Preflop {
+                if game == Game::Preflop {
                     "Looking up each legal matchup on this Mac."
                 } else {
                     "Checking every legal board completion on this Mac."
@@ -192,7 +251,7 @@ impl Calculator {
             r.left_bottom(),
             if limited {
                 "Try fewer hands or add another board card."
-            } else if self.mode == Mode::Preflop {
+            } else if game == Game::Preflop {
                 "Two hands can only meet if they share no cards."
             } else {
                 "Hands that overlap the board or every opponent are blocked."
@@ -202,65 +261,82 @@ impl Calculator {
         );
     }
 
-    fn form(&mut self, ui: &mut Ui, r: Rect) {
+    fn modes(&mut self, ui: &Ui, r: Rect) {
         let x = r.left();
         let y = r.top();
-        let w = r.width();
+        let step = (r.width() + 6.) / 2.;
         heading(ui, pos2(x, y + 15.), "Equity setup", 20., TEXT);
-        if button(ui, rect(r.right() - 84., y, 84., 30.), "Example", None) {
-            self.drafts[self.mode as usize] = example(self.mode);
-            self.invalidate(true);
+        match self.mode {
+            Mode::Pair(game) => {
+                if button(ui, rect(r.right() - 84., y, 84., 30.), "Example", None) {
+                    self.drafts[game as usize] = example(game);
+                    self.invalidate(true);
+                }
+            }
+            Mode::Multiway => right(ui, pos2(r.right(), y + 15.), "2–9 seats", 14., MINT),
         }
         for (i, (mode, name)) in [
-            (Mode::Postflop, "Hold’em"),
-            (Mode::Preflop, "Preflop"),
-            (Mode::Omaha, "Omaha 4"),
+            (Mode::Pair(Game::Postflop), "Hold’em"),
+            (Mode::Pair(Game::Preflop), "Preflop"),
+            (Mode::Pair(Game::Omaha), "Omaha 4"),
+            (Mode::Multiway, "Multiway"),
         ]
         .into_iter()
         .enumerate()
         {
             let active = self.mode == mode;
-            let step = (w + 6.) / 3.;
             if button(
                 ui,
-                rect(x + step * i as f32, y + 46., step - 6., 34.),
+                rect(
+                    x + step * (i % 2) as f32,
+                    y + 40. + 36. * (i / 2) as f32,
+                    step - 6.,
+                    30.,
+                ),
                 name,
                 active.then_some(MINT),
             ) && !active
             {
                 self.mode = mode;
                 self.invalidate(true);
+                ui.ctx().request_discard("Changed equity mode");
             }
         }
-        let start = if self.mode == Mode::Preflop {
+    }
+
+    fn form(&mut self, ui: &mut Ui, r: Rect, game: Game) {
+        let x = r.left();
+        let y = r.top();
+        let w = r.width();
+        let start = if game == Game::Preflop {
             heading(
                 ui,
-                pos2(x, y + 110.),
+                pos2(x, y + 132.),
                 "Hold’em  ·  No board cards",
                 16.,
                 TEXT,
             );
             paragraph(
                 ui,
-                rect(x, y + 130., w, 62.),
+                rect(x, y + 152., w, 62.),
                 "All 1,712,304 boards count for each matchup. “Use Study” loads a postflop spot.",
                 MUTED,
             );
-            y + 215.
+            y + 237.
         } else {
-            self.board(ui, r)
+            self.board(ui, r, game)
         };
         let step = (r.bottom() - start - 103.) / 2.;
         for (i, seat) in [Seat::First, Seat::Second].into_iter().enumerate() {
             let field = rect(x, start + step * i as f32, w, step - 35.);
-            let setup = &mut self.drafts[self.mode as usize];
-            let name = if self.mode == Mode::Preflop {
+            let setup = &mut self.drafts[game as usize];
+            let name = if game == Game::Preflop {
                 ["First seat", "Second seat"][i]
             } else {
                 seat.label()
             };
             label(ui, pos2(x, field.top() - 16.), name, 13., MUTED);
-            if self.mode != Mode::Omaha
+            if game != Game::Omaha
                 && let Some(range) =
                     range_editor(ui, pos2(r.right(), field.top() - 16.), seat, setup)
             {
@@ -270,14 +346,14 @@ impl Calculator {
                 self.invalidate(false);
             }
         }
-        let note = if self.mode == Mode::Omaha {
+        let note = if game == Game::Omaha {
             "Enter four cards per hand, like AsKdQhJs:0.5. Separate hands with commas."
         } else {
             "Use AKs for matching suits, AKo for different suits or AA:0.5 for aces at half weight."
         };
         paragraph(ui, rect(x, r.bottom() - 121., w, 69.), note, MUTED);
         let action = rect(x, r.bottom() - 42., w, 42.);
-        if self.requested || self.job.is_some() && !self.edited {
+        if self.busy() {
             ui.painter().text(
                 action.center(),
                 Align2::CENTER_CENTER,
@@ -290,10 +366,10 @@ impl Calculator {
         }
     }
 
-    fn board(&mut self, ui: &mut Ui, r: Rect) -> f32 {
+    fn board(&mut self, ui: &mut Ui, r: Rect, game: Game) -> f32 {
         let (x, y, w) = (r.left(), r.top(), r.width());
         let small = r.height() < 640.;
-        let setup = &mut self.drafts[self.mode as usize];
+        let setup = &mut self.drafts[game as usize];
         let board = (setup.board.len() <= INLINE_BYTES)
             .then(|| setup.cards().ok())
             .flatten();
@@ -303,11 +379,11 @@ impl Calculator {
             }
             None => "Board",
         };
-        label(ui, pos2(x, y + 106.), title, 14., MUTED);
-        let h = if small { 55. } else { 70. };
-        let strip = rect(x, y + 126., w, h);
+        label(ui, pos2(x, y + 126.), title, 14., MUTED);
+        let h = if small { 50. } else { 70. };
+        let strip = rect(x, y + 144., w, h);
         let response = hit(ui, strip, "equity cards");
-        if editor_link(ui, pos2(r.right(), y + 106.), "Pick cards", "equity") || response.clicked()
+        if editor_link(ui, pos2(r.right(), y + 126.), "Pick cards", "equity") || response.clicked()
         {
             self.editor = Some((Editor::board(setup), setup.clone()));
         }
