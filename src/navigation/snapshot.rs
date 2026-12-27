@@ -1,10 +1,12 @@
-//! Local report format v1. Little-endian integers and IEEE float bits.
+//! Local reports, native v1 and compact v2. Little-endian integers and IEEE float bits.
 //! Header (magic, u16 format, u16 model), exact spot identity, stop/iterations/
-//! gap/seconds/tree size, then the decisions in native order. Each decision
+//! gap/seconds/tree size, then decisions in native order. Compact metadata
+//! follows the spot identity and precedes the stop reason. Each decision
 //! has its identity, opponent reach and a row per legal starting combo. Rows
 //! hold four ASCII card bytes, weight, reach, strategy and optional action EVs.
 //! A trailing FNV-1a checksum detects accidental damage, without authentication.
 
+mod compact;
 mod identity;
 
 use super::{Combo, Decision, Method, Solved, Tree, card_name, parse_board, parse_range};
@@ -32,12 +34,21 @@ impl Solved {
         if !matches!(self.method(), Method::Native) {
             return Err("Compact solves cannot be saved as native reports. Use Save spot to keep the setup, or solve in native mode.".into());
         }
+        let bytes = self.header(FORMAT, MODEL)?;
+        validate(self.tree(), self.solution())?;
+        self.encode(bytes)
+    }
+
+    fn header(&self, format: u16, model: u16) -> Result<Vec<u8>, String> {
         let mut bytes = MAGIC.to_vec();
-        bytes.extend(FORMAT.to_le_bytes());
-        bytes.extend(MODEL.to_le_bytes());
+        bytes.extend(format.to_le_bytes());
+        bytes.extend(model.to_le_bytes());
         bytes.extend(identity::spot(self.tree.spot())?);
+        Ok(bytes)
+    }
+
+    fn encode(&self, mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         let s = self.solution();
-        validate(self.tree(), s)?;
         bytes.push(match s.stopped {
             Stop::Target => 0,
             Stop::Iterations => 1,
@@ -57,7 +68,7 @@ impl Solved {
                 for p in &row.strategy {
                     bytes.extend(p.to_le_bytes());
                 }
-                // Native action values are all absent when there is no opponent.
+                // Action values are all absent when there is no opponent.
                 bytes.push(u8::from(row.ev[0].is_some()));
                 for ev in row.ev.iter().flatten() {
                     bytes.extend(ev.to_le_bytes());
@@ -79,7 +90,24 @@ fn check_size(len: usize) -> Result<(), String> {
 
 struct Reader<'a>(&'a [u8]);
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn open(bytes: &'a [u8], spot: &crate::Spot, format: u16, model: u16) -> Result<Self, String> {
+        check_size(bytes.len())?;
+        let (payload, saved) = bytes.split_last_chunk().ok_or("truncated snapshot")?;
+        let mut reader = Reader(payload);
+        reader.expect(MAGIC, "not a WSolver snapshot")?;
+        reader.expect(&format.to_le_bytes(), "unsupported snapshot format")?;
+        reader.expect(&model.to_le_bytes(), "incompatible snapshot solver model")?;
+        if checksum(payload) != u64::from_le_bytes(*saved) {
+            return Err("snapshot checksum mismatch".into());
+        }
+        reader.expect(
+            &identity::spot(spot)?,
+            "snapshot belongs to a different spot",
+        )?;
+        Ok(reader)
+    }
+
     fn take<const N: usize>(&mut self) -> Result<[u8; N], String> {
         let (value, rest) = self.0.split_first_chunk().ok_or("truncated snapshot")?;
         self.0 = rest;
@@ -145,20 +173,23 @@ impl Tree {
     /// including exact board and range text, future menus and resource limits.
     /// This reruns the bounded tree estimator, so call it off the UI thread.
     pub fn restore(self, bytes: &[u8]) -> Result<Solved, String> {
-        check_size(bytes.len())?;
-        let (payload, saved) = bytes.split_last_chunk().ok_or("truncated snapshot")?;
-        let mut reader = Reader(payload);
-        reader.expect(MAGIC, "not a WSolver snapshot")?;
-        reader.expect(&FORMAT.to_le_bytes(), "unsupported snapshot format")?;
-        reader.expect(&MODEL.to_le_bytes(), "incompatible snapshot solver model")?;
-        if checksum(payload) != u64::from_le_bytes(*saved) {
-            return Err("snapshot checksum mismatch".into());
+        let reader = Reader::open(bytes, self.spot(), FORMAT, MODEL)?;
+        let solution = self.read_report(reader)?;
+        validate(&self, &solution)?;
+        let estimate = crate::estimate(self.spot().clone())?;
+        if !estimate.fits || solution.tree_nodes != estimate.tree_nodes {
+            return Err("snapshot tree size or budget mismatch".into());
         }
+        Ok(Solved {
+            tree: self,
+            estimate,
+            solution,
+            method: Method::Native,
+        })
+    }
+
+    fn read_report(&self, mut reader: Reader<'_>) -> Result<Solution, String> {
         let spot = self.spot();
-        reader.expect(
-            &identity::spot(spot)?,
-            "snapshot belongs to a different spot",
-        )?;
         let stopped = match reader.take()? {
             [0] => Stop::Target,
             [1] => Stop::Iterations,
@@ -183,7 +214,7 @@ impl Tree {
         if !reader.0.is_empty() {
             return Err("trailing snapshot data".into());
         }
-        let solution = Solution {
+        Ok(Solution {
             stopped,
             iterations,
             exploitability_pct,
@@ -191,22 +222,11 @@ impl Tree {
             tree_nodes,
             nodes,
             root_values: None,
-        };
-        validate(&self, &solution)?;
-        let estimate = crate::estimate(spot.clone())?;
-        if !estimate.fits || tree_nodes != estimate.tree_nodes {
-            return Err("snapshot tree size or budget mismatch".into());
-        }
-        Ok(Solved {
-            tree: self,
-            estimate,
-            solution,
-            method: Method::Native,
         })
     }
 }
 
-fn validate(tree: &Tree, s: &Solution) -> Result<(), String> {
+fn metrics(tree: &Tree, s: &Solution) -> Result<(), String> {
     let spot = tree.spot();
     let hit = s.exploitability_pct <= f64::from(spot.target_exploitability);
     if !s.seconds.is_finite()
@@ -216,8 +236,15 @@ fn validate(tree: &Tree, s: &Solution) -> Result<(), String> {
         || !(1..=spot.max_iterations).contains(&s.iterations)
         || (s.stopped == Stop::Target) != hit
         || (s.stopped == Stop::Iterations && s.iterations != spot.max_iterations)
-        || (s.stopped == Stop::Deadline && s.seconds < spot.max_seconds.unwrap_or(60.))
     {
+        return Err("inconsistent snapshot stop or metrics".into());
+    }
+    Ok(())
+}
+
+fn validate(tree: &Tree, s: &Solution) -> Result<(), String> {
+    metrics(tree, s)?;
+    if s.stopped == Stop::Deadline && s.seconds < tree.spot().max_seconds.unwrap_or(60.) {
         return Err("inconsistent snapshot stop or metrics".into());
     }
     for node in &s.nodes {
@@ -240,18 +267,23 @@ fn validate(tree: &Tree, s: &Solution) -> Result<(), String> {
             let reach = prior[node.player].map_or(row.weight, |(hands, k)| {
                 hands[i].reach * hands[i].strategy[k]
             });
-            // The native average normalizes and sums one f32 per action.
-            let tolerance = row.strategy.len() as f32 * 2. * f32::EPSILON;
-            if row.reach != reach
-                || row.strategy.iter().any(|p| !(0.0..=1.).contains(p))
-                || (row.strategy.iter().sum::<f32>() - 1.).abs() > tolerance
-                || row.ev.iter().any(|value| {
-                    value.is_some() != row.ev[0].is_some() || value.is_some_and(|x| !x.is_finite())
-                })
-            {
-                return Err("invalid snapshot reach, strategy or EV".into());
-            }
+            validate_row(row, reach)?;
         }
+    }
+    Ok(())
+}
+
+fn validate_row(row: &ComboReport, reach: f32) -> Result<(), String> {
+    // The average normalizes and sums one f32 per action.
+    let tolerance = row.strategy.len() as f32 * 2. * f32::EPSILON;
+    if row.reach != reach
+        || row.strategy.iter().any(|p| !(0.0..=1.).contains(p))
+        || (row.strategy.iter().sum::<f32>() - 1.).abs() > tolerance
+        || row.ev.iter().any(|value| {
+            value.is_some() != row.ev[0].is_some() || value.is_some_and(|x| !x.is_finite())
+        })
+    {
+        return Err("invalid snapshot reach, strategy or EV".into());
     }
     Ok(())
 }

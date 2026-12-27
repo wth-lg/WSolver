@@ -74,6 +74,7 @@ impl Criteria {
 #[derive(Default)]
 struct Key {
     duplicate: bool,
+    repeated: bool,
     table: String,
     holding: String,
 }
@@ -131,12 +132,24 @@ impl Filter {
             r.id.as_deref().map(|id| id.trim_start_matches('0'))
         }
         let mut counts = HashMap::new();
-        for id in records.iter().filter_map(number) {
-            *counts.entry(id).or_insert(0) += 1;
+        for (i, record) in records.iter().enumerate() {
+            if let Some(id) = number(record) {
+                let (count, first) = counts.entry(id).or_insert((0, None));
+                *count += 1;
+                if record.review.is_some() {
+                    first.get_or_insert(i);
+                }
+            }
         }
         let keys = records
             .iter()
-            .map(|r| Key::new(r, number(r).is_some_and(|id| counts[id] > 1)))
+            .enumerate()
+            .map(|(i, r)| {
+                let (count, first) = number(r).map(|id| counts[id]).unwrap_or_default();
+                let mut key = Key::new(r, count > 1);
+                key.repeated = first.is_some_and(|n| i > n) && r.review.is_some();
+                key
+            })
             .collect();
         let mut filter = Self {
             keys,
@@ -158,6 +171,15 @@ impl Filter {
 
     pub fn duplicate(&self, index: usize) -> bool {
         self.keys[index].duplicate
+    }
+
+    // Duplicate search includes all copies. Session grading accepts the first replayable one.
+    pub fn repeated(&self, index: usize) -> bool {
+        self.keys[index].repeated
+    }
+
+    pub fn targets_action(&self) -> bool {
+        !self.criteria.line.is_empty()
     }
 
     pub fn active(&self) -> bool {

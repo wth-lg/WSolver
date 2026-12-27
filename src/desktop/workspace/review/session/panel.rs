@@ -8,6 +8,8 @@ impl Queue {
         records: &Arc<[Record]>,
         source: Source,
         busy: bool,
+        filter: &filter::Filter,
+        cursor: Cursor,
     ) -> Option<usize> {
         let (_, r) = ui.allocate_space(vec2(800., 540.));
         if let (Some(drill), Some(report)) = (&mut self.retry, &self.report) {
@@ -39,6 +41,17 @@ impl Queue {
         if button(ui, rect(r.right() - 84., p.y, 84., 34.), "Close", None) {
             self.open = false;
         }
+        if !self.busy()
+            && button(
+                ui,
+                rect(r.right() - 386., p.y, 130., 34.),
+                "Add matches",
+                None,
+            )
+        {
+            self.preview = Some(selection::Preview::new(records, filter, self, cursor));
+            return None;
+        }
         if self.requests.is_empty() {
             heading(
                 ui,
@@ -50,7 +63,7 @@ impl Queue {
             paragraph(
                 ui,
                 rect(p.x, p.y + 148., 530., 90.),
-                "Choose a postflop decision in Review, enter both street-start ranges, then select Queue decision. Add up to 32 choices. Grading starts only when you ask.",
+                "Use Add matches to preview decisions from the filtered list, or Queue decision in Review to add one. Grade up to 32 choices when ready.",
                 TEXT,
             );
             if source == Source::Examples
@@ -107,7 +120,13 @@ impl Queue {
                 TEXT,
             );
         } else {
-            heading(ui, pos2(p.x, y), format!("{count} of 32 queued"), 18., MINT);
+            heading(
+                ui,
+                pos2(p.x, y),
+                format!("{count} of {CAPACITY} queued"),
+                18.,
+                MINT,
+            );
             label(
                 ui,
                 pos2(p.x + 186., y),
