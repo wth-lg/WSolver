@@ -2,6 +2,7 @@
 //! [Hand::view] is safe to display. Only a committed choice returns a [Grade].
 //! Later streets are fresh solves of the public reached ranges.
 
+pub mod fresh;
 mod random;
 
 use crate::{
