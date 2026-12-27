@@ -1,7 +1,8 @@
 mod walk;
 
 use super::{
-    Layout,
+    Layout, NodeKind,
+    sharing::{Mode, Plan},
     update::{self, Schedule},
 };
 use crate::{
@@ -47,10 +48,11 @@ pub struct Outcome {
 
 /// Experimental alternating DCFR. One private pool builds runouts and
 /// visits substantial chance branches. Small games stay serial in training.
-/// No locks, rake, prior actions, compressed storage or suit merging.
+/// No locks, rake, prior actions or reduced-precision storage.
 pub struct Trainer {
     pool: Option<rayon::ThreadPool>,
     layout: Layout,
+    sharing: Option<Plan>,
     runouts: Runouts,
     initial: [Vec<f32>; 2],
     mass: f64,
@@ -130,7 +132,19 @@ impl Trainer {
     ///
     /// The time budget starts here (default 60 seconds, maximum 3600).
     /// Setup polls between phases. Runouts also poll cancellation between boards.
-    pub fn new(mut spot: Spot, cancel: &AtomicBool) -> Result<Self, String> {
+    pub fn new(spot: Spot, cancel: &AtomicBool) -> Result<Self, String> {
+        Self::build(spot, cancel, Mode::Physical)
+    }
+
+    /// Like [Self::new], but train one public history per exact suit class of
+    /// the board and both weighted ranges. Independent of Spot::isomorphism.
+    /// With no interchangeable future cards this uses physical storage.
+    /// Grouped f32 sums can change the training trajectory and stopping round.
+    pub fn with_suit_sharing(spot: Spot, cancel: &AtomicBool) -> Result<Self, String> {
+        Self::build(spot, cancel, Mode::Suits)
+    }
+
+    fn build(mut spot: Spot, cancel: &AtomicBool, mode: Mode) -> Result<Self, String> {
         let clock = Clock {
             start: Instant::now(),
             limit: spot.max_seconds.unwrap_or(60.),
@@ -142,6 +156,20 @@ impl Trainer {
         prepare(&mut spot)?;
         clock.check(cancel)?;
         let layout = Layout::new(spot)?;
+        clock.check(cancel)?;
+        let sharing = if mode == Mode::Suits && layout.board().len() < 5 {
+            let plan = Plan::new(&layout, mode)?;
+            // Even a forced runout can share work with no learned cells.
+            let chance = layout
+                .nodes()
+                .iter()
+                .position(|n| matches!(n.kind, NodeKind::Chance { .. }));
+            chance
+                .filter(|&id| plan.root().edges(id).len() < 52 - layout.board().len())
+                .map(|_| plan)
+        } else {
+            None
+        };
         clock.check(cancel)?;
         let ranges = layout.ranges();
         let widths = ranges.map(<[_]>::len);
@@ -158,8 +186,13 @@ impl Trainer {
         } else {
             Board::SCRATCH_BYTES
         };
-        let estimated_bytes = size.payload_bytes.saturating_add(
-            size.template_bytes
+        let payload = sharing
+            .as_ref()
+            .map_or(size.payload_bytes, Plan::payload_bytes);
+        let cells = payload / (2 * size_of::<f32>());
+        let estimated_bytes = payload.saturating_add(
+            sharing.as_ref().map_or(0, Plan::retained_bytes)
+                + size.template_bytes
                 + plans
                 + sweep
                 + ranges.into_iter().map(size_of_val).sum::<usize>()
@@ -195,18 +228,34 @@ impl Trainer {
         let trainer = Self {
             pool,
             layout,
+            sharing,
             runouts,
             initial,
             mass,
             estimated_bytes,
             clock,
-            regrets: vec![0.; size.cells],
-            sums: vec![0.; size.cells],
+            regrets: vec![0.; cells],
+            sums: vec![0.; cells],
             scratch: vec![0.; scratch],
             root_policy: vec![0.; root],
         };
         trainer.clock.check(cancel)?;
         Ok(trainer)
+    }
+
+    /// Actual mode selected for this run, including zero-cell runouts.
+    pub fn storage_mode(&self) -> Mode {
+        if self.sharing.is_some() {
+            Mode::Suits
+        } else {
+            Mode::Physical
+        }
+    }
+
+    /// Combined bytes of the allocated regret and average strategy arrays.
+    /// The layout estimate always describes the unshared physical game.
+    pub fn payload_bytes(&self) -> usize {
+        (self.regrets.len() + self.sums.len()) * size_of::<f32>()
     }
 
     /// Logical upper bound for template, starting combos, plans, strategy
@@ -342,4 +391,30 @@ fn uniform_turn_shove_runs_out_before_each_response_is_measured() {
     assert_eq!(result.progress.ev, [53.75, -9.75]);
     assert_eq!(result.progress.best_response_ev, [64.5, 0.5]);
     assert_eq!(result.progress.gain, [10.75, 10.25]);
+}
+
+#[test]
+fn shared_flop_restores_both_ranges_and_split_chance_gains() {
+    let mut spot: Spot = crate::from_json(include_bytes!("../../examples/flop.json")).unwrap();
+    spot.board = "Qs9s4s".into();
+    spot.oop_range = "AA:0.5,JTs".into();
+    spot.ip_range = "KQs,KK".into();
+    spot.river.bet.push(50.);
+    spot.turn = Some(spot.river.clone());
+    spot.threads = 2;
+    spot.max_iterations = 3;
+    spot.target_exploitability = 0.;
+    let cancel = AtomicBool::new(false);
+    let physical = Trainer::new(spot.clone(), &cancel).unwrap();
+    let shared = Trainer::with_suit_sharing(spot, &cancel).unwrap();
+    assert!(shared.payload_bytes() < physical.payload_bytes());
+    let solve = |t: Trainer| t.run(Schedule::Stock, &cancel, |_| {}).unwrap();
+    let (a, b) = (solve(physical), solve(shared));
+    for seat in 0..2 {
+        assert!((a.progress.ev[seat] - b.progress.ev[seat]).abs() < 1e-5);
+        assert!((a.progress.gain[seat] - b.progress.gain[seat]).abs() < 1e-5);
+    }
+    for (x, y) in a.root_policy.iter().zip(b.root_policy) {
+        assert!((x - y).abs() < 1e-5);
+    }
 }

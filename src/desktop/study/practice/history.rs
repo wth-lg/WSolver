@@ -1,5 +1,6 @@
 mod disk;
 mod filters;
+mod progress;
 
 use super::*;
 use chop_solver::cards::Card;
@@ -93,12 +94,14 @@ pub(super) struct History {
     study: Arc<()>,
     confirm: Option<Confirm>,
     filters: filters::Filters,
+    progress: progress::Progress,
     reset_scroll: bool,
 }
 
 impl History {
     pub(super) fn open(&mut self) {
         self.open = true;
+        self.progress.latest();
         self.reset_scroll = true;
     }
 
@@ -152,19 +155,31 @@ impl History {
                 if self.confirm.is_some() {
                     ui.disable();
                 }
-                self.reset_scroll |= self.filters.show(ui, r);
-                let rows = self.filters.select(&journal.answers);
+                if self.filters.show(ui, r, self.progress.active) {
+                    self.progress.latest();
+                    self.reset_scroll = true;
+                }
+                let rows = self.filters.select(&journal.answers, self.progress.active);
                 if self.confirm.is_none() && journal.error.is_none() {
-                    let count = format!("Showing {} of {} answers", rows.len(), journal.answers.len());
+                    let count = if self.progress.active {
+                        format!("{} of {} answers match", rows.len(), journal.answers.len())
+                    } else {
+                        format!("Showing {} of {} answers", rows.len(), journal.answers.len())
+                    };
                     right(ui, r.right_top() + vec2(0., 49.), count, 14., TEXT);
                 }
-                summary(ui, r, &rows);
-                let note = "EV loss in big blinds (bb) depends on pot size. Missed targets are ungraded and have no loss estimate.";
+                let (visible, top, note) = if self.progress.active {
+                    let (group, top) = self.progress.show(ui, r, &rows, &mut self.reset_scroll);
+                    (group, top, "Averages include Close and skip ungraded answers. Changes can reflect different pots or a different mix of spots.")
+                } else {
+                    summary(ui, r, &rows);
+                    (0..rows.len(), r.top() + 239., "EV loss in big blinds (bb) depends on pot size. Missed targets are ungraded and have no loss estimate.")
+                };
                 label(ui, r.left_bottom() - vec2(0., 31.), note, 14., MUTED);
                 let tip = "Retry deals the same cards on this line. Other lines and earlier solves are review only.";
                 label(ui, r.left_bottom() - vec2(0., 9.), tip, 14., MUTED);
-                let table = r.with_min_y(r.top() + 239.).with_max_y(r.bottom() - 51.);
-                self.rows(ui, table, &rows, node, index)
+                let table = r.with_min_y(top).with_max_y(r.bottom() - 51.);
+                self.rows(ui, table, &rows[visible], node, index)
             });
         if modal.should_close() || modal.inner.is_some() {
             self.open = false;
@@ -243,7 +258,8 @@ impl History {
             (true, None) => ("Saved on this Mac", MINT),
             (false, _) => ("In memory only", MUTED),
         };
-        heading(ui, at + vec2(204., 0.), mode, 14., color);
+        self.reset_scroll |= self.progress.tabs(ui, r);
+        heading(ui, at + vec2(413., 0.), mode, 14., color);
         if let Some(error) = journal.error {
             label(ui, info, error, 14., CORAL);
         } else {

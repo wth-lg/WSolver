@@ -69,11 +69,12 @@ impl eframe::App for Desk {
                 }
             }
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
-            Page::Tools => self
-                .workspace
-                .tools
-                .get_or_insert_default()
-                .show(ui, body, gap),
+            Page::Tools => {
+                self.workspace
+                    .tools
+                    .get_or_insert_default()
+                    .show(ui, body, gap, &self.setup)
+            }
             Page::Review => {
                 open = self
                     .workspace

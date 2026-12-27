@@ -6,6 +6,7 @@ use crate::{
     },
     postflop::{
         Node, NodeKind,
+        sharing::{Cursor, Edge, Plan},
         update::{self, Discount},
     },
 };
@@ -92,11 +93,12 @@ impl Cells<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct Walk<'a> {
+struct Walk<'a, const SHARED: bool> {
     threads: usize,
     hero: usize,
     pass: Pass,
     nodes: &'a [Node],
+    cursor: Option<Cursor<'a>>,
     runouts: &'a Runouts,
     pot: f32,
     clock: &'a Clock,
@@ -111,11 +113,26 @@ impl Trainer {
         pass: Pass,
         cancel: &AtomicBool,
     ) -> Result<(f64, f64), &'static str> {
-        let mut walk = Walk {
+        if self.sharing.is_some() {
+            self.traverse::<true>(hero, pass, cancel)
+        } else {
+            self.traverse::<false>(hero, pass, cancel)
+        }
+    }
+
+    // Specialize once per pass so physical decisions pay no cursor lookup.
+    fn traverse<const SHARED: bool>(
+        &mut self,
+        hero: usize,
+        pass: Pass,
+        cancel: &AtomicBool,
+    ) -> Result<(f64, f64), &'static str> {
+        let mut walk = Walk::<SHARED> {
             threads: self.layout.tree().spot().threads,
             hero,
             pass,
             nodes: self.layout.nodes(),
+            cursor: self.sharing.as_ref().map(Plan::root),
             runouts: &self.runouts,
             pot: self.layout.tree().spot().pot,
             clock: &self.clock,
@@ -138,7 +155,15 @@ impl Trainer {
     }
 }
 
-impl Walk<'_> {
+impl<'a, const SHARED: bool> Walk<'a, SHARED> {
+    fn frame(&self) -> Option<Cursor<'a>> {
+        if SHARED { self.cursor } else { None }
+    }
+
+    fn cells(&self, id: usize) -> usize {
+        self.frame().map_or(self.nodes[id].cells, |c| c.cells(id))
+    }
+
     // out is a counterfactual value per hero hand. The scalar return is
     // the reach-weighted sum of local deviation gains in a best-response pass.
     fn visit(
@@ -183,7 +208,18 @@ impl Walk<'_> {
                     *stride,
                     reach[0].len() + reach[1].len(),
                 ) {
-                    gain = self.parallel(*child, edges, reach, cells, out, work)?;
+                    gain = self.parallel(id, edges, reach, cells, out, work)?;
+                } else if let Some(parent) = self.frame() {
+                    let (value, scratch) = work.split_at_mut(n);
+                    for edge in parent.edges(id) {
+                        let (branch, tail) = cells.split(edge.span.len());
+                        cells = tail;
+                        self.cursor = (edges.len() == MAX_CARDS).then_some(edge.next);
+                        let g =
+                            self.deal(*child, &edges[edge.ordinal], reach, branch, value, scratch)?;
+                        gain += restore(parent, id, hero, &edge, value, out) as f64 * g;
+                    }
+                    self.cursor = Some(parent);
                 } else {
                     let (value, scratch) = work.split_at_mut(n);
                     for edge in edges {
@@ -224,7 +260,7 @@ impl Walk<'_> {
                         .iter()
                         .zip(policy.chunks_exact(reach[*player].len()))
                     {
-                        let (branch, tail) = children.split(self.nodes[action.child].cells);
+                        let (branch, tail) = children.split(self.cells(action.child));
                         children = tail;
                         let mut next = reach;
                         next[*player] = row;
@@ -240,7 +276,7 @@ impl Walk<'_> {
                 let (values, rest) = rest.split_at_mut(*own_cells);
                 let (row, scratch) = rest.split_at_mut(n);
                 for (column, action) in actions.iter().enumerate() {
-                    let (branch, tail) = children.split(self.nodes[action.child].cells);
+                    let (branch, tail) = children.split(self.cells(action.child));
                     children = tail;
                     let span = column * n..(column + 1) * n;
                     update::reach(reach[hero], &policy[span.clone()], row);
@@ -306,17 +342,19 @@ impl Walk<'_> {
     #[inline(never)]
     fn parallel(
         &self,
-        child: usize,
+        id: usize,
         edges: &[Child],
         reach: [&[f32]; 2],
         cells: Cells<'_>,
         out: &mut [f32],
         work: &mut [f32],
     ) -> Result<f64, &'static str> {
+        let count = self.frame().map_or(edges.len(), |c| c.edges(id).len());
         let mut gains = [0.; MAX_CARDS];
-        let gains = &mut gains[..edges.len()];
-        let (values, scratch) = work.split_at_mut(out.len() * edges.len());
+        let gains = &mut gains[..count];
+        let (values, scratch) = work.split_at_mut(out.len() * count);
         let batch = Batch {
+            first: 0,
             edges,
             values,
             gains,
@@ -329,11 +367,17 @@ impl Walk<'_> {
             visits: 0,
             ..*self
         };
-        batch.run(walk, child, reach, tasks(self.threads, edges.len()))?;
-        // The serial visit adds cards in physical order, including blocked
-        // cards. Preserve that floating-point order for both values and gain.
+        batch.run(walk, id, reach, tasks(self.threads, count))?;
+        // Use the same order as the serial path regardless of task boundaries.
         let mut total = 0.;
-        for (row, &gain) in values.chunks_exact(out.len()).zip(gains.iter()) {
+        let results = values.chunks_exact(out.len()).zip(gains.iter());
+        if let Some(parent) = self.frame() {
+            for (edge, (row, &gain)) in parent.edges(id).zip(results) {
+                total += restore(parent, id, self.hero, &edge, row, out) as f64 * gain;
+            }
+            return Ok(total);
+        }
+        for (row, &gain) in results {
             total += gain;
             for i in 0..out.len() {
                 out[i] += row[i];
@@ -346,6 +390,7 @@ impl Walk<'_> {
 // Each job gets consecutive cards and exclusive storage. Strategy slices
 // may be empty after a called shove, so split by cards, never by cells.
 struct Batch<'a> {
+    first: usize,
     edges: &'a [Child],
     values: &'a mut [f32],
     gains: &'a mut [f64],
@@ -354,55 +399,123 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    fn run(
+    fn run<const SHARED: bool>(
         self,
-        mut walk: Walk<'_>,
-        child: usize,
+        mut walk: Walk<'_, SHARED>,
+        id: usize,
         reach: [&[f32]; 2],
         jobs: usize,
     ) -> Result<(), &'static str> {
         let n = reach[walk.hero].len();
-        let stride = walk.nodes[child].cells;
+        let NodeKind::Chance { child, stride, .. } = walk.nodes[id].kind else {
+            unreachable!()
+        };
+        let parent = walk.frame();
         if jobs == 1 {
             let mut cells = self.cells;
-            for ((edge, value), gain) in self
-                .edges
-                .iter()
-                .zip(self.values.chunks_exact_mut(n))
-                .zip(self.gains)
-            {
-                let (branch, tail) = cells.split(stride);
+            let mut reps = parent.map(|c| c.edges(id).skip(self.first));
+            for (i, (value, gain)) in self.values.chunks_exact_mut(n).zip(self.gains).enumerate() {
+                let (ordinal, len) = if let Some(reps) = &mut reps {
+                    let edge = reps.next().unwrap();
+                    walk.cursor = (self.edges.len() == MAX_CARDS).then_some(edge.next);
+                    (edge.ordinal, edge.span.len())
+                } else {
+                    (self.first + i, stride)
+                };
+                let (branch, tail) = cells.split(len);
                 cells = tail;
-                *gain = walk.deal(child, edge, reach, branch, value, self.scratch)?;
+                *gain = walk.deal(
+                    child,
+                    &self.edges[ordinal],
+                    reach,
+                    branch,
+                    value,
+                    self.scratch,
+                )?;
             }
             return Ok(());
         }
         let left = jobs / 2;
-        let mid = self.edges.len() * left / jobs;
-        let (edges, more_edges) = self.edges.split_at(mid);
+        let mid = self.gains.len() * left / jobs;
         let (values, more_values) = self.values.split_at_mut(mid * n);
         let (gains, more_gains) = self.gains.split_at_mut(mid);
-        let (cells, more_cells) = self.cells.split(mid * stride);
+        // A turn can break a symmetry, changing the number of stored rivers.
+        let len = parent.map_or(mid * stride, |c| {
+            let start = |index| c.edges(id).nth(index).unwrap().span.start;
+            start(self.first + mid) - start(self.first)
+        });
+        let (cells, more_cells) = self.cells.split(len);
         let (scratch, more_scratch) = self.scratch.split_at_mut(self.scratch.len() / jobs * left);
         let first = Self {
-            edges,
+            first: self.first,
+            edges: self.edges,
             values,
             gains,
             cells,
             scratch,
         };
         let second = Self {
-            edges: more_edges,
+            first: self.first + mid,
+            edges: self.edges,
             values: more_values,
             gains: more_gains,
             cells: more_cells,
             scratch: more_scratch,
         };
         let (first, second) = rayon::join(
-            || first.run(walk, child, reach, left),
-            || second.run(walk, child, reach, jobs - left),
+            || first.run(walk, id, reach, left),
+            || second.run(walk, id, reach, jobs - left),
         );
         first?;
         second
+    }
+}
+
+// Recursion only enters representative boards. Thus each member has at most
+// one map here, in the current parent's suits. Add an orbit as a unit so a
+// permutation of the private rows cannot perturb the next round's reaches.
+fn restore(
+    parent: Cursor<'_>,
+    id: usize,
+    hero: usize,
+    edge: &Edge<'_>,
+    value: &[f32],
+    out: &mut [f32],
+) -> usize {
+    let mut maps = edge.members().skip(1).map(|card| {
+        parent
+            .deal(id, card)
+            .unwrap()
+            .next
+            .inverse_rows(hero)
+            .into_iter()
+            .flatten()
+            .next()
+            .unwrap()
+    });
+    match (maps.next(), maps.next()) {
+        (None, _) => {
+            for (dest, v) in out.iter_mut().zip(value) {
+                *dest += v;
+            }
+            1
+        }
+        (Some(a), None) => {
+            for i in 0..out.len() {
+                out[i] += value[i] + value[a[i] as usize];
+            }
+            2
+        }
+        (Some(a), Some(b)) => {
+            // A three-card flop cannot be invariant under a transitive group
+            // of four suits. Sort triples to make their f32 sum invariant too.
+            debug_assert!(maps.next().is_none());
+            for i in 0..out.len() {
+                let mut terms = [value[i], value[a[i] as usize], value[b[i] as usize]];
+                terms.sort_unstable_by(f32::total_cmp);
+                out[i] += terms[0] + terms[1] + terms[2];
+            }
+            3
+        }
     }
 }
