@@ -85,12 +85,12 @@ impl Table {
         panel(ui, left);
         self.list(ui, left.shrink(14.));
         let record = &self.hands[self.selected];
-        let (Outcome::Replayed { hand }, Some(review)) = (&record.outcome, &record.review) else {
-            if let Outcome::Error {
+        let hand = match &record.outcome {
+            Outcome::Replayed { hand } => hand,
+            Outcome::Error {
                 line_number,
                 message,
-            } = record.outcome
-            {
+            } => {
                 let r = body.with_min_x(center.left());
                 panel(ui, r);
                 let p = r.min + vec2(24., 36.);
@@ -108,9 +108,13 @@ impl Table {
                     "Import a complete English PokerStars USD no-limit Hold’em cash hand, including the summary. Other hands in this batch remain available.",
                     MUTED,
                 );
+                return;
             }
-            return;
         };
+        let review = record
+            .review
+            .as_ref()
+            .expect("a replayed hand has a review");
         panel(ui, center);
         let next = replay::show(
             ui,
@@ -194,18 +198,25 @@ impl Table {
                 if selected {
                     outline(ui, row, 9, MINT);
                 }
+                b.on_hover_text(format!("Hand {} · Line {}", i + 1, item.line));
                 let inner = row.shrink(10.);
-                let id = item
-                    .id
-                    .as_ref()
-                    .map_or_else(|| "Unknown".into(), |id| format!("#{id}"));
+                let id = item.id.as_ref().map_or_else(
+                    || "Unknown".into(),
+                    |id| {
+                        if id.len() > 12 {
+                            format!("#…{}", &id[id.len() - 10..])
+                        } else {
+                            format!("#{id}")
+                        }
+                    },
+                );
                 fit(
                     ui,
                     inner
                         .with_max_x(inner.right() - 57.)
                         .with_max_y(inner.top() + 23.),
                     &id,
-                    15.,
+                    if id.len() > 11 { 13. } else { 15. },
                     if selected { MINT } else { TEXT },
                 );
                 let (note, col) = match &item.outcome {

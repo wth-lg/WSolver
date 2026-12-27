@@ -1,5 +1,5 @@
 use super::*;
-use history::{Action, Disclosure, Kind};
+use history::{Action, Disclosure, Kind, review::Reason};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Cursor {
@@ -88,7 +88,8 @@ pub(super) fn show(
     let h = step * 1.24;
     let hero_x = r.right() - step * 2. + 5.;
     label(ui, pos2(x, y + 104.), "Board", 14., MUTED);
-    let role = decision
+    let street_setup = review.decisions.iter().find(|d| d.street == frame.street);
+    let role = street_setup
         .map(|d| match d.hero {
             history::review::Position::Ip => "You · IP",
             history::review::Position::Oop => "You · OOP",
@@ -121,8 +122,8 @@ pub(super) fn show(
         ("Pot before", Some(bb(pot))),
         ("To call", price.map(bb)),
         (
-            "Street stack",
-            decision.map(|d| chips(d.stack_start_bb as f32)),
+            "Effective stack",
+            street_setup.map(|d| chips(d.stack_start_bb as f32)),
         ),
     ];
     ui.painter().rect_filled(rect(x, y, w, 64.), 9, WELL);
@@ -137,6 +138,8 @@ pub(super) fn show(
             if i == 0 { MINT } else { TEXT },
         );
     }
+    ui.interact(rect(x,y,w,64.), ui.make_persistent_id("street stats"), Sense::hover())
+        .on_hover_text(format!("Amounts in big blinds. Effective stack is the smaller stack at street start.\nPot at street start ${:.2} · Pot before this action ${:.2}", frame.pot_start as f64 / 100.,pot as f64 / 100.));
     let y = y + 88.;
     heading(
         ui,
@@ -244,13 +247,13 @@ pub(super) fn show(
 
 pub(super) fn describe(a: &Action, blind: i64) -> String {
     let bb = |n: i64| chips(n as f32 / blind as f32);
-    let amount = bb(a.amount.abs());
+    let amount = format!("{} bb", bb(a.amount.abs()));
     let mut text = match a.kind {
         Kind::SmallBlind => format!("Small blind {amount}"),
         Kind::BigBlind => format!("Big blind {amount}"),
         Kind::Bet => format!("Bet {amount}"),
         Kind::Call => format!("Call {amount}"),
-        Kind::Raise { to } => format!("Raise to {}", bb(to)),
+        Kind::Raise { to } => format!("Raise to {} bb", bb(to)),
         Kind::Fold => "Fold".into(),
         Kind::Check => "Check".into(),
         Kind::Return => format!("Return {amount}"),
@@ -259,6 +262,71 @@ pub(super) fn describe(a: &Action, blind: i64) -> String {
         text.push_str(" · all-in");
     }
     text
+}
+
+pub(super) fn seats(
+    ui: &mut Ui,
+    r: Rect,
+    hand: &Hand,
+    frame: &history::Frame,
+    reason: Option<Reason>,
+) {
+    let message = match reason {
+        _ if frame.actions.is_empty() => {
+            "Betting is complete. Step through the board or reveal the result."
+        }
+        Some(Reason::NoPostflop) => {
+            "This hand ended preflop. Choose a hand that reached the flop to grade a decision."
+        }
+        Some(Reason::NoDealtHero) => "The history has no dealt hero cards to grade.",
+        Some(Reason::HeroFolded) => "You folded before this street.",
+        Some(Reason::MultiwayAtStreetStart) => {
+            "More than two players started this street. Only heads-up decisions can be graded."
+        }
+        Some(Reason::EffectiveAllIn) => "Grading all-ins requires two dealt players.",
+        Some(Reason::MissingPrice) => "The recorded price is missing.",
+        Some(Reason::RaiseLimit) => "This sequence exceeds the raise limit.",
+        None if frame.street == Street::Preflop => {
+            "Grading starts on the flop. Next jumps to your next heads-up decision."
+        }
+        None => "Choose one of your heads-up actions to analyze it.",
+    };
+    paragraph(ui, r, message, MUTED);
+    let x = r.left();
+    let y = r.top() + 95.;
+    heading(ui, pos2(x, y), "Starting stacks", 16., TEXT);
+    right(
+        ui,
+        pos2(r.right(), y),
+        format!("Button · Seat {}", hand.button),
+        13.,
+        MUTED,
+    );
+    for (i, player) in hand.players.iter().enumerate() {
+        let y = y + 36. + 34. * i as f32;
+        let mine = Some(player.seat) == hand.hero;
+        let color = if mine { MINT } else { TEXT };
+        let seat = format!(
+            "{}  ·  {}{}",
+            player.seat,
+            if mine { "You · " } else { "" },
+            player.name
+        );
+        fit(
+            ui,
+            rect(x, y - 13., r.width() - 105., 26.),
+            &seat,
+            14.,
+            color,
+        );
+        right(
+            ui,
+            pos2(r.right(), y),
+            format!("${:.2}", player.stack as f64 / 100.),
+            14.,
+            color,
+        );
+    }
 }
 
 fn settlement(ctx: &Context, hand: &Hand) -> bool {

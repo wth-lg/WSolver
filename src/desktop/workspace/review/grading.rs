@@ -19,6 +19,7 @@ pub(super) struct Grader {
     job: Option<Receiver<Reply>>,
     retired: bool,
     defaults: bool,
+    reset_editors: bool,
 }
 
 impl Grader {
@@ -30,6 +31,7 @@ impl Grader {
     pub fn reset(&mut self, demo: bool) {
         self.invalidate();
         self.defaults = demo;
+        self.reset_editors = true;
         self.ranges = if demo {
             let a = &example().assumptions;
             [a.oop_range.clone(), a.ip_range.clone()]
@@ -54,7 +56,8 @@ impl Grader {
     fn start(&mut self, ctx: &Context, d: &Decision) {
         self.result = None;
         if self.ranges.iter().any(|r| r.trim().is_empty()) {
-            self.result=Some(Err("Enter both ranges at the start of this street. Include your exact cards in your own range.".into()));
+            let help = "Enter both street-start ranges. Include your exact cards in your range.";
+            self.result = Some(Err(help.into()));
             return;
         }
         let [oop_range, ip_range] = self.ranges.clone();
@@ -92,21 +95,12 @@ impl Grader {
         heading(ui, pos2(x, y + 15.), "Decision analysis", 20., TEXT);
         let frame = &hand.streets[cursor.street];
         let Some(d) = review.decisions.iter().find(|d| Cursor::at(d) == cursor) else {
-            let reason = if frame.actions.is_empty() {
-                "Betting is complete. Step through the board or reveal the result."
-            } else if hand.hero.is_none() {
-                "No cards were dealt to a named hero in this history."
-            } else if cursor.street == 0 {
-                "Preflop actions are available for replay. Grading starts on the flop."
-            } else if review.omissions.iter().any(|o| {
-                o.street == frame.street
-                    && o.reason == history::review::Reason::MultiwayAtStreetStart
-            }) {
-                "More than two players started this street. Only heads-up decisions can be graded."
-            } else {
-                "Choose one of your heads-up actions to analyze it."
-            };
-            paragraph(ui, r.with_min_y(y + 54.), reason, MUTED);
+            let reason = review
+                .omissions
+                .iter()
+                .find(|o| o.street == frame.street)
+                .map(|o| o.reason);
+            replay::seats(ui, r.with_min_y(y + 49.), hand, frame, reason);
             return;
         };
         let action = &frame.actions[cursor.action];
@@ -133,6 +127,7 @@ impl Grader {
         {
             self.reset(true);
         }
+        let reset_editors = std::mem::take(&mut self.reset_editors);
         for (i, (title, seat, role)) in [
             ("OOP · first", &d.oop, Position::Oop),
             ("IP · second", &d.ip, Position::Ip),
@@ -156,10 +151,25 @@ impl Grader {
             );
             let field = rect(x, y + 14., w, 35.);
             ui.painter().rect_filled(field, 7, WELL);
+            let id = ui.make_persistent_id(("review range", i));
+            if reset_editors {
+                TextEdit::store_state(ui.ctx(), id, Default::default());
+            }
+            // A complete Hold'em combo list fits inline. Reject an oversized
+            // edit before layout rather than solve a truncated range.
+            const LIMIT: usize = 32 * 1024;
+            let rejected = ui.memory(|m| m.has_focus(id))
+                && ui.input_mut(|input| {
+                    let before = input.events.len();
+                    input.events.retain(
+                        |e| !matches!(e, Event::Paste(s) | Event::Text(s) if s.len() > LIMIT),
+                    );
+                    input.events.len() != before
+                });
             let response = ui.put(
                 field.shrink2(vec2(9., 4.)),
                 TextEdit::singleline(&mut self.ranges[i])
-                    .id(ui.make_persistent_id(("review range", i)))
+                    .id(id)
                     .hint_text("Enter a range, e.g. AA,AKs,88")
                     .frame(Frame::NONE)
                     .margin(0)
@@ -168,9 +178,14 @@ impl Grader {
                     .align(Align2::LEFT_CENTER),
             );
             outline(ui, field, 7, if response.has_focus() { MINT } else { LINE });
-            if response.changed() {
+            if rejected || response.changed() {
                 self.defaults = false;
                 self.invalidate();
+                if rejected || self.ranges[i].len() > LIMIT {
+                    self.ranges[i].clear();
+                    self.result =
+                        Some(Err("Range cleared. Enter at most 32 KiB per player.".into()));
+                }
             }
         }
         let btn = rect(x, y + 251., w, 39.);
@@ -203,13 +218,13 @@ impl Grader {
                 paragraph(
                     ui,
                     body.with_min_y(body.top() + 32.),
-                    "Set both players’ possible hands before this street. Include your cards. EV loss compares your choice to the highest expected payoff in this model.",
+                    "Give each player a range of possible hands. Include your cards. The grade compares your choice with the highest expected value (EV) in this model.",
                     MUTED,
                 );
                 paragraph(
                     ui,
-                    body.with_min_y(body.top() + 124.),
-                    "No rake. Recorded sizes plus half-pot bets and raises. Up to two raises. Target gap 0.1% of pot, up to 2,000 iterations or 15 s.",
+                    body.with_min_y(body.top() + 118.),
+                    "Both players train from the street start through the river, with no rake. The model uses recorded sizes and half-pot bets and raises. Target gap 0.1% of pot. Up to 2,000 iterations or 15 s.",
                     MUTED,
                 );
             }
@@ -221,6 +236,13 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) {
     let x = r.left();
     let y = r.top();
     let w = r.width();
+    label(
+        ui,
+        pos2(x, r.bottom() - 54.),
+        "EV from street start  ·  Exact sizes + half pot",
+        13.,
+        MUTED,
+    );
     if let Some(c) = &result.convergence {
         let stop = match c.stopped {
             Stop::Target => "Target met",
@@ -253,7 +275,7 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) {
             heading(ui, pos2(x, y + 10.), "No grade", 17., GOLD);
             paragraph(
                 ui,
-                r.with_min_y(y + 34.).with_max_y(r.bottom() - 52.),
+                r.with_min_y(y + 34.).with_max_y(r.bottom() - 76.),
                 reason,
                 MUTED,
             );
@@ -280,7 +302,7 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) {
             label(ui, pos2(x, y + 46.), "Action", 13., MUTED);
             right(ui, pos2(r.right() - 88., y + 46.), "Frequency", 13., MUTED);
             right(ui, pos2(r.right(), y + 46.), "EV · bb", 13., MUTED);
-            let list = r.with_min_y(y + 63.).with_max_y(r.bottom() - 53.);
+            let list = r.with_min_y(y + 63.).with_max_y(r.bottom() - 75.);
             let mut child = ui.new_child(UiBuilder::new().id_salt("grade mix").max_rect(list));
             child.shrink_clip_rect(list);
             ScrollArea::vertical().show(&mut child, |ui| {
@@ -317,7 +339,7 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) {
                     right(
                         ui,
                         pos2(r.right() - 8., y - 2.),
-                        format!("{:.3}", a.ev_bb + 0.),
+                        format!("{:.3}", if a.ev_bb == 0. { 0. } else { a.ev_bb }),
                         14.,
                         TEXT,
                     );
