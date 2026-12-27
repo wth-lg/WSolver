@@ -1,4 +1,4 @@
-use super::parse::{Lines, cents};
+use super::parse::{Lines, Site, cents};
 use super::{Action, Frame, Hand, Kind, Parsed, Player, Street};
 
 impl Hand {
@@ -36,7 +36,9 @@ impl Hand {
                 if lines.next()? != "*** HOLE CARDS ***" {
                     return Err("expected hole cards after blinds");
                 }
-                if let Some(deal) = lines.peek().strip_prefix("Dealt to ") {
+                if lines.site == Site::PokerCraft {
+                    self.hero = super::pokercraft::deals(lines, round.players)?;
+                } else if let Some(deal) = lines.peek().strip_prefix("Dealt to ") {
                     lines.next()?;
                     let (name, cards) = deal.rsplit_once(" [").ok_or("invalid deal")?;
                     let player = round
@@ -117,7 +119,11 @@ impl Hand {
                 return Ok(());
             }
         }
-        if lines.next()? != "*** SHOW DOWN ***" {
+        let showdown = match lines.site {
+            Site::Stars => "*** SHOW DOWN ***",
+            Site::PokerCraft => "*** SHOWDOWN ***",
+        };
+        if lines.next()? != showdown {
             return Err("expected showdown after river");
         }
         Ok(())

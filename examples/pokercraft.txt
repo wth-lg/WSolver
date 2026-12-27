@@ -1,0 +1,30 @@
+Poker Hand #HD9000000103: Hold'em No Limit ($0.05/$0.10) - 2026/01/12 19:20:00
+Table 'NLH Demo' 6-max Seat #1 is the button
+Seat 1: Mint ($10 in chips)
+Seat 4: Hero ($10 in chips)
+Mint: posts small blind $0.05
+Hero: posts big blind $0.10
+*** HOLE CARDS ***
+Dealt to Mint
+Dealt to Hero [Qc Qd]
+Mint: raises $0.20 to $0.30
+Hero: calls $0.20
+*** FLOP *** [Qs 7h 3s]
+Hero: checks
+Mint: checks
+*** TURN *** [Qs 7h 3s] [6d]
+Hero: checks
+Mint: checks
+*** RIVER *** [Qs 7h 3s 6d] [Ad]
+Hero: checks
+Mint: bets $0.30
+Hero: calls $0.30
+*** SHOWDOWN ***
+Mint: shows [Ac Jc]
+Hero: shows [Qc Qd]
+Hero collected $1.14 from pot
+*** SUMMARY ***
+Total pot $1.20 | Rake $0.06 | Jackpot $0 | Bingo $0 | Fortune $0 | Tax $0
+Board [Qs 7h 3s 6d Ad]
+Seat 1: Mint (button) (small blind) showed [Ac Jc] and lost with a pair of Aces
+Seat 4: Hero (big blind) showed [Qc Qd] and won ($1.14) with three of a kind, Queens
