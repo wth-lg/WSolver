@@ -92,6 +92,10 @@ impl Table {
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, bar: Rect) {
         self.import(ui, bar);
+        // A rejected drop opens the import dialog even with filters open.
+        if self.draft.is_some() {
+            self.filter.dismiss();
+        }
         let left = body.with_max_x(body.left() + (body.width() * 0.207).clamp(211., 270.));
         let right = body.with_min_x(body.right() - (body.width() * 0.328).clamp(330., 410.));
         let center = body
@@ -274,8 +278,8 @@ impl Table {
                             )
                         }
                     }
-                    Outcome::Error { .. } if duplicate => {
-                        (format!("Line {} · Dup ID · Error", item.line), CORAL)
+                    Outcome::Error { line_number, .. } if duplicate => {
+                        (format!("Line {line_number} · Dup ID · Error"), CORAL)
                     }
                     Outcome::Error { line_number, .. } => {
                         (format!("Line {line_number}  ·  Rejected"), CORAL)

@@ -1,23 +1,37 @@
 use super::*;
 
 const SEARCH_LIMIT: usize = 96;
-const STEPS: [(Step, &str); 6] = [
-    (Step::Check, "Check"),
-    (Step::Bet, "Bet"),
-    (Step::Fold, "Fold"),
-    (Step::Call, "Call"),
-    (Step::Raise, "Raise"),
-    (Step::AllIn, "All-in"),
+const STEPS: [Step; 6] = [
+    Step::Check,
+    Step::Bet,
+    Step::Fold,
+    Step::Call,
+    Step::Raise,
+    Step::AllIn,
 ];
 
+impl Step {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Check => "Check",
+            Self::Bet => "Bet",
+            Self::Fold => "Fold",
+            Self::Call => "Call",
+            Self::Raise => "Raise",
+            Self::AllIn => "All-in",
+        }
+    }
+}
+
 fn line_text(line: &[Step]) -> String {
-    line.iter()
-        .map(|s| STEPS.iter().find(|(step, _)| step == s).unwrap().1)
-        .collect::<Vec<_>>()
-        .join(" › ")
+    line.iter().map(Step::name).collect::<Vec<_>>().join(" › ")
 }
 
 impl Filter {
+    pub fn dismiss(&mut self) {
+        self.draft = None;
+    }
+
     fn search(&mut self, ui: &mut Ui, r: Rect) -> bool {
         let id = ui.make_persistent_id("review search");
         if std::mem::take(&mut self.reset_editor) {
@@ -77,21 +91,19 @@ impl Filter {
         let mut changed = self.search(ui, rect(x, y + 40., r.width(), 34.));
         let mut clear =
             self.active() && editor_link(ui, pos2(r.right(), y + 94.), "Clear", "review clear");
-        if let Some(draft) = &mut self.draft {
+        if let Some(mut draft) = self.draft.take() {
             let modal = Modal::new(Id::unique("review filters"))
                 .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
                 .backdrop_color(Color32::from_black_alpha(185))
                 .show(ui.ctx(), |ui| draft.show(ui));
             match modal.inner {
-                Some(true) => {
-                    self.criteria = self.draft.take().unwrap();
-                    self.labels = self.criteria.labels();
+                Some(true) if draft != self.criteria => {
+                    self.labels = draft.labels();
+                    self.criteria = draft;
                     changed = true;
                 }
-                Some(false) => {
-                    clear = true;
-                }
-                None if modal.should_close() => self.draft = None,
+                Some(false) => clear = self.active(),
+                None if !modal.should_close() => self.draft = Some(draft),
                 _ => {}
             }
         }
@@ -238,7 +250,8 @@ impl Criteria {
                 }
             }
             let step = (r.width() + 6.) / STEPS.len() as f32;
-            for (i, (s, name)) in STEPS.into_iter().enumerate() {
+            for (i, s) in STEPS.into_iter().enumerate() {
+                let name = s.name();
                 let b = rect(x + i as f32 * step, y + 255., step - 6., 34.);
                 if self.line.len() == 4 {
                     ui.painter()
