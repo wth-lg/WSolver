@@ -1,4 +1,5 @@
 mod editor;
+mod fields;
 mod library;
 mod model;
 mod paint;
@@ -73,6 +74,10 @@ impl Desk {
     }
 
     fn start(&mut self, ctx: &Context, lesson: Option<&'static Lesson>) {
+        if let Err(message) = self.setup.check_size() {
+            self.state = State::Failed(message);
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         let input = self.setup.clone();
         let ctx = ctx.clone();
@@ -192,13 +197,13 @@ impl Desk {
                 return;
             }
             State::Failed(e) => ("Check your spot", e.clone(), CORAL),
-            State::Editing => match self.setup.cards() {
+            State::Editing => match self.setup.check_size().and_then(|_| self.setup.cards()) {
                 Ok(_) => (
                     "Ready to solve",
                     "Choose Solve spot to calculate a new strategy for these settings.".into(),
                     TEXT,
                 ),
-                Err(e) => ("Check the board", e, CORAL),
+                Err(e) => ("Check your spot", e, CORAL),
             },
             State::Running { started, input, .. } => {
                 let message = if **input != self.setup {
@@ -234,60 +239,11 @@ impl Desk {
     }
 }
 
-fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) {
+fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) -> bool {
     if name != "Community cards" {
         label(ui, r.left_top() - vec2(0., 15.), name, 13., MUTED);
     }
-    let id = Id::unique(name);
-    ui.painter().rect_filled(r, 7, WELL);
-    let mut inner = ui.new_child(
-        UiBuilder::new()
-            .id_salt(id)
-            .max_rect(r.shrink2(vec2(9., 5.))),
-    );
-    inner.shrink_clip_rect(r.shrink(3.));
-    let area = inner.max_rect();
-    let edit = if multi {
-        TextEdit::multiline(value)
-            .desired_rows(1)
-            .char_limit(wsolver::MAX_INPUT_BYTES)
-    } else {
-        TextEdit::singleline(value).char_limit(64)
-    };
-    let edit = edit
-        .id(id)
-        .font(FontId::proportional(if multi { 13.5 } else { 15. }))
-        .frame(Frame::NONE)
-        .margin(0)
-        .desired_width(area.width())
-        .min_size(area.size());
-    let response = if multi {
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut inner, |ui| ui.add(edit))
-            .inner
-    } else {
-        inner.add(edit.align(Align2::LEFT_CENTER))
-    };
-    if multi {
-        response.clone().on_hover_text("Use commas to separate hands. AJs means suited, AJo means offsuit and 44:0.5 includes fours at half weight.");
-    } else if name == "Bet sizes (% of pot)" {
-        response.clone().on_hover_text(
-            "Enter one or two sizes, like 50, 100. Later streets offer a half-pot bet. No raises.",
-        );
-    } else if name == "Community cards" {
-        response
-            .clone()
-            .on_hover_text("Type 3, 4 or 5 cards. Suits are s, h, d or c. Use T for a ten.");
-    }
-    let col = if response.has_focus() {
-        MINT
-    } else if response.hovered() {
-        MUTED
-    } else {
-        LINE
-    };
-    outline(ui, r, 7, col);
+    fields::input(ui, r, name, value, multi)
 }
 
 fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
@@ -355,7 +311,9 @@ fn form(ui: &mut Ui, r: Rect, s: &mut Setup, editor: &mut Option<Editor>) {
     let range_h = (r.bottom() - y - 62. - 2. * field_h - 3. * dy) / 2.;
     for seat in [Seat::First, Seat::Second] {
         field(ui, rect(x, y, w, range_h), seat.label(), seat.text(s), true);
-        if editor_link(ui, pos2(r.right(), y - 15.), "Paint range", seat.label()) {
+        if seat.text(s).len() <= fields::INLINE_BYTES
+            && editor_link(ui, pos2(r.right(), y - 15.), "Paint range", seat.label())
+        {
             *editor = Some(Editor::Range(Box::new(RangeEditor::new(seat, s))));
         }
         y += range_h + dy;
