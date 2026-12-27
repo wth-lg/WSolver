@@ -1,4 +1,5 @@
 mod costs;
+mod details;
 mod disk;
 mod filters;
 mod progress;
@@ -41,6 +42,15 @@ impl Grade {
         }
     }
 
+    fn label(self) -> (&'static str, Color32) {
+        match self {
+            Self::Best => ("Best EV", MINT),
+            Self::Close(_) => ("Close", MINT),
+            Self::Lower(_) => ("Lower EV", GOLD),
+            Self::Missed => ("Ungraded", MUTED),
+        }
+    }
+
     pub(super) fn loss(self) -> Option<f32> {
         match self {
             Self::Best => Some(0.),
@@ -59,7 +69,13 @@ struct Answer {
     choice: String,
     grade: Grade,
     #[serde(skip)]
-    live: Option<(Arc<()>, usize)>,
+    live: Option<Arc<Attempt>>,
+}
+
+struct Attempt {
+    study: Arc<()>,
+    node: usize,
+    snapshot: details::Snapshot,
 }
 
 impl Answer {
@@ -114,6 +130,7 @@ pub(super) struct History {
     pub(super) open: bool,
     study: Arc<()>,
     confirm: Option<Confirm>,
+    review: Option<usize>,
     filters: filters::Filters,
     tab: Tab,
     progress: progress::Progress,
@@ -147,7 +164,11 @@ impl History {
                 ip: study.solved.tree().decisions()[index].player == 1,
                 choice: move_with(&node.actions[choice], choice, chips).0,
                 grade,
-                live: Some((self.study.clone(), index)),
+                live: Some(Arc::new(Attempt {
+                    study: self.study.clone(),
+                    node: index,
+                    snapshot: details::Snapshot::new(study, index, hand, choice),
+                })),
             },
         );
         journal.answers.truncate(LIMIT);
@@ -175,6 +196,13 @@ impl History {
             .show(ui.ctx(), |ui| {
                 let size = (ui.ctx().content_rect().size() - Vec2::splat(100.)).min(vec2(1000., 710.));
                 let (_, r) = ui.allocate_space(size);
+                if let Some(i) = self.review {
+                    let answer = &journal.answers[i];
+                    if let Some(attempt) = &answer.live {
+                        attempt.snapshot.show(ui, r, answer);
+                        return None;
+                    }
+                }
                 self.controls(ui, r, journal);
                 if self.confirm.is_some() {
                     ui.disable();
@@ -205,20 +233,24 @@ impl History {
                     (group, top, "Averages include Close and skip ungraded answers. Changes can reflect different pots or a different mix of spots.")
                 } else {
                     summary(ui, r, &rows);
-                    (0..rows.len(), r.top() + 239., "EV loss in big blinds (bb) depends on pot size. Missed targets are ungraded and have no loss estimate.")
+                    (0..rows.len(), r.top() + 239., "EV loss in big blinds (bb) depends on pot size. Missed targets are ungraded and don’t count toward totals.")
                 };
                 // Group the journal in its recorded order. Sort only the answers being reviewed.
                 if !progress {
                     self.filters.sort(&mut rows);
                 }
                 label(ui, r.left_bottom() - vec2(0., 31.), note, 14., MUTED);
-                let tip = "Retry deals the same cards on this line. Other lines and earlier solves are review only.";
+                let tip = "Details stay in this window. Saved answers reopen as summaries. Retry deals the same cards on this line.";
                 label(ui, r.left_bottom() - vec2(0., 9.), tip, 14., MUTED);
                 let table = r.with_min_y(top).with_max_y(r.bottom() - 51.);
                 self.rows(ui, table, &rows[visible], node, index)
             });
         if modal.should_close() || modal.inner.is_some() {
-            self.open = false;
+            if self.review.take().is_some() {
+                ui.ctx().request_discard("Back to practice history");
+            } else {
+                self.open = false;
+            }
         }
         if !self.open {
             self.confirm = None;
@@ -353,13 +385,13 @@ impl History {
         for (offset, title) in [
             (0., "Street"),
             (104., "Board"),
-            (285., "Your hand"),
-            (388., "Choice · bb"),
-            (550., "Grade"),
+            (263., "Your hand"),
+            (349., "Choice · bb"),
+            (497., "Grade"),
         ] {
             label(ui, pos2(x + offset, y), title, 13., MUTED);
         }
-        right(ui, pos2(end - 129., y), "EV loss · bb", 13., MUTED);
+        right(ui, pos2(end - 188., y), "EV loss · bb", 13., MUTED);
         let list = r.with_min_y(y + 20.);
         if rows.is_empty() {
             let (title, hint) = if self.filters.active() {
@@ -404,42 +436,47 @@ impl History {
                 for (j, c) in a.board.iter().enumerate() {
                     card(ui, rect(x + 104. + j as f32 * 29., y - 18., 25., 35.), *c);
                 }
-                combo(ui, rect(x + 285., y - 16., 64., 32.), a.hand);
+                combo(ui, rect(x + 263., y - 16., 64., 32.), a.hand);
                 let choice = if self.tab == Tab::Costs {
                     a.choice.clone()
                 } else {
                     a.choice_label()
                 };
                 ui.painter().text(
-                    pos2(x + 388., y),
+                    pos2(x + 349., y),
                     Align2::LEFT_CENTER,
                     &choice,
-                    fit(ui, &choice, 15., 150.),
+                    fit(ui, &choice, 15., 136.),
                     TEXT,
                 );
-                let (title, col) = match a.grade {
-                    Grade::Best => ("Best EV", MINT),
-                    Grade::Close(_) => ("Close", MINT),
-                    Grade::Lower(_) => ("Lower EV", GOLD),
-                    Grade::Missed => ("Ungraded", MUTED),
-                };
-                heading(ui, pos2(x + 550., y), title, 14., col);
+                let (title, col) = a.grade.label();
+                heading(ui, pos2(x + 497., y), title, 14., col);
                 right(
                     ui,
-                    pos2(end - 129., y),
+                    pos2(end - 188., y),
                     a.grade.loss().map_or_else(|| "—".into(), |v| bb(v.into())),
                     15.,
                     TEXT,
                 );
-                // Only the original session can own this token. Resolve the cards
-                // afresh so a row never supplies a hand index to another solve.
-                if let Some((study, n)) = &a.live
-                    && Arc::ptr_eq(study, &self.study)
-                    && *n == index
+                let Some(attempt) = &a.live else {
+                    label(ui, pos2(end - 169., y), "Summary", 14., MUTED);
+                    right(ui, pos2(end, y), "Review only", 14., MUTED);
+                    continue;
+                };
+                let child = ui.new_child(UiBuilder::new().id_salt(i).max_rect(row));
+                if button(&child, rect(end - 169., y - 16., 76., 32.), "Details", None)
+                    && !repeating(ui)
+                {
+                    // The journal stays fixed while History is open. Use its index, not the filtered row.
+                    self.review = Some(i);
+                    ui.ctx().request_discard("Review practice answer");
+                }
+                // Resolve the cards only in the original solve and decision.
+                if Arc::ptr_eq(&attempt.study, &self.study)
+                    && attempt.node == index
                     && let Some(hand) = node.hands.iter().position(|h| h.cards == a.hand)
                 {
-                    let child = ui.new_child(UiBuilder::new().id_salt(i).max_rect(row));
-                    if button(&child, rect(end - 92., y - 16., 92., 32.), "Retry", None)
+                    if button(&child, rect(end - 82., y - 16., 82., 32.), "Retry", None)
                         && !repeating(ui)
                     {
                         retry = Some(hand);
