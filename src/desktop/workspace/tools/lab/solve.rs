@@ -1,3 +1,4 @@
+use super::sizes::Output;
 use crate::desktop::model::{Setup, Storage, class, class_index};
 use chop_solver::{
     cards::{Card, card_name, parse_board},
@@ -24,7 +25,7 @@ pub(super) struct Draft {
     pub source: &'static str,
     pub spot: Spot,
     pub board: Vec<Card>,
-    pub openings: [Vec<Action>; 2],
+    pub openings: [String; 2],
     pub rounds: String,
     pub target: String,
     pub memory: String,
@@ -60,14 +61,14 @@ impl Draft {
     }
 
     fn from_tree(source: &'static str, spot: Spot, tree: &Tree) -> Result<Self, String> {
+        let board = parse_board(&spot.board)?;
         Ok(Self {
             source,
-            openings: [&tree.decisions()[0], tree.decision(&["check"])?]
-                .map(|node| node.choices.iter().map(|c| c.action).collect()),
+            openings: super::sizes::preview(tree, board.len())?,
             rounds: spot.max_iterations.to_string(),
             target: spot.target_exploitability.to_string(),
             memory: spot.max_memory_mb.to_string(),
-            board: parse_board(&spot.board)?,
+            board,
             spot,
         })
     }
@@ -165,7 +166,7 @@ pub(super) enum Reply {
     Copy(Draft),
     Solved(Report),
     Methods,
-    Sizes(super::sizes::Output),
+    Sizes(Output),
 }
 
 pub(super) struct Job {
@@ -282,7 +283,7 @@ impl Job {
             sizes::compare(&spot, seat, &percentages, options, cancel, |i, p| {
                 trace.lock().unwrap().size_checks[i] = Some(p);
             })
-            .map(|report| Reply::Sizes(super::sizes::Output::Comparison(report)))
+            .map(|report| Reply::Sizes(Output::Comparison(report)))
         })
     }
 
@@ -299,7 +300,7 @@ impl Job {
                 trace.size_checks.resize(i + 1, None);
                 trace.size_checks[i] = Some(p);
             })
-            .map(|report| Reply::Sizes(super::sizes::Output::Advice(report)))
+            .map(|report| Reply::Sizes(Output::Advice(report)))
         })
     }
 

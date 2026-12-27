@@ -127,22 +127,14 @@ impl Lab {
                 job.stop();
             }
         } else {
+            let sizes = if self.sizes.simplify && self.sizes.original.is_some() {
+                "Restore"
+            } else {
+                "Compare sizes"
+            };
             let (start, switch, next) = match self.view {
-                View::Single | View::Methods
-                    if self.sizes.simplify && self.sizes.original.is_some() =>
-                {
-                    (
-                        if self.view == View::Single {
-                            "Run solver"
-                        } else {
-                            "Run both"
-                        },
-                        "Restore",
-                        View::Sizes,
-                    )
-                }
-                View::Single => ("Run solver", "Compare sizes", View::Sizes),
-                View::Methods => ("Run both", "Compare sizes", View::Sizes),
+                View::Single => ("Run solver", sizes, View::Sizes),
+                View::Methods => ("Run both", sizes, View::Sizes),
                 View::Sizes if self.sizes.simplify => {
                     ("Run simplification", "Single solve", View::Single)
                 }
@@ -303,8 +295,12 @@ impl Lab {
         );
         label(ui, pos2(p.x, y + 209.), limits, 14., MUTED);
         if changed {
-            self.sizes.invalidate();
-            self.clear_result();
+            if self.sizes.simplify {
+                self.sizes.invalidate();
+                self.clear_result();
+            } else {
+                self.reset();
+            }
             if oversized {
                 self.error = Some("Enter a shorter number. The pasted value was cleared.".into());
             }

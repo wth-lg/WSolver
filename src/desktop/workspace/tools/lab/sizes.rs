@@ -247,10 +247,10 @@ impl Lab {
             let offset = checks.len().saturating_sub(9);
             for (i, check) in checks.iter().enumerate().skip(offset) {
                 let y = r.top() + 82. + (i - offset) as f32 * 30.;
-                let request = if i == 0 {
+                let request = if self.sizes.simplify {
+                    simplify::title(i)
+                } else if i == 0 {
                     "Current".into()
-                } else if self.sizes.simplify {
-                    format!("Subset {i}")
                 } else {
                     format!("Request {i}")
                 };
@@ -315,8 +315,6 @@ impl Lab {
                     }
                 }
             }
-        } else if self.sizes.simplify {
-            simplify::guide(ui, r);
         } else {
             let steps = [
                 (
@@ -332,7 +330,12 @@ impl Lab {
                     "Choose View on a measured row to see the exact bets and load them for a fresh single solve. Study stays unchanged.",
                 ),
             ];
-            for (i, (title, body)) in steps.into_iter().enumerate() {
+            let guide = if self.sizes.simplify {
+                simplify::GUIDE
+            } else {
+                steps
+            };
+            for (i, (title, body)) in guide.into_iter().enumerate() {
                 let y = r.top() + 20. + i as f32 * r.height() / 3.;
                 heading(
                     ui,
@@ -345,4 +348,36 @@ impl Lab {
             }
         }
     }
+}
+
+pub(super) fn preview(
+    tree: &wsolver::navigation::Tree,
+    cards: usize,
+) -> Result<[String; 2], String> {
+    use crate::desktop::model::display_chips;
+    use wsolver::navigation::{Decision, Kind};
+    let spot = tree.spot();
+    let (oop, ip) = match cards {
+        3 => (spot.flop.as_ref(), &spot.flop_ip),
+        4 => (spot.turn.as_ref(), &spot.turn_ip),
+        _ => (Some(&spot.river), &spot.river_ip),
+    };
+    let oop = oop.ok_or("Missing opening menu.")?;
+    let describe = |node: &Decision, fixed: bool| {
+        node.choices
+            .iter()
+            .map(|c| {
+                let mut label = action_with(&c.action, c.column, display_chips).0;
+                if c.action.kind == Kind::AllIn {
+                    label.push_str(if fixed { " (fixed)" } else { " (from bet)" });
+                }
+                label
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    Ok([
+        describe(&tree.decisions()[0], oop.allin),
+        describe(tree.decision(&["check"])?, ip.as_ref().unwrap_or(oop).allin),
+    ])
 }

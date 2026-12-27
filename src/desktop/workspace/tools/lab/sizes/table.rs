@@ -30,11 +30,19 @@ fn choices(actions: &[wsolver::navigation::Action]) -> String {
         .join(" · ")
 }
 
-pub(super) fn failure(issue: &Issue) -> &str {
+fn failure(issue: &Issue) -> &str {
     match issue {
         Issue::Budget => "Total time limit reached",
         Issue::Cancelled => "Cancelled",
         Issue::Failed(msg) => msg,
+    }
+}
+
+pub(super) fn brief(issue: &Issue) -> &str {
+    match issue {
+        Issue::Failed(e) if e.contains("max_memory_mb") => "Memory limit exceeded",
+        Issue::Failed(_) => "Solve failed · View for details",
+        _ => failure(issue),
     }
 }
 
@@ -194,14 +202,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report<Method>) -> Option<usiz
                     }
                     Err(issue) => {
                         label(ui, pos2(x + 224., y - 9.), "Unmeasured", 14., GOLD);
-                        let msg = match issue {
-                            Issue::Failed(e) if e.contains("max_memory_mb") => {
-                                "Memory limit exceeded"
-                            }
-                            Issue::Failed(_) => "Solve failed · View for details",
-                            _ => failure(issue),
-                        };
-                        label(ui, pos2(x + 224., y + 10.), msg, 12., MUTED);
+                        label(ui, pos2(x + 224., y + 10.), brief(issue), 12., MUTED);
                     }
                 }
                 if button(ui, rect(r.right() - 65., y - 15., 54., 30.), "View", None) {
@@ -264,11 +265,11 @@ fn explain(ui: &mut Ui, output: &Output, i: usize) {
             if i != 0 {
                 if let Some(loss) = row.loss_bb {
                     ui.strong(format!("Estimated loss   {} bb", simplify::price(loss, 8)));
+                    ui.label(format!("Loss compares opposite ends of the two value intervals, with an approximate {} bb rounding margin.", number(report.margin_bb, 7)));
                 } else {
                     ui.colored_label(GOLD, "No reliable loss interval for this menu.");
                 }
             }
-            ui.label(format!("The loss range compares opposite ends of both games' value intervals. It includes an approximate {} bb allowance for rounding.", number(report.margin_bb, 7)));
             (
                 &report.rows[0].choices,
                 &row.choices,
@@ -347,10 +348,14 @@ fn explain(ui: &mut Ui, output: &Output, i: usize) {
         m.estimated_bytes,
     );
     ui.label(format!(
-        "{mode}   ·   {:.3} s at measurement. Peak app memory can be higher.",
-        p.seconds
+        "{mode}   ·   {} s at measurement. Peak app memory can be higher.",
+        number(p.seconds, 4)
     ));
-    ui.label("Run this menu again in Solver lab to inspect OOP hands. Study stays unchanged.");
+    ui.label(if matches!(output, Output::Advice(_)) {
+        "Try this menu in a single solve. Restore returns to this report. Study stays unchanged."
+    } else {
+        "Run this menu again in Solver lab to inspect OOP hands. Study stays unchanged."
+    });
 }
 
 pub(super) fn details(ctx: &Context, report: &Output, i: usize) -> (bool, bool) {
@@ -368,7 +373,7 @@ pub(super) fn details(ctx: &Context, report: &Output, i: usize) -> (bool, bool) 
             ui.spacing_mut().item_spacing.y = 9.;
             ui.heading(format!("{name} opening   ·   {title}"));
             ScrollArea::vertical()
-                .max_height(405.)
+                .max_height(500.)
                 .show(ui, |ui| explain(ui, report, i));
             ui.horizontal(|ui| {
                 if measured && ui.button("Use in single solve").clicked() {

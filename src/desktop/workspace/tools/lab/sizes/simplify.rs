@@ -11,14 +11,14 @@ impl Lab {
         let y = p.y + 60.;
         right(
             ui,
-            pos2(r.right() - 90., p.y + 13.),
-            "Total time (s)",
+            pos2(r.right() - 138., p.y + 13.),
+            "Total time (up to 60 s)",
             14.,
             MUTED,
         );
         let mut changed = fields::input(
             ui,
-            rect(r.right() - 80., p.y - 3., 80., 32.),
+            rect(r.right() - 128., p.y - 3., 128., 32.),
             TIME,
             &mut self.sizes.seconds,
             false,
@@ -40,9 +40,9 @@ impl Lab {
         );
         for (x, name, seat) in [
             (240., "Turn example", Seat::Ip),
-            (118., "River · 4 sizes", Seat::Oop),
+            (114., "River · 4 sizes", Seat::Oop),
         ] {
-            if button(ui, rect(r.right() - x, y, x.min(114.), 34.), name, None) {
+            if button(ui, rect(r.right() - x, y, 114., 34.), name, None) {
                 let spot = if seat == Seat::Ip {
                     let mut s: Spot =
                         wsolver::from_json(include_bytes!("../../../../../../examples/turn.json"))
@@ -52,7 +52,7 @@ impl Lab {
                     s.target_exploitability = 0.15;
                     s
                 } else {
-                    let mut s = Draft::default().spot;
+                    let mut s: Spot = wsolver::from_json(wsolver::DEMO.as_bytes()).unwrap();
                     let mut ip = s.river.clone();
                     ip.bet.clear();
                     s.river_ip = Some(ip);
@@ -67,13 +67,6 @@ impl Lab {
             }
         }
         let seat = self.sizes.seat as usize;
-        let actions = &self.draft.openings[seat];
-        let opening = actions
-            .iter()
-            .enumerate()
-            .map(|(i, a)| action_with(a, i, display_chips).0)
-            .collect::<Vec<_>>()
-            .join("   ·   ");
         heading(
             ui,
             p + vec2(0., 116.),
@@ -81,38 +74,31 @@ impl Lab {
             14.,
             BLUE,
         );
-        label(ui, p + vec2(130., 116.), opening, 14., TEXT);
+        label(
+            ui,
+            p + vec2(130., 116.),
+            &self.draft.openings[seat],
+            14.,
+            TEXT,
+        );
         changed
     }
 }
 
-pub(super) fn guide(ui: &Ui, r: Rect) {
-    let steps = [
-        (
-            "Which bets could you drop?",
-            "Choose your seat and how much expected value you can give up. Press Enter or Run simplification to test every subset of up to four opening bets.",
-        ),
-        (
-            "The other player keeps the same choices",
-            "Both players adjust their strategies. Loss is measured from the street start, even for IP after a check. A separate all-in stays available. A bet that becomes a shove can be removed.",
-        ),
-        (
-            "Look for the smallest menu",
-            "The high end of the estimated loss must fit your limit and smaller menus must cost too much. The rounding margin is approximate. View a menu to try it without changing Study.",
-        ),
-    ];
-    for (i, (title, body)) in steps.into_iter().enumerate() {
-        let y = r.top() + 17. + i as f32 * r.height() / 3.;
-        heading(
-            ui,
-            pos2(r.left(), y),
-            title,
-            18.,
-            if i == 0 { TEXT } else { MINT },
-        );
-        paragraph(ui, r.with_min_y(y + 21.), body, MUTED);
-    }
-}
+pub(super) const GUIDE: [(&str, &str); 3] = [
+    (
+        "Which bets could you drop?",
+        "How much expected value can you give up versus the current menu? Try the turn example, then press Run simplification to test every subset of up to four opening bets.",
+    ),
+    (
+        "The other player keeps the same choices",
+        "Both players adapt from the street start, even for IP after a check. Raise rules stay fixed. A separate all-in stays available. A bet that turns into a shove can be removed.",
+    ),
+    (
+        "Look for the smallest menu",
+        "The high estimate must fit your limit and smaller menus must cost too much. The rounding margin is approximate. Press Enter to run after an edit. Study stays unchanged.",
+    ),
+];
 
 pub(super) fn price(loss: Loss, digits: usize) -> String {
     let low = if loss.lower == 0. {
@@ -125,9 +111,9 @@ pub(super) fn price(loss: Loss, digits: usize) -> String {
 
 pub(super) fn title(i: usize) -> String {
     if i == 0 {
-        "Current".into()
+        "Menu 1 · Current".into()
     } else {
-        format!("Subset {i}")
+        format!("Menu {}", i + 1)
     }
 }
 
@@ -150,12 +136,7 @@ fn bets(actions: &[Action]) -> String {
         .join(" · ")
 }
 
-pub(super) fn show(
-    ui: &mut Ui,
-    r: Rect,
-    report: &Simplification<Method>,
-    page: &mut usize,
-) -> Option<usize> {
+fn answer(ui: &mut Ui, r: Rect, report: &Simplification<Method>) -> Option<usize> {
     let rows = &report.rows;
     let mut view = None;
     let x = r.left();
@@ -166,7 +147,6 @@ pub(super) fn show(
             let row = &rows[i];
             let keep = match row.choices.len() {
                 1 => "Check only".into(),
-                n if n > 3 => format!("Keep {} bets", n - 1),
                 _ => format!("Keep {} bb", bets(&row.choices)),
             };
             if button(
@@ -178,44 +158,69 @@ pub(super) fn show(
                 view = Some(i);
             }
             let why = if row.choices.len() == 1 {
-                "No opening bet is needed within this limit. Always check at this decision."
+                "This menu checks every hand here. Its high loss estimate is within your limit."
+                    .into()
             } else if row.choices.len() == rows[1].choices.len() {
-                "Only check and the separate all-in remain. Both are fixed choices."
+                "Only check and the separate all-in remain. Both are fixed choices.".into()
+            } else if row.choices.len() == 2 {
+                format!(
+                    "Check stays. Checking every time would cost an estimated {} bb.",
+                    price(rows[1].loss_bb.unwrap(), 5)
+                )
             } else {
                 "Check stays. Even the low estimate for every smaller menu exceeds your limit."
+                    .into()
             };
-            (
-                format!(
-                    "{keep}    ·    Estimated loss {} bb",
-                    price(row.loss_bb.unwrap(), 5)
-                ),
-                why,
-                MINT,
-            )
+            let loss = price(row.loss_bb.unwrap(), 5);
+            let mut summary = format!("{keep}    ·    Estimated loss {loss} bb");
+            if ui
+                .painter()
+                .layout_no_wrap(summary.clone(), bold(18.), MINT)
+                .size()
+                .x
+                > r.width() - 122.
+            {
+                summary = format!("Menu {}   ·   Est. loss {loss} bb", i + 1);
+            }
+            (summary, why, MINT)
         }
         Suggestion::KeepOriginal if rows.len() == 1 => (
             "No removable bets".into(),
-            "Check and a separately enabled all-in always stay available.",
+            "Check and a separately enabled all-in always stay available.".into(),
             TEXT,
         ),
         Suggestion::KeepOriginal => (
             "Keep the current menu".into(),
-            "Every smaller menu exceeds your limit, even at the low end of its estimated loss.",
+            "Every smaller menu exceeds your limit, even at the low end of its estimated loss."
+                .into(),
             BLUE,
         ),
         Suggestion::Inconclusive => (
             "No clear answer".into(),
-            "The estimates cannot establish a smallest menu. Try a tighter gap with more rounds.",
+            "The estimates cannot establish a smallest menu. Try a tighter gap with more rounds."
+                .into(),
             GOLD,
         ),
         Suggestion::Partial => (
             "Incomplete · no recommendation".into(),
-            "Every menu must meet the target. View a row to check its stop or failure.",
+            "Every menu must meet the target. View a row to check its stop or failure.".into(),
             GOLD,
         ),
     };
     heading(ui, pos2(x, y + 16.), headline, 18., color);
     label(ui, pos2(x, y + 47.), reason, 14., TEXT);
+    view
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    r: Rect,
+    report: &Simplification<Method>,
+    page: &mut usize,
+) -> Option<usize> {
+    let rows = &report.rows;
+    let mut view = answer(ui, r, report);
+    let (x, y, end) = (r.left(), r.top(), r.right());
     let cost = end - 411.;
     let status = end - 221.;
     for (left, label_text) in [
@@ -282,11 +287,7 @@ pub(super) fn show(
                 TEXT,
             );
         } else if let Err(issue) = &row.result {
-            let why = match issue {
-                Issue::Failed(s) if s.contains("max_memory_mb") => "Memory limit exceeded",
-                Issue::Failed(_) => "Solve failed · View details",
-                _ => table::failure(issue),
-            };
+            let why = table::brief(issue);
             label(
                 ui,
                 pos2(cost, y),
@@ -297,8 +298,8 @@ pub(super) fn show(
         }
         if button(
             ui,
-            rect(end - 55., y - 15., 50., 30.),
-            &format!("View {i}"),
+            rect(end - 62., y - 15., 59., 30.),
+            &format!("View {}", i + 1),
             None,
         ) {
             view = Some(i);
@@ -309,10 +310,11 @@ pub(super) fn show(
         ui,
         pos2(x, foot),
         format!(
-            "{}   ·   {} menus   ·   {:.3} s",
+            "{}   ·   {} {}   ·   {} s",
             method_name(report.options.schedule),
             rows.len(),
-            report.seconds
+            if rows.len() == 1 { "menu" } else { "menus" },
+            number(report.seconds, 4)
         ),
         14.,
         TEXT,
@@ -336,7 +338,7 @@ pub(super) fn show(
     label(
         ui,
         pos2(x, foot + 38.),
-        "Both players adapt from the street start, even when IP opens after a check.",
+        "Loss is relative to the current menu. Both players adapt from the street start, even for IP.",
         14.,
         MUTED,
     );
