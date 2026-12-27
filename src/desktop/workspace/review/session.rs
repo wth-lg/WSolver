@@ -1,5 +1,6 @@
 //! Requests identify a record and a review decision within this import.
 //! The worker borrows no editor state. It returns the queue with its report.
+mod breakdown;
 mod panel;
 mod retry;
 mod selection;
@@ -72,6 +73,7 @@ pub(super) struct Queue {
     seconds: Option<f64>,
     job: Option<Job>,
     report: Option<Report>,
+    view: breakdown::View,
     retry: Option<retry::Drill>,
     preview: Option<selection::Preview>,
     error: Option<String>,
@@ -105,6 +107,7 @@ impl Queue {
 
     pub fn invalidate(&mut self) {
         self.report = None;
+        self.view = breakdown::View::All;
         self.retry = None;
         self.error = None;
     }
@@ -278,7 +281,7 @@ impl Table {
             q.inspected = Some(i);
             q.open = false;
         } else if modal.should_close() && !q.busy() && q.preview.take().is_none() {
-            q.open = q.retry.take().is_some();
+            q.open = q.retry.take().is_some() || q.view.back();
         }
     }
 }
