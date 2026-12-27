@@ -2,7 +2,7 @@
 
 use super::{Options, Outcome, Row, complete};
 use chop_solver::{
-    cards::{Card, parse_board},
+    cards::{Card, parse_board, parse_card},
     eval::evaluate,
 };
 use rayon::prelude::*;
@@ -32,9 +32,22 @@ pub struct Selection {
 
 /// Parse a single unweighted holding such as `AcAdKhQh`.
 pub fn parse_hand(text: &str) -> Result<[Card; 4], String> {
-    parse_board(text)?
-        .try_into()
-        .map_err(|_| "expected four hole cards, e.g. AcAdKhQh".into())
+    const EXPECTED: &str = "expected four hole cards, e.g. AcAdKhQh";
+    let mut cards = [0; 4];
+    let mut rest = text.trim();
+    for i in 0..4 {
+        let (name, tail) = rest.split_at_checked(2).ok_or(EXPECTED)?;
+        let card = parse_card(name)?;
+        if cards[..i].contains(&card) {
+            return Err(format!("hand {text:?} repeats {name}"));
+        }
+        cards[i] = card;
+        rest = tail.trim_start();
+    }
+    if !rest.is_empty() {
+        return Err(EXPECTED.into());
+    }
+    Ok(cards)
 }
 
 /// Select exactly two private cards and three public cards on any postflop street.
