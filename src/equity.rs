@@ -16,6 +16,7 @@ pub mod multiway;
 pub mod omaha;
 pub mod preflop;
 pub mod river;
+pub mod sweep;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
