@@ -1,5 +1,5 @@
 //! Fixed slots in the private Solutions directory. A file holds a version,
-//! checksum, creation time, length-prefixed Saved JSON and a native snapshot.
+//! checksum, creation time, length-prefixed Saved JSON and a solver snapshot.
 //! Only the validated name, board and file identity stay in the listing.
 use super::super::{
     model::{Setup, Study},
@@ -189,12 +189,11 @@ pub(super) fn save(saved: Saved, solved: &Solved) -> Result<(), String> {
         return Err("Enter a name of up to 64 characters.".into());
     }
     saved.setup.check_size()?;
-    solved.tree().decision(&saved.setup.line)?;
     let json = serde_json::to_vec(&saved).map_err(|_| INVALID)?;
     if json.len() > HEADER {
         return Err("The solution setup exceeds 2 MiB. Shorten the input text.".into());
     }
-    let snapshot = solved.snapshot()?;
+    let snapshot = saved.setup.snapshot(solved)?;
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
