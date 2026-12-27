@@ -496,6 +496,18 @@ fn guide(schedule: Compact) -> (&'static str, &'static str) {
             "Reference rule",
             "Discounts positive and negative regrets using completed rounds. Doubling the round number gives it four times the weight.",
         ),
+        Compact::PcfrPlus => (
+            "Quadratic average",
+            "Keeps positive regrets. Predicts the latest regret here will repeat. Round 2 counts four times as much as round 1.",
+        ),
+        Compact::PdcfrPlus => (
+            "Fifth-power average",
+            "Discounts past positive regrets. Predicts the latest regret here will repeat. Round 2 counts 32 times as much as round 1.",
+        ),
+        Compact::Half => (
+            "Half prediction",
+            "Uses half the latest regret here as a forecast. Keeps the same positive regrets and quadratic average rule as PCFR+.",
+        ),
     }
 }
 
