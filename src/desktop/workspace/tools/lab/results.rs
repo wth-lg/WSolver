@@ -132,7 +132,7 @@ impl Lab {
                 ),
                 (
                     "Inspect one hand",
-                    "Run the solver to see the opening decision for each live hand. Change schedules to try the same setup again.",
+                    "Run the solver to see the opening decision for each live hand. Change methods to try the same setup again.",
                 ),
             ]
             .iter()
@@ -213,10 +213,7 @@ pub(super) fn plot(ui: &Ui, r: Rect, runs: &[solve::Run], target: f64) {
 
 impl Lab {
     fn storage(&self, ui: &Ui, area: Rect, y: f32, memory: solve::Memory) {
-        let physical = self
-            .result
-            .as_ref()
-            .map(|r| r.outcome.layout.estimate().payload_bytes);
+        let physical = memory.physical;
         let learned = bytes(memory.learned);
         let sizes = match physical {
             Some(n) if n != memory.learned => {

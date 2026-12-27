@@ -5,7 +5,11 @@
 use crate::{
     Spot, Stop,
     navigation::{Action, MAX_DECISIONS, Tree},
-    postflop::{Progress, Street, Trainer, sharing::Mode, update::Schedule},
+    postflop::{
+        Outcome, Progress, Street, Trainer,
+        sharing::Mode,
+        update::{Method, Schedule},
+    },
 };
 use chop_solver::{cards::parse_board, cells::Storage};
 use std::{
@@ -22,8 +26,9 @@ pub enum Seat {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Options {
-    pub schedule: Schedule,
+pub struct Options<M = Schedule> {
+    /// Accepts a standard schedule, a local predictor or a [Method].
+    pub schedule: M,
     pub sharing: Mode,
     /// Total wall time including preparation and callbacks.
     pub max_seconds: f64,
@@ -46,8 +51,10 @@ pub struct Measurement {
     pub progress: Progress,
     pub physical_nodes: usize,
     pub storage: Mode,
-    /// Regret and average arrays in the actual storage mode.
+    /// Regret, average and any forecast arrays in the actual storage mode.
     pub payload_bytes: usize,
+    /// The same learned arrays with separate suits.
+    pub physical_payload_bytes: usize,
     /// Logical trainer estimate. See [Trainer::estimated_bytes] for exclusions.
     pub estimated_bytes: usize,
     /// Approximate game value interval for the selected seat. In exact
@@ -76,6 +83,8 @@ pub struct Row {
     pub choices: Vec<Action>,
     /// Earlier row with the same legal game. Its result is reused, even on failure.
     pub same_as: Option<usize>,
+    /// Last measured OOP opening across compatible deals, empty for a failed run.
+    pub root_mix: RootMix,
     pub result: Result<Measurement, Issue>,
 }
 
@@ -92,9 +101,9 @@ pub enum Verdict {
 }
 
 #[derive(Debug)]
-pub struct Report {
+pub struct Report<M = Schedule> {
     pub seat: Seat,
-    pub options: Options,
+    pub options: Options<M>,
     /// Reference first, then one row per request in caller order.
     pub rows: Vec<Row>,
     pub seconds: f64,
@@ -164,21 +173,53 @@ fn replace(spot: &mut Spot, street: Street, seat: Seat, percent: f32) -> Result<
     Ok(())
 }
 
+type RootMix = Vec<(Action, f64)>;
+
+/// Average OOP opening frequencies over legal weighted pairs, in action order.
+/// This is the street start even when comparing IP menus after a check.
+pub fn root_mix(outcome: &Outcome) -> RootMix {
+    let [oop, ip] = outcome.layout.ranges();
+    let mut mix: Vec<_> = outcome.layout.tree().decisions()[0]
+        .choices
+        .iter()
+        .map(|c| (c.action, 0.))
+        .collect();
+    let mut total = 0.;
+    for (i, h) in oop.iter().enumerate() {
+        let weight = f64::from(h.weight)
+            * ip.iter()
+                .filter(|v| !h.overlaps(v))
+                .map(|v| f64::from(v.weight))
+                .sum::<f64>();
+        total += weight;
+        for (column, (_, freq)) in mix.iter_mut().enumerate() {
+            *freq += weight * f64::from(outcome.root_policy[column * oop.len() + i]);
+        }
+    }
+    for (_, freq) in &mut mix {
+        *freq /= total;
+    }
+    mix
+}
+
 fn measure(
     spot: Spot,
     seat: Seat,
-    options: Options,
+    options: Options<impl Into<Method>>,
     cancel: &AtomicBool,
     notify: impl FnMut(Progress),
-) -> Result<Measurement, String> {
+) -> Result<(Measurement, RootMix), String> {
     let pot = f64::from(spot.pot);
     let trainer = match options.sharing {
         Mode::Physical => Trainer::new(spot, cancel),
         Mode::Suits => Trainer::with_suit_sharing(spot, cancel),
     }?;
     let storage = trainer.storage_mode();
-    let payload_bytes = trainer.payload_bytes();
-    let outcome = trainer.run(options.schedule, cancel, notify)?;
+    let method = options.schedule.into();
+    let forecast = trainer.estimated_bytes_for(method, false) - trainer.estimated_bytes();
+    let payload_bytes = trainer.payload_bytes() + forecast;
+    let outcome = trainer.run(method, cancel, notify)?;
+    let physical = outcome.layout.estimate().payload_bytes;
     let progress = outcome.progress;
     let i = seat as usize;
     let lower = pot - progress.best_response_ev[1 - i];
@@ -187,17 +228,22 @@ fn measure(
     if !lower.is_finite() || !upper.is_finite() || lower - upper > 3e-5 * pot {
         return Err("Inconsistent best-response interval.".into());
     }
-    Ok(Measurement {
+    let measurement = Measurement {
         stopped: outcome.stopped,
         progress,
         physical_nodes: outcome.layout.estimate().physical_nodes,
         storage,
         payload_bytes,
+        physical_payload_bytes: match method {
+            Method::Standard(_) => physical,
+            Method::Predictive(_) => physical + physical / 2,
+        },
         estimated_bytes: outcome.estimated_bytes,
         // Enclose both endpoints if numerical noise reversed a near tie.
         lower: lower.min(upper),
         upper: upper.max(lower),
-    })
+    };
+    Ok((measurement, root_mix(&outcome)))
 }
 
 fn verdict(rows: &[Row], tolerance: f64) -> Verdict {
@@ -237,14 +283,14 @@ fn verdict(rows: &[Row], tolerance: f64) -> Verdict {
 /// the remaining report time. Limits are cooperative and can overrun during
 /// preparation or a traversal. The callback gets the row index and each
 /// complete measurement. Reused rows do no work and emit no measurements.
-pub fn compare(
+pub fn compare<M: Copy + Into<Method>>(
     template: &Spot,
     seat: Seat,
     percentages: &[f32],
-    options: Options,
+    options: Options<M>,
     cancel: &AtomicBool,
     mut notify: impl FnMut(usize, Progress),
-) -> Result<Report, String> {
+) -> Result<Report<M>, String> {
     let start = Instant::now();
     let remaining = || options.max_seconds - start.elapsed().as_secs_f64();
     let street = validate(template, percentages, options.max_seconds)?;
@@ -287,7 +333,8 @@ pub fn compare(
                 r.choices.len() == choices.len() && choices.iter().all(|a| r.choices.contains(a))
             });
             if let Some(i) = same_as {
-                return rows[i].result.clone();
+                let row = &rows[i];
+                return row.result.clone().map(|m| (m, row.root_mix.clone()));
             }
             let mut run = spot.clone();
             let seconds = remaining().min(run.max_seconds.unwrap_or(60.));
@@ -301,11 +348,16 @@ pub fn compare(
             }
             outcome.map_err(Issue::Failed)
         })();
+        let (result, root_mix) = match result {
+            Ok((measured, mix)) => (Ok(measured), mix),
+            Err(issue) => (Err(issue), Vec::new()),
+        };
         rows.push(Row {
             percent,
             spot,
             choices,
             same_as,
+            root_mix,
             result,
         });
     }
