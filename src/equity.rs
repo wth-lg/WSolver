@@ -10,8 +10,10 @@ use chop_solver::{
     range::{Combo, parse_range},
 };
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod features;
+pub mod line;
 pub mod multiway;
 pub mod omaha;
 pub mod preflop;
@@ -110,6 +112,7 @@ impl<T> Row<T> {
 
 struct Hand {
     cards: [Card; 2],
+    original: [f32; 2],
     weights: [f64; 2],
 }
 
@@ -122,13 +125,24 @@ pub fn calculate(board: &str, ranges: [&str; 2], options: Options) -> Result<Equ
         return Err("equity input exceeds 1 MiB".into());
     }
     let board = parse_board(board)?;
+    if !(3..=5).contains(&board.len()) {
+        return Err("expected a flop, turn or river (3 to 5 board cards)".into());
+    }
+    let hands = parse_hands(ranges, &board)?;
+    showdown(board, &hands, options, &AtomicBool::new(false))
+}
+
+fn showdown(
+    board: Vec<Card>,
+    hands: &[Hand],
+    options: Options,
+    cancel: &AtomicBool,
+) -> Result<Equity, String> {
     let evaluations_per_hand = match board.len() {
         3 => 47 * 46 / 2,
         4 => 46,
-        5 => 1,
-        _ => return Err("expected a flop, turn or river (3 to 5 board cards)".into()),
+        _ => 1,
     };
-    let hands = parse_hands(ranges, &board)?;
     let evaluations = hands.len() * evaluations_per_hand;
     if evaluations > options.max_evaluations {
         return Err(format!(
@@ -145,17 +159,18 @@ pub fn calculate(board: &str, ranges: [&str; 2], options: Options) -> Result<Equ
     let chunks: Vec<_> = crate::pool(options.threads, &mut None)?.install(|| {
         boards
             .par_chunks(32)
-            .map(|chunk| tally(&hands, chunk))
+            .map(|chunk| tally(hands, chunk, cancel))
             .collect()
     });
     let mut counts = vec![[Outcome::default(); 2]; hands.len()];
     for chunk in chunks {
-        for (dst, src) in counts.iter_mut().zip(chunk) {
+        for (dst, src) in counts.iter_mut().zip(chunk?) {
             dst[0].add(src[0]);
             dst[1].add(src[1]);
         }
     }
-    let players = [0, 1].map(|side| summarize(&hands, &counts, side));
+    let players = [0, 1].map(|side| summarize(hands, &counts, side));
+    check_cancel(cancel)?;
     Ok(Equity {
         board,
         players,
@@ -176,28 +191,48 @@ fn parse_hands(ranges: [&str; 2], board: &[Card]) -> Result<Vec<Hand>, String> {
     {
         return Err("no pair of hands can be dealt together on this board".into());
     }
-    let mut weights = [[0.; 2]; COMBOS];
-    for (side, range) in ranges.into_iter().enumerate() {
-        for combo in range {
-            let [a, b] = combo.cards;
-            weights[combo_index(a, b)][side] = f64::from(combo.weight);
-        }
-    }
-    Ok(weights
-        .into_iter()
-        .enumerate()
-        .filter(|(_, w)| *w != [0.; 2])
-        .map(|(i, weights)| Hand {
-            cards: combo_cards(i),
-            weights,
-        })
-        .collect())
+    Ok(merge(ranges.map(|range| {
+        range.into_iter().map(|c| (c, f64::from(c.weight)))
+    })))
 }
 
-fn tally(hands: &[Hand], chunk: &[[Card; 5]]) -> Vec<[Outcome; 2]> {
+fn merge(ranges: [impl Iterator<Item = (Combo, f64)>; 2]) -> Vec<Hand> {
+    let mut hands: Vec<_> = (0..COMBOS)
+        .map(|i| Hand {
+            cards: combo_cards(i),
+            original: [0.; 2],
+            weights: [0.; 2],
+        })
+        .collect();
+    for (side, range) in ranges.into_iter().enumerate() {
+        for (combo, weight) in range {
+            let [a, b] = combo.cards;
+            let hand = &mut hands[combo_index(a, b)];
+            hand.original[side] = combo.weight;
+            hand.weights[side] = weight;
+        }
+    }
+    hands.retain(|h| h.weights != [0.; 2]);
+    hands
+}
+
+fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("equity calculation cancelled".into());
+    }
+    Ok(())
+}
+
+fn tally(
+    hands: &[Hand],
+    chunk: &[[Card; 5]],
+    cancel: &AtomicBool,
+) -> Result<Vec<[Outcome; 2]>, String> {
+    check_cancel(cancel)?;
     let mut counts = vec![[Outcome::default(); 2]; hands.len()];
     let mut ranked = Vec::with_capacity(hands.len());
     for &board in chunk {
+        check_cancel(cancel)?;
         ranked.clear();
         for (i, hand) in hands.iter().enumerate() {
             let [a, b] = hand.cards;
@@ -209,7 +244,7 @@ fn tally(hands: &[Hand], chunk: &[[Card; 5]]) -> Vec<[Outcome; 2]> {
         ranked.sort_unstable();
         score(hands, &mut ranked, &mut counts);
     }
-    counts
+    Ok(counts)
 }
 
 // Increasing card IDs enumerate each unordered turn/river pair once.
@@ -334,7 +369,7 @@ fn summarize(hands: &[Hand], counts: &[[Outcome; 2]], side: usize) -> Player {
         overall.add(result);
         let combo = Combo {
             cards: hand.cards,
-            weight: hand.weights[side] as f32,
+            weight: hand.original[side],
         };
         combos.push((cell, combo, result));
     }
