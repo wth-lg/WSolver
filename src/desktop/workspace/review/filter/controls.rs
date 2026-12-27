@@ -203,6 +203,7 @@ impl Criteria {
         child.spacing_mut().interact_size.y = 34.;
         ComboBox::from_id_salt("match marks")
             .width(214.)
+            .height(320.)
             .truncate()
             .selected_text(RichText::new(self.scope.label()).size(14.).color(TEXT))
             .show_ui(&mut child, |ui| {

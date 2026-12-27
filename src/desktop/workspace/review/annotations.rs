@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 const NOTE: usize = 240;
 const NAME: usize = 18;
+const TAG_LIMIT: usize = 8; // Two presets and six custom tags fit at the minimum height.
+const FULL: &str = "Six custom tags in use. Remove one from its last hand first.";
 const COLORS: [(Color32, &str); 4] = [
     (BLUE, "Blue"),
     (MINT, "Mint"),
@@ -67,6 +69,7 @@ pub(super) struct Editor {
     mark: Mark,
     choices: Vec<Tag>,
     name: String,
+    editing: Option<usize>,
     color: Color32,
     message: Option<&'static str>,
     discard: bool,
@@ -97,6 +100,7 @@ impl Table {
                 mark: mark.cloned().unwrap_or_default(),
                 choices,
                 name: String::new(),
+                editing: None,
                 color: MINT,
                 message: None,
                 discard: false,
@@ -115,7 +119,7 @@ impl Table {
         let modal = Modal::new(Id::unique("review notes"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(190))
-            .show(ctx, |ui| edit.draw(ui, record));
+            .show(ctx, |ui| edit.draw(ui, record, &self.filter.marks));
         let close = modal.should_close();
         let dirty = !edit.name.is_empty()
             || self
@@ -149,29 +153,55 @@ impl Table {
 }
 
 impl Editor {
-    fn add_tag(&mut self) -> bool {
+    fn add_tag(&mut self, book: &Book) -> bool {
         let name = self.name.trim();
         if name.is_empty() {
             self.message = Some("Enter a tag name first.");
             return false;
         }
-        if let Some(tag) = self
+        let tag = Tag {
+            name: name.into(),
+            color: self.color,
+        };
+        let existing = self
             .choices
             .iter()
-            .find(|t| t.name.to_lowercase() == name.to_lowercase())
-        {
-            if !self.mark.tags.contains(tag) {
-                self.mark.tags.push(tag.clone());
+            .position(|t| t.name.to_lowercase() == name.to_lowercase());
+        if let Some(i) = self.editing {
+            let old = &self.choices[i];
+            let shared = book
+                .rows
+                .iter()
+                .any(|(&row, m)| row != self.index && m.tags.contains(old));
+            if existing.is_some_and(|j| j != i) || (shared && existing.is_some() && old != &tag) {
+                self.message =
+                    Some("That name is in use. Choose a new name to edit just this hand.");
+                return false;
             }
-        } else if self.choices.len() < 8 {
-            let tag = Tag {
-                name: name.to_owned(),
-                color: self.color,
-            };
+            if shared && existing.is_none() && self.choices.len() == TAG_LIMIT {
+                self.message = Some(FULL);
+                return false;
+            }
+            for t in &mut self.mark.tags {
+                if t == old {
+                    *t = tag.clone();
+                }
+            }
+            if shared && existing.is_none() {
+                self.choices.push(tag);
+            } else {
+                self.choices[i] = tag;
+            }
+            self.editing = None;
+        } else if let Some(i) = existing {
+            if !self.mark.tags.contains(&self.choices[i]) {
+                self.mark.tags.push(self.choices[i].clone());
+            }
+        } else if self.choices.len() < TAG_LIMIT {
             self.mark.tags.push(tag.clone());
             self.choices.push(tag);
         } else {
-            self.message = Some("Six custom tags in use. Remove one from its last hand first.");
+            self.message = Some(FULL);
             return false;
         }
         self.name.clear();
@@ -179,7 +209,7 @@ impl Editor {
         true
     }
 
-    fn draw(&mut self, ui: &mut Ui, record: &Record) -> Option<bool> {
+    fn draw(&mut self, ui: &mut Ui, record: &Record, book: &Book) -> Option<bool> {
         let rows = self.choices.len().div_ceil(2);
         let (_, r) = ui.allocate_space(vec2(536., 362. + rows as f32 * 42.));
         let at = |x, y| r.min + vec2(x, y);
@@ -240,6 +270,7 @@ impl Editor {
             14.,
             MUTED,
         );
+        let was_editing = self.editing.is_some();
         self.tag_choices(ui, at(0., 225.));
         let y = 234. + rows as f32 * 42.;
         let id = Id::unique("review tag");
@@ -255,6 +286,9 @@ impl Editor {
                 .font(FontId::proportional(15.))
                 .hint_text("New tag · up to 18 characters"),
         );
+        if !was_editing && self.editing.is_some() {
+            field.request_focus();
+        }
         outline(ui, input, 8, if field.has_focus() { MINT } else { LINE });
         for (i, (color, name)) in COLORS.iter().enumerate() {
             let cell = area(271. + i as f32 * 39., y, 36., 36.);
@@ -271,13 +305,26 @@ impl Editor {
                 self.color = *color;
             }
         }
-        if button(ui, area(436., y, 100., 36.), "Add tag", None)
+        let action = if self.editing.is_some() {
+            "Update"
+        } else {
+            "Add tag"
+        };
+        if button(ui, area(436., y, 100., 36.), action, None)
             || field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
         {
-            self.add_tag();
+            self.add_tag(book);
         }
         if let Some(msg) = self.message {
             label(ui, at(0., y + 58.), msg, 14., GOLD);
+        } else if self.editing.is_some() {
+            label(
+                ui,
+                at(0., y + 58.),
+                "Edits affect only this hand. Use a new name for a shared tag.",
+                14.,
+                MUTED,
+            );
         } else {
             label(
                 ui,
@@ -304,6 +351,7 @@ impl Editor {
         } else {
             if button(ui, area(0., bottom, 120., 38.), "Clear marks", None) {
                 self.mark = Mark::default();
+                self.editing = None;
                 self.name.clear();
                 self.message = None;
             }
@@ -315,7 +363,7 @@ impl Editor {
                 area(404., bottom, 132., 38.),
                 "Apply to hand",
                 Some(MINT),
-            ) && (self.name.trim().is_empty() || self.add_tag())
+            ) && (self.editing.is_none() && self.name.trim().is_empty() || self.add_tag(book))
             {
                 return Some(true);
             }
@@ -325,13 +373,30 @@ impl Editor {
 
     fn tag_choices(&mut self, ui: &mut Ui, start: Pos2) {
         for (i, tag) in self.choices.iter().enumerate() {
-            let cell = rect(
+            let mut cell = rect(
                 start.x + (i % 2) as f32 * 272.,
                 start.y + (i / 2) as f32 * 42.,
                 264.,
                 35.,
             );
             let active = self.mark.tags.contains(tag);
+            let editing = self.editing == Some(i);
+            if i >= 2 && active && (editing || self.editing.is_none() && self.name.is_empty()) {
+                let side = cell.with_min_x(cell.right() - 52.);
+                cell.max.x -= 57.;
+                let child = ui.new_child(UiBuilder::new().id_salt(("edit tag", i)).max_rect(side));
+                if button(&child, side, if editing { "Back" } else { "Edit" }, None) {
+                    self.message = None;
+                    if editing {
+                        self.editing = None;
+                        self.name.clear();
+                    } else {
+                        self.editing = Some(i);
+                        self.name.clone_from(&tag.name);
+                        self.color = tag.color;
+                    }
+                }
+            }
             let b = hit(ui, cell, ("tag", i));
             b.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, active, &tag.name));
             ui.painter().rect_filled(
@@ -365,7 +430,7 @@ impl Editor {
                     Stroke::new(2., tag.color),
                 ));
             }
-            if b.on_hover_text(&tag.name).clicked() {
+            if b.on_hover_text(&tag.name).clicked() && !editing {
                 if active {
                     self.mark.tags.retain(|t| t != tag);
                 } else {
@@ -379,17 +444,16 @@ impl Editor {
         if ui.memory(|m| m.has_focus(id)) {
             ui.input_mut(|input| {
                 input.events.retain(|e| {
-                    if let Event::Paste(s) | Event::Text(s) = e
-                        && (s.len() > max * 4
-                            || s.chars().count() > max
-                            || (max == NAME && s.contains(['\r', '\n'])))
-                    {
-                        self.message = Some(
-                            "Text too long or invalid. Use a short note and a single-line tag.",
-                        );
-                        return false;
-                    }
-                    true
+                    let (Event::Paste(s) | Event::Text(s)) = e else {
+                        return true;
+                    };
+                    let valid = s.len() <= max * 4
+                        && s.chars().count() <= max
+                        && (max != NAME || !s.contains(['\r', '\n']));
+                    self.message = (!valid).then_some(
+                        "Text too long or invalid. Use a short note and a single-line tag.",
+                    );
+                    valid
                 })
             });
         }
