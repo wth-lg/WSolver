@@ -14,7 +14,7 @@ type Reply = Result<(Analysis, Option<study::Offer>), String>;
 
 #[derive(Default)]
 pub(super) struct Grader {
-    ranges: [String; 2],
+    pub(super) ranges: [String; 2],
     result: Option<Reply>,
     job: Option<Receiver<Reply>>,
     retired: bool,
@@ -176,42 +176,15 @@ impl Grader {
                 if d.hero == role { MINT } else { TEXT },
             );
             let field = rect(x, y + 14., w, 35.);
-            ui.painter().rect_filled(field, 7, WELL);
             let id = ui.make_persistent_id(("review range", i));
-            if reset_editors {
-                TextEdit::store_state(ui.ctx(), id, Default::default());
-            }
-            // A complete Hold'em combo list fits inline. Reject an oversized
-            // edit before layout rather than solve a truncated range.
-            const LIMIT: usize = 32 * 1024;
-            let rejected = ui.memory(|m| m.has_focus(id))
-                && ui.input_mut(|input| {
-                    let before = input.events.len();
-                    input.events.retain(
-                        |e| !matches!(e, Event::Paste(s) | Event::Text(s) if s.len() > LIMIT),
-                    );
-                    input.events.len() != before
-                });
-            let response = ui.put(
-                field.shrink2(vec2(9., 4.)),
-                TextEdit::singleline(&mut self.ranges[i])
-                    .id(id)
-                    .hint_text("Enter a range, e.g. AA,AKs,88")
-                    .frame(Frame::NONE)
-                    .margin(0)
-                    .font(FontId::proportional(15.))
-                    .desired_width(w - 18.)
-                    .align(Align2::LEFT_CENTER),
-            );
-            outline(ui, field, 7, if response.has_focus() { MINT } else { LINE });
-            if rejected || response.changed() {
+            let edit = range_input(ui, field, id, reset_editors, &mut self.ranges[i]);
+            if edit != Ok(false) {
                 self.defaults = false;
                 self.invalidate();
                 if queued {
                     queue.invalidate();
                 }
-                if rejected || self.ranges[i].len() > LIMIT {
-                    self.ranges[i].clear();
+                if edit.is_err() {
                     self.result =
                         Some(Err("Range cleared. Enter at most 32 KiB per player.".into()));
                 }
@@ -283,6 +256,48 @@ impl Grader {
             }
         }
         None
+    }
+}
+
+pub(super) fn range_input(
+    ui: &mut Ui,
+    field: Rect,
+    id: Id,
+    reset_editors: bool,
+    range: &mut String,
+) -> Result<bool, ()> {
+    ui.painter().rect_filled(field, 7, WELL);
+    if reset_editors {
+        TextEdit::store_state(ui.ctx(), id, Default::default());
+    }
+    // A complete Hold'em combo list fits inline. Reject an oversized
+    // edit before layout rather than solve a truncated range.
+    const LIMIT: usize = 32 * 1024;
+    let rejected = ui.memory(|m| m.has_focus(id))
+        && ui.input_mut(|input| {
+            let before = input.events.len();
+            input
+                .events
+                .retain(|e| !matches!(e, Event::Paste(s) | Event::Text(s) if s.len() > LIMIT));
+            input.events.len() != before
+        });
+    let response = ui.put(
+        field.shrink2(vec2(9., 4.)),
+        TextEdit::singleline(range)
+            .id(id)
+            .hint_text("Enter a range, e.g. AA,AKs,88")
+            .frame(Frame::NONE)
+            .margin(0)
+            .font(FontId::proportional(15.))
+            .desired_width(field.width() - 18.)
+            .align(Align2::LEFT_CENTER),
+    );
+    outline(ui, field, 7, if response.has_focus() { MINT } else { LINE });
+    if rejected || range.len() > LIMIT {
+        range.clear();
+        Err(())
+    } else {
+        Ok(response.changed())
     }
 }
 
