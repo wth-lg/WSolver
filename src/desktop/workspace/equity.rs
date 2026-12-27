@@ -16,10 +16,16 @@ use std::{
 };
 use wsolver::equity::{self, Options, omaha};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Mode {
+    Postflop,
+    Preflop,
+    Omaha,
+}
+
 pub struct Calculator {
-    setup: Setup,
-    alternate: Setup,
-    plo: bool,
+    drafts: [Setup; 3],
+    mode: Mode,
     editor: Option<(Editor, Setup)>,
     result: Option<Result<Report, String>>,
     job: Option<Receiver<Result<Report, String>>>,
@@ -27,19 +33,19 @@ pub struct Calculator {
     edited: bool,
 }
 
-fn example(plo: bool) -> Setup {
-    let (board, oop, ip) = if plo {
-        (
+fn example(mode: Mode) -> Setup {
+    let (board, oop, ip) = match mode {
+        Mode::Preflop => ("", "AsAh", "KdKc"),
+        Mode::Omaha => (
             "Ah 7h 2c",
             "KhQhJcTc:0.5,AdAs9d8d,AhJsKsQd",
             "Ac7d6s5s,KhTh9s8s:0.5,Ad7s6d5d:0.25",
-        )
-    } else {
-        (
+        ),
+        Mode::Postflop => (
             "2c 3d 4h 5s",
             "AsAd,6c6d:0.5,2c2d",
             "AsAd,AcAh:0.25,6cKh:0.5",
-        )
+        ),
     };
     Setup {
         board: board.into(),
@@ -52,9 +58,8 @@ fn example(plo: bool) -> Setup {
 impl Calculator {
     pub fn new(study: &Setup) -> Self {
         Self {
-            setup: study.clone(),
-            alternate: example(true),
-            plo: false,
+            drafts: [study.clone(), example(Mode::Preflop), example(Mode::Omaha)],
+            mode: Mode::Postflop,
             editor: None,
             result: None,
             job: None,
@@ -64,16 +69,8 @@ impl Calculator {
     }
 
     pub fn copy_study(&mut self, study: &Setup) {
-        if self.plo {
-            self.switch();
-        }
-        self.setup.clone_from(study);
-        self.invalidate(true);
-    }
-
-    fn switch(&mut self) {
-        self.plo = !self.plo;
-        std::mem::swap(&mut self.setup, &mut self.alternate);
+        self.mode = Mode::Postflop;
+        self.drafts[self.mode as usize].clone_from(study);
         self.invalidate(true);
     }
 
@@ -100,26 +97,34 @@ impl Calculator {
             }
         }
         if std::mem::take(&mut self.requested) {
-            if self.setup.board.len() + self.setup.oop.len() + self.setup.ip.len()
-                > wsolver::MAX_INPUT_BYTES
-            {
+            let mode = self.mode;
+            let setup = &self.drafts[mode as usize];
+            if setup.board.len() + setup.oop.len() + setup.ip.len() > wsolver::MAX_INPUT_BYTES {
                 self.result = Some(Err(
-                    "Equity input exceeds 1 MiB. Shorten the board or ranges.".into(),
+                    "Equity input exceeds 1 MiB. Shorten the inputs and try again.".into(),
                 ));
                 return;
             }
             let (tx, rx) = mpsc::channel();
             let ctx = ctx.clone();
-            let plo = self.plo;
-            let Setup { board, oop, ip, .. } = self.setup.clone();
+            let board = setup.board.clone();
+            let oop = setup.oop.clone();
+            let ip = setup.ip.clone();
             self.job = Some(rx);
             self.edited = false;
             thread::spawn(move || {
                 let options = Options::default();
-                let result = if plo {
-                    omaha::calculate(&board, [&oop, &ip], options).and_then(Report::omaha)
-                } else {
-                    equity::calculate(&board, [&oop, &ip], options).map(Report::holdem)
+                let ranges = [oop.as_str(), ip.as_str()];
+                let result = match mode {
+                    Mode::Preflop => {
+                        equity::preflop::calculate(ranges, options.threads).map(Report::preflop)
+                    }
+                    Mode::Postflop => {
+                        equity::calculate(&board, ranges, options).map(Report::holdem)
+                    }
+                    Mode::Omaha => {
+                        omaha::calculate(&board, ranges, options).and_then(Report::omaha)
+                    }
                 };
                 let _ = tx.send(result);
                 ctx.request_repaint();
@@ -133,14 +138,15 @@ impl Calculator {
         if let Some((editor, draft)) = &mut self.editor
             && editor.show(ui.ctx(), draft)
         {
-            if *draft != self.setup {
-                std::mem::swap(draft, &mut self.setup);
+            let setup = &mut self.drafts[self.mode as usize];
+            if *draft != *setup {
+                std::mem::swap(draft, setup);
                 self.invalidate(false);
             }
             self.editor = None;
         }
         panel(ui, left);
-        ui.push_id(("equity setup", self.plo), |ui| {
+        ui.push_id(("equity setup", self.mode), |ui| {
             self.form(ui, left.shrink(16.))
         });
         self.poll(ui.ctx());
@@ -160,12 +166,16 @@ impl Calculator {
             ),
             _ if self.job.is_some() && !self.edited => (
                 "Calculating equity…",
-                "Checking every legal board completion on this Mac.",
+                if self.mode == Mode::Preflop {
+                    "Looking up each legal matchup on this Mac."
+                } else {
+                    "Checking every legal board completion on this Mac."
+                },
                 MINT,
             ),
             _ => (
                 "Ready to compare",
-                "Choose Calculate equity for the current board and ranges. Each win earns the whole pot and each tie earns half.",
+                "Choose Calculate equity to compare the two ranges at showdown. Each win earns the whole pot and each tie earns half.",
                 TEXT,
             ),
         };
@@ -182,6 +192,8 @@ impl Calculator {
             r.left_bottom(),
             if limited {
                 "Try fewer hands or add another board card."
+            } else if self.mode == Mode::Preflop {
+                "Two hands can only meet if they share no cards."
             } else {
                 "Hands that overlap the board or every opponent are blocked."
             },
@@ -194,15 +206,21 @@ impl Calculator {
         let x = r.left();
         let y = r.top();
         let w = r.width();
-        let small = r.height() < 640.;
         heading(ui, pos2(x, y + 15.), "Equity setup", 20., TEXT);
         if button(ui, rect(r.right() - 84., y, 84., 30.), "Example", None) {
-            self.setup = example(self.plo);
+            self.drafts[self.mode as usize] = example(self.mode);
             self.invalidate(true);
         }
-        for (i, name) in ["Hold’em", "Omaha 4"].into_iter().enumerate() {
-            let active = self.plo == (i == 1);
-            let step = (w + 6.) / 2.;
+        for (i, (mode, name)) in [
+            (Mode::Postflop, "Hold’em"),
+            (Mode::Preflop, "Preflop"),
+            (Mode::Omaha, "Omaha 4"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let active = self.mode == mode;
+            let step = (w + 6.) / 3.;
             if button(
                 ui,
                 rect(x + step * i as f32, y + 46., step - 6., 34.),
@@ -210,63 +228,49 @@ impl Calculator {
                 active.then_some(MINT),
             ) && !active
             {
-                self.switch();
+                self.mode = mode;
+                self.invalidate(true);
             }
         }
-        let board = (self.setup.board.len() <= INLINE_BYTES)
-            .then(|| self.setup.cards().ok())
-            .flatten();
-        let title = match &board {
-            Some(cards) => {
-                ["Board   ·   Flop", "Board   ·   Turn", "Board   ·   River"][cards.len() - 3]
-            }
-            None => "Board",
+        let start = if self.mode == Mode::Preflop {
+            heading(
+                ui,
+                pos2(x, y + 110.),
+                "Hold’em  ·  No board cards",
+                16.,
+                TEXT,
+            );
+            paragraph(
+                ui,
+                rect(x, y + 130., w, 62.),
+                "All 1,712,304 boards count for each matchup. “Use Study” loads a postflop spot.",
+                MUTED,
+            );
+            y + 215.
+        } else {
+            self.board(ui, r)
         };
-        label(ui, pos2(x, y + 106.), title, 14., MUTED);
-        let h = if small { 55. } else { 70. };
-        let strip = rect(x, y + 126., w, h);
-        let response = hit(ui, strip, "equity cards");
-        if editor_link(ui, pos2(r.right(), y + 106.), "Pick cards", "equity") || response.clicked()
-        {
-            self.editor = Some((Editor::board(&self.setup), self.setup.clone()));
-        }
-        let cw = ((w - 24.) / 5.).min(h * 0.78);
-        for i in 0..5 {
-            let slot = rect(x + (w - cw) * i as f32 / 4., strip.top(), cw, h);
-            if let Some(c) = board.as_ref().and_then(|cards| cards.get(i)) {
-                card(ui, slot, *c);
-            } else {
-                outline(ui, slot, 7, LINE);
-            }
-            if response.hovered() {
-                outline(ui, slot.expand(2.), 8, MINT);
-            }
-        }
-        let board_text = rect(x, strip.bottom() + 10., w, 34.);
-        if input(ui, board_text, "Board", &mut self.setup.board, false) {
-            self.invalidate(false);
-        }
-        let start = board_text.bottom() + 36.;
         let step = (r.bottom() - start - 103.) / 2.;
         for (i, seat) in [Seat::First, Seat::Second].into_iter().enumerate() {
             let field = rect(x, start + step * i as f32, w, step - 35.);
-            let name = seat.label();
+            let setup = &mut self.drafts[self.mode as usize];
+            let name = if self.mode == Mode::Preflop {
+                ["First seat", "Second seat"][i]
+            } else {
+                seat.label()
+            };
             label(ui, pos2(x, field.top() - 16.), name, 13., MUTED);
-            if !self.plo
-                && let Some(range) = range_editor(
-                    ui,
-                    pos2(r.right(), field.top() - 16.),
-                    seat,
-                    &mut self.setup,
-                )
+            if self.mode != Mode::Omaha
+                && let Some(range) =
+                    range_editor(ui, pos2(r.right(), field.top() - 16.), seat, setup)
             {
-                self.editor = Some((range, self.setup.clone()));
+                self.editor = Some((range, setup.clone()));
             }
-            if input(ui, field, name, seat.text(&mut self.setup), true) {
+            if input(ui, field, name, seat.text(setup), true) {
                 self.invalidate(false);
             }
         }
-        let note = if self.plo {
+        let note = if self.mode == Mode::Omaha {
             "Enter four cards per hand, like AsKdQhJs:0.5. Separate hands with commas."
         } else {
             "Use AKs for matching suits, AKo for different suits or AA:0.5 for aces at half weight."
@@ -284,5 +288,45 @@ impl Calculator {
         } else if button(ui, action, "Calculate equity", Some(MINT)) {
             self.invalidate(true);
         }
+    }
+
+    fn board(&mut self, ui: &mut Ui, r: Rect) -> f32 {
+        let (x, y, w) = (r.left(), r.top(), r.width());
+        let small = r.height() < 640.;
+        let setup = &mut self.drafts[self.mode as usize];
+        let board = (setup.board.len() <= INLINE_BYTES)
+            .then(|| setup.cards().ok())
+            .flatten();
+        let title = match &board {
+            Some(cards) => {
+                ["Board   ·   Flop", "Board   ·   Turn", "Board   ·   River"][cards.len() - 3]
+            }
+            None => "Board",
+        };
+        label(ui, pos2(x, y + 106.), title, 14., MUTED);
+        let h = if small { 55. } else { 70. };
+        let strip = rect(x, y + 126., w, h);
+        let response = hit(ui, strip, "equity cards");
+        if editor_link(ui, pos2(r.right(), y + 106.), "Pick cards", "equity") || response.clicked()
+        {
+            self.editor = Some((Editor::board(setup), setup.clone()));
+        }
+        let cw = ((w - 24.) / 5.).min(h * 0.78);
+        for i in 0..5 {
+            let slot = rect(x + (w - cw) * i as f32 / 4., strip.top(), cw, h);
+            if let Some(c) = board.as_ref().and_then(|cards| cards.get(i)) {
+                card(ui, slot, *c);
+            } else {
+                outline(ui, slot, 7, LINE);
+            }
+            if response.hovered() {
+                outline(ui, slot.expand(2.), 8, MINT);
+            }
+        }
+        let board_text = rect(x, strip.bottom() + 10., w, 34.);
+        if input(ui, board_text, "Board", &mut setup.board, false) {
+            self.invalidate(false);
+        }
+        board_text.bottom() + 36.
     }
 }

@@ -1,4 +1,5 @@
-//! Exact heads-up Hold'em showdown probabilities on a flop, turn or river.
+//! Exact heads-up Hold'em showdown probabilities. Use [`preflop::calculate`]
+//! before the flop and [`calculate`] with three to five board cards.
 //! Each legal deal has the product of its two range weights. All legal board
 //! completions have equal probability. There is no betting or rake.
 
@@ -11,6 +12,7 @@ use chop_solver::{
 use rayon::prelude::*;
 
 pub mod omaha;
+pub mod preflop;
 pub mod river;
 
 #[derive(Clone, Copy, Debug)]
@@ -161,9 +163,11 @@ fn parse_hands(ranges: [&str; 2], board: &[Card]) -> Result<Vec<Hand>, String> {
         parse_range(ranges[0], board)?,
         parse_range(ranges[1], board)?,
     ];
-    if !ranges[0]
-        .iter()
-        .any(|a| ranges[1].iter().any(|b| !a.overlaps(b)))
+    // Preflop the win table itself identifies disjoint hands.
+    if !board.is_empty()
+        && !ranges[0]
+            .iter()
+            .any(|a| ranges[1].iter().any(|b| !a.overlaps(b)))
     {
         return Err("no pair of hands can be dealt together on this board".into());
     }
