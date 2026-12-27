@@ -88,7 +88,7 @@ fn amount(n: f64, details: bool) -> String {
     }
 }
 
-fn percent(p: f64, details: bool) -> String {
+pub(super) fn percent(p: f64, details: bool) -> String {
     if p <= 0. {
         "0%".into()
     } else if p >= 1. {
@@ -108,7 +108,7 @@ fn percent(p: f64, details: bool) -> String {
     }
 }
 
-fn describe(a: Action, bet: u32, stack: u32, price: u32) -> String {
+pub(super) fn describe(a: Action, bet: u32, stack: u32, price: u32) -> String {
     match a {
         Action::Fold => "Fold".into(),
         Action::Check => "Check".into(),
@@ -270,28 +270,28 @@ impl Study {
 
     // Only the active holding needs formatted action rows. A hand change
     // never modifies the public history or conditions another seat's policy.
+    pub(super) fn history(tree: &Tree, game: &Game, line: &[(usize, Action)]) -> String {
+        if let Some(&(seat, a)) = line.last() {
+            let prev = tree.replay(&line[..line.len() - 1]).unwrap();
+            let last = describe(
+                a,
+                prev.bets()[seat],
+                game.stacks[seat] - game.ante,
+                *prev.bets().iter().max().unwrap(),
+            );
+            format!("Step {}   ·   Seat {}   ·   {last}", line.len(), seat + 1)
+        } else {
+            "Start of hand   ·   Blinds and antes posted".into()
+        }
+    }
+
     fn refresh(&mut self) {
         let node = self
             .tree
             .replay(&self.line)
             .expect("only legal actions enter the line");
         self.current = node.index();
-        self.history = if let Some(&(seat, a)) = self.line.last() {
-            let prev = self.tree.replay(&self.line[..self.line.len() - 1]).unwrap();
-            let last = describe(
-                a,
-                prev.bets()[seat],
-                self.game.stacks[seat] - self.game.ante,
-                *prev.bets().iter().max().unwrap(),
-            );
-            format!(
-                "Step {}   ·   Seat {}   ·   {last}",
-                self.line.len(),
-                seat + 1
-            )
-        } else {
-            "Start of hand   ·   Blinds and antes posted".into()
-        };
+        self.history = Self::history(&self.tree, &self.game, &self.line);
 
         self.choices.clear();
         let Some(seat) = node.actor() else {
@@ -506,9 +506,15 @@ impl Study {
         );
     }
 
-    fn seats(&self, ui: &mut Ui, r: Rect, node: Node<'_>, preset: Option<usize>) {
-        let g = &self.game;
+    pub(super) fn seat_table(
+        ui: &Ui,
+        r: Rect,
+        node: Node<'_>,
+        g: &Game,
+        exact: Option<&Self>,
+    ) -> f32 {
         let count = g.stacks.len();
+        let prizes = exact.is_some_and(|s| s.prizes.is_some());
         let pot: u64 = node.bets().iter().map(|&b| u64::from(b + g.ante)).sum();
         let x = r.left();
         let top = r.top();
@@ -540,29 +546,31 @@ impl Study {
         );
         let at = |part: f32, y: f32| pos2(x + part * (r.width() - 6.), y);
         label(ui, pos2(x + 6., top + 55.), "Seat", 14., MUTED);
-        let [bet_col, left_col, start_col, ev_col] = if self.prizes.is_none() {
+        let [bet_col, left_col, start_col, ev_col] = if exact.is_none() {
+            [0.76, 1., 0.52, 0.]
+        } else if !prizes {
             [0.38, 0.56, 0., 0.78]
         } else if g.stacks.iter().any(|&s| s >= 100_000) {
             [0.34, 0.52, 0.68, 0.84]
         } else {
             [0.28, 0.41, 0.59, 0.78]
         };
-        if self.prizes.is_some() {
-            right(ui, at(start_col, top + 55.), "Before", 14., MUTED);
+        let title = |name: &str, f| right(ui, at(f, top + 55.), name, 14., MUTED);
+        title("Bet", bet_col);
+        title("Left", left_col);
+        if exact.is_none() {
+            title("Stack", start_col);
+        } else {
+            if prizes {
+                title("Before", start_col);
+            }
+            title("Net EV", ev_col);
+            title("Gain", 1.);
         }
-        for (name, f) in [
-            ("Bet", bet_col),
-            ("Left", left_col),
-            ("Net EV", ev_col),
-            ("Gain", 1.),
-        ] {
-            right(ui, at(f, top + 55.), name, 14., MUTED);
-        }
-        let sb = (g.button + usize::from(count > 2)) % count;
-        let reserved = if self.prizes.is_some() { 270. } else { 257. };
+        let reserved = if prizes { 270. } else { 257. };
         let step = ((r.height() - reserved) / count as f32).min(48.);
-        let figures = &self.figures[self.details as usize];
-        for (i, [ev, gain]) in figures.values.iter().enumerate() {
+        let sb = (g.button + usize::from(count > 2)) % count;
+        for (i, &stack) in g.stacks.iter().enumerate() {
             let bet = node.bets()[i];
             let left = g.stacks[i] - bet - g.ante;
             let active = node.actor() == Some(i);
@@ -582,9 +590,9 @@ impl Study {
             };
             let y = top + 70. + (i as f32 + 0.5) * step;
             let band = rect(x, y - step / 2., r.width(), step - 2.);
-            if self.details {
+            if let Some(study) = exact.filter(|s| s.details) {
                 ui.interact(band, ui.scope_id().with(("seat values", i)), Sense::hover())
-                    .on_hover_text(&self.seat_info[i]);
+                    .on_hover_text(&study.seat_info[i]);
             }
             ui.painter()
                 .rect_filled(band, 6, if active { rgb(23, 61, 63) } else { WELL });
@@ -604,13 +612,26 @@ impl Study {
             );
             right(ui, at(bet_col, y), bet, 13., col);
             right(ui, at(left_col, y), left, 13., col);
+            let Some(study) = exact else {
+                right(ui, at(start_col, y), stack, 13., col);
+                continue;
+            };
+            let figures = &study.figures[study.details as usize];
+            let [ev, gain] = &figures.values[i];
             if let Some(before) = figures.before.get(i) {
                 right(ui, at(start_col, y), before, 13., TEXT);
             }
             right(ui, at(ev_col, y), ev, 13., TEXT);
             right(ui, at(1., y), gain, 13., GOLD);
         }
-        let y = top + 80. + count as f32 * step;
+        top + 80. + count as f32 * step
+    }
+
+    fn seats(&self, ui: &mut Ui, r: Rect, node: Node<'_>, preset: Option<usize>) {
+        let y = Self::seat_table(ui, r, node, &self.game, Some(self));
+        let figures = &self.figures[self.details as usize];
+        let count = self.game.stacks.len();
+        let x = r.left();
         let y = if let Some(prizes) = &self.prizes {
             let area = rect(x, y, r.width(), 21.);
             ui.new_child(UiBuilder::new().max_rect(area))
@@ -727,6 +748,22 @@ fn choice(ui: &Ui, r: Rect, row: &Choice, unit: &str) -> bool {
             format!("{name}, {frequency}, net EV {ev} {unit}"),
         )
     });
+    action_bar(ui, &response, *action, name, *probability, 128.);
+    let y = r.center().y;
+    right(ui, pos2(r.right() - 139., y), frequency, 14., TEXT);
+    right(ui, pos2(r.right() - 11., y), ev, 14., TEXT);
+    response.clicked()
+}
+
+pub(super) fn action_bar(
+    ui: &Ui,
+    response: &Response,
+    action: Action,
+    name: &str,
+    probability: f32,
+    extra: f32,
+) {
+    let r = response.rect;
     ui.painter().rect_filled(r, 7, WELL);
     let col = match action {
         Action::Fold => CORAL,
@@ -738,19 +775,16 @@ fn choice(ui: &Ui, r: Rect, row: &Choice, unit: &str) -> bool {
     }
     let y = r.center().y;
     heading(ui, pos2(r.left() + 10., y), name, 14., col);
-    let bar = rect(r.left() + 176., y - 4., r.width() - 405., 8.);
+    let bar = rect(r.left() + 176., y - 4., r.width() - 277. - extra, 8.);
     ui.painter().rect_filled(bar, 4, LINE);
     ui.painter().rect_filled(
         bar.with_max_x(bar.left() + probability * bar.width()),
         4,
         col,
     );
-    right(ui, pos2(r.right() - 139., y), frequency, 14., TEXT);
-    right(ui, pos2(r.right() - 11., y), ev, 14., TEXT);
-    response.clicked()
 }
 
-fn terminal(ui: &Ui, r: Rect, node: Node<'_>, ante: u32) {
+pub(super) fn terminal(ui: &Ui, r: Rect, node: Node<'_>, ante: u32) {
     let live = node.live_mask();
     let folded = live.count_ones() == 1;
     let origin = r.min + vec2(0., 16.);
