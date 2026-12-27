@@ -217,13 +217,30 @@ fn validate(tree: &Tree, s: &Solution) -> Result<(), String> {
         return Err("inconsistent snapshot stop or metrics".into());
     }
     for node in &s.nodes {
-        if !(0.0..=1.).contains(&node.opponent_reach) {
-            return Err("invalid snapshot opponent reach".into());
+        // Each player's last report already includes every earlier own action.
+        // Replay only the final step per seat, in the solver's f32 order.
+        let mut prior = [None; 2];
+        for (i, key) in node.line.iter().enumerate().rev().take(2) {
+            let parent = tree.decision(&node.line[..i])?;
+            let column = parent.choice(key)?.column;
+            prior[parent.player] = Some((&s.nodes[parent.index].combos, column));
         }
-        for row in &node.combos {
-            if !(0.0..=row.weight).contains(&row.reach)
+        let opponent = prior[1 - node.player].map_or(1., |(hands, k)| {
+            let live: f32 = hands.iter().map(|h| h.reach * h.strategy[k]).sum();
+            live / hands.iter().map(|h| h.weight).sum::<f32>()
+        });
+        if node.opponent_reach != opponent || !(0.0..=1.).contains(&opponent) {
+            return Err("inconsistent snapshot opponent reach".into());
+        }
+        for (i, row) in node.combos.iter().enumerate() {
+            let reach = prior[node.player].map_or(row.weight, |(hands, k)| {
+                hands[i].reach * hands[i].strategy[k]
+            });
+            // The native average normalizes and sums one f32 per action.
+            let tolerance = row.strategy.len() as f32 * 2. * f32::EPSILON;
+            if row.reach != reach
                 || row.strategy.iter().any(|p| !(0.0..=1.).contains(p))
-                || (row.strategy.iter().sum::<f32>() - 1.).abs() > 2e-6
+                || (row.strategy.iter().sum::<f32>() - 1.).abs() > tolerance
                 || row.ev.iter().any(|value| {
                     value.is_some() != row.ev[0].is_some() || value.is_some_and(|x| !x.is_finite())
                 })
@@ -233,4 +250,33 @@ fn validate(tree: &Tree, s: &Solution) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_solve_reopens_only_with_the_same_future_game() -> Result<(), String> {
+        let mut spot: crate::Spot = crate::from_json(include_bytes!("../../examples/turn.json"))?;
+        spot.max_iterations = 1;
+        spot.target_exploitability = 0.;
+        let solved = Tree::new(spot.clone())?.solve()?;
+        let mut bytes = solved.snapshot()?;
+        let restored = Tree::new(spot.clone())?.restore(&bytes)?;
+        assert_eq!(restored.solution().stopped, Stop::Iterations);
+        let line = ["check", "check"];
+        let card = chop_solver::cards::parse_card("As")?;
+        let before = solved.next_spot(&line, card)?;
+        let after = restored.next_spot(&line, card)?;
+        assert_eq!(before.oop_range, after.oop_range);
+        assert_eq!(before.ip_range, after.ip_range);
+
+        let mut changed = spot.clone();
+        changed.river.bet[0] += 1.;
+        assert!(Tree::new(changed)?.restore(&bytes).is_err());
+        bytes.pop();
+        assert!(Tree::new(spot)?.restore(&bytes).is_err());
+        Ok(())
+    }
 }
