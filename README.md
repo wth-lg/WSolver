@@ -13,7 +13,7 @@ signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required. Practice answers stay in
 memory unless you enable **Save on Mac**.
 
-This guide covers 0.10.0. For an earlier download, use the guide in its ZIP.
+This guide covers 0.11.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -25,12 +25,14 @@ This guide covers 0.10.0. For an earlier download, use the guide in its ZIP.
 3. Choose **Practice → Call 10 → History → Progress** to
    [inspect your answer](docs/local-tools.md#read-practice-progress).
 
-![Queens facing a 10 bb river bet in WSolver Practice](https://github.com/wth-lg/WSolver/releases/download/v0.9.0/Practice.png)
+WSolver 0.11.0 starts with **Classic** cards. Hearts and diamonds are red.
+Clubs and spades are black. Choose **Home → Four colors** for blue
+diamonds and green clubs this session.
 
-*Practice in the 0.9.0 release.*
+![Catch a bluff on Home in the latest WSolver release](https://github.com/wth-lg/WSolver/releases/latest/download/Home.png)
 
-Next, open **Library → Draws & blockers → Draw two ways**.
-[Does changing suits change your call?](docs/local-tools.md#compare-hand-groups)
+Next, [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs)
+or [compare two suits](docs/local-tools.md#compare-hand-groups).
 To [find a task](docs/local-tools.md#find-a-task), press **Command-K**.
 
 ## Build from source
@@ -43,6 +45,6 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.10.0, build 14).
+The script builds and verifies `target/WSolver.app` (0.11.0, build 15).
 For [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot)
 or [Rust examples](docs/local-tools.md#rust-examples), see the local guide.
