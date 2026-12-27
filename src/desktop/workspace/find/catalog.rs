@@ -153,6 +153,12 @@ pub(super) const TASKS: &[Task] = &[
         "omaha plo plo4 pot limit four cards flop turn river raise explore streets multistreet postflop",
     ),
     task(
+        Calculator(Tool::OmahaLesson),
+        "Try Omaha",
+        "Pick two private cards and three from the board, then decide who wins.",
+        "lesson beginner showdown quiz plo plo4 four cards two card rule 2 3 flush split pot tie best five",
+    ),
+    task(
         Calculator(Tool::OmahaRiver),
         "Omaha river",
         "Edit a quick heads-up river game with four hole cards each.",
