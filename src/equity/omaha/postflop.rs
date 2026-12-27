@@ -6,6 +6,7 @@
 //! The hidden worlds in a row contribute together to a single response.
 
 mod index;
+pub mod navigation;
 mod sweep;
 
 pub use crate::postflop::update::Schedule;
