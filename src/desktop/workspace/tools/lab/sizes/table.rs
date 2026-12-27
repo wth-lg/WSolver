@@ -21,8 +21,8 @@ fn short_request(row: &Row) -> String {
         .map_or_else(|| "Current".into(), |p| format!("{}%", compact_amount(p)))
 }
 
-fn choices(row: &Row) -> String {
-    row.choices
+fn choices(actions: &[wsolver::navigation::Action]) -> String {
+    actions
         .iter()
         .enumerate()
         .map(|(i, a)| action_with(a, i, chips).0)
@@ -35,6 +35,14 @@ fn failure(issue: &Issue) -> &str {
         Issue::Budget => "Total time limit reached",
         Issue::Cancelled => "Cancelled",
         Issue::Failed(msg) => msg,
+    }
+}
+
+pub(super) fn brief(issue: &Issue) -> &str {
+    match issue {
+        Issue::Failed(e) if e.contains("max_memory_mb") => "Memory limit exceeded",
+        Issue::Failed(_) => "Solve failed · View for details",
+        _ => failure(issue),
     }
 }
 
@@ -194,14 +202,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report<Method>) -> Option<usiz
                     }
                     Err(issue) => {
                         label(ui, pos2(x + 224., y - 9.), "Unmeasured", 14., GOLD);
-                        let msg = match issue {
-                            Issue::Failed(e) if e.contains("max_memory_mb") => {
-                                "Memory limit exceeded"
-                            }
-                            Issue::Failed(_) => "Solve failed · View for details",
-                            _ => failure(issue),
-                        };
-                        label(ui, pos2(x + 224., y + 10.), msg, 12., MUTED);
+                        label(ui, pos2(x + 224., y + 10.), brief(issue), 12., MUTED);
                     }
                 }
                 if button(ui, rect(r.right() - 65., y - 15., 54., 30.), "View", None) {
@@ -239,22 +240,55 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report<Method>) -> Option<usiz
     detail
 }
 
-fn explain(ui: &mut Ui, report: &Report<Method>, i: usize) {
-    let row = &report.rows[i];
-    if i != 0 && !report.rows[0].choices.is_empty() {
-        ui.label(format!("Current (bb)    {}", choices(&report.rows[0])));
+fn explain(ui: &mut Ui, output: &Output, i: usize) {
+    let (current, actions, result, reference, root_mix, seat, method) = match output {
+        Output::Comparison(report) => {
+            let row = &report.rows[i];
+            if let Some(j) = row.same_as {
+                ui.label(format!(
+                    "Same legal game as {}. Its result was reused.",
+                    request(&report.rows[j])
+                ));
+            }
+            (
+                &report.rows[0].choices,
+                &row.choices,
+                &row.result,
+                &report.rows[0].result,
+                &row.root_mix,
+                report.seat,
+                report.options.schedule,
+            )
+        }
+        Output::Advice(report) => {
+            let row = &report.rows[i];
+            if i != 0 {
+                if let Some(loss) = row.loss_bb {
+                    ui.strong(format!("Estimated loss   {} bb", simplify::price(loss, 8)));
+                    ui.label(format!("Loss compares opposite ends of the two value intervals, with an approximate {} bb rounding margin.", number(report.margin_bb, 7)));
+                } else {
+                    ui.colored_label(GOLD, "No reliable loss interval for this menu.");
+                }
+            }
+            (
+                &report.rows[0].choices,
+                &row.choices,
+                &row.result,
+                &report.rows[0].result,
+                &row.root_mix,
+                report.seat,
+                report.options.schedule,
+            )
+        }
+    };
+    if i != 0 && !current.is_empty() {
+        ui.label(format!("Current (bb)    {}", choices(current)));
     }
-    if !row.choices.is_empty() {
-        ui.colored_label(MINT, format!("This game (bb)    {}", choices(row)));
-    }
-    if let Some(j) = row.same_as {
-        ui.label(format!(
-            "Same legal game as {}. Its result was reused.",
-            request(&report.rows[j])
-        ));
+    if !actions.is_empty() {
+        ui.colored_label(MINT, format!("This game (bb)    {}", choices(actions)));
     }
     ui.separator();
-    let m = match &row.result {
+    let m = match result {
         Ok(m) => m,
         Err(issue) => {
             let msg = failure(issue).replace("max_memory_mb", "the memory limit");
@@ -263,12 +297,12 @@ fn explain(ui: &mut Ui, report: &Report<Method>, i: usize) {
         }
     };
     let p = m.progress;
-    let seat = report.seat as usize;
+    let seat = seat as usize;
     let v = p.ev[seat];
     let name = ["OOP", "IP"][seat];
     ui.heading(format!("{name} EV from the start    {} bb", number(v, 8)));
     if i != 0
-        && let Ok(reference) = &report.rows[0].result
+        && let Ok(reference) = reference
     {
         let delta = v - reference.progress.ev[seat];
         ui.label(format!(
@@ -298,8 +332,7 @@ fn explain(ui: &mut Ui, report: &Report<Method>, i: usize) {
         Mode::Suits => "Shared suits",
         Mode::Physical => "Separate suits",
     };
-    let opening = row
-        .root_mix
+    let opening = root_mix
         .iter()
         .enumerate()
         .map(|(i, (a, f))| format!("{}  {}", action(a, i).0, results::percent(*f)))
@@ -309,21 +342,28 @@ fn explain(ui: &mut Ui, report: &Report<Method>, i: usize) {
     ui.separator();
     memory_details(
         ui,
-        report.options.schedule,
+        method,
         m.payload_bytes,
         m.physical_payload_bytes,
         m.estimated_bytes,
     );
     ui.label(format!(
-        "{mode}   ·   {:.3} s at measurement. Peak app memory can be higher.",
-        p.seconds
+        "{mode}   ·   {} s at measurement. Peak app memory can be higher.",
+        number(p.seconds, 4)
     ));
-    ui.label("Run this menu again in Solver lab to inspect OOP hands. Study stays unchanged.");
+    ui.label(if matches!(output, Output::Advice(_)) {
+        "Try this menu in a single solve. Restore returns to this report. Study stays unchanged."
+    } else {
+        "Run this menu again in Solver lab to inspect OOP hands. Study stays unchanged."
+    });
 }
 
-pub(super) fn details(ctx: &Context, report: &Report<Method>, i: usize) -> (bool, bool) {
-    let row = &report.rows[i];
-    let name = ["OOP", "IP"][report.seat as usize];
+pub(super) fn details(ctx: &Context, report: &Output, i: usize) -> (bool, bool) {
+    let (seat, title, measured) = match report {
+        Output::Comparison(r) => (r.seat, request(&r.rows[i]), r.rows[i].result.is_ok()),
+        Output::Advice(r) => (r.seat, simplify::title(i), r.rows[i].result.is_ok()),
+    };
+    let name = ["OOP", "IP"][seat as usize];
     let mut load = false;
     let frame = Frame::new().fill(PANEL).inner_margin(24).corner_radius(15);
     let modal = Modal::new(Id::unique("Size detail"))
@@ -331,12 +371,12 @@ pub(super) fn details(ctx: &Context, report: &Report<Method>, i: usize) -> (bool
         .show(ctx, |ui| {
             ui.set_width(510.);
             ui.spacing_mut().item_spacing.y = 9.;
-            ui.heading(format!("{name} opening   ·   {}", request(row)));
+            ui.heading(format!("{name} opening   ·   {title}"));
             ScrollArea::vertical()
-                .max_height(405.)
+                .max_height(500.)
                 .show(ui, |ui| explain(ui, report, i));
             ui.horizontal(|ui| {
-                if row.result.is_ok() && ui.button("Use in single solve").clicked() {
+                if measured && ui.button("Use in single solve").clicked() {
                     load = true;
                 }
                 if ui.button("Close").clicked() {

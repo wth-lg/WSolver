@@ -133,6 +133,10 @@ impl Table {
         if self.confirm_replace(ui.ctx()) {
             return None;
         }
+        // Keep the replay, grade and import handlers out of the blind question entirely.
+        if self.grade.retry(ui.ctx(), &self.hands, self.selected) {
+            return None;
+        }
         let imported = self.import(ui, bar);
         self.session(ui, bar);
         if self.draft.is_some() {
@@ -421,6 +425,25 @@ impl Table {
         );
         next
     }
+}
+
+// A double-click can land on a newly opened choice. Held keys can click focused buttons too.
+fn repeating(ui: &Ui) -> bool {
+    ui.input(|i| {
+        i.pointer.button_double_clicked(PointerButton::Primary)
+            || i.pointer.button_triple_clicked(PointerButton::Primary)
+            || i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::Key {
+                        key: Key::Enter | Key::Space,
+                        pressed: true,
+                        repeat: true,
+                        ..
+                    }
+                )
+            })
+    })
 }
 
 fn hand_id(record: &Record) -> String {
