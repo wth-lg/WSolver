@@ -3,6 +3,7 @@
 //! Supply ranks from a runout to settle it. There is no postflop play or rake.
 
 pub mod deals;
+pub mod sampled;
 mod settlement;
 pub mod train;
 pub use settlement::Settlement;
