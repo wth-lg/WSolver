@@ -1,4 +1,5 @@
 mod cash;
+mod lab;
 mod omaha;
 mod preflop;
 mod shove;
@@ -6,7 +7,7 @@ mod table;
 mod three;
 mod tournament;
 
-use crate::desktop::paint::*;
+use crate::desktop::{model::Setup, paint::*};
 use eframe::egui::*;
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -19,6 +20,7 @@ enum Tool {
     Cash,
     Three,
     Omaha,
+    Lab,
 }
 
 #[derive(Default)]
@@ -31,10 +33,11 @@ pub(super) struct Tools {
     cash: cash::Cash,
     three: three::Three,
     omaha: omaha::Omaha,
+    lab: Option<Box<lab::Lab>>,
 }
 
 impl Tools {
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
         let strip = body.with_max_y(body.top() + 26. + gap);
         let mut x = strip.left();
         for (tool, name, text_width) in [
@@ -45,11 +48,12 @@ impl Tools {
             (Tool::Cash, "Cash river", 78.),
             (Tool::Three, "Three-way", 82.),
             (Tool::Omaha, "Omaha river", 96.),
+            (Tool::Lab, "Solver lab", 76.),
         ] {
             let tab = rect(
                 x,
                 strip.top(),
-                text_width + 2. * gap.min(8.),
+                text_width + if strip.width() < 1120. { 10. } else { 16. },
                 strip.height(),
             );
             let response = hit(ui, tab, ("tool", name));
@@ -68,25 +72,20 @@ impl Tools {
                 tab.center(),
                 Align2::CENTER_CENTER,
                 name,
-                bold(15.),
+                bold(if strip.width() < 1120. { 14. } else { 15. }),
                 if active { MINT } else { TEXT },
             );
             x = tab.right() + 6.;
         }
         let description = match self.active {
-            Tool::Tournament => {
-                "Explore prize value. In an all-in, each seat risks the smaller stack."
-            }
-            Tool::Preflop => {
-                "Heads-up chip EV in big blinds   ·   No limps, flat calls, postflop play or ICM."
-            }
+            Tool::Tournament => "All-in risk is limited to the smaller stack.",
+            Tool::Preflop => "HU chip EV in bb. No limps, flats, postflop or ICM.",
+            Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
             Tool::Table => "Restricted preflop   ·   No rake",
             Tool::Omaha => "PLO4 high  ·  Heads-up, no raises or rake.",
             Tool::Three => "All seats contest the starting pot   ·   No rake or raises.",
             Tool::Cash => "Fixed river   ·   No raises   ·   Blank bet means check only.",
-            Tool::Shove => {
-                "Two active seats   ·   Other stacks sit out. Ties restore the starting stacks."
-            }
+            Tool::Shove => "Two active seats. Ties restore both stacks.",
         };
         let caption = ui.painter().layout(
             description.into(),
@@ -108,6 +107,7 @@ impl Tools {
             Tool::Cash => self.cash.show(ui, body, gap),
             Tool::Three => self.three.show(ui, body, gap),
             Tool::Omaha => self.omaha.show(ui, body, gap),
+            Tool::Lab => self.lab.get_or_insert_default().show(ui, body, study),
         }
     }
 }
