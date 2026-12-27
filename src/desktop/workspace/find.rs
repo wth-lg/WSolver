@@ -1,0 +1,329 @@
+mod catalog;
+
+use super::{tools::Tool, *};
+use catalog::{Destination, Task};
+
+const QUERY_LIMIT: usize = 96;
+const ROW: f32 = 56.;
+const GAP: f32 = 6.;
+const STEP: f32 = ROW + GAP;
+const VISIBLE: usize = 6;
+
+pub(super) struct Find {
+    query: String,
+    matches: Vec<&'static Task>,
+    active: usize,
+    first: bool,
+}
+
+fn glass(ui: &Ui, pos: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.8, color);
+    ui.painter().circle_stroke(pos - vec2(2., 2.), 6., stroke);
+    ui.painter()
+        .line_segment([pos + vec2(2., 2.), pos + vec2(8., 8.)], stroke);
+}
+
+impl Workspace {
+    pub(super) fn find_button(&mut self, ui: &Ui, r: Rect) {
+        let response = hit(ui, r, "find");
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Find a task, Command K"));
+        let hot = response.hovered() || response.has_focus();
+        ui.painter().rect_filled(r, 9, PANEL);
+        outline(ui, r, 9, if hot { MINT } else { LINE });
+        let p = r.left_center();
+        glass(ui, p + vec2(19., 0.), MINT);
+        heading(ui, p + vec2(36., 0.), "Find", 15., TEXT);
+        right(ui, r.right_center() - vec2(12., 0.), "Cmd+K", 13., MUTED);
+        if response.clicked() {
+            self.find = Some(Find::new());
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(super) fn find_task(&mut self, ui: &mut Ui, state: &mut State) {
+        let ctx = ui.ctx();
+        if self.find.is_none()
+            && ui.is_enabled()
+            && ui.input(|i| {
+                i.focused
+                    && i.events.iter().any(|event| match event {
+                        Event::Key {
+                            key: Key::K,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                            ..
+                        } => modifiers.matches_exact(Modifiers::COMMAND),
+                        _ => false,
+                    })
+            })
+            && !ctx.text_edit_focused()
+            && ui.memory(|m| m.top_modal_layer().is_none())
+            && !Popup::is_any_open(ctx)
+        {
+            self.find = Some(Find::new());
+        }
+        let Some(find) = &mut self.find else { return };
+        // Anchor the search field while the results shrink to fit.
+        let id = Id::unique("find task");
+        let top = (ctx.content_rect().height() - 584.) * 0.5;
+        let modal = Modal::new(id)
+            .area(Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0., top.max(0.))))
+            .frame(Frame::new().fill(PANEL).inner_margin(22).corner_radius(16))
+            .backdrop_color(Color32::from_black_alpha(160))
+            .show(ctx, |ui| find.show(ui, playable(state)));
+        let close = modal.should_close();
+        // Practice and Table read raw keys. The modal owns input through the closing frame.
+        ui.input_mut(|i| {
+            i.events.clear();
+            i.raw.dropped_files.clear();
+        });
+        ui.disable();
+        if close || modal.inner.is_some() {
+            self.find = None;
+            if !close && let Some(target) = modal.inner {
+                self.visit(target.page(), state);
+                match target {
+                    Destination::Calculator(tool) => {
+                        self.tools.get_or_insert_default().select(tool)
+                    }
+                    Destination::Tab(Page::Library) => self.browsing = false,
+                    Destination::Flops => self.browsing = true,
+                    Destination::Saved => {
+                        self.browsing = false;
+                        self.solutions = Some(solutions::View::new(ui.ctx()));
+                    }
+                    _ => {}
+                }
+            }
+            ui.ctx().request_discard("Close Find");
+        }
+    }
+}
+
+impl Find {
+    fn new() -> Self {
+        Self {
+            query: String::new(),
+            matches: catalog::search(""),
+            active: 0,
+            first: true,
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, can_practice: bool) -> Option<Destination> {
+        let (_, r) = ui.allocate_space(vec2(668., 94.));
+        let p = r.min;
+        heading(ui, p + vec2(0., 16.), "Find a task", 24., TEXT);
+        if button(ui, rect(r.right() - 82., p.y, 82., 32.), "Close", None) {
+            ui.close();
+        }
+        let id = ui.make_persistent_id("task query");
+        let first = !ui.is_sizing_pass() && std::mem::take(&mut self.first);
+        if first {
+            TextEdit::store_state(ui.ctx(), id, Default::default());
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        // Bound pasted text before egui copies it into single-line layout and undo.
+        ui.input_mut(|i| {
+            for event in &mut i.events {
+                if let Event::Paste(s) | Event::Text(s) = event
+                    && let Some((end, _)) = s.char_indices().nth(QUERY_LIMIT)
+                {
+                    s.truncate(end);
+                }
+            }
+        });
+        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        let up = key(Key::ArrowUp);
+        let down = key(Key::ArrowDown);
+        let enter = ui.memory(|m| m.has_focus(id)) && key(Key::Enter);
+        let field = rect(p.x, p.y + 48., r.width(), 46.);
+        ui.painter().rect_filled(field, 9, WELL);
+        glass(ui, field.left_center() + vec2(23., 0.), MUTED);
+        let edit = ui.put(
+            field.shrink2(vec2(12., 7.)).with_min_x(p.x + 44.),
+            TextEdit::singleline(&mut self.query)
+                .id(id)
+                .frame(Frame::NONE)
+                .char_limit(QUERY_LIMIT)
+                .font(FontId::proportional(18.))
+                .align(Align2::LEFT_CENTER)
+                .hint_text("Try “what should I call”, “bet sizes” or “ICM”")
+                .desired_width(f32::INFINITY),
+        );
+        edit.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Search tasks and tools"));
+        outline(ui, field, 9, if edit.has_focus() { MINT } else { LINE });
+        if edit.changed() {
+            self.matches = catalog::search(&self.query);
+            self.active = 0;
+        }
+        let n = self.matches.len();
+        let height = if n == 0 {
+            124.
+        } else {
+            n.min(VISIBLE) as f32 * STEP - GAP
+        };
+        let list = rect(p.x, p.y + 137., r.width(), height);
+        let r = r.with_max_y(list.bottom() + 37.);
+        ui.expand_to_include_rect(r);
+        let title = if self.query.trim().is_empty() {
+            "Start here"
+        } else {
+            "Results"
+        };
+        heading(ui, p + vec2(0., 117.), title, 15., MUTED);
+        label(
+            ui,
+            r.left_bottom() - vec2(0., 12.),
+            "Up / Down to move     Enter to open     Esc to close",
+            14.,
+            MUTED,
+        );
+        right(
+            ui,
+            r.right_bottom() - vec2(0., 12.),
+            if self.query.chars().count() == QUERY_LIMIT {
+                "Character limit reached"
+            } else {
+                "On this Mac only"
+            },
+            14.,
+            MUTED,
+        );
+        if n == 0 {
+            heading(ui, p + vec2(16., 189.), "No matching tasks", 20., TEXT);
+            label(
+                ui,
+                p + vec2(16., 223.),
+                "Try a shorter phrase like “bluff”, “review” or “odds”.",
+                16.,
+                MUTED,
+            );
+            return None;
+        }
+        if up || down {
+            self.active = (self.active + if up { n - 1 } else { 1 }) % n;
+            edit.request_focus();
+        }
+        right(
+            ui,
+            pos2(r.right(), p.y + 117.),
+            format!("{} of {n}", self.active + 1),
+            14.,
+            MUTED,
+        );
+        let mut child = ui.new_child(UiBuilder::new().max_rect(list));
+        child.shrink_clip_rect(list);
+        let mut scroll = ScrollArea::vertical();
+        child.spacing_mut().item_spacing.y = GAP;
+        if first || edit.changed() || up || down {
+            let first_row = self
+                .active
+                .saturating_sub(VISIBLE / 2)
+                .min(n.saturating_sub(VISIBLE));
+            scroll = scroll.vertical_scroll_offset(first_row as f32 * STEP);
+        }
+        let mut chosen = None;
+        let shown = scroll.show_rows(&mut child, ROW, n, |ui, range| {
+            for index in range {
+                let item = self.matches[index];
+                let enabled = can_practice || item.destination.page() != Page::Practice;
+                let (_, tile) = ui.allocate_space(vec2(list.width() - 12., ROW));
+                let selected = index == self.active;
+                if item.row(ui, tile, enabled, selected) || (selected && enter && enabled) {
+                    chosen = Some(item.destination);
+                }
+            }
+        });
+        // Keep Enter tied to a visible row after a wheel or trackpad scroll.
+        let offset = shown.state.clamped_offset().y / STEP;
+        self.active = self
+            .active
+            .clamp(
+                offset.ceil() as usize,
+                offset.floor() as usize + VISIBLE - 1,
+            )
+            .min(n - 1);
+        chosen
+    }
+}
+
+impl Task {
+    fn row(&self, ui: &Ui, r: Rect, enabled: bool, selected: bool) -> bool {
+        let page = self.destination.page();
+        let hint = if enabled {
+            self.hint
+        } else {
+            "Solve a spot and choose a decision with live hands first."
+        };
+        let response = ui.interact(
+            r,
+            ui.make_persistent_id(self.title),
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        response.widget_info(|| {
+            WidgetInfo::selected(
+                Role::Button,
+                enabled,
+                selected,
+                format!("{} · {hint}", self.title),
+            )
+        });
+        let hot = response.hovered() || response.has_focus();
+        let color = if !enabled {
+            GOLD
+        } else if selected {
+            MINT
+        } else {
+            MUTED
+        };
+        let fill = if selected {
+            rgb(26, 65, 68)
+        } else if hot {
+            rgb(34, 44, 60)
+        } else {
+            WELL
+        };
+        ui.painter().rect_filled(r, 8, fill);
+        if selected || response.has_focus() {
+            outline(ui, r, 8, color);
+        }
+        icon(ui.painter(), r.left_center() + vec2(24., 0.), page, color);
+        heading(
+            ui,
+            r.min + vec2(47., 17.),
+            self.title,
+            16.,
+            if enabled { TEXT } else { MUTED },
+        );
+        label(
+            ui,
+            r.min + vec2(47., 39.),
+            hint,
+            14.,
+            if selected { TEXT } else { MUTED },
+        );
+        let destination = match page {
+            Page::Home => "Home",
+            Page::Library => "Library",
+            Page::Study => "Study",
+            Page::Tools => "Tools",
+            _ => "",
+        };
+        if !destination.is_empty() && self.title != destination {
+            right(
+                ui,
+                r.right_center() - vec2(16., 0.),
+                destination,
+                14.,
+                color,
+            );
+        }
+        enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    }
+}

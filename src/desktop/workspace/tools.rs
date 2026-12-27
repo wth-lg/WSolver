@@ -11,7 +11,7 @@ use crate::desktop::{model::Setup, paint::*};
 use eframe::egui::*;
 
 #[derive(Default, PartialEq, Clone, Copy)]
-enum Tool {
+pub(super) enum Tool {
     #[default]
     Tournament,
     Preflop,
@@ -37,6 +37,10 @@ pub(super) struct Tools {
 }
 
 impl Tools {
+    pub(super) fn select(&mut self, tool: Tool) {
+        self.active = tool;
+    }
+
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
         let strip = body.with_max_y(body.top() + 26. + gap);
         let mut x = strip.left();
@@ -60,7 +64,7 @@ impl Tools {
             let active = self.active == tool;
             response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
             if response.clicked() {
-                self.active = tool;
+                self.select(tool);
                 ui.ctx().request_discard("Switch tools");
             }
             let fill = if active { rgb(24, 57, 61) } else { PANEL };

@@ -1,4 +1,5 @@
 use super::super::{Branch, Node};
+use super::train::{Cell, Discount};
 use super::{Metric, Offset, Prepared, SCALE, Value};
 use std::{
     cmp::Ordering,
@@ -43,6 +44,8 @@ pub(super) struct Pass<'a> {
     values: &'a mut [f64],
     cancel: &'a AtomicBool,
     cells: Vec<Payoff>,
+    pub(super) learning: Vec<Cell>,
+    discount: Option<Discount>,
     root: Payoff,
     gain: Sum,
 }
@@ -62,6 +65,8 @@ impl<'a> Pass<'a> {
             base,
             rows,
             cells: Vec::with_capacity(values.len()),
+            learning: Vec::new(),
+            discount: None,
             values,
             cancel,
             root: Payoff::default(),
@@ -69,12 +74,13 @@ impl<'a> Pass<'a> {
         }
     }
 
-    // A trainer can keep the pass and buffer, then supply a new frozen policy.
     pub(super) fn run(
         &mut self,
         policy: &[f64],
         buffer: &mut [f64],
+        discount: Option<Discount>,
     ) -> Result<Value, &'static str> {
+        self.discount = discount;
         self.root = Payoff::default();
         self.gain = Sum::default();
         self.cells.clear();
@@ -147,8 +153,10 @@ impl<'a> Pass<'a> {
                 1.
             };
             let mut sum = Sum::default();
-            for &w in g.worlds {
-                sum.add(mass[w as usize]);
+            if self.discount.is_none() {
+                for &w in g.worlds {
+                    sum.add(mass[w as usize]);
+                }
             }
             self.rows[b.first.row - self.base.row + i] = Metric {
                 first: b.first.cell + i * b.width,
@@ -178,13 +186,27 @@ impl<'a> Pass<'a> {
             let mut value = Sum::default();
             for (a, cell) in q.iter().enumerate() {
                 let v = cell.profile.total();
-                if row.mass > 0. {
-                    self.values[start + a] = v / row.mass;
-                }
                 value.add(v * p[a]);
-                if cell.response.total() > q[row.best].response.total() {
-                    row.best = a;
+                if self.discount.is_none() {
+                    self.values[start + a] = if row.mass > 0. { v / row.mass } else { 0. };
+                    if cell.response.total() > q[row.best].response.total() {
+                        row.best = a;
+                    }
                 }
+            }
+            let value = value.total();
+            if let Some(d) = self.discount {
+                // Both sides still read the pre-update strategy. The action
+                // totals already contain chance and all opposing reach.
+                for (a, cell) in q.iter().enumerate() {
+                    self.learning[start + a].update(
+                        d,
+                        cell.profile.total() - value,
+                        row.own * p[a],
+                    );
+                }
+                self.credit(prev, g.worlds[0] as usize, value, 0.);
+                continue;
             }
             let best = q[row.best].response.total();
             // The reach-weighted local gains telescope to BR minus profile EV.
@@ -192,7 +214,7 @@ impl<'a> Pass<'a> {
                 self.gain
                     .add(row.own * prob * (best - cell.response.total()));
             }
-            self.credit(prev, g.worlds[0] as usize, value.total(), best);
+            self.credit(prev, g.worlds[0] as usize, value, best);
         }
         Ok(())
     }
@@ -207,7 +229,9 @@ impl<'a> Pass<'a> {
             &mut self.root
         };
         out.profile.add(value);
-        out.response.add(best);
+        if self.discount.is_none() {
+            out.response.add(best);
+        }
     }
 }
 
