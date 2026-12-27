@@ -10,6 +10,8 @@ use chop_solver::{
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod sample;
+
 const SEATS: usize = 9;
 /// Hard limit before removing overlaps between seats.
 pub const MAX_DEALS: usize = 20_000_000;
