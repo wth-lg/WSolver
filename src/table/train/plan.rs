@@ -29,6 +29,7 @@ pub(super) struct Plan {
 }
 
 pub(super) struct Shape {
+    pub lanes: usize,
     count: Vec<[usize; COMBOS]>,
     width: [usize; MAX_SEATS],
     hands: usize,
@@ -89,10 +90,12 @@ pub(super) fn check(tree: &Tree, table: &Table, o: Options) -> Result<Shape, Str
         leaves as u128,
     );
     let t = o.max_iterations as u128;
-    let sweeps = t + if o.target_ticks.is_some() {
-        t.div_ceil(32)
+    let sweeps = if l == n {
+        1 // forced posts close betting
+    } else if o.target_ticks.is_some() {
+        t + t.div_ceil(32)
     } else {
-        1
+        t + 1
     };
     // Count settlement seat pairs, forward deal visits, and per-hand scans.
     let work = l * table.outcome_count() as u128 * s * s + sweeps * n * (d * s + 3 * h);
@@ -102,12 +105,19 @@ pub(super) fn check(tree: &Tree, table: &Table, o: Options) -> Result<Shape, Str
         ));
     }
     let workers = o.threads as u128;
-    let bytes = workers*(STACK as u128 + n*size_of::<Flow>() as u128)
-        + l*d*s*8 + d*((size_of::<World>()+size_of::<Deal>()) as u128+s*8)
-        + cells*(size_of::<Cell>() as u128+24) // policy plus two report vectors
-        + h*(size_of::<Job>() as u128+128) + rows*(size_of::<Hand>() as u128+128)
-        + n*((size_of::<Branch>()+size_of::<Decision>()) as u128+128)
-        + 256*1024; // combo map, small buffers and allocation allowance
+    // Avoid scheduling more hand batches than the forward pass can use.
+    let lanes = (n * d * s).div_ceil(2048).min(workers).min(h);
+    let scratch = workers * STACK as u128 + lanes * n * size_of::<Flow>() as u128;
+    let chance = l * d * s * 8 + d * ((size_of::<World>() + size_of::<Deal>()) as u128 + s * 8);
+    // Each cell has a policy and two reported f64 values. Allow for
+    // per-vector overhead, the combo map, and small fixed buffers.
+    let bytes = scratch
+        + chance
+        + cells * (size_of::<Cell>() as u128 + 24)
+        + h * (size_of::<Job>() as u128 + 128)
+        + rows * (size_of::<Hand>() as u128 + 128)
+        + n * ((size_of::<Branch>() + size_of::<Decision>()) as u128 + 128)
+        + 256 * 1024;
     if bytes > (o.max_memory_mb as u128) << 20 {
         return Err(format!(
             "estimated {bytes} bytes exceed the {} MiB trainer budget",
@@ -115,6 +125,7 @@ pub(super) fn check(tree: &Tree, table: &Table, o: Options) -> Result<Shape, Str
         ));
     }
     Ok(Shape {
+        lanes: lanes as usize,
         count,
         width,
         hands,

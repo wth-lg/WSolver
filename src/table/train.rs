@@ -28,7 +28,7 @@ pub struct Options {
     pub max_iterations: u32,
     /// Optional upper bound on mean gain in ticks. Check every 32 rounds and at the cap.
     pub target_ticks: Option<f64>,
-    /// Additional trainer storage in MiB, including payoff cache, scratch,
+    /// Additional storage budget (1–256 MiB), including payoff cache, scratch,
     /// worker stacks and reports. Excludes borrowed inputs and system overhead.
     pub max_memory_mb: usize,
 }
@@ -108,6 +108,8 @@ pub enum Unavailable {
 }
 
 impl Report {
+    /// Look up a reachable hand by tree index and native combo index.
+    /// The full decision list also retains rows with zero joint reach.
     pub fn hand(&self, node: usize, combo: u16) -> Result<&Hand, Unavailable> {
         let i = self
             .decisions
@@ -125,7 +127,9 @@ impl Report {
 }
 
 /// Train synchronously on prebuilt, seat-aligned inputs. Cancellation returns
-/// Ok(None) without issuing a report for an incomplete sweep.
+/// `Ok(None)` without issuing a report for an incomplete sweep. The work cap
+/// is 500 million estimated visits across settlement and all requested
+/// sweeps, including measurements. Narrow the menus or ranges if rejected.
 pub fn solve(
     tree: &Tree,
     table: &Table,
@@ -136,6 +140,7 @@ pub fn solve(
         return Ok(None);
     }
     let shape = plan::check(tree, table, options)?;
+    let lanes = shape.lanes;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(options.threads)
         .stack_size(plan::STACK)
@@ -144,8 +149,7 @@ pub fn solve(
     Ok(pool.install(|| {
         let (plan, mut jobs) = Plan::new(tree, table, shape, cancel)?;
         let mut policy = vec![0.; jobs.iter().map(|job| job.cells.len()).sum()];
-        let mut scratch =
-            vec![vec![Flow::default(); tree.node_count()]; options.threads.min(jobs.len())];
+        let mut scratch = vec![vec![Flow::default(); tree.node_count()]; lanes];
         let mut iterations = 0;
         loop {
             if !plan.branches.is_empty() {
