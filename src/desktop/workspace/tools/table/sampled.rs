@@ -1,4 +1,5 @@
 //! Chip strategies from fresh chance batches. Keep the native report and its tree together.
+mod evaluation;
 mod view;
 
 use super::{
@@ -7,6 +8,7 @@ use super::{
 };
 use crate::desktop::paint::*;
 use eframe::egui::*;
+use std::sync::Arc;
 use wsolver::table::{
     Action, Game, MAX_SEATS, Tree,
     deals::sample::MAX_BATCH,
@@ -51,8 +53,9 @@ pub(super) struct Wide {
 
 struct Profile {
     game: Game,
-    tree: Tree,
-    report: Report,
+    tree: Arc<Tree>,
+    report: Arc<Report>,
+    evaluation: evaluation::Panel,
     line: Vec<(usize, Action)>,
     selected: [usize; MAX_SEATS],
     search: String,
@@ -108,9 +111,10 @@ impl Wide {
             let report =
                 sampled::solve(&tree, &draft.ranges(), options, cancel)?.ok_or("Stopped")?;
             Ok(Profile {
+                evaluation: evaluation::Panel::new(game.stacks.len()),
                 game,
-                tree,
-                report,
+                tree: Arc::new(tree),
+                report: Arc::new(report),
                 line: Vec::new(),
                 selected: [0; MAX_SEATS],
                 search: String::new(),
@@ -126,7 +130,19 @@ impl Wide {
         if matches!(self.screen, Screen::First) {
             self.screen = self.train();
         }
-        if self.screen.running(ui, row, area, "Training sample…") {
+        if self.screen.running(
+            ui,
+            row,
+            area,
+            "Training sample…",
+            "Checking deals and training the table",
+        ) {
+            return false;
+        }
+        if let Screen::Ready(profile) = &mut self.screen
+            && profile.evaluation.open
+        {
+            profile.evaluate(ui, row, area, gap);
             return false;
         }
         self.editing |= matches!(self.screen, Screen::Error(_));
@@ -168,7 +184,13 @@ impl Wide {
                 ui.ctx().request_discard("Train sample");
             }
         } else if let Screen::Ready(profile) = &mut self.screen {
-            if button(ui, end, "Edit setup", Some(MINT)) {
+            let check = end.translate(vec2(-132., 0.));
+            if button(ui, check, "Evaluate", Some(MINT)) {
+                profile.open_evaluation();
+                ui.ctx().request_discard("Evaluate sampled strategies");
+                return false;
+            }
+            if button(ui, end, "Edit setup", None) {
                 self.editing = true;
                 ui.ctx().request_discard("Edit sampled table");
             }
