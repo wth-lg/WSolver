@@ -1,0 +1,177 @@
+//! Chip strategies from fresh chance batches. Keep the native report and its tree together.
+mod view;
+
+use super::{
+    Screen,
+    setup::{Draft, Training},
+};
+use crate::desktop::paint::*;
+use eframe::egui::*;
+use wsolver::table::{
+    Action, Game, MAX_SEATS, Tree,
+    deals::sample::MAX_BATCH,
+    sampled::{self, Options, Report},
+};
+
+pub(super) struct Budget {
+    pub batches: String,
+    pub size: String,
+    pub seed: String,
+}
+
+impl Budget {
+    fn options(&self) -> Result<Options, String> {
+        let parse =
+            |s: &str, limit: usize| s.trim().parse().ok().filter(|n| (1..=limit).contains(n));
+        let batches = parse(&self.batches, 100_000).ok_or("Choose 1 to 100,000 batches.")?;
+        let batch_size =
+            parse(&self.size, MAX_BATCH).ok_or("Choose 1 to 65,536 tries per batch.")?;
+        if batches * batch_size > 20_000_000 {
+            return Err("Over 20 million tries. Reduce batches or tries per batch.".into());
+        }
+        let message = "Use a nonnegative 64-bit integer for the seed.";
+        let seed = self.seed.trim().parse().map_err(|_| message)?;
+        Ok(Options {
+            seed,
+            batches: batches as u32,
+            batch_size,
+            ..Default::default()
+        })
+    }
+}
+
+pub(super) struct Wide {
+    draft: Draft,
+    budget: Budget,
+    screen: Screen<Profile>,
+    editing: bool,
+}
+
+struct Profile {
+    game: Game,
+    tree: Tree,
+    report: Report,
+    line: Vec<(usize, Action)>,
+    selected: [usize; MAX_SEATS],
+    search: String,
+}
+
+impl Default for Wide {
+    fn default() -> Self {
+        Self::example(true, false)
+    }
+}
+
+impl Drop for Wide {
+    fn drop(&mut self) {
+        self.screen.stop();
+    }
+}
+
+impl Wide {
+    fn example(three: bool, editing: bool) -> Self {
+        Self {
+            draft: if three {
+                Draft::wide()
+            } else {
+                Draft::preset(0)
+            },
+            budget: Budget {
+                batches: if three { "100" } else { "1000" }.into(),
+                size: "512".into(),
+                seed: "42".into(),
+            },
+            screen: if editing {
+                Screen::Edited
+            } else {
+                Screen::First
+            },
+            editing,
+        }
+    }
+
+    fn train(&self) -> Screen<Profile> {
+        let b = &self.budget;
+        if self.draft.too_long() || [&b.seed, &b.batches, &b.size].iter().any(|s| s.len() > 512) {
+            return Screen::Error("Use up to 16 KiB per range and 512 bytes per setting.".into());
+        }
+        let options = match b.options() {
+            Ok(options) => options,
+            Err(error) => return Screen::Error(error),
+        };
+        let draft = self.draft.clone();
+        Screen::launch(move |cancel| {
+            let game = draft.game()?;
+            let tree = Tree::new(&game, 4096)?;
+            let report =
+                sampled::solve(&tree, &draft.ranges(), options, cancel)?.ok_or("Stopped")?;
+            Ok(Profile {
+                game,
+                tree,
+                report,
+                line: Vec::new(),
+                selected: [0; MAX_SEATS],
+                search: String::new(),
+            })
+        })
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect, gap: f32) -> bool {
+        let scope = UiBuilder::new()
+            .id_salt("wide table")
+            .max_rect(ui.max_rect());
+        let ui = &mut ui.new_child(scope);
+        if matches!(self.screen, Screen::First) {
+            self.screen = self.train();
+        }
+        if self.screen.running(ui, row, area, "Training sample…") {
+            return false;
+        }
+        self.editing |= matches!(self.screen, Screen::Error(_));
+        let tile = |dx, w| rect(row.left() + dx, row.top(), w, row.height());
+        if button(ui, tile(0., 122.), "Exact table", None) {
+            return true;
+        }
+        for (three, dx, name) in [(true, 150., "Three seats"), (false, 282., "Heads-up")] {
+            let active = self.draft.preset == Some(usize::from(three));
+            if button(ui, tile(dx, 124.), name, active.then_some(BLUE)) {
+                *self = Self::example(three, self.editing);
+                ui.ctx().request_discard("Load sampled example");
+                return false;
+            }
+        }
+        let note = "Sampled chips   ·   Check down after preflop";
+        label(ui, pos2(row.left() + 432., row.center().y), note, 15., TEXT);
+        let end = row.with_min_x(row.right() - 124.);
+        if self.editing {
+            if matches!(self.screen, Screen::Ready(_)) && button(ui, end, "Back to study", None) {
+                self.editing = false;
+                ui.ctx().request_discard("Resume sample");
+                return false;
+            }
+            let error = if let Screen::Error(e) = &self.screen {
+                Some(e.as_str())
+            } else {
+                None
+            };
+            let training = Training::Sampled(&mut self.budget);
+            let (changed, run) = self.draft.edit(ui, area, gap, error, training);
+            if changed {
+                self.draft.preset = None;
+                self.screen = Screen::Edited;
+            }
+            if run {
+                self.screen = Screen::First;
+                self.editing = false;
+                ui.ctx().request_discard("Train sample");
+            }
+        } else if let Screen::Ready(profile) = &mut self.screen {
+            if button(ui, end, "Edit setup", Some(MINT)) {
+                self.editing = true;
+                ui.ctx().request_discard("Edit sampled table");
+            }
+            profile.show(ui, area, gap);
+        }
+        false
+    }
+}
