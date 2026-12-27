@@ -5,6 +5,7 @@ mod explain;
 mod lock;
 mod path;
 mod practice;
+mod table;
 use super::{
     library::Lesson,
     model::{Decision, Hand, Study, chips, class, display_chips},
@@ -26,6 +27,7 @@ pub struct Session {
     node: usize,
     lesson: Option<&'static Lesson>,
     selected: usize,
+    show_table: bool,
     practice: Practice,
     experiment: lock::Lab,
     explanation: Option<explain::Explanation>,
@@ -42,6 +44,7 @@ impl Session {
             study,
             node,
             lesson,
+            show_table: lesson.is_some(),
             selected,
             practice: Practice::default(),
             experiment: lock::Lab::default(),
@@ -136,8 +139,18 @@ impl Session {
         let matrix = r
             .with_min_y(r.top() + if extra_row { 176. } else { 126. })
             .with_max_y(r.bottom() - if extra_row { 92. } else { 68. });
-        let selected = node.hands[self.selected].cell();
-        if let Some(index) = hand_grid(ui, matrix, node, selected) {
+        let before = self.selected;
+        table::controls(
+            ui,
+            matrix,
+            &mut self.show_table,
+            &mut self.selected,
+            node.hands.len(),
+        );
+        let body = matrix.with_min_y(matrix.top() + 42.);
+        if !self.show_table
+            && let Some(index) = hand_grid(ui, body, node, node.hands[self.selected].cell())
+        {
             self.selected = index;
         }
         legend(ui, r.with_min_y(matrix.bottom() + 14.), node);
@@ -148,6 +161,12 @@ impl Session {
             &mut self.selected,
             self.lesson.filter(|_| self.node == self.study.entry),
         );
+        if before != self.selected {
+            ui.ctx().request_discard("Update hand selection");
+        }
+        if self.show_table {
+            table::draw(ui, body, self);
+        }
         if reporting {
             if self.picker.is_none() {
                 right(
@@ -383,7 +402,7 @@ fn details(
             6,
             if active {
                 MINT
-            } else if response.hovered() {
+            } else if response.hovered() || response.has_focus() {
                 MUTED
             } else {
                 LINE
