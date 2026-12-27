@@ -1,54 +1,59 @@
 # WSolver
 
-Study heads-up no-limit hold'em on your Mac. WSolver solves the opening
-river example locally, then lets you try a decision against the same
-strategy. The app needs no account or network connection.
+[Download WSolver for Apple Silicon](https://github.com/wth-lg/WSolver/releases).
+Choose the Apple Silicon app ZIP under **Assets**, unzip it in Finder and open
+**WSolver.app**. You can study and practice offline without Rust or an account.
 
-## Open the app
+- **Study** and **Practice** solve heads-up no-limit Hold’em spots on the
+  flop, turn or river. **Library** holds lessons and your saved decisions.
+- **Equity** compares two weighted Hold’em or four-card Omaha high ranges at showdown.
+- [Local tools](docs/local-tools.md) cover hand histories in the app’s command
+  line and Rust examples for runout reports, Omaha river play and tournament prizes.
 
-From this checkout, use Rust 1.95 or later and the macOS command line tools.
+## Try a bluff catcher
 
-```sh
-export PATH="$HOME/.cargo/bin:$PATH"
-scripts/bundle-mac.sh
-open target/WSolver.app
-```
+1. Open **Library** → **Catch a bluff**. You have queens and face a bet of
+   10 big blinds (bb) into 10 bb. You beat a bluff but lose to three kings.
+2. Choose **Practice** and decide whether to call or fold. Compare the
+   expected payoff (EV) of both actions. EV loss is the difference between
+   the best action and your choice. Here, either choice should cost very little.
+3. **Next hand** hides the answer again. Return to **Study** to inspect
+   the strategy. Other lessons cover a mixed river strategy, a turn draw
+   and a short-stack flop.
 
-For a terminal launch, run `cargo run --release --locked` without arguments.
-The bundle contains the same executable and a Dock icon. It can run outside
-the checkout. The local build script leaves release signing and notarization
-to the distributor.
+## Follow a decision and save it
 
-## Try a decision
-
-1. Choose **After check** to play in position, or **Facing 6 bb** to
-   respond to a half-pot bet. A big blind (bb) is the unit for all amounts.
-2. Select a colored hand, then a specific pair of cards. Each split shows
-   how often the solver takes each action. The grid and legend weight live
-   combos by the acting player's reach. The table shows the exact combo's
-   expected payoff (EV) from the start of the spot.
-3. Choose **Practice** and pick an action. EV loss is the best
-   action EV minus the EV of your choice. A rare action can cost very
-   little. **Next hand** keeps the same decision and hides the answer again.
-   Choose **Study** to return to the grid.
-
-## Open a lesson or save a spot
-
-In **Library**, open **Catch a bluff** to face a pot-sized river bet with
-queens. Compare calling with folding, then try **Practice**. The other
-lessons cover a mixed river strategy, a turn draw and a short-stack flop.
-WSolver calculates each lesson on your Mac when you open it.
+Open **Library** → **Read a split** for the opening river. Choose **Check**,
+then **Bet 6 bb**. The first player now faces a 6 bb call with 18 bb in
+the pot. Select a colored square, then a specific pair of cards to compare
+action frequencies and EVs from the start of the spot. The grid weights
+hands by how often the acting player reaches this decision. Actions that
+end the street show the outcome.
 
 Choose **Save spot** in Study or Practice, enter a unique name and press
-Return. WSolver saves the board, pot, effective stack, both range texts,
-bet sizes, thread count and target gap. In **Library**, search saved spots
-by name or board and choose **Open** to solve again. **Delete** asks for
-confirmation. **Refresh** picks up changes from another window.
+Return. WSolver saves the board, pot, effective stack, ranges, bet sizes,
+thread count, target gap and actions so far. It omits practice answers and
+solver results. Choose **River start** to go back.
 
-The local file is `~/Library/Application Support/WSolver/spots.json`.
-It contains only names and setup inputs. If WSolver cannot read the file,
-it leaves it unchanged. Restore a valid copy and choose **Refresh**.
-You can keep using the guided spots while the file is unavailable.
+In **Library**, search by name or board and choose **Open** to solve again
+at the saved decision. If the line is unavailable, **Solve from start**
+keeps the settings and returns to the first decision. Editing the setup
+also clears the line.
+
+Alpha 4 reads alpha 3 archives. Older versions may reject the archive once
+you save a decision beyond the start. Back up
+`~/Library/Application Support/WSolver/spots.json` before switching versions.
+If WSolver cannot read the file, it leaves it unchanged. Restore a valid copy
+and choose **Refresh**. Guided lessons remain available. **Delete** asks
+for confirmation.
+
+## Compare showdown equity
+
+Open **Equity** and choose **Use Study** to copy the Hold’em board and
+starting ranges. The actions you followed in Study do not narrow these
+ranges. Edit either seat and choose **Calculate equity**. Choose **Omaha 4**
+→ **Example** for a deal where each hand must use exactly two hole cards
+and three board cards. Each tie counts for half the pot. No betting is modeled.
 
 ## Set up a different spot
 
@@ -83,10 +88,27 @@ the starting pot. Click the gap to see iterations and estimated memory.
 A time or iteration limit means the target was missed.
 See the [poker research guide](docs/README.md) for background.
 
+## Build from source
+
+From this checkout, use Rust 1.95 or later and the macOS command line tools.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+scripts/bundle-mac.sh
+open target/WSolver.app
+```
+
+For a terminal launch, run `cargo run --release --locked` without arguments.
+The script bundles the same executable and a Dock icon, signs the app ad hoc
+and verifies the signature. Distribution signing and notarization are separate.
+For Cargo version `0.1.0-alpha.4`, the bundle shows version `0.1.0` and build `4`.
+The app stays at `target/WSolver.app` even if you set `CARGO_TARGET_DIR`.
+The commands below assume the default Cargo output directory.
+
 ## Run the command-line demo
 
 ```sh
-cargo run --release -- demo
+cargo run --release --locked -- demo
 ```
 
 Who should bluff into a 10 bb pot? In [the demo](examples/river.json), the

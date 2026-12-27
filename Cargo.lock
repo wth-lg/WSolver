@@ -2819,7 +2819,7 @@ dependencies = [
 
 [[package]]
 name = "wsolver"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "chop-solver",
  "eframe",

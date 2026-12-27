@@ -1,0 +1,402 @@
+use super::*;
+use history::{Action, Disclosure, Kind, review::Reason};
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Cursor {
+    pub street: usize,
+    pub action: usize,
+}
+
+impl Cursor {
+    pub fn at(d: &Decision) -> Self {
+        Self {
+            street: d.street as usize,
+            action: d.line.len(),
+        }
+    }
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    r: Rect,
+    hand: &Hand,
+    review: &Review,
+    cursor: Cursor,
+    reveal: &mut bool,
+) -> Cursor {
+    let frame = &hand.streets[cursor.street];
+    let current = frame.actions.get(cursor.action);
+    let x = r.left();
+    let y = r.top();
+    let w = r.width();
+    let mut next = cursor;
+    let choices = &review.decisions;
+    let index = choices.partition_point(|d| Cursor::at(d) < cursor);
+    let decision = choices.get(index).filter(|d| Cursor::at(d) == cursor);
+    let title = if decision.is_some() {
+        format!("Decision {} of {}", index + 1, choices.len())
+    } else {
+        "Hand replay".into()
+    };
+    heading(ui, pos2(x, y + 16.), title, 20., TEXT);
+    let previous = choices.iter().rev().find(|d| Cursor::at(d) < cursor);
+    let following = choices.iter().find(|d| Cursor::at(d) > cursor);
+    for (i, (name, d)) in [("Previous", previous), ("Next", following)]
+        .into_iter()
+        .enumerate()
+    {
+        let b = rect(r.right() - 153. + i as f32 * 80., y, 73., 32.);
+        if let Some(d) = d {
+            if button(ui, b, name, None) {
+                next = Cursor::at(d);
+            }
+        } else {
+            ui.painter().text(
+                b.center(),
+                Align2::CENTER_CENTER,
+                name,
+                bold(14.),
+                rgb(96, 114, 138),
+            );
+        }
+    }
+    let step = (w + 5.) / 4.;
+    for (i, name) in ["Preflop", "Flop", "Turn", "River"].into_iter().enumerate() {
+        let b = rect(x + i as f32 * step, y + 49., step - 5., 31.);
+        if i < hand.streets.len() {
+            if button(ui, b, name, (cursor.street == i).then_some(MINT)) {
+                next = choices
+                    .iter()
+                    .find(|d| d.street as usize == i)
+                    .map(Cursor::at)
+                    .unwrap_or(Cursor {
+                        street: i,
+                        action: 0,
+                    });
+            }
+        } else {
+            ui.painter().text(
+                b.center(),
+                Align2::CENTER_CENTER,
+                name,
+                bold(14.),
+                rgb(96, 114, 138),
+            );
+        }
+    }
+    let step = ((w - 18.) / 7.).min(65.);
+    let h = step * 1.24;
+    let hero_x = r.right() - step * 2. + 5.;
+    label(ui, pos2(x, y + 104.), "Board", 14., MUTED);
+    let street_setup = review.decisions.iter().find(|d| d.street == frame.street);
+    let role = street_setup
+        .map(|d| match d.hero {
+            history::review::Position::Ip => "You · IP",
+            history::review::Position::Oop => "You · OOP",
+        })
+        .unwrap_or("Your cards");
+    label(ui, pos2(hero_x, y + 104.), role, 14., MUTED);
+    let hole = hero_cards(hand);
+    for i in 0..7 {
+        let (left, c) = if i < 5 {
+            (
+                x + i as f32 * step,
+                frame.board.get(i).and_then(|s| parse_card(s).ok()),
+            )
+        } else {
+            (hero_x + (i - 5) as f32 * step, hole.map(|pair| pair[i - 5]))
+        };
+        let b = rect(left, y + 120., step - 5., h);
+        if let Some(c) = c {
+            card(ui, b, c);
+        } else {
+            ui.painter().rect_filled(b, 7, WELL);
+            outline(ui, b, 7, LINE);
+        }
+    }
+    let y = y + 138. + h;
+    let pot = current.map_or(frame.pot_start, |a| a.pot_before);
+    let price = current.and_then(|a| a.to_call);
+    let bb = |cents: i64| chips(cents as f32 / hand.big_blind as f32);
+    let stats = [
+        ("Pot before", Some(bb(pot))),
+        ("To call", price.map(bb)),
+        (
+            "Effective stack",
+            street_setup.map(|d| chips(d.stack_start_bb as f32)),
+        ),
+    ];
+    ui.painter().rect_filled(rect(x, y, w, 64.), 9, WELL);
+    for (i, (name, value)) in stats.into_iter().enumerate() {
+        let p = pos2(x + 11. + i as f32 * w / 3., y + 17.);
+        label(ui, p, name, 13., MUTED);
+        heading(
+            ui,
+            p + vec2(0., 26.),
+            value.map_or("—".into(), |n| format!("{n} bb")),
+            17.,
+            if i == 0 { MINT } else { TEXT },
+        );
+    }
+    ui.interact(rect(x,y,w,64.), ui.make_persistent_id("street stats"), Sense::hover())
+        .on_hover_text(format!("Amounts in big blinds. Effective stack is the smaller stack at street start.\nPot at street start ${:.2} · Pot before this action ${:.2}", frame.pot_start as f64 / 100.,pot as f64 / 100.));
+    let y = y + 88.;
+    heading(
+        ui,
+        pos2(x, y),
+        format!("{:?} actions", frame.street),
+        16.,
+        TEXT,
+    );
+    right(ui, pos2(r.right(), y), "Pot after · bb", 13., MUTED);
+    let list = r.with_min_y(y + 18.).with_max_y(r.bottom() - 57.);
+    if frame.actions.is_empty() {
+        paragraph(ui, list, "All-in runout. Betting is complete.", MUTED);
+    } else {
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("timeline", cursor.street))
+                .max_rect(list),
+        );
+        child.shrink_clip_rect(list);
+        ScrollArea::vertical().stick_to_bottom(true).show_rows(
+            &mut child,
+            35.,
+            cursor.action + 1,
+            |ui, rows| {
+                for i in rows {
+                    let a = &frame.actions[i];
+                    let (_, row) = ui.allocate_space(vec2(list.width() - 8., 35.));
+                    let b = hit(ui, row, ("action", i));
+                    let active = i == cursor.action;
+                    if b.clicked() {
+                        next.action = i;
+                    }
+                    if active || b.hovered() {
+                        ui.painter().rect_filled(
+                            row,
+                            7,
+                            if active { rgb(29, 59, 65) } else { WELL },
+                        );
+                    }
+                    let player = hand.players.iter().find(|p| p.seat == a.seat).unwrap();
+                    let mine = Some(a.seat) == hand.hero;
+                    let col = if mine { MINT } else { TEXT };
+                    let c = row.center().y;
+                    let start = row.left() + 9.;
+                    fit(
+                        ui,
+                        rect(start, row.top(), w * 0.28 - 10., row.height()),
+                        if mine { "You" } else { &player.name },
+                        14.,
+                        col,
+                    );
+                    let text = describe(a, hand.big_blind);
+                    fit(
+                        ui,
+                        rect(x + w * 0.29, row.top(), w * 0.51, row.height()),
+                        &text,
+                        14.,
+                        col,
+                    );
+                    right(ui, pos2(row.right() - 6., c), bb(a.pot_after), 14., col);
+                    b.on_hover_text(format!(
+                        "Seat {} · {} · {}\nPot ${:.2} → ${:.2}",
+                        a.seat,
+                        player.name,
+                        text,
+                        a.pot_before as f64 / 100.,
+                        a.pot_after as f64 / 100.
+                    ));
+                }
+            },
+        );
+    }
+    let y = r.bottom() - 37.;
+    if cursor != Cursor::default() && button(ui, rect(x, y, 68., 37.), "Back", None) {
+        if cursor.action > 0 {
+            next.action -= 1;
+        } else {
+            next.street -= 1;
+            next.action = hand.streets[next.street].actions.len().saturating_sub(1);
+        }
+    }
+    if (cursor.action + 1 < frame.actions.len() || cursor.street + 1 < hand.streets.len())
+        && button(ui, rect(x + 75., y, 105., 37.), "Step forward", None)
+    {
+        if cursor.action + 1 < frame.actions.len() {
+            next.action += 1;
+        } else {
+            next.street += 1;
+            next.action = 0;
+        }
+    }
+    if button(
+        ui,
+        rect(r.right() - 123., y, 123., 37.),
+        "Reveal result",
+        None,
+    ) {
+        *reveal = true;
+    }
+    if *reveal {
+        *reveal = !settlement(ui.ctx(), hand);
+    }
+    next
+}
+
+pub(super) fn describe(a: &Action, blind: i64) -> String {
+    let bb = |n: i64| chips(n as f32 / blind as f32);
+    let amount = format!("{} bb", bb(a.amount.abs()));
+    let mut text = match a.kind {
+        Kind::SmallBlind => format!("Small blind {amount}"),
+        Kind::BigBlind => format!("Big blind {amount}"),
+        Kind::Bet => format!("Bet {amount}"),
+        Kind::Call => format!("Call {amount}"),
+        Kind::Raise { to } => format!("Raise to {} bb", bb(to)),
+        Kind::Fold => "Fold".into(),
+        Kind::Check => "Check".into(),
+        Kind::Return => format!("Return {amount}"),
+    };
+    if a.all_in {
+        text.push_str(" · all-in");
+    }
+    text
+}
+
+pub(super) fn seats(
+    ui: &mut Ui,
+    r: Rect,
+    hand: &Hand,
+    frame: &history::Frame,
+    reason: Option<Reason>,
+) {
+    let message = match reason {
+        _ if frame.actions.is_empty() => {
+            "Betting is complete. Step through the board or reveal the result."
+        }
+        Some(Reason::NoPostflop) => {
+            "This hand ended preflop. Choose a hand that reached the flop to grade a decision."
+        }
+        Some(Reason::NoDealtHero) => "The history has no dealt hero cards to grade.",
+        Some(Reason::HeroFolded) => "You folded before this street.",
+        Some(Reason::MultiwayAtStreetStart) => {
+            "More than two players started this street. Only heads-up decisions can be graded."
+        }
+        Some(Reason::EffectiveAllIn) => "Grading all-ins requires two dealt players.",
+        Some(Reason::MissingPrice) => "The recorded price is missing.",
+        Some(Reason::RaiseLimit) => "This sequence exceeds the raise limit.",
+        None if frame.street == Street::Preflop => {
+            "Grading starts on the flop. Next jumps to your next heads-up decision."
+        }
+        None => "Choose one of your heads-up actions to analyze it.",
+    };
+    paragraph(ui, r, message, MUTED);
+    let x = r.left();
+    let y = r.top() + 95.;
+    heading(ui, pos2(x, y), "Starting stacks", 16., TEXT);
+    right(
+        ui,
+        pos2(r.right(), y),
+        format!("Button · Seat {}", hand.button),
+        13.,
+        MUTED,
+    );
+    for (i, player) in hand.players.iter().enumerate() {
+        let y = y + 36. + 34. * i as f32;
+        let mine = Some(player.seat) == hand.hero;
+        let color = if mine { MINT } else { TEXT };
+        let seat = format!(
+            "{}  ·  {}{}",
+            player.seat,
+            if mine { "You · " } else { "" },
+            player.name
+        );
+        fit(
+            ui,
+            rect(x, y - 13., r.width() - 105., 26.),
+            &seat,
+            14.,
+            color,
+        );
+        right(
+            ui,
+            pos2(r.right(), y),
+            format!("${:.2}", player.stack as f64 / 100.),
+            14.,
+            color,
+        );
+    }
+}
+
+fn settlement(ctx: &Context, hand: &Hand) -> bool {
+    let modal = Modal::new(Id::unique("hand result"))
+        .frame(Frame::new().fill(PANEL).inner_margin(22).corner_radius(14))
+        .show(ctx, |ui| {
+            let (_, r) = ui.allocate_space(vec2(440., 190. + hand.players.len() as f32 * 31.));
+            let p = r.min;
+            heading(ui, p + vec2(0., 12.), "Hand result", 21., TEXT);
+            right(
+                ui,
+                r.right_top() + vec2(0., 12.),
+                format!(
+                    "Pot ${:.2}  ·  Rake ${:.2}",
+                    hand.total_pot as f64 / 100.,
+                    hand.rake as f64 / 100.
+                ),
+                14.,
+                MUTED,
+            );
+            for (i, s) in hand.streets.last().unwrap().board.iter().enumerate() {
+                card(
+                    ui,
+                    rect(p.x + i as f32 * 43., p.y + 42., 37., 50.),
+                    parse_card(s).unwrap(),
+                );
+            }
+            for (i, player) in hand.players.iter().enumerate() {
+                let y = p.y + 121. + i as f32 * 31.;
+                let mine = Some(player.seat) == hand.hero;
+                fit(
+                    ui,
+                    rect(p.x, y - 14., 180., 28.),
+                    &player.name,
+                    15.,
+                    if mine { MINT } else { TEXT },
+                );
+                if let Some([a, b]) = &player.cards
+                    && (mine || player.disclosure == Disclosure::Shown)
+                {
+                    combo(
+                        ui,
+                        rect(p.x + 200., y - 14., 60., 28.),
+                        [parse_card(a).unwrap(), parse_card(b).unwrap()],
+                    );
+                }
+                let result = if player.collected > 0 {
+                    format!("Collected ${:.2}", player.collected as f64 / 100.)
+                } else if player.folded_on.is_some() {
+                    "Folded".into()
+                } else {
+                    "No payout".into()
+                };
+                right(ui, pos2(r.right(), y), result, 14., TEXT);
+            }
+            if let Some(net) = hand.hero_net {
+                heading(
+                    ui,
+                    r.left_bottom() - vec2(0., 17.),
+                    format!("Your net  {:+.2} USD", net as f64 / 100.),
+                    16.,
+                    MINT,
+                );
+            }
+            button(
+                ui,
+                rect(r.right() - 110., r.bottom() - 35., 110., 35.),
+                "Close",
+                None,
+            )
+        });
+    modal.inner || modal.should_close()
+}
