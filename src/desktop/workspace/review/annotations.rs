@@ -1,12 +1,12 @@
-//! Private to this loaded list. Source row indices distinguish even identical hand IDs.
+//! Working marks belong to the loaded list. Source row indices distinguish even identical hand IDs.
 use super::*;
 use std::collections::HashMap;
 
-const NOTE: usize = 240;
-const NAME: usize = 18;
-const TAG_LIMIT: usize = 8; // Two presets and six custom tags fit at the minimum height.
+pub(super) const NOTE: usize = 240;
+pub(super) const NAME: usize = 18;
+pub(super) const TAG_LIMIT: usize = 8; // Two presets and six custom tags fit at the minimum height.
 const FULL: &str = "Six custom tags in use. Remove one from its last hand first.";
-const COLORS: [(Color32, &str); 4] = [
+pub(super) const COLORS: [(Color32, &str); 4] = [
     (BLUE, "Blue"),
     (MINT, "Mint"),
     (GOLD, "Gold"),
@@ -17,6 +17,19 @@ const COLORS: [(Color32, &str); 4] = [
 pub(super) struct Tag {
     pub name: String,
     pub color: Color32,
+}
+
+pub(super) fn presets() -> Vec<Tag> {
+    vec![
+        Tag {
+            name: "Revisit".into(),
+            color: GOLD,
+        },
+        Tag {
+            name: "Bluff catcher".into(),
+            color: BLUE,
+        },
+    ]
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -80,16 +93,7 @@ impl Table {
         let book = &self.filter.marks;
         let mark = book.rows.get(&self.selected);
         if button(ui, r, "Notes & tags", mark.map(|_| MINT)) {
-            let mut choices = vec![
-                Tag {
-                    name: "Revisit".into(),
-                    color: GOLD,
-                },
-                Tag {
-                    name: "Bluff catcher".into(),
-                    color: BLUE,
-                },
-            ];
+            let mut choices = presets();
             for tag in &book.tags {
                 if !choices.contains(tag) {
                     choices.push(tag.clone());

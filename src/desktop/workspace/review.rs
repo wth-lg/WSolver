@@ -37,6 +37,7 @@ enum Source {
 
 pub struct Table {
     source: Source,
+    text: String,
     hands: Arc<[Record]>,
     queue: session::Queue,
     results: Option<results::Results>,
@@ -54,6 +55,7 @@ impl Table {
     pub fn new() -> Self {
         let mut table = Self {
             source: Source::Examples,
+            text: String::new(),
             hands: Arc::default(),
             queue: session::Queue::default(),
             results: None,
@@ -80,6 +82,7 @@ impl Table {
 
     fn replace(&mut self, source: Source, text: &str) {
         self.source = source;
+        self.text = text.to_owned();
         self.queue.reset();
         self.hands = history::replay(text).into();
         self.filter = filter::Filter::load(&self.hands);
