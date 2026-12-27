@@ -10,7 +10,7 @@ in **Practice**. WSolver runs offline on your Mac without an account.
 
 Under **Assets**, choose the Apple Silicon app ZIP. Unzip it in Finder and
 open **WSolver.app**. Keep **examples** and **docs** beside the app.
-This guide covers 0.4.0. For an earlier download, use the guide in its ZIP.
+This guide covers 0.5.0. For an earlier download, use the guide in its ZIP.
 
 The app is signed ad hoc, without an Apple Developer ID or notarization.
 macOS may block the first launch.
@@ -23,11 +23,11 @@ macOS may block the first launch.
 2. Choose **How to read Study → Solve in Study**. The percentage beside
    **Call 10** shows how often the model calls. It calls about half the
    time even though it needs to win only one call in three.
-3. In **Practice**, choose **Fold** or **Call 10**. The actions differ
-   by less than 0.01 bb in expected value (EV), so both get **Close**.
-   EV loss is the average payoff you give up in this model. Only solves
-   that meet the target count toward your grade. Press Space or Return
-   to deal again.
+3. Open **Practice → Drill → This decision**. Leave **5** questions
+   selected and choose **Start drill**. Try **Fold** and **Call 10**.
+   Both score **Close** because their expected values (EVs) differ by
+   less than 0.01 bb. Choose **Next question** between answers and
+   **See results** after the fifth to review your [drill](docs/local-tools.md#practice-a-decision).
 
 To skip the lesson, choose **Resume Study** on **Home**.
 [Set up a hand](docs/local-tools.md#set-up-a-different-spot) or
@@ -35,14 +35,13 @@ To skip the lesson, choose **Resume Study** on **Home**.
 **Save spot** stores the setup and line of play in **Library**. Opening
 the spot solves it again.
 
-![Queens facing a 10 bb call in the WSolver 0.3.0 lesson](https://github.com/wth-lg/WSolver/releases/download/v0.3.0/Lesson.png)
+![Queens facing a 10 bb bet in WSolver 0.4.0 Practice](https://github.com/wth-lg/WSolver/releases/download/v0.4.0/Practice.png)
 
-## Try another question
+## Try another hand
 
-- [How can one ace change a call?](docs/local-tools.md#compare-ranges) Try **Study → Compare ranges**.
-- [How can you win big blinds but lose dollars?](docs/local-tools.md#read-recorded-results) Open **Review → Results**.
-- [Who acts after two checks?](docs/local-tools.md#follow-three-players) Follow a **Three-way** hand in **Tools**.
-- [How often should you bluff with high card?](docs/local-tools.md#price-an-omaha-bluff) Try **Tools → Omaha river**.
+- **Review → Session** · [Retry a river fold](docs/local-tools.md#review-a-session) with pocket eights.
+- **Equity → Multiway** · [Estimate three players’ pot shares](docs/local-tools.md#sample-wide-ranges) before the flop.
+- **Tools → Table** · [Try a shove](docs/local-tools.md#play-a-preflop-table) and see how often kings call.
 
 ## Build from source
 
@@ -57,8 +56,8 @@ open target/WSolver.app
 For a terminal launch, run `cargo run --release --locked` without arguments.
 The script bundles the same executable and a Dock icon, signs the app ad hoc
 and verifies the signature. Distribution signing and notarization are separate.
-The bundle uses the stable Cargo version (`0.4.0`) and a separate positive
-integer build number (`8`) from `[package.metadata.macos]` in Cargo.toml.
+The bundle uses the stable Cargo version (`0.5.0`) and a separate positive
+integer build number (`9`) from `[package.metadata.macos]` in Cargo.toml.
 The app stays at `target/WSolver.app` even if you set `CARGO_TARGET_DIR`.
 The commands below assume the default Cargo output directory.
 
