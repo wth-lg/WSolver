@@ -93,7 +93,7 @@ impl Cells<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct Walk<'a> {
+struct Walk<'a, const SHARED: bool> {
     threads: usize,
     hero: usize,
     pass: Pass,
@@ -113,7 +113,21 @@ impl Trainer {
         pass: Pass,
         cancel: &AtomicBool,
     ) -> Result<(f64, f64), &'static str> {
-        let mut walk = Walk {
+        if self.sharing.is_some() {
+            self.traverse::<true>(hero, pass, cancel)
+        } else {
+            self.traverse::<false>(hero, pass, cancel)
+        }
+    }
+
+    // Specialize once per pass so physical decisions pay no cursor lookup.
+    fn traverse<const SHARED: bool>(
+        &mut self,
+        hero: usize,
+        pass: Pass,
+        cancel: &AtomicBool,
+    ) -> Result<(f64, f64), &'static str> {
+        let mut walk = Walk::<SHARED> {
             threads: self.layout.tree().spot().threads,
             hero,
             pass,
@@ -141,9 +155,13 @@ impl Trainer {
     }
 }
 
-impl Walk<'_> {
+impl<'a, const SHARED: bool> Walk<'a, SHARED> {
+    fn frame(&self) -> Option<Cursor<'a>> {
+        if SHARED { self.cursor } else { None }
+    }
+
     fn cells(&self, id: usize) -> usize {
-        self.cursor.map_or(self.nodes[id].cells, |c| c.cells(id))
+        self.frame().map_or(self.nodes[id].cells, |c| c.cells(id))
     }
 
     // out is a counterfactual value per hero hand. The scalar return is
@@ -191,7 +209,7 @@ impl Walk<'_> {
                     reach[0].len() + reach[1].len(),
                 ) {
                     gain = self.parallel(id, edges, reach, cells, out, work)?;
-                } else if let Some(parent) = self.cursor {
+                } else if let Some(parent) = self.frame() {
                     let (value, scratch) = work.split_at_mut(n);
                     for edge in parent.edges(id) {
                         let (branch, tail) = cells.split(edge.span.len());
@@ -331,7 +349,7 @@ impl Walk<'_> {
         out: &mut [f32],
         work: &mut [f32],
     ) -> Result<f64, &'static str> {
-        let count = self.cursor.map_or(edges.len(), |c| c.edges(id).len());
+        let count = self.frame().map_or(edges.len(), |c| c.edges(id).len());
         let mut gains = [0.; MAX_CARDS];
         let gains = &mut gains[..count];
         let (values, scratch) = work.split_at_mut(out.len() * count);
@@ -353,7 +371,7 @@ impl Walk<'_> {
         // Use the same order as the serial path regardless of task boundaries.
         let mut total = 0.;
         let results = values.chunks_exact(out.len()).zip(gains.iter());
-        if let Some(parent) = self.cursor {
+        if let Some(parent) = self.frame() {
             for (edge, (row, &gain)) in parent.edges(id).zip(results) {
                 total += restore(parent, id, self.hero, &edge, row, out) as f64 * gain;
             }
@@ -381,9 +399,9 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    fn run(
+    fn run<const SHARED: bool>(
         self,
-        mut walk: Walk<'_>,
+        mut walk: Walk<'_, SHARED>,
         id: usize,
         reach: [&[f32]; 2],
         jobs: usize,
@@ -392,7 +410,7 @@ impl Batch<'_> {
         let NodeKind::Chance { child, stride, .. } = walk.nodes[id].kind else {
             unreachable!()
         };
-        let parent = walk.cursor;
+        let parent = walk.frame();
         if jobs == 1 {
             let mut cells = self.cells;
             let mut reps = parent.map(|c| c.edges(id).skip(self.first));
