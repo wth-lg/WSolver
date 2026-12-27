@@ -1,4 +1,4 @@
-//! Review keeps the import in memory. Only a confirmed public setup leaves this page.
+//! A confirmed handoff sends the public setup and a one-time card selection to Study.
 mod filter;
 mod grading;
 mod import;
@@ -9,6 +9,7 @@ mod study;
 
 use crate::{
     desktop::{
+        Focus,
         model::{Setup, chips},
         paint::*,
     },
@@ -111,7 +112,7 @@ impl Table {
         gap: f32,
         bar: Rect,
         study_busy: bool,
-    ) -> Option<Setup> {
+    ) -> Option<(Setup, Focus)> {
         self.import(ui, bar);
         self.session(ui, bar);
         // A rejected drop opens the import dialog even with filters open.

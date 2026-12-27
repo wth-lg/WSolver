@@ -11,7 +11,7 @@ use history::{
 use wsolver::{Spot, navigation::Tree};
 
 pub(super) struct Offer {
-    setup: Result<Setup, String>,
+    transfer: Result<(Setup, Focus), String>,
     confirm: bool,
 }
 
@@ -21,18 +21,18 @@ impl Offer {
             return None;
         };
         Some(Self {
-            setup: translate(analysis, actions),
+            transfer: translate(analysis, actions),
             confirm: false,
         })
     }
 
-    pub fn show(&mut self, ui: &Ui, area: Rect, busy: bool) -> Option<Setup> {
+    pub fn show(&mut self, ui: &Ui, area: Rect, busy: bool) -> Option<(Setup, Focus)> {
         let link = rect(area.right() - 122., area.top() - 1., 122., 32.);
         if busy {
             right(ui, link.right_center(), "Study busy", 14., GOLD);
             return None;
         }
-        let title = if self.setup.is_ok() {
+        let title = if self.transfer.is_ok() {
             "Open in Study"
         } else {
             "Study unavailable"
@@ -49,11 +49,11 @@ impl Offer {
         modal.inner
     }
 
-    fn prompt(&self, ui: &mut Ui) -> Option<Setup> {
+    fn prompt(&self, ui: &mut Ui) -> Option<(Setup, Focus)> {
         let (_, r) = ui.allocate_space(vec2(452., 232.));
         let title = r.min + vec2(0., 13.);
         let y = r.bottom() - 38.;
-        let setup = match &self.setup {
+        let (setup, focus) = match &self.transfer {
             Err(reason) => {
                 heading(ui, title, "Study unavailable", 22., GOLD);
                 paragraph(
@@ -67,7 +67,7 @@ impl Offer {
                 }
                 return None;
             }
-            Ok(setup) => setup,
+            Ok(transfer) => transfer,
         };
         heading(ui, title, "Replace the current Study?", 22., TEXT);
         let summary = format!(
@@ -84,7 +84,7 @@ impl Offer {
         paragraph(
             ui,
             r.with_min_y(r.top() + 76.),
-            "Run a fresh local solve with both starting ranges and no rake. Study opens just before your move. Pick your hand in the grid, then its suits in Hand detail.\n\nUnsaved Study edits will be lost. Use Save spot in Study to keep the new setup or solution.",
+            "Run a fresh local solve with both starting ranges and no rake. Study opens just before your move with your exact cards selected.\n\nUnsaved Study edits will be lost. Use Save spot in Study to keep the new setup or solution.",
             MUTED,
         );
         if button(ui, rect(r.right() - 266., y, 106., 38.), "Cancel", None) {
@@ -96,13 +96,13 @@ impl Offer {
             "Replace Study",
             Some(MINT),
         )
-        .then(|| setup.clone())
+        .then(|| (setup.clone(), *focus))
     }
 }
 
 const UNSUPPORTED: &str = "Study can’t reproduce this decision with the same prices and settings.";
 
-fn translate(analysis: &Analysis, actions: &[ActionValue]) -> Result<Setup, String> {
+fn translate(analysis: &Analysis, actions: &[ActionValue]) -> Result<(Setup, Focus), String> {
     let d = &analysis.decision;
     let spot: Spot = serde_json::from_value(analysis.spot.clone()).map_err(|_| UNSUPPORTED)?;
     let lines = d.study_lines().ok_or(UNSUPPORTED)?;
@@ -176,7 +176,12 @@ fn translate(analysis: &Analysis, actions: &[ActionValue]) -> Result<Setup, Stri
     {
         return Err("The acting seat or action prices differ from the grade.".into());
     }
-    Ok(setup)
+    let [a, b] = &d.hero_cards;
+    let focus = Focus::Review {
+        player: node.player,
+        cards: [parse_card(a)?, parse_card(b)?],
+    };
+    Ok((setup, focus))
 }
 
 fn menus(source: &Tree, first: usize) -> Result<Menus, String> {
@@ -238,7 +243,7 @@ mod tests {
     fn open_before_the_fold_with_one_half_pot_bet() {
         let records = history::replay(EXAMPLES);
         let mut analysis = example().analyze(&records).unwrap();
-        let setup = Offer::new(&analysis).unwrap().setup.unwrap();
+        let (setup, _) = Offer::new(&analysis).unwrap().transfer.unwrap();
         assert_eq!(setup.line, ["check", "bet:9"]);
         let tree = setup.tree().unwrap();
         assert_eq!(tree.decision(&["check"]).unwrap().choices.len(), 2);
@@ -248,6 +253,6 @@ mod tests {
 
         // This extra raise changes the graded action columns.
         analysis.spot["river"]["raise_chips"] = serde_json::json!([22]);
-        assert!(Offer::new(&analysis).unwrap().setup.is_err());
+        assert!(Offer::new(&analysis).unwrap().transfer.is_err());
     }
 }
