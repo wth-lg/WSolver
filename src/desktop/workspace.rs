@@ -4,7 +4,7 @@ mod home;
 mod review;
 mod tools;
 
-use super::{Desk, Session, State, library, paint::*, saved::Shelf, solutions};
+use super::{Desk, Focus, Session, State, library, paint::*, saved::Shelf, solutions};
 use eframe::egui::*;
 use wsolver::Stop;
 
@@ -65,7 +65,7 @@ impl eframe::App for Desk {
                     ui.ctx().request_discard("Open workspace");
                 }
                 if library::first::show(ui, start, busy) {
-                    open = Some((library::CATCH.setup(), Some(&library::CATCH)));
+                    open = Some((library::CATCH.setup(), Some(Focus::Lesson(&library::CATCH))));
                 }
             }
             Page::Study | Page::Practice => self.spot_view(ui, body, gap),
@@ -80,7 +80,7 @@ impl eframe::App for Desk {
                     .review
                     .get_or_insert_with(review::Table::new)
                     .show(ui, body, gap, bar, busy || self.report.is_some())
-                    .map(|setup| (setup, None));
+                    .map(|(setup, focus)| (setup, Some(focus)));
             }
             Page::Equity => {
                 let copy = button(
@@ -109,14 +109,15 @@ impl eframe::App for Desk {
                         .show(ui, body, gap, &self.setup, busy || self.report.is_some())
                         .map(|setup| (setup, None));
                 } else {
-                    open = library::show(ui, body, &mut self.workspace.shelf, busy);
+                    open = library::show(ui, body, &mut self.workspace.shelf, busy)
+                        .map(|(setup, lesson)| (setup, lesson.map(Focus::Lesson)));
                 }
             }
         }
-        if let Some((setup, lesson)) = open {
+        if let Some((setup, focus)) = open {
             self.setup = setup;
             self.workspace.page = Page::Study;
-            self.start(ui.ctx(), lesson);
+            self.start(ui.ctx(), focus);
         }
         let study = match &self.state {
             State::Ready(session) => Some(&session.study),

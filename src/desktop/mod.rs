@@ -14,7 +14,6 @@ mod workspace;
 
 use editor::Editor;
 use eframe::egui::*;
-use library::Lesson;
 use model::Setup;
 use paint::*;
 use range::Seat;
@@ -23,7 +22,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use study::Session;
+use study::{Focus, Session};
 use workspace::Workspace;
 
 pub fn launch() -> eframe::Result {
@@ -44,7 +43,7 @@ pub fn launch() -> eframe::Result {
 enum State {
     Editing,
     Running {
-        lesson: Option<&'static Lesson>,
+        focus: Option<Focus>,
         started: Instant,
         input: Box<Setup>,
         rx: Receiver<Result<model::Study, String>>,
@@ -85,12 +84,12 @@ impl Desk {
         desk
     }
 
-    fn start(&mut self, ctx: &Context, lesson: Option<&'static Lesson>) {
+    fn start(&mut self, ctx: &Context, focus: Option<Focus>) {
         self.parents.clear();
-        self.solve(ctx, lesson);
+        self.solve(ctx, focus);
     }
 
-    fn solve(&mut self, ctx: &Context, lesson: Option<&'static Lesson>) {
+    fn solve(&mut self, ctx: &Context, focus: Option<Focus>) {
         if let Err(message) = self.setup.check_size() {
             self.state = State::Failed(message);
             return;
@@ -101,7 +100,7 @@ impl Desk {
         let input = self.setup.clone();
         let ctx = ctx.clone();
         self.state = State::Running {
-            lesson,
+            focus,
             started: Instant::now(),
             input: Box::new(input.clone()),
             rx,
@@ -129,7 +128,7 @@ impl Desk {
             }
         }
         let State::Running {
-            rx, input, lesson, ..
+            rx, input, focus, ..
         } = &self.state
         else {
             return;
@@ -147,8 +146,8 @@ impl Desk {
         self.state = if **input != self.setup {
             State::Editing
         } else {
-            match result {
-                Ok(study) => State::Ready(Box::new(Session::new(study, *lesson))),
+            match result.and_then(|study| Session::from_solve(study, *focus, &input.line)) {
+                Ok(session) => State::Ready(Box::new(session)),
                 Err(error) => State::Failed(error),
             }
         };
