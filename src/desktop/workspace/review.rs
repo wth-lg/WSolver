@@ -1,5 +1,6 @@
 //! A confirmed handoff sends the public setup and a one-time card selection to Study.
 mod annotations;
+mod archive;
 mod filter;
 mod grading;
 mod import;
@@ -37,6 +38,7 @@ enum Source {
 
 pub struct Table {
     source: Source,
+    text: String,
     hands: Arc<[Record]>,
     queue: session::Queue,
     results: Option<results::Results>,
@@ -46,6 +48,7 @@ pub struct Table {
     grade: grading::Grader,
     draft: Option<import::Draft>,
     editor: Option<annotations::Editor>,
+    copies: Option<archive::Copies>,
     pending: Option<(Source, String)>,
     reveal: bool,
 }
@@ -54,6 +57,7 @@ impl Table {
     pub fn new() -> Self {
         let mut table = Self {
             source: Source::Examples,
+            text: String::new(),
             hands: Arc::default(),
             queue: session::Queue::default(),
             results: None,
@@ -63,6 +67,7 @@ impl Table {
             grade: grading::Grader::default(),
             draft: None,
             editor: None,
+            copies: None,
             pending: None,
             reveal: false,
         };
@@ -79,10 +84,27 @@ impl Table {
     }
 
     fn replace(&mut self, source: Source, text: &str) {
+        self.install(
+            source,
+            text.to_owned(),
+            history::replay(text),
+            Default::default(),
+        );
+    }
+
+    fn install(
+        &mut self,
+        source: Source,
+        text: String,
+        records: Vec<Record>,
+        marks: annotations::Book,
+    ) {
         self.source = source;
+        self.text = text;
         self.queue.reset();
-        self.hands = history::replay(text).into();
+        self.hands = records.into();
         self.filter = filter::Filter::load(&self.hands);
+        self.filter.marks = marks;
         self.first();
     }
 
@@ -140,6 +162,7 @@ impl Table {
             .with_max_x(right.left() - gap);
         panel(ui, left);
         self.list(ui, left.shrink(14.));
+        self.saved_copies(ui.ctx());
         self.edit_notes(ui.ctx());
         self.confirm_replace(ui.ctx());
         self.show_results(ui.ctx());
@@ -362,12 +385,18 @@ impl Table {
         }
         let x = r.left();
         let y = r.bottom() - 136.;
-        if imported && button(ui, rect(x, y - 5., r.width(), 32.), "Clear import", None) {
-            self.load(Source::Examples, EXAMPLES);
-        } else if !imported {
-            heading(ui, pos2(x, y + 10.), "Try a sample", 14., TEXT);
-        }
         let w = (r.width() - 6.) / 2.;
+        if button(
+            ui,
+            rect(x, y - 5., if imported { w } else { r.width() }, 32.),
+            "Saved copies",
+            None,
+        ) {
+            self.copies = Some(archive::Copies::new());
+        }
+        if imported && button(ui, rect(x + w + 6., y - 5., w, 32.), "Clear import", None) {
+            self.load(Source::Examples, EXAMPLES);
+        }
         for (i, (source, name, text)) in [
             (Source::Examples, "Examples", EXAMPLES),
             (Source::AllIns, "All-ins", ALL_INS),

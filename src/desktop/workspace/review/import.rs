@@ -47,8 +47,7 @@ impl Table {
                 let n = self.filter.marks.rows.len();
                 let noun = if n == 1 { "hand" } else { "hands" };
                 let message = format!(
-                    "Replacing this list clears your notes and tags on {n} {noun}, \
-                     along with the session queue. You can’t undo this."
+                    "This clears your working notes and tags on {n} {noun} and resets the session queue. Saved copies stay on this Mac."
                 );
                 paragraph(ui, r.with_min_y(r.top() + 46.), message, TEXT);
                 let y = r.bottom() - 38.;
@@ -81,6 +80,7 @@ impl Table {
             self.draft = Some(Draft::default());
         }
         if !self.reveal
+            && self.copies.is_none()
             && self.editor.is_none()
             && self.pending.is_none()
             && (self.draft.is_some()
@@ -144,7 +144,7 @@ impl Draft {
         paragraph(
             ui,
             rect(p.x, p.y + 41., r.width(), 58.),
-            "English USD no-limit Hold’em cash from PokerStars or PokerCraft (HD/RC). One board. All-ins need two players. Fees beyond rake block only that hand. Nothing is saved.",
+            "English USD no-limit Hold’em cash from PokerStars or PokerCraft (HD/RC). One board. All-ins need two players. Fees beyond rake block only that hand. Saving is optional.",
             MUTED,
         );
         let field = rect(p.x, p.y + 96., r.width(), 90.);
