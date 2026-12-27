@@ -1,5 +1,5 @@
 //! Compact reports carry the requested model and the last complete measurement.
-//! They contain neither learned array and cannot resume training.
+//! They omit all learned arrays and cannot resume training.
 
 use super::{
     ComboReport, Method, NodeReport, Reader, Solution, Solved, Stop, Tree, metrics, validate_row,
@@ -10,7 +10,7 @@ use crate::{
     postflop::{
         Layout, NodeKind, Progress, Trainer,
         sharing::{Mode, Plan},
-        update::Schedule,
+        update::{Method as TrainingMethod, Predictive, Schedule},
     },
 };
 
@@ -18,16 +18,20 @@ const FORMAT: u16 = 2;
 // Bump on changes to discounting, reach units, measurement or storage semantics.
 const MODEL: u16 = 1;
 
-fn key(schedule: Schedule, requested: Mode) -> [u8; 2] {
-    let discount = match schedule {
-        Schedule::Stock => 0,
-        Schedule::CfrPlus => 1,
-        Schedule::DcfrPlus => 2,
-        Schedule::Dcfr => 3,
-        Schedule::Hs15 => 15,
-        Schedule::Hs30 => 30,
+// Stable wire IDs. Existing schedules keep their original tags.
+fn key(schedule: TrainingMethod, requested: Mode) -> [u8; 2] {
+    let rule = match schedule {
+        TrainingMethod::Standard(Schedule::Stock) => 0,
+        TrainingMethod::Standard(Schedule::CfrPlus) => 1,
+        TrainingMethod::Standard(Schedule::DcfrPlus) => 2,
+        TrainingMethod::Standard(Schedule::Dcfr) => 3,
+        TrainingMethod::Standard(Schedule::Hs15) => 15,
+        TrainingMethod::Standard(Schedule::Hs30) => 30,
+        TrainingMethod::Predictive(Predictive::PcfrPlus) => 4,
+        TrainingMethod::Predictive(Predictive::PdcfrPlus) => 5,
+        TrainingMethod::Predictive(Predictive::Half) => 6,
     };
-    [discount, u8::from(requested == Mode::Suits)]
+    [rule, u8::from(requested == Mode::Suits)]
 }
 
 impl Solved {
@@ -42,7 +46,7 @@ impl Solved {
         let tree = self.tree();
         tree.check_actions(self.solution())?;
         tree.check_compact_rows(self.solution(), &false.into())?;
-        let plan = Projection::new(tree, info.requested, info.estimated_bytes)?;
+        let plan = Projection::new(tree, info.schedule, info.requested, info.estimated_bytes)?;
         if (plan.storage, plan.payload, plan.physical)
             != (
                 info.storage,
@@ -73,9 +77,10 @@ impl Tree {
     pub fn restore_compact(
         self,
         bytes: &[u8],
-        schedule: Schedule,
+        schedule: impl Into<TrainingMethod>,
         requested: Mode,
     ) -> Result<Solved, String> {
+        let schedule = schedule.into();
         let mut reader = Reader::open(bytes, self.spot(), FORMAT, MODEL)?;
         reader.expect(
             &key(schedule, requested),
@@ -83,7 +88,7 @@ impl Tree {
         )?;
         let estimated_bytes = usize::try_from(u64::from_le_bytes(reader.take()?))
             .map_err(|_| "invalid compact storage size")?;
-        let plan = Projection::new(&self, requested, estimated_bytes)?;
+        let plan = Projection::new(&self, schedule, requested, estimated_bytes)?;
         reader.expect(&plan.identity(), "compact storage does not match the spot")?;
         let mut pair = || -> Result<_, String> {
             Ok([
@@ -205,7 +210,12 @@ impl Projection {
         bytes
     }
 
-    fn new(tree: &Tree, requested: Mode, estimated: usize) -> Result<Self, String> {
+    fn new(
+        tree: &Tree,
+        schedule: TrainingMethod,
+        requested: Mode,
+        estimated: usize,
+    ) -> Result<Self, String> {
         let spot = tree.spot();
         if estimated > spot.max_memory_mb << 20 {
             return Err("compact snapshot exceeds max_memory_mb".into());
@@ -234,6 +244,8 @@ impl Projection {
                 extra = plan.retained_bytes();
             }
         }
+        let payload = schedule.learned_bytes(payload)?;
+        let physical = schedule.learned_bytes(size.payload_bytes)?;
         // Validate the saved logical peak before accepting any report rows.
         // Count the two report buffers, runout plans and learned arrays.
         let mut overhead = extra
@@ -258,7 +270,7 @@ impl Projection {
         Ok(Self {
             storage,
             payload,
-            physical: size.payload_bytes,
+            physical,
             nodes: size.physical_nodes,
             initial,
             board: Board::new(cards, ranges)?,
@@ -378,5 +390,30 @@ fn reopen_a_provisional_raise_with_subnormal_reaches() -> Result<(), String> {
             .is_err()
     );
     assert!(tree()?.restore(&bytes).is_err());
+    Ok(())
+}
+
+#[test]
+fn matching_first_round_reports_still_require_the_same_predictor() -> Result<(), String> {
+    let mut spot: crate::Spot = crate::from_json(crate::DEMO.as_bytes())?;
+    spot.max_iterations = 1;
+    let tree = || Tree::new(spot.clone());
+    let mode = Mode::Physical;
+    let solve = |method: TrainingMethod| tree()?.solve_compact(method, mode, &false.into(), |_| {});
+    let standard = solve(Schedule::CfrPlus.into())?;
+    let predicted = solve(Predictive::PcfrPlus.into())?;
+    let bytes = predicted.compact_snapshot()?;
+    assert!(
+        tree()?
+            .restore_compact(&bytes, Predictive::Half, mode)
+            .is_err()
+    );
+    let restored = tree()?.restore_compact(&bytes, Predictive::PcfrPlus, mode)?;
+    let (Method::Compact(a), Method::Compact(b)) = (standard.method(), restored.method()) else {
+        unreachable!()
+    };
+    assert_eq!(b.payload_bytes, a.payload_bytes * 3 / 2);
+    assert_eq!(b.estimated_bytes, a.estimated_bytes + a.payload_bytes / 2);
+    assert_eq!(restored.compact_snapshot()?, bytes);
     Ok(())
 }

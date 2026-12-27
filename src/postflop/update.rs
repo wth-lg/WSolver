@@ -126,6 +126,22 @@ pub enum Method {
     Predictive(Predictive),
 }
 
+impl Method {
+    /// Convert the two-array payload from a layout, sharing plan or trainer
+    /// to learned bytes for this rule. Predictors add one f32 per stored cell.
+    pub fn learned_bytes(self, two_array_bytes: usize) -> Result<usize, &'static str> {
+        if !two_array_bytes.is_multiple_of(size_of::<[f32; 2]>()) {
+            return Err("expected complete regret and strategy cells");
+        }
+        match self {
+            Self::Standard(_) => Ok(two_array_bytes),
+            Self::Predictive(_) => two_array_bytes
+                .checked_add(two_array_bytes / 2)
+                .ok_or("compact learned storage overflows usize"),
+        }
+    }
+}
+
 impl From<Schedule> for Method {
     fn from(value: Schedule) -> Self {
         Self::Standard(value)
