@@ -118,7 +118,13 @@ impl View {
             _ => "River",
         };
         let text = if line.is_empty() {
-            "OOP acts first   ·   IP acts second   ·   All amounts in chips"
+            match pos.next {
+                Next::Deal(_) => "No bets on this street. Pick a card to continue.",
+                Next::Showdown { .. } => {
+                    "No bets enabled. Choose Edit game to add an opening size."
+                }
+                _ => "OOP acts first   ·   IP acts second   ·   All amounts in chips",
+            }
         } else {
             &line
         };
@@ -427,7 +433,11 @@ fn finish(ui: &Ui, r: Rect, title: &str, note: &str, net: &[f64; 2], pos: &Posit
     paragraph(
         ui,
         r.with_min_y(r.bottom() - 67.),
-        "Net chips include winnings from the starting pot and deduct bets after refunds. Choose Back to try another action or Start over to replay.",
+        if pos.committed == [0, 0] {
+            "Neither player put in more chips. Expected net is each player’s share of the starting pot."
+        } else {
+            "Net chips include winnings from the starting pot and deduct bets after refunds. Choose Back to try another action or Start over to replay."
+        },
         MUTED,
     );
 }
