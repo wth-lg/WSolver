@@ -508,7 +508,7 @@ fn draw(ui: &Ui, r: Rect, draws: &[Draw], reached: bool) -> Option<usize> {
 
 fn guide(ui: &Ui, r: Rect, study: &Explorer) {
     let [a, b, c] = study.stacks;
-    let [raise, flop, turn, river] = &study.draft.sizes;
+    let [raise, flop, turn, river] = study.draft.sizes.each_ref().map(|s| s.trim());
     let game = format!(
         "Seats start with {a}, {b} and {c} chips. Blinds are 1 and 2. No ante or rake. The fixed flop, turn and selected rivers affect play from the blinds."
     );
