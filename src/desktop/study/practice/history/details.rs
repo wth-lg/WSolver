@@ -15,6 +15,7 @@ struct Choice {
 
 pub(super) struct Snapshot {
     line: Vec<(usize, Action)>,
+    line_probability: f64,
     pot: f32,
     behind: f32,
     choices: Vec<Choice>,
@@ -50,6 +51,7 @@ impl Snapshot {
             .collect();
         Self {
             line,
+            line_probability: node.line_probability,
             pot: node.pot,
             behind: node.behind,
             choices,
@@ -92,36 +94,45 @@ impl Snapshot {
                 path.push_str(" bb");
             }
         }
+        let reach = ui.painter().text(
+            pos2(r.right(), p.y + 55.),
+            Align2::RIGHT_CENTER,
+            line_reach(self.line_probability),
+            FontId::proportional(14.),
+            TEXT,
+        );
         ui.painter().text(
             p + vec2(0., 55.),
             Align2::LEFT_CENTER,
             &path,
-            fit(ui, &path, 15., r.width()),
+            fit(ui, &path, 15., reach.left() - p.x - 16.),
             MUTED,
         );
         self.cards(ui, r.with_min_y(p.y + 77.).with_max_y(p.y + 186.), answer);
 
         let table = r.with_min_y(p.y + 205.).with_max_y(r.bottom() - 128.);
         let bottom = self.table(ui, table);
-        label(
-            ui,
+        let note = mix_note(self.choices.iter().map(|c| (c.action, c.frequency, c.ev)))
+            .unwrap_or_default();
+        let mix = format!("Hand mix is how often the solver plays each move here.  {note}");
+        ui.painter().text(
             pos2(p.x, bottom + 19.),
-            "Hand mix shows how often the solver played each move with these exact cards during training.",
-            15.,
+            Align2::LEFT_CENTER,
+            &mix,
+            fit(ui, &mix, 15., r.width()),
             TEXT,
         );
         label(
             ui,
             pos2(p.x, bottom + 43.),
-            "EV measures net payoff from the street start against the resulting strategy. A frequent move can have lower EV.",
+            gap_note(self.locked),
             15.,
             MUTED,
         );
-
         label(
             ui,
             pos2(p.x, bottom + 67.),
-            "Loss compares each move with the highest EV for this hand, before rounding.",
+            "EV is net payoff from street start against this strategy. Loss compares each move with the best EV before rounding.",
             15.,
             MUTED,
         );
