@@ -1,7 +1,51 @@
 # WSolver
 
-Study a no-limit hold'em decision on your Mac with a local Rust solver.
-With Rust 1.88 or later, run the river demo from this checkout.
+Study heads-up no-limit hold'em on your Mac. WSolver solves the opening
+river example locally, then lets you try a decision against the same
+strategy. The app needs no account or network connection.
+
+## Open the app
+
+From this checkout, use Rust 1.95 or later and the macOS command line tools.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+scripts/bundle-mac.sh
+open target/WSolver.app
+```
+
+For a terminal launch, run `cargo run --release --locked` without arguments.
+The bundle contains the same executable and a Dock icon. It can run outside
+the checkout. The local build script leaves release signing and notarization
+to the distributor.
+
+## Try a decision
+
+1. Choose **After check** to play in position, or **Facing 6 bb** to
+   respond to a half-pot bet. A big blind (bb) is the unit for all amounts.
+2. Select a colored hand, then a specific pair of cards. Each split shows
+   how often the solver takes each action. The grid and legend weight live
+   combos by the acting player's reach. The table shows the exact combo's
+   expected payoff (EV) from the start of the spot.
+3. Choose **Practice this spot** and pick an action. EV loss is the best
+   action EV minus the EV of your choice. A rare action can cost very
+   little. **Next hand** keeps the same decision and hides the answer again.
+
+Replace the board with `Ah 7h 2s 4d` to try a turn. Use three cards for a
+flop or five for a river. Edit the pot, stack or ranges and choose **Solve
+spot**. Editing clears the strategy. **Example** restores the opening spot.
+
+The desktop offers one or two bet sizes as percentages of the pot on the
+current street and a half-pot bet on later streets. It allows no raises.
+Bets reaching 95% of the stack become all-ins. For more choices use the CLI.
+
+Each desktop solve has a 1,536 MiB tree budget, 2,000 iterations and a
+15-second training deadline checked between iterations. Setup and final
+evaluation can take longer. The gap is exploitability as a percentage of
+the starting pot. A time or iteration limit means the target was missed.
+See the [poker research guide](docs/README.md) for background.
+
+## Run the command-line demo
 
 ```sh
 cargo run --release -- demo
