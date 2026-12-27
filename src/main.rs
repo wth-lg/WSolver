@@ -1,5 +1,5 @@
 mod desktop;
-mod history;
+pub mod history;
 
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -14,7 +14,9 @@ const USAGE: &str = "usage: wsolver demo | (solve|estimate|preflop|three) FILE
        wsolver replay FILE
 Use - for stdin. Try wsolver replay examples/replay.txt
 Replay reads English PokerStars USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
-Check each JSON record's status for errors. Amounts are in cents. All-ins are unsupported.";
+Check each JSON record's status for errors. All-ins are unsupported.
+Hand amounts are in cents. Review lists observed heads-up postflop decisions in big blinds
+and explains omissions. Replay does not infer ranges or grade play.";
 
 fn read_input(path: &str) -> Result<Vec<u8>, String> {
     let reader: Box<dyn Read> = if path == "-" {
