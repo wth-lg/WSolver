@@ -54,7 +54,7 @@ pub(super) fn show(ui: &Ui, r: Rect, busy: bool) -> Option<&'static library::Les
     let (step, hand) = match topic {
         Topic::River => (
             "RIVER   ·   3 steps",
-            "You hold two queens. Your opponent bets 10 big blinds (bb) into a pot of 10. Should you call?",
+            "You hold two queens. Calling costs 10 big blinds (bb). The pot holds 20 bb including the bet.",
         ),
         Topic::Turn => (
             "TURN   ·   1 question",
@@ -202,9 +202,10 @@ fn quiz(ui: &Ui, topic: Topic, start: bool, busy: bool) -> bool {
 }
 
 fn question(ui: &mut Ui, topic: Topic, answer: &mut Option<usize>, busy: bool) -> bool {
-    let (prompt, choices, correct, feedback) = match topic {
+    let (prompt, hint, choices, correct, feedback) = match topic {
         Topic::Turn => (
-            "You have nine-seven against a pair of kings. An out is a card that wins you the hand. Only the river is left.",
+            "Your nine-seven faces a pair of kings. The river is the last shared card. Count each card that wins you the hand as one out.",
+            "Your cards are at the bottom. Both players can use the cards in the middle. The best five-card hand wins.",
             ["1 out", "4 outs", "8 outs"],
             1,
             [
@@ -214,7 +215,8 @@ fn question(ui: &mut Ui, topic: Topic, answer: &mut Option<usize>, busy: bool) -
             ],
         ),
         Topic::Flop => (
-            "You have queen-jack of hearts against three nines. Count the cards that complete either draw on the very next card.",
+            "You have queen-jack of hearts against three nines. The turn is the next shared card.",
+            "A straight needs five ranks in a row. A flush needs five cards of one suit. Use your cards and the shared board.",
             ["8 cards", "17 cards", "15 cards"],
             2,
             [
@@ -292,6 +294,8 @@ fn question(ui: &mut Ui, topic: Topic, answer: &mut Option<usize>, busy: bool) -
             }
         }
     } else {
+        heading(ui, pos2(x, y + 220.), "How to read the hand", 17., MINT);
+        text(y + 239., hint, FontId::proportional(16.), TEXT);
         label(
             ui,
             pos2(r.left(), bottom + 21.),
