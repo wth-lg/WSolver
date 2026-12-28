@@ -1,3 +1,5 @@
+mod checkpoint;
+
 use super::{CompactInfo, Mode, Progress, Solved, TrainingMethod, Tree};
 use crate::postflop::{
     Session, SessionStop,

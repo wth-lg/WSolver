@@ -98,6 +98,10 @@ pub struct Session {
     closed: bool,
 }
 
+fn scheduled(round: u32) -> bool {
+    round == 1 || round.is_multiple_of(10)
+}
+
 impl Session {
     /// Prepare once, including the combined memory preflight. Pass
     /// `Rake::default()` for ordinary Study. As in [Trainer::run_raked],
@@ -183,7 +187,6 @@ impl Session {
             return Err("navigation requires an unraked session".into());
         }
         let run = self.request(cap, target, cancel)?;
-        let scheduled = |round: u32| round == 1 || round.is_multiple_of(10);
         let mut backup = None;
         if let Some((_, prior)) = self.last
             && !scheduled(prior.iterations)
