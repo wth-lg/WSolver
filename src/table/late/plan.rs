@@ -9,6 +9,14 @@ pub(super) const DECISIONS: usize = 86;
 pub(super) const FEATURES: usize = 16;
 pub(super) const FLOP_ROWS: usize = CLASSES * FEATURES;
 
+/// Local flop row by acting seat. Keep this separate from terminal strengths.
+pub(super) fn keys(deal: &Deal) -> [usize; 3] {
+    std::array::from_fn(|s| {
+        let key = deal.observe(s + 3, Street::Flop).unwrap();
+        usize::from(key.class) + CLASSES * key.flop.unwrap().index()
+    })
+}
+
 pub(super) struct Plan {
     pub tree: Tree,
     pub branches: Vec<Branch>,
@@ -32,6 +40,10 @@ pub(super) struct Branch {
 }
 
 impl Branch {
+    pub fn row(self, keys: &[usize; 3]) -> usize {
+        self.start + keys[self.actor] % self.rows()
+    }
+
     pub fn rows(self) -> usize {
         if self.flop { FLOP_ROWS } else { CLASSES }
     }

@@ -6,6 +6,7 @@
 //! the flop grouping shares decisions on different physical boards. This
 //! is a deliberate approximation, even with symmetric starting ranges.
 
+pub mod evaluate;
 mod plan;
 mod train;
 pub use super::sampled::{Coverage, Options};
