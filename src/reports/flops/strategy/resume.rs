@@ -3,9 +3,11 @@
 //!
 //! Run off the UI thread. Keep the exact inputs and a single writer per private
 //! project. Limit reads to [archive::MAX_BYTES] plus one byte and reject excess.
-//! Never accept imported bytes. The checksum detects damage, not forgery.
+//! Never accept imported bytes. The checksum detects accidental damage only.
 //! In the callback sync a private temporary file and atomically publish it before
 //! returning. A crash can lose work since the last successful publication.
+//! On a save error, publish [Session::cache] again before continuing. Persist
+//! that same slice on cancellation to include time spent on interrupted work.
 //!
 //! ```
 //! use wsolver::reports::flops::strategy::{Engine, resume::{Session, Pass, End}};
@@ -86,6 +88,14 @@ impl State {
         }
     }
 
+    fn eligible(&self, pass: Pass) -> bool {
+        match self {
+            Self::Blocked | Self::Qualified => false,
+            Self::Pending => pass == Pass::Pending,
+            Self::Provisional { .. } | Self::Expired | Self::Failed(_) => pass == Pass::Retry,
+        }
+    }
+
     fn improves(&self, prior: &Self) -> bool {
         match (self, prior) {
             (Self::Pending, _) => false,
@@ -124,7 +134,8 @@ pub enum End {
     Paused,
     Cancelled,
     Deadline,
-    /// The previous checkpoint remains intact. No callback for this attempt.
+    /// Encoding or validating a replacement failed. The session becomes
+    /// read-only at the previous checkpoint. No callback for this attempt.
     CacheFailed(String),
     /// The new checkpoint remains available through [Session::cache].
     SaveFailed(String),
@@ -145,6 +156,7 @@ pub(super) struct Plan<'a> {
 pub struct Session<'a> {
     plan: Plan<'a>,
     checkpoint: Checkpoint,
+    read_only: bool,
 }
 
 impl<'a> Session<'a> {
@@ -195,14 +207,24 @@ impl<'a> Session<'a> {
         };
         let checkpoint =
             Checkpoint::open(&plan, previous, cancel, start).map_err(archive::bounded_error)?;
-        Ok(Self { plan, checkpoint })
+        Ok(Self {
+            plan,
+            checkpoint,
+            read_only: false,
+        })
     }
 
+    /// Seconds left on the original report clock at this checkpoint.
+    pub fn remaining_seconds(&self) -> f64 {
+        (self.plan.budget - self.checkpoint.seconds).max(0.)
+    }
+
+    /// In pick order, including blockers and all unfinished slots.
     pub fn states(&self) -> &[State] {
         &self.checkpoint.states
     }
 
-    /// The latest valid WFCP checkpoint, including any unsaved board.
+    /// The latest valid WFCP checkpoint, including a board awaiting publication after [End::SaveFailed].
     pub fn cache(&self) -> &[u8] {
         &self.checkpoint.bytes
     }
@@ -224,29 +246,30 @@ impl<'a> Session<'a> {
     /// The original shared clock charges initial preparation, attempts (including
     /// retries) and encoding. Reopening, projection, callback and idle time are
     /// excluded. An exhausted clock cannot be extended. A retry that cannot fit
-    /// the original sequence of deadlines returns [End::CacheFailed].
+    /// the original sequence of deadlines returns [End::CacheFailed]. Leave
+    /// room in the shared budget for full per-board limits when planning retries.
+    /// The smaller measured gap wins between provisional results. Equal gaps
+    /// and unmeasured retries preserve the previous policy.
     pub fn run(
         &mut self,
         pass: Pass,
         cancel: &AtomicBool,
         mut save: impl FnMut(Attempt, &[u8]) -> Result<bool, String>,
     ) -> End {
+        if self.read_only {
+            return End::CacheFailed(
+                "Checkpoint unchanged. Fix the cache error and reopen before trying again.".into(),
+            );
+        }
         for (index, flop) in self.plan.flops.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return End::Cancelled;
             }
             let prior = &self.checkpoint.states[index];
-            match prior {
-                State::Qualified | State::Blocked => continue,
-                State::Pending if pass == Pass::Retry => continue,
-                State::Provisional { .. } | State::Expired | State::Failed(_)
-                    if pass == Pass::Pending =>
-                {
-                    continue;
-                }
-                _ => {}
+            if !prior.eligible(pass) {
+                continue;
             }
-            let remaining = self.plan.budget - self.checkpoint.seconds;
+            let remaining = self.remaining_seconds();
             if remaining <= 0. {
                 return End::Deadline;
             }
@@ -261,7 +284,8 @@ impl<'a> Session<'a> {
                 self.checkpoint
                     .update(&self.plan, index, replaced.then_some(solved), start)
             {
-                return End::CacheFailed(e);
+                self.read_only = true;
+                return End::CacheFailed(format!("Board {} was not saved. {e}", index + 1));
             }
             if outcome == State::Pending {
                 return End::Cancelled;
