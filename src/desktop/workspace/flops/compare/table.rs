@@ -2,8 +2,8 @@ use super::super::{
     Data,
     list::{paint_board, percent},
 };
+use super::inspect::Inspector;
 use crate::desktop::paint::*;
-use chop_solver::cards::Card;
 use eframe::egui::*;
 use wsolver::{
     Stop,
@@ -34,6 +34,14 @@ pub(super) fn frequency(p: f64, digits: usize) -> String {
     }
 }
 
+pub(super) fn value(ev: f64) -> String {
+    if ev.abs() >= 1e5 || (ev != 0. && ev.abs() < 0.0001) {
+        format!("{ev:+.3e}")
+    } else {
+        format!("{ev:+.4}")
+    }
+}
+
 pub(super) fn gap(p: f64) -> String {
     if (p > 0. && p < 0.00001) || p >= 1000. {
         format!("{p:.2e}%")
@@ -42,7 +50,7 @@ pub(super) fn gap(p: f64) -> String {
     }
 }
 
-fn missing(status: &Status, stop: Option<Stop>) -> &str {
+pub(super) fn missing(status: &Status, stop: Option<Stop>) -> &str {
     match status {
         Status::Blocked => "Blocked by the ranges",
         Status::Expired => "Time ran out before measurement",
@@ -71,8 +79,7 @@ pub(super) fn show(
     data: &Data,
     picks: &[usize],
     view: &mut super::View,
-    busy: bool,
-) -> Option<[Card; 3]> {
+) -> Option<Inspector> {
     let decision = &view.lines[view.decision];
     let results = view.result.as_mut().and_then(|s| s.as_mut().ok());
     let state = results.as_deref();
@@ -92,7 +99,7 @@ pub(super) fn show(
     let y = p.y + 13.;
     let [first, second, third, last] = match grouped {
         Some(s) => [s.heading(), "COMPLETE", "WEIGHT", "FLOPS"],
-        None => ["FLOP  /  CHANCE", "REACH", "GAP  /  POT", "IN STUDY"],
+        None => ["FLOP  /  CHANCE", "REACH", "GAP  /  POT", "RESULT"],
     };
     for (x, title) in [
         (p.x + 6., first),
@@ -129,12 +136,7 @@ pub(super) fn show(
             ui.painter()
                 .rect_filled(bar.with_max_x(x + bar.width() * f as f32), 3, color);
         }
-        let value = if s.ev.abs() >= 1e5 || (s.ev != 0. && s.ev.abs() < 0.0001) {
-            format!("{:+.3e}", s.ev)
-        } else {
-            format!("{:+.4}", s.ev)
-        };
-        heading(ui, pos2(ev, y), value, 15., TEXT);
+        heading(ui, pos2(ev, y), value(s.ev), 15., TEXT);
     };
 
     let total = area.with_min_y(p.y + 32.).with_max_y(p.y + 78.);
@@ -147,7 +149,8 @@ pub(super) fn show(
             .filter(|r| matches!(r.status, Status::Complete(_)))
             .count();
         let mean = if let Some(group) = detail {
-            let escape = !super::practice::repeating(ui)
+            let escape = ui.is_enabled()
+                && !super::practice::repeating(ui)
                 && !Popup::is_any_open(ui.ctx())
                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
             if button(ui, rect(mid.x, mid.y - 16., 63., 32.), "Back", None) || escape {
@@ -186,7 +189,7 @@ pub(super) fn show(
     } else {
         let hint = "Run once to compare every decision.";
         heading(ui, mid, hint, 16., MINT);
-        let stop = "Use Next or ← → to switch. Open solves this line again in Study.";
+        let stop = "Use Next or ← → to switch, then Inspect for the details.";
         label(ui, mid + vec2(390., 0.), stop, 14., TEXT);
     }
     let list = area.with_min_y(total.bottom() + 5.);
@@ -201,7 +204,7 @@ pub(super) fn show(
     child.spacing_mut().scroll.floating = false;
     child.spacing_mut().scroll.bar_width = 6.;
     let height = (list.height() / 5.).floor().clamp(56., 74.);
-    let mut open = None;
+    let mut inspect = None;
     let rows = match (grouped, detail) {
         (Some(s), _) => s.groups.len(),
         (_, Some(g)) => g.rows.len(),
@@ -266,9 +269,22 @@ pub(super) fn show(
                     } else {
                         label(ui, pos2(quality, y), gap(m.gap_pct), 14., color);
                     }
-                    if !busy && button(&line, launch, "Open", None) {
-                        open = Some(flop.cards);
-                    }
+                }
+                let b = button_response(&line, launch, "Inspect", None);
+                b.widget_info(|| {
+                    WidgetInfo::labeled(
+                        Role::Button,
+                        b.enabled(),
+                        format!("Inspect {}", card_names(&flop.cards)),
+                    )
+                });
+                // The previous modal layer blocks focus for one pass after dismissal.
+                if view.return_to == Some(b.id) && b.sense.is_focusable() {
+                    b.request_focus();
+                    view.return_to = None;
+                }
+                if b.clicked() {
+                    inspect = Some(Inspector::new(index, b.id));
                 }
                 match &row.status {
                     Status::Complete(strategy) => mix(ui, y, strategy),
@@ -292,5 +308,5 @@ pub(super) fn show(
         s.focus = focus;
         ui.ctx().request_discard("Inspect texture boards");
     }
-    open
+    inspect
 }

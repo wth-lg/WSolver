@@ -1,12 +1,12 @@
 //! Edit picks drops the whole batch. Changing decisions only changes the view.
 mod groups;
+mod inspect;
 mod practice;
 mod table;
 
 use super::{Data, details, list::percent, saved::Dialog};
 use crate::desktop::store::reports::{Grouping, Header, INVALID};
 use crate::desktop::{model::Setup, paint::*};
-use chop_solver::cards::card_name;
 use eframe::egui::*;
 use groups::Results;
 use std::{
@@ -31,6 +31,8 @@ pub(super) struct View {
     decision: usize,
     job: Option<Job>,
     result: Option<Result<Results, String>>,
+    inspector: Option<inspect::Inspector>,
+    return_to: Option<Id>,
 }
 
 struct Job {
@@ -209,6 +211,8 @@ impl View {
             decision: 0,
             job: None,
             result: None,
+            inspector: None,
+            return_to: None,
         }
     }
 }
@@ -301,6 +305,19 @@ pub(super) fn show(
         } else {
             ui.disable();
         }
+    }
+    if let Some(inspector) = &mut v.inspector
+        && let Some(Ok(results)) = &v.result
+    {
+        if let std::ops::ControlFlow::Break(next) =
+            inspector.show(ui.ctx(), data, results, v.decision, busy)
+        {
+            v.return_to = Some(inspector.origin);
+            v.inspector = None;
+            ui.ctx().request_discard("Return to selected flop");
+            return next;
+        }
+        ui.disable();
     }
     let p = r.min + vec2(10., 30.);
     heading(ui, p, "Compare flops", 27., TEXT);
@@ -423,7 +440,7 @@ pub(super) fn show(
         heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
     let note =
-        "EV starts at the flop. Weight = chance × line reach. Open replaces Study and solves.";
+        "Weight = chance × line reach. Inspect a flop without solving or leaving the report.";
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
     if let Some(batch) = batch {
         let elapsed = batch.seconds;
@@ -490,9 +507,9 @@ pub(super) fn show(
         }
         None => {}
     }
-    let cards = table::show(ui, body, data, picks, v, busy)?;
-    let mut setup = data.setup.clone();
-    setup.board = cards.map(card_name).join(" ");
-    setup.line = node.line.clone();
-    Some(setup)
+    if let Some(inspector) = table::show(ui, body, data, picks, v) {
+        v.inspector = Some(inspector);
+        ui.ctx().request_discard("Inspect selected flop");
+    }
+    None
 }
