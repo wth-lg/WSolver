@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::model::display_chips;
+use crate::desktop::model::{chips, display_chips};
 use wsolver::{navigation::Method, postflop::sharing::Mode};
 
 fn center(ui: &Ui, p: Pos2, text: &str, size: f32, color: Color32) {
@@ -10,7 +10,7 @@ fn center(ui: &Ui, p: Pos2, text: &str, size: f32, color: Color32) {
 pub(super) fn felt(
     ui: &Ui,
     body: Rect,
-    title: &str,
+    line: &Line,
     q: &drill::Question<'_>,
     progress: &str,
 ) -> Rect {
@@ -20,13 +20,21 @@ pub(super) fn felt(
     outline(ui, r, 16, rgb(36, 78, 81));
     let y = r.top();
     let x = r.center().x;
-    let header = r.shrink2(vec2(24., 10.)).with_max_y(y + 44.);
-    table::fit(ui, header, title, 18., TEXT);
+    let header = r.shrink2(vec2(24., 7.)).with_max_y(y + 36.);
+    let title = format!("{}     ·     {}", line.actor, line.title);
+    table::fit(ui, header, &title, 17., MINT);
+    table::fit(
+        ui,
+        header.translate(vec2(0., 29.)),
+        &line.receipt,
+        18.,
+        TEXT,
+    );
     ui.painter()
-        .hline(header.x_range(), y + 50., Stroke::new(1., rgb(41, 80, 82)));
-    let height = h * 0.43;
+        .hline(header.x_range(), y + 73., Stroke::new(1., rgb(41, 80, 82)));
+    let height = (h - 130.).min(144.);
     let pitch = height * 0.7 + 8.;
-    let middle = y + h * 0.59;
+    let middle = r.center().y + 43.;
     let actor = SEAT[q.player];
     let hand = format!("YOUR HAND   ·   {actor}");
     for (cx, cards, name) in [
@@ -42,40 +50,46 @@ pub(super) fn felt(
             card(ui, Rect::from_center_size(at, vec2(pitch - 8., height)), c);
         }
     }
-    let pot = format!("{} bb", display_chips(q.pot));
-    let price = if q.price == 0. {
-        "Free check".into()
-    } else {
-        format!("{} bb", display_chips(q.price))
-    };
-    let stacks = std::array::from_fn::<_, 2, _>(|i| {
-        format!("{}   ·   {} bb behind", SEAT[i], display_chips(q.behind[i]))
-    });
-    for (i, (title, value)) in [("POT", &pot), ("TO CALL", &price)].into_iter().enumerate() {
+    for (i, seat) in SEAT.iter().enumerate() {
         let cx = r.left() + r.width() * [0.125, 0.875][i];
-        center(ui, pos2(cx, middle - 20.), title, 14., MUTED);
+        let you = i == q.player;
+        let title = if you {
+            format!("YOU   ·   {seat}")
+        } else {
+            seat.to_string()
+        };
         center(
             ui,
-            pos2(cx, middle + 10.),
-            value,
-            if value.len() > 12 { 16. } else { 24. },
+            pos2(cx, middle - 32.),
+            &title,
+            15.,
+            if you { MINT } else { MUTED },
+        );
+        center(
+            ui,
+            pos2(cx, middle),
+            &format!("{} bb paid", chips(line.paid[i])),
+            18.,
             TEXT,
         );
         center(
             ui,
-            pos2(x + [-143., 143.][i], r.bottom() - 24.),
-            &stacks[i],
-            16.,
-            if i == q.player { MINT } else { TEXT },
+            pos2(cx, middle + 28.),
+            &format!("{} bb behind", display_chips(q.behind[i])),
+            15.,
+            MUTED,
         );
     }
     readout(ui, r, "situation", || {
+        let other = 1 - q.player;
         format!(
-            "{progress}. {title}. Flop {}. You are {actor} with {}. Pot {pot}. To call {price}. {}. {}.",
+            "{progress}. {title}. {}. Flop {}. You are {actor} with {}. {} paid {} bb and has {} bb behind.",
+            line.receipt,
             card_names(&q.board),
             card_names(&q.cards),
-            stacks[0],
-            stacks[1]
+            SEAT[other],
+            chips(line.paid[other]),
+            display_chips(q.behind[other])
         )
     });
     let moves = body.with_min_y(r.bottom() + 12.);
@@ -100,33 +114,38 @@ pub(super) fn choose(ui: &Ui, r: Rect, line: &Line, key: impl Fn(Key) -> bool) -
         TEXT,
     );
     let mut choice = None;
-    for (i, (name, color)) in line.actions.iter().enumerate() {
+    for (i, a) in line.actions.iter().enumerate() {
         let t = tile(r, n, i);
         let b = hit(ui, t, ("move", i));
         b.widget_info(|| {
-            WidgetInfo::labeled(Role::Button, b.enabled(), format!("{}. {name}", i + 1))
+            WidgetInfo::labeled(
+                Role::Button,
+                b.enabled(),
+                format!("{}. {}. {}", i + 1, a.name, a.payment),
+            )
         });
         let hot = b.hovered() || b.has_focus();
         ui.painter().rect_filled(
             t,
             10,
-            WELL.lerp_to_gamma(*color, if hot { 0.28 } else { 0.12 }),
+            WELL.lerp_to_gamma(a.color, if hot { 0.28 } else { 0.12 }),
         );
-        outline(ui, t, 10, if hot { TEXT } else { *color });
+        outline(ui, t, 10, if hot { TEXT } else { a.color });
         center(
             ui,
-            t.center() - vec2(0., 19.),
+            t.center() - vec2(0., 27.),
             &(i + 1).to_string(),
             15.,
             TEXT,
         );
         center(
             ui,
-            t.center() + vec2(0., 12.),
-            name,
-            if name.len() > 13 { 15. } else { 20. },
-            *color,
+            t.center(),
+            &a.name,
+            if a.name.len() > 11 { 15. } else { 20. },
+            a.color,
         );
+        center(ui, t.center() + vec2(0., 27.), &a.payment, 14., TEXT);
         if b.clicked() || key([Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5][i]) {
             choice = Some(i);
         }
@@ -134,7 +153,7 @@ pub(super) fn choose(ui: &Ui, r: Rect, line: &Line, key: impl Fn(Key) -> bool) -
     center(
         ui,
         r.center_top() + vec2(0., 172.),
-        &format!("Choose a move or press 1–{n}    ·    Bets and raises show the total in bb"),
+        &format!("Choose a move or press 1–{n}    ·    Pay now shows what you add to the pot."),
         15.,
         MUTED,
     );
@@ -151,6 +170,7 @@ pub(super) fn feedback(
     first: bool,
 ) -> bool {
     let cost = format!("{} bb EV cost", bb(a.loss));
+    let basis = "Cost vs best measured move   ·   EV from flop start includes chips already paid";
     heading(
         ui,
         r.min + vec2(0., 11.),
@@ -158,37 +178,34 @@ pub(super) fn feedback(
         21.,
         if a.loss > 0. { GOLD } else { MINT },
     );
-    right(
-        ui,
-        r.right_top() + vec2(0., 11.),
-        "Cost vs best move   ·   EV from flop start   ·   Mix is how often each move is played",
-        14.,
-        MUTED,
-    );
-    for (i, ((name, color), m)) in line.actions.iter().zip(a.moves).enumerate() {
+    right(ui, r.right_top() + vec2(0., 11.), basis, 14., MUTED);
+    for (i, (action, m)) in line.actions.iter().zip(a.moves).enumerate() {
         let t = tile(r, a.moves.len(), i);
         let picked = i == a.chosen;
         let title = if picked {
-            format!("You · {name}")
+            format!("You · {}", action.name)
         } else {
-            name.clone()
+            action.name.clone()
         };
         let ev = format!("{} bb EV", bb(m.ev.into()));
-        let mix = format!("{} mix", table::frequency(m.frequency.into(), 3));
+        let mix = format!("{} mix", table::frequency(m.frequency.into()));
         ui.painter().rect_filled(t, 10, WELL);
         if picked {
-            outline(ui, t, 10, *color);
+            outline(ui, t, 10, action.color);
         }
         center(
             ui,
-            t.center() - vec2(0., 26.),
+            t.center() - vec2(0., 31.),
             &title,
-            if title.len() > 17 { 14. } else { 17. },
-            *color,
+            if title.len() > 17 { 13. } else { 17. },
+            action.color,
         );
-        center(ui, t.center(), &ev, 17., TEXT);
-        center(ui, t.center() + vec2(0., 25.), &mix, 14., MUTED);
-        readout(ui, t, i, || format!("{title}. {ev}. {mix}"));
+        center(ui, t.center() - vec2(0., 10.), &action.payment, 14., MUTED);
+        center(ui, t.center() + vec2(0., 11.), &ev, 16., TEXT);
+        center(ui, t.center() + vec2(0., 31.), &mix, 14., MUTED);
+        readout(ui, t, i, || {
+            format!("{title}. {}. {ev}. {mix}", action.payment)
+        });
     }
     let best = a.moves.iter().position(|m| m.ev == a.best_ev).unwrap();
     let close = a
@@ -202,7 +219,7 @@ pub(super) fn feedback(
     } else if a.loss == 0. {
         "You chose the highest measured EV.".into()
     } else {
-        format!("{} had the highest measured EV.", line.actions[best].0)
+        format!("{} had the highest measured EV.", line.actions[best].name)
     };
     let sharing = match a.method {
         Method::Native => "",
@@ -214,20 +231,21 @@ pub(super) fn feedback(
         a.measurement.iterations,
         table::gap(a.measurement.gap_pct)
     );
-    let caution = "Rare lines can still be unreliable, even when the whole game meets its target.";
-    heading(ui, r.min + vec2(0., 161.), &hint, 17., TEXT);
-    label(ui, r.min + vec2(0., 191.), &info, 14., MUTED);
-    label(ui, r.min + vec2(0., 214.), caution, 14., MUTED);
+    let draws = format!(
+        "Share of draws in this set    ·    Board {}    ·    Board + hand {}",
+        percent(a.board_share),
+        percent(a.board_share * a.hand.probability)
+    );
+    let caution =
+        "Mix shows how often this hand plays each move. Rare lines can still be unreliable.";
+    heading(ui, r.min + vec2(0., 156.), &hint, 17., TEXT);
+    label(ui, r.min + vec2(0., 181.), &draws, 15., MINT);
+    label(ui, r.min + vec2(0., 205.), &info, 14., MUTED);
+    label(ui, r.min + vec2(0., 226.), caution, 14., MUTED);
     readout(ui, r.with_max_x(r.right() - 180.), "feedback", || {
-        format!("{cost}. EV from flop start. {hint} {info}. {caution}")
+        format!("{cost}. {basis}. {hint} {draws}. {info}. {caution}")
     });
-    let odds = table::frequency(a.board_share * a.hand.probability, 3);
-    let share = format!("Board + hand   {odds}");
-    let area = rect(r.right() - 164., r.top() + 210., 164., 26.);
-    center(ui, area.center(), &share, 13., MUTED);
-    readout(ui, area, "odds", || {
-        format!("Chance of this board and hand in the set is {odds}")
-    });
+    center(ui, r.right_top() + vec2(-82., 224.), "Press N", 13., MUTED);
     primary(
         ui,
         r.right_top() + vec2(-164., 161.),
