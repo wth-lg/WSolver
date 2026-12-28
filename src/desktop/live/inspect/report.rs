@@ -14,6 +14,7 @@ const MOVES: usize = 16; // Live reader column limit.
 #[derive(Default, Clone, Copy)]
 pub(super) struct Mix {
     pub hands: usize,
+    pub empty: Option<&'static str>,
     pub measured: f64,
     pub fallback: f64,
     action: [f64; MOVES],
@@ -98,7 +99,10 @@ impl Key {
         }
         let mut range = Mix::default();
         let mut exact = if hand.iter().any(|c| p.board.contains(c)) {
-            Ok(Mix::default())
+            Ok(Mix {
+                empty: Some("In this hand"),
+                ..Mix::default()
+            })
         } else {
             Err("Hand missing")
         };
@@ -110,6 +114,11 @@ impl Key {
             if h.cards == hand {
                 let mut m = Mix::default();
                 m.include(h, policy);
+                if h.compatible_reach == 0. {
+                    m.empty = Some("No compatible opponent");
+                } else if h.own_reach == 0. {
+                    m.empty = Some("Hand off path");
+                }
                 exact = Ok(m);
             }
         }

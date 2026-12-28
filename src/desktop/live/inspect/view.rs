@@ -71,7 +71,7 @@ impl Inspector {
             ui,
             pos2(x, y + 41.),
             &info,
-            14.,
+            if self.provisional { 13. } else { 14. },
             if self.provisional { GOLD } else { MINT },
         );
         readout(ui, rect(x, y, 360., 54.), "inspection status", || {
@@ -169,20 +169,25 @@ impl Inspector {
                     .count();
                 let available =
                     !matches!(self.prices, Some(Load::Waiting(_))) && d.hands().len() > 0;
+                let pair = p.board.len() == 5 && deals == 1;
                 if self.unlocked
                     && available
                     && deals > 0
                     && button(
                         ui,
-                        rect(r.right() - 610., y + 4., 122., 40.),
+                        rect(
+                            r.right() - if pair { 610. } else { 412. },
+                            y + 4.,
+                            122.,
+                            40.,
+                        ),
                         REPORT,
                         Some(BLUE),
                     )
                 {
                     return Some(Move::Report(*p.board.last()?));
                 }
-                if p.board.len() == 5
-                    && deals == 1
+                if pair
                     && available
                     && button(
                         ui,

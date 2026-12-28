@@ -80,7 +80,7 @@ impl Report {
             ),
             Some(Load::Done(Err(e))) => message(ui, r.with_min_y(y + 75.), "Report unavailable", e),
             Some(Load::Done(Ok(rows))) => {
-                if let Some(first) = self.table(ui, r, p, d, hand, rows) {
+                if let Some(first) = self.table(ui, r, p, d, rows) {
                     self.first = first;
                     ui.ctx().request_discard("Page through moves");
                 }
@@ -88,15 +88,7 @@ impl Report {
         }
     }
 
-    fn table(
-        &self,
-        ui: &Ui,
-        r: Rect,
-        p: &Position,
-        d: &Decision,
-        hand: [u8; 2],
-        rows: &[Row],
-    ) -> Option<usize> {
+    fn table(&self, ui: &Ui, r: Rect, p: &Position, d: &Decision, rows: &[Row]) -> Option<usize> {
         let (x, y) = (r.left(), r.top());
         let lens = usize::from(self.exact);
         let paid = p.street[d.player];
@@ -179,10 +171,7 @@ impl Report {
             let why = match mix {
                 Err(e) => Some(e),
                 Ok(_) if odds == 0. => Some("Blocked by all hands"),
-                Ok(_) if self.exact && self.cards.get(i).is_some_and(|c| hand.contains(c)) => {
-                    Some("In this hand")
-                }
-                Ok(m) if m.reach() == 0. => Some("Not reached"),
+                Ok(m) if m.reach() == 0. => Some(m.empty.unwrap_or("Not reached")),
                 Ok(m) if m.measured == 0. => Some("Untrained mix"),
                 Ok(m) => {
                     for (j, &a) in moves.iter().enumerate() {
@@ -217,7 +206,7 @@ impl Report {
             ),
         };
         heading(ui, pos2(x, y + 351.), &coverage, 15., TEXT);
-        let note = "Chance uses both ranges before the deal. Reach counts starts with this card, line and hand filter. Pooled moves weight each measured hand by its reach.";
+        let note = "Chance uses both ranges just before the deal. Reach is the share of all starts with this card, line and hand filter. Each measured hand counts once per card, weighted by reach.";
         paragraph(ui, r.with_min_y(y + 373.), note, MUTED);
         readout(ui, r.with_min_y(y + 337.), "line coverage", || {
             format!("{coverage}. {note}")
