@@ -3,7 +3,7 @@ use super::*;
 use crate::desktop::model::{Compact, Limits, menus::Menus};
 use std::sync::atomic::AtomicBool;
 use wsolver::{
-    postflop::{CompactEstimate, Preflight},
+    postflop::{ChanceWork, CompactEstimate, Preflight, sharing::Mode},
     table::sampled::Report,
 };
 
@@ -62,6 +62,7 @@ struct Choice {
     rule: &'static str,
     menus: Option<Box<Menus>>,
     quotes: [Result<CompactEstimate, String>; BUDGETS.len()],
+    eight: Option<CompactEstimate>,
 }
 
 impl Choice {
@@ -71,8 +72,15 @@ impl Choice {
             .is_ok_and(CompactEstimate::fits_with_reports)
     }
 
-    fn select(&self, ui: &mut Ui, selected: bool, budget: usize) -> bool {
-        let (cost, color) = match &self.quotes[budget] {
+    fn estimate(&self, budget: usize, use_eight: bool) -> Result<&CompactEstimate, &String> {
+        match (&self.eight, budget, use_eight) {
+            (Some(q), 0, true) => Ok(q),
+            _ => self.quotes[budget].as_ref(),
+        }
+    }
+
+    fn select(&self, ui: &mut Ui, selected: bool, budget: usize, use_eight: bool) -> bool {
+        let (cost, color) = match self.estimate(budget, selected && use_eight) {
             Ok(q) => {
                 let (status, color) = if q.fits_with_reports() {
                     ("Fits", MINT)
@@ -104,14 +112,35 @@ impl Choice {
     }
 }
 
-fn quote(setup: &Setup, stop: &AtomicBool) -> Result<CompactEstimate, String> {
+fn preflight(setup: &Setup, stop: &AtomicBool) -> Result<Preflight, String> {
     if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Cancelled".into());
     }
     let tree = setup.study_tree()?;
-    Preflight::new(tree.spot().clone(), setup.limits.sharing(), stop)?
-        .estimate(Compact::Stock.schedule())
-        .map_err(String::from)
+    Preflight::new(tree.spot().clone(), setup.limits.sharing(), stop)
+}
+
+fn eight_workers(plan: &Preflight, current: &CompactEstimate) -> Option<CompactEstimate> {
+    if current.requested != Mode::Physical
+        || current.storage != Mode::Physical
+        || !current.fits_with_reports()
+        || !matches!(
+            current.chance,
+            ChanceWork::Runouts {
+                cards_per_branch: 49,
+                betting: 1..,
+                parallel: 0,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    let q = plan.estimate_for(current.method, 8).ok()?;
+    (q.fits_with_reports()
+        && q.fits_live()
+        && matches!(q.chance, ChanceWork::Runouts { parallel: 1.., .. }))
+    .then_some(q)
 }
 
 fn count(n: usize) -> String {
@@ -136,6 +165,7 @@ pub(super) struct Preview {
     // An explicit menu stays selected even if the next budget cannot fit it.
     selected: Option<usize>,
     budget: usize,
+    use_eight: bool,
     large: bool,
     opened: Option<u64>,
     confirmation: Option<u64>,
@@ -171,6 +201,9 @@ impl Preview {
             line: Vec::new(),
         };
         let board = setup.cards()?;
+        let offer_workers = cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && reach.counts.iter().all(|&n| n >= 1000)
+            && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 8);
         // Keep the exact quoted menus alongside a single copy of both ranges.
         let choices = [
             ("All streets", "Bet on flop, turn and river", 3),
@@ -186,15 +219,22 @@ impl Preview {
                 }
                 setup.menus = Some(Box::new(menus));
             }
+            let mut eight = None;
             let quotes = BUDGETS.map(|budget| {
                 budget.apply(&mut setup);
-                quote(&setup, stop)
+                let plan = preflight(&setup, stop)?;
+                let current = plan.estimate(Compact::Stock.schedule())?;
+                if offer_workers && current.threads == 1 {
+                    eight = eight_workers(&plan, &current);
+                }
+                Ok(current)
             });
             Choice {
                 name,
                 rule,
                 menus: setup.menus.take(),
                 quotes,
+                eight,
             }
         });
         BUDGETS[0].apply(&mut setup);
@@ -209,6 +249,7 @@ impl Preview {
             choices,
             selected: None,
             budget: 0,
+            use_eight: false,
             large: false,
             opened: None,
             confirmation: None,
@@ -278,7 +319,7 @@ impl Preview {
             .or_else(|| self.widest(self.budget))
             .unwrap_or(0);
         // Keep the proposed settings and their consequences together, even with details open.
-        let footer = if self.large { 100. } else { 92. };
+        let footer = if self.large { 116. } else { 106. };
         let changed = ScrollArea::vertical()
             .id_salt("flop options")
             .max_height(ui.available_height() - footer)
@@ -416,7 +457,9 @@ impl Preview {
         ui.columns(2, |columns| {
             for (i, (ui, b)) in columns.iter_mut().zip(BUDGETS).enumerate() {
                 ui.horizontal(|ui| {
-                    let workers = if b.workers == 1 {
+                    let workers = if i == 0 && self.use_eight {
+                        "8 workers".to_string()
+                    } else if b.workers == 1 {
                         "1 worker".to_string()
                     } else {
                         format!("{} workers max", b.workers)
@@ -434,7 +477,10 @@ impl Preview {
         ui.label("Estimates include reports. Leave room for the app and system. The solve may miss the gap goal.");
         let mut changed = false;
         for (i, choice) in self.choices.iter().enumerate() {
-            if choice.select(ui, selected == i, self.budget) {
+            if choice.select(ui, selected == i, self.budget, self.use_eight) {
+                if selected != i {
+                    self.use_eight = false;
+                }
                 self.selected = Some(i);
                 changed = true;
             }
@@ -452,6 +498,7 @@ impl Preview {
         }
         if budget != self.budget {
             self.budget = budget;
+            self.use_eight = false;
             BUDGETS[budget].apply(&mut self.setup);
             changed = true;
         }
@@ -462,7 +509,7 @@ impl Preview {
         let choice = &self.choices[selected];
         let budget = self.budget;
         let limit = BUDGETS[budget].mib;
-        let q = match &choice.quotes[budget] {
+        let q = match choice.estimate(budget, self.use_eight) {
             Ok(q) if q.fits_with_reports() => q,
             result => {
                 let status = if result.is_err() {
@@ -476,27 +523,61 @@ impl Preview {
             }
         };
         let summary = format!(
-            "Proposed draft  ·  {}  ·  {}  ·  Est. {:.1} of {limit} MiB with reports",
+            "Proposed draft  ·  {}  ·  {}\n{} worker{}  ·  {} s  ·  Est. {:.1} of {limit} MiB with reports",
             choice.name,
             choice.rule,
+            q.threads,
+            if q.threads == 1 { "" } else { "s" },
+            BUDGETS[budget].seconds,
             q.with_reports_bytes as f64 / 1048576.
         );
-        ui.colored_label(
-            MINT,
-            RichText::new(&summary).font(bold(if self.large { 18. } else { 16. })),
-        );
+        let since = *self
+            .confirmation
+            .get_or_insert_with(|| ui.ctx().cumulative_pass_nr());
+        let changed = ui.horizontal(|ui| {
+            ui.colored_label(
+                MINT,
+                RichText::new(&summary).font(bold(if self.large { 18. } else { 16. })),
+            );
+            if busy || budget != 0 || choice.eight.is_none() {
+                return false;
+            }
+            let title = if self.use_eight { "Restore 1 worker" } else { "Use 8 workers" };
+            let hint = "Eight workers can split the work across turn cards. Speed varies. Changing the menu or budget resets this choice.";
+            ui.add_space(ui.available_width() - 174.);
+            let (_, r) = ui.allocate_space(vec2(174., 38.));
+            let b = keyed_button(ui, r, title, None, ("flop workers", since));
+            b.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+            ui.ctx().accesskit_node_builder(b.id, |node| {
+                node.set_description(format!("{summary}. {hint}"));
+            });
+            let b = b.on_hover_text(hint);
+            if !b.clicked() || repeating(ui) {
+                return false;
+            }
+            self.use_eight = !self.use_eight;
+            // Expire queued clicks on both buttons, keeping keyboard focus on the toggle.
+            let next = ui.ctx().cumulative_pass_nr();
+            self.confirmation = Some(next);
+            if b.has_focus() {
+                let id = ui.make_persistent_id(("flop workers", next));
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            true
+        }).inner;
+        if changed {
+            ui.ctx().request_discard("Change flop workers");
+            return None;
+        }
         if busy {
             ui.label("Wait for Study to finish before replacing it.");
             return None;
         }
-        let since = *self
-            .confirmation
-            .get_or_insert_with(|| ui.ctx().cumulative_pass_nr());
         let warning =
             "Replacing clears unsaved Study work and ends live analysis. Review keeps your price.";
         ui.horizontal(|ui| {
             ui.allocate_ui_with_layout(
-                vec2(ui.available_width() - 184., 38.),
+                vec2(ui.available_width() - 182., 38.),
                 Layout::top_down(Align::Min),
                 |ui| {
                     ui.set_min_width(ui.available_width());
@@ -522,6 +603,7 @@ impl Preview {
                 node.set_description(format!("{summary}. {warning} No solve starts."));
             });
             (replace.clicked() && !repeating(ui)).then(|| Setup {
+                threads: q.threads.to_string(),
                 menus: choice.menus.clone(),
                 ..self.setup.clone()
             })
