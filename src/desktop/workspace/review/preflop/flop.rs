@@ -14,6 +14,47 @@ struct Choice {
     quote: Result<CompactEstimate, String>,
 }
 
+impl Choice {
+    fn select(&self, ui: &mut Ui, selected: bool) -> bool {
+        let (cost, color) = match &self.quote {
+            Ok(q) => {
+                let (status, color) = if q.fits_with_reports() {
+                    ("Fits", MINT)
+                } else {
+                    ("Over limit", GOLD)
+                };
+                (
+                    format!(
+                        "{:.1} MiB   ·   {status}",
+                        q.with_reports_bytes as f64 / 1048576.
+                    ),
+                    color,
+                )
+            }
+            Err(_) => ("Unavailable".to_owned(), GOLD),
+        };
+        ui.horizontal(|ui| {
+            let (_, r) = ui.allocate_space(vec2(162., 34.));
+            let b = button_response(ui, r, self.name, selected.then_some(MINT));
+            b.widget_info(|| {
+                WidgetInfo::selected(
+                    Role::RadioButton,
+                    b.enabled(),
+                    selected,
+                    format!("{} · {} · {cost}", self.name, self.rule),
+                )
+            });
+            ui.add_space(6.);
+            ui.label(self.rule);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.colored_label(color, cost);
+            });
+            b.clicked() && !repeating(ui)
+        })
+        .inner
+    }
+}
+
 fn quote(setup: &Setup, stop: &AtomicBool) -> Result<CompactEstimate, String> {
     if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Cancelled".into());
@@ -113,7 +154,9 @@ impl Preview {
         } else {
             "Larger text"
         };
-        if button(ui, r, title, None) && !repeating(ui) {
+        let resize = keyed_button(ui, r, title, None, "flop text size");
+        resize.widget_info(|| WidgetInfo::labeled(Role::Button, resize.enabled(), title));
+        if resize.clicked() && !repeating(ui) {
             self.large = !self.large;
             ui.ctx().request_discard("Resize flop preview");
         }
@@ -215,48 +258,13 @@ impl Preview {
             ))
             .font(bold(16. * scale)),
         );
-        ui.label("Preflop assumes a checkdown. Study keeps both reached ranges and deals every legal turn and river. Removing later bets can change flop strategy.");
+        ui.label("The preflop price assumes no later bets. Study keeps both reached ranges and deals every legal turn and river. Removing later bets can change flop play.");
         ui.label("Half-pot bets only, no raises. Bets reaching 95% of the stack go all-in.");
         for (i, choice) in self.choices.iter().enumerate() {
-            let selected = self.selected == i;
-            let (cost, color) = match &choice.quote {
-                Ok(q) => {
-                    let (status, color) = if q.fits_with_reports() {
-                        ("Fits", MINT)
-                    } else {
-                        ("Over limit", GOLD)
-                    };
-                    (
-                        format!(
-                            "{:.1} MiB   ·   {status}",
-                            q.with_reports_bytes as f64 / 1048576.
-                        ),
-                        color,
-                    )
-                }
-                Err(_) => ("Unavailable".to_owned(), GOLD),
-            };
-            ui.horizontal(|ui| {
-                let (_, r) = ui.allocate_space(vec2(162., 34.));
-                let b = button_response(ui, r, choice.name, selected.then_some(MINT));
-                b.widget_info(|| {
-                    WidgetInfo::selected(
-                        Role::RadioButton,
-                        b.enabled(),
-                        selected,
-                        format!("{} · {} · {cost}", choice.name, choice.rule),
-                    )
-                });
-                if b.clicked() && !repeating(ui) {
-                    self.selected = i;
-                    ui.ctx().request_discard("Select betting streets");
-                }
-                ui.add_space(6.);
-                ui.label(choice.rule);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.colored_label(color, cost);
-                });
-            });
+            if choice.select(ui, self.selected == i) {
+                self.selected = i;
+                ui.ctx().request_discard("Select betting streets");
+            }
         }
         ui.label(format!(
             "{} worker   ·   {}% gap goal for this game   ·   {} rounds or {} s",
@@ -282,13 +290,15 @@ impl Preview {
                     let apply = button(ui, b, "Replace Study", Some(MINT)) && !repeating(ui);
                     ui.add_space(6.);
                     ui.vertical(|ui| {
-                        ui.label(format!(
-                            "{}   ·   Edit before solving. Review keeps your price.",
-                            choice.name
-                        ));
+                        if choice.menus.is_some() {
+                            ui.label(format!("{}   ·   Edit in Advanced sizes, then choose Solve spot.", choice.name));
+                            ui.label("Name the betting streets when saving. Practice won’t list them.");
+                        } else {
+                            ui.label("All streets   ·   Edit in Study, then choose Solve spot.");
+                        }
                         ui.colored_label(
                             MUTED,
-                            "Replacing Study ends live analysis and clears unsaved work.",
+                            "Replacing ends live analysis and clears unsaved work. Review keeps your price.",
                         );
                     });
                     apply.then(|| Setup {
