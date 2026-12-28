@@ -31,6 +31,11 @@ pub(super) fn stakes(game: &str) -> Parsed<(&str, &str)> {
     Ok((sb, bb))
 }
 
+pub(super) fn inactive(line: &str) -> Option<&str> {
+    line.strip_suffix(" sits out")
+        .or_else(|| line.strip_suffix(" waits for big blind"))
+}
+
 pub(super) fn table(line: &str) -> Parsed<(&str, &str)> {
     let (label, _) = line
         .rsplit_once("-max Seat #")

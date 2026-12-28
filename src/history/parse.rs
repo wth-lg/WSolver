@@ -12,6 +12,8 @@ pub(super) enum Site {
 pub(super) struct Lines<'a> {
     pub(super) site: Site,
     pub(super) running_fees: i64,
+    // Validated ACR seat notices can appear between the two blind posts.
+    notices: Vec<usize>,
     rest: &'a [(usize, &'a str)],
     number: usize,
     known: Vec<[u8; 2]>,
@@ -25,7 +27,42 @@ impl<'a> Lines<'a> {
     pub(super) fn next(&mut self) -> Parsed<&'a str> {
         let &(number, line) = self.rest.split_off_first().ok_or("incomplete hand")?;
         self.number = number;
+        self.skip_notices();
         Ok(line)
+    }
+
+    fn skip_notices(&mut self) {
+        while let Some(&notice) = self.notices.last()
+            && self.rest.first().is_some_and(|&(n, _)| n == notice)
+        {
+            self.rest = &self.rest[1..];
+            self.notices.pop();
+        }
+    }
+
+    fn keep_dealt(&mut self, players: &mut Vec<Player>, mut inactive: [bool; 11]) -> Parsed<()> {
+        // Only look as far as two blinds plus at most one notice per seat.
+        // Leave every unrecognized line for the strict action parser.
+        for &(n, row) in self.rest.iter().take(2 + players.len()) {
+            if row == "*** HOLE CARDS ***" {
+                break;
+            }
+            if let Some(name) = acr::inactive(row) {
+                let Some(p) = players.iter().find(|p| p.name == name) else {
+                    self.number = n;
+                    return Err("unknown ACR seat waiting for a hand");
+                };
+                if std::mem::replace(&mut inactive[p.seat as usize], true) {
+                    self.number = n;
+                    return Err("repeated ACR inactive player");
+                }
+                self.notices.push(n);
+            }
+        }
+        self.notices.reverse();
+        players.retain(|p| !inactive[p.seat as usize]);
+        self.skip_notices();
+        Ok(())
     }
 }
 
@@ -41,6 +78,7 @@ pub(super) fn record(block: &[(usize, &str)], awards: Awards) -> Record {
     let mut lines = Lines {
         site,
         running_fees: 0,
+        notices: Vec::new(),
         rest: block,
         number: line,
         known: Vec::new(),
@@ -169,8 +207,16 @@ impl Hand {
             return Err("unsupported table");
         }
         let mut players: Vec<Player> = Vec::new();
+        let mut inactive = [false; 11];
         while lines.peek().starts_with("Seat ") {
             let (seat, text) = seat_line(lines.next()?)?;
+            let (text, absent) = if lines.site == Site::Acr
+                && let Some(text) = text.strip_suffix(" is sitting out")
+            {
+                (text, true)
+            } else {
+                (text, false)
+            };
             let (name, stack) = text
                 .strip_suffix(if lines.site == Site::Acr {
                     ")"
@@ -187,7 +233,8 @@ impl Hand {
                 return Err("invalid or duplicate player");
             }
             let stack = cents(stack)?;
-            if stack == 0 {
+            inactive[seat as usize] = absent;
+            if stack == 0 && !absent {
                 return Err("empty stack");
             }
             players.push(Player {
@@ -200,6 +247,9 @@ impl Hand {
                 invested: 0,
                 collected: 0,
             });
+        }
+        if lines.site == Site::Acr {
+            lines.keep_dealt(&mut players, inactive)?;
         }
         if players.len() < 2 {
             return Err("missing seats");
