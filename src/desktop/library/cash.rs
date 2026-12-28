@@ -1,3 +1,4 @@
+mod flop;
 mod picker;
 mod practice;
 pub(in crate::desktop) use picker::Book;
@@ -69,6 +70,13 @@ struct Item {
     setup_bytes: usize,
     snapshot_bytes: usize,
     estimated_bytes: usize,
+    source: Source,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    parent: String,
+    node: Option<usize>,
 }
 
 const INVALID: &str =

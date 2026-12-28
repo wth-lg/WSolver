@@ -8,7 +8,10 @@ use crate::history::{
     settlement,
 };
 
-pub(super) fn hand<'a>(h: &Header<'a>, at: &mut Location<'a>) -> Parsed<Hand> {
+pub(super) fn hand<'a, const MAX: usize>(
+    h: &Header<'a, MAX>,
+    at: &mut Location<'a>,
+) -> Parsed<Hand> {
     if h.spec_version != "1.4.9" {
         return Err("expected OHH spec_version 1.4.9");
     }
@@ -36,25 +39,31 @@ pub(super) fn hand<'a>(h: &Header<'a>, at: &mut Location<'a>) -> Parsed<Hand> {
     if limit.bet_type != "NL" || limit.bet_cap.unwrap_or_default().0 != 0 {
         return Err("expected uncapped no-limit betting");
     }
-    let mut ids = [(0, 0); 2];
+    let mut ids = Vec::with_capacity(h.players.len());
     let mut players = Vec::<Player>::new();
-    for (i, raw) in h.players.iter().enumerate() {
+    for raw in &h.players {
         let p: Seat = at.decode(raw.get())?;
         if !(1..=h.table_size).contains(&p.seat)
             || !label(&p.name)
             || players
                 .iter()
                 .any(|other| other.seat == p.seat || other.name == p.name)
-            || ids[..i].iter().any(|&(id, _)| id == p.id)
+            || ids.iter().any(|&(id, _)| id == p.id)
         {
             return Err("invalid or duplicate player ID, name or seat");
         }
         let stack = i64::from(p.starting_stack.0);
-        let blind = if p.seat == h.dealer_seat { sb } else { bb };
-        if stack < blind {
-            return Err("both seats must cover their full blind");
+        // Only heads-up play allows stack exhaustion in the ledger. Exclude
+        // short blind posts there too, while allowing exact full-blind all-ins.
+        if h.players.len() == 2 {
+            let blind = if p.seat == h.dealer_seat { sb } else { bb };
+            if stack < blind {
+                return Err("both seats must cover their full blind");
+            }
+        } else if stack == 0 {
+            return Err("empty stack");
         }
-        ids[i] = (p.id, p.seat);
+        ids.push((p.id, p.seat));
         players.push(Player {
             seat: p.seat,
             name: p.name,
@@ -92,13 +101,13 @@ pub(super) fn hand<'a>(h: &Header<'a>, at: &mut Location<'a>) -> Parsed<Hand> {
     };
     source.round(0, "Preflop", 0)?;
     hand.play(&mut source)?;
-    source.finish(&mut hand, h.pots[0])?;
+    source.finish(&mut hand, h.pot)?;
     Ok(hand)
 }
 
 struct Reader<'a, 'b> {
     at: &'b mut Location<'a>,
-    ids: [(u32, u8); 2],
+    ids: Vec<(u32, u8)>,
     hero: Option<u32>,
     rounds: &'b [Raw<'a>],
     actions: std::iter::Enumerate<std::vec::IntoIter<Raw<'a>>>,
@@ -201,12 +210,16 @@ impl<'a> Reader<'a, '_> {
 
     fn finish(&mut self, h: &mut Hand, pot: Raw<'a>) -> Parsed<()> {
         self.end_round()?;
-        let showdown = h.players.iter().all(|p| p.folded_on.is_none());
+        let live = h.players.iter().filter(|p| p.folded_on.is_none()).count();
+        let showdown = live > 1;
         if showdown && !self.rounds.is_empty() {
             self.round(4, "Showdown", 0)?;
             while self.actions.len() > 0 {
                 let a = self.event()?;
                 let p = self.player(&mut h.players, a.player_id)?;
+                if p.folded_on.is_some() {
+                    return Err("folded player at showdown");
+                }
                 if p.disclosure != Disclosure::Unreported {
                     return Err("duplicate disclosure");
                 }
@@ -224,9 +237,13 @@ impl<'a> Reader<'a, '_> {
         let pot: Pot = self.at.decode(pot.get())?;
         if pot.number != 0
             || i64::from(pot.amount.0) != h.total_pot
-            || !(1..=2).contains(&pot.player_wins.len())
+            || !(1..=h.players.len()).contains(&pot.player_wins.len())
         {
-            return Err("expected one gross pot matching play and one or two winners");
+            return Err(if h.players.len() == 2 {
+                "expected one gross pot matching play and one or two winners"
+            } else {
+                "expected one gross pot matching play and eligible winners"
+            });
         }
         h.rake = i64::from(pot.rake.unwrap_or_default().0);
         for raw in pot.player_wins {
@@ -241,12 +258,12 @@ impl<'a> Reader<'a, '_> {
             }
             p.collected = i64::from(win.win_amount.0);
         }
-        let a = h.players[0].collected;
-        let b = h.players[1].collected;
-        if a + b + h.rake != h.total_pot {
+        let mut awards = h.players.iter().map(|p| p.collected).filter(|&n| n > 0);
+        if awards.clone().sum::<i64>() + h.rake != h.total_pot {
             return Err("collections and rake do not balance");
         }
-        if a > 0 && b > 0 && a.abs_diff(b) > 1 {
+        let least = awards.clone().min().ok_or("missing winner")?;
+        if awards.any(|n| n - least > 1) {
             return Err("split awards must agree within one cent");
         }
         if showdown {
