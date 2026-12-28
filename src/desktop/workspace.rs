@@ -38,6 +38,7 @@ pub struct Workspace {
     paused: Option<Box<SavedDrill>>,
     page: Page,
     home: home::Home,
+    pub(super) personal: super::personal::Panel,
     find: Option<find::Find>,
     find_key: Option<Key>,
     find_opener: Option<Id>,
@@ -54,7 +55,8 @@ pub struct Workspace {
 impl eframe::App for Desk {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.poll(ui.ctx());
-        if self.live_view(ui) {
+        // Keep the entire source tab out of the blind view and accessibility tree.
+        if self.workspace.personal.show(ui) || self.live_view(ui) {
             return;
         }
         if self.workspace.page == Page::Home

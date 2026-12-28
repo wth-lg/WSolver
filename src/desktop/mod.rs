@@ -5,6 +5,7 @@ mod limits;
 mod live;
 mod model;
 mod paint;
+mod personal;
 mod range;
 mod revisit;
 mod running;
@@ -401,7 +402,7 @@ impl Desk {
         let session = match &mut self.state {
             State::Ready(session) if session.practicing() => {
                 // Keep the setup out of the widget and accessibility trees for a blind deal.
-                session.show(ui, content, gap, false);
+                session.show(ui, content, gap, false, &mut self.workspace.personal);
                 return;
             }
             State::Ready(session) => {
@@ -432,7 +433,13 @@ impl Desk {
         self.controls(ui, body, focused);
         let (title, body, color) = match &mut self.state {
             State::Ready(session) => {
-                session.show(ui, main, gap, self.report.is_some());
+                session.show(
+                    ui,
+                    main,
+                    gap,
+                    self.report.is_some(),
+                    &mut self.workspace.personal,
+                );
                 if self.setup.line != session.line() {
                     self.setup.line = session.line().to_vec();
                 }
