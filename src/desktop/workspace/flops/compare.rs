@@ -2,6 +2,7 @@
 mod groups;
 mod inspect;
 mod practice;
+mod progress;
 mod table;
 mod update;
 
@@ -34,6 +35,8 @@ pub(super) struct View {
     lines: Vec<Line>,
     decision: usize,
     job: Option<Job>,
+    updating: Option<update::Job>,
+    notice: Option<String>,
     result: Option<Result<Results, String>>,
     inspector: Option<inspect::Inspector>,
     return_to: Option<Id>,
@@ -269,6 +272,8 @@ impl View {
             lines,
             decision: 0,
             job: None,
+            updating: None,
+            notice: None,
             result: None,
             inspector: None,
             return_to: None,
@@ -363,6 +368,7 @@ pub(super) fn show(
         }
         return None;
     }
+    v.poll_update(ui, data);
     if let Some(job) = &v.job {
         if let Some(result) = job.poll(ui.ctx(), data, picks) {
             v.result = Some(result.map(Results::new));
@@ -517,27 +523,43 @@ pub(super) fn show(
     } else {
         "Run a comparison to inspect individual flops without changing Study."
     };
-    label(ui, q + vec2(0., 69.), note, 14., MUTED);
-    if let Some(batch) = batch {
-        let elapsed = batch.seconds;
-        let time = if elapsed < 1. {
-            format!("{:.1} ms", elapsed * 1000.)
-        } else {
-            format!("{elapsed:.2} s")
-        };
-        readout(
-            ui,
-            rect(q.x, q.y + 56., top.width() - 186., 26.),
-            "weight basis",
-            || format!("{note} Original solve time {time}"),
-        );
-        right(
-            ui,
-            pos2(top.right() - 164., q.y + 69.),
-            format!("Original solve time  ·  {time}"),
-            14.,
-            MINT,
-        );
+    if let Some(result) = v
+        .result
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .filter(|r| r.reopened.is_some())
+    {
+        if let Some(pass) = progress::controls(ui, top, result, busy) {
+            match update::Job::start(ui.ctx(), data, result, v.decision, pass) {
+                Ok(job) => v.updating = Some(job),
+                Err(e) => v.notice = Some(e),
+            }
+            ui.ctx().request_discard("Update saved report");
+            return None;
+        }
+    } else {
+        label(ui, q + vec2(0., 69.), note, 14., MUTED);
+        if let Some(batch) = batch {
+            let elapsed = batch.seconds;
+            let time = if elapsed < 1. {
+                format!("{:.1} ms", elapsed * 1000.)
+            } else {
+                format!("{elapsed:.2} s")
+            };
+            readout(
+                ui,
+                rect(q.x, q.y + 56., top.width() - 186., 26.),
+                "weight basis",
+                || format!("{note} Original solve time {time}"),
+            );
+            right(
+                ui,
+                pos2(top.right() - 164., q.y + 69.),
+                format!("Original solve time  ·  {time}"),
+                14.,
+                MINT,
+            );
+        }
     }
     let body = r.with_min_y(top.bottom() + 12.);
     match &mut v.result {
