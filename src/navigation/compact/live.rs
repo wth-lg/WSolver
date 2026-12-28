@@ -94,8 +94,8 @@ impl CompactSession {
 
     /// Price every pure action for one physical hand at a river decision.
     /// Supply the exact [Self::inspect] line, acting seat (OOP 0, IP 1) and
-    /// two distinct cards in either order. Earlier streets and terminals
-    /// cannot be priced. Only live, unraked chip averages are supported.
+    /// two distinct cards in either order. Use [Self::price_turn] for turn
+    /// decisions. Only live, unraked chip averages are supported.
     ///
     /// Run on a worker. This shares the revision rules of [Self::inspect]
     /// and never advances the session or charges training time. Invalidate
