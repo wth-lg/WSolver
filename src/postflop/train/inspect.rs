@@ -4,7 +4,10 @@
 //! path change or session replacement. Reopened reports have no live average.
 
 mod path;
-pub use path::river::{RiverAction, RiverLimits, RiverPrices, RiverValues};
+pub use path::price::{
+    RiverAction, RiverLimits, RiverPrices, RiverValues, TurnAction, TurnLimits, TurnPrices,
+    TurnValues,
+};
 
 use super::{Fixed, NodeKind, Trainer, update};
 use crate::postflop::{Action, Street};
