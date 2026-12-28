@@ -6,7 +6,8 @@ On **Home**, pick a card lesson under **Guided lessons**, then choose
 In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
-- **Ready cash** opens [12 solved examples](#ready-cash).
+- In **Ready cash**, [practice facing a bet](#practice-facing-a-bet),
+  [study another flop](#study-another-flop) or open [12 solved examples](#ready-cash).
 - On a fresh launch, **Another hand in Study** offers **Open example**
   and **Practice example** for a different river. Once you open it,
   **Current Study** offers **Resume Study** and **Practice this Study**.
@@ -103,6 +104,49 @@ game’s start if you choose the move and then both players follow
 the strategy. For **Raised pot → Ace high**, 120 rounds of training
 gave a [gap](#choose-a-hand-and-read-the-gap) of 0.0851% of the 5 bb
 starting pot. All 12 met the 0.1% goal for their own game.
+
+See [Stock and DCFR+ on Ready cash](cash-methods.md) for measurements
+from fresh solves on these boards.
+
+### Practice facing a bet
+
+1. On **Home** or in **Library**, choose **Ready cash → Raised pot →
+   Practice facing a bet**. You raised to 2.5 bb on the button. The big
+   blind called and now bets half the pot. Calling adds 2.5 bb to 7.5 bb.
+2. Press **1** to fold or **2** to call. The call EV already includes
+   the 2.5 bb. Folding earns zero from this decision. **Next flop** deals
+   another board. In **Limped pot**, you face 1 bb into 3 bb instead.
+3. After four choices, choose **See recap**. You can retry hands that
+   cost more than 0.01 bb. The recap keeps your first answers until you
+   leave via **Back to Ready cash**. Study and Practice history stay intact.
+
+Each flop appears once in shuffled order, even if the bet is rare.
+On that board you draw a hand according to how often it faces the bet,
+accounting for the big blind’s possible cards. The recap gives each
+board equal weight.
+
+### Study another flop
+
+1. On **Home** or in **Library**, choose **Ready cash → Study another flop**.
+   Pick one of five preflop lines and type three cards or use **Pick cards**.
+   Try the default `Qc 8h 3s`. The button limps, the big blind raises to
+   2.5 bb and the button calls. The big blind acts first with 5 bb in the
+   pot and 17.5 bb behind each.
+2. **Before the flop** gives the chart’s chance of that betting line
+   across all starting deals (9.070175%). **Given this flop** asks how
+   often the same actions occur among deals compatible with those three
+   cards (9.202764%). The board rules out some hands.
+   The chart weights the others by how often they take those actions.
+3. Choose **Open draft**. **Keep Study** cancels the replacement.
+   **Replace Study** clears unsaved Study edits and opens the new setup.
+   The 20 bb chart assumes everyone checks down after preflop. The new
+   game allows one half-pot bet on the flop and turn and one 75% bet on
+   the river, up to all-in, with no raises. Choose **Solve spot** when ready.
+
+For a stored result, choose **Button raises to 2.5 · BB calls** and type
+`As 7d 2c`. Choose **Open ready result → Replace Study** to skip solving.
+The preflop actions and flop cards in order must match a built-in example.
+The default line also makes a 5 bb pot but leads to different hand weights.
 
 ## Choose a cash matchup
 
@@ -440,7 +484,8 @@ solve improves. Choose **Review this answer** or press **R** to compare
 **Back to answer** or **Esc** returns without adding an attempt. To look
 again later, choose **History → Details**. **Back to history** leads to
 [Progress](#read-practice-progress) and [Costs](#find-costly-decisions).
-[Retry](#retry-a-practice-mistake) needs the original solve and line.
+Use [Retry](#retry-a-practice-mistake) on this decision or
+[Retry saved](#retry-saved) for eligible river answers after leaving it.
 
 ### Drill a saved decision
 
@@ -531,8 +576,7 @@ tell you how much you personally would have lost.
 For an earlier answer, open **Practice → History → Answers** and choose
 **Details** beside the row. It keeps the original line, cards and prices
 when you change spots. [Saved summaries](#save-practice-history) omit
-these details. [Retry](#retry-a-practice-mistake) requires the same
-decision in the same solve.
+these details. [Retry saved](#retry-saved) uses the recorded prices.
 
 ## Read Practice progress
 
@@ -716,6 +760,35 @@ the endpoints for the highest change. The mix covers deals reaching
 this line. EV counts from the street start. **Use Study** copies an
 f32 setup into Compact. Edits leave Study alone, apply only on the
 starting street and never lock a hand.
+
+### Try fewer sizes here
+
+1. In **Tools → Solver lab → Edit lines**, start with **River demo** and
+   **Stock** at **River start**. Choose **Try fewer sizes here**. Leave
+   **Test 5**, **Test 10** and **Keep shove** selected. Set the maximum
+   loss to 0.1 bb and choose **Compare menus**.
+2. **Smallest menu** keeps Check and the 30 bb shove. Removing both
+   smaller bets costs an estimated **0.00000 to 0.00249 bb** for OOP
+   per deal from the river start. **Reach** is the share of starting
+   deals that arrive at this decision under each strategy.
+3. Choose **Change sizes → Keep 5 → Keep 10 → Test shove → Compare menus**.
+   Removing only the shove costs **1.24836 to 1.25349 bb**. That exceeds
+   0.1 bb. A limit of 1.25 bb falls inside the interval, so the comparison
+   can’t settle that one.
+
+Test one or two bets or raises at one decision, including a reply.
+Check, fold and call stay available wherever legal. Each menu retrains
+both players across the game. Each gap measures possible gains using
+only that menu’s moves. The loss interval compares best-response bounds
+for the acting player across the two games, with one allowance for
+floating-point error (0.000700 bb here).
+
+A recommendation needs every solve to meet its target. The upper end
+must fit your limit, and even the lower end of every smaller tested
+menu must exceed it. Otherwise the result can be inconclusive.
+**Apply to editor** changes the draft in Edit lines. **Reset edits**
+restores all moves. To try your own unlocked, unraked river, start
+with **Use Study** and clear manual cuts before comparing.
 
 ## Browse flops
 
@@ -1199,16 +1272,20 @@ untrained play. **Back to Review** leaves Study unchanged.
 After [pricing the queens call](#price-a-preflop-decision), choose
 **Study this flop**. On `Qs 7h 3s` the pot is $0.60 (6 bb) with 97 bb
 effective. With `*` on each side, 1,176 hands per player remain after
-card removal. **How we weight the hands** shows how the recorded line
-shapes those ranges. WSolver multiplies each starting weight by that
-player’s estimated action frequencies, scales each side’s largest weight
-to 1 and pairs hands without reusing cards.
+card removal. You act first as the big blind. The model estimates that
+the raise and call occur on about **6.482%** of deals given this flop.
+**How we weight the hands** shows which pairs can reach the flop.
+WSolver multiplies each starting weight by that player’s estimated
+action frequencies, scales each side’s largest weight to 1 and pairs
+hands without reusing cards.
 
 **Standard budget** limits the solver to 128 MiB, one worker and 10 seconds.
 Choose **Larger budget** for 2,048 MiB, up to eight workers and 60 seconds.
-Switch back to **Standard budget** to undo that choice. Both keep the
-selected streets, ranges and sampled price. These estimates for the
-PokerCraft example include reports. Allow extra RAM for the app and system.
+The preview proposes the broadest betting menu that fits, here **Flop
+and turn** on Standard. Changing budgets updates the proposal until you
+choose a menu yourself. Your selection then stays in place even when
+a budget change puts it over the limit. Estimates include reports.
+Leave room for the app and system.
 
 | Betting menu | Standard budget | Larger budget |
 | --- | ---: | ---: |
@@ -1216,18 +1293,20 @@ PokerCraft example include reports. Allow extra RAM for the app and system.
 | **Flop and turn** | 36.8 MiB | 39.2 MiB |
 | **Flop only** | 26.2 MiB | 27.1 MiB |
 
-1. To keep bets on every street, choose **Larger budget → All streets**.
-   To use less memory, try **Standard budget → Flop only**. All menus
-   deal every legal turn and river. Streets without bets check through,
-   which can change the best flop move.
+1. Try **All streets**. It exceeds Standard and blocks replacement.
+   Choose **Larger budget** to keep it or pick **Flop and turn** to
+   stay within Standard. All menus deal every legal turn and river.
+   Streets without bets check through, which can change the best flop move.
 2. **Back to price** leaves Study untouched. If the menu fits,
    **Replace Study** ends live analysis, clears unsaved Study work and
    opens an editable draft. Review keeps your price.
 3. Check **Advanced sizes** and **Solve settings**. This Compact Stock
    setup uses half-pot bets, no raises and no rake. Bets reaching 95%
    of the stack go all-in. Choose **Solve spot** when ready.
-   Both budgets aim for a 0.1% gap in up to 500 rounds. **All streets**
-   can take longer and miss the goal. Treat a missed target as provisional.
+   Both budgets aim for a 0.1% gap in up to 500 rounds. If you hit the
+   time limit, try changing **Threads** in **Spot setup** from 1 to 8.
+   Recheck memory before solving. More workers can use more memory and
+   the solve may still miss its goal. Treat a missed target as provisional.
 
 For a smaller exercise, repeat **Preflop model → Price decision** with
 `AA,AJ` for the opponent and `QQ` for you. **All streets** now fits the
@@ -1353,10 +1432,22 @@ in the betting line or prices.
    **Out of position** and **All grades** to **Lower EV**. Choose
    **Largest loss**. Totals and averages follow the filters. If the list
    is empty, **Reset filters** shows answers of every grade.
-3. Choose **Retry** to play the same cards again with the answer hidden.
-   Only the current decision in the same solve allows a retry. Other rows
-   say **Review only**. After answering, use **History → Reset filters**
-   to see both attempts.
+3. At the same decision in the original solve, choose **Retry** to play
+   the same cards with the answer hidden. After answering, use **History →
+   Reset filters** to see both attempts.
+
+### Retry saved
+
+After changing spots or reopening the app, choose **Practice → History →
+Answers**. Look for **Retry saved** beside a **Lower EV** river answer.
+Play the original hand blind, compare your choice with the recorded
+prices, then choose **Try again** or **Back to history**. This uses no
+new solve and leaves your saved answer and session totals alone.
+
+You need details for a reached river decision with two to five priced
+moves, no rake or locks, a solve that met its target and a loss over
+0.01 bb. Other past answers are **Review only**. To retry after quitting,
+[save details](#save-practice-history) first. Summaries lack action prices.
 
 ## Save Practice history
 
@@ -1377,8 +1468,9 @@ leaves History intact.
 Both options write an unencrypted file at
 `~/Library/Application Support/WSolver/practice.json`. Saving continues
 in the chosen mode when you reopen. No names, ranges, range scores or
-full solves are included. Reopened answers are **Review only**. You can
-inspect saved **Details**, but retry needs the original live solve.
+full solves are included. Anyone who can read the file can see your
+cards and choices. Reopen **Details** to review the original prices or
+use [Retry saved](#retry-saved) on eligible river mistakes.
 
 Older releases that support only summaries can’t read a details file.
 Before going back, choose **Summaries only → Keep summaries**. This removes
@@ -1485,9 +1577,9 @@ and missing prices separately. **All hands** broadens the view again.
    this model. These are your assumptions at the start of the river.
    Applying a pair updates both fields and leaves queued decisions alone.
 3. With an empty queue, choose **Filter → River → Bet → Fold → Apply**,
-   then **Session → Add matches → River → Saved ranges**. Select
-   **River eights → Preview matches**. Check for **1 eligible** and
-   **1 selected**. The match is decision 5, the fold in #103.
+   then **Session → Add matches → Saved ranges**. River is already set.
+   Select **River eights → Preview matches**. Check for **1 eligible**
+   and **1 selected**. The match is decision 5, the fold in #103.
 4. Choose **Add selected → Grade session**. Expect the same 9.184 bb
    loss. Preview alone changes neither the queue nor the saved pair.
 
@@ -1500,7 +1592,8 @@ streets and both ranges, separate from saved hands.
 
 1. With the sample hands and an empty queue, choose **Review → Filter →
    River → Apply**. Open **Session → Decision patterns → Current filter →
-   Add matches**. You can also open **Add matches → River** from **Session**.
+   Add matches**. **Session → Add matches** also uses **River only**.
+   Without a street filter you can choose **Flop**, **Turn** or **River**.
 2. Enter `88,77,66,55` for **OOP** and `Q8s,KJs,AJs` for **IP**.
    These street-start ranges apply to every selection. WSolver skips
    hand #101 because its cards fall outside the IP range.
@@ -1876,8 +1969,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the app that made your save. For progress
-saved in 0.28, keep that copy of **WSolver.app** in its own Finder
-folder on this Mac and unpack 0.29 into a different folder. Open the
+saved in 0.29, keep that copy of **WSolver.app** in its own Finder
+folder on this Mac and unpack 0.30 into a different folder. Open the
 original app to resume. Both versions share one save slot, so finish
 the old run before replacing the save.
 
@@ -1955,11 +2048,26 @@ read. Large requests can hit a [query limit](#price-a-live-river-hand).
 A saved solution has no live trainer. [Solve river](#deal-a-river-in-study)
 in Study starts a fresh game.
 
+### Compare two live rivers
+
+After **Show river EV** on `Kc` in the [live turn example](#inspect-a-live-strategy),
+choose **Compare two rivers → 9h**. With `Kh Qd` after two checks, the
+most frequent move changes from Check (89.08%, +12.012 bb) on `Kc` to
+All-in to 6 (98.72%, +12.001 bb) on `9h` in the same round 20 strategy.
+
+**EV change** compares the same move on both cards. Checking earns
+1.512 bb less on `9h`. The app subtracts the first EV from the second
+before rounding, following measured play from the turn. **Deal share**
+counts starting deals with this exact hand, line and river. The mix
+describes how you play once there. **Back to line** or **Esc** restores
+the first river. Comparing cards adds no training rounds.
+
 ### Remove the bluffs
 
-1. In **Library → Catch a bluff**, keep Native or use the Compact steps
-   above. Choose **River start → What if?**. Check that the draft says
-   **3s3d only**. This is the only hand that can bluff in this example.
+1. In **Library → Catch a bluff**, keep Native or
+   [choose Compact](#choose-a-study-solver). Choose **River start → What if?**.
+   Check that the draft says **3s3d only**. This is the only hand that
+   can bluff in this example.
 2. Choose **Check only → Solve with lock**. The threes must now check.
    Under **Compare decisions**, change **Street start** to **OOP Bet 10**.
 3. Compare **Call 10** for queens. Against the original bets the call
@@ -1981,11 +2089,14 @@ and can use more memory. The experiment leaves saved files unchanged.
 2. If the opponent bets, decide whether to call 10 bb. Remember which
    hands can bet under your rule. If the opponent checks, you can
    check back or bet. Press **1** or **2** for the move shown.
-3. **This deal** shows your net result for one fold or showdown.
-   **What if EV** estimates your average net bb from the river start
-   if you make that move and both players follow the solved strategy
-   afterward. **EV loss** compares your move with the highest EV for
-   your hand. You can lose a deal after making the best choice.
+3. Read **Decision cost** first. **Your EV** estimates average net bb
+   from the river start if both players follow the strategy after your
+   move. **EV loss** subtracts it from **Best EV** before rounding. Read
+   each decision separately. Adding the losses can count later play twice.
+4. **This deal** shows the net result of one fold or showdown. For
+   example, if you bet 10 bb after a check and the opponent folds,
+   you win 10 bb. In this model the bet still costs about 4 bb on
+   average compared with checking back.
 
 Start with an unlocked, unraked river in Native or Compact. Set rules
 for one seat only. You play the other seat. Each player needs one bet
@@ -2366,6 +2477,26 @@ the turn and river check through.
 across two flops. Only those boards can appear. One runout has double
 weight. Cards in a player’s hand rule out paths that use them. These
 odds apply only to this lesson.
+
+### Rare flop challenge
+
+1. Choose **Tools → Table → Blinds to flop → Rare flop challenge**.
+   This separate 4 bb game deals from the full deck. Only `2c 7d 9h`
+   and `As 7d 6s` allow one 1 bb bet. All other flops check through.
+2. You hold pocket nines in the big blind. The button limped and you
+   checked. On `2c 7d 9h` you check and face a 1 bb bet into 2 bb.
+   Press **2** to call. After 640 rounds, calling with your set is
+   worth about +1.657 bb from before the blinds. Folding gives −1 bb.
+3. Choose **Compare As 7d 6s**. The ace rules out `As Ad`, leaving
+   only `Kc Kd`. Calling now earns about −1.366 bb. Folding is worth −1 bb.
+
+Why can one move matter when the whole game looks settled? On the
+first board the big blind almost always bets first. The exact hand,
+board and actions in the question occur about once in 6.9 trillion
+deals under this strategy. Always calling here gains about 0.011 bb
+over the current mix each time you face this choice. **Whole game mean
+gain** averages both players’ possible improvements across all deals.
+It can be tiny while an individual decision still matters.
 
 ## Play a preflop table
 
