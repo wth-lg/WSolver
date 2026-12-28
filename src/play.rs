@@ -3,6 +3,7 @@
 //! Later streets are fresh solves of the public reached ranges.
 
 pub mod fresh;
+mod opponent;
 mod random;
 
 use crate::{
@@ -81,6 +82,7 @@ pub struct Hand {
     solved: Arc<Solved>,
     index: usize,
     hero: usize,
+    against_lock: bool,
     holes: [[Card; 2]; 2],
     rows: [usize; 2],
     random: Random,
@@ -116,28 +118,58 @@ impl Hand {
     /// Start at a reached decision without solving again. Deal the actor from
     /// the legal marginal, then use only compatible own reach for the other seat.
     pub fn new(solved: Arc<Solved>, index: usize, seed: u64) -> Result<Self, &'static str> {
+        Self::deal(solved, index, seed, false)
+    }
+
+    /// Take the seat opposite the locks from the start of a target-met,
+    /// unraked river solve. Each seat must have one bet size and no raises.
+    /// Lock one or both decisions of the same seat. Each locked decision
+    /// needs a live locked hand. An opening opponent acts via [Self::advance].
+    /// Grades use this solve's reported play, including later learner choices.
+    pub fn against_locked_opponent(solved: Arc<Solved>, seed: u64) -> Result<Self, &'static str> {
+        Self::deal(solved, 0, seed, true)
+    }
+
+    fn deal(
+        solved: Arc<Solved>,
+        index: usize,
+        seed: u64,
+        against_lock: bool,
+    ) -> Result<Self, &'static str> {
         check_target(&solved)?;
         let d = solved
             .distribution(index)
             .map_err(|_| "Invalid decision or deal weights.")?
             .ok_or("No legal deal reaches this decision.")?;
-        let hero = d.decision.player;
-        let mut random = Random(seed);
-        let mut rows = [0; 2];
-        rows[hero] = random.pick(d.hands[hero].iter().map(|h| h.probability))?;
-        let own = &d.hands[hero][rows[hero]].combo;
-        rows[1 - hero] = random.pick(
-            d.hands[1 - hero]
-                .iter()
-                .map(|h| if h.combo.overlaps(own) { 0. } else { h.reach }),
-        )?;
-        let holes = std::array::from_fn(|p| d.hands[p][rows[p]].combo.cards);
         let board =
             parse_board(&solved.tree().spot().board).map_err(|_| "Invalid public board.")?;
+        let actor = d.decision.player;
+        let hero = if against_lock {
+            1 - opponent::seat(&solved, &board, &d)?
+        } else {
+            actor
+        };
+        let mut random = Random(seed);
+        let mut rows = [0; 2];
+        rows[actor] = opponent::pick(
+            &mut random,
+            d.hands[actor].iter().map(|h| h.probability),
+            against_lock,
+        )?;
+        let own = &d.hands[actor][rows[actor]].combo;
+        rows[1 - actor] = opponent::pick(
+            &mut random,
+            d.hands[1 - actor]
+                .iter()
+                .map(|h| if h.combo.overlaps(own) { 0. } else { h.reach }),
+            against_lock,
+        )?;
+        let holes = std::array::from_fn(|p| d.hands[p][rows[p]].combo.cards);
         let mut hand = Self {
             solved: Arc::clone(&solved),
             index: 0,
             hero,
+            against_lock,
             holes,
             rows,
             random,
@@ -195,6 +227,13 @@ impl Hand {
             || row.ev.iter().any(|v| !v.is_some_and(f32::is_finite))
             || row.strategy.iter().any(|p| !p.is_finite() || *p < 0.)
         {
+            if self.against_lock {
+                return Err(opponent::unavailable(
+                    &self.solved,
+                    index,
+                    self.rows[node.player],
+                ));
+            }
             return Err("No usable strategy or action values at this decision.");
         }
         self.phase = if node.player == self.hero {
@@ -237,9 +276,12 @@ impl Hand {
             Phase::Opponent => {
                 let node = &self.solved.solution().nodes[self.index];
                 let row = &node.combos[self.rows[node.player]];
-                self.random
-                    .pick(row.strategy.iter().copied().map(f64::from))
-                    .and_then(|i| self.play(i))
+                opponent::pick(
+                    &mut self.random,
+                    row.strategy.iter().copied().map(f64::from),
+                    self.against_lock,
+                )
+                .and_then(|i| self.play(i))
             }
             Phase::NextStreet => self.next_street(),
             _ => return Err("No opponent action or new street is pending."),
@@ -270,7 +312,11 @@ impl Hand {
 
     fn play(&mut self, column: usize) -> Result<(), &'static str> {
         let row = self.current();
-        let supported = row.reach * row.strategy[column] > 0.;
+        // A learner deviation can still face a supported opponent row.
+        // enter checks that row and any later learner decision independently.
+        let deviation =
+            self.against_lock && self.phase == Phase::Hero && row.strategy[column] == 0.;
+        let supported = deviation || row.reach * row.strategy[column] > 0.;
         let next = self.record(column);
         match next {
             Next::Fold => {
@@ -280,6 +326,9 @@ impl Hand {
                 Ok(())
             }
             Next::Showdown => self.showdown(),
+            _ if !supported && self.against_lock => {
+                Err("This action's reach is too small for the solve's precision.")
+            }
             _ if !supported => {
                 Err("The model has no continuation for this hand after that choice.")
             }
