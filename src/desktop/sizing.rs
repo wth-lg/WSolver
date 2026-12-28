@@ -1,5 +1,6 @@
 //! Edit an isolated draft. Only Apply can replace the active sizes.
 mod line;
+mod plans;
 
 use super::{
     fields,
@@ -8,11 +9,13 @@ use super::{
         menus::{MAX_ACTIONS, Menus, STREETS, Sizes},
     },
     paint::*,
+    store::plans::Plan,
 };
 use eframe::egui::*;
-use wsolver::navigation::{Kind, MAX_DECISIONS};
+use wsolver::navigation::{Kind, MAX_DECISIONS, Tree};
 
 pub(super) struct Editor {
+    original: Box<Setup>,
     draft: Setup,
     inactive: Option<Box<Menus>>,
     inactive_bets: String,
@@ -20,6 +23,10 @@ pub(super) struct Editor {
     street: usize,
     preview: Result<(String, String), String>,
     line: line::Preview,
+    plans: Option<Box<plans::Panel>>,
+    source: Option<Box<Plan>>,
+    plan_changes: bool,
+    returning: bool,
     opening: bool,
 }
 
@@ -74,6 +81,11 @@ pub(super) fn field(ui: &mut Ui, r: Rect, setup: &mut Setup, editor: &mut Option
             .get_or_insert_with(|| Box::new(Menus::new(first, &draft.bets)))
             .set_start(first);
         *editor = Some(Editor {
+            original: Box::new(setup.clone()),
+            plans: None,
+            source: None,
+            plan_changes: false,
+            returning: false,
             preview: preview(&draft, first),
             line: line::Preview::default(),
             opening: true,
@@ -88,7 +100,10 @@ pub(super) fn field(ui: &mut Ui, r: Rect, setup: &mut Setup, editor: &mut Option
 }
 
 fn preview(setup: &Setup, first: usize) -> Result<(String, String), String> {
-    let tree = setup.study_tree()?;
+    openings(&setup.study_tree()?, first)
+}
+
+fn openings(tree: &Tree, first: usize) -> Result<(String, String), String> {
     let count = tree.decisions().len();
     let opening = |node: &wsolver::navigation::Decision| {
         if node.choices.len() == 1 {
@@ -117,6 +132,8 @@ fn preview(setup: &Setup, first: usize) -> Result<(String, String), String> {
 pub(super) fn show(ctx: &Context, editor: &mut Option<Editor>, setup: &mut Setup) -> bool {
     let Some(sizes) = editor else { return false };
     let walking = sizes.line.is_open();
+    let browsing = sizes.plans.is_some();
+    let stale = *sizes.original != *setup;
     let cancel = ctx.input(|i| i.key_pressed(Key::Escape));
     let margin = if ctx.content_rect().width() < 810. {
         12
@@ -139,6 +156,12 @@ pub(super) fn show(ctx: &Context, editor: &mut Option<Editor>, setup: &mut Setup
             ScrollArea::both()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if stale {
+                        ui.label(
+                            "The spot changed. Reopen Advanced sizes to check the new amounts.",
+                        );
+                        return ui.button("Close").clicked().then_some(false);
+                    }
                     let result = sizes.panel(ui);
                     if let Some(id) = ui.memory(|m| m.focused())
                         && let Some(control) = ctx.read_response(id)
@@ -159,17 +182,34 @@ pub(super) fn show(ctx: &Context, editor: &mut Option<Editor>, setup: &mut Setup
     if !closed && modal.inner.is_none() {
         return false;
     }
-    if walking {
-        sizes.line.close();
+    if !stale && (walking || browsing) {
+        if walking {
+            sizes.line.close();
+        } else {
+            sizes.plans = None;
+            sizes.returning = true;
+        }
+        if let Some(plan) = &sizes.source
+            && let Err(error) = plan.check()
+        {
+            sizes.preview = Err(error);
+        }
         return false;
     }
+    let apply = !closed && modal.inner == Some(true) && !stale;
+    if apply
+        && sizes.draft.menus.is_some()
+        && let Some(plan) = &sizes.source
+        && let Err(error) = plan.check().and_then(|_| plans::validate(&sizes.draft))
+    {
+        sizes.preview = Err(error);
+        return false;
+    }
+    let changed = apply && sizes.changed();
     ctx.data_mut(|data| data.insert_temp(Id::unique("restore sizing"), ()));
     ctx.request_repaint();
     let draft = editor.take().unwrap().draft;
-    if !closed
-        && modal.inner == Some(true)
-        && (draft.menus != setup.menus || draft.bets != setup.bets)
-    {
+    if changed {
         setup.bets = draft.bets;
         setup.menus = draft.menus;
         return true;
@@ -183,6 +223,9 @@ impl Editor {
         let r = bounds.shrink(4.);
         if self.line.is_open() {
             return self.line.draw(ui, r, &self.draft).then_some(false);
+        }
+        if self.plans.is_some() {
+            return self.browse(ui, r).then_some(false);
         }
         if !ui.is_sizing_pass() && std::mem::take(&mut self.opening) {
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(STREETS[self.first])));
@@ -245,15 +288,23 @@ impl Editor {
                     self.street = i;
                 }
             }
-            right(
-                ui,
-                pos2(r.right(), y + 72.),
-                format!(
-                    "Study and Practice fit {MAX_ACTIONS} actions, including checks, folds and calls"
-                ),
-                13.,
-                MUTED,
-            );
+            if let Some(plan) = &self.source {
+                let text = format!("Draft from {}", plan.name);
+                label(ui, pos2(x, y + 44.), &text, 13., MINT);
+                readout(ui, rect(x, y + 34., 480., 19.), "plan source", || {
+                    text.clone()
+                });
+            } else {
+                right(
+                    ui,
+                    pos2(r.right(), y + 72.),
+                    format!(
+                        "Study and Practice fit {MAX_ACTIONS} actions, including checks, folds and calls"
+                    ),
+                    13.,
+                    MUTED,
+                );
+            }
             let pair = menus.streets[self.street].as_mut().unwrap();
             for (i, sizes) in pair.iter_mut().enumerate() {
                 let area = rect(x + i as f32 * 372., y + 104., 356., 200.);
@@ -341,10 +392,39 @@ impl Editor {
             .hline(r.x_range(), r.bottom() - 56., Stroke::new(1., LINE));
         if changed {
             self.preview = preview(&self.draft, self.first);
+            self.plan_changes = self.changed();
         }
-        if self.draft.menus.is_some() && self.preview.is_ok() {
-            self.line
-                .entry(ui, rect(x + 144., y, 142., 32.), &self.draft);
+        if self.draft.menus.is_some() {
+            if self.preview.is_ok() {
+                self.line.entry(
+                    ui,
+                    rect(x + 144., y, 142., 32.),
+                    &self.draft,
+                    self.source.as_deref(),
+                );
+            }
+            if link(
+                ui,
+                rect(x + 298., y, 151., 32.),
+                "Betting plans",
+                &mut self.returning,
+            ) {
+                self.plans = Some(Box::new(plans::Panel::open()));
+            }
+            if self.source.is_some() {
+                let notice = if self.plan_changes {
+                    "Apply resets the line, clears this result and ends live training."
+                } else {
+                    "Same rules. Apply keeps the current line and results."
+                };
+                right(ui, pos2(r.right(), y + 72.), notice, 13., GOLD);
+                readout(
+                    ui,
+                    rect(x + 270., y + 57., 458., 30.),
+                    "plan effect",
+                    || notice.into(),
+                );
+            }
         }
     }
 }
@@ -391,4 +471,24 @@ fn seat(ui: &mut Ui, r: Rect, sizes: &mut Sizes, i: usize, street: &str) -> bool
         }
     }
     changed
+}
+
+fn link(ui: &mut Ui, r: Rect, name: &str, focus: &mut bool) -> bool {
+    if std::mem::take(focus) {
+        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(name)));
+    }
+    button(ui, r, name, None)
+        && !ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Key {
+                        key: Key::Enter | Key::Space,
+                        repeat: true,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+        })
 }

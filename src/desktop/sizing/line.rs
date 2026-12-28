@@ -22,9 +22,11 @@ impl Preview {
         self.focus = true;
     }
 
-    pub(super) fn entry(&mut self, ui: &mut Ui, r: Rect, draft: &Setup) {
-        if self.link(ui, r, "Preview line") {
-            self.layout = Some(if draft.limits.storage == Storage::I16 {
+    pub(super) fn entry(&mut self, ui: &mut Ui, r: Rect, draft: &Setup, source: Option<&Plan>) {
+        if link(ui, r, "Preview line", &mut self.focus) {
+            self.layout = Some(if let Some(Err(error)) = source.map(Plan::check) {
+                Err(error)
+            } else if draft.limits.storage == Storage::I16 {
                 Err("Line preview needs Standard · f32 in Solve settings. With Reduced · i16, use the opening amounts in Bet sizes.".into())
             } else {
                 draft
@@ -34,26 +36,6 @@ impl Preview {
             });
             self.focus = true;
         }
-    }
-
-    fn link(&mut self, ui: &mut Ui, r: Rect, name: &str) -> bool {
-        if std::mem::take(&mut self.focus) {
-            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(name)));
-        }
-        button(ui, r, name, None)
-            && !ui.input(|i| {
-                i.events.iter().any(|e| {
-                    matches!(
-                        e,
-                        Event::Key {
-                            key: Key::Enter | Key::Space,
-                            repeat: true,
-                            pressed: true,
-                            ..
-                        }
-                    )
-                })
-            })
     }
 
     pub(super) fn draw(&mut self, ui: &mut Ui, r: Rect, draft: &Setup) -> bool {
@@ -67,7 +49,12 @@ impl Preview {
             14.,
             MUTED,
         );
-        if self.link(ui, rect(r.right() - 144., y, 144., 32.), "Back to sizes") {
+        if link(
+            ui,
+            rect(r.right() - 144., y, 144., 32.),
+            "Back to sizes",
+            &mut self.focus,
+        ) {
             return true;
         }
         match self.layout.as_ref().unwrap() {
