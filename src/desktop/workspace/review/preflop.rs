@@ -1,7 +1,10 @@
 //! The record stays in cash. Only an explicit request opens the no-rake model.
+mod price;
+
 use super::*;
 use history::{Kind, review::preflop::Model};
 use wsolver::table::Action;
+use wsolver::table::sampled::chart::{Conditional, Estimate, Row};
 
 fn cash(cents: i64) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)
@@ -153,6 +156,10 @@ pub(super) struct Panel {
     cards: [u8; 2],
     seats: [u8; 2],
     line: String,
+    ranges: [String; 2],
+    reset: bool,
+    job: Option<price::Job>,
+    result: Option<Result<Row, String>>,
 }
 
 impl Panel {
@@ -167,59 +174,207 @@ impl Panel {
             cards,
             seats: [hand.players[0].seat, hand.players[1].seat],
             line,
+            ranges: ["*".into(), "*".into()],
+            reset: true,
+            job: None,
+            result: None,
         }
     }
 
     pub fn close_requested(&mut self, ctx: &Context) -> bool {
+        if let Some(result) = self.job.as_ref().and_then(price::Job::poll) {
+            self.job = None;
+            self.result = Some(result);
+        }
         ctx.input_mut(|i| i.raw.dropped_files.clear());
         let modal = Modal::new(Id::unique("review preflop model"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
             .backdrop_color(BG)
-            .show(ctx,|ui| {
-                ui.set_width(810.);
-                ui.spacing_mut().item_spacing.y=7.;
-                let back = ui.horizontal(|ui| {
-                    ui.heading("Preflop model");
-                    ui.colored_label(MINT,format!("You hold {}",card_names(&self.cards)));
-                    ui.with_layout(Layout::right_to_left(Align::Center),|ui| {
-                        let (_, b) = ui.allocate_space(vec2(150.,34.));
-                        button(ui,b,"Back to Review",None) && !repeating(ui)
-                    }).inner
-                }).inner;
-                match &self.model {
-                    Err(reason) => { ui.colored_label(GOLD,*reason); }
-                    Ok(model) => {
-                        let current = model.tree.node(model.node).unwrap();
-                        let actor = current.actor().unwrap();
-                        let g = &model.game;
-                        ui.label(format!("Blinds {} / {}   ·   No ante   ·   {}",
-                            cash(g.small_blind.into()), cash(g.big_blind.into()),
-                            if self.line.is_empty() {"First to act"} else {&self.line}));
-                        let targets = g.raises.iter().map(|m|m.to.first().map_or("shove only".into(),|&to|cash(to.into()))).collect::<Vec<_>>().join("   /   ");
-                        ui.colored_label(MUTED,format!("Limps allowed. Up to three raises to {targets}. All-ins included where legal."));
-                        ui.label("After preflop both sides check to showdown. No rake. Only the recorded sizes through your action enter the menu. Unspecified sizes use 3× the last price for the first two raises.");
-                        for (i,&seat) in self.seats.iter().enumerate() {
-                            let role = if i==g.button {"Button / SB"} else {"BB"};
-                            ui.label(format!("Seat {seat}   ·   {role}   ·   Start {}   ·   Paid {}   ·   {}", cash(g.stacks[i].into()),cash(current.bets()[i].into()), if i==actor {"You"} else {"Opponent"}));
+            .show(ctx, |ui| {
+                ui.set_width(840.);
+                ui.set_height(570.);
+                ui.spacing_mut().item_spacing.y = 6.;
+                let back = ui
+                    .horizontal(|ui| {
+                        ui.label(RichText::new("Preflop model").font(bold(22.)));
+                        ui.colored_label(MINT, format!("You hold {}", card_names(&self.cards)));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let (_, b) = ui.allocate_space(vec2(150., 34.));
+                            let title = if self.job.is_some() {
+                                "Cancel"
+                            } else {
+                                "Back to Review"
+                            };
+                            button(ui, b, title, None) && !repeating(ui)
+                        })
+                        .inner
+                    })
+                    .inner;
+                ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| match self.model.clone() {
+                        Err(reason) => {
+                            ui.colored_label(GOLD, reason);
                         }
-                        ui.separator();
-                        ui.strong("Choices in this model");
-                        for (action,child) in current.choices() {
-                            let pay = child.bets()[actor]-current.bets()[actor];
-                            let played = if action==model.recorded {"   ·   Recorded"} else {""};
-                            ui.label(format!("{}   ·   Pay {}{played}",name(action),cash(pay.into())));
-                            if action == model.recorded && child.live_mask().count_ones()==1 && let Ok(end)=child.settle(&[0;2]) {
-                                let returned = end.uncalled.map_or(0,|(_,v)|i64::from(v));
-                                let pot = child.bets().iter().copied().map(i64::from).sum::<i64>()-returned;
-                                ui.colored_label(MUTED,format!("Fold ends play. {} returned. Pot {}. Your net −{}.",cash(returned), cash(pot),cash(-end.net[actor])));
-                            }
-                        }
-                    }
-                }
+                        Ok(model) => self.contents(ui, &model),
+                    });
                 back
             });
         modal.inner || modal.should_close()
     }
+
+    fn contents(&mut self, ui: &mut Ui, model: &Arc<Model>) {
+        let current = model.tree.node(model.node).unwrap();
+        let actor = current.actor().unwrap();
+        let g = &model.game;
+        ui.label(format!(
+            "Blinds {} / {}   ·   No ante   ·   {}",
+            cash(g.small_blind.into()),
+            cash(g.big_blind.into()),
+            if self.line.is_empty() {
+                "First to act"
+            } else {
+                &self.line
+            }
+        ));
+        let targets = g
+            .raises
+            .iter()
+            .map(|m| {
+                m.to.first()
+                    .map_or("shove only".into(), |&to| cash(to.into()))
+            })
+            .collect::<Vec<_>>()
+            .join("   /   ");
+        ui.label(format!(
+            "Limps allowed. Up to three raises to {targets}. All-ins included where legal."
+        ));
+        ui.colored_label(MUTED, "We keep your line through this action. Missing first or second raises use 3× the previous price. We sample other cards and check down after preflop. No rake or later history.");
+        ui.separator();
+        ui.strong(
+            "Starting ranges    ·    * means all hands    ·    Try JJ+,AKs or specific cards",
+        );
+        let reset = std::mem::take(&mut self.reset);
+        ui.add_enabled_ui(self.job.is_none(), |ui| {
+            ui.columns(2, |columns| {
+                for (i, ui) in columns.iter_mut().enumerate() {
+                    let role = if i == g.button { "Button / SB" } else { "BB" };
+                    let who = if i == actor { "You" } else { "Opponent" };
+                    ui.label(format!(
+                        "{who}   ·   Seat {}   ·   {role}   ·   Start {}   ·   Paid {}",
+                        self.seats[i],
+                        cash(g.stacks[i].into()),
+                        cash(current.bets()[i].into())
+                    ));
+                    let (_, field) = ui.allocate_space(vec2(ui.available_width(), 32.));
+                    let id = ui.make_persistent_id(("starting range", i));
+                    if grading::range_input(ui, field, id, reset, &mut self.ranges[i]) != Ok(false)
+                    {
+                        self.job = None;
+                        self.result = None;
+                    }
+                }
+            });
+        });
+        ui.separator();
+        let values = match &self.result {
+            Some(Ok(row)) => price::support(ui, row),
+            Some(Err(reason)) => {
+                ui.colored_label(GOLD, reason);
+                None
+            }
+            None => None,
+        };
+        choices(ui, model, values);
+        if self.job.is_some() {
+            ui.colored_label(MINT, "Sampling hands and boards on this Mac…");
+        } else if self.result.as_ref().is_none_or(Result::is_err) {
+            ui.horizontal(|ui| {
+                let (_, b) = ui.allocate_space(vec2(166.,38.));
+                if button(ui, b, "Price decision", Some(MINT)) && !repeating(ui) {
+                    let ctx = ui.ctx().clone();
+                    match price::Job::start(ctx, model.clone(), self.cards, self.ranges.clone()) {
+                        Ok(job) => self.job = Some(job),
+                        Err(reason) => self.result = Some(Err(reason)),
+                    }
+                    ui.ctx().request_discard("Show sampling progress");
+                }
+                ui.colored_label(MUTED, "Seed 42   ·   64 batches of 8,192 tries, then 524,288 fresh tries   ·   No grade");
+            });
+        }
+    }
+}
+
+fn choices(ui: &mut Ui, model: &Model, values: Option<&Conditional>) {
+    let current = model.tree.node(model.node).unwrap();
+    let actor = current.actor().unwrap();
+    let recorded = current
+        .choices()
+        .position(|(a, _)| a == model.recorded)
+        .unwrap();
+    let bb = f64::from(model.game.big_blind);
+    Grid::new("preflop choices")
+        .striped(true)
+        .spacing([30., 6.])
+        .show(ui, |ui| {
+            ui.strong("Choice");
+            ui.strong("Pay now");
+            if values.is_some() {
+                ui.strong("Net cents");
+                ui.strong("Net bb ± SE");
+                ui.strong("vs recorded bb ± SE");
+            }
+            ui.end_row();
+            for (i, (action, child)) in current.choices().enumerate() {
+                let pay = child.bets()[actor] - current.bets()[actor];
+                let played = if i == recorded {
+                    "   ·   Recorded"
+                } else {
+                    ""
+                };
+                ui.colored_label(
+                    if i == recorded { MINT } else { TEXT },
+                    format!("{}{played}", name(action)),
+                );
+                ui.label(cash(pay.into()));
+                if let Some(v) = values {
+                    let ev = v.values[i];
+                    ui.label(format!("{:+.2}", ev.ticks));
+                    ui.label(estimate(ev, bb));
+                    if i == recorded {
+                        ui.label("Baseline");
+                    } else if let Some(diff) = v.difference(i, recorded) {
+                        ui.label(estimate(diff, bb));
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    if model.recorded == Action::Fold
+        && let Ok(child) = current.play(actor, Action::Fold)
+        && let Ok(end) = child.settle(&[0; 2])
+    {
+        let returned = end.uncalled.map_or(0, |(_, v)| i64::from(v));
+        let pot = child.bets().iter().copied().map(i64::from).sum::<i64>() - returned;
+        ui.colored_label(
+            MUTED,
+            format!(
+                "Fold ends play. {} returned. Pot {}. Your net −{}.",
+                cash(returned),
+                cash(pot),
+                cash(-end.net[actor])
+            ),
+        );
+    }
+    if values.is_some() {
+        ui.colored_label(MUTED, "Sampled net EV starts before the blinds. A positive difference beats your recorded choice on the same deals. One standard error (SE) covers sampling only. Training and model error can be larger. No grade.");
+    }
+}
+
+fn estimate(v: Estimate, bb: f64) -> String {
+    v.standard_error.map_or("Unavailable".into(), |se| {
+        format!("{:+.3} ± {:.3}", v.ticks / bb, se / bb)
+    })
 }
 
 fn name(action: Action) -> String {
