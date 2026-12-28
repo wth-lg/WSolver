@@ -1,8 +1,9 @@
 mod decision;
+mod flop;
 mod grid;
 mod solve;
 
-use crate::desktop::paint::*;
+use crate::desktop::{model::Setup, paint::*};
 use eframe::egui::*;
 use solve::{Book, Library, Page, STACKS};
 use wsolver::table::{Action, Node};
@@ -10,6 +11,7 @@ use wsolver::table::{Action, Node};
 #[derive(Default)]
 pub(super) struct Charts {
     library: Library,
+    flop: flop::Panel,
     stack: Option<usize>,
     line: Vec<(Action, usize)>,
     hand: usize,
@@ -22,12 +24,13 @@ const SEAT: [&str; 2] = ["Button", "Big blind"];
 
 impl Charts {
     pub fn leave(&mut self) {
+        self.flop.close();
         self.library.cancel();
         self.stack = None;
         self.line.clear();
     }
 
-    pub fn show(&mut self, ui: &Ui, area: Rect, gap: f32) {
+    pub fn show(&mut self, ui: &mut Ui, area: Rect, gap: f32, busy: bool) -> Option<Setup> {
         let can_focus = ui.is_enabled() && ui.memory(|m| m.allows_interaction(ui.layer_id()));
         let mut focus = self.focus && can_focus;
         let Some(stack) = self.stack else {
@@ -37,12 +40,12 @@ impl Charts {
             if let Some(next) = welcome(ui, area, focus) {
                 self.select(ui, next);
             }
-            return;
+            return None;
         };
         let cap = STACKS[stack] * 2;
         if let Some(next) = stacks(ui, area.min + vec2(0., 19.), self.stack, false) {
             self.select(ui, next);
-            return;
+            return None;
         }
         let Some(book) = self.library.open(ui.ctx(), stack) else {
             let card = Rect::from_center_size(area.center(), vec2(580., 96.));
@@ -50,6 +53,7 @@ impl Charts {
             let status = self
                 .library
                 .error
+                .as_deref()
                 .unwrap_or("Calculating all starting hands on this Mac…");
             label(ui, card.left_center() + vec2(24., 0.), status, 17., TEXT);
             readout(
@@ -73,7 +77,7 @@ impl Charts {
                 self.focus = true;
                 ui.ctx().request_discard("Close chart calculation");
             }
-            return;
+            return None;
         };
         let quality = format!(
             "Stock  ·  {} fixed rounds  ·  Gap {:.5} bb",
@@ -97,6 +101,14 @@ impl Charts {
         let index = self.line.last().map_or(0, |&(_, i)| i);
         let node = book.tree.node(index).unwrap();
         let path = history(book, &self.line, cap);
+        if self.flop.active {
+            let draft = self.flop.show(ui, body, book, &self.line, &path, busy);
+            if !self.flop.active {
+                self.focus = true;
+            }
+            return draft;
+        }
+        let mut offer = None;
         let mut next = None;
         let nav = match &book.pages[index] {
             Page::Decision(chart) => {
@@ -112,10 +124,26 @@ impl Charts {
                 r.right_top()
             }
             Page::End(reach) => {
-                let card = Rect::from_center_size(body.center(), vec2(752., 250.));
+                let eligible = reach.probability > 0.
+                    && node.live_mask().count_ones() == 2
+                    && node.bets().iter().all(|&bet| bet < cap);
+                let card = Rect::from_center_size(
+                    body.center(),
+                    vec2(752., if eligible { 312. } else { 250. }),
+                );
                 panel(ui, card);
                 let r = card.shrink(24.);
-                settlement(ui, r, node, cap, reach.probability, &path);
+                settlement(
+                    ui,
+                    r.with_max_y(r.top() + 202.),
+                    node,
+                    cap,
+                    reach.probability,
+                    &path,
+                );
+                if eligible {
+                    offer = Some(r.left_bottom() - vec2(0., 40.));
+                }
                 r.right_top()
             }
         };
@@ -137,13 +165,31 @@ impl Charts {
             } else if button(ui, rect(nav.x - 68., nav.y, 68., 34.), "Start", None) {
                 self.line.clear();
             } else {
-                return;
+                let pos = offer?;
+                label(
+                    ui,
+                    pos + vec2(194., 20.),
+                    "Preview a separate Study with both ranges.",
+                    15.,
+                    MUTED,
+                );
+                if button(
+                    ui,
+                    Rect::from_min_size(pos, vec2(170., 40.)),
+                    "Study a flop",
+                    Some(MINT),
+                ) {
+                    self.flop.open();
+                    ui.ctx().request_discard("Preview a chart flop");
+                }
+                return None;
             }
         } else {
-            return;
+            return None;
         }
         self.focus = true;
         ui.ctx().request_discard("Follow preflop line");
+        None
     }
 
     fn select(&mut self, ui: &Ui, next: usize) {
