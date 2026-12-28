@@ -3,7 +3,6 @@ use crate::desktop::paint::*;
 use eframe::egui::*;
 use std::{sync::OnceLock, thread, time::Duration};
 
-const ENTRY: &str = "Ready cash";
 const SIZE: usize = 6;
 const POTS: [&str; 2] = ["Raised pot", "Limped pot"];
 const ROWS: [(usize, &str); SIZE] = [
@@ -27,9 +26,15 @@ pub(in crate::desktop) struct Book {
 }
 
 impl Book {
+    pub(in crate::desktop) const ENTRY: &str = "Ready cash";
+
     pub(in crate::desktop) fn entry(&mut self, ui: &Ui, area: Rect) {
-        let entry = button_response(ui, area, ENTRY, Some(GOLD));
-        entry.widget_info(|| WidgetInfo::labeled(Role::Button, true, ENTRY));
+        let entry = button_response(ui, area, Self::ENTRY, Some(GOLD));
+        entry.widget_info(|| WidgetInfo::labeled(Role::Button, true, Self::ENTRY));
+        self.handle_entry(entry);
+    }
+
+    pub(in crate::desktop) fn handle_entry(&mut self, entry: Response) {
         if std::mem::take(&mut self.focus_entry) {
             entry.request_focus();
         }
@@ -58,7 +63,7 @@ impl Book {
             .backdrop_color(Color32::from_black_alpha(190))
             .show(ui.ctx(), |ui| {
                 let (_, r) = ui.allocate_space(vec2(890., 534.));
-                heading(ui, r.left_top() + vec2(0., 18.), ENTRY, 26., TEXT);
+                heading(ui, r.left_top() + vec2(0., 18.), Self::ENTRY, 26., TEXT);
                 label(
                     ui,
                     r.left_top() + vec2(172., 18.),

@@ -1,6 +1,7 @@
 use super::*;
 use crate::desktop::fields;
 use lesson::{Topic, choice};
+use library::cash::Book;
 
 pub(super) enum Menu {
     New(Box<Setup>),
@@ -25,35 +26,29 @@ const NEW: &str = "New solve";
 const SAVED: &str = "Saved solutions";
 const DRILLS: &str = "Browse drills";
 
-pub(super) fn links(ui: &Ui, r: Rect) -> Option<Link> {
+pub(super) fn links(ui: &Ui, r: Rect, cash: &mut Book) -> Option<Link> {
     panel(ui, r);
-    let height = r.height() / 3.;
+    let items = [
+        (NEW, "Build a hand in Study", Link::New),
+        (SAVED, "Reopen a result or practice a line", Link::Saved),
+        (DRILLS, "Pick a lesson or a practice set", Link::Drills),
+    ];
+    let height = r.height() / (items.len() + 1) as f32;
     let edge = |i: usize| r.top() + height * i as f32;
-    for (i, (name, hint)) in [
-        (NEW, "Build a hand in Study"),
-        (SAVED, "Reopen a result or practice a line"),
-        (DRILLS, "Pick a lesson or a practice set"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let row = r.with_min_y(edge(i)).with_max_y(edge(i + 1));
-        if i > 0 {
-            ui.painter()
-                .hline(r.shrink(18.).x_range(), row.top(), Stroke::new(1., LINE));
-        }
-        if link(ui, row, name, hint) {
-            return Some(match name {
-                NEW => Link::New,
-                SAVED => Link::Saved,
-                _ => Link::Drills,
-            });
+    let first = r.with_max_y(edge(1));
+    cash.handle_entry(link(ui, first, Book::ENTRY, "Explore 12 solved hands"));
+    for (i, (name, hint, destination)) in items.into_iter().enumerate() {
+        let row = r.with_min_y(edge(i + 1)).with_max_y(edge(i + 2));
+        ui.painter()
+            .hline(r.shrink(18.).x_range(), row.top(), Stroke::new(1., LINE));
+        if link(ui, row, name, hint).clicked() {
+            return Some(destination);
         }
     }
     None
 }
 
-fn link(ui: &Ui, row: Rect, name: &str, hint: &str) -> bool {
+fn link(ui: &Ui, row: Rect, name: &str, hint: &str) -> Response {
     let b = hit(ui, row, name);
     b.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}. {hint}")));
     let p = ui.painter();
@@ -65,20 +60,20 @@ fn link(ui: &Ui, row: Rect, name: &str, hint: &str) -> bool {
         outline(ui, row.shrink(3.), 11, TEXT);
     }
     let at = row.left_center() + vec2(19., 0.);
-    heading(ui, at - vec2(0., 11.), name, 18., TEXT);
-    label(
-        ui,
-        at + vec2(0., 12.),
-        hint,
-        if row.width() < 400. { 14. } else { 15. },
-        MUTED,
-    );
+    let compact = row.height() < 54.;
+    let (dy, title, detail) = if compact {
+        (9., 16., 13.)
+    } else {
+        (11., 18., if row.width() < 400. { 14. } else { 15. })
+    };
+    heading(ui, at - vec2(0., dy), name, title, TEXT);
+    label(ui, at + vec2(0., dy + 1.), hint, detail, MUTED);
     p.arrow(
         row.right_center() - vec2(40., 0.),
         vec2(18., 0.),
         Stroke::new(1.7, if hot { MINT } else { MUTED }),
     );
-    b.clicked()
+    b
 }
 
 impl Home {
@@ -163,7 +158,7 @@ fn choices(
     for (i, (name, hint, dest)) in items.into_iter().enumerate() {
         let row = rect(r.left(), r.top() + i as f32 * 70., r.width(), 64.);
         ui.painter().rect_filled(row, 11, WELL);
-        if link(ui, row, name, hint) {
+        if link(ui, row, name, hint).clicked() {
             return Some(dest);
         }
     }

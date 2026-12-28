@@ -156,7 +156,7 @@ impl Selection {
         let y = r.top();
         let original = study.solved.solution();
         let locked = match phase {
-            Phase::Ready(solved) => Some(solved.as_ref()),
+            Phase::Ready(result) => Some(result.solved.as_ref()),
             _ => None,
         };
         heading(ui, pos2(x, y + 17.), "Compare decisions", 20. * scale, TEXT);
@@ -338,7 +338,7 @@ impl Selection {
                 15. * scale,
                 CORAL,
             ),
-            Phase::Ready(solved) => status(ui, second, "Constrained", solved.solution()),
+            Phase::Ready(result) => status(ui, second, "Constrained", result.solved.solution()),
         }
         if !matches!(phase, Phase::Failed(_)) {
             let help = if after.is_none() && changed.is_some() {
@@ -348,13 +348,12 @@ impl Selection {
             } else {
                 "Use as draft selects this decision and hand for editing."
             };
-            note(
-                ui,
-                rect(x, y + 455., r.width(), 75.),
-                help,
-                14. * scale,
-                MUTED,
-            );
+            let area = if locked.is_some() && study.board.len() == 5 {
+                rect(x, y + 449., r.width(), 48.)
+            } else {
+                rect(x, y + 455., r.width(), 75.)
+            };
+            note(ui, area, help, 14. * scale, MUTED);
         }
     }
 }

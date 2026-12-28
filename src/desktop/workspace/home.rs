@@ -90,15 +90,35 @@ impl Desk {
         } else {
             card
         };
-        let (open, resume) = current(
-            ui,
-            study,
-            &self.setup,
-            &self.state,
-            home.opened,
-            study_first,
-        );
-        let start = start::links(ui, side.with_min_y(card.bottom() + gap));
+        // The automatic example is still the same shortcut when the answer arrives.
+        let fresh = !pinned
+            && !study_first
+            && self.setup == self.example
+            && !matches!(&self.state, State::Running { input, .. } if **input != self.setup);
+        let cash = &mut self.workspace.cash;
+        let (open, resume, start) = if fresh {
+            let row = side.with_min_y(side.bottom() - 44.);
+            let caption = row.translate(vec2(0., -row.height()));
+            let start = start::links(ui, side.with_max_y(caption.top()), cash);
+            let title = "Another hand in Study";
+            label(ui, caption.left_center(), title, 15., MUTED);
+            readout(ui, caption, "Study summary", || title.into());
+            let open = "Open example";
+            let practice = playable(&self.state).then_some("Practice example");
+            let resume = study_actions(ui, row, open, false, practice, busy);
+            (open, resume, start)
+        } else {
+            let (open, resume) = current(
+                ui,
+                study,
+                &self.setup,
+                &self.state,
+                home.opened,
+                study_first,
+            );
+            let start = start::links(ui, side.with_min_y(card.bottom() + gap), cash);
+            (open, resume, start)
+        };
         let tiles = if pinned {
             links.with_min_x(study.right() + gap)
         } else {
@@ -327,29 +347,50 @@ fn current(
     readout(ui, inner.with_max_y(actions.top()), "Study summary", || {
         format!("{title}. {status}. {line}. {detail}")
     });
-    let practice = playable(state);
-    let read = if practice {
+    let practice = playable(state).then_some(if active {
+        "Practice this Study"
+    } else {
+        "Practice example"
+    });
+    (
+        open,
+        study_actions(ui, actions, open, primary, practice, false),
+    )
+}
+
+fn study_actions(
+    ui: &Ui,
+    actions: Rect,
+    open: &str,
+    primary: bool,
+    practice: Option<&str>,
+    loading: bool,
+) -> Option<Page> {
+    let read = if practice.is_some() || loading {
         actions.with_max_x(actions.left() + actions.width() * 0.43)
     } else {
         actions
     };
     if button(ui, read, open, primary.then_some(MINT)) {
-        return (open, Some(Page::Study));
+        return Some(Page::Study);
     }
-    if practice {
-        let name = if active {
-            "Practice this Study"
-        } else {
-            "Practice example"
-        };
+    if let Some(name) = practice {
         let b = button_response(ui, actions.with_min_x(read.right() + 8.), name, None);
         let hint = "Draw a fresh hand at this decision. Hands can repeat.";
         b.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
         if b.on_hover_text(hint).clicked() {
-            return (open, Some(Page::Practice));
+            return Some(Page::Practice);
         }
+    } else if loading {
+        right(
+            ui,
+            actions.right_center(),
+            "Preparing practice…",
+            14.,
+            MUTED,
+        );
     }
-    (open, None)
+    None
 }
 
 fn on_target(s: &Session) -> bool {
