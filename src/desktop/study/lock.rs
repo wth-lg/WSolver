@@ -1,5 +1,6 @@
 //! A disposable experiment. Only a cloned spot ever receives a lock.
 mod compare;
+mod preview;
 mod rules;
 
 use super::*;
@@ -12,16 +13,22 @@ use std::sync::{
 };
 use wsolver::navigation::{Method, Solved, Tree};
 
-type Job = Receiver<Result<Solved, String>>;
+type Job = Receiver<Result<Phase, String>>;
+
+enum Task {
+    Solve(Vec<Lock>),
+    Preview(preview::Request),
+}
 
 #[derive(Default)]
 pub(super) struct Lab {
     pinned: Vec<Rule>,
     editor: Option<Editor>,
     job: Option<Job>,
+    returning: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug, Hash)]
 enum Scope {
     Hand,
     Class,
@@ -31,6 +38,8 @@ enum Scope {
 enum Phase {
     Draft,
     Running(Arc<AtomicBool>),
+    Previewing(Arc<AtomicBool>),
+    Preview(Box<preview::Impact>),
     Cancelled,
     Failed(String),
     Ready(Box<Solved>),
@@ -40,7 +49,7 @@ enum Phase {
 // receiver until the worker returns, so the next run cannot overlap it.
 impl Drop for Phase {
     fn drop(&mut self) {
-        if let Self::Running(cancel) = self {
+        if let Self::Running(cancel) | Self::Previewing(cancel) = self {
             cancel.store(true, Ordering::Relaxed);
         }
     }
@@ -98,6 +107,15 @@ fn normalized(weights: &[f32]) -> Vec<String> {
         .collect()
 }
 
+// A rounded single hand is not a class policy. Wait for an explicit edit.
+fn draft(study: &Study, hand: &Hand) -> Vec<String> {
+    if study.board.len() == 5 {
+        vec![String::new(); hand.frequency.len()]
+    } else {
+        normalized(&hand.frequency)
+    }
+}
+
 impl Lab {
     fn poll(&mut self) {
         // Keep the single job slot occupied even if the edit was abandoned.
@@ -109,12 +127,9 @@ impl Lab {
         };
         self.job = None;
         if let Some(editor) = &mut self.editor
-            && matches!(editor.phase, Phase::Running(_))
+            && matches!(editor.phase, Phase::Running(_) | Phase::Previewing(_))
         {
-            editor.phase = match result {
-                Ok(solved) => Phase::Ready(Box::new(solved)),
-                Err(message) => Phase::Failed(format!("Solve failed · {message}")),
-            };
+            editor.phase = result.unwrap_or_else(Phase::Failed);
         }
     }
 
@@ -122,13 +137,19 @@ impl Lab {
         let original = &study.decisions[node];
         let hand = &original.hands[selected];
         let area = rect(r.right() - 94., r.top() - 2., 94., 32.);
-        if button(ui, area, "What if?", None) {
+        let open = button_response(ui, area, "What if?", None);
+        open.widget_info(|| WidgetInfo::labeled(Role::Button, true, "What if?"));
+        if self.returning && ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+            open.request_focus();
+            self.returning = false;
+        }
+        if open.clicked() && self.editor.is_none() {
             self.editor = Some(Editor {
                 node,
                 selected,
                 listing: false,
                 scope: Scope::Hand,
-                fields: normalized(&hand.frequency),
+                fields: draft(study, hand),
                 phase: Phase::Draft,
                 view: compare::Selection::new(study, node, hand),
             });
@@ -175,45 +196,57 @@ impl Lab {
                             .is_some_and(|job| job.strong_count() > 0)
                     });
                 let run = if editor.listing {
-                    editor.list(ui, left, study, &mut self.pinned, busy)
+                    editor
+                        .list(ui, left, study, &mut self.pinned, busy)
+                        .map(Task::Solve)
                 } else {
                     editor.rule(ui, left, study, &mut self.pinned, busy)
                 };
-                if let Some(rules) = run {
-                    match start(ui.ctx(), study, rules) {
-                        Ok((job, cancel)) => {
+                if let Some(task) = run {
+                    match start(ui.ctx(), study, task) {
+                        Ok((job, phase)) => {
                             self.job = Some(job);
-                            editor.phase = Phase::Running(cancel);
+                            editor.phase = phase;
                         }
                         Err(e) => editor.phase = Phase::Failed(e.to_string()),
                     }
                 }
-                if matches!(editor.phase, Phase::Running(_))
-                    && matches!(study.solved.method(), Method::Compact(_))
+                let measuring = matches!(editor.phase, Phase::Previewing(_));
+                if (measuring
+                    || matches!(editor.phase, Phase::Running(_))
+                        && matches!(study.solved.method(), Method::Compact(_)))
                     && button(
                         ui,
                         rect(left.right() + 233., left.top(), 122., 32.),
-                        "Cancel solve",
+                        if measuring {
+                            "Cancel preview"
+                        } else {
+                            "Cancel solve"
+                        },
                         None,
                     )
                 {
                     editor.phase = Phase::Cancelled;
                 }
-                editor.view.show(
-                    ui,
-                    area.with_min_x(left.right() + 26.).with_min_y(left.top()),
-                    study,
-                    &editor.phase,
-                    self.pinned.len(),
-                );
-                if button(
-                    ui,
-                    rect(area.right() - 232., left.top(), 134., 32.),
-                    "Use as draft",
-                    None,
-                ) {
-                    editor.load(study);
-                    ui.ctx().request_discard("Change draft");
+                let right = area.with_min_x(left.right() + 26.).with_min_y(left.top());
+                if let Phase::Preview(impact) = &mut editor.phase {
+                    if impact.show(ui, right, study, editor.node, &editor.fields) {
+                        editor.phase = Phase::Draft;
+                        ui.ctx().request_discard("Return to decisions");
+                    }
+                } else {
+                    editor
+                        .view
+                        .show(ui, right, study, &editor.phase, self.pinned.len());
+                    if button(
+                        ui,
+                        rect(area.right() - 232., left.top(), 134., 32.),
+                        "Use as draft",
+                        None,
+                    ) {
+                        editor.load(study);
+                        ui.ctx().request_discard("Change draft");
+                    }
                 }
                 button(
                     ui,
@@ -224,6 +257,8 @@ impl Lab {
             });
         if modal.inner || modal.should_close() {
             self.editor = None;
+            self.returning = true;
+            ui.ctx().request_discard("Return from What if");
         }
     }
 }
@@ -250,27 +285,47 @@ fn slot() -> Id {
     Id::unique("What if worker")
 }
 
-fn start(
-    ctx: &Context,
-    study: &Study,
-    rules: Vec<Lock>,
-) -> std::io::Result<(Job, Arc<AtomicBool>)> {
-    let method = *study.solved.method();
+fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phase)> {
+    let solved = study.solved.clone();
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
-    let tree = study.solved.tree();
-    let mut spot = tree.spot().clone();
-    spot.locks.extend(rules);
+    let phase = match &task {
+        Task::Solve(_) => Phase::Running(cancel),
+        Task::Preview(_) => Phase::Previewing(cancel),
+    };
     let (tx, rx) = mpsc::channel();
     let worker = Arc::new(());
     ctx.data_mut(|data| data.insert_temp(slot(), Arc::downgrade(&worker)));
     let ctx = ctx.clone();
 
     std::thread::Builder::new().spawn(move || {
-        let answer = Tree::new(spot).and_then(|tree| match method {
+        let answer = match task {
+            Task::Preview(request) => request
+                .evaluate(&solved, &stop)
+                .map(|impact| Phase::Preview(Box::new(impact)))
+                .map_err(|e| format!("Preview unavailable · {e}")),
+            Task::Solve(rules) => {
+                let method = *solved.method();
+                let mut spot = solved.tree().spot().clone();
+                drop(solved);
+                spot.locks.extend(rules);
+                solve(spot, method, &stop)
+                    .map(|result| Phase::Ready(Box::new(result)))
+                    .map_err(|e| format!("Solve failed · {e}"))
+            }
+        };
+        let _ = tx.send(answer);
+        drop(worker);
+        ctx.request_repaint();
+    })?;
+    Ok((rx, phase))
+}
+
+fn solve(spot: wsolver::Spot, method: Method, stop: &AtomicBool) -> Result<Solved, String> {
+    Tree::new(spot).and_then(|tree| match method {
             Method::Native => tree.solve(),
             Method::Compact(info) => {
-                tree.solve_compact(info.schedule, info.requested, &stop, |_| {}).map_err(|e| {
+                tree.solve_compact(info.schedule, info.requested, stop, |_| {}).map_err(|e| {
                     if e.ends_with("above max_memory_mb") {
                         "Separate runouts exceed this memory limit. Narrow the ranges or raise Memory in Solve settings, then solve Study again.".to_owned()
                     } else {
@@ -278,12 +333,7 @@ fn start(
                     }
                 })
             }
-        });
-        let _ = tx.send(answer);
-        drop(worker);
-        ctx.request_repaint();
-    })?;
-    Ok((rx, cancel))
+    })
 }
 
 impl Editor {
@@ -303,6 +353,9 @@ impl Editor {
             self.listing.then_some(MINT),
         ) {
             self.listing = true;
+            if matches!(self.phase, Phase::Previewing(_) | Phase::Preview(_)) {
+                self.phase = Phase::Draft;
+            }
         }
     }
 
@@ -313,7 +366,7 @@ impl Editor {
             self.node = index;
             self.selected = i;
             self.scope = Scope::Hand;
-            self.fields = normalized(&hands[i].frequency);
+            self.fields = draft(study, &hands[i]);
             self.phase = Phase::Draft;
             self.listing = false;
         } else {
@@ -330,7 +383,7 @@ impl Editor {
         study: &Study,
         pinned: &mut Vec<Rule>,
         busy: bool,
-    ) -> Option<Vec<Lock>> {
+    ) -> Option<Task> {
         let node = &study.decisions[self.node];
         let hand = &node.hands[self.selected];
         ui.painter().rect_filled(r, 12, WELL);
@@ -368,6 +421,9 @@ impl Editor {
             ) && self.scope != scope
             {
                 self.scope = scope;
+                if study.board.len() == 5 {
+                    self.fields = draft(study, hand);
+                }
                 changed = true;
             }
         }
@@ -412,13 +468,13 @@ impl Editor {
                 TEXT,
             ),
         }
-        label(ui, pos2(x, y + 185.), "Always choose (bb)", 13., MUTED);
-        right(ui, pos2(x + 276., y + 185.), "Or mix (%)", 13., MUTED);
-        let step = (170. / node.actions.len() as f32).min(55.);
+        label(ui, pos2(x, y + 178.), "Always choose (bb)", 13., MUTED);
+        right(ui, pos2(x + 276., y + 178.), "Set each (%)", 13., MUTED);
+        let step = (151. / node.actions.len() as f32).min(51.);
         let height = (step - 4.).min(34.);
         for (i, a) in node.actions.iter().enumerate() {
             let (name, color) = action(a, i);
-            let top = y + 202. + step * i as f32;
+            let top = y + 191. + step * i as f32;
             ui.painter()
                 .rect_filled(rect(x, top + 5., 4., height - 10.), 2, color);
             if button(
@@ -432,24 +488,21 @@ impl Editor {
                 changed = true;
                 ui.ctx().request_discard("Reflect pure action");
             }
-            changed |= ui
-                .put(
-                    rect(x + 176., top, 100., height),
-                    TextEdit::singleline(&mut self.fields[i])
-                        .id(ui.make_persistent_id(("mix", self.node, self.selected, i)))
-                        .font(FontId::proportional(16.))
-                        .margin(Margin::symmetric(9, 5)),
-                )
-                .changed();
-        }
-        if node.actions.len() == 2 {
-            paragraph(
-                ui,
-                rect(x, y + 320., 276., 44.),
-                "Pin a rule to combine it with others. Choose another hand on the right.",
-                MUTED,
+            let field = ui.put(
+                rect(x + 176., top, 100., height),
+                TextEdit::singleline(&mut self.fields[i])
+                    .id(ui.make_persistent_id(("mix", self.node, self.selected, self.scope, i)))
+                    .char_limit(24)
+                    .hint_text("—")
+                    .font(FontId::proportional(16.))
+                    .margin(Margin::symmetric(9, 5)),
             );
+            ui.ctx().accesskit_node_builder(field.id, |n| {
+                n.set_label(format!("{name}, percent per hand"))
+            });
+            changed |= field.changed();
         }
+        let untouched = self.fields.iter().all(String::is_empty);
         let mix = self
             .fields
             .iter()
@@ -458,13 +511,14 @@ impl Editor {
         let total = mix.as_ref().map(|p| p.iter().sum::<u32>());
         let valid = total == Some(10000);
         let status = match total {
+            None if untouched => "Original mixes intact".into(),
             None => "Use 0–100 with up to two decimals.".into(),
             Some(10000) => "Total 100%".into(),
             Some(n) => format!("Total {:.2}% of 100%", n as f64 / 100.),
         };
         label(
             ui,
-            pos2(x, y + 386.),
+            pos2(x, y + 356.),
             status,
             14.,
             if valid { MINT } else { GOLD },
@@ -472,7 +526,7 @@ impl Editor {
         if valid {
             right(
                 ui,
-                pos2(x + 276., y + 386.),
+                pos2(x + 276., y + 356.),
                 "Mix in 0.01% steps",
                 13.,
                 MUTED,
@@ -481,18 +535,72 @@ impl Editor {
         if let Some(values) = &mix
             && total.is_some_and(|t| t > 0)
             && !valid
-            && button(ui, rect(x + 174., y + 371., 102., 31.), "Normalize", None)
+            && button(ui, rect(x + 174., y + 341., 102., 31.), "Normalize", None)
         {
             self.fields = normalized(&values.iter().map(|x| *x as f32).collect::<Vec<_>>());
             changed = true;
             ui.ctx().request_discard("Review normalized mix");
         }
+        if untouched
+            && button(
+                ui,
+                rect(x + 149., y + 341., 127., 31.),
+                &format!("Copy {} mix", cards(hand)),
+                None,
+            )
+        {
+            self.fields = normalized(&hand.frequency);
+            changed = true;
+            ui.ctx().request_discard("Review copied percentages");
+        }
         if changed {
             self.phase = Phase::Draft;
         }
         let run = rect(x, y + 430., 276., 44.);
+        let note = pos2(x, y + 398.);
+        if study.board.len() != 5 {
+            label(ui, note, "Preview needs a river study.", 14., MUTED);
+        } else if !pinned.is_empty() || !study.solved.tree().spot().locks.is_empty() {
+            label(
+                ui,
+                note,
+                "Preview needs a draft without pins or locks.",
+                13.,
+                GOLD,
+            );
+        } else if untouched {
+            label(
+                ui,
+                note,
+                format!(
+                    "Try {} only, then Preview mix.",
+                    action(&node.actions[0], 0).0
+                ),
+                14.,
+                MINT,
+            );
+        } else if valid && !busy && !matches!(self.phase, Phase::Ready(_) | Phase::Preview(_)) {
+            if button(ui, rect(x, y + 380., 276., 36.), "Preview mix", Some(MINT)) {
+                return Some(Task::Preview(preview::Request {
+                    index: self.node,
+                    scope: self.scope,
+                    selected: hand.cards,
+                    mix: mix?,
+                }));
+            }
+        }
         let Some(mix) = mix.filter(|_| valid) else {
-            label(ui, run.left_center(), "Enter a 100% mix", 14., GOLD);
+            label(
+                ui,
+                run.left_center(),
+                if untouched {
+                    "Or enter percentages totaling 100%."
+                } else {
+                    "Enter a 100% mix"
+                },
+                14.,
+                MUTED,
+            );
             return None;
         };
         let pin = button(
@@ -510,7 +618,7 @@ impl Editor {
         } else if matches!(self.phase, Phase::Ready(_)) {
             if button(ui, run, "Clear lock", None) {
                 self.scope = Scope::Hand;
-                self.fields = normalized(&hand.frequency);
+                self.fields = draft(study, hand);
                 self.phase = Phase::Draft;
                 ui.ctx().request_discard("Restore default mix");
             }
@@ -526,7 +634,7 @@ impl Editor {
                     self.phase = Phase::Draft;
                     ui.ctx().request_discard("Show pinned rules");
                 }
-                Ok(rule) => return Some(vec![rule.lock(study)]),
+                Ok(rule) => return Some(Task::Solve(vec![rule.lock(study)])),
                 Err(e) => self.phase = Phase::Failed(e),
             }
         }
@@ -537,6 +645,7 @@ impl Editor {
         if busy {
             let caption = match self.phase {
                 Phase::Running(_) => "Solving…",
+                Phase::Previewing(_) => "Previewing…",
                 _ => "Finishing prior run…",
             };
             outline(ui, run, 8, LINE);
@@ -549,7 +658,12 @@ impl Editor {
             );
             false
         } else {
-            button(ui, run, title, Some(MINT))
+            button(
+                ui,
+                run,
+                title,
+                (self.listing || matches!(self.phase, Phase::Preview(_))).then_some(MINT),
+            )
         }
     }
 }
