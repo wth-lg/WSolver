@@ -220,15 +220,21 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool, home: bool) -> bool {
             );
             if matches!(step, Step::Confirm(_)) && !busy {
                 let warning = "Replace Study with the original 10 bb bet? Unsaved edits will be lost and any live run will end.";
-                let note = rect(p.x, y + 2., 528., 42.);
+                let note = rect(p.x, y + 2., 476., 42.);
                 paragraph(ui, note, warning, TEXT);
                 readout(ui, note, "confirm solve", || warning.into());
-                if button(ui, back.translate(vec2(556., 0.)), "Cancel", None) {
+                // A second click on Solve in Study must never confirm replacement.
+                let replace = button(
+                    ui,
+                    next.translate(vec2(-168., 0.)),
+                    "Replace Study",
+                    Some(GOLD),
+                );
+                if button(ui, next, "Cancel", None) {
                     *step = Step::Study(from);
-                } else {
-                    return button(ui, next, "Replace Study", Some(GOLD));
+                    return false;
                 }
-                return false;
+                return replace;
             }
             if button(ui, back, "Back", None) {
                 *step = match from {

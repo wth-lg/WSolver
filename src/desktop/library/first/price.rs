@@ -77,7 +77,7 @@ fn result(ui: &Ui, r: Rect, choice: Choice) {
         Choice::Fold => ("You folded  ·  Good choice", MINT),
         Choice::Call => ("You called  ·  Folding saves chips", GOLD),
     };
-    let why = "You pay 20 bb for a final pot of 50 bb. You need 20 ÷ 50 = 40% to break even. Your queens win only 1 time in 3.";
+    let why = "A call costs 20 bb for a final pot of 50 bb. You need 20 ÷ 50 = 40% to break even. Your queens win only 1 time in 3.";
     let loss = "One win earns 30 bb. Two losses cost 40 bb. That’s a loss of 10 bb over three calls, or about 3.33 bb per call versus folding.";
     heading(ui, p + vec2(0., 18.), title, 23., color);
     paragraph(ui, rect(p.x, p.y + 45., r.width(), 52.), why, TEXT);
