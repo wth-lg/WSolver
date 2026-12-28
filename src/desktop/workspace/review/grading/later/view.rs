@@ -18,7 +18,8 @@ impl Comparison {
                 let (_, r) = ui.allocate_space(vec2(900., 550.));
                 let p = r.min;
                 heading(ui, p + vec2(0., 17.), "Compare later play", 23., TEXT);
-                label(ui, p + vec2(252., 18.), "Fresh solve   ·   Compact Stock   ·   No rake", 15., MINT);
+                let target = &grade.spot["target_exploitability"];
+                label(ui, p + vec2(242., 18.), format!("Compact Stock   ·   No rake   ·   Target {target}% of pot"), 15., MINT);
                 let back = if running { "Cancel" } else { "Back to grade" };
                 if button(ui, rect(r.right() - 152., p.y, 152., 34.), back, None) && !repeating(ui) {
                     return true;
@@ -29,16 +30,16 @@ impl Comparison {
                 match &self.answer {
                     None => {
                         heading(ui, area.min + vec2(0., 95.), "Solving from the start of the street…", 20., TEXT);
-                        paragraph(ui, area.shrink2(vec2(0., 121.)), "Using the same ranges and sizes as your grade. Target gap 0.1% of pot, up to 2,000 rounds or 15 seconds. Escape cancels the comparison.", MUTED);
+                        paragraph(ui, area.shrink2(vec2(0., 121.)), "A fresh solve uses your graded ranges and sizes. Allow up to 2,000 rounds or 15 seconds. Escape cancels the comparison.", MUTED);
                     }
                     Some(Err(reason)) => {
                         heading(ui, area.min + vec2(0., 95.), "Comparison unavailable", 20., GOLD);
-                        paragraph(ui, area.with_min_y(area.top() + 124.), reason, TEXT);
+                        paragraph(ui, area.with_min_y(area.top() + 124.), explanation(reason), TEXT);
                     }
                     Some(Ok(report)) => report.show(ui, area, d),
                 }
                 ui.painter().hline(r.x_range(), p.y + 480., Stroke::new(1., LINE));
-                label(ui, p + vec2(0., 502.), "Both columns come from one new solve. Your separate Native grade and Session scores stay unchanged.", 15., TEXT);
+                label(ui, p + vec2(0., 502.), "This fresh solve compares both styles of later play. Your Native grade and Session scores stay unchanged.", 15., TEXT);
                 for (i, (role, key)) in [("OOP", "oop_range"), ("IP", "ip_range")].into_iter().enumerate() {
                     let range = grade.spot[key].as_str().unwrap_or_default();
                     fit(ui, rect(p.x + i as f32 * 455., p.y + 518., 436., 24.), &format!("{role}   {range}"), 14., MUTED);
@@ -50,6 +51,17 @@ impl Comparison {
             ctx.request_discard("Return to Native grade");
         }
         true
+    }
+}
+
+// Compact reports unsupported numeric scales as text, including f32 bounds.
+fn explanation(reason: &str) -> &str {
+    if reason.contains("weight") {
+        "Compact cannot represent this mix of range weights reliably. Check for very small weights and grade again if you change the ranges."
+    } else if reason.contains("f32") {
+        "Compact cannot price this hand reliably at this scale. No comparison is available."
+    } else {
+        reason
     }
 }
 
@@ -107,7 +119,7 @@ impl Report {
             Stop::Deadline => "Provisional · Time limit",
         };
         let summary = format!(
-            "{status}   ·   {} rounds   ·   Overall gap {} of pot",
+            "{status}   ·   Round {}   ·   Overall gap {} of pot",
             self.progress.iterations,
             percent(self.progress.exploitability_pct)
         );
