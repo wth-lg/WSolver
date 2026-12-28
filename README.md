@@ -18,30 +18,26 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.22.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.23.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
 1. On **Home**, keep **Catch a bluff** and choose **Start lesson → Price the call**.
    With 20 big blinds (bb) in the pot, calling costs 10 bb and makes
    a 30 bb pot. You need 10 ÷ 30 to break even. Choose **1 in 3**.
-2. Choose **How to read Study → Solve in Study**, then **Practice**.
-   The setup and both ranges disappear. You get a fresh hand at the
-   same decision. Press **1** to fold or **2** to call.
-3. Press **R** to [review your answer](docs/local-tools.md#review-this-answer).
-   The model calls about half the time with queens. That frequency differs
-   from the one-in-three chance of winning needed to break even.
-   Press **Esc** to return to your answer. Open **History → Progress**
-   separately to [track your results](docs/local-tools.md#read-practice-progress).
-4. Choose **Done → Study** to return to the same line. In a narrow window, choose
-   **Show setup** to see the ranges. Open **Target met** for **Solve details**.
-   The gap measures both players’ average room to improve across the game.
-   It can hide errors on one hand. Press **Esc** to return.
-5. Open [Choose hand…](docs/local-tools.md#choose-a-hand-and-read-the-gap),
-   type `QQ` and press **Return**. Press **↓** then **Return** for the
-   queen of hearts and queen of clubs. You hold these suits in **16.67%**
-   of deals here. With them, the model calls **49.9%** of the time.
-   Try a [strategy change](docs/local-tools.md#try-a-different-move).
+2. Choose **How to read Study → Solve in Study**. Facing **OOP Bet 10**,
+   the model calls **49.9%** of the time with queens. That’s a play
+   frequency. One in three is the chance of winning needed to break even.
+3. Try **What if? → Class → Fold only → Preview mix**. Now all six pairs
+   of queens fold in the draft. Under **Gain from adapting**, the bettor
+   can earn **+2.4998 bb** more per starting deal by changing when to bet.
+4. Choose **Show this line**. The bet already happened and the bettor
+   has no more moves. The gain is **zero**. Press **Esc** to return to
+   the original Study. [Explore the two views](docs/local-tools.md#preview-a-class).
+
+In **Practice**, press **1** to fold or **2** to call, then **R** to
+[review your answer](docs/local-tools.md#review-this-answer). Or stay in
+Study to [choose exact suits and read the gap](docs/local-tools.md#choose-a-hand-and-read-the-gap).
 
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
@@ -49,7 +45,16 @@ moves to Mac accessibility tools. Practice adds feedback after you answer.
 
 On a fresh launch, **Open example** shows a different solved river.
 Choose **Home** under the WSolver name for [New solve or Open saved work](docs/local-tools.md#local-tools).
-**Browse drills** includes [five questions from a saved decision](docs/local-tools.md#drill-a-saved-decision).
+
+To practice tomorrow, choose **Save spot** in Study. Name the decision and
+select **Include solved results → Save solution**. In **Library → Saved solutions**,
+choose **Pin for practice**. After restarting, **Home → Practice 5 questions**
+[draws fresh hands at that decision](docs/local-tools.md#drill-a-saved-decision).
+
+For a shared `.wsol`, choose **Review file…** in **Saved solutions**.
+Check the file before choosing **Add to Library**. Use **Drill here** on
+[From file](docs/local-tools.md#keep-a-shared-decision) entries for private
+practice outside Study, Home pins and History.
 
 WSolver starts with **Classic** cards. Hearts and diamonds are red.
 Clubs and spades are black. Choose **Home → Four colors** for blue
@@ -90,8 +95,8 @@ diamonds and green clubs this session.
 - Choose **Library → Flop reports → Compare → Run comparison** with the
   default picks. Choose **Next** twice, then [Practice line](docs/local-tools.md#practice-a-flop-line)
   **→ 5 deals** to face a shove. Press **Esc** to return to the report.
-  [Switch decisions](docs/local-tools.md#browse-flops) without another solve
-  or [suggest boards](docs/local-tools.md#suggest-boards).
+  [Inspect a flop](docs/local-tools.md#inspect-one-flop) to see how much
+  it counts or [suggest boards](docs/local-tools.md#suggest-boards).
 - [Price a knockout](docs/local-tools.md#price-a-knockout) in
   **Tools → Tournament ICM → Bounties**. How much pays out right away?
 - In [Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees),
@@ -99,7 +104,7 @@ diamonds and green clubs this session.
 
 Try a flop in [Matchups](docs/local-tools.md#choose-a-cash-matchup),
 [practice a whole range](docs/local-tools.md#practice-a-whole-range)
-or [follow a six-seat side pot](docs/local-tools.md#follow-a-side-pot).
+or [call your last chip in the Six-seat lesson](docs/local-tools.md#call-your-last-chip).
 
 You can also [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs),
 [compare two suits](docs/local-tools.md#compare-hand-groups),
@@ -121,7 +126,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.22.0, build 26).
+The script builds and verifies `target/WSolver.app` (0.23.0, build 27).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
