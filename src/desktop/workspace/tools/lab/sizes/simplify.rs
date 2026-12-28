@@ -11,14 +11,14 @@ impl Lab {
         let y = p.y + 60.;
         right(
             ui,
-            pos2(r.right() - 138., p.y + 13.),
-            "Total time (up to 60 s)",
+            pos2(r.right() - 86., p.y + 13.),
+            "Total (≤ 60 s)",
             14.,
             MUTED,
         );
         let mut changed = fields::input(
             ui,
-            rect(r.right() - 128., p.y - 3., 128., 32.),
+            rect(r.right() - 76., p.y - 3., 76., 32.),
             TIME,
             &mut self.sizes.seconds,
             false,
