@@ -95,7 +95,7 @@ impl eframe::App for Desk {
             ui.ctx()
                 .accesskit_node_builder(ui.unique_id(), |n| n.set_hidden());
         }
-        self.workspace.header(ui, bar, &mut self.state);
+        let actions = self.workspace.header(ui, bar, &mut self.state);
         let busy = matches!(self.state, State::Running { .. });
         let mut open = None;
         let mut draft = None;
@@ -144,7 +144,7 @@ impl eframe::App for Desk {
                     .workspace
                     .review
                     .get_or_insert_with(review::Table::new)
-                    .show(ui, body, gap, bar, busy || self.report.is_some());
+                    .show(ui, body, gap, actions, busy || self.report.is_some());
                 match transfer {
                     Some(review::Transfer::Solve(setup, focus)) => {
                         open = Some((setup, Some(focus)))
@@ -156,7 +156,7 @@ impl eframe::App for Desk {
             Page::Equity => {
                 let copy = button(
                     ui,
-                    rect(bar.right() - 144., bar.center().y - 18., 124., 36.),
+                    actions.with_min_x(actions.right() - 124.),
                     "Use Study",
                     None,
                 );
@@ -273,7 +273,7 @@ impl Workspace {
         }
     }
 
-    fn header(&mut self, ui: &Ui, r: Rect, state: &mut State) {
+    fn header(&mut self, ui: &Ui, r: Rect, state: &mut State) -> Rect {
         let p = ui.painter();
         let y = r.center().y;
         let mark = rect(r.left() + 11., y - 26., 154., 52.);
@@ -308,11 +308,13 @@ impl Workspace {
             (Page::Tools, "Tools"),
         ];
         let start = r.left() + 182.;
-        let save = rect(r.right() - 128., y - 18., 108., 36.);
-        // Shelf draws its temporary “Saved” label just left of the button.
-        let status_end = save.left() - 72.;
-        let status_area = rect(status_end - 208., y - 22., 208., 44.);
-        let step = ((status_area.left() - start) / pages.len() as f32).min(112.);
+        let width = if r.width() >= 1280. { 138. } else { 80. };
+        let find = rect(r.right() - 20. - width, y - 18., width, 36.);
+        // Leave room for both Library buttons at minimum width.
+        let step = remap_clamp(r.width(), 1024. ..=1280., 72. ..=102.);
+        let end = find.left() - 10.;
+        let start_actions = (start + step * pages.len() as f32 + 4.).max(end - 400.);
+        let actions = Rect::from_x_y_ranges(start_actions..=end, find.y_range());
         for (i, (page, name)) in pages.into_iter().enumerate() {
             let tab = rect(start + i as f32 * step, y - 19., step - 4., 38.);
             let active = self.page == page;
@@ -345,50 +347,47 @@ impl Workspace {
                 self.visit(page, state);
             }
         }
+        self.find_button(ui, find);
+        let trailing = |width: f32| actions.with_min_x(end - width);
+        let status_area =
+            |button: Rect| actions.with_max_x(button.left() - 8.).expand2(vec2(0., 4.));
         if let Some(view) = &mut self.solutions
             && view.practice_study().is_some()
         {
+            let back = trailing(134.);
+            let status_area = status_area(back);
             // Check Escape while an open disclosure still owns it.
-            if view.back(ui, rect(r.right() - 174., y - 18., 154., 36.)) {
+            if view.back(ui, back) {
                 self.paused = view.suspend();
                 self.page = Page::Library;
             } else if !view.blind_status(ui, status_area)
                 && let Some(study) = view.practice_study()
             {
-                status::solved(ui, status_area, self.page, study);
+                status::solved(ui, status_area, self.page, study, None);
             }
         } else if self.page == Page::Review {
             right(
                 ui,
-                pos2(r.right() - 166., y),
-                "On this Mac only",
+                pos2(end - 204., y),
+                if actions.width() >= 314. {
+                    "On this Mac only"
+                } else {
+                    "On this Mac"
+                },
                 14.,
                 MUTED,
             );
         } else if self.page == Page::Equity {
-            right(
-                ui,
-                pos2(r.right() - 162., y),
-                "Study stays unchanged",
-                14.,
-                MUTED,
-            );
+            right(ui, pos2(end - 136., y), "Study stays unchanged", 14., MUTED);
         } else if matches!(self.page, Page::Tools | Page::Home) {
-            right(
-                ui,
-                pos2(r.right() - 178., y),
-                "Calculated on this Mac",
-                14.,
-                MUTED,
-            );
-            self.find_button(ui, rect(r.right() - 158., y - 18., 138., 36.));
+            right(ui, pos2(end - 6., y), "Calculated on this Mac", 14., MUTED);
         } else if self.page == Page::Library {
             let browse = if self.browsing {
                 "Guides & spots"
             } else {
                 "Flop reports"
             };
-            if button(ui, rect(r.right() - 316., y - 18., 136., 36.), browse, None) {
+            if button(ui, trailing(294.).with_max_x(end - 158.), browse, None) {
                 self.solutions = None;
                 self.browsing = !self.browsing;
             }
@@ -397,12 +396,7 @@ impl Workspace {
             } else {
                 "Saved solutions"
             };
-            if button(
-                ui,
-                rect(r.right() - 170., y - 18., 150., 36.),
-                title,
-                Some(MINT),
-            ) {
+            if button(ui, trailing(150.), title, Some(MINT)) {
                 self.browsing = false;
                 self.solutions = if self.solutions.is_some() {
                     None
@@ -412,10 +406,13 @@ impl Workspace {
                 ui.ctx().request_repaint();
             }
         } else {
-            status::show(ui, status_area, self.page, state);
+            let save = trailing(100.);
             let reopened = matches!(state, State::Ready(s) if s.study.reopened);
-            self.shelf.save_button(ui, save, reopened);
+            let notice = self.shelf.save_notice(ui, reopened);
+            status::show(ui, status_area(save), self.page, state, notice);
+            self.shelf.save_button(ui, save);
         }
+        actions
     }
 }
 
