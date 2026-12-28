@@ -167,7 +167,7 @@ impl View {
             && ui
                 .ctx()
                 .read_response(id)
-                .is_some_and(|r| body.contains(r.rect.center()))
+                .is_some_and(|r| r.layer_id != ui.layer_id() || body.intersects(r.rect))
         {
             drill.focus = Some(id);
         }
