@@ -24,10 +24,11 @@ pub(super) struct Answer {
     rows: Vec<Row>,
     suggestion: Suggestion,
     margin: f64,
+    required_mib: Option<usize>,
 }
 
 struct Row {
-    kept: String,
+    kept: Vec<String>,
     cuts: BTreeSet<Vec<String>>,
     loss: Option<Loss>,
     result: Result<LineMeasurement, Issue>,
@@ -124,17 +125,19 @@ impl Trial {
             let report = simplify_at(&tree, &edits, limit, options, cancel, |i, p| {
                 trace.lock().unwrap().size_checks[i] = Some(p);
             })?;
+            let required_mib = report
+                .rows
+                .iter()
+                .filter_map(|row| row.quote.as_ref())
+                .filter(|q| !q.fits_with_reports())
+                .map(|q| q.with_reports_bytes.div_ceil(1024 * 1024))
+                .max();
             // Keep original paths for the editor. Projected columns can move.
             let rows = report
                 .rows
                 .into_iter()
                 .map(|r| Row {
-                    kept: r
-                        .kept
-                        .iter()
-                        .map(|c| movement(c.choice))
-                        .collect::<Vec<_>>()
-                        .join(" · "),
+                    kept: r.kept.iter().map(|c| movement(c.choice)).collect(),
                     cuts: r
                         .removed
                         .iter()
@@ -145,13 +148,20 @@ impl Trial {
                         })
                         .collect(),
                     loss: r.loss_bb,
-                    result: r.result,
+                    result: match &r.quote {
+                        Some(q) if !q.fits_with_reports() => {
+                            Err(Issue::Failed("Over memory limit".into()))
+                        }
+                        Some(_) if required_mib.is_some() => Err(Issue::Failed("Skipped".into())),
+                        _ => r.result,
+                    },
                 })
                 .collect();
             Ok(Reply::Tested(Answer {
                 rows,
                 suggestion: report.suggestion,
                 margin: report.margin_bb,
+                required_mib,
             }))
         })
     }
@@ -319,9 +329,10 @@ impl Row {
             None => "Unavailable".into(),
         };
         let label = if current {
-            format!("Current\n{}", self.kept)
+            let (first, rest) = self.kept.split_at(self.kept.len() / 2);
+            format!("Current   ·   {}\n{}", first.join(" · "), rest.join(" · "))
         } else {
-            self.kept.clone()
+            self.kept.join(" · ")
         };
         ([label, reach, loss, stop], hit)
     }
@@ -329,9 +340,12 @@ impl Row {
 
 impl Answer {
     fn show(&self, ui: &mut Ui, seat: &str) -> Option<&Row> {
+        let memory = self.required_mib.map(|mib| format!(
+            "These menus need at least {mib} MiB with reports. Raise the memory limit or try a smaller setup."
+        ));
         let (headline, reason, color, pick) = match self.suggestion {
             Suggestion::Smaller(i) => (
-                format!("Smallest menu within budget   ·   {}", self.rows[i].kept),
+                format!("Smallest menu within budget   ·   {}", self.rows[i].kept.join(" · ")),
                 if i == 1 {
                     "The upper loss estimate fits your limit with every tested size removed."
                 } else {
@@ -354,7 +368,7 @@ impl Answer {
             ),
             Suggestion::Partial => (
                 "Incomplete comparison".into(),
-                "Every menu must hit the target. Check the stop reasons and adjust the limits before retrying.",
+                memory.as_deref().unwrap_or("Every menu must hit the target. Check the stop reasons and adjust the limits before retrying."),
                 GOLD,
                 None,
             ),
