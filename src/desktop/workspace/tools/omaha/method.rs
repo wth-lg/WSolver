@@ -3,7 +3,7 @@ use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::equity::omaha::river::Schedule;
 
-const RULES: [(Option<Schedule>, &str, &str); 7] = [
+pub(super) const RULES: [(Option<Schedule>, &str, &str); 7] = [
     (
         None,
         "Quick",
@@ -85,7 +85,7 @@ impl Draft {
         label(
             ui,
             at(54.),
-            "All methods use the same cards and bets. Compare their gaps with the same round limit.",
+            "Compare runs one solve per method. Each gets the same cards, bets and limits.",
             14.,
             MUTED,
         );
@@ -130,4 +130,14 @@ impl Draft {
         readout(ui, note, "Omaha time limit", || help.to_owned());
         changed
     }
+}
+
+pub(super) fn compare_button(ui: &Ui, desk: Rect) -> bool {
+    let r = desk.shrink(22.);
+    button(
+        ui,
+        rect(r.right() - 257., r.top(), 151., 32.),
+        "Compare all 7",
+        None,
+    )
 }

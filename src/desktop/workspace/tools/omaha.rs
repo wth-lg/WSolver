@@ -1,3 +1,4 @@
+mod compare;
 pub(super) mod lesson;
 mod method;
 mod preflop;
@@ -63,11 +64,17 @@ pub(super) struct Omaha {
     pub(super) preflop: preflop::Lesson,
     draft: Draft,
     screen: Screen,
-    job: Option<Job<Game>>,
+    job: Option<Job<Answer>>,
+    comparison: compare::Comparison,
     run: progress::Run,
     settings: bool,
     preview: Option<Result<preview::Preview, String>>,
     streets: streets::Panel,
+}
+
+enum Answer {
+    Game(Box<Game>),
+    Scores,
 }
 
 #[derive(Default)]
@@ -76,6 +83,8 @@ enum Screen {
     Example,
     Edited,
     Running,
+    Comparing,
+    Compared,
     Error(String),
     Solved(Box<Report>),
 }
@@ -192,17 +201,30 @@ impl Draft {
 }
 
 impl Omaha {
-    fn start(&mut self, ctx: Context) {
+    fn start(&mut self, ctx: Context, compare: bool) {
         self.settings = false;
         let draft = self.draft.clone();
         self.run = progress::Run::default();
         let meter = self.run.meter.clone();
+        self.comparison = compare::Comparison::default();
+        let table = self.comparison.clone();
         match Job::spawn(ctx, move |cancel| {
-            draft.solve(cancel, |p| meter.lock().unwrap().record(p))
+            if compare {
+                table.run(&draft, cancel)?;
+                Ok(Answer::Scores)
+            } else {
+                draft
+                    .solve(cancel, |p| meter.lock().unwrap().record(p))
+                    .map(|game| Answer::Game(Box::new(game)))
+            }
         }) {
             Ok(job) => {
                 self.job = Some(job);
-                self.screen = Screen::Running;
+                self.screen = if compare {
+                    Screen::Comparing
+                } else {
+                    Screen::Running
+                };
             }
             Err(e) => self.screen = Screen::Error(e.to_string()),
         }
@@ -215,9 +237,10 @@ impl Omaha {
         self.job = None;
         // An edit or a new example supersedes the answer, but the
         // previous job keeps the worker slot until it finishes.
-        if matches!(self.screen, Screen::Running) {
+        if matches!(self.screen, Screen::Running | Screen::Comparing) {
             self.screen = match result {
-                Ok(game) => Screen::Solved(Box::new(Report::new(game))),
+                Ok(Answer::Game(game)) => Screen::Solved(Box::new(Report::new(*game))),
+                Ok(Answer::Scores) => Screen::Compared,
                 Err(e) => Screen::Error(e),
             };
         }
@@ -282,7 +305,7 @@ impl Omaha {
             None
         };
         if let Some(job) = &self.job {
-            if matches!(self.screen, Screen::Running) {
+            if matches!(self.screen, Screen::Running | Screen::Comparing) {
                 if button(ui, run, "Cancel solve", Some(CORAL)) {
                     job.cancel.store(true, Ordering::Relaxed);
                     self.screen = Screen::Edited;
@@ -303,7 +326,7 @@ impl Omaha {
         } else if matches!(self.screen, Screen::Example)
             || button(ui, run, "Solve river", Some(MINT))
         {
-            self.start(ui.ctx().clone());
+            self.start(ui.ctx().clone(), false);
             ui.ctx().request_discard("Start Omaha solve");
         }
 
@@ -313,7 +336,10 @@ impl Omaha {
                 self.screen = Screen::Edited;
                 ui.ctx().request_discard("Update river method");
             }
-            if !self.settings {
+            if issue.is_none() && method::compare_button(ui, desk) {
+                self.start(ui.ctx().clone(), true);
+                ui.ctx().request_discard("Start method comparison");
+            } else if !self.settings {
                 ui.ctx().request_discard("Close river settings");
             }
             return;
@@ -331,6 +357,15 @@ impl Omaha {
         }
         let (title, description, color) = match &mut self.screen {
             Screen::Solved(report) => return report.show(ui, desk, gap),
+            Screen::Comparing | Screen::Compared => {
+                let running = self.job.is_some();
+                if let Some(i) = self.comparison.show(ui, desk, &self.draft, running) {
+                    self.draft.schedule = method::RULES[i].0;
+                    self.start(ui.ctx().clone(), false);
+                    ui.ctx().request_discard("Solve compared river method");
+                }
+                return;
+            }
             Screen::Edited => (
                 "Check your setup",
                 self.preview
