@@ -228,16 +228,23 @@ impl<'a> Prepared<'a> {
         policy: &Policy<'_>,
         cancel: &AtomicBool,
     ) -> Result<Option<Evaluation>, &'static str> {
+        self.check_policy(policy)?;
+        Ok(self.measure(policy, cancel))
+    }
+
+    fn check_policy(&self, policy: &Policy<'_>) -> Result<(), &'static str> {
         if !std::ptr::eq(self.tree, policy.tree) {
             return Err("policy belongs to a different tree");
         }
-        Ok(self.measure(policy, cancel))
+        Ok(())
     }
 }
 
+mod chart;
 mod train;
 mod walk;
 
+pub use chart::{ActionValue, Chart, Reach, ReachedClass};
 pub use train::{Options, Report};
 
 #[test]

@@ -6,7 +6,7 @@ impl Branch {
         (&mut before[self.node], &mut after[..self.width])
     }
 
-    fn forward(&self, frames: &mut [Frame], policy: &Policy<'_>) {
+    pub(super) fn forward(&self, frames: &mut [Frame], policy: &Policy<'_>) {
         let (parent, children) = self.split(frames);
         let a = self.actor;
         for child in children.iter_mut() {

@@ -1,4 +1,4 @@
-//! Local PokerStars and PokerCraft dollar cash histories. Hands use cents. Review uses big blinds.
+//! Local dollar cash histories. Hands use cents. Review uses big blinds.
 //! Only reconciled records contain a hand and review.
 pub mod analysis;
 pub mod batch;
@@ -12,11 +12,15 @@ pub mod review;
 mod settlement;
 
 use serde::Serialize;
+use std::collections::HashMap;
 
 #[derive(Debug, Serialize)]
 pub struct Record {
     pub line: usize,
+    /// Original English hand number. OHH keeps the complete source tuple separately.
     pub id: Option<String>,
+    #[serde(skip)]
+    pub ohh: Option<Box<ohh::Source>>,
     /// Header-local day for Review. Keep the existing replay JSON unchanged.
     #[serde(skip)]
     pub played: Option<Played>,
@@ -24,6 +28,43 @@ pub struct Record {
     pub review: Option<review::Review>,
     #[serde(flatten)]
     pub outcome: Outcome,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Identity<'a> {
+    English(&'a str),
+    Ohh(&'a ohh::Origin),
+}
+
+impl Record {
+    /// Only reconciled rows participate, including recognized OHH duplicates.
+    pub fn identity(&self) -> Option<Identity<'_>> {
+        if let Some(source) = &self.ohh {
+            return Some(Identity::Ohh(&source.origin));
+        }
+        self.review.as_ref()?;
+        Some(Identity::English(
+            self.id.as_deref()?.trim_start_matches('0'),
+        ))
+    }
+}
+
+/// Map each reconciled duplicate's row index to the first playable copy.
+/// Malformed records neither reserve an identity nor count as repeats.
+pub fn duplicates(records: &[Record]) -> HashMap<usize, usize> {
+    let mut first = HashMap::new();
+    let mut repeated = HashMap::new();
+    for (i, record) in records.iter().enumerate() {
+        let Some(id) = record.identity() else {
+            continue;
+        };
+        if let Some(&original) = first.get(&id) {
+            repeated.insert(i, original);
+        } else if record.review.is_some() {
+            first.insert(id, i);
+        }
+    }
+    repeated
 }
 
 #[derive(Debug, Serialize)]
@@ -152,6 +193,7 @@ fn records(input: &str, awards: Awards) -> Vec<Record> {
         return vec![Record {
             line: 1,
             id: None,
+            ohh: None,
             played: None,
             review: None,
             outcome: Outcome::Error {

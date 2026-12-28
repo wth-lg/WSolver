@@ -5,6 +5,7 @@ pub(crate) mod patterns;
 use super::{
     Record, Street,
     analysis::{ActionValue, Convergence, Grade, Limits, Request, grade_until},
+    duplicates,
     review::{Decision, Observed},
 };
 use chop_solver::tree::Kind;
@@ -108,18 +109,6 @@ pub struct Group {
     pub ev_loss_bb: f64,
 }
 
-fn originals(records: &[Record]) -> (HashMap<&str, usize>, usize) {
-    let mut first = HashMap::new();
-    let mut repeated = 0;
-    for (i, record) in records.iter().enumerate() {
-        if let (Some(id), Some(_)) = (&record.id, &record.review) {
-            let original = first.entry(id.trim_start_matches('0')).or_insert(i);
-            repeated += usize::from(*original != i);
-        }
-    }
-    (first, repeated)
-}
-
 impl Session {
     pub fn from_json(input: &[u8]) -> Result<Self, String> {
         if input.len() > MAX_INPUT_BYTES {
@@ -151,11 +140,11 @@ impl Session {
             return Err("select 1 to 32 decisions".into());
         }
         let deadline = Instant::now() + Duration::from_secs_f64(seconds);
-        let (first, repeated_records) = originals(records);
+        let repeated = duplicates(records);
 
         let mut report = Report {
             max_seconds: seconds,
-            repeated_records,
+            repeated_records: repeated.len(),
             ..Report::default()
         };
         let mut seen = HashMap::new();
@@ -166,9 +155,6 @@ impl Session {
             let record = records.get(hand_index);
             let review = record.and_then(|r| r.review.as_ref());
             let decision = review.and_then(|r| r.decisions.get(decision_index));
-            let original = record
-                .and_then(|r| r.id.as_deref())
-                .and_then(|id| first.get(id.trim_start_matches('0')));
             let previous = *seen.entry((hand_index, decision_index)).or_insert(i);
             let limits = request.assumptions.limits();
             cancelled = cancelled || cancel(i);
@@ -180,12 +166,12 @@ impl Session {
                 Status::Failed {
                     reason: "hand_index out of range",
                 }
+            } else if let Some(&first_hand_index) = repeated.get(&hand_index) {
+                Status::DuplicateHand { first_hand_index }
             } else if review.is_none() {
                 Status::Failed {
                     reason: "hand could not be replayed",
                 }
-            } else if let Some(&first_hand_index) = original.filter(|&&index| index != hand_index) {
-                Status::DuplicateHand { first_hand_index }
             } else if let Some(decision) = decision {
                 if cancelled {
                     Status::Cancelled
