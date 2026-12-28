@@ -104,6 +104,10 @@ impl Plan {
         Ok(plan)
     }
 
+    pub(super) fn symmetry(&self) -> Option<&Symmetry> {
+        self.suits.as_deref()
+    }
+
     fn prefix(&self, c: Counts, n: usize) -> usize {
         c.next * n + c.later * usize::from(self.rivers[n])
     }
