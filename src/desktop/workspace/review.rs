@@ -48,8 +48,26 @@ impl Source {
 
     fn records(self, text: &str) -> Vec<Record> {
         match self {
-            Self::Ohh => history::ohh::table_records(text),
+            Self::Ohh => OhhReader::V3.records(text),
             _ => history::replay(text),
+        }
+    }
+}
+
+// Reader choice determines which row owns a repeated game ID.
+#[derive(Clone, Copy, PartialEq)]
+enum OhhReader {
+    V1,
+    V2,
+    V3,
+}
+
+impl OhhReader {
+    fn records(self, text: &str) -> Vec<Record> {
+        match self {
+            Self::V1 => history::ohh::records(text),
+            Self::V2 => history::ohh::table_records(text),
+            Self::V3 => history::ohh::heads_up_finish_records(text),
         }
     }
 }
@@ -61,7 +79,7 @@ pub(super) enum Transfer {
 
 pub struct Table {
     source: Source,
-    legacy_ohh: bool,
+    ohh_reader: OhhReader,
     text: String,
     hands: Arc<[Record]>,
     queue: session::Queue,
@@ -83,7 +101,7 @@ impl Table {
     pub fn new() -> Self {
         let mut table = Self {
             source: Source::Examples,
-            legacy_ohh: false,
+            ohh_reader: OhhReader::V3,
             text: String::new(),
             hands: Arc::default(),
             queue: session::Queue::default(),
@@ -114,7 +132,7 @@ impl Table {
         self.preflop = None;
         self.fees = None;
         self.source = source;
-        self.legacy_ohh = false;
+        self.ohh_reader = OhhReader::V3;
         self.text = text;
         self.queue.reset();
         self.hands = records.into();
@@ -287,7 +305,7 @@ impl Table {
                     Some(history::ohh::Duplicate::Conflict) => {
                         "This export differs from the first valid copy with this network, site and game ID."
                     }
-                    None if self.legacy_ohh => {
+                    None if self.ohh_reader == OhhReader::V1 => {
                         "The two-seat reader skipped this hand. This copy keeps your notes on the original hands."
                     }
                     None => message,
@@ -298,8 +316,8 @@ impl Table {
                     r.shrink(24.).with_min_y(p.y + 70.),
                     if duplicate.is_some() {
                         "Only the first copy can be replayed or graded. Search its game ID to find it."
-                    } else if self.legacy_ohh {
-                        "To check the hand under the current rules for 2–10 seats, import the original .ohh file as a new list."
+                    } else if self.ohh_reader != OhhReader::V3 {
+                        "This copy keeps its original rules and notes. To try the current rules, import the original .ohh file as a separate list."
                     } else if self.source == Source::Ohh {
                         import::OHH_RULES
                     } else {
@@ -603,7 +621,8 @@ impl Table {
             if let Some(o) = origin {
                 let row = &self.hands[self.selected];
                 let kind = match &row.outcome {
-                    _ if self.legacy_ohh => "OHH · 2 seats only".into(),
+                    _ if self.ohh_reader == OhhReader::V1 => "OHH · 2 seats only".into(),
+                    _ if self.ohh_reader == OhhReader::V2 => "OHH · older rules".into(),
                     Outcome::Replayed { hand } => format!("OHH · {} dealt", hand.players.len()),
                     Outcome::Error { .. } => "OHH".into(),
                 };
