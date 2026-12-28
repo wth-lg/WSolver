@@ -2,8 +2,11 @@
 //! Both seats cover the wager. Folding is worth zero from the decision.
 //! There is no rake or raise. This compares payoffs, without solving a game.
 
+mod detail;
 mod range;
 mod sweep;
+
+pub use detail::{Detail, Opponent, ResultForCaller};
 
 use super::{Combo, Outcome, mask, ranks::RiverRanks, select};
 use chop_solver::cards::{Card, parse_board};
@@ -61,9 +64,10 @@ pub struct Chart {
     pub rows: Vec<Row>,
     /// Distinct opponent holdings after removing board collisions.
     pub opponents: usize,
+    bets: Vec<Ranked>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Ranked {
     hand: Combo,
     rank: u32,
@@ -182,6 +186,7 @@ pub fn chart(
             board,
             rows,
             opponents,
+            bets,
         })
     });
     if stop.load(Ordering::Relaxed) {
