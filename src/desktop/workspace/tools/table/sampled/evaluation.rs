@@ -7,6 +7,8 @@ use wsolver::table::sampled::{
     evaluate::{Interval, Options, Seat},
 };
 
+pub(super) const MAX_TRIES: u32 = 20_000_000;
+
 pub(super) struct Panel {
     pub open: bool,
     fit: String,
@@ -51,7 +53,7 @@ impl Panel {
         };
         let fit = parse(&self.fit)?;
         let test = parse(&self.test)?;
-        if fit.saturating_add(test) > 20_000_000 {
+        if fit.saturating_add(test) > MAX_TRIES {
             return Err("Use at most 20 million tries across fit and test.".into());
         }
         Ok(Options {

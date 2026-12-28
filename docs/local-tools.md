@@ -83,7 +83,7 @@ Try **Library → Play a draw → Table → Bet 7.92 bb**. Calling makes a
 27.84 bb pot, but either player could still bet on the river.
 
 Use **Next** or **Previous** (**Prev** in a narrow window) to see
-another live hand. Watch **Hand detail** change with your cards.
+another live hand. The action values change with your cards.
 
 In a narrow Study window the solved hand gets the full width.
 Choose **Show setup** to see the board, ranges and sizes.
@@ -92,6 +92,26 @@ Choose **Show setup** to see the board, ranges and sizes.
 Choose **Grid** to browse the whole range. Switch back to **Table** to
 follow the selected hand on the same line without solving again.
 Ordinary solves and reopened solutions start in **Grid**.
+
+### Choose a hand and read the gap
+
+After **Solve in Study** in the [queens lesson](#take-the-lesson-by-keyboard),
+you’re in position facing **OOP Bet 10**.
+
+1. Click **Target met** or Tab to **Solve details** and press **Return**.
+   Native shows a gap of **0.029568%** of the starting pot against a
+   **0.03%** target. The gap averages what each player could gain by
+   switching to a best response against the other’s strategy across the
+   game. Even a small gap can hide errors on one hand. **Esc** returns
+   focus to the status.
+2. In **Table** or **Grid**, open **Choose hand…**. Type `QQ` and press
+   **Return** to browse the pairs of queens. Press **↓** once for the queen
+   of hearts and queen of clubs, then **Return** to select them. While
+   browsing, **←** returns to classes and **Esc** cancels.
+3. **Deal share** is **16.67%**. Those suits make up one of six equally
+   likely hands here after the bet and card removal. **Call 10** has
+   **49.9%** frequency. That’s how often the model calls with those cards.
+   The 33.3% break-even price still applies.
 
 ## Walk the betting tree
 
@@ -134,7 +154,7 @@ Under **Library → Guided spots**, **Essentials** includes **Catch a bluff**,
 **Draws & blockers** add four lessons each.
 
 1. Choose **Draws & blockers → Draw two ways**. On `Th 9h 3c`, queen-jack
-   faces a 12 bb shove. In **Hand detail**, the expected value (EV)
+   faces a 12 bb shove. Below the cards, the expected value (EV)
    of **Call 12** with `QhJh` is about **+3.164 bb**. A heart can
    complete a flush.
 2. Choose **Hand groups → Draws → Both draws**. The hearts make up 50%
@@ -147,7 +167,7 @@ Under **Library → Guided spots**, **Essentials** includes **Catch a bluff**,
 
 Group EV weights each hand’s average payoff by its deal share. The model
 almost always folds the spades, so their mix is worth about zero.
-**Hand detail** shows each action’s EV from the street start.
+The **EV (bb)** column shows each action’s value from the street start.
 
 ### Compare hands
 
@@ -197,7 +217,7 @@ response. The preview leaves Study unchanged.
    Hearts favor calling by **3.164 bb** and spades favor folding by
    **2.691 bb**. Both hands occur equally often here.
 3. Select the spades with the right arrow and choose **Show in Study**.
-   Check the two action values in **Hand detail**.
+   Check both values in the **EV (bb)** column.
 
 ## Play a hand
 
@@ -591,6 +611,31 @@ and uses your flop setup, including Compact method and suit preference.
 Check **Details** for the request and each Compact row for **Shared suits**
 or **No sharing**. Sharing requires symmetry on that board.
 
+### Practice a flop line
+
+1. Choose **Library → Flop reports → Compare → Run comparison** with
+   the default **Shove example**. Choose **Next** twice. The first stop
+   after **OOP Check** has only one move. At **OOP All-in 10**, choose
+   **Practice line**. You’re in position with 10 bb to call into 20 bb.
+2. Choose **5 deals**. Press **1** to fold or **2** to call, then **N**
+   for the next deal. If you get `Ts Td` on `2c 3d 4h`, folding is worth
+   0 bb and calling is worth **−7.3620 bb** from the flop start.
+   Calling costs **7.3620 bb** against the best measured move.
+3. **See results** totals the costs against each hand’s best measured move
+   and shows the average. **Finish** or **Esc** returns to the report.
+   The drill uses stored action values and leaves Practice history unchanged.
+
+Four of five boards qualify, with six board–hand pairs. Only **0.0035017%**
+of all deals reach this shove on those boards. Each flop counts by its
+chance times how often the shove occurs there. The drill draws from
+completed boards that met the target and reached this decision. Grouping
+by suits keeps the same pool. Deals can repeat.
+
+Both ranges, earlier actions and card removal determine which hand you
+get. **Board + hand** is the pair’s share of draws, **66.279%** for those
+tens on that flop. **Mix** shows how often the model plays each move
+with that hand.
+
 ### Suggest boards
 
 In **Library → Flop reports**, **Shove example** resets the list to five
@@ -705,7 +750,7 @@ open **Library → Push or check**, check twice and choose
    as a whole. It gives no accuracy guarantee for such a rare call.
 4. Choose **Solve at decision**. Study solves the river afresh with
    both remaining ranges (53 OOP and 67 IP combinations), then follows
-   **OOP Bet 6**. In **Hand detail**, look for **JTs** with both hearts.
+   **OOP Bet 6**. Look for **JTs** with both hearts above the action values.
    The exact hand sets the highlight without narrowing either range.
 5. Choose **Back to turn** to return to the report. **Choose As → Solve river**
    runs the same setup from **River start**, before the bet.
@@ -844,7 +889,7 @@ the background before another can start.
    **Call vs fold** estimates **+9.18376 bb** on average in this spot.
 
 **Solve spot** starts a new solve without the selection from Review.
-Check the suits in **Hand detail** before comparing values. Review keeps
+Check the suits above the actions before comparing values. Review keeps
 the grade and [session queue](#review-a-session) in memory. Names and the
 hand record stay in Review. **Study unavailable** explains any mismatch
 in the betting line or prices.
@@ -1131,6 +1176,28 @@ account in `~/Library/Application Support/WSolver/Solutions`. Each report
 can be up to 8 MiB, plus the setup. Choose **Delete → Delete solution**
 to free a slot.
 
+### Export a saved solution on Mac
+
+1. In **Library → Saved solutions**, choose **Export…** beside `Queens`.
+   Keep **Poker study** as the study name inside the copy.
+2. Click **Choose location…**, pick a local folder and use a new name
+   such as `Poker study.wsol`. Click **Export**. WSolver leaves the
+   original alone and refuses to replace an existing file.
+
+WSolver sets the copy’s save timestamp to zero. Finder can still show
+when you made the file. The original name, history, notes and scores
+stay behind. Anyone with the unencrypted copy can read the board, both
+ranges, sizes, solve settings, saved line and strategy. Check those
+details and the folder’s sync settings before sharing.
+
+To preview a copy, choose **Library → Saved solutions → Review file…**,
+select one local `.wsol` export and click **Review**. Use plain ASCII names
+and setup text. Review accepts up to 64 KiB of setup, 8 MiB of results
+and 8 Native threads. File links and large trees can be refused.
+Check the saved decision and any action frequencies. WSolver checks the
+file’s structure only. It can’t verify the results or sender. **Back** or
+**Esc** returns without adding a solution to Library.
+
 ## Set up a different spot
 
 In Study, choose **Show setup** if needed. Click the board or **Pick cards**.
@@ -1223,6 +1290,10 @@ The gap measures exploitability as a percentage of the starting pot.
 A time or iteration stop means the target was missed. Native checks time
 after each iteration. Compact counts setup time and needs a fully measured
 strategy to show a result. The app can use more memory than the estimate.
+
+Compact can check the strategy and best response together for each
+player in chip games without rake. Reusing the same pass can speed up
+gap checks when the board tables have enough spare memory.
 
 ### Estimate Compact memory
 
@@ -1481,8 +1552,8 @@ diagnostics without a general convergence guarantee. See the
 ## Compare several flops
 
 Choose **Tools → Table → Several flops**. Only the listed flops shape
-play from the blinds. At showdown the model averages every legal turn
-and river without further bets.
+play from the blinds. In the opening example, betting ends on the flop.
+Showdown values average every legal turn and river.
 
 1. In the two-player chip game choose **Raise to 4 → Call 2**. The three
    flops are still equally likely. Choose **7c6d2h → Check → Check**.
@@ -1511,9 +1582,28 @@ reached 256 rounds (0.03659 prize units and 0.01535 chips). Gain measures
 what one player could add against fixed opponents. Check each seat.
 A low mean cannot establish a three-player equilibrium.
 
-**Edit game** allows 2–3 seats, 1–3 weighted flops, one preflop raise,
-one flop bet and 1–4,096 rounds. The 32,768-deal limit counts turns
-and rivers before removing card conflicts.
+**Edit game** allows 2–3 seats, one preflop raise, one bet per street
+and 1–4,096 rounds. With 1–3 weighted flops, the 32,768-deal limit counts
+turns and rivers before removing card conflicts. With 1–3 five-card paths,
+the limit is 4,096 deals before blockers.
+
+### Follow selected paths
+
+1. Choose **Tools → Table → Several flops → Edit game → Selected paths →
+   Solve game**. The button holds aces, the small blind jacks and the big
+   blind kings. Choose **Call 2 → Call 1 all-in → Check → 2c6d8h**.
+2. The two paths with `7s` on the turn have weights 1 and 3. The path
+   with `Jd` has weight 2. That gives `7s` (1 + 3) ÷ 6 = **66.67%**.
+   Both columns use the board so far. **After actions** also accounts
+   for betting. It matches **Before play** here because each seat has
+   just one possible hand.
+3. Choose **7s → Bet 2 → Call 2**. Of the remaining weight, `Jd` gets
+   1 of 4 (**25%**) and `9h` gets 3 of 4 (**75%**). Choose **Jd → Bet 2 →
+   Call 2**. The jacks win the main pot and the aces win the side pot.
+   Final stacks are **14, 6, 6** chips.
+4. Choose **Change river → 9h → Bet 2 → Call 2**. Aces take both pots
+   for **20, 0, 6**. The model counts legal deals exactly within the
+   listed paths. Leaving out other boards can change play from the blinds.
 
 ## Play all streets
 
@@ -2240,6 +2330,14 @@ Facing a shove, multiply that weight by the chance of a shove on that board.
 Even a frequent call counts little if the opponent rarely shoves there.
 Use `reports::flops::strategy::compare_all` for every opening decision
 in one batch and `Batch::report` to look up a line by its action keys.
+
+In Rust, opt in with `reports::flops::strategy::archive::compare_all`.
+Keep the original spot, engine and ordered flop list for `archive::restore`.
+It restores reports and drills without solving again. The cache holds
+no optimizer state. Capture uses the comparison time budget. The **32 MiB**
+cache cap is separate from drill memory and temporary snapshot space.
+If caching fails, the comparison set remains usable. Only restore trusted
+local bytes. A checksum can detect damage but cannot authenticate the data.
 
 ### Follow a Hold’em line and compare rivers
 

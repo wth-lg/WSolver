@@ -1,6 +1,6 @@
-//! Read-only file review lives separately from Study and the local slots.
+//! Only an external review offers Add. Both kinds of review stay outside Study.
 use super::*;
-use files::portable::{self, Document};
+use files::portable::{self, Document, Kept};
 use std::{
     path::PathBuf,
     sync::{
@@ -10,6 +10,12 @@ use std::{
 };
 use wsolver::Stop;
 
+pub(super) struct Add {
+    name: String,
+    error: Option<String>,
+    saving: Option<Job<Kept>>,
+}
+
 pub(super) enum Review {
     Choosing(Job<Option<PathBuf>>),
     Reading {
@@ -17,7 +23,8 @@ pub(super) enum Review {
         cancel: Arc<AtomicBool>,
     },
     Ready {
-        file: Box<Document>,
+        file: Arc<Document>,
+        add: Option<Add>,
         focus: bool,
     },
 }
@@ -27,16 +34,36 @@ impl Review {
         choose(ctx).map(Self::Choosing)
     }
 
+    pub fn saved(file: Box<Document>) -> Self {
+        Self::Ready {
+            file: file.into(),
+            add: None,
+            focus: true,
+        }
+    }
+
     pub fn show(
         &mut self,
         ctx: &Context,
         limits: &mut limits::Panel,
-    ) -> Option<Result<(), String>> {
+    ) -> Option<Result<Option<Kept>, String>> {
+        if let Self::Ready { add: Some(add), .. } = self
+            && let Some(job) = &add.saving
+        {
+            match job.poll(ctx) {
+                Some(Ok(kept)) => return Some(Ok(Some(kept))),
+                Some(Err(error)) => {
+                    add.error = Some(error);
+                    add.saving = None;
+                }
+                None => {}
+            }
+        }
         let starting = matches!(self, Self::Choosing(_));
         if let Self::Choosing(picker) = self {
             let path = match picker.poll(ctx)? {
                 Ok(Some(path)) => path,
-                Ok(None) => return Some(Ok(())),
+                Ok(None) => return Some(Ok(None)),
                 Err(error) => return Some(Err(error)),
             };
             let prior = limits.take_job();
@@ -57,12 +84,24 @@ impl Review {
                     node.set_modal();
                     node.set_label("Review solution file");
                 });
-                ui.spacing_mut().item_spacing.y = 10.;
+                ui.spacing_mut().item_spacing.y = 8.;
                 ui.set_width(560.);
-                if let Self::Ready { file, focus } = self {
+                if let Self::Ready { file, focus, add } = self {
                     contents(ui, file);
+                    if let Some(add) = add {
+                        if add.saving.is_some() {
+                            ui.label("Adding this solution to Library…");
+                            return false;
+                        }
+                        add.edit(ui, *focus);
+                    } else {
+                        ui.label("From file · WSolver checked the structure without running the solve. Use Drill here on the shelf to practise privately.");
+                    }
                     let (_, row) = ui.allocate_space(vec2(560., 40.));
-                    let back = button(ui, row.with_max_x(row.left() + 108.), "Back", Some(MINT));
+                    let back = button(ui, row.with_max_x(row.left() + 108.), "Back", None);
+                    if let Some(add) = add {
+                        add.button(ui, row, file);
+                    }
                     if std::mem::take(focus) {
                         ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back")));
                     }
@@ -77,6 +116,10 @@ impl Review {
                     cancel && !repeating(ui)
                 }
             });
+        // Once the user commits, wait for the disk receipt before leaving.
+        if matches!(self, Self::Ready { add: Some(add), .. } if add.saving.is_some()) {
+            return None;
+        }
         let close = modal.inner || modal.should_close();
         if let Self::Reading { job, cancel } = self {
             // Drain even a cancelled read before allowing another selection.
@@ -85,30 +128,92 @@ impl Review {
             }
             let result = job.poll(ctx)?;
             if cancel.load(Ordering::Relaxed) {
-                return Some(Ok(()));
+                return Some(Ok(None));
             }
             match result {
                 Ok(file) => {
-                    *self = Self::Ready { file, focus: true };
+                    let add = Add {
+                        name: file.name.clone(),
+                        error: None,
+                        saving: None,
+                    };
+                    *self = Self::Ready {
+                        file: file.into(),
+                        add: Some(add),
+                        focus: true,
+                    };
                     ctx.request_discard("Show verified file");
                 }
                 Err(e) => return Some(Err(e)),
             }
             return None;
         }
-        close.then_some(Ok(()))
+        close.then_some(Ok(None))
     }
+}
+
+impl Add {
+    fn edit(&mut self, ui: &mut Ui, first: bool) {
+        ui.label("WSolver checked the file structure without running the solve. Add keeps the supplied setup, ranges, decision and strategy on this Mac for review and private drills.");
+        let id = ui.make_persistent_id("library name");
+        if first {
+            TextEdit::store_state(ui.ctx(), id, Default::default());
+        }
+        ui.horizontal(|ui| {
+            let title = ui.label("Library name");
+            let edit = ui
+                .add(
+                    TextEdit::singleline(&mut self.name)
+                        .id(id)
+                        .char_limit(64)
+                        .desired_width(414.)
+                        .margin(7),
+                )
+                .labelled_by(title.id);
+            if edit.changed() {
+                self.error = None;
+            }
+        });
+        if !files::valid_export_name(&self.name) {
+            ui.colored_label(
+                CORAL,
+                "Use plain ASCII without outer spaces, a leading dot, slashes or colons.",
+            );
+        } else if let Some(error) = &self.error {
+            ui.colored_label(CORAL, error);
+        }
+    }
+
+    fn button(&mut self, ui: &mut Ui, row: Rect, file: &Arc<Document>) {
+        if files::valid_export_name(&self.name)
+            && button(
+                ui,
+                row.with_min_x(row.right() - 176.),
+                "Add to Library",
+                Some(MINT),
+            )
+            && !repeating(ui)
+        {
+            let file = file.clone();
+            let name = self.name.clone();
+            self.saving = Some(Job::start(ui.ctx(), move || file.add(name)));
+        }
+    }
+}
+
+pub(super) fn method(file: &Document) -> String {
+    solver(
+        file.identity
+            .setup
+            .limits
+            .compact
+            .map(|c| crate::desktop::model::schedule_name(c.schedule())),
+    )
 }
 
 fn contents(ui: &mut Ui, file: &Document) {
     let s = &file.summary;
-    let setup = &file.identity.setup;
-    let method = solver(
-        setup
-            .limits
-            .compact
-            .map(|c| crate::desktop::model::schedule_name(c.schedule())),
-    );
+    let method = method(file);
     ui.label(
         RichText::new(format!("File review   ·   {method}"))
             .color(MINT)
@@ -147,13 +252,7 @@ fn contents(ui: &mut Ui, file: &Document) {
         ui.label("Action frequencies at this decision   ·   Amounts in bb");
         for (i, (a, p)) in s.mix.iter().enumerate() {
             let (label, ink) = study_action(a, i);
-            let pct = if *p > 0. && *p < 0.0005 {
-                "<0.1%".into()
-            } else if *p < 1. && *p > 0.9995 {
-                ">99.9%".into()
-            } else {
-                format!("{:.1}%", 100. * p)
-            };
+            let pct = frequency(*p);
             ui.label(
                 RichText::new(format!("{label}     {pct}"))
                     .font(bold(15.))
@@ -162,7 +261,6 @@ fn contents(ui: &mut Ui, file: &Document) {
         }
     }
     ui.separator();
-    ui.label("These results come from the file. WSolver checked its structure without running the solve. Your Library and practice history stay unchanged.");
 }
 
 #[cfg(target_os = "macos")]
@@ -173,7 +271,7 @@ fn panel() -> Result<objc2::rc::Retained<objc2_app_kit::NSOpenPanel>, String> {
     p.setTitle(Some(&NSString::from_str("Review solution file")));
     p.setPrompt(Some(&NSString::from_str("Review")));
     p.setMessage(Some(&NSString::from_str(
-        "Choose a local .wsol export. Review supports up to 64 KiB of setup, 8 MiB of results and 8 Native threads. Nothing is added to Library.",
+        "Choose a local .wsol export. Review supports up to 64 KiB of setup, 8 MiB of results and 8 Native threads. Review before adding to Library.",
     )));
     #[expect(
         deprecated,

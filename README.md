@@ -18,7 +18,7 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.21.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.22.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -34,7 +34,14 @@ This guide covers 0.21.0. For earlier versions, use the guide in the ZIP.
    Press **Esc** to return to your answer. Open **History → Progress**
    separately to [track your results](docs/local-tools.md#read-practice-progress).
 4. Choose **Done → Study** to return to the same line. In a narrow window, choose
-   **Show setup** to see the ranges. Try a [strategy change](docs/local-tools.md#try-a-different-move).
+   **Show setup** to see the ranges. Open **Target met** for **Solve details**.
+   The gap measures both players’ average room to improve across the game.
+   It can hide errors on one hand. Press **Esc** to return.
+5. Open [Choose hand…](docs/local-tools.md#choose-a-hand-and-read-the-gap),
+   type `QQ` and press **Return**. Press **↓** then **Return** for the
+   queen of hearts and queen of clubs. You hold these suits in **16.67%**
+   of deals here. With them, the model calls **49.9%** of the time.
+   Try a [strategy change](docs/local-tools.md#try-a-different-move).
 
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
@@ -80,8 +87,11 @@ diamonds and green clubs this session.
   where the more frequent action costs over 5 bb.
 - [Call for chips or fold for prizes?](docs/local-tools.md#compare-a-holdem-river-call)
   Try **Tools → Tournament ICM → Hold’em** or [bring the queens lesson](docs/local-tools.md#fund-a-study-spot).
-- [Suggest boards](docs/local-tools.md#suggest-boards) in **Library → Flop reports**.
-  [Switch decisions](docs/local-tools.md#browse-flops) without another solve.
+- Choose **Library → Flop reports → Compare → Run comparison** with the
+  default picks. Choose **Next** twice, then [Practice line](docs/local-tools.md#practice-a-flop-line)
+  **→ 5 deals** to face a shove. Press **Esc** to return to the report.
+  [Switch decisions](docs/local-tools.md#browse-flops) without another solve
+  or [suggest boards](docs/local-tools.md#suggest-boards).
 - [Price a knockout](docs/local-tools.md#price-a-knockout) in
   **Tools → Tournament ICM → Bounties**. How much pays out right away?
 - In [Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees),
@@ -111,7 +121,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.21.0, build 25).
+The script builds and verifies `target/WSolver.app` (0.22.0, build 26).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
