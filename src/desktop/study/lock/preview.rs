@@ -78,7 +78,7 @@ impl Request {
     }
 }
 
-fn pct(p: f64) -> String {
+pub(super) fn pct(p: f64) -> String {
     if p == 0. || p == 1. {
         format!("{:.0}%", p * 100.)
     } else if p > 0. && p < 0.00001 {

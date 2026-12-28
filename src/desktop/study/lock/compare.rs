@@ -124,6 +124,7 @@ impl Selection {
         study: &Study,
         phase: &Phase,
         count: usize,
+        scale: f32,
     ) {
         let x = r.left();
         let y = r.top();
@@ -132,7 +133,7 @@ impl Selection {
             Phase::Ready(solved) => Some(solved.as_ref()),
             _ => None,
         };
-        heading(ui, pos2(x, y + 17.), "Compare decisions", 20., TEXT);
+        heading(ui, pos2(x, y + 17.), "Compare decisions", 20. * scale, TEXT);
 
         let mut row = ui.new_child(
             UiBuilder::new()
@@ -168,7 +169,7 @@ impl Selection {
             .enumerate()
         {
             if let Ok(c) = chop_solver::cards::parse_card(token) {
-                card(ui, rect(x + 502. + 41. * i as f32, y + 30., 36., 50.), c);
+                card(ui, rect(x + 502. + 41. * i as f32, y + 40., 36., 50.), c);
             }
         }
         let before = live(current).then_some(current);
@@ -181,7 +182,7 @@ impl Selection {
         let after = changed.filter(|c| live(c));
         label(
             ui,
-            pos2(x, y + 95.),
+            pos2(x, y + 100.),
             format!(
                 "{} to act   ·   Pot {} bb",
                 node.position,
@@ -200,7 +201,7 @@ impl Selection {
             (_, None, _) if locked.is_some() => "With rules · Hand unavailable",
             _ => "",
         };
-        let edge = pos2(r.right() - 9., y + 95.);
+        let edge = pos2(r.right() - 9., y + 100.);
         if !note.is_empty() {
             right(ui, edge, note, 14., GOLD);
         } else if let (Some(result), Some(hand)) = (locked, after)
@@ -209,7 +210,11 @@ impl Selection {
             right(ui, edge, cost, 14., TEXT);
         }
         let heading = if count == 0 { "With lock" } else { "With pins" };
-        table(ui, pos2(x, y + 126.), node, before, after, heading);
+        if locked.is_none() && count == 0 && study.board.len() == 5 {
+            original_hand(ui, r, node, before, scale);
+        } else {
+            table(ui, pos2(x, y + 126.), node, before, after, heading);
+        }
 
         label(
             ui,
@@ -251,7 +256,7 @@ impl Selection {
                 ui,
                 second,
                 if count == 0 {
-                    "Draft only   ·   Choose a move or set a mix to try a rule."
+                    "Draft only   ·   Choose a move or enter percentages on the left."
                 } else {
                     "Pending   ·   Solve pinned rules together. The draft is excluded."
                 },
@@ -290,10 +295,53 @@ impl Selection {
             } else if locked.is_some() {
                 "The gap counts only changes your rules allow. EV estimates each choice here, even a forbidden one. pp = percentage points."
             } else {
-                "Back to Study discards the result. Pins stay until you choose Clear all in Pinned rules or open a new study."
+                "Use as draft replaces the edit on the left with this exact hand and decision."
             };
             paragraph(ui, rect(x, y + 447., r.width(), 45.), help, MUTED);
         }
+    }
+}
+
+// Until a solve exists, show just the inspected hand. It can differ from the draft.
+fn original_hand(ui: &Ui, r: Rect, node: &Decision, hand: Option<&ComboReport>, scale: f32) {
+    let x = r.left();
+    let y = r.top() + 132.;
+    let edge = r.right() - 10.;
+    label(ui, pos2(x, y), "Action (bb)", 14. * scale, MUTED);
+    right(ui, pos2(edge - 170., y), "Original mix", 14. * scale, MUTED);
+    right(ui, pos2(edge, y), "EV (bb)", 14. * scale, MUTED);
+    let step = (175. / node.actions.len() as f32).min(44.);
+    for (i, a) in node.actions.iter().enumerate() {
+        let (name, color) = action(a, i);
+        let top = y + 16. + step * i as f32;
+        ui.painter().hline(r.x_range(), top, Stroke::new(1., LINE));
+        let mid = top + step * 0.5;
+        heading(ui, pos2(x, mid), name, 16. * scale, color);
+        if let Some(c) = hand {
+            right(
+                ui,
+                pos2(edge - 170., mid),
+                preview::pct(c.strategy[i].into()),
+                16. * scale,
+                TEXT,
+            );
+            right(
+                ui,
+                pos2(edge, mid),
+                value(c.ev[i].unwrap(), false),
+                16. * scale,
+                TEXT,
+            );
+        }
+    }
+    if node.actions.len() <= 3 {
+        note(
+            ui,
+            rect(x, y + 154., r.width(), 58.),
+            "Preview mix shows how the other player could respond. Your other hands keep their original play.",
+            15. * scale,
+            TEXT,
+        );
     }
 }
 

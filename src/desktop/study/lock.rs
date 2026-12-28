@@ -60,6 +60,7 @@ struct Editor {
     selected: usize,
     listing: bool,
     focus_scope: bool,
+    large: bool,
     scope: Scope,
     fields: Vec<String>,
     phase: Phase,
@@ -150,6 +151,7 @@ impl Lab {
                 selected,
                 listing: false,
                 focus_scope: true,
+                large: false,
                 scope: Scope::Hand,
                 fields: draft(study, hand),
                 phase: Phase::Draft,
@@ -169,7 +171,7 @@ impl Lab {
             .frame(
                 Frame::new()
                     .fill(PANEL)
-                    .inner_margin(22)
+                    .inner_margin(18)
                     .corner_radius(16)
                     .stroke(Stroke::new(1., LINE)),
             )
@@ -177,29 +179,32 @@ impl Lab {
                 ui.visuals_mut().extreme_bg_color = BG;
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = rgb(34, 44, 60);
                 ui.visuals_mut().widgets.hovered.weak_bg_fill = rgb(48, 64, 83);
-                let (_, area) = ui.allocate_space(vec2(916., 566.));
+                let size =
+                    (ui.ctx().content_rect().size() - Vec2::splat(60.)).min(vec2(1152., 680.));
+                let (_, area) = ui.allocate_space(size);
                 let min = area.min;
-                heading(ui, min + vec2(0., 14.), "What if?", 25., TEXT);
+                let scale = editor.scale();
+                heading(ui, min + vec2(0., 18.), "What if?", 24. * scale, TEXT);
                 editor.tabs(ui, min, self.pinned.len());
                 if editor.focus_scope && !ui.is_sizing_pass() {
                     editor.focus_scope = false;
                     ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Hand")));
                 }
-                label(
-                    ui,
-                    min + vec2(0., 44.),
-                    "Set one mix for all selected hands. Study stays unchanged.",
-                    14.,
-                    MUTED,
-                );
+                let subtitle = "Study stays unchanged. Pinned rules last for this Study.";
+                label(ui, min + vec2(0., 55.), subtitle, 15. * scale, MUTED);
                 for (i, c) in study.board.iter().enumerate() {
                     card(
                         ui,
-                        rect(min.x + 536. + i as f32 * 41., min.y + 2., 36., 50.),
+                        rect(area.right() - 382. + i as f32 * 42., min.y + 5., 37., 52.),
                         *c,
                     );
                 }
-                let left = rect(min.x, min.y + 74., 308., 492.);
+                let left = rect(
+                    min.x,
+                    min.y + 78.,
+                    (area.width() - 618.).min(420.),
+                    area.height() - 78.,
+                );
                 let busy = self.job.is_some()
                     || ui.data(|data| {
                         data.get_temp::<Weak<()>>(slot())
@@ -227,7 +232,7 @@ impl Lab {
                         && matches!(study.solved.method(), Method::Compact(_)))
                     && button(
                         ui,
-                        rect(left.right() + 233., left.top(), 122., 32.),
+                        rect(left.right() + 277., left.top(), 126., 34.),
                         if measuring {
                             "Cancel preview"
                         } else {
@@ -238,7 +243,7 @@ impl Lab {
                 {
                     editor.phase = Phase::Cancelled;
                 }
-                let right = area.with_min_x(left.right() + 26.).with_min_y(left.top());
+                let right = area.with_min_x(left.right() + 20.).with_min_y(left.top());
                 if let Phase::Preview(impact) = &mut editor.phase {
                     if was_previewing {
                         ui.memory_mut(|m| {
@@ -253,22 +258,24 @@ impl Lab {
                 } else {
                     editor
                         .view
-                        .show(ui, right, study, &editor.phase, self.pinned.len());
-                    if button(
+                        .show(ui, right, study, &editor.phase, self.pinned.len(), scale);
+                    if control(
                         ui,
-                        rect(area.right() - 232., left.top(), 134., 32.),
+                        rect(right.left() + 394., left.top(), 148., 34.),
                         "Use as draft",
                         None,
+                        scale,
                     ) {
                         editor.load(study);
                         ui.ctx().request_discard("Change draft");
                     }
                 }
-                button(
+                control(
                     ui,
-                    rect(area.right() - 144., min.y + 8., 144., 38.),
+                    rect(area.right() - 158., min.y + 9., 158., 40.),
                     "Back to Study",
                     None,
+                    scale,
                 )
             });
         if modal.inner || modal.should_close() {
@@ -277,6 +284,42 @@ impl Lab {
             ui.ctx().request_discard("Return from What if");
         }
     }
+}
+
+fn note(ui: &Ui, area: Rect, text: &str, size: f32, color: Color32) {
+    let galley = ui
+        .painter()
+        .layout(text.into(), FontId::proportional(size), color, area.width());
+    ui.painter().galley(area.left_top(), galley, color);
+    readout(ui, area, text, || text.to_owned());
+}
+
+// Keep the same focus IDs and keyboard activation as the Study buttons.
+fn control(ui: &Ui, area: Rect, name: &str, accent: Option<Color32>, scale: f32) -> bool {
+    let response = hit(ui, area, name);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, response.enabled(), name));
+    let hot = response.hovered() || response.has_focus();
+    let fill = accent.unwrap_or(rgb(34, 44, 60));
+    ui.painter().rect_filled(
+        area,
+        8,
+        if hot {
+            fill.lerp_to_gamma(TEXT, 0.14)
+        } else {
+            fill
+        },
+    );
+    if response.has_focus() {
+        outline(ui, area.expand(2.), 10, TEXT);
+    }
+    ui.painter().text(
+        area.center(),
+        Align2::CENTER_CENTER,
+        name,
+        fit(ui, name, 15. * scale, area.width() - 12.),
+        if accent.is_some() { INK } else { TEXT },
+    );
+    response.clicked()
 }
 
 fn line(node: &Decision) -> String {
@@ -355,25 +398,47 @@ fn solve(spot: wsolver::Spot, method: Method, stop: &AtomicBool) -> Result<Solve
 
 impl Editor {
     fn tabs(&mut self, ui: &Ui, min: Pos2, count: usize) {
-        if button(
+        let scale = self.scale();
+        if control(
             ui,
-            rect(min.x + 148., min.y - 3., 90., 33.),
+            rect(min.x + 146., min.y, 78., 36.),
             "Draft",
             (!self.listing).then_some(MINT),
+            scale,
         ) {
             self.listing = false;
         }
-        if button(
+        if control(
             ui,
-            rect(min.x + 246., min.y - 3., 142., 33.),
+            rect(min.x + 232., min.y, 164., 36.),
             &format!("Pinned rules · {count}"),
             self.listing.then_some(MINT),
+            scale,
         ) {
             self.listing = true;
             if matches!(self.phase, Phase::Previewing(_) | Phase::Preview(_)) {
                 self.phase = Phase::Draft;
             }
         }
+        let title = if self.large {
+            "Normal text"
+        } else {
+            "Larger text"
+        };
+        if control(ui, rect(min.x + 410., min.y, 142., 36.), title, None, scale) {
+            self.large = !self.large;
+            let next = if self.large {
+                "Normal text"
+            } else {
+                "Larger text"
+            };
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(next)));
+            ui.ctx().request_discard("Resize What if text");
+        }
+    }
+
+    fn scale(&self) -> f32 {
+        if self.large { 1.25 } else { 1. }
     }
 
     fn load(&mut self, study: &Study) {
@@ -406,11 +471,15 @@ impl Editor {
         ui.painter().rect_filled(r, 12, WELL);
         let x = r.left() + 16.;
         let y = r.top();
+        let scale = self.scale();
+        let width = r.width() - 32.;
+        let end = x + width;
+        let status_y = r.bottom() - 144.;
         heading(
             ui,
             pos2(x, y + 22.),
             format!("Editing   ·   {}", node.position),
-            18.,
+            18. * scale,
             TEXT,
         );
         let path = line(node);
@@ -418,10 +487,10 @@ impl Editor {
             pos2(x, y + 52.),
             Align2::LEFT_CENTER,
             &path,
-            fit(ui, &path, 14., 276.),
+            fit(ui, &path, 14. * scale, width),
             MUTED,
         );
-        readout(ui, rect(x, y, 276., 70.), "draft seat", || {
+        readout(ui, rect(x, y, width, 70.), "draft seat", || {
             format!(
                 "Editing {}. Board {}. {path}. {}",
                 node.position,
@@ -448,11 +517,13 @@ impl Editor {
         .into_iter()
         .enumerate()
         {
-            if button(
+            let slot = (width + 8.) / 3.;
+            if control(
                 ui,
-                rect(x + i as f32 * 94., y + 74., 88., 34.),
+                rect(x + i as f32 * slot, y + 78., slot - 8., 36.),
                 name,
                 (self.scope == scope).then_some(MINT),
+                scale,
             ) && self.scope != scope
             {
                 self.scope = scope;
@@ -472,7 +543,7 @@ impl Editor {
                     ui,
                     pos2(x + 78., y + 141.),
                     format!("{} only", cards(hand)),
-                    15.,
+                    16. * scale,
                     TEXT,
                 );
             }
@@ -483,12 +554,12 @@ impl Editor {
                     format!("All live {} hands", class(cell))
                 } else {
                     format!(
-                        "{}   ·   {} live in the original",
+                        "{}   ·   {} live hands",
                         class(cell),
                         node.cells[cell].indices.len()
                     )
                 },
-                15.,
+                16. * scale,
                 TEXT,
             ),
             Scope::Range => label(
@@ -499,25 +570,29 @@ impl Editor {
                 } else {
                     format!("All {} original live hands", node.hands.len())
                 },
-                15.,
+                16. * scale,
                 TEXT,
             ),
         }
-        label(ui, pos2(x, y + 178.), "Always (bb)", 13., MUTED);
-        right(ui, pos2(x + 183., y + 178.), "Original", 13., MUTED);
-        right(ui, pos2(x + 276., y + 178.), "Set each (%)", 13., MUTED);
-        let step = (151. / node.actions.len() as f32).min(51.);
-        let height = (step - 4.).min(34.);
+        let input = 82. * scale;
+        let original = end - input - 14.;
+        let pure = width - input - 96.;
+        label(ui, pos2(x, y + 178.), "Always (bb)", 14. * scale, MUTED);
+        right(ui, pos2(original, y + 178.), "Original", 14. * scale, MUTED);
+        right(ui, pos2(end, y + 178.), "Set each (%)", 14. * scale, MUTED);
+        let step = ((status_y - y - 210.) / node.actions.len() as f32).min(56.);
+        let height = (step - 5.).min(42.);
         for (i, a) in node.actions.iter().enumerate() {
             let (name, color) = action(a, i);
-            let top = y + 191. + step * i as f32;
+            let top = y + 196. + step * i as f32;
             ui.painter()
                 .rect_filled(rect(x, top + 5., 4., height - 10.), 2, color);
-            if button(
+            if control(
                 ui,
-                rect(x + 8., top, 108., height),
+                rect(x + 8., top, pure - 8., height),
                 &format!("{name} only"),
                 None,
+                scale,
             ) {
                 self.fields.fill("0".into());
                 self.fields[i] = "100".into();
@@ -531,14 +606,21 @@ impl Editor {
                 Scope::Range => Some(node.mix[i]),
             };
             let prior = prior.map_or_else(|| "—".into(), reach);
-            right(ui, pos2(x + 183., top + height / 2.), &prior, 14., TEXT);
+            right(
+                ui,
+                pos2(original, top + height / 2.),
+                &prior,
+                15. * scale,
+                TEXT,
+            );
             let field = ui.put(
-                rect(x + 194., top, 82., height),
+                rect(end - input, top, input, height),
                 TextEdit::singleline(&mut self.fields[i])
                     .id(ui.make_persistent_id(("mix", self.node, self.selected, self.scope, i)))
                     .char_limit(24)
                     .hint_text("—")
-                    .font(FontId::proportional(16.))
+                    .font(FontId::proportional(16. * scale))
+                    .align(Align2::LEFT_CENTER)
                     .margin(Margin::symmetric(7, 3)),
             );
             ui.ctx().accesskit_node_builder(field.id, |n| {
@@ -546,13 +628,19 @@ impl Editor {
             });
             changed |= field.changed();
         }
-        if node.actions.len() == 2 {
+        if node.actions.len() <= 2 {
             let caption = match self.scope {
                 Scope::Hand => "Use a move or enter a mix for this hand.",
                 _ if node.missing_ev > 0. => "Preview includes hands without action EVs.",
                 _ => "Original mix weighted by deal share.",
             };
-            label(ui, pos2(x, y + 327.), caption, 13., MUTED);
+            note(
+                ui,
+                rect(x, y + 318., width, 56.),
+                caption,
+                14. * scale,
+                MUTED,
+            );
         }
         let untouched = self.fields.iter().all(String::is_empty);
         let mix = self
@@ -563,48 +651,56 @@ impl Editor {
         let total = mix.as_ref().map(|p| p.iter().sum::<u32>());
         let valid = total == Some(10000);
         let status = match total {
-            None if untouched => "Original mixes intact".into(),
-            None => "Use 0–100 with up to two decimals.".into(),
+            None if untouched => "No edits yet".into(),
+            None => "Use 0–100, up to two decimals.".into(),
             Some(10000) => "Total 100%".into(),
-            Some(n) => format!("Total {:.2}% of 100%", n as f64 / 100.),
+            Some(n) => format!("Total {:.2}%", n as f64 / 100.),
         };
-        label(
+        let color = if untouched {
+            TEXT
+        } else if valid {
+            MINT
+        } else {
+            GOLD
+        };
+        label(ui, pos2(x, status_y), &status, 14. * scale, color);
+        readout(
             ui,
-            pos2(x, y + 356.),
-            status,
-            14.,
-            if untouched {
-                TEXT
-            } else if valid {
-                MINT
-            } else {
-                GOLD
-            },
+            rect(x, status_y - 14., width, 28.),
+            "mix status",
+            || status.clone(),
         );
         if valid {
             right(
                 ui,
-                pos2(x + 276., y + 356.),
+                pos2(end, status_y),
                 "Mix in 0.01% steps",
-                13.,
+                14. * scale,
                 MUTED,
             );
         }
         if let Some(values) = &mix
             && total.is_some_and(|t| t > 0)
             && !valid
-            && button(ui, rect(x + 174., y + 341., 102., 31.), "Normalize", None)
+            && control(
+                ui,
+                rect(end - 115., status_y - 16., 115., 32.),
+                "Normalize",
+                None,
+                scale,
+            )
         {
             self.fields = normalized(&values.iter().map(|x| *x as f32).collect::<Vec<_>>());
             changed = true;
             ui.ctx().request_discard("Review normalized mix");
         }
         if untouched
-            && button(
+            && control(
                 ui,
-                rect(x + 149., y + 341., 127., 31.),
+                rect(end - 140., status_y - 17., 140., 34.),
                 &format!("Use {} mix", cards(hand)),
                 None,
+                scale,
             )
         {
             self.fields = normalized(&hand.frequency);
@@ -614,42 +710,47 @@ impl Editor {
         if changed {
             self.phase = Phase::Draft;
         }
-        let run = rect(x, y + 430., 276., 44.);
-        let note = pos2(x, y + 398.);
-        if study.board.len() != 5 {
-            label(ui, note, "Preview needs a river study.", 14., MUTED);
+        let preview = rect(x, status_y + 25., width, 42.);
+        let run = rect(x, status_y + 78., width, 36.);
+        let unavailable = if study.board.len() != 5 {
+            Some("Preview needs a river study.")
         } else if !pinned.is_empty() || !study.solved.tree().spot().locks.is_empty() {
-            label(
-                ui,
-                note,
-                "Preview needs a draft without pins or locks.",
-                13.,
-                GOLD,
-            );
-        } else if untouched && node.actions.len() == 1 {
-            label(ui, note, "Only one move. Its mix stays fixed.", 14., MUTED);
-        } else if untouched {
-            label(
-                ui,
-                note,
-                format!(
-                    "Try {} only, then Preview mix.",
-                    action(&node.actions[0], 0).0
-                ),
-                14.,
-                MINT,
-            );
+            Some("Preview needs a draft without pins or locks.")
+        } else {
+            None
+        };
+        if let Some(reason) = unavailable {
+            note(ui, preview, reason, 14. * scale, GOLD);
         } else if matches!(self.phase, Phase::Preview(_)) {
-            if button(ui, rect(x, y + 380., 276., 36.), "Reset mix", None) {
+            if control(ui, preview, "Reset mix", None, scale) {
                 self.fields = draft(study, hand);
                 self.phase = Phase::Draft;
                 ui.ctx().request_discard("Reset mix");
                 return None;
             }
-        } else if valid
-            && !busy
+        } else if !valid {
+            let tip = if untouched {
+                if node.actions.len() == 1 {
+                    "Only one move. Its mix stays fixed.".to_owned()
+                } else {
+                    format!(
+                        "Try {} only, then Preview mix.",
+                        action(&node.actions[0], 0).0
+                    )
+                }
+            } else {
+                "Enter a total of 100% to preview.".to_owned()
+            };
+            note(
+                ui,
+                preview,
+                &tip,
+                15. * scale,
+                if untouched { MINT } else { GOLD },
+            );
+        } else if !busy
             && !matches!(self.phase, Phase::Ready(_))
-            && button(ui, rect(x, y + 380., 276., 36.), "Preview mix", Some(MINT))
+            && control(ui, preview, "Preview mix", Some(MINT), scale)
         {
             return Some(Task::Preview(preview::Request {
                 index: self.node,
@@ -659,33 +760,26 @@ impl Editor {
             }));
         }
         let Some(mix) = mix.filter(|_| valid) else {
-            label(
-                ui,
-                run.left_center(),
-                if untouched {
-                    "Or enter percentages totaling 100%."
-                } else {
-                    "Enter a 100% mix"
-                },
-                14.,
-                MUTED,
-            );
+            if untouched {
+                note(
+                    ui,
+                    run,
+                    "Or enter percentages totaling 100%.",
+                    14. * scale,
+                    MUTED,
+                );
+            }
             return None;
         };
-        let pin = button(
-            ui,
-            run.with_max_x(x + 108.),
-            "Pin rule",
-            (!pinned.is_empty()).then_some(MINT),
-        );
-        let run = run.with_min_x(x + 116.);
+        let pin = control(ui, run.with_max_x(x + 114.), "Pin rule", None, scale);
+        let run = run.with_min_x(x + 122.);
         let solve = if !pinned.is_empty() {
-            if button(ui, run, "View pinned rules", None) {
+            if control(ui, run, "View pinned rules", None, scale) {
                 self.listing = true;
             }
             false
         } else if matches!(self.phase, Phase::Ready(_)) {
-            if button(ui, run, "Clear lock", None) {
+            if control(ui, run, "Clear lock", None, scale) {
                 self.scope = Scope::Hand;
                 self.fields = draft(study, hand);
                 self.phase = Phase::Draft;
@@ -695,6 +789,15 @@ impl Editor {
         } else {
             self.solve_button(ui, run, busy, "Solve with lock")
         };
+        if pinned.is_empty() && !matches!(self.phase, Phase::Ready(_)) {
+            label(
+                ui,
+                pos2(x, status_y + 130.),
+                "A new solve lets both seats adjust.",
+                14. * scale,
+                MUTED,
+            );
+        }
         if pin || solve {
             match Rule::new(study, self, mix, pinned) {
                 Ok(rule) if pin => {
@@ -727,8 +830,7 @@ impl Editor {
             );
             false
         } else {
-            let primary = self.listing || matches!(self.phase, Phase::Preview(_));
-            button(ui, run, title, primary.then_some(MINT))
+            control(ui, run, title, self.listing.then_some(MINT), self.scale())
         }
     }
 }
