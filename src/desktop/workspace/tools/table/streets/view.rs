@@ -131,7 +131,19 @@ impl Explorer {
                     hands,
                     selected,
                     position.unwrap(),
-                    if f.node == 0 { self.hint } else { None },
+                    if f.node == 0 {
+                        self.hint
+                    } else if self.lesson
+                        && actor == 1
+                        && node.board_len() > 0
+                        && node.bets().contains(&2)
+                    {
+                        Some(
+                            "Calling adds your last chip. You can win the main pot only. Fold and your earlier chips stay in the pot.",
+                        )
+                    } else {
+                        None
+                    },
                     matches!(self.profile, Profile::Prizes(_)),
                 )
             }
@@ -175,10 +187,13 @@ impl Explorer {
                 } else {
                     heading(ui, pos2(x, y + 16.), "Showdown", 22., MINT);
                 }
+                let split = self.lesson.then(|| lesson_pots(node)).flatten();
                 paragraph(
                     ui,
                     r.with_min_y(y + 92.),
-                    if fold {
+                    if split.is_some() {
+                        "The short stack can win only the main pot. Folded chips stay in. Final stacks average the compatible hands and boards."
+                    } else if fold {
                         "Everyone else folded. Uncalled chips return to the bettor. The remaining player takes the pot."
                     } else if node.board_len() < 5 {
                         "No more betting. Final stacks average over the remaining compatible boards and hands. Only live hands can win."
@@ -187,8 +202,18 @@ impl Explorer {
                     },
                     TEXT,
                 );
+                if let Some((main, side)) = split {
+                    heading(
+                        ui,
+                        pos2(x, y + 146.),
+                        format!("Main pot  {main} chips    ·    Side pot  {side} chips"),
+                        16.,
+                        MINT,
+                    );
+                }
                 if let Some((seat, chips)) = *uncalled
-                    && (matches!(self.start, Start::Turn { .. })
+                    && (self.lesson
+                        || matches!(self.start, Start::Turn { .. })
                         || matches!(self.boards, Boards::Selected(_)))
                 {
                     label(
@@ -364,10 +389,10 @@ impl Explorer {
         let top = felt.bottom() + 27.;
         let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), top + h);
         label(ui, at(0., 0.), "Seat", 14., MUTED);
-        let cumulative = turn || matches!(self.boards, Boards::Selected(_));
+        let cumulative = self.lesson || turn || matches!(self.boards, Boards::Selected(_));
         let (paid, remaining) = match &self.boards {
             Boards::Selected(_) => (0.37, 0.45),
-            Boards::Rivers(_) if turn => (0.37, 0.47),
+            Boards::Rivers(_) if turn || self.lesson => (0.37, 0.47),
             Boards::Rivers(_) => (0.32, 0.42),
         };
         for (p, title) in [
@@ -461,6 +486,8 @@ impl Explorer {
             r.with_min_y(top + 18. + seats as f32 * height),
             if turn {
                 "Paid includes antes and bets. Net EV and gain describe the turn start. EV counts from before posts."
+            } else if self.lesson {
+                "Paid includes blinds. Net EV and best-response gain are in chips from before posting. The turn checks through."
             } else if matches!(self.profile, Profile::Prizes(_)) {
                 "Start EV is prize value before blinds. Net EV is its change. Gain is the most a seat can add by changing its play."
             } else {
@@ -502,6 +529,16 @@ impl Explorer {
             MUTED,
         );
     }
+}
+
+// In this lesson only the small blind can be short. Two full contributions
+// must match above that seat's cap, otherwise the extra chip is returned.
+pub(super) fn lesson_pots(node: wsolver::table::streets::Node<'_>) -> Option<(u32, u32)> {
+    let paid = node.committed();
+    let cap = paid[1];
+    let main = paid.iter().map(|&p| p.min(cap)).sum();
+    let side = paid.iter().map(|p| p.saturating_sub(cap)).sum();
+    (node.live_mask() & 2 != 0 && side >= 2 && cap == 3).then_some((main, side))
 }
 
 fn decision(
@@ -767,6 +804,12 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
             ("Why these flops matter", "Only your listed flops can come. This can change preflop choices. Deals with identical hands, visible cards and finish order train together.".into()),
             ("Compare the odds", "Earlier actions change which hands are likely. Even folded cards can block a flop. Inspecting a hand never changes the odds.".into()),
             ("Value from the start", "Net EV counts from before the blinds. ICM prices this table alone. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
+        ],
+        Start::Blinds(_) if study.lesson => [
+            ("Six dealt · Button at Seat 1", "Blinds 1 and 2. All six put in 2 before the flop. Seat 2 started with 3 and can call for less, but cannot win the side pot.".into()),
+            ("Hands in seat order", "QcQd, AsAd, KcKd, JcJd, KsKh or 6c6d (2 to 1), TcTd. Folded cards still block the board. A hand you inspect never fixes the deal.".into()),
+            ("Selected boards and moves", "Flop 2c 3d 7h. Turn 8s checks through. River 9c or Ks (1 to 2 before blockers). One bet of 2 on flop or river. No raises. Other boards or moves can change play.".into()),
+            ("Replay the short call", "Start over. Call around, then check. On the flop check, bet 2, call, fold and call twice. Compare folding with calling the last chip. This line is rare.".into()),
         ],
         Start::Blinds(draft) => blinds_guide(draft, &stacks),
     };

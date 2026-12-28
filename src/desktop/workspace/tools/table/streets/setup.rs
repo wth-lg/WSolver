@@ -110,6 +110,20 @@ impl Draft {
         d
     }
 
+    pub(super) fn lesson() -> Self {
+        Self {
+            seats: 6,
+            stacks: ["4", "3", "4", "4", "4", "4"].map(String::from),
+            ranges: ["QcQd", "AsAd", "KcKd", "JcJd", "KsKh,6c6d:0.5", "TcTd"].map(String::from),
+            flop: "2c 3d 7h".into(),
+            turn: "8s".into(),
+            rivers: "9c, Ks:2".into(),
+            sizes: ["0", "2", "0", "2"].map(String::from),
+            rounds: "32".into(),
+            ..Self::default()
+        }
+    }
+
     fn paths() -> Self {
         Self {
             mode: Mode::Paths,
@@ -131,6 +145,10 @@ impl Draft {
             }else{
                 "Raise to 4, then call 2 to compare three flops. To see the odds change, try Edit game and the three-player example."
             })
+        } else if self.same_game(&Self::lesson()) {
+            Some(
+                "Call around to the big blind, then check. On the flop, check and bet 2. The small blind has only 1 left.",
+            )
         } else {
             self.same_game(&Self::default()).then_some("Try both objectives on this hand. To compare rivers, raise to 4, call twice and check around twice.")
         }
