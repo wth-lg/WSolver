@@ -102,7 +102,7 @@ impl Run {
                     .parse::<f64>()
                     .ok()
                     .filter(|x| x.is_finite())
-                    .map_or_else(|| "—".into(), |v| super::solve::amount(v))
+                    .map_or_else(|| "—".into(), super::solve::amount)
             ),
             17.,
             MINT,
