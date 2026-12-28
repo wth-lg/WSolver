@@ -134,14 +134,6 @@ impl Start {
         if oop.paid != ip.paid || pot != pre.pot_end || pot != flop.pot_start {
             return Err("The preflop payments do not reconcile with the flop pot.".into());
         }
-        let to_bb = |cents: i64| {
-            let bb = (cents as f64 / hand.big_blind as f64) as f32;
-            // Subtract in cents so an exact half-cent tie stays a rejection.
-            let loss = (f64::from(bb) * hand.big_blind as f64 - cents as f64).abs();
-            (loss < 0.5)
-                .then_some(bb)
-                .ok_or("Study cannot preserve these amounts to the cent.")
-        };
         let receipt = Receipt {
             button: hand.button,
             small_blind: hand.small_blind,
@@ -152,8 +144,8 @@ impl Start {
             oop,
             ip,
             pot,
-            pot_bb: to_bb(pot)?,
-            stack_bb: to_bb(stack)?,
+            pot_bb: super::model_bb(pot, hand.big_blind)?,
+            stack_bb: super::model_bb(stack, hand.big_blind)?,
         };
         // The betting tree treats a stack this small as a forced runout.
         if receipt.stack_bb <= 0.001 {
