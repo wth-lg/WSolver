@@ -164,8 +164,22 @@ pub(super) struct Stage<'a> {
 
 impl Stage<'_> {
     fn owns_name(&self) -> bool {
-        let named = open(&self.dir.0, &self.name, libc::O_RDONLY).and_then(|f| f.metadata());
-        matches!((named, self.file.metadata()), (Ok(a), Ok(b)) if (a.dev(), a.ino()) == (b.dev(), b.ino()))
+        let Ok(file) = self.file.metadata() else {
+            return false;
+        };
+        // A restrictive umask can prevent reopening even our own failed stage.
+        let mut named = std::mem::MaybeUninit::uninit();
+        // SAFETY: both handles are live. Only read stat after a successful call.
+        unsafe {
+            libc::fstatat(
+                self.dir.0.as_raw_fd(),
+                self.name.as_ptr(),
+                named.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            ) == 0
+                && named.assume_init_ref().st_ino == file.ino()
+                && named.assume_init_ref().st_dev as u64 == file.dev()
+        }
     }
 
     pub fn publish(mut self, prior: Option<&Revision>) -> Result<(), String> {
