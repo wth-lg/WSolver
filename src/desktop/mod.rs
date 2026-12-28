@@ -514,7 +514,7 @@ fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) -> b
 
 // Cache only the current text for each seat. A count before card removal stays
 // valid across board edits and uses the parser's overlap and zero-weight rules.
-fn range_button(ui: &Ui, area: Rect, name: &str, text: &str, origin: Option<&str>) {
+fn range_button(ui: &Ui, area: Rect, name: &str, text: &str, origin: Option<&str>) -> bool {
     let id = ui.make_persistent_id(name);
     let count = ui.data_mut(|data| {
         let (source, count) = data.get_temp_mut_or_default::<(String, Option<usize>)>(id);
@@ -539,6 +539,7 @@ fn range_button(ui: &Ui, area: Rect, name: &str, text: &str, origin: Option<&str
         }
     };
     let open = hit(ui, area, ("Edit weights", name));
+    fields::Weights::restore_focus(ui, name, open.id);
     open.widget_info(|| {
         WidgetInfo::labeled(
             Role::Button,
@@ -566,19 +567,20 @@ fn range_button(ui: &Ui, area: Rect, name: &str, text: &str, origin: Option<&str
     let pending = open.id.with("activation");
     let armed = ui.data_mut(|data| data.remove_temp::<()>(pending).is_some());
     let clicked = open.clicked();
-    if focused
+    let activate = if focused
         && (clicked || armed)
         && ui.input(|i| i.key_down(Key::Enter) || i.key_down(Key::Space))
     {
         ui.data_mut(|data| data.insert_temp(pending, ()));
-    } else if clicked
-        || (armed
-            && focused
-            && ui.input(|i| i.key_released(Key::Enter) || i.key_released(Key::Space)))
-    {
-        ui.memory_mut(|m| m.request_focus(id));
-    }
+        false
+    } else {
+        clicked
+            || (armed
+                && focused
+                && ui.input(|i| i.key_released(Key::Enter) || i.key_released(Key::Space)))
+    };
     open.on_hover_text("Each hand with positive weight counts once, before removing board cards.");
+    activate
 }
 
 fn form(
@@ -664,8 +666,11 @@ fn form(
         let id = ui.make_persistent_id(name);
         if (96..=fields::INLINE_BYTES).contains(&text.len()) && !ui.memory(|m| m.has_focus(id)) {
             label(ui, area.left_top() - vec2(0., 15.), name, 13., MUTED);
-            range_button(ui, area, name, text, range_summary);
+            if range_button(ui, area, name, text, range_summary) {
+                *editor = Some(Editor::Weights(Box::new(fields::Weights::new(seat, s))));
+            }
         } else {
+            fields::Weights::restore_focus(ui, name, id);
             changed |= field(ui, area, name, text, true);
             if text.len() <= fields::INLINE_BYTES {
                 ui.ctx()

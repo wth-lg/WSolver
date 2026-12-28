@@ -236,13 +236,8 @@ impl Session {
             self.chooser
                 .show(hands, detail.shrink(18.), node, &mut self.selected);
         }
-        let (note, space) = details(
-            hands,
-            detail.shrink(18.),
-            node,
-            &mut self.selected,
-            self.lesson.filter(|_| self.node == self.study.entry),
-        );
+        let lesson = self.lesson.filter(|_| self.node == self.study.entry);
+        let (note, space) = details(hands, detail.shrink(18.), node, &mut self.selected, lesson);
         if before != self.selected {
             ui.ctx().request_discard("Update hand selection");
         }
@@ -261,6 +256,11 @@ impl Session {
                     MUTED,
                 );
             }
+            return;
+        }
+        if practice_button(hands, note, lesson.is_some()) {
+            self.toggle();
+            self.practice.focus_question(ui);
             return;
         }
         self.show_ev_map(ui);
@@ -440,8 +440,18 @@ fn details(
             reach(hand.weight)
         ),
     );
-    let table_top = top + group.len().div_ceil(3) as f32 * row + 20.;
-    let note = r.with_min_y(r.bottom() - if compact { 106. } else { 128. });
+    let margin = if compact && lesson.is_some() { 6. } else { 20. };
+    let table_top = top + group.len().div_ceil(3) as f32 * row + margin;
+    let focus = lesson.map(|l| {
+        ui.painter().layout(
+            l.focus.into(),
+            FontId::proportional(14.),
+            MUTED,
+            r.width() - 18.,
+        )
+    });
+    let height = focus.as_ref().map_or(106., |text| 83. + text.size().y);
+    let note = r.with_min_y(r.bottom() - height);
     let space = frequencies::hand_table(
         ui,
         r.with_min_y(table_top).with_max_y(note.top() - 8.),
@@ -456,13 +466,39 @@ fn details(
         14.,
         MINT,
     );
-    paragraph(
-        ui,
-        note.shrink(13.).with_min_y(note.top() + 38.),
-        lesson.map_or("Pick a hand, then try Practice. A mix is harder to predict. EV is the average payoff in bb.", |l| l.focus),
-        MUTED,
-    );
+    if let Some(text) = focus {
+        let area = Rect::from_min_size(note.min + vec2(9., 36.), text.size());
+        readout(ui, area, "lesson focus", || text.text().into());
+        ui.painter().galley(area.min, text, MUTED);
+    }
     (note, space)
+}
+
+fn practice_button(ui: &Ui, note: Rect, lesson: bool) -> bool {
+    let area = note.shrink(9.);
+    let mut button = area.with_min_y(area.bottom() - 36.);
+    let (at, cue) = if lesson {
+        button.set_left(area.left() + 88.);
+        (
+            area.left_bottom() - vec2(0., 18.),
+            "Draw a hand\nfrom this line",
+        )
+    } else {
+        (
+            area.left_top() + vec2(4., 39.),
+            "Draw a hand from this line.",
+        )
+    };
+    label(ui, at, cue, 14., MUTED);
+    let title = "Practice this decision";
+    let response = button_response(ui, button, title, Some(MINT));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+    ui.ctx().accesskit_node_builder(response.id, |n| {
+        n.set_description(
+            "Draw a hand from this line. Hands with a larger deal share appear more often.",
+        )
+    });
+    response.clicked() && !practice::repeating(ui)
 }
 
 fn ev_text(ev: impl Into<f64>) -> String {
