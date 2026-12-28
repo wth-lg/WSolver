@@ -7,6 +7,7 @@ mod grid;
 mod lock;
 mod path;
 mod practice;
+pub(super) mod space;
 mod table;
 mod tree;
 use super::{
@@ -33,6 +34,7 @@ pub struct Session {
     lesson: Option<&'static Lesson>,
     selected: usize,
     show_table: bool,
+    pub(super) setup_open: Option<bool>,
     practice: Practice,
     experiment: lock::Lab,
     explanation: Option<explain::Explanation>,
@@ -52,6 +54,7 @@ impl Session {
             tree: None,
             lesson,
             show_table: lesson.is_some(),
+            setup_open: None,
             selected,
             practice: Practice::default(),
             experiment: lock::Lab::default(),
@@ -116,11 +119,13 @@ impl Session {
             self.practice.show(ui, main, &self.study, self.node);
             return;
         }
-        let detail = main.with_min_x(main.right() - (main.width() * 0.35).clamp(286., 376.));
-        let grid = main.with_max_x(detail.left() - gap);
-        panel(ui, grid);
+        let focused = self.focused(ui);
+        let (grid, detail) = space::panes(main, gap, focused);
+        if !focused {
+            panel(ui, grid);
+        }
         panel(ui, detail);
-        let r = grid.shrink(if gap < 15. { 13. } else { 18. });
+        let r = space::inner(grid, gap, focused);
         if let Some(index) = self
             .browse_tree(ui, r, reporting)
             .or_else(|| path::show(ui, r, self))
@@ -137,6 +142,9 @@ impl Session {
         self.compare(ui, r);
         let node = &self.study.decisions[self.node];
         if node.hands.is_empty() {
+            if focused {
+                space::board(ui, r.with_min_y(r.top() + 122.), &self.study.board);
+            }
             paragraph(
                 ui,
                 r.with_min_y(r.center().y),
@@ -149,10 +157,14 @@ impl Session {
             );
             return;
         }
-        let extra_row = node.actions.len() > 3;
-        let matrix = r
-            .with_min_y(r.top() + if extra_row { 176. } else { 126. })
-            .with_max_y(r.bottom() - if extra_row { 92. } else { 68. });
+        let (top, bottom) = if focused {
+            (112., 68.)
+        } else if node.actions.len() > 3 {
+            (176., 92.)
+        } else {
+            (126., 68.)
+        };
+        let matrix = r.with_min_y(r.top() + top).with_max_y(r.bottom() - bottom);
         let before = self.selected;
         if !reporting
             && node.actions.len() > 1
@@ -171,6 +183,7 @@ impl Session {
             &mut self.show_table,
             &mut self.selected,
             node.hands.len(),
+            focused.then_some(&self.study.board),
         );
         let body = matrix.with_min_y(matrix.top() + 42.);
         if !self.show_table
@@ -178,7 +191,12 @@ impl Session {
         {
             self.selected = index;
         }
-        legend(ui, r.with_min_y(matrix.bottom() + 14.), node);
+        legend(
+            ui,
+            r.with_min_y(matrix.bottom() + if focused { 3. } else { 14. }),
+            node,
+            focused,
+        );
         let (note, space) = details(
             ui,
             detail.shrink(18.),
@@ -268,7 +286,7 @@ fn reach(weight: impl Into<f64>) -> String {
     }
 }
 
-fn legend(ui: &Ui, r: Rect, node: &Decision) {
+fn legend(ui: &Ui, r: Rect, node: &Decision, focused: bool) {
     if node.missing_ev > 0. {
         let missing = if node.missing_ev > 0.999 {
             ">99.9%".into()
@@ -283,7 +301,7 @@ fn legend(ui: &Ui, r: Rect, node: &Decision) {
             GOLD,
         );
     } else {
-        action_mix(ui, r, node);
+        action_mix(ui, r, node, focused);
     }
     let narrow = r.width() < 510.;
     let line = ui.painter().text(
@@ -318,8 +336,12 @@ fn legend(ui: &Ui, r: Rect, node: &Decision) {
 }
 
 // Lay out the action buttons and their legend in matching rows, in native order.
-fn action_slot(r: Rect, i: usize, count: usize, height: f32, gap: f32) -> Rect {
-    let first = if count > 3 { count.div_ceil(2) } else { count };
+fn action_slot(r: Rect, i: usize, count: usize, height: f32, gap: f32, focused: bool) -> Rect {
+    let first = if !focused && count > 3 {
+        count.div_ceil(2)
+    } else {
+        count
+    };
     let (row, col, columns) = if i < first {
         (0., i, first)
     } else {
@@ -334,10 +356,44 @@ fn action_slot(r: Rect, i: usize, count: usize, height: f32, gap: f32) -> Rect {
     )
 }
 
-fn action_mix(ui: &Ui, r: Rect, node: &Decision) {
+fn action_mix(ui: &Ui, r: Rect, node: &Decision, focused: bool) {
     for (i, f) in node.mix.iter().enumerate() {
         let (name, col) = action(&node.actions[i], i);
-        let area = action_slot(r, i, node.mix.len(), 24., 0.);
+        let area = action_slot(
+            r,
+            i,
+            node.mix.len(),
+            if focused { 32. } else { 24. },
+            0.,
+            focused,
+        );
+        ui.interact(
+            area,
+            ui.make_persistent_id(("range frequency", i)),
+            Sense::hover(),
+        )
+        .on_hover_text(format!(
+            "How often the whole range plays {name} at this decision"
+        ));
+        if focused {
+            ui.painter().rect_filled(area, 6, WELL);
+            let center = area.center_top();
+            ui.painter().text(
+                center + vec2(0., 8.),
+                Align2::CENTER_CENTER,
+                &name,
+                fit(ui, &name, 14., area.width() - 6.),
+                col,
+            );
+            ui.painter().text(
+                center + vec2(0., 24.),
+                Align2::CENTER_CENTER,
+                reach(*f),
+                bold(13.),
+                TEXT,
+            );
+            continue;
+        }
         let x = area.left();
         let y = area.center().y;
         let w = area.width();

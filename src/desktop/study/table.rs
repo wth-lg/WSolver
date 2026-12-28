@@ -2,7 +2,14 @@
 use super::*;
 use wsolver::navigation::Kind;
 
-pub(super) fn controls(ui: &Ui, r: Rect, table: &mut bool, selected: &mut usize, count: usize) {
+pub(super) fn controls(
+    ui: &Ui,
+    r: Rect,
+    table: &mut bool,
+    selected: &mut usize,
+    count: usize,
+    board: Option<&[Card]>,
+) {
     let p = ui.painter();
     let bar = rect(r.left(), r.top(), 132., 32.);
     p.rect_filled(bar, 9, WELL);
@@ -29,10 +36,17 @@ pub(super) fn controls(ui: &Ui, r: Rect, table: &mut bool, selected: &mut usize,
             if active { INK } else { TEXT },
         );
     }
+    let span = (r.width() - if board.is_some() { 410. } else { 220. }).min(272.);
+    if !*table && let Some(cards) = board {
+        space::board(
+            ui,
+            r.with_min_x(r.left() + 220.).with_max_x(r.right() - span),
+            cards,
+        );
+    }
     if count == 1 {
         return;
     }
-    let span = (r.width() - 220.).min(272.);
     let compact = span < 238.;
     let back = if compact { "Prev" } else { "Previous" };
     let prev = rect(
@@ -43,7 +57,7 @@ pub(super) fn controls(ui: &Ui, r: Rect, table: &mut bool, selected: &mut usize,
     );
     let next = rect(r.right() - 48., bar.top(), 48., 32.);
     for (area, name, offset) in [(prev, back, count - 1), (next, "Next", 1)] {
-        let response = hit(ui, area, ("browse", name));
+        let response = hit(ui, area, ("browse", name == "Next"));
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name} hand")));
         p.rect_filled(area, 8, rgb(34, 44, 60));
         outline(
