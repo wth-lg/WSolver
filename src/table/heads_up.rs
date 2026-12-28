@@ -6,6 +6,9 @@
 //! action likelihoods. The counts already include card removal and multiplicity.
 //! For a known flop or suit-specific play, return to the physical combos.
 
+mod evaluate;
+pub use evaluate::{Evaluation, MAX_NODES, Policy, Prepared};
+
 use chop_solver::{
     cards::{rank, suit},
     equity::{BOARDS, COMBOS, combo_cards, equities},
