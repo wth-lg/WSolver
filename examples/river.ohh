@@ -1,0 +1,183 @@
+{
+  "ohh": {
+    "spec_version": "1.4.9",
+    "site_name": "Fictional Lab",
+    "network_name": "Fictional Network",
+    "internal_version": "1.0.0",
+    "game_number": "fiction-full",
+    "start_date_utc": "2026-12-28T12:00:00Z",
+    "table_name": "Example Only",
+    "game_type": "Holdem",
+    "bet_limit": {
+      "bet_type": "NL",
+      "bet_cap": 0
+    },
+    "table_size": 10,
+    "currency": "USD",
+    "dealer_seat": 2,
+    "small_blind_amount": 0.05,
+    "big_blind_amount": 0.1,
+    "hero_player_id": 41,
+    "players": [
+      {
+        "name": "Lumen",
+        "id": 41,
+        "starting_stack": 10,
+        "seat": 2
+      },
+      {
+        "name": "Moss",
+        "id": 73,
+        "starting_stack": 10,
+        "seat": 8
+      }
+    ],
+    "rounds": [
+      {
+        "id": 0,
+        "street": "Preflop",
+        "actions": [
+          {
+            "action_number": 1,
+            "player_id": 41,
+            "action": "Post SB",
+            "amount": 0.05
+          },
+          {
+            "action_number": 2,
+            "player_id": 73,
+            "action": "Post BB",
+            "amount": 0.1
+          },
+          {
+            "action_number": 3,
+            "player_id": 41,
+            "action": "Dealt Cards",
+            "cards": [
+              "As",
+              "Ad"
+            ]
+          },
+          {
+            "action_number": 4,
+            "player_id": 41,
+            "action": "Raise",
+            "amount": 0.25
+          },
+          {
+            "action_number": 5,
+            "player_id": 73,
+            "action": "Call",
+            "amount": 0.2
+          }
+        ]
+      },
+      {
+        "id": 1,
+        "street": "Flop",
+        "actions": [
+          {
+            "action_number": 1,
+            "player_id": 73,
+            "action": "Bet",
+            "amount": 0.2
+          },
+          {
+            "action_number": 2,
+            "player_id": 41,
+            "action": "Call",
+            "amount": 0.2
+          }
+        ],
+        "cards": [
+          "2c",
+          "9d",
+          "Jh"
+        ]
+      },
+      {
+        "id": 2,
+        "street": "Turn",
+        "actions": [
+          {
+            "action_number": 1,
+            "player_id": 73,
+            "action": "Check"
+          },
+          {
+            "action_number": 2,
+            "player_id": 41,
+            "action": "Check"
+          }
+        ],
+        "cards": [
+          "4s"
+        ]
+      },
+      {
+        "id": 3,
+        "street": "River",
+        "actions": [
+          {
+            "action_number": 1,
+            "player_id": 73,
+            "action": "Bet",
+            "amount": 0.25
+          },
+          {
+            "action_number": 2,
+            "player_id": 41,
+            "action": "Raise",
+            "amount": 0.75
+          },
+          {
+            "action_number": 3,
+            "player_id": 73,
+            "action": "Call",
+            "amount": 0.5
+          }
+        ],
+        "cards": [
+          "7h"
+        ]
+      },
+      {
+        "id": 4,
+        "street": "Showdown",
+        "actions": [
+          {
+            "action_number": 1,
+            "player_id": 41,
+            "action": "Shows Cards",
+            "cards": [
+              "Ad",
+              "As"
+            ]
+          },
+          {
+            "action_number": 2,
+            "player_id": 73,
+            "action": "Shows Cards",
+            "cards": [
+              "Kc",
+              "Kd"
+            ]
+          }
+        ]
+      }
+    ],
+    "pots": [
+      {
+        "number": 0,
+        "amount": 2.5,
+        "rake": 0.05,
+        "player_wins": [
+          {
+            "player_id": 41,
+            "win_amount": 2.45
+          }
+        ]
+      }
+    ]
+  }
+}
