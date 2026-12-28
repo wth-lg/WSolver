@@ -9,6 +9,7 @@
 pub mod chart;
 pub mod evaluate;
 mod plan;
+pub mod practice;
 mod train;
 pub use super::sampled::{Coverage, Options};
 use super::{deals::sample::Sample, heads_up::class_index, streets::Street};
