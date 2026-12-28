@@ -360,16 +360,27 @@ impl Pending {
 
 impl Draft {
     fn show(&mut self, ui: &mut Ui) -> Option<bool> {
-        let (_, r) = ui.allocate_space(vec2(514., 342.));
+        let (_, r) = ui.allocate_space(vec2(556., 418.));
         let p = r.min;
-        heading(ui, p + vec2(0., 12.), "Import hands", 22., TEXT);
-        for (ohh, name, x, width) in [
-            (false, "English text", 0., 140.),
-            (true, "Open Hand History", 148., 180.),
+        heading(ui, p + vec2(0., 13.), "Import hands", 23., TEXT);
+        right(
+            ui,
+            r.right_top() + vec2(0., 14.),
+            "On this Mac  ·  Saving is optional",
+            14.,
+            MUTED,
+        );
+        readout(ui, r.with_max_y(p.y + 30.), "import title", || {
+            "Import hands on this Mac. Saving is optional.".into()
+        });
+        let w = (r.width() - 8.) / 2.;
+        for (ohh, name, x) in [
+            (false, "English text", 0.),
+            (true, "Open Hand History", w + 8.),
         ] {
             if button(
                 ui,
-                rect(p.x + x, p.y + 40., width, 34.),
+                rect(p.x + x, p.y + 45., w, 36.),
                 name,
                 (self.ohh == ohh).then_some(MINT),
             ) {
@@ -377,44 +388,70 @@ impl Draft {
                 self.error = None;
             }
         }
-        paragraph(
-            ui,
-            rect(p.x, p.y + 89., r.width(), 58.),
-            if self.ohh {
-                OHH_RULES
-            } else {
-                "English USD no-limit Hold’em cash from PokerStars or PokerCraft (HD/RC). One board. All-ins need two players. Fees beyond rake block only that hand. Saving is optional."
-            },
-            MUTED,
-        );
-        let field = rect(p.x, p.y + 152., r.width(), 90.);
-        ui.painter().rect_filled(field, 8, WELL);
-        let status = if self.ohh && self.text.is_empty() {
-            "Press Cmd+V or drop up to 6 .ohh files".into()
-        } else if self.text.is_empty() {
-            "Press Cmd+V or drop up to 6 files".into()
-        } else {
+        let field = rect(p.x, p.y + 99., r.width(), 92.);
+        let empty = self.text.is_empty();
+        ui.painter()
+            .rect_filled(field, 10, if empty { WELL } else { rgb(25, 60, 62) });
+        outline(ui, field, 10, if empty { LINE } else { MINT });
+        let status = if !empty {
             format!("{} bytes ready · Results hidden", self.text.len())
+        } else if self.ohh {
+            "Press Cmd+V or drop up to 6 .ohh files".into()
+        } else {
+            "Press Cmd+V or drop up to 6 files".into()
         };
-        heading(ui, field.left_center() + vec2(16., -11.), status, 15., TEXT);
-        label(
+        let limit = if empty {
+            "1 MiB total  ·  Include each complete hand"
+        } else {
+            "Paste again to change hands before loading"
+        };
+        let title = field.left_center() + vec2(18., -12.);
+        heading(ui, title, &status, 17., if empty { TEXT } else { MINT });
+        label(ui, title + vec2(0., 26.), limit, 14., MUTED);
+        readout(
             ui,
-            field.left_center() + vec2(16., 14.),
-            "1 MiB total  ·  Preview before adding",
-            14.,
-            MUTED,
+            field.with_max_x(field.right() - 128.),
+            "import status",
+            || format!("{status}. {limit}"),
         );
         if button(
             ui,
-            rect(field.right() - 112., field.center().y - 18., 96., 36.),
+            rect(field.right() - 115., field.center().y - 18., 96., 36.),
             "Paste",
             None,
         ) {
             ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
         }
-        if let Some(e) = &self.error {
-            paragraph(ui, rect(p.x, p.y + 252., r.width(), 45.), e, CORAL);
-        }
+        let room = if self.ohh {
+            "One hand per record"
+        } else {
+            "PokerStars, PokerCraft (HD/RC) and ACR"
+        };
+        let rules = if self.ohh {
+            OHH_RULES
+        } else {
+            "Include the header through the summary. Use USD no-limit Hold’em cash with one board and one pot.\nAll-ins need two dealt seats. ACR also accepts two remaining players with chips and equal contributions when the street begins."
+        };
+        heading(ui, p + vec2(0., 222.), room, 16., TEXT);
+        let description = rect(p.x, p.y + 240., r.width(), 78.);
+        paragraph(ui, description, rules, MUTED);
+        readout(
+            ui,
+            description.with_min_y(p.y + 208.),
+            "import rules",
+            || format!("{room}. {rules}"),
+        );
+        let note = rect(p.x, p.y + 321., r.width(), 46.);
+        let (hint, color) = match self.error.as_deref() {
+            Some(error) => (error, CORAL),
+            None if self.ohh => ("Use a separate list for English text files.", MUTED),
+            None => (
+                "ACR accepts rake and a jackpot fee. Leave out cashouts and side pots.",
+                MUTED,
+            ),
+        };
+        paragraph(ui, note, hint, color);
+        readout(ui, note, "import note", || hint.into());
         if button(
             ui,
             rect(r.right() - 244., r.bottom() - 38., 100., 38.),

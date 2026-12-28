@@ -42,12 +42,15 @@ Use 2-10 dealt seats, an occupied button, full blinds, one board and one pot.
 Separate wrapped hands with a blank line. Only postflop streets starting heads-up can be graded.
 OHH also accepts all-ins after a larger table starts a street with two players who
 have chips left and equal prior contributions. Grading an all-in requires two dealt players.
-English all-ins require two dealt players.
+PokerStars and PokerCraft require two dealt seats for all-ins.
 OHH raises are debits. Network, site and exact game number identify each hand.
 Replay accepts a subset of English USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
 Headers start with 'PokerStars Hand #' or, for PokerCraft, 'Poker Hand #HD' or 'Poker Hand #RC'.
 PokerCraft allows rake. Jackpot, Bingo, Fortune and Tax must be absent or zero.
-Include the summary. Try wsolver replay examples/pokercraft.txt
+ACR cash starts with 'Hand #123 - Holdem(No Limit) - ' and uses UTC. IDs keep the ACR prefix.
+ACR uses the OHH all-in limits above. Raises show the debit. Use one board and one pot.
+Total pot in the ACR summary is net. Add rake and JP Fee for the gross pot reported in cents.
+Exclude cashouts, tournaments and side pots. Include the summary. Try wsolver replay examples/pokercraft.txt
 Check each JSON record's status for errors.
 Try wsolver replay examples/all-in.txt. Wagers above the effective stack cannot be graded.
 Hand amounts are in cents. Review lists observed heads-up postflop decisions in big blinds
