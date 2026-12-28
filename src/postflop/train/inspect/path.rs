@@ -1,3 +1,5 @@
+pub(super) mod river;
+
 use super::{Action, COLUMNS, Decision, Fixed, Hand, Next, NodeKind, Position, Trainer, update};
 use crate::{
     equity::runouts::{Index, Runouts},
@@ -8,6 +10,7 @@ use chop_solver::cards::Card;
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "inconsistent live policy layout";
 
+#[derive(Clone)]
 pub(super) struct Path<'a> {
     trainer: &'a Trainer,
     id: usize,
@@ -23,6 +26,7 @@ pub(super) struct Path<'a> {
     denominator: f64,
     total: [f32; 2],
     street: [f32; 2],
+    before_street: [f32; 2],
 }
 
 fn product(x: f64, y: f64) -> Result<f64> {
@@ -52,6 +56,7 @@ impl<'a> Path<'a> {
             denominator: trainer.mass,
             total: [0.; 2],
             street: [0.; 2],
+            before_street: [0.; 2],
         }
     }
 
@@ -95,6 +100,18 @@ impl<'a> Path<'a> {
             .position(|b| b.action == action)
             .ok_or("action or amount is not legal here")?;
         let policy = self.policy(seat, actions.len(), *own_cells)?;
+        self.follow(seat, actions, *own_cells, column, &policy)
+    }
+
+    fn follow(
+        &mut self,
+        seat: usize,
+        actions: &[crate::postflop::Branch],
+        own_cells: usize,
+        column: usize,
+        policy: &[f32],
+    ) -> Result<()> {
+        let action = actions[column].action;
         let n = self.reach[seat].len();
         let frequencies = &policy[column * n..(column + 1) * n];
         for (i, x) in self.reach[seat].iter_mut().enumerate() {
@@ -109,7 +126,7 @@ impl<'a> Path<'a> {
         }
         self.total[seat] += action.amount - self.street[seat];
         self.street[seat] = action.amount;
-        let offset = *own_cells
+        let offset = own_cells
             + actions[..column]
                 .iter()
                 .map(|b| self.cells(b.child))
@@ -159,6 +176,7 @@ impl<'a> Path<'a> {
         self.sums = self.sums.get(span).ok_or(INVALID)?;
         self.lock_reach = None;
         self.board.push(card);
+        self.before_street = self.total;
         self.street = [0.; 2];
         self.denominator *= *denominator as f64;
         let ranges = self.trainer.layout.ranges();
@@ -262,6 +280,21 @@ impl<'a> Path<'a> {
         Ok((mass, cards))
     }
 
+    fn row(&self, player: usize, i: usize) -> usize {
+        self.cursor.map_or(i, |c| c.row(player, i))
+    }
+
+    fn source(&self, player: usize, i: usize, cells: usize) -> (bool, bool) {
+        let locked = Fixed::at(&self.trainer.layout.locks, self.id).is_some_and(|l| l.covers(i));
+        let row = self.row(player, i);
+        let fallback = !locked
+            && cells != 0
+            && self.sums[..cells]
+                .chunks_exact(self.reach[player].len())
+                .all(|col| col[row] <= 0.);
+        (locked, fallback)
+    }
+
     pub(super) fn position(self, check: &impl Fn() -> Result<()>) -> Result<Position> {
         let spot = self.trainer.layout.tree().spot();
         let scale = 1. / self.denominator;
@@ -272,7 +305,6 @@ impl<'a> Path<'a> {
                 own_cells,
             } => {
                 let range = self.trainer.layout.ranges()[player];
-                let lock = Fixed::at(&self.trainer.layout.locks, self.id);
                 let policy = self.policy(player, actions.len(), own_cells)?;
                 let mut d = Decision {
                     player,
@@ -281,15 +313,10 @@ impl<'a> Path<'a> {
                     policy: Vec::with_capacity(policy.len()),
                 };
                 let mass = self.mass(player, None, check, |i, compatible, joint| {
-                    let row = self.cursor.map_or(i, |c| c.row(player, i));
+                    let row = self.row(player, i);
                     d.policy
                         .extend(policy.chunks_exact(range.len()).map(|col| col[row]));
-                    let locked = lock.is_some_and(|l| l.covers(i));
-                    let uniform_fallback = !locked
-                        && own_cells != 0
-                        && self.sums[..own_cells]
-                            .chunks_exact(range.len())
-                            .all(|col| col[row] <= 0.);
+                    let (locked, uniform_fallback) = self.source(player, i, own_cells);
                     d.hands.push(Hand {
                         cards: range[i].cards,
                         locked,

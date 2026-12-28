@@ -16,7 +16,7 @@ fn iterations(n: u32) -> String {
     }
 }
 
-fn status(ui: &Ui, at: Pos2, name: &str, result: &Solution) {
+pub(super) fn status(ui: &Ui, at: Pos2, name: &str, result: &Solution) {
     let (stop, color) = match result.stopped {
         Stop::Target => ("Target met", MINT),
         Stop::Iterations => ("Iteration limit · provisional", GOLD),
@@ -239,11 +239,19 @@ impl Selection {
         status(ui, bottom, "Original", original);
         let second = bottom + vec2(0., 23.);
         match phase {
+            Phase::Preview(_) => return,
+            Phase::Previewing(_) => label(
+                ui,
+                second,
+                "Pricing the draft against the original strategies…",
+                14.,
+                MINT,
+            ),
             Phase::Draft => label(
                 ui,
                 second,
                 if count == 0 {
-                    "Draft only   ·   Solve now or pin to combine rules."
+                    "Draft only   ·   Choose a move or set a mix to try a rule."
                 } else {
                     "Pending   ·   Solve pinned rules together. The draft is excluded."
                 },

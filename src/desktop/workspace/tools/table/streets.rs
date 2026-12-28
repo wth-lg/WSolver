@@ -1,5 +1,6 @@
 //! Finite street studies. Draw only the cards needed at the next decision.
 mod flops;
+mod practice;
 mod setup;
 mod view;
 
@@ -76,6 +77,8 @@ pub(super) struct Explorer {
     first: Vec<usize>,
     keys: Vec<Key>,
     line: Vec<Frame>,
+    trial: Option<practice::Trial>,
+    lesson: bool,
     guide: bool,
     status: String,
 }
@@ -137,6 +140,7 @@ fn chance(p: f64, total: f64, multiple: bool) -> String {
 }
 
 struct Holding {
+    row: usize,
     combo: u16,
     name: String,
     cards: [Card; 2],
@@ -359,6 +363,8 @@ impl Explorer {
         };
         let mass = deals.iter().map(|s| s.probability * scale).collect();
         let mut study = Self {
+            trial: None,
+            lesson: matches!(&start, Start::Blinds(d) if !d.prizes && d.same_game(&Draft::lesson())),
             stacks,
             hint,
             start,
@@ -375,6 +381,35 @@ impl Explorer {
         };
         study.push(0, None, mass, last.into(), 0);
         Ok(study)
+    }
+
+    // Replay the chosen example through the same public actions as manual play.
+    // Back can inspect every preceding decision, including each preflop call.
+    fn short_call(&mut self) -> Result<(), String> {
+        use Action::{Call, Check, Fold, RaiseTo};
+        for action in [
+            Call,
+            Call,
+            Call,
+            Call,
+            Call,
+            Check,
+            Check,
+            RaiseTo(2),
+            Call,
+            Fold,
+            Call,
+            Call,
+        ] {
+            let node = self.tree.node(self.line.last().unwrap().node).unwrap();
+            let column = node
+                .choices()
+                .position(|(a, _)| a == action)
+                .ok_or("The side pot example needs its original betting menu.")?;
+            self.advance(column);
+        }
+        self.begin();
+        Ok(())
     }
 
     // Cache only the current path's presentation. Frames preserve hand selection on Back.
@@ -450,6 +485,7 @@ impl Explorer {
                         })
                         .collect();
                     Holding {
+                        row: i,
                         combo,
                         name: format!("{a}{b}"),
                         cards,
@@ -642,6 +678,10 @@ impl Panel {
                 }
             }
         }
+        if study.trial.is_some() {
+            study.practice(ui, row, area, gap);
+            return false;
+        }
         if button(ui, row.with_max_x(row.left() + 145.), "Preflop table", None) {
             return true;
         }
@@ -651,6 +691,7 @@ impl Panel {
         let (title, offset) = match draft.mode {
             Mode::Paths => ("Selected paths", 322.),
             Mode::Flops => ("Several flops", 304.),
+            Mode::Fixed if study.lesson => ("Side pot lesson", 342.),
             Mode::Fixed => ("All streets", 290.),
         };
         heading(ui, row.left_center() + vec2(168., 0.), title, 19., TEXT);
@@ -685,7 +726,33 @@ impl Panel {
             }
             ui.ctx().request_discard("Edit all streets");
         } else {
+            let offer = draft.mode == Mode::Fixed
+                && !prizes
+                && !study.guide
+                && study.line.len() == 1
+                && matches!(study.line[0].page, Page::Decision { .. });
             study.show(ui, row, area, gap);
+            if offer && !study.guide && study.line.len() == 1 {
+                let launch = rect(area.right() - 194., area.top() + 18., 176., 34.);
+                if button(ui, launch, "Six-seat lesson", Some(MINT)) {
+                    if study.lesson {
+                        study.short_call().expect("the original six-seat game");
+                    } else {
+                        self.draft = Draft::lesson();
+                        let draft = self.draft.clone();
+                        let solving = Screen::launch(move |cancel| {
+                            let mut lesson = draft.solve(cancel)?;
+                            lesson.short_call()?;
+                            Ok(lesson)
+                        });
+                        if let Screen::Ready(old) = std::mem::replace(&mut self.screen, solving) {
+                            self.saved = Some(old);
+                        }
+                    }
+                    ui.ctx().request_discard("Open the short call");
+                    return false;
+                }
+            }
         }
         false
     }
