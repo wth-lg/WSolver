@@ -2,6 +2,8 @@
 //! Both seats cover the wager. Folding is worth zero from the decision.
 //! There is no rake or raise. This compares payoffs, without solving a game.
 
+mod sweep;
+
 use super::{Combo, Outcome, mask, parse_range, ranks::RiverRanks, select};
 use chop_solver::cards::{Card, parse_board};
 use rayon::prelude::*;
@@ -118,9 +120,6 @@ pub fn chart(
     };
     let hero = read(ranges[0], "Your")?;
     let bets = read(ranges[1], "Betting")?;
-    if hero.len().saturating_mul(bets.len()) > super::Options::default().max_evaluations {
-        return Err("Too many comparisons. Try fewer four-card hands.".into());
-    }
     let opponents = bets.len();
     let pool = crate::pool(threads, &mut None)?;
     let chart = pool.install(move || {
@@ -141,9 +140,19 @@ pub fn chart(
                 })
                 .collect()
         };
-        let hero = rank(hero);
-        let bets = rank(bets);
-        let counts = direct(&hero, &bets, stop)?;
+        let mut hero = rank(hero);
+        let mut bets = rank(bets);
+        // A small or very narrow range rarely pays for sorting and two
+        // subset tables. Keep that direct scan within the equity work limit.
+        let pairs = hero.len().saturating_mul(bets.len());
+        let small = pairs <= 96 * 96
+            || (hero.len().min(bets.len()) <= 32
+                && pairs <= super::Options::default().max_evaluations);
+        let counts = if small {
+            direct(&hero, &bets, stop)?
+        } else {
+            sweep::count(&mut hero, &mut bets, stop)?
+        };
         let mut rows: Vec<_> = hero
             .into_iter()
             .zip(counts)
