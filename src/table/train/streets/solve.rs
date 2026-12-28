@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Average play and exact unilateral responses on the supplied scenarios.
 /// Values are changes from before forced posts, in chips for [Plan::solve]
-/// or prize units for [Plan::solve_prizes]. Mean gain
+/// or prize units for [Plan::solve_prizes] and [Plan::solve_field]. Mean gain
 /// is a multiplayer diagnostic with no convergence guarantee.
 #[derive(Debug, PartialEq)]
 pub struct Report {
@@ -107,7 +107,7 @@ enum Step {
         action: usize,
     },
     Leaf {
-        node: usize,
+        base: usize,
         slot: usize,
     },
     Back {
@@ -148,7 +148,10 @@ impl Schedule {
             self.rows[seat] += count;
             self.cells[seat] += count * here.choices().len();
         } else {
-            self.steps.push(Step::Leaf { node, slot });
+            let super::Entry::Leaf(base) = plan.nodes[node] else {
+                unreachable!("a terminal owns a payoff block")
+            };
+            self.steps.push(Step::Leaf { base, slot });
         }
         Some(())
     }
@@ -160,6 +163,8 @@ struct Payoffs<'a> {
     plan: &'a Plan<'a>,
     groups: Option<&'a Groups>,
     prizes: &'a [f64],
+    // Prize lookups include inactive field rows. Jobs only visit the dealt prefix.
+    stride: usize,
     unit: f64,
 }
 
@@ -234,6 +239,7 @@ impl Plan<'_> {
                 plan: self,
                 groups: groups.as_deref(),
                 prizes: &[],
+                stride: self.tree.stacks.len(),
                 unit: 1.,
             },
             limits,
