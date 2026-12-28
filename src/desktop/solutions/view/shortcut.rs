@@ -35,13 +35,13 @@ impl Shortcut {
             return "Checking pin…".into();
         }
         match self.pin {
-            Pin::Saved(slot, revision)
+            Pin::Saved(slot, revision, _)
                 if slot == saved.slot && Some(revision) == saved.revision =>
             {
                 "Same pin".into()
             }
-            Pin::Saved(slot, _) if slot == saved.slot => "Pin changed".into(),
-            Pin::Saved(slot, _) => format!("Pin on {slot:02}"),
+            Pin::Saved(slot, _, _) if slot == saved.slot => "Pin changed".into(),
+            Pin::Saved(slot, _, _) => format!("Pin on {slot:02}"),
             Pin::Empty => "Not pinned".into(),
             Pin::Damaged => "Pin unavailable".into(),
         }
@@ -152,7 +152,6 @@ impl Shortcut {
             );
         }
         let open = actions.with_max_x(r.right() - 98.);
-        let pin = self.pin;
         if preview.is_none() {
             if button(ui, open, "Choose saved decision", None) && !repeating(ui) {
                 return true;
@@ -173,6 +172,7 @@ impl Shortcut {
             && !repeating(ui)
             && let Some(entry) = self.entry.clone()
         {
+            let pin = self.pin.clone();
             let prior = limits.take_job();
             self.job = Some(Job::start(ui.ctx(), move || {
                 if let Some(job) = prior {
@@ -189,6 +189,7 @@ impl Shortcut {
             && !repeating(ui)
             && self.job.is_none()
         {
+            let pin = self.pin.clone();
             self.job = Some(Job::start(ui.ctx(), move || {
                 Ok(Loaded::Preview(pin.change(None)?, None))
             }));
