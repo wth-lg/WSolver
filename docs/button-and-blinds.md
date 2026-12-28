@@ -52,8 +52,80 @@ from player to player.
 **Step back** returns to the big blind. **All 14 spots** jumps directly
 to any preflop decision. The numbers in a line show total bets in bb.
 **BTN** means button, **SB** small blind and **BB** big blind.
-**End** awards the pot to the last player. **Flop** includes flop play
-in the estimate and ends the preflop chart.
+**End** awards the pot to the last player. A **Flop** row takes you
+to the cards. Choose **Back to chart** to return.
+
+## Follow ace-king to the flop
+
+From **Big blind**, choose **Call 1.5 bb**. You keep A♦ K♠ and see
+A♥ 7♦ 2♣ in a 5.5 bb pot. Your hand makes top pair. The **85.9% showdown
+share** counts your wins and your part of ties if the remaining players
+see both cards without folding.
+
+| Your choice | Model frequency | Estimated net |
+| --- | ---: | ---: |
+| Check | 13.6% | +4.060 bb |
+| Bet 2.75 bb | 86.4% | +4.062 bb |
+
+Even though the model usually bets here, the prices differ by only
+**0.0022 bb**. The frequencies come from groups of hands and flops.
+The prices use the cards you see. This model almost always raises AKo
+before the flop. Following the call explores what would happen on a line
+your hand takes less than 0.1% of the time.
+
+1. Press **2** to bet. Now the button acts. Choose **Fold** to see
+   your +3 bb net. The uncalled bet comes back to you.
+2. Choose **Step back**, then **Call 2.75 bb**. Your net becomes +4.129 bb.
+   The model calls more often with some hands than others. The price
+   takes that change in your opponent's likely cards into account.
+3. Choose **Replay this flop**, then **Check**. Have the button bet
+   and compare folding (−2.500 bb) with calling (+4.190 bb). Those
+   numbers still belong to you, including chips already in the pot.
+
+Press **1** or **2** for the move on that row. **Esc** steps back.
+At the first flop decision, **Esc** or **Back to chart** returns to
+the preflop decision. At showdown, the estimate averages over the
+remaining cards. It doesn't deal a single winning or losing board.
+
+## Try your own cards
+
+Choose **All 14 spots → 08 Big blind → Call 1.5 bb**. All three players
+see the flop. The small blind acts first with 7.5 bb in the pot.
+
+1. Choose **Change cards → Small blind**. Enter `6c 5c 2c 3d 7c`.
+   Give your two cards first, then the three flop cards. You can also
+   select a slot and click a card in the deck. The same card can't
+   appear in two places.
+2. Choose **Start flop**. You now hold 6♣ 5♣ on 2♣ 3♦ 7♣, with a flush
+   draw and four ways to hit a straight on the turn. Your showdown share is 48.8%.
+3. Compare **Check** (+0.075 bb) with **Bet 3.75 bb** (+2.323 bb).
+   The model uses a 50/50 mix here. That mix alone gives no reason to
+   treat the two moves as equally valuable with these exact suits.
+
+**Start flop** keeps the preflop line and restarts the flop actions.
+Only players who reached the flop can be selected. **Cancel** keeps
+the current hand and moves. Changing the cards doesn't edit the chart
+or retrain the strategy.
+
+## What the flop price counts
+
+Fix the player, the two cards and the flop. For every possible hand of
+one other late seat, count the compatible hands of the remaining seat
+and the possible turn and river pairs. That gives
+1,081 × 990 × 903 = **966,381,570** combinations before weighting.
+A folded blind can still block cards. The first three compulsory folds
+have equal multiplicity for every remaining deal, so their common
+factor cancels.
+
+Weight the two hidden hands together by the opponents’ earlier play.
+When you compare your own actions, keep those same hands and weights.
+When you follow an opponent's action, update the weights. On every
+remaining board the chips follow the [same settlement rules](../src/table/streets.rs)
+as in training. Counting the cards exhaustively removes runout
+sampling error here. The strategy still depends on sampled training,
+similar flops still share actions and the model still has limited bet
+sizes. A warning about untrained play shows how much later missing
+decisions could affect a price with the earlier weights held fixed.
 
 ## Practice six hands
 
@@ -118,6 +190,9 @@ equilibrium guarantee. See the [CFR research guide](cfr-research.md).
 
 ## Reproduce the preset in Rust
 
+See [why the app uses linear CFR](late-cfr.md) and
+[what changed in the Mac trainer](speed.md#button-and-blinds-training).
+
 [Training](../src/table/late/train.rs) uses simultaneous, chance-sampled
 linear CFR. All actions on a deal use the same strategy during a batch.
 [The public tree](../src/table/streets/button.rs) uses four ticks per bb.
@@ -140,3 +215,26 @@ shuffle key is 184. For the four extra comparisons, repeat the last two
 rows starting each training run at the previous end. For each selected
 hand, compare its first-run choice with every other action using
 the new [prices](../src/table/late/chart.rs).
+
+## Price one flop in Rust
+
+Keep the profile returned by [training](../src/table/late/train.rs).
+Follow the button open, small blind fold and big blind call in
+`profile.tree()`. The first flop node after that call has index 12.
+Keep `seat` at 5 for the big blind even when the button is acting.
+For the three-player 6♣ 5♣ example, use node 15 and seat 4.
+
+1. Parse `Ad Ks` and `Ah 7d 2c` into card IDs, using
+   `chop_solver::cards::parse_card` for each card.
+2. Build [`Runouts::new(hand, flop, 4, &cancel)`](../src/table/late/runouts.rs)
+   once for the cards. Reuse the table as the players act.
+3. Use [`profile.flop_line(node, seat, &cards)`](../src/table/late/flop.rs)
+   to weight the remaining hands. Pass the public node index.
+4. Call [`line.price(4, &cancel)`](../src/table/late/flop/price.rs).
+   Read `equity` as a share from 0 to 1. Divide `net.ticks` and each
+   available `moves[i].after` value in ticks by four. A missing price
+   means the model never takes that opponent action.
+
+Construction and pricing both return `Ok(None)` if cancelled. A change
+of hand or board needs fresh runouts. Changing a bet only changes the
+public node and hand weights.

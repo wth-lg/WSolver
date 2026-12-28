@@ -2251,8 +2251,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.33 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.34 elsewhere and use the original app to
+resume 0.34 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.35 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2891,6 +2891,10 @@ shares strategies across similar flops and checks down the turn and river.
 
 - **All 14 spots** lists every preflop decision. Move rows with arrows
   continue to the next player. **Step back** returns to the previous choice.
+- A **Flop** row opens the table. Follow the players by clicking a move
+  or pressing **1** or **2**. Use [Change cards](button-and-blinds.md#try-your-own-cards)
+  to choose a seat, two private cards and the flop. **Back to chart**
+  brings back the same preflop decision.
 - **Try 6 hands** deals a short practice round after fitting a second
   strategy. Review the chart behind any answer or retry missed hands.
 - **Check strategy** measures one player's change on new deals against

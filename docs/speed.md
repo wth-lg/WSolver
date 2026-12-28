@@ -1,4 +1,4 @@
-# When does Stock finish sooner on a Mac?
+# How fast are the local solvers on a Mac?
 
 ## What changes for you
 
@@ -9,6 +9,9 @@ Compact now chooses the calculation automatically. Keep your usual settings.
 In the three-player Rust library, four workers cut median time on two
 small turns. Some runs took longer than the serial solve. One worker
 remains the default.
+
+For [Button & blinds](#button-and-blinds-training), the same four workers
+now train a profile in about 0.4 seconds on this machine.
 
 ## Heads-up showdowns
 
@@ -160,3 +163,56 @@ and `train_with_workers(rounds, Schedule::Stock, workers, &cancel, callback)`.
 Rotate the games, discard one warm-up pair per game and keep 12 alternating
 pairs. Use one solve per launch except for the control, which uses the
 median of 11 solves per launch.
+
+## Button and blinds training
+
+With four workers the [button and blinds trainer](button-and-blinds.md)
+took a median **0.401 seconds** on this M3 Max, down from **0.982**.
+The game, training deals, number of updates and strategy all stayed
+the same. Chart pricing and the second training run for practice take
+additional time.
+
+The old trainer used multiple workers to visit deals. A single thread
+then added up their results and updated every strategy. The new
+[implementation](../src/table/late/train/partition.rs) lets the same
+workers update different starting hands in parallel. All earlier
+decisions for the same player and starting hand stay together. Each
+row still receives contributions in the original deal order. Splitting
+large allocations into slices avoids keeping hundreds of temporary
+allocations around when the result is collected.
+
+| Rule | Batches × deals | Workers | Pairs | Old (s) | New (s) | Median new / old |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Linear | 1,024 × 1,024 | 1 | 6 | 1.650 | 1.411 | 0.854 |
+| Linear | 1,024 × 1,024 | 4 | 12 | 0.982 | 0.401 | 0.408 |
+| Linear | 1,024 × 1,024 | 16 | 6 | 1.303 | 0.319 | 0.244 |
+| Linear | 8,192 × 128 | 4 | 6 | 1.521 | 0.474 | 0.312 |
+| Linear | 256 × 4,096 | 4 | 6 | 0.753 | 0.361 | 0.480 |
+| Linear | 16 × 65,536 | 4 | 4 | 0.630 | 0.570 | 0.903 |
+| DCFR | 1,024 × 1,024 | 4 | 6 | 1.114 | 0.452 | 0.403 |
+| DCFR+ | 1,024 × 1,024 | 4 | 6 | 1.152 | 0.451 | 0.390 |
+
+[All 60 pairs](late-speed.csv) include eight more short runs at one
+and eight deals per batch. The new trainer took less time in every
+pair. All 394,784 probabilities and the three coverage counters per
+row fed the same Rust `DefaultHasher` in public node and hand order,
+using exact probability bits. Every pair gave matching digests. The
+two profiles used in practice also matched on all 28 charts, 390
+exercises and 648 flop views of A♦ K♠ on A♥ 7♦ 2♣. A faster trainer
+doesn't remove the [limits of the sampled strategy](late-cfr.md).
+
+Each timing used a fresh process on macOS 27.3, Rust 1.99.1 in release
+mode, with a 256 MiB cap to allow the largest batch. We warmed each
+build once, then alternated which build ran first. The clock covers
+`train_rule` including worker setup and final averaging, excluding
+process launch, hashing and pricing. Compare the
+[prior trainer](https://github.com/wth-lg/WSolver/blob/1daf6d0cd0c483fd0912c5ebc9fba1004b99b5a8/src/table/late/train.rs)
+with the [new trainer](../src/table/late/train.rs) using each row's
+seed, starting offset, threads, rule and batch settings.
+
+In a separate seed 42 run with four workers, `/usr/bin/time -l`
+reported maximum resident size of 24.8 → 24.7 MiB at 1,024 deals per
+batch and 194.7 → 175.8 MiB at 65,536. All four runs showed zero
+swaps. The CSV byte columns estimate trainer buffers and stacks,
+excluding runtime and allocator overhead. Use the measured sizes
+only as a guide for similar machines.
