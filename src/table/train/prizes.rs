@@ -1,11 +1,16 @@
-//! Single-table tournament valuation. All players start before posts. The
-//! survivors compete for the top places by ICM. Simultaneous eliminations
-//! share places only when their starting stacks were equal. No bounties.
+//! Exact tournament prizes for settled pots. [TournamentField] can include
+//! frozen stacks outside the hand. Survivors play for the top prizes under
+//! ICM. Simultaneous busts share places only for equal starting stacks.
+
+mod field;
+pub use field::{FieldSettlement, TournamentField};
+
+const MAX_FIELD: usize = 10;
 
 use super::{Report, Table, Tree};
 use crate::{
     icm,
-    table::{MAX_SEATS, Node, Settlement},
+    table::{Node, Settlement},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -85,14 +90,16 @@ pub fn settle_prizes<T: Ord>(
 ) -> Result<Vec<f64>, String> {
     let paid = node.settle(strengths)?;
     let prices = Prizes::new(&node.tree.stacks, payouts)?;
-    let after = prices.after(&node.tree.stacks, &paid.net)?;
+    let after = prices.after(&paid.net[..node.tree.seats])?;
     Ok(after[..node.tree.seats]
         .iter()
         .map(|v| v + prices.floor)
         .collect())
 }
 
+#[derive(Debug)]
 pub(super) struct Prizes {
+    pub(super) stacks: Vec<u32>,
     floor: f64,
     payouts: Vec<f64>,
     before: Vec<f64>,
@@ -100,8 +107,8 @@ pub(super) struct Prizes {
 
 impl Prizes {
     pub(super) fn new(stacks: &[u32], payouts: &[f64]) -> Result<Self, String> {
-        let stacks: Vec<_> = stacks.iter().copied().map(f64::from).collect();
-        let field = icm::calculate(&stacks, payouts)?;
+        let chips: Vec<_> = stacks.iter().copied().map(f64::from).collect();
+        let field = icm::calculate(&chips, payouts)?;
         // Leave room for up to C(48,5) board weights or 100,000 regret updates.
         if payouts[0] > 1e300 {
             return Err("rescale payouts to at most 1e300 per place".into());
@@ -126,10 +133,20 @@ impl Prizes {
             })
             .collect();
         Ok(Self {
+            stacks: stacks.to_vec(),
             floor,
             payouts,
             before,
         })
+    }
+
+    pub(super) fn for_streets(stacks: &[u32], payouts: &[f64]) -> Result<Self, String> {
+        let prices = Self::new(stacks, payouts)?;
+        let chips: f64 = stacks.iter().copied().map(f64::from).sum();
+        if prices.spread() > 0. && prices.spread() / chips < f64::MIN_POSITIVE {
+            return Err("Rescale payouts so the prize spread per chip is a normal number.".into());
+        }
+        Ok(prices)
     }
 
     pub(super) fn spread(&self) -> f64 {
@@ -143,23 +160,26 @@ impl Prizes {
     // If only first pays above the guaranteed floor, ICM is exactly linear.
     // Price net ticks directly to retain small changes on very deep stacks.
     pub(super) fn per_tick(&self, tree: &Tree) -> Option<f64> {
-        self.rate(&tree.stacks)
+        debug_assert_eq!(self.stacks, tree.stacks);
+        self.rate()
     }
 
-    pub(super) fn rate(&self, stacks: &[u32]) -> Option<f64> {
+    pub(super) fn rate(&self) -> Option<f64> {
         (self.payouts[1] == 0.).then(|| {
-            let chips: f64 = stacks.iter().copied().map(f64::from).sum();
+            let chips: f64 = self.stacks.iter().copied().map(f64::from).sum();
             self.payouts[0] / chips
         })
     }
 
-    fn after(&self, stacks: &[u32], net: &[i64]) -> Result<[f64; MAX_SEATS], String> {
-        let mut result = [0.; MAX_SEATS];
+    fn after(&self, net: &[i64]) -> Result<[f64; MAX_FIELD], String> {
+        let stacks = &self.stacks;
+        let mut result = [0.; MAX_FIELD];
         let mut live = Vec::with_capacity(stacks.len());
         let mut seats = Vec::with_capacity(stacks.len());
         let mut out = Vec::with_capacity(stacks.len());
         for (i, &stack) in stacks.iter().enumerate() {
-            let chips = i64::from(stack) + net[i];
+            // Only the dealt prefix has a chip settlement.
+            let chips = i64::from(stack) + net.get(i).copied().unwrap_or(0);
             if chips == 0 {
                 out.push(i);
             } else {
@@ -190,8 +210,8 @@ impl Prizes {
         Ok(result)
     }
 
-    pub(super) fn changes(&self, stacks: &[u32], net: &[i64]) -> Result<[f64; MAX_SEATS], String> {
-        let mut after = self.after(stacks, net)?;
+    pub(super) fn changes(&self, net: &[i64]) -> Result<[f64; MAX_FIELD], String> {
+        let mut after = self.after(net)?;
         for (v, before) in after.iter_mut().zip(&self.before) {
             *v -= before;
         }
@@ -205,7 +225,7 @@ impl Prizes {
         boards: u32,
         sums: &mut [f64],
     ) -> Result<(), String> {
-        let changes = self.changes(&tree.stacks, &paid.net)?;
+        let changes = self.changes(&paid.net[..tree.seats])?;
         for (sum, v) in sums.iter_mut().zip(changes) {
             *sum += v * f64::from(boards);
         }
