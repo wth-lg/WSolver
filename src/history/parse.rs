@@ -282,16 +282,21 @@ impl Hand {
             .count()
             > 1;
         if lines.site == Site::Acr {
-            if showdown {
-                return Err("ACR showdown awards are not supported here");
-            }
-            acr::settle(self, lines)?;
+            acr::settle(self, lines, showdown)?;
         } else {
             let collected = self.awards(lines, showdown)?;
             self.summary(lines, collected)?;
         }
         if showdown {
-            self.showdown = super::settlement::showdown(self, awards)?;
+            // ACR has no historical reader that predates winner validation.
+            self.showdown = super::settlement::showdown(
+                self,
+                if lines.site == Site::Acr {
+                    Awards::Current
+                } else {
+                    awards
+                },
+            )?;
         }
         self.hero_net = self
             .players
