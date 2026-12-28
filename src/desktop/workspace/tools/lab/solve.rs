@@ -60,7 +60,7 @@ impl Draft {
         Self::from_tree(source, spot, &tree)
     }
 
-    fn from_tree(source: &'static str, spot: Spot, tree: &Tree) -> Result<Self, String> {
+    pub(super) fn from_tree(source: &'static str, spot: Spot, tree: &Tree) -> Result<Self, String> {
         let board = parse_board(&spot.board)?;
         Ok(Self {
             source,
@@ -169,14 +169,14 @@ pub(super) enum Reply {
     Sizes(Output),
 }
 
-pub(super) struct Job {
+pub(super) struct Job<R = Reply> {
     pub started: Instant,
     pub trace: Arc<Mutex<Trace>>,
     cancel: Arc<AtomicBool>,
-    reply: Receiver<Result<Reply, String>>,
+    reply: Receiver<Result<R, String>>,
 }
 
-impl Drop for Job {
+impl<R> Drop for Job<R> {
     fn drop(&mut self) {
         self.stop();
     }
@@ -303,11 +303,16 @@ impl Job {
             .map(|report| Reply::Sizes(Output::Advice(report)))
         })
     }
+}
 
-    fn start(
+impl<R> Job<R> {
+    pub(super) fn start(
         ctx: Context,
-        work: impl FnOnce(&AtomicBool, &Mutex<Trace>) -> Result<Reply, String> + Send + 'static,
-    ) -> Result<Self, String> {
+        work: impl FnOnce(&AtomicBool, &Mutex<Trace>) -> Result<R, String> + Send + 'static,
+    ) -> Result<Self, String>
+    where
+        R: Send + 'static,
+    {
         let (tx, reply) = mpsc::sync_channel(1);
         let cancel = Arc::<AtomicBool>::default();
         let trace = Arc::<Mutex<Trace>>::default();
@@ -333,7 +338,7 @@ impl Job {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    pub fn poll(&self) -> Option<Result<Reply, String>> {
+    pub fn poll(&self) -> Option<Result<R, String>> {
         Some(match self.reply.try_recv() {
             Err(TryRecvError::Empty) => return None,
             _ if self.stopping() => Err("Cancelled. No results kept.".into()),
