@@ -1,5 +1,5 @@
 use super::super::report::{frequency, number};
-use super::{Book, View, focus};
+use super::{Book, View, focus, repeating};
 use crate::desktop::paint::*;
 use chop_solver::cards::{Card, card_name};
 use eframe::egui::*;
@@ -94,7 +94,8 @@ pub(super) fn decision(ui: &Ui, r: Rect, book: &Book, river: Card, view: View) -
         rect(r.right() - 138., r.top(), 138., 34.),
         "Change river",
         None,
-    ) {
+    ) && !repeating(ui)
+    {
         focus(ui, ("river", river));
         return Some(View::Deck);
     }
@@ -209,7 +210,8 @@ pub(super) fn decision(ui: &Ui, r: Rect, book: &Book, river: Card, view: View) -
             rect(r.right() - 122., footer.center().y - 18., 122., 36.),
             "Try again",
             None,
-        ) {
+        ) && !repeating(ui)
+        {
             focus(ui, "Change river");
             next = Some(View::Decision);
         }
@@ -271,7 +273,7 @@ pub(super) fn deck(ui: &Ui, r: Rect, book: &Book, selected: Card) -> Option<Card
                         format!("{} · {}", card_names(&[c]), frequency(row.chance)),
                     )
                 });
-                if response.clicked() {
+                if response.clicked() && !repeating(ui) {
                     return Some(c);
                 }
                 if response.has_focus() || response.hovered() || c == selected {

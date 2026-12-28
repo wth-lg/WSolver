@@ -21,6 +21,7 @@ enum View {
 #[derive(Default)]
 pub(super) struct Lesson {
     view: View,
+    escaping: bool,
     river: Card,
     settings: Settings,
     worker: Option<Worker>,
@@ -29,6 +30,7 @@ pub(super) struct Lesson {
 
 impl Lesson {
     pub fn open(&mut self, ui: &Ui) {
+        self.escaping = false;
         self.settings = Settings::default();
         self.river = parse_card("Qs").expect("queen of spades");
         self.view = View::Decision;
@@ -66,11 +68,17 @@ impl Lesson {
             "Back to solver",
             None,
         );
-        let escape = ui.is_enabled()
+        // egui clears focus on every Escape repeat. Return on release so
+        // the destination keeps focus, and ignore a press owned by a modal.
+        let enabled = ui.is_enabled()
             && !Popup::is_any_open(ui.ctx())
-            && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            && ui.memory(|m| m.allows_interaction(ui.layer_id()));
+        self.escaping |= enabled
+            && !repeating(ui)
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        if exit || (escape && self.view == View::Decision) {
+        let escape = self.escaping && enabled && ui.input(|i| i.key_released(Key::Escape));
+        self.escaping &= enabled && ui.input(|i| i.key_down(Key::Escape));
+        if (exit && !repeating(ui)) || (escape && self.view == View::Decision) {
             self.clear();
             self.view = View::Closed;
             focus(ui, TITLE);
@@ -98,7 +106,9 @@ impl Lesson {
             for (value, name) in [(false, first), (true, second)] {
                 let selected = *field == value;
                 let b = button_response(ui, rect(x, y, 94., 34.), name, selected.then_some(MINT));
-                b.widget_info(|| WidgetInfo::selected(Role::Button, b.enabled(), selected, name));
+                b.widget_info(|| {
+                    WidgetInfo::selected(Role::RadioButton, b.enabled(), selected, name)
+                });
                 if b.clicked() {
                     *field = value;
                 }
@@ -162,4 +172,21 @@ impl Lesson {
 fn focus(ui: &Ui, key: impl AsIdSalt) {
     ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(key)));
     ui.ctx().request_discard("Navigate side-pot lesson");
+}
+
+// A held key can otherwise activate the next screen’s newly focused control.
+pub(super) fn repeating(ui: &Ui) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::Key {
+                    key: Key::Enter | Key::Space | Key::Escape,
+                    pressed: true,
+                    repeat: true,
+                    ..
+                }
+            )
+        })
+    })
 }

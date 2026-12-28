@@ -178,7 +178,8 @@ impl Three {
             rect(inner.left(), inner.top(), 148., 29.),
             lesson::TITLE,
             Some(MINT),
-        ) {
+        ) && !lesson::repeating(ui)
+        {
             self.lesson.open(ui);
             return;
         }
