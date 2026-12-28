@@ -122,7 +122,11 @@ impl Preview {
         };
         paragraph(ui, info.with_min_y(info.top() + 33.), help, MUTED);
         readout(ui, r.with_max_y(info.bottom()), "Omaha preview", || {
-            let sizes = if p.sizes == 1 { "bet size" } else { "bet sizes" };
+            let sizes = if p.sizes == 1 {
+                "bet size"
+            } else {
+                "bet sizes"
+            };
             format!(
                 "{title}. River {}. Pot {}, stack {}. {} OOP hands, {} IP hands, {} {sizes} after caps. Up to {limit} rounds. About {memory} for solver data. {help}",
                 card_names(&p.board),
