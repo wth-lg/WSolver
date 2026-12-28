@@ -7,7 +7,7 @@ use std::{cmp::Ordering, sync::atomic::AtomicBool};
 /// The ledger and betting tree stay bound for the evaluator's lifetime.
 /// Idle stacks affect ICM but supply no cards or betting actions.
 pub struct PrizeEvaluator<'a> {
-    game: &'a Prepared<'a>,
+    pub(super) game: &'a Prepared<'a>,
     cache: Cache<'a>,
     unit: f64,
 }
@@ -64,6 +64,17 @@ impl PrizeHand<'_> {
 }
 
 impl PrizeReport {
+    pub(super) fn new(data: Rows, values: [super::Value; 2]) -> Self {
+        Self {
+            seats: values.map(|v| PrizeValue {
+                change: v.ev,
+                best_response_change: v.best_response_ev,
+                gain: v.gain,
+            }),
+            data,
+        }
+    }
+
     /// Use the global row index from this evaluator's [Prepared] layout.
     pub fn row(&self, index: usize) -> Option<PrizeHand<'_>> {
         let h = super::hand(&self.data.rows, &self.data.values, index)?;
@@ -111,6 +122,11 @@ impl Prepared<'_> {
     /// assert_eq!(hand.best_response, Some(0)); // Fold
     /// let actions = hand.action_change.unwrap();
     /// assert!((actions[1] - actions[0] + 106. / 45.).abs() < 1e-12);
+    ///
+    /// // Now let both players adapt and inspect the measured average.
+    /// let trained = prices.train_alternating(Default::default(), &stop, |_| {})?.unwrap();
+    /// assert_eq!(trained.report, prices.evaluate(&trained.strategy, &stop)?.unwrap());
+    /// assert!(trained.strategy[row.cells][1] < 0.01); // OOP rarely calls
     /// # Ok::<(), String>(())
     /// ```
     pub fn prizes<'a>(
@@ -144,6 +160,10 @@ impl PrizeEvaluator<'_> {
         std::ptr::eq(self.game, game) && self.cache.matches(table, game.tree())
     }
 
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.cache.cost().retained_bytes + size_of::<Self>() - size_of::<Cache>()
+    }
+
     pub fn estimate(&self) -> PrizeEstimate {
         let stats = self.game.stats();
         let cache = self.cache.cost();
@@ -168,14 +188,7 @@ impl PrizeEvaluator<'_> {
         let Some((data, values)) = measure(self.game, policy, cancel, self)? else {
             return Ok(None);
         };
-        Ok(Some(PrizeReport {
-            seats: values.map(|v| PrizeValue {
-                change: v.ev,
-                best_response_change: v.best_response_ev,
-                gain: v.gain,
-            }),
-            data,
-        }))
+        Ok(Some(PrizeReport::new(data, values)))
     }
 }
 
