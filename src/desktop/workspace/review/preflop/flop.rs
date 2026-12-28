@@ -138,6 +138,7 @@ pub(super) struct Preview {
     budget: usize,
     large: bool,
     opened: Option<u64>,
+    confirmation: Option<u64>,
 }
 
 impl Preview {
@@ -210,6 +211,7 @@ impl Preview {
             budget: 0,
             large: false,
             opened: None,
+            confirmation: None,
         })
     }
 
@@ -245,6 +247,7 @@ impl Preview {
         resize.widget_info(|| WidgetInfo::labeled(Role::Button, resize.enabled(), title));
         if resize.clicked() && !repeating(ui) {
             self.large = !self.large;
+            self.confirmation = None;
             ui.ctx().request_discard("Resize flop preview");
         }
     }
@@ -285,6 +288,10 @@ impl Preview {
                 self.options(ui, selected, scale)
             })
             .inner;
+        // A delayed accessibility click must not survive a round trip to the same settings.
+        if changed || busy {
+            self.confirmation = None;
+        }
         if changed {
             ui.ctx().request_discard("Update the flop draft");
             return None;
@@ -376,10 +383,12 @@ impl Preview {
                 "The model estimates a {} chance of this line on this flop. It weights legal pairs by both starting ranges and excludes repeated cards.", chance(6)
             ));
             ui.label("Study multiplies each hand’s starting weight by its action frequencies, then scales each side’s highest weight to 1.");
+            ui.add_space(5.);
             for (i, range) in [(1 - button_seat, &s.oop), (button_seat, &s.ip)] {
                 let sample = range.split(',').take(2).collect::<Vec<_>>().join("    ");
                 ui.colored_label(MUTED, format!("Seat {} sample weights    {sample}", seats[i]));
             }
+            ui.add_space(5.);
             ui.colored_label(MUTED, format!(
                 "Seed {}   ·   {} updates   ·   {} training deals   ·   All required hands had training support. Rare lines can still be unreliable.",
                 report.seed, report.iterations, count(report.accepted as usize)
@@ -430,7 +439,9 @@ impl Preview {
                 changed = true;
             }
         }
-        if s.limits.max_memory_mb > Limits::STANDARD_MIB {
+        if let Err(reason) = &self.choices[selected].quotes[self.budget] {
+            ui.colored_label(GOLD, reason);
+        } else if s.limits.max_memory_mb > Limits::STANDARD_MIB {
             ui.colored_label(
                 GOLD,
                 format!(
@@ -438,9 +449,6 @@ impl Preview {
                     Limits::STANDARD_MIB
                 ),
             );
-        }
-        if let Err(reason) = &self.choices[selected].quotes[self.budget] {
-            ui.colored_label(GOLD, reason);
         }
         if budget != self.budget {
             self.budget = budget;
@@ -450,7 +458,7 @@ impl Preview {
         changed
     }
 
-    fn confirm(&self, ui: &mut Ui, selected: usize, busy: bool) -> Option<Setup> {
+    fn confirm(&mut self, ui: &mut Ui, selected: usize, busy: bool) -> Option<Setup> {
         let choice = &self.choices[selected];
         let budget = self.budget;
         let limit = BUDGETS[budget].mib;
@@ -481,6 +489,9 @@ impl Preview {
             ui.label("Wait for Study to finish before replacing it.");
             return None;
         }
+        let since = *self
+            .confirmation
+            .get_or_insert_with(|| ui.ctx().cumulative_pass_nr());
         let warning =
             "Replacing clears unsaved Study work and ends live analysis. Review keeps your price.";
         ui.horizontal(|ui| {
@@ -504,13 +515,8 @@ impl Preview {
                 },
             );
             let (_, b) = ui.allocate_space(vec2(174., 38.));
-            let replace = keyed_button(
-                ui,
-                b,
-                "Replace Study",
-                Some(MINT),
-                ("Replace Study", budget, selected),
-            );
+            let replace =
+                keyed_button(ui, b, "Replace Study", Some(MINT), ("Replace Study", since));
             replace.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Replace Study"));
             ui.ctx().accesskit_node_builder(replace.id, |node| {
                 node.set_description(format!("{summary}. {warning} No solve starts."));
