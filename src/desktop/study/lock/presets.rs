@@ -1,5 +1,7 @@
 //! Private replay inputs. Only the current, unlocked Study supplies actions and hands.
 mod file;
+mod page;
+pub(super) use page::Page;
 
 use super::*;
 use chop_solver::spot::Menu;
@@ -8,6 +10,15 @@ use serde::{Deserialize, Serialize};
 const INVALID: &str = "This rule set is damaged or incomplete.";
 const STALE: &str = "The path, actions or live hands changed. Return to the original solve.";
 const LIMIT: &str = "Save one or two decisions for the same seat. Use a different line for each.";
+
+fn board_text(board: &[Card]) -> String {
+    board
+        .iter()
+        .copied()
+        .map(card_name)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 // Compare the exact input text (including blocked combos) and all legal action
 // amounts. A different percentage can map to the very same all-in.
@@ -62,7 +73,6 @@ fn game(study: &Study) -> Result<String, String> {
         })
         .collect::<Vec<_>>();
     serde_json::to_string(&(
-        &study.board,
         &s.board,
         s.pot.to_bits(),
         s.stack.to_bits(),
@@ -150,6 +160,7 @@ impl Pin {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Recipe {
+    board: [Card; 5],
     game: String,
     pins: Vec<Pin>,
 }
@@ -164,7 +175,8 @@ impl Recipe {
             .iter()
             .map(|r| Pin::capture(study, r))
             .collect::<Result<_, _>>()?;
-        let recipe = Self { game, pins };
+        let board = study.board.as_slice().try_into().map_err(|_| INVALID)?;
+        let recipe = Self { board, game, pins };
         recipe.check_lines()?;
         Ok(recipe)
     }
@@ -202,6 +214,20 @@ impl Recipe {
 
     fn resolve(&self, study: &Study) -> Result<Vec<Rule>, String> {
         self.check_lines()?;
+        if self
+            .board
+            .iter()
+            .enumerate()
+            .any(|(i, c)| *c >= 52 || self.board[..i].contains(c))
+        {
+            return Err(INVALID.into());
+        }
+        if self.board.as_slice() != study.board {
+            return Err(format!(
+                "Return to the saved river {} with the same setup.",
+                board_text(&self.board)
+            ));
+        }
         if self.game != game(study)? {
             return Err("Different river setup. Match the board, pot, stacks, sizes and both ranges exactly.".into());
         }

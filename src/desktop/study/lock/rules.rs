@@ -106,7 +106,13 @@ impl Rule {
         }
     }
 
-    fn show(&self, ui: &mut Ui, number: usize, study: &Study, phase: &Phase) -> bool {
+    pub(super) fn show(
+        &self,
+        ui: &mut Ui,
+        number: usize,
+        study: &Study,
+        phase: Option<&Phase>,
+    ) -> bool {
         let node = &study.decisions[self.node];
         let seat = if study.solved.tree().decisions()[self.node].player == 0 {
             "OOP"
@@ -121,10 +127,12 @@ impl Rule {
                         .strong()
                         .color(TEXT),
                 );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.button("Remove").clicked()
-                })
-                .inner
+                phase.is_some()
+                    && ui
+                        .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.button("Remove").clicked()
+                        })
+                        .inner
             })
             .inner;
         ui.colored_label(MUTED, line(node));
@@ -132,12 +140,12 @@ impl Rule {
             .mix
             .iter()
             .enumerate()
-            .filter(|(_, p)| **p > 0)
+            .filter(|(_, p)| phase.is_none() || **p > 0)
             .map(|(i, p)| format!("{}  {}%", action(&node.actions[i], i).0, *p as f64 / 100.))
             .collect::<Vec<_>>()
             .join("   ·   ");
         ui.colored_label(MINT, mix);
-        if let Phase::Ready(locked) = phase {
+        if let Some(Phase::Ready(locked)) = phase {
             let combos = &locked.solution().nodes[self.node].combos;
             let missing = self
                 .rows
@@ -177,10 +185,24 @@ impl Editor {
         let width = r.width() - 32.;
         let scale = self.scale();
         heading(ui, pos2(x, y + 28.), "Pinned rules", 18. * scale, TEXT);
+        let river = study.board.len() == 5;
+        let start = y + if river { 106. } else { 60. };
+        if river && !busy {
+            let label = if pinned.is_empty() {
+                "Open rules"
+            } else {
+                "Save rules"
+            };
+            if control(ui, rect(x, y + 56., width, 36.), label, None, scale) {
+                self.saved = Some(presets::Page::new(study, pinned));
+                ui.ctx().request_discard("Review saved rules");
+                return None;
+            }
+        }
         if pinned.is_empty() {
             note(
                 ui,
-                rect(x, y + 62., width, 152.),
+                rect(x, start, width, 152.),
                 "Choose a hand on the right and select Use as draft. Set a mix and choose Pin rule to solve several rules together.",
                 15. * scale,
                 MUTED,
@@ -194,8 +216,12 @@ impl Editor {
             None,
             scale,
         );
-        let mut list =
-            ui.new_child(UiBuilder::new().max_rect(rect(x, y + 60., width, r.height() - 202.)));
+        let mut list = ui.new_child(UiBuilder::new().max_rect(rect(
+            x,
+            start,
+            width,
+            r.bottom() - start - 142.,
+        )));
         list.style_mut().override_font_id = Some(FontId::proportional(14. * scale));
         let mut remove = None;
         let scroll = ScrollArea::vertical()
@@ -205,7 +231,7 @@ impl Editor {
                 ui.set_width(ui.available_width() - 10.);
                 for (i, rule) in pinned.iter().enumerate() {
                     ui.push_id(i, |ui| {
-                        if rule.show(ui, i + 1, study, &self.phase) {
+                        if rule.show(ui, i + 1, study, Some(&self.phase)) {
                             remove = Some(i);
                         }
                         ui.add_space(4.);
@@ -221,6 +247,7 @@ impl Editor {
                 pinned.clear();
             }
             self.listing = !pinned.is_empty();
+            self.opened = None;
             self.phase = Phase::Draft;
             ui.ctx().request_discard("Update pins");
             return None;
@@ -228,7 +255,11 @@ impl Editor {
         note(
             ui,
             rect(x, r.bottom() - 132., width, 62.),
-            if scroll.content_size.y > scroll.inner_rect.height() {
+            if let Some(name) = &self.opened
+                && matches!(self.phase, Phase::Draft)
+            {
+                name
+            } else if scroll.content_size.y > scroll.inner_rect.height() {
                 "Scroll to review all pinned rules. Amounts in bb. Draft excluded."
             } else {
                 "The solve uses only pinned rules. Bet and call amounts are in bb."
