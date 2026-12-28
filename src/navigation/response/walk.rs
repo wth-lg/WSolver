@@ -7,8 +7,16 @@ struct Frame {
     scaled: Vec<f64>,
 }
 
+pub(super) struct Selected<'a> {
+    pub decision: &'a Decision,
+    pub locked: Vec<bool>,
+    pub prices: Vec<Values>,
+}
+
 pub(super) struct Walk<'a> {
-    pub solved: &'a Solved,
+    pub tree: &'a Tree,
+    pub reports: &'a [NodeReport],
+    pub prizes: Option<&'a prizes::Profile<'a>>,
     pub overlay: Option<&'a preview::Overlay<'a>>,
     pub board: &'a [Card],
     pub plan: &'a Plan,
@@ -21,12 +29,11 @@ impl Walk<'_> {
         &mut self,
         paid: [f64; 2],
         reach: [&[f64]; 2],
-        result: &mut Response<'_>,
+        result: &mut Selected<'_>,
     ) -> Result<Rows, String> {
         let rows = || reach.map(|r| vec![Values::default(); r.len()]);
         let depth = self
-            .solved
-            .tree()
+            .tree
             .decisions()
             .iter()
             .map(|d| d.line.len())
@@ -60,25 +67,18 @@ impl Walk<'_> {
         reach: [&[f64]; 2],
         out: &mut Rows,
         frames: &mut [Frame],
-        result: &mut Response<'_>,
+        result: &mut Selected<'_>,
     ) -> Result<(), String> {
         check(self.cancel)?;
         let (frame, rest) = frames.split_first_mut().ok_or("invalid river depth")?;
         let actor = d.player;
-        let report = &self.solved.solution().nodes[d.index];
+        let report = &self.reports[d.index];
         let hands = self.plan.combos()[actor];
         validate(d, report, hands)?;
         // The report already carries the final mix for overlapping rules.
         // Coverage alone decides whether a deviation is permitted.
         let mut fixed = [false; COMBOS];
-        for rule in self
-            .solved
-            .tree()
-            .spot()
-            .locks
-            .iter()
-            .filter(|l| l.line == d.line)
-        {
+        for rule in self.tree.spot().locks.iter().filter(|l| l.line == d.line) {
             let Some(text) = &rule.hands else {
                 fixed.fill(true);
                 break;
@@ -110,7 +110,7 @@ impl Walk<'_> {
             paid[actor] = f64::from(choice.action.amount);
             match choice.next {
                 Next::Decision(next) => self.visit(
-                    &self.solved.tree().decisions()[next],
+                    &self.tree.decisions()[next],
                     paid,
                     branch,
                     &mut frame.child,
@@ -122,8 +122,9 @@ impl Walk<'_> {
                     paid,
                     branch,
                     (end == Next::Fold).then_some(actor),
+                    self.prizes.map(|p| p.payoffs(d.index, k)).transpose()?,
                     &mut frame.child,
-                ),
+                )?,
             }
             let other = 1 - actor;
             for (sum, value) in out[other].iter_mut().zip(&frame.child[other]) {
@@ -139,9 +140,16 @@ impl Walk<'_> {
                     result.prices[i * d.choices.len() + k] = value;
                 }
                 let p = f64::from(strategy(i)[k]);
-                sum.profile += p * value.profile;
+                let weight = |v| {
+                    if self.prizes.is_some() {
+                        prizes::product(p, v)
+                    } else {
+                        Ok(p * v)
+                    }
+                };
+                sum.profile += weight(value.profile)?;
                 if locked {
-                    sum.best_response += p * value.best_response;
+                    sum.best_response += weight(value.best_response)?;
                 } else if k == 0 || value.best_response > sum.best_response {
                     sum.best_response = value.best_response;
                 }
@@ -155,20 +163,26 @@ impl Walk<'_> {
         paid: [f64; 2],
         reach: [&[f64]; 2],
         folder: Option<usize>,
+        prizes: Option<[prizes::Pay; 2]>,
         out: &mut Rows,
-    ) {
-        let pot = f64::from(self.solved.tree().spot().pot);
+    ) -> Result<(), String> {
+        let pot = f64::from(self.tree.spot().pot);
         for seat in 0..2 {
             let own = paid[seat];
             let other = paid[1 - seat];
             let masses = &mut self.masses[..out[seat].len()];
             self.plan.profile_masses(seat, reach[1 - seat], masses);
             for (row, m) in out[seat].iter_mut().zip(masses) {
-                let payoff = match folder {
-                    Some(i) if i == seat => -own * live(m),
-                    Some(_) => (pot + other) * live(m),
-                    None => {
-                        m.win * (pot + other) + m.tie * ((pot + (other - own)) / 2.) - m.loss * own
+                let payoff = if let Some(pay) = prizes {
+                    pay[seat].value(m)?
+                } else {
+                    match folder {
+                        Some(i) if i == seat => -own * live(m),
+                        Some(_) => (pot + other) * live(m),
+                        None => {
+                            m.win * (pot + other) + m.tie * ((pot + (other - own)) / 2.)
+                                - m.loss * own
+                        }
                     }
                 };
                 *row = Values {
@@ -177,5 +191,6 @@ impl Walk<'_> {
                 };
             }
         }
+        Ok(())
     }
 }
