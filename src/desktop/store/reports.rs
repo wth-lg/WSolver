@@ -291,14 +291,8 @@ impl Writer {
         let json = encode(&self.header, cache)?;
         let dir = folder(false)?.ok_or(CHANGED)?;
         let lock = lock(&dir)?;
-        (self.lease, self.entry.revision) = write_report(
-            &dir,
-            &lock,
-            self.entry.slot,
-            &json,
-            cache,
-            Some(&self.entry),
-        )?;
+        (self.lease, self.entry.revision) =
+            write_report(&dir, &lock, self.entry.slot, &json, cache, Some(self))?;
         Ok(())
     }
 
@@ -313,7 +307,7 @@ fn write_report(
     slot: usize,
     json: &[u8],
     cache: &[u8],
-    prior: Option<&Entry>,
+    prior: Option<&Writer>,
 ) -> Result<(File, u64), String> {
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -342,8 +336,17 @@ fn write_report(
             .and_then(|()| file.write_all(cache))
             .and_then(|()| file.sync_all())
             .map_err(|_| failed)?;
-        if let Some(entry) = prior {
-            current(dir, entry)?;
+        if let Some(writer) = prior {
+            let (file, _) = current(dir, &writer.entry)?;
+            // An identical copy has the same revision but a different lock.
+            #[cfg(unix)]
+            {
+                let now = file.metadata().map_err(|_| ACCESS)?;
+                let held = writer.lease.metadata().map_err(|_| ACCESS)?;
+                if (now.dev(), now.ino()) != (held.dev(), held.ino()) {
+                    return Err(CHANGED.into());
+                }
+            }
         }
         publish(lock, &temp, &dest, prior.is_some()).map_err(|_| failed.into())
     })();
