@@ -109,7 +109,9 @@ fn charge(ui: &Ui, r: Rect, name: &str, bytes: usize, fits: bool) {
         TEXT,
     );
     label(ui, p + vec2(0., 68.), format!("{bytes} bytes"), 14., MUTED);
-    readout(ui, r, name, || format!("{name}. {bytes} bytes. {status}."));
+    readout(ui, r, ("estimate", name), || {
+        format!("{name}. {bytes} bytes. {status}.")
+    });
 }
 
 fn guidance(q: CompactEstimate) -> String {
@@ -130,6 +132,11 @@ fn guidance(q: CompactEstimate) -> String {
         return format!("Start live exceeds the {max} MiB maximum. {step}");
     }
     if !q.fits_with_reports() {
+        if solve == live {
+            return format!(
+                "Set Memory to at least {solve} MiB for either option, or narrow the ranges."
+            );
+        }
         return format!(
             "Set Memory to at least {solve} MiB for Solve spot or Run guarded, or {live} MiB for Start live."
         );
@@ -305,7 +312,8 @@ impl Quote {
         };
         let area = rect(r.left(), r.top() + 444., 720., 45.);
         let text = format!(
-            "This budget covers solver data. The app, allocator and system can need more memory.\n{note}"
+            "Solver budget up to {} MiB. The app, allocator and system can need more memory.\n{note}",
+            Limits::COMPACT_MIB
         );
         paragraph(ui, area, &text, MUTED);
         readout(ui, area, "solver budget", || text.clone());

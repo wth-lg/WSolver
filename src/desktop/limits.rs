@@ -290,12 +290,13 @@ impl Draft {
         ) {
             *self = Limits::default().into();
         }
-        let mut changed = choices(
+        let switched = choices(
             ui,
             rect(x + 205., y, 296., 32.),
             &mut self.compact,
             &[(false, "Native"), (true, "Compact solver")],
         );
+        let mut changed = switched;
         let compact = self.compact;
         if let Some(threads) = self.threads {
             heading(
@@ -330,10 +331,6 @@ impl Draft {
         }
         let ceiling = Limits::memory_ceiling(compact);
         let memory = format!("Memory  ·  1–{ceiling} MiB");
-        let memory_id = ui.make_persistent_id(memory.as_str());
-        if changed && self.memory.trim().parse::<u32>().is_ok_and(|m| m > ceiling) {
-            ui.memory_mut(|m| m.request_focus(memory_id));
-        }
         for (i, (title, value)) in [
             ("Iterations  ·  1–100,000", &mut self.iterations),
             ("Time  ·  1–60 seconds", &mut self.seconds),
@@ -356,17 +353,27 @@ impl Draft {
                     });
             }
         }
-        label(
-            ui,
-            pos2(x, y + 152.),
-            if compact {
-                "Time includes setup. The gap measures the average strategy at the last completed check."
-            } else {
-                "Time is checked after each iteration. Estimates, setup and reporting can add time."
-            },
-            14.,
-            MUTED,
-        );
+        let expanded = self.memory.len() <= fields::INLINE_BYTES
+            && self
+                .memory
+                .trim()
+                .parse::<u32>()
+                .is_ok_and(|m| m > Limits::STANDARD_MIB);
+        if switched && !compact && expanded {
+            let id = ui.make_persistent_id(memory.as_str());
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let note = if compact && expanded {
+            "Time includes setup. The app, allocator and system can need more than the solver budget."
+        } else if compact {
+            "Time includes setup. The gap measures the average strategy at the last completed check."
+        } else {
+            "Time is checked after each iteration. Estimates, setup and reporting can add time."
+        };
+        label(ui, pos2(x, y + 152.), note, 14., MUTED);
+        readout(ui, rect(x, y + 140., r.width(), 24.), "budget note", || {
+            note.into()
+        });
 
         let col = x + 370.;
         heading(
