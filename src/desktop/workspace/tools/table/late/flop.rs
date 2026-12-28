@@ -1,6 +1,9 @@
 //! Follow an illustrated hand from the preflop grid onto one concrete flop.
+mod cards;
 mod walk;
 use super::*;
+use cards::Edit;
+pub(super) use cards::Editor;
 use chart::{rate, signed};
 use late::{Runouts, flop::Price};
 use wsolver::table::streets::Node;
@@ -29,9 +32,8 @@ fn example(hand: [u8; 2]) -> [u8; 3] {
 
 impl Study {
     pub fn start_flop(&mut self, node: usize) {
-        let policy = self.policy.clone();
         let last = self.current().seat + 3;
-        let next = policy.tree().node(node).unwrap();
+        let next = self.policy.tree().node(node).unwrap();
         let shown = chart::hand(self.selected);
         let (seat, hand) = if next.live_mask() & (1 << last) != 0 {
             (last, shown)
@@ -43,13 +45,39 @@ impl Study {
                 .unwrap();
             (next.actor().unwrap(), suited)
         };
+        self.apply_cards(node, seat, hand, example(hand));
+    }
+
+    fn apply_cards(&mut self, node: usize, seat: usize, hand: [u8; 2], flop: [u8; 3]) {
+        let policy = self.policy.clone();
+        self.past.clear();
         self.flop = Screen::launch(move |flag| {
-            let cards = Runouts::new(hand, example(hand), 4, flag)?.ok_or("Stopped.")?;
+            let cards = Runouts::new(hand, flop, 4, flag)?.ok_or("Stopped.")?;
             Play::priced(&policy, node, seat, Arc::new(cards), flag)
         });
     }
 
-    pub fn show_flop(&mut self, ui: &Ui, row: Rect, r: Rect, gap: f32, focus: &mut bool) -> bool {
+    pub fn show_flop(
+        &mut self,
+        ui: &mut Ui,
+        row: Rect,
+        r: Rect,
+        gap: f32,
+        focus: &mut bool,
+    ) -> bool {
+        if let Some(edit) = &mut self.editor {
+            let node = edit.node;
+            if let Some(change) = edit.show(ui, row, r, self.policy.tree().node(node).unwrap()) {
+                let seat = edit.seat;
+                self.editor = None;
+                if let Edit::Start([h, k, a, b, c]) = change {
+                    self.apply_cards(node, seat, [h, k], [a, b, c]);
+                }
+                *focus = true;
+                ui.ctx().request_discard("Finish editing flop cards");
+            }
+            return false;
+        }
         if self.flop.running(
             ui,
             row,
@@ -124,21 +152,39 @@ impl Study {
         panel(ui, detail);
         let node = self.policy.tree().node(view.node).unwrap();
         let b = detail.shrink(21.);
+        let start = self.past.first().unwrap_or(view);
+        let origin = self.policy.tree().node(start.node).unwrap();
+        let from = if origin.live_mask() & (1 << (spot.seat + 3)) == 0 {
+            spot.seat + 3
+        } else {
+            view.seat
+        };
         if let Some(i) = view.chosen {
             let end = node.choices().nth(i).unwrap().1;
-            view.table(ui, left.shrink(18.), end, spot.seat + 3);
+            view.table(ui, left.shrink(18.), end, from);
             if view.finish(ui, b, end, i) {
                 self.back_flop(true);
                 *focus = true;
                 ui.ctx().request_discard("Replay the flop");
+                return false;
             }
         } else {
-            view.table(ui, left.shrink(18.), node, spot.seat + 3);
+            view.table(ui, left.shrink(18.), node, from);
             if let Some(i) = view.choices(ui, b, node) {
                 self.follow(i);
                 *focus = true;
                 ui.ctx().request_discard("See the next flop move");
+                return false;
             }
+        }
+        if button(
+            ui,
+            rect(left.right() - 151., left.top() + 29., 123., 36.),
+            "Change cards",
+            None,
+        ) {
+            self.editor = Some(Editor::new(start));
+            ui.ctx().request_discard("Choose player and cards");
         }
         false
     }
@@ -166,7 +212,7 @@ impl Play {
             card(ui, rect(x, felt.center().y - 0.5 * h - 11., w, h), c);
             x += w + 9.;
         }
-        let mut spoken = format!("Example flop {}. {pot}. ", card_names(&self.cards.flop()));
+        let mut spoken = format!("Flop {}. {pot}. ", card_names(&self.cards.flop()));
         let step = (felt.width() - 28.) / 3.;
         for seat in 3..6 {
             let x = felt.left() + 14. + step * (seat - 3) as f32;

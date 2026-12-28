@@ -33,6 +33,7 @@ struct Study {
     practice: Screen<drill::Round>,
     flop: Screen<flop::Play>,
     past: Vec<flop::Play>,
+    editor: Option<flop::Editor>,
     selected: usize,
     spots: Vec<Spot>,
     node: usize,
@@ -70,6 +71,7 @@ impl Study {
             practice: Screen::First,
             flop: Screen::First,
             past: Vec::new(),
+            editor: None,
             selected: 13,
         })
     }
