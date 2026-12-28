@@ -1,4 +1,5 @@
 pub mod menus;
+pub(super) mod receive;
 
 use chop_solver::{
     cards::{Card, parse_board, rank, rank_char, suit},

@@ -28,6 +28,18 @@ pub(super) fn hand_grid(ui: &Ui, r: Rect, node: &Decision, selected: usize) -> O
         grid.request_focus();
     }
     let preview = preview(ui, &grid, node, selected, hovered);
+    grid.widget_info(|| {
+        let cell = preview.unwrap_or(selected);
+        WidgetInfo::labeled(
+            Role::Button,
+            true,
+            format!(
+                "Hand grid. {}. Live hands, {}. Arrows browse. Return selects a class.",
+                chooser::name(cell),
+                node.cells[cell].indices.len()
+            ),
+        )
+    });
     let actions: Vec<_> = node
         .actions
         .iter()
@@ -173,7 +185,7 @@ fn arrow(ui: &Ui) -> Option<i32> {
     })
 }
 
-fn percent(p: f64) -> String {
+pub(super) fn percent(p: f64) -> String {
     if p > 0. && p < 0.0001 {
         "<0.01%".into()
     } else if p < 1. - 1e-12 && p > 0.9999 {

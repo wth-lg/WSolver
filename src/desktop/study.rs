@@ -1,4 +1,5 @@
 mod breakdown;
+mod chooser;
 mod compare;
 mod deal;
 mod ev_map;
@@ -41,6 +42,7 @@ pub struct Session {
     tree: Option<tree::Browser>,
     lesson: Option<&'static Lesson>,
     selected: usize,
+    chooser: chooser::Chooser,
     show_table: bool,
     pub(super) setup_open: Option<bool>,
     practice: Practice,
@@ -61,6 +63,7 @@ impl Session {
             node,
             tree: None,
             lesson,
+            chooser: Default::default(),
             show_table: lesson.is_some(),
             setup_open: None,
             selected,
@@ -133,6 +136,7 @@ impl Session {
     }
 
     pub fn toggle(&mut self) {
+        self.chooser = Default::default();
         self.tree = None;
         self.ev_map = None;
         self.breakdown = None;
@@ -141,7 +145,7 @@ impl Session {
         self.practice.toggle(&self.study.decisions[self.node]);
     }
 
-    pub fn show(&mut self, ui: &Ui, main: Rect, gap: f32, reporting: bool) {
+    pub fn show(&mut self, ui: &mut Ui, main: Rect, gap: f32, reporting: bool) {
         if self.practicing() {
             self.practice.show(ui, main, &self.study, self.node);
             return;
@@ -161,6 +165,7 @@ impl Session {
             self.breakdown = None;
             self.comparison = None;
             self.explanation = None;
+            self.chooser = Default::default();
             self.node = index;
             self.selected = self.current().example();
             ui.ctx().request_discard("Changed decision");
@@ -204,8 +209,9 @@ impl Session {
         {
             self.ev_map = Some(ev_map::Map::new(self.selected));
         }
+        let hands = &self.chooser.controls(ui);
         table::controls(
-            ui,
+            hands,
             matrix,
             &mut self.show_table,
             &mut self.selected,
@@ -214,7 +220,7 @@ impl Session {
         );
         let body = matrix.with_min_y(matrix.top() + 42.);
         if !self.show_table
-            && let Some(index) = hand_grid(ui, body, node, node.hands[self.selected].cell())
+            && let Some(index) = hand_grid(hands, body, node, node.hands[self.selected].cell())
         {
             self.selected = index;
         }
@@ -224,8 +230,20 @@ impl Session {
             node,
             focused,
         );
+        if reporting {
+            heading(
+                ui,
+                detail.left_top() + vec2(18., 32.),
+                "Hand detail",
+                20.,
+                TEXT,
+            );
+        } else {
+            self.chooser
+                .show(hands, detail.shrink(18.), node, &mut self.selected);
+        }
         let (note, space) = details(
-            ui,
+            hands,
             detail.shrink(18.),
             node,
             &mut self.selected,
@@ -236,6 +254,8 @@ impl Session {
         }
         if self.show_table {
             table::draw(ui, body, self);
+        } else {
+            table::hand_readout(hands, detail, self);
         }
         if reporting {
             if self.picker.is_none() {
@@ -511,7 +531,6 @@ fn details(
         combo(ui, cr, node.hands[*index].cards);
     }
     let hand = &node.hands[*selected];
-    heading(ui, pos2(x, y + 14.), "Hand detail", 20., TEXT);
     let h = if compact || r.width() < 275. {
         70.
     } else {
@@ -533,7 +552,7 @@ fn details(
     let share = ui.painter().text(
         pos2(meta, y + 47. + h * 0.72),
         Align2::LEFT_CENTER,
-        format!("Deal share  {}", reach(hand.deal_share)),
+        format!("Deal share  {}", grid::percent(hand.deal_share)),
         FontId::proportional(13.),
         MUTED,
     );
