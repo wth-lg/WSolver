@@ -1,3 +1,5 @@
+mod suggest;
+
 use super::{Data, filters::texture};
 use crate::desktop::paint::*;
 use chop_solver::cards::Card;
@@ -9,6 +11,8 @@ pub(super) struct List {
     pub selected: Vec<usize>,
     review: bool,
     reset_scroll: bool,
+    preview: Option<Vec<usize>>,
+    undo: Vec<usize>,
 }
 
 pub(super) fn percent(p: f64) -> String {
@@ -25,6 +29,8 @@ pub(super) fn percent(p: f64) -> String {
 
 impl List {
     pub fn browse(&mut self) {
+        self.preview = None;
+        self.undo.clear();
         self.review = false;
         self.reset_scroll = true;
     }
@@ -52,13 +58,16 @@ impl List {
             self.review = true;
             self.reset_scroll = true;
         }
+        self.suggest(ui, rect(p.x + 265., p.y, 131., 34.), data, mass);
         let at = pos2(end - 76., p.y + 17.);
         right(ui, at, format!("{picked} selected"), 14., MINT);
         if count > 0 && button(ui, rect(end - 64., p.y, 64., 34.), "Clear", None) {
             self.selected.clear();
+            self.undo.clear();
             ui.ctx().request_discard("Clear selected flops");
         }
 
+        self.footer(ui, inner);
         let hits = &data.hits;
         let (ids, coverage, blocked) = if self.review {
             (
@@ -173,6 +182,7 @@ impl List {
             }
         });
         if let Some(id) = toggle {
+            self.undo.clear();
             if let Some(i) = self.selected.iter().position(|&v| v == id) {
                 self.selected.remove(i);
             } else {
