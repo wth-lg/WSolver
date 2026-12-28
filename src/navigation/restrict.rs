@@ -181,6 +181,24 @@ impl Tree {
 }
 
 impl<'a> Restricted<'a> {
+    // A comparison can shorten one operation's clock without rebinding edits
+    // to a different tree. No result can borrow the temporary spot.
+    pub(crate) fn with_time_limit<T>(
+        self,
+        seconds: f64,
+        run: impl FnOnce(Restricted<'_>) -> T,
+    ) -> T {
+        let mut spot = self.projection.source.clone();
+        spot.max_seconds = Some(seconds.min(spot.max_seconds.unwrap_or(60.)));
+        run(Restricted {
+            projection: Projection {
+                source: &spot,
+                ..self.projection
+            },
+            ..self
+        })
+    }
+
     /// Explicit cuts in original decision and column order.
     pub fn removed(&self) -> &[Removal<'a>] {
         &self.removed
