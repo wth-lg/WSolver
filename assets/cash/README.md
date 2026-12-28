@@ -9,6 +9,13 @@ The index’s `wsolver` field names the generator package, 0.27.0. That release
 shipped without these assets. Choose **Ready cash** on **Home** or in
 **Library** to [open a built-in study](../../docs/local-tools.md#ready-cash).
 
+[Practice facing a bet](../../docs/local-tools.md#practice-facing-a-bet) uses
+the four stored flops for the pot you choose. [Study another flop](../../docs/local-tools.md#study-another-flop)
+uses the chart to weight hands on five possible preflop lines. Only the
+two lines and exact flop orders in the index have stored flop results.
+See [Stock and DCFR+ on Ready cash](../../docs/cash-methods.md) for timings
+on these games.
+
 ## Reading the decisions
 
 Both players start with 20 bb before the button posts 0.5 bb and the big

@@ -16,10 +16,11 @@ Practice history stays in memory by default. To keep up to 200 answers,
 open **Practice → History**. Choose **Save on Mac** for summaries or
 **Save details** to include the line and action values.
 [Check what gets saved](docs/local-tools.md#save-practice-history)
-before confirming. Range scores stay in memory.
+before confirming. Details let you [retry eligible river mistakes](docs/local-tools.md#retry-saved)
+after reopening. Range scores stay in memory.
 
-This guide covers 0.29.0. Each ZIP includes its own guide. If you saved
-[live progress](docs/local-tools.md#save-live-progress) in 0.28, keep that
+This guide covers 0.30.0. Each ZIP includes its own guide. If you saved
+[live progress](docs/local-tools.md#save-live-progress) in 0.29, keep that
 app in a separate folder before updating. Resuming requires the same build.
 
 ## Mac quick start
@@ -50,13 +51,18 @@ use a different river.
 [New solve](docs/local-tools.md#local-tools) lets you set up a hand.
 Use **Continue draft** to return to an unsolved Study.
 
-## Practice a solved hand
+## Face a flop bet
 
-Choose **Ready cash** on **Home** or in **Library** to explore
-[12 solved hands](docs/local-tools.md#ready-cash). Try **Raised pot → Ace high**.
-Save any work you want to keep. **Open in Study** replaces the current spot.
-Choose **Practice this decision → Drill → This decision → 5 → Start drill**.
-You play the big blind on the flop. Check or bet 2.5 bb into 5 bb.
+On **Home** or in **Library**, choose **Ready cash → Raised pot**.
+Choose [Practice facing a bet](docs/local-tools.md#practice-facing-a-bet).
+You’re on the button. Call 2.5 bb into 7.5 bb or fold? Press **1** to
+fold or **2** to call, then choose **Next flop**. After four flops,
+choose **See recap**. Your Study stays intact.
+
+Want to choose the cards? In **Ready cash**, [Study another flop](docs/local-tools.md#study-another-flop)
+pairs one of five preflop lines with your flop. Check the preview before
+replacing Study. A matching line and exact flop open a stored result.
+Other combinations open as editable drafts.
 
 To keep a favorite, [save the solution](docs/local-tools.md#drill-a-saved-decision)
 and choose **Library → Saved solutions → Pin for practice**.
@@ -80,7 +86,8 @@ diamonds and green clubs this session.
 - In **Study → What if?**, [play against a player who never bluffs](docs/local-tools.md#play-against-these-rules).
   Compare the result of one deal with the average value of your choice.
 - In **Tools → Table → [Blinds to flop](docs/local-tools.md#blinds-to-flop)**,
-  see how a bet and call change the odds of the next card.
+  see how a bet and call change the odds of the next card. Try the
+  [Rare flop challenge](docs/local-tools.md#rare-flop-challenge) with pocket nines.
 - In **Tools → Preflop → [Heads-up charts](docs/local-tools.md#read-a-heads-up-chart)**,
   [practice facing a shove](docs/local-tools.md#practice-a-preflop-decision)
   or choose **12 bb → Limp → Check**. [Study a flop](docs/local-tools.md#study-a-flop-from-a-chart)
@@ -93,8 +100,7 @@ diamonds and green clubs this session.
 - In a live **Compact solver → Stock** run, [Save progress](docs/local-tools.md#save-live-progress)
   lets you continue training on this Mac with the same app build.
 - [Inspect a live strategy](docs/local-tools.md#inspect-a-live-strategy) from
-  turn to river, [refine it](docs/local-tools.md#refine-a-live-solve) or
-  [compare a call across cards](docs/local-tools.md#compare-one-decision-across-cards).
+  turn to river and [compare two rivers for one hand](docs/local-tools.md#compare-two-live-rivers).
 - [Review a whole hand](docs/local-tools.md#review-a-whole-hand). Preflop,
   **Paid now** shows the cash added on one move. **Results** shows the
   hand’s net outcome. **Grade decision** estimates the cost of a postflop
@@ -109,9 +115,8 @@ diamonds and green clubs this session.
   see why a fold makes a king-high flop more likely in a three-player game.
 - [Try the Blocker demo](docs/local-tools.md#compare-two-rivers). Why does
   the chance of the ace of clubs change after a bet and a call?
-- Which turn bet can you drop? In **Tools → Solver lab → Compare sizes**,
-  try [Simplify sizes](docs/local-tools.md#simplify-sizes) from both seats.
-  To remove just one raise, use [Edit lines](docs/local-tools.md#edit-lines).
+- Which river bets can you drop? In **Tools → Solver lab → Edit lines**,
+  [try fewer sizes](docs/local-tools.md#try-fewer-sizes-here) with a limit on EV loss.
 - In **Tools → Push / fold → Bounties**, try the
   [KO example](docs/local-tools.md#call-with-ace-king). Does ace-king call
   against queens?
@@ -125,14 +130,8 @@ diamonds and green clubs this session.
   where the more frequent action costs over 5 bb.
 - [Call for chips or fold for prizes?](docs/local-tools.md#compare-a-holdem-river-call)
   Try **Tools → Tournament ICM → Hold’em** or [bring the queens lesson](docs/local-tools.md#fund-a-study-spot).
-- Choose **Library → Flop reports → Compare → Run comparison** with the
-  default picks. Choose **Next** twice, then [Practice line](docs/local-tools.md#practice-a-flop-line)
-  **→ 5 deals** to face a shove. Press **Esc** to return to the report.
-  [Inspect a flop](docs/local-tools.md#inspect-one-flop) to see how much
-  it counts or [suggest boards](docs/local-tools.md#suggest-boards).
-  [Save report…](docs/local-tools.md#continue-a-saved-flop-report) keeps your work.
-  Reopen it to **Continue pending**, **Retry misses** or
-  [compare two saved reports](docs/local-tools.md#compare-two-saved-flop-reports).
+- In **Library → Flop reports**, [practice a flop line](docs/local-tools.md#practice-a-flop-line)
+  or [compare two saved reports](docs/local-tools.md#compare-two-saved-flop-reports).
 - [Price a knockout](docs/local-tools.md#price-a-knockout) in
   **Tools → Tournament ICM → Bounties**. How much pays out right away?
 - In [Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees),
@@ -148,9 +147,8 @@ You can also [try queens against a player who never bluffs](docs/local-tools.md#
 [try two training methods](docs/local-tools.md#compare-training-methods).
 To [find a task](docs/local-tools.md#find-a-task), press **Command-K**.
 
-Why does Compact start with Stock? The [SAP study](docs/sap-study.md)
-found that the trial predictor never beat Stock on round count across
-24 new spots. [Download the study data](https://github.com/wth-lg/WSolver/releases/download/v0.20.0/WSolver-SAP-study.zip).
+Compact starts with Stock. See [how Stock and DCFR+ compared on Ready cash](docs/cash-methods.md)
+or read the [SAP study](docs/sap-study.md) and [download its data](https://github.com/wth-lg/WSolver/releases/download/v0.20.0/WSolver-SAP-study.zip).
 
 ## Build from source
 
@@ -162,7 +160,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.29.0, build 33).
+The script builds and verifies `target/WSolver.app` (0.30.0, build 34).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

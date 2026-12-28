@@ -1,5 +1,9 @@
 mod compare;
 mod decision;
+mod report;
+
+pub(super) use report::Report;
+pub(super) const REPORT: &str = "Line report";
 
 pub(super) const COMPARE: &str = "Compare two rivers";
 
@@ -41,7 +45,7 @@ fn child(ui: &mut Ui, r: Rect, key: &str) -> Ui {
 }
 
 impl Inspector {
-    pub(super) fn show(&self, ui: &mut Ui) -> Option<Move> {
+    pub(super) fn show(&mut self, ui: &mut Ui) -> Option<Move> {
         let area = ui.max_rect();
         ui.painter().rect_filled(area, 0, BG);
         let r = area.shrink(20.);
@@ -56,18 +60,24 @@ impl Inspector {
             self.revision.iterations(),
             super::super::view::percent(self.gap)
         );
-        heading(ui, pos2(x, y + 13.), "Inspect live strategy", 25., TEXT);
+        let reporting = self.report.is_some();
+        let title = if reporting {
+            REPORT
+        } else {
+            "Inspect live strategy"
+        };
+        heading(ui, pos2(x, y + 13.), title, 25., TEXT);
         label(
             ui,
             pos2(x, y + 41.),
             &info,
-            14.,
+            if self.provisional { 13. } else { 14. },
             if self.provisional { GOLD } else { MINT },
         );
-        readout(ui, rect(x, y, 470., 54.), "inspection status", || {
-            format!("Inspect live strategy. {info}")
+        readout(ui, rect(x, y, 360., 54.), "inspection status", || {
+            format!("{title}. {info}")
         });
-        let comparing = self.comparison.is_some();
+        let comparing = self.comparison.is_some() || reporting;
         let back = if comparing {
             "Back to line"
         } else {
@@ -93,7 +103,9 @@ impl Inspector {
         right(
             ui,
             pos2(r.right(), y + 55.),
-            if comparing {
+            if reporting {
+                "Esc returns to your decision"
+            } else if comparing {
                 "Esc returns to the first river"
             } else if self.line.is_empty() {
                 "Esc returns to Study"
@@ -128,7 +140,12 @@ impl Inspector {
             }
             return None;
         };
-        ledger(ui, rect(x, y + 64., r.width(), 100.), p, comparing);
+        ledger(
+            ui,
+            rect(x, y + 64., r.width(), 100.),
+            p,
+            self.comparison.is_some(),
+        );
         let lower = r.with_min_y(y + 178.);
         let history = lower.with_max_x(x + 226.);
         let main = lower.with_min_x(history.right() + 14.);
@@ -141,15 +158,37 @@ impl Inspector {
                 if let Some(compare) = &self.comparison {
                     return compare.show(ui, body, p, d, self.selected?);
                 }
-                if p.board.len() == 5
-                    && self
-                        .line
-                        .iter()
-                        .filter(|step| matches!(step, Step::Deal(_)))
-                        .count()
-                        == 1
-                    && !matches!(self.prices, Some(Load::Waiting(_)))
-                    && d.hands().len() > 0
+                if let Some(report) = &mut self.report {
+                    report.show(ui, body, p, d, d.hands().nth(self.selected?)?.0.cards);
+                    return None;
+                }
+                let deals = self
+                    .line
+                    .iter()
+                    .filter(|s| matches!(s, Step::Deal(_)))
+                    .count();
+                let available =
+                    !matches!(self.prices, Some(Load::Waiting(_))) && d.hands().len() > 0;
+                let pair = p.board.len() == 5 && deals == 1;
+                if self.unlocked
+                    && available
+                    && deals > 0
+                    && button(
+                        ui,
+                        rect(
+                            r.right() - if pair { 610. } else { 412. },
+                            y + 4.,
+                            122.,
+                            40.,
+                        ),
+                        REPORT,
+                        Some(BLUE),
+                    )
+                {
+                    return Some(Move::Report(*p.board.last()?));
+                }
+                if pair
+                    && available
                     && button(
                         ui,
                         rect(r.right() - 476., y + 4., 186., 40.),
@@ -206,7 +245,9 @@ impl Inspector {
         } else {
             chance(p.probability)
         };
-        if comparing {
+        if self.report.is_some() {
+            sidebar.label(RichText::new("Original line").color(MINT));
+        } else if comparing {
             sidebar.label(RichText::new("Same moves on both rivers").color(MINT));
         } else {
             sidebar.label(RichText::new(format!("{probability} chance")).color(MINT));
@@ -259,7 +300,9 @@ impl Inspector {
                     }
                 }
             });
-        let note = if comparing {
+        let note = if self.report.is_some() {
+            "Only the last card changes. Earlier moves use the live mix, including any equal fallback."
+        } else if comparing {
             "Both rivers use the same measured strategy. Back to line restores the first river."
         } else {
             "Chance includes each move and exact deal. Picking a hand leaves both ranges in play."
