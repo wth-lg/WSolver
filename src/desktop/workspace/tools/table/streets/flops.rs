@@ -7,13 +7,51 @@ use wsolver::table::{
     streets::Postflop,
 };
 
-pub(super) struct Flop {
-    pub cards: [Card; 3],
-    pub key: [Card; 3],
+// One entry per distinct public prefix, in input order. Only the flop
+// is sorted for matching. Keep its first spelling on the felt.
+pub(super) struct Prefix {
+    pub cards: Vec<Card>,
+    pub key: Vec<Card>,
     pub name: String,
 }
 
+impl Prefix {
+    pub fn street(&self) -> &'static str {
+        match self.key.len() {
+            3 => "Flop",
+            4 => "Turn",
+            _ => "River",
+        }
+    }
+
+    pub fn dealt(&self) -> &[Card] {
+        if self.cards.len() == 3 {
+            &self.cards
+        } else {
+            &self.cards[self.cards.len() - 1..]
+        }
+    }
+}
+
+fn add_prefixes(prefixes: &mut Vec<Prefix>, mut cards: Vec<Card>) {
+    let mut key = cards.clone();
+    key[..3].sort_unstable();
+    for len in 3..=key.len() {
+        if let Some(old) = prefixes.iter().find(|p| p.key == key[..len]) {
+            cards[..len].copy_from_slice(&old.cards);
+            continue;
+        }
+        let first = if len == 3 { 0 } else { len - 1 };
+        prefixes.push(Prefix {
+            cards: cards[..len].to_vec(),
+            key: key[..len].to_vec(),
+            name: cards[first..len].iter().map(|&c| card_name(c)).collect(),
+        });
+    }
+}
+
 pub(super) struct Chance {
+    pub index: usize,
     pub before: String,
     pub now: String,
     pub available: bool,
@@ -24,39 +62,50 @@ pub(super) fn build(
     post: &Postflop,
     ranges: &[String],
     text: &str,
+    paths: bool,
     threads: usize,
     cancel: &AtomicBool,
-) -> Result<(Tree, Vec<Scenario>, Vec<Flop>), String> {
+) -> Result<(Tree, Vec<Scenario>, Vec<Prefix>), String> {
     if text.len() > 128 || text.split(',').count() > 3 {
-        return Err("Use 1–3 flops in up to 128 characters, like 7c6d2h, KhTd4d:2.".into());
+        return Err("Use 1–3 boards in up to 128 bytes. Separate them with commas.".into());
     }
-    let mut flops = Vec::new();
+    let mut prefixes = Vec::new();
     let mut boards = Vec::new();
+    let (width, help) = if paths {
+        (
+            5,
+            "Each path needs five different cards in order, like 2c6d8h7sJd:2. Use commas between paths.",
+        )
+    } else {
+        (
+            3,
+            "Give each flop three different cards, like 7c6d2h. For five cards, choose Selected paths.",
+        )
+    };
     for item in text.split(',') {
         let (board, weight) = item.split_once(':').unwrap_or((item, "1"));
-        let cards: [Card; 3] = parse_board(board.trim())
+        let cards = parse_board(board.trim())
             .ok()
-            .and_then(|c| c.try_into().ok())
-            .ok_or("Give each flop three distinct cards, like 7c6d2h. Use commas between flops.")?;
+            .filter(|c| c.len() == width)
+            .ok_or(help)?;
         let weight = weight
             .trim()
             .parse::<f32>()
             .ok()
             .filter(|v| v.is_finite() && *v > 0.)
-            .ok_or("Give each flop a positive weight, like 7c6d2h:2, or leave the weight out.")?;
-        let mut key = cards;
-        key.sort_unstable();
-        flops.push(Flop {
-            cards,
-            key,
-            name: cards.map(card_name).join(""),
-        });
+            .ok_or("Use a positive weight after the colon or omit it for weight 1.")?;
+        add_prefixes(&mut prefixes, cards);
         boards.push((board.trim(), weight));
     }
     let ranges = ranges.iter().map(String::as_str).collect::<Vec<_>>();
     let count = estimate(&ranges, &boards)?.candidates;
     // Include even blocked tuples before enumeration. Each displayed step
     // retains one f64 per deal for Back, at most 256 KiB at this limit.
+    if paths && count > 4096 {
+        return Err(format!(
+            "{count} possible deals exceed 4,096 before blockers. Use fewer paths or exact hands like AsAd."
+        ));
+    }
     if count > 32768 {
         return Err(format!(
             "{count} possible deals exceed 32,768 before blockers. Use fewer flops or exact hands like AsAd instead of AA."
@@ -64,30 +113,45 @@ pub(super) fn build(
     }
     let tree = Tree::new(game, post, 5000)?;
     let deals = exact(&ranges, &boards, threads, cancel)
-        .map_err(|e| format!("{e} Check for cards shared between hands or flops."))?
+        .map_err(|e| format!("{e} Check for cards shared between hands or the board."))?
         .ok_or("Stopped")?;
-    Ok((tree, deals, flops))
+    Ok((tree, deals, prefixes))
 }
 
-// Match the dealer's sorted key, keeping the user's order on screen.
-// Sum each world's chance once, including hands that already folded.
-pub(super) fn chances(flops: &[Flop], deals: &[Scenario], mass: &[f64]) -> Vec<Chance> {
+// Compare the same siblings twice. The prior conditions only on the
+// visible board, while mass also includes every action, including folds.
+pub(super) fn chances(
+    prefixes: &[Prefix],
+    parent: Option<usize>,
+    deals: &[Scenario],
+    mass: &[f64],
+) -> Vec<Chance> {
+    let visible = parent.map_or(&[][..], |i| prefixes[i].key.as_slice());
+    let len = (visible.len() + 1).max(3);
     let mut prior = [0.; 3];
     let mut line = [0.; 3];
-    for (s, &p) in deals.iter().zip(mass) {
-        let i = flops
-            .iter()
-            .position(|f| f.key == s.board(Street::Flop))
-            .unwrap();
-        prior[i] += s.probability;
-        line[i] += p;
+    let siblings: Vec<_> = prefixes
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.key.len() == len && p.key.starts_with(visible))
+        .collect();
+    for (i, (_, prefix)) in siblings.iter().enumerate() {
+        for (s, &p) in deals.iter().zip(mass) {
+            if s.board(Street::River).starts_with(&prefix.key) {
+                prior[i] += s.probability;
+                line[i] += p;
+            }
+        }
     }
     let display = |weights: &[f64; 3], i: usize| {
         let multiple = weights.iter().filter(|&&v| v > 0.).nth(1).is_some();
         chance(weights[i], weights.iter().sum(), multiple)
     };
-    (0..flops.len())
-        .map(|i| Chance {
+    siblings
+        .into_iter()
+        .enumerate()
+        .map(|(i, (index, _))| Chance {
+            index,
             before: display(&prior, i),
             now: display(&line, i),
             available: line[i] > 0.,
