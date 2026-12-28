@@ -190,17 +190,15 @@ impl Review {
             return Err("The recorded hand has no valid reach.");
         }
         let blind = self.blind_cents as f64;
-        // Review prices start as whole cents. Verify the division and the
-        // solver's strict half-cent bound before comparing any f32 totals.
-        let fits = |bb: f64, model: f32| (bb - f64::from(model)).abs() * blind < 0.5;
+        // Subtract the original cents before rounding the product. Comparing
+        // in big blinds first can move a half-cent tie inside the bound.
+        let fits =
+            |cents: i64, model: f32| f64::from(model).mul_add(blind, -(cents as f64)).abs() < 0.5;
         let cents = |bb: f64| {
-            let value = (bb * blind).round();
-            if value >= 0.
-                && value < (1u64 << 53) as f64
-                && value / blind == bb
-                && fits(bb, bb as f32)
+            let value = (bb * blind).round() as i64;
+            if (0..1 << 53).contains(&value) && value as f64 / blind == bb && fits(value, bb as f32)
             {
-                Ok(value as i64)
+                Ok(value)
             } else {
                 Err("A cash amount loses precision in the model.")
             }
@@ -212,10 +210,12 @@ impl Review {
         for (i, s) in self.line.iter().chain([&self.observed]).enumerate() {
             let p = s.actor as usize;
             let to = cents(s.to_bb)?;
+            let amount = to - paid[p];
+            let call = paid[1 - p] - paid[p];
             if to > stack
-                || cents(s.amount_bb)? != to - paid[p]
-                || cents(s.to_call_bb)? != paid[1 - p] - paid[p]
-                || s.kind == Kind::Raise && to - paid[1 - p] < paid[1 - p] - paid[p]
+                || cents(s.amount_bb)? != amount
+                || cents(s.to_call_bb)? != call
+                || s.kind == Kind::Raise && to - paid[1 - p] < call
             {
                 return Err("The recorded payment or call price disagrees with the line.");
             }
@@ -223,7 +223,7 @@ impl Review {
             let own = model[p];
             // Subtracting independently rounded totals can move a whole
             // cent even when each total passes the precision check.
-            if !fits(s.amount_bb, s.to_bb as f32 - own) || !fits(s.to_call_bb, model[1 - p] - own) {
+            if !fits(amount, s.to_bb as f32 - own) || !fits(call, model[1 - p] - own) {
                 return Err("The modeled payment loses cash precision.");
             }
             let action = Action {
@@ -231,19 +231,15 @@ impl Review {
                 amount: s.to_bb as f32,
             };
             if i == self.line.len() {
-                if !fits(self.pot_before, self.start_pot as f32 + model[0] + model[1])
-                    || (0..2).any(|j| {
-                        !fits(
-                            (stack - paid[j]) as f64 / blind,
-                            self.stack as f32 - model[j],
-                        )
-                    })
+                let before = cents(self.pot_before)?;
+                if !fits(before, self.start_pot as f32 + model[0] + model[1])
+                    || (0..2).any(|j| !fits(stack - paid[j], self.stack as f32 - model[j]))
                 {
                     return Err("The modeled pot or stack loses cash precision.");
                 }
                 if s.actor != d.actor
                     || d.prices[d.original].action != action
-                    || cents(self.pot_before)? != pot + paid[0] + paid[1]
+                    || before != pot + paid[0] + paid[1]
                 {
                     return Err(
                         "The recorded choice, seat or pot does not match the priced decision.",

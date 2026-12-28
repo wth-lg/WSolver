@@ -1,4 +1,6 @@
-use super::super::report::{MAX_CARDS, Row};
+mod grid;
+
+use super::super::report::{MAX_CARDS, Mix, Row, deck};
 use super::*;
 
 pub(in super::super) struct Report {
@@ -6,6 +8,7 @@ pub(in super::super) struct Report {
     pub(in super::super) load: Option<Load<Vec<Row>>>,
     exact: bool,
     first: usize,
+    grid: Option<grid::Grid>,
 }
 
 impl Report {
@@ -15,6 +18,7 @@ impl Report {
             load: None,
             exact: false,
             first: 0,
+            grid: None,
         }
     }
 
@@ -24,6 +28,9 @@ impl Report {
         let title = format!("{street}   ·   {} to act", SEAT[d.player]);
         heading(ui, pos2(x, y + 20.), &title, 19., TEXT);
         readout(ui, rect(x, y, 202., 40.), "line actor", || title.clone());
+        if self.grid.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H)) {
+            self.exact = !self.exact;
+        }
         for (i, name) in ["Range", "This hand"].into_iter().enumerate() {
             let selected = self.exact == (i == 1);
             let b = keyed_button(
@@ -62,6 +69,9 @@ impl Report {
         {
             b.request_focus();
             self.load = if self.load.is_some() {
+                if let Some(grid) = self.grid.take() {
+                    self.cards = grid.saved;
+                }
                 None
             } else {
                 Some(Load::Waiting(None))
@@ -80,7 +90,16 @@ impl Report {
             ),
             Some(Load::Done(Err(e))) => message(ui, r.with_min_y(y + 75.), "Report unavailable", e),
             Some(Load::Done(Ok(rows))) => {
-                if let Some(first) = self.table(ui, r, p, d, rows) {
+                if let Some(grid) = &mut self.grid {
+                    grid.show(
+                        ui,
+                        r,
+                        (d, p.street[d.player]),
+                        &self.cards,
+                        rows,
+                        usize::from(self.exact),
+                    );
+                } else if let Some(first) = self.table(ui, r, p, d, rows) {
                     self.first = first;
                     ui.ctx().request_discard("Page through moves");
                 }
@@ -168,28 +187,20 @@ impl Report {
                 right(ui, pos2(x + 353., cy), m.hands.to_string(), 15., TEXT);
                 text += &format!("Reach {}. {} measured hands. ", pct(m.reach()), m.hands);
             }
-            let why = match mix {
-                Err(e) => Some(e),
-                Ok(_) if odds == 0. => Some("Blocked by all hands"),
-                Ok(m) if m.reach() == 0. => Some(m.empty.unwrap_or("Not reached")),
-                Ok(m) if m.measured == 0. => Some("Untrained mix"),
-                Ok(m) => {
-                    for (j, &a) in moves.iter().enumerate() {
-                        let freq = chance(m.frequency(self.first + j).unwrap());
-                        right(ui, pos2(col(j), cy), &freq, 16., MINT);
-                        text += &format!(
-                            "{}, add {} bb, {}. ",
-                            action_name(a, paid),
-                            chips(a.amount - paid),
-                            freq
-                        );
-                    }
-                    None
-                }
-            };
-            if let Some(why) = why {
+            if let Some(why) = unavailable(mix, odds) {
                 right(ui, pos2(r.right() - 6., cy), why, 14., GOLD);
                 text += why;
+            } else if let Ok(m) = mix {
+                for (j, &a) in moves.iter().enumerate() {
+                    let freq = chance(m.frequency(self.first + j).unwrap());
+                    right(ui, pos2(col(j), cy), &freq, 16., MINT);
+                    text += &format!(
+                        "{}, add {} bb, {}. ",
+                        action_name(a, paid),
+                        chips(a.amount - paid),
+                        freq
+                    );
+                }
             }
             readout(ui, area, ("line row", i), || text.clone());
         }
@@ -224,8 +235,29 @@ impl Report {
             ui,
             r.with_min_y(r.top() + 67.).with_max_y(r.top() + 146.),
             &title,
-            "Pick up to three more cards. Select again to remove. Press R to show the report.",
+            "Pick up to three more cards. Press R to show your picks or A to compare every card.",
         );
+        let all = if board.len() == 4 {
+            "All 49 turns"
+        } else {
+            "All 48 rivers"
+        };
+        if button(
+            ui,
+            rect(r.right() - 154., r.top() + 62., 154., 40.),
+            all,
+            Some(BLUE),
+        ) || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::A))
+        {
+            self.grid = Some(grid::Grid::new(std::mem::replace(
+                &mut self.cards,
+                deck(board),
+            )));
+            self.load = Some(Load::Waiting(None));
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("report selection")));
+            ui.ctx().request_discard("Read all cards");
+            return;
+        }
         let w = r.width() / 13.;
         let h = ((r.height() - 158.) / 4.).min(70.);
         for suit in 0..4 {
@@ -276,6 +308,16 @@ impl Report {
                 }
             }
         }
+    }
+}
+
+fn unavailable(mix: Result<Mix, &'static str>, odds: f64) -> Option<&'static str> {
+    match mix {
+        Err(e) => Some(e),
+        Ok(_) if odds == 0. => Some("Blocked by all hands"),
+        Ok(m) if m.reach() == 0. => Some(m.empty.unwrap_or("Not reached")),
+        Ok(m) if m.measured == 0. => Some("Untrained mix"),
+        Ok(_) => None,
     }
 }
 
