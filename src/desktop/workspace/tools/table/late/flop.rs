@@ -1,4 +1,5 @@
 //! Follow an illustrated hand from the preflop grid onto one concrete flop.
+mod walk;
 use super::*;
 use chart::{rate, signed};
 use late::{Runouts, flop::Price};
@@ -9,7 +10,8 @@ const SHORT: [&str; 3] = ["BTN", "SB", "BB"];
 pub(super) struct Play {
     seat: usize,
     node: usize,
-    cards: Runouts,
+    cards: Arc<Runouts>,
+    chosen: Option<usize>,
     prior: f64,
     own: f64,
     price: Price,
@@ -43,16 +45,7 @@ impl Study {
         };
         self.flop = Screen::launch(move |flag| {
             let cards = Runouts::new(hand, example(hand), 4, flag)?.ok_or("Stopped.")?;
-            let line = policy.flop_line(node, seat, &cards)?;
-            let price = line.price(4, flag)?.ok_or("Stopped.")?;
-            Ok(Play {
-                seat,
-                node,
-                prior: line.prefix_fallback(),
-                own: line.own_reach(),
-                cards,
-                price,
-            })
+            Play::priced(&policy, node, seat, Arc::new(cards), flag)
         });
     }
 
@@ -72,9 +65,26 @@ impl Study {
             *focus = false;
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(back)));
         }
-        if button(ui, row.with_min_x(row.right() - 140.), back, None)
-            || (can_focus(ui) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)))
+        if button(ui, row.with_min_x(row.right() - 140.), back, None) {
+            return true;
+        }
+        let stepped =
+            !self.past.is_empty() || matches!(&self.flop,Screen::Ready(v) if v.chosen.is_some());
+        let esc = can_focus(ui) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if stepped
+            && (button(
+                ui,
+                rect(row.right() - 267., row.top(), 119., row.height()),
+                "Step back",
+                None,
+            ) || esc)
         {
+            self.back_flop(false);
+            *focus = true;
+            ui.ctx().request_discard("Previous flop decision");
+            return false;
+        }
+        if esc {
             return true;
         }
         heading(ui, row.left_center(), "Your flop", 19., TEXT);
@@ -86,17 +96,26 @@ impl Study {
             return false;
         };
         let spot = self.current();
-        let action = spot
-            .moves
-            .iter()
-            .find(|m| m.next == Some(view.node))
-            .unwrap();
-        let trail = format!(
-            "{}  ›  {} {}",
-            spot.line,
-            SHORT[spot.seat],
-            action.text.to_lowercase()
-        );
+        let trail = if stepped {
+            self.past
+                .iter()
+                .chain(std::iter::once(&**view))
+                .filter_map(|x| x.trace(&self.policy))
+                .collect::<Vec<_>>()
+                .join("  ›  ")
+        } else {
+            let action = spot
+                .moves
+                .iter()
+                .find(|m| m.next == Some(view.node))
+                .unwrap();
+            format!(
+                "{}  ›  {} {}",
+                spot.line,
+                SHORT[spot.seat],
+                action.text.to_lowercase()
+            )
+        };
         label(ui, row.left_center() + vec2(124., 0.), &trail, 15., MUTED);
         readout(ui, row, "flop history", || trail.clone());
         let left = r.with_max_x(r.left() + r.width() * 0.46);
@@ -104,8 +123,23 @@ impl Study {
         panel(ui, left);
         panel(ui, detail);
         let node = self.policy.tree().node(view.node).unwrap();
-        view.table(ui, left.shrink(18.), node, spot.seat + 3);
-        view.choices(ui, detail.shrink(21.), node);
+        let b = detail.shrink(21.);
+        if let Some(i) = view.chosen {
+            let end = node.choices().nth(i).unwrap().1;
+            view.table(ui, left.shrink(18.), end, spot.seat + 3);
+            if view.finish(ui, b, end, i) {
+                self.back_flop(true);
+                *focus = true;
+                ui.ctx().request_discard("Replay the flop");
+            }
+        } else {
+            view.table(ui, left.shrink(18.), node, spot.seat + 3);
+            if let Some(i) = view.choices(ui, b, node) {
+                self.follow(i);
+                *focus = true;
+                ui.ctx().request_discard("See the next flop move");
+            }
+        }
         false
     }
 }
@@ -179,11 +213,20 @@ impl Play {
         for (i, c) in self.cards.hand().into_iter().enumerate() {
             card(ui, rect(a.left() + 60. * i as f32, a.top(), 54., 75.), c);
         }
-        let equity = format!("{} showdown share", rate(self.price.equity));
+        let equity = if let Some(i) = self.chosen {
+            format!(
+                "{} bb net",
+                signed(self.price.moves[i].after.unwrap().ticks)
+            )
+        } else {
+            format!("{} showdown share", rate(self.price.equity))
+        };
         let title = format!("You · {who}");
         heading(ui, a.min + vec2(132., 19.), &title, 20., TEXT);
         label(ui, a.min + vec2(132., 51.), &equity, 16., MINT);
-        let note = if self.seat != from {
+        let note = if self.chosen.is_some() {
+            "Use Step back to try another move from the same decision.".to_string()
+        } else if self.seat != from {
             format!(
                 "{} folded. New example hand in the {}. The folded cards are unknown.",
                 SEATS[from - 3],
@@ -195,14 +238,18 @@ impl Play {
                 rate(self.own)
             )
         };
-        let rare = self.seat == from && self.own < 0.01;
+        let rare = self.chosen.is_none() && self.seat == from && self.own < 0.01;
         paragraph(
             ui,
             a.with_min_y(a.top() + 94.),
             &note,
             if rare { GOLD } else { TEXT },
         );
-        let why = "Showdown share counts every turn and river against the hands still in. Ties split the pot. This ignores future bets and folds.";
+        let why = if self.chosen.is_some() {
+            "The table shows all chips put in before any uncalled chips are returned."
+        } else {
+            "Showdown share counts every turn and river against the hands still in. Ties split the pot. This ignores future bets and folds."
+        };
         paragraph(ui, a.with_min_y(a.bottom() - 64.), why, MUTED);
         readout(ui, r, "flop cards", || {
             format!(
@@ -212,7 +259,8 @@ impl Play {
         });
     }
 
-    fn choices(&self, ui: &Ui, r: Rect, n: Node) {
+    fn choices(&self, ui: &Ui, r: Rect, n: Node) -> Option<usize> {
+        let mut next = None;
         let actor = n.actor().unwrap();
         let ours = actor == self.seat;
         let title = if ours {
@@ -239,12 +287,7 @@ impl Play {
         let mut shift = 0_f64;
         for (i, m) in self.price.moves.iter().enumerate() {
             let b = rect(r.left(), r.top() + 109. + i as f32 * 72., r.width(), 62.);
-            let (name, color) = match m.action {
-                Action::Check => ("Check".into(), MINT),
-                Action::RaiseTo(v) => (format!("Bet {} bb", v as f64 / 4.), GOLD),
-                Action::Fold => ("Fold".into(), BLUE),
-                Action::Call => ("Call".into(), MINT),
-            };
+            let (name, color) = walk::caption(m.action, n);
             let freq = rate(m.frequency);
             let value = m.after.map_or_else(
                 || "—".into(),
@@ -253,9 +296,26 @@ impl Play {
                     format!("{} bb", signed(a.ticks))
                 },
             );
-            ui.painter().rect_filled(b, 10, WELL);
+            let resp = hit(ui, b, ("flop move", self.node, i));
+            let hot = resp.hovered() || resp.has_focus();
+            if m.after.is_some() && (resp.clicked() || walk::action_key(ui, i)) {
+                next = Some(i);
+            }
+            let access = format!("{} {name}. {freq}. Your net {value}.", i + 1);
+            resp.widget_info(|| {
+                WidgetInfo::labeled(Role::Button, resp.enabled() && m.after.is_some(), &access)
+            });
+            ui.painter()
+                .rect_filled(b, 10, if hot { rgb(43, 57, 77) } else { WELL });
+            if hot {
+                outline(ui, b, 10, TEXT);
+            }
+            let key = rect(b.left() + 10., b.center().y - 16., 25., 24.);
+            ui.painter().rect_filled(key, 5, LINE);
+            ui.painter()
+                .text(key.center(), Align2::CENTER_CENTER, i + 1, bold(14.), TEXT);
             let y = b.center().y - 4.;
-            heading(ui, pos2(b.left() + 12., y), &name, 18., color);
+            heading(ui, pos2(b.left() + 46., y), &name, 18., color);
             heading(
                 ui,
                 pos2(b.left() + 12. + b.width() * 0.46, y),
@@ -295,6 +355,8 @@ impl Play {
                 ),
                 GOLD,
             )
+        } else if !ours {
+            ("The net beside each action is yours. Pick one to explore what happens when they make that move.".into(),MUTED)
         } else {
             ("Prices count every runout here. Frequencies group similar hands and boards, so the most common move can earn less on this flop.".into(), MUTED)
         };
@@ -304,5 +366,6 @@ impl Play {
         readout(ui, r, "flop prices", || {
             format!("{spoken}{summary} {note} {limits}")
         });
+        next
     }
 }
