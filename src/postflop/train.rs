@@ -1,10 +1,13 @@
 mod forced;
 mod report;
+mod session;
 mod walk;
 
 use forced::{Showdown, Tables};
 pub use report::ReportedOutcome;
 use report::Reports;
+use session::Run;
+pub use session::{Measurement, Session, SessionStop};
 
 use super::{
     Layout, NodeKind, RakedProgress,
@@ -23,6 +26,7 @@ use chop_solver::{
 };
 use std::{
     fmt::Write,
+    ops::ControlFlow,
     sync::atomic::{AtomicBool, Ordering},
     time::Instant,
 };
@@ -444,18 +448,55 @@ impl Trainer {
         method: Method,
         cancel: &AtomicBool,
         mut notify: impl FnMut(RakedProgress),
-        mut reports: Option<&mut Reports>,
+        reports: Option<&mut Reports>,
     ) -> Result<Outcome<RakedProgress>, String> {
         self.clock.check(cancel)?;
         self.normalize_reach()?;
         let spot = self.layout.tree().spot();
-        let cap = spot.max_iterations;
-        let target = f64::from(spot.target_exploitability);
+        let run = Run {
+            method,
+            cap: spot.max_iterations,
+            target: spot.target_exploitability,
+        };
+        let (reason, progress) = self.train(
+            run,
+            None,
+            cancel,
+            |p| {
+                notify(p);
+                ControlFlow::Continue(())
+            },
+            reports,
+        )?;
+        let SessionStop::Stopped(stopped) = reason else {
+            unreachable!("one-shot runs cannot pause")
+        };
+        Ok(Outcome {
+            stopped,
+            progress,
+            layout: self.layout,
+            root_policy: self.root_policy,
+            estimated_bytes: self.estimated_bytes,
+        })
+    }
+
+    fn train(
+        &mut self,
+        run: Run,
+        mut last: Option<RakedProgress>,
+        cancel: &AtomicBool,
+        mut notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
+        mut reports: Option<&mut Reports>,
+    ) -> Result<(SessionStop, RakedProgress), String> {
+        if let Some(p) = last
+            && let Some(stop) = run.stop(p)
+        {
+            return Ok((SessionStop::Stopped(stop), p));
+        }
         let pool = self.pool.take();
-        let mut last = None;
-        let mut stopped = Stop::Iterations;
-        for t in 1..=cap {
-            let mut round = || self.round(t, method, cancel, reports.as_deref_mut());
+        let mut stopped = SessionStop::Paused;
+        for t in last.map_or(1, |p| p.iterations + 1)..=run.cap {
+            let mut round = || self.round(t, run, cancel, reports.as_deref_mut());
             let step = match &pool {
                 Some(pool) => pool.install(round),
                 None => round(),
@@ -463,7 +504,7 @@ impl Trainer {
             let measurement = match step {
                 Ok(progress) => progress,
                 Err(DEADLINE) if last.is_some() => {
-                    stopped = Stop::Deadline;
+                    stopped = SessionStop::Stopped(Stop::Deadline);
                     break;
                 }
                 Err(e) => return Err(e.into()),
@@ -483,33 +524,31 @@ impl Trainer {
                     staging.commit();
                 }
                 last = Some(progress);
-                notify(progress);
+                let pause = notify(progress).is_break();
                 if cancel.load(Ordering::Relaxed) {
                     return Err(CANCELLED.into());
                 }
-                if progress.mean_gain_pct <= target {
-                    stopped = Stop::Target;
+                if let Some(stop) = run.stop(progress) {
+                    stopped = SessionStop::Stopped(stop);
+                    break;
+                }
+                if pause {
                     break;
                 }
             }
         }
-        Ok(Outcome {
-            stopped,
-            progress: last.ok_or(DEADLINE)?,
-            layout: self.layout,
-            root_policy: self.root_policy,
-            estimated_bytes: self.estimated_bytes,
-        })
+        self.pool = pool;
+        Ok((stopped, last.ok_or(DEADLINE)?))
     }
 
     fn round(
         &mut self,
         iterations: u32,
-        method: Method,
+        run: Run,
         cancel: &AtomicBool,
         mut reports: Option<&mut Reports>,
     ) -> Result<Option<RakedProgress>, &'static str> {
-        let cap = self.layout.tree().spot().max_iterations;
+        let Run { method, cap, .. } = run;
         let train = match method {
             Method::Standard(schedule) => Pass::Train(schedule.discount(iterations, cap)?),
             Method::Predictive(rule) => Pass::Predict(rule.coefficients(iterations)),
