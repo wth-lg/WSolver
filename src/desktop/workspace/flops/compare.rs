@@ -3,9 +3,10 @@ mod groups;
 mod inspect;
 mod practice;
 mod table;
+mod update;
 
 use super::{Data, details, list::percent, saved::Dialog};
-use crate::desktop::store::reports::{Grouping, Header, INVALID};
+use crate::desktop::store::reports::{Entry, Grouping, Header, INVALID};
 use crate::desktop::{
     model::{Setup, chips, display_chips},
     paint::*,
@@ -189,7 +190,7 @@ impl View {
         tree: &Tree,
         index: usize,
         comparison: archive::Comparison,
-        name: String,
+        entry: Entry,
         by: Grouping,
         focus: Option<usize>,
     ) -> Result<Self, String> {
@@ -201,7 +202,9 @@ impl View {
             return Err(INVALID.into());
         }
         results.focus = focus;
+        let name = entry.name.as_deref().ok_or(INVALID)?;
         results.marker = Some(format!("Reopened · {name}"));
+        results.reopened = Some(entry);
         v.decision = index;
         v.result = Some(Ok(results));
         Ok(v)
@@ -210,6 +213,7 @@ impl View {
     pub(super) fn saved(&mut self, name: String) {
         if let Some(Ok(results)) = &mut self.result {
             results.marker = Some(format!("Saved · {name}"));
+            results.reopened = None;
         }
     }
 
