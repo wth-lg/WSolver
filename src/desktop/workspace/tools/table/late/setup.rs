@@ -1,6 +1,11 @@
 use super::*;
 
-fn table(ui: &Ui, r: Rect, seat: usize) -> Option<usize> {
+pub(super) fn table(
+    ui: &Ui,
+    r: Rect,
+    seat: usize,
+    decision: Option<wsolver::table::streets::Node<'_>>,
+) -> Option<usize> {
     let mut next = None;
     let mid = r.center();
     let size = r.size() - vec2(105., 70.);
@@ -25,7 +30,11 @@ fn table(ui: &Ui, r: Rect, seat: usize) -> Option<usize> {
     p.text(
         mid + vec2(0., 13.),
         Align2::CENTER_CENTER,
-        if seat == 0 { "1.5 bb" } else { "4 bb" },
+        match decision {
+            Some(n) => format!("{} bb", n.committed().iter().sum::<u32>() as f64 / 4.),
+            None if seat == 0 => "1.5 bb".into(),
+            None => "4 bb".into(),
+        },
         bold(24.),
         TEXT,
     );
@@ -49,10 +58,10 @@ fn table(ui: &Ui, r: Rect, seat: usize) -> Option<usize> {
     for (i, (x, y)) in loc.into_iter().enumerate() {
         let name = ["UTG", "HJ", "CO", "BTN", "SB", "BB"][i];
         let turn = 3 + seat == i;
-        let fold = state[i] == "Fold";
+        let fold = decision.map_or(state[i] == "Fold", |n| n.live_mask() & (1 << i) == 0);
         let center = mid + vec2(size.x * x, size.y * y);
         let b = Rect::from_center_size(center, vec2(88., 56.));
-        let response = (i >= 3).then(|| hit(ui, b, ("position", i)));
+        let response = (i >= 3 && decision.is_none()).then(|| hit(ui, b, ("position", i)));
         if let Some(ref resp) = response {
             resp.widget_info(|| {
                 WidgetInfo::selected(
@@ -106,7 +115,15 @@ fn table(ui: &Ui, r: Rect, seat: usize) -> Option<usize> {
         p.text(
             center + vec2(0., 11.),
             Align2::CENTER_CENTER,
-            if turn { "You" } else { state[i] },
+            if turn {
+                "You".to_string()
+            } else if fold {
+                "Fold".to_string()
+            } else if let Some(n) = decision {
+                format!("{} bb", n.committed()[i] as f64 / 4.)
+            } else {
+                state[i].to_string()
+            },
             FontId::proportional(14.),
             col,
         );
@@ -150,6 +167,7 @@ pub(super) fn start(
         ui,
         a.with_min_y(a.top() + 74.).with_max_y(a.bottom() - 80.),
         seat,
+        None,
     ) {
         *active = next;
         ui.ctx().request_discard("Changed seat from the table");

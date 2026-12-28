@@ -19,11 +19,12 @@ pub(super) fn rate(p: f64) -> String {
     }
 }
 
-fn hand(i: usize) -> [u8; 2] {
+pub(super) fn hand(i: usize) -> [u8; 2] {
     let (x, y) = ((i / 13) as u8, (i % 13) as u8);
+    let suit = (i % 4) as u8;
     [
-        4 * (12 - x.min(y)) + 1,
-        4 * (12 - x.max(y)) + if x < y { 1 } else { 3 },
+        4 * (12 - x.min(y)) + suit,
+        4 * (12 - x.max(y)) + if x < y { suit } else { (suit + 2) % 4 },
     ]
 }
 
@@ -121,7 +122,7 @@ fn grid(ui: &Ui, r: Rect, c: &Chart, selected: &mut usize, focus: bool) {
     }
 }
 
-fn signed(ticks: f64) -> String {
+pub(super) fn signed(ticks: f64) -> String {
     if ticks.abs() < 0.002 {
         "0.000".into()
     } else {
@@ -154,7 +155,7 @@ fn inspect(ui: &Ui, r: Rect, c: &Chart, spot: &Spot, i: usize) -> Option<usize> 
     label(
         ui,
         r.min + vec2(108., 45.),
-        format!("{kind}   ·   {} combinations", row.combos),
+        format!("{kind}  ·  {} combos", row.combos),
         15.,
         MUTED,
     );
