@@ -69,7 +69,9 @@ impl Drop for Table {
 
 impl Table {
     pub(super) fn caption(&self) -> &'static str {
-        if matches!(self.mode, Mode::Streets | Mode::Flops | Mode::Cash) {
+        if self.mode == Mode::Cash && self.cash.as_ref().is_some_and(|p| p.challenge.is_some()) {
+            "Full deck   ·   No rake"
+        } else if matches!(self.mode, Mode::Streets | Mode::Flops | Mode::Cash) {
             "Selected boards   ·   No rake"
         } else {
             "Restricted preflop   ·   No rake"

@@ -2,6 +2,7 @@
 mod field;
 mod flops;
 mod practice;
+mod rare;
 mod satellite;
 mod setup;
 mod view;
@@ -89,6 +90,7 @@ pub(super) struct Explorer {
 // belong to a visit from the chart.
 #[derive(Default)]
 pub(in super::super) struct ChartVisit {
+    challenge: Option<rare::Visit>,
     line: Vec<Frame>,
     trial: Option<practice::Trial>,
     guide: bool,
@@ -96,7 +98,7 @@ pub(in super::super) struct ChartVisit {
 
 impl ChartVisit {
     pub(in super::super) fn practicing(&self) -> bool {
-        self.trial.is_some()
+        self.trial.is_some() || self.challenge.is_some()
     }
 
     fn exchange(&mut self, study: &mut Explorer) {
@@ -115,11 +117,11 @@ impl ChartVisit {
             study.practice(ui, row, area, gap);
         } else {
             heading(ui, row.left_center(), "Blinds to flop", 19., TEXT);
-            let rules = "Table lesson   ·   4 bb each   ·   One flop bet   ·   No raises   ·   5 weighted paths";
+            let rules = "Table lesson   ·   4 bb each   ·   5 weighted paths";
             label(ui, row.left_center() + vec2(158., 0.), rules, 15., BLUE);
             readout(
                 ui,
-                row.with_max_x(row.right() - 145.),
+                row.with_max_x(row.right() - 320.),
                 "chart lesson",
                 || format!("Blinds to flop. {rules}"),
             );
@@ -680,6 +682,8 @@ pub(super) struct Panel {
     draft: Draft,
     edit_field: Option<field::Settings>,
     satellite: Screen<satellite::Lesson>,
+    rare: Screen<rare::Lesson>,
+    pub(super) challenge: Option<rare::Visit>,
     // Keep the last playable line intact until its replacement succeeds.
     saved: Option<Box<Explorer>>,
 }
@@ -702,6 +706,7 @@ impl Panel {
     pub(super) fn stop(&self) {
         self.screen.stop();
         self.satellite.stop();
+        self.rare.stop();
     }
 
     fn start(&mut self) {
@@ -715,7 +720,7 @@ impl Panel {
         row: Rect,
         area: Rect,
         gap: f32,
-        visit: Option<&mut ChartVisit>,
+        mut visit: Option<&mut ChartVisit>,
     ) -> bool {
         if !matches!(self.satellite, Screen::First) {
             self.satellite(ui, row, area, gap);
@@ -794,6 +799,15 @@ impl Panel {
                 }
             }
         }
+        if self.draft.mode == Mode::Cash {
+            let (challenge, practicing) = match visit.as_deref_mut() {
+                Some(v) => (&mut v.challenge, v.trial.is_some()),
+                None => (&mut self.challenge, study.trial.is_some()),
+            };
+            if !practicing && rare::show(challenge, &mut self.rare, ui, row, area, gap) {
+                return false;
+            }
+        }
         if let Some(visit) = visit {
             visit.show(study, ui, row, area, gap);
             return false;
@@ -820,10 +834,7 @@ impl Panel {
             label(
                 ui,
                 row.left_center() + vec2(offset, 0.),
-                format_args!(
-                    "Heads-up cash   ·   2 flops   ·   5 selected paths   ·   {} legal deals",
-                    study.deals.len()
-                ),
+                format_args!("5 selected paths   ·   {} legal deals", study.deals.len()),
                 15.,
                 BLUE,
             );
