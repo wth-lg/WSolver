@@ -119,7 +119,7 @@ impl Home {
                         [
                             (
                                 "Saved spots",
-                                "Open a setup in Library and solve it again.",
+                                "Opening a setup runs a new solve in Study.",
                                 Destination::Library { solutions: false },
                             ),
                             (
@@ -144,12 +144,15 @@ impl Home {
                 }
                 target
             });
-        if modal.should_close() || modal.inner.is_some() {
+        if modal.should_close() {
             self.menu = None;
-            self.restore = modal.inner.is_none().then_some(title);
+            self.restore = Some(title);
             ui.ctx().request_repaint();
+            return None;
         }
-        modal.inner
+        let target = modal.inner?;
+        self.menu = None;
+        Some(target)
     }
 }
 
@@ -172,20 +175,31 @@ fn drills(ui: &Ui, r: Rect, state: &State, opened: bool) -> Option<Destination> 
     let current = if !opened {
         "Play the river example. Choose Drill to start a set."
     } else if matches!(state, State::Ready(s) if s.study.stopped != Stop::Target) {
-        "Practice the current decision without a grade. Target missed."
+        "This solve missed its target. Practice without a grade."
     } else {
         "Play the current decision. Choose Drill to start a set."
     };
     let practice =
         playable(state).then_some(("Practice a decision", current, Destination::Practice));
-    if practice.is_none() {
-        paragraph(
+    // Reserve this row while a solve finishes so the other targets stay put.
+    let r = if practice.is_none() {
+        let hint = if matches!(state, State::Running { .. }) {
+            "Wait for Study to finish or try a lesson below."
+        } else {
+            "Choose a solved decision with playable hands in Study."
+        };
+        heading(
             ui,
-            r.with_min_y(r.top() + 362.),
-            "Solve a spot with playable hands to practice your own decision.",
+            r.min + vec2(19., 21.),
+            "Practice a decision",
+            18.,
             MUTED,
         );
-    }
+        label(ui, r.min + vec2(19., 44.), hint, 14., MUTED);
+        r.with_min_y(r.top() + 70.)
+    } else {
+        r
+    };
     choices(
         ui,
         r,
@@ -231,7 +245,7 @@ fn draft(ui: &mut Ui, r: Rect, setup: &mut Setup, busy: bool, opened: bool) -> O
     label(
         ui,
         pos2(x, y + 9.),
-        "Start with a sample board and ranges. You can change both in Study.",
+        "Choose a starting board. Set the pot and stack in big blinds (bb).",
         15.,
         MUTED,
     );
@@ -292,7 +306,7 @@ fn draft(ui: &mut Ui, r: Rect, setup: &mut Setup, busy: bool, opened: bool) -> O
         )
     } else {
         (
-            "Edit the ranges and bet sizes in Study. Nothing runs until you choose Solve spot.",
+            "Edit the board, hands and bet sizes in Study. Choose Solve spot when you’re ready.",
             MUTED,
         )
     };
