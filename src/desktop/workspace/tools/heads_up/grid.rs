@@ -1,4 +1,4 @@
-use super::{action_name, percent};
+use super::{SEAT, action_name, percent};
 use crate::desktop::{model::class, paint::*};
 use eframe::egui::*;
 use wsolver::table::{Action, heads_up::Chart};
@@ -22,8 +22,7 @@ pub(super) fn show(ui: &Ui, r: Rect, chart: &Chart, cap: u32, hand: &mut usize, 
         14.,
         MUTED,
     );
-    let grid = r.with_min_y(r.top() + 36.).with_max_y(r.bottom() - 38.);
-    let size = (grid.size() + vec2(2., 2.)) / 13.;
+    let (grid, size) = geometry(r);
     let control = hit(ui, grid, "heads-up hand");
     if focus || control.clicked() {
         control.request_focus();
@@ -64,27 +63,13 @@ pub(super) fn show(ui: &Ui, r: Rect, chart: &Chart, cap: u32, hand: &mut usize, 
     {
         *hand = index;
     }
-    let describe = |i: usize| {
-        let Some(row) = &chart.classes[i] else {
-            return format!("{} has no reach here", class(i));
-        };
-        let mut text = class(i);
-        for (a, v) in chart.actions.iter().zip(row.choices()) {
-            text.push_str(&format!(
-                " · {} {}",
-                action_name(*a, cap, chart.node == 0),
-                percent(v.probability)
-            ));
-        }
-        text
-    };
     control.widget_info(|| {
         WidgetInfo::labeled(
             Role::Button,
             control.enabled(),
             format!(
                 "{title}. {}. Use arrow keys to select a hand. s means suited and o means offsuit.",
-                describe(*hand)
+                describe(chart, cap, *hand)
             ),
         )
     });
@@ -92,8 +77,59 @@ pub(super) fn show(ui: &Ui, r: Rect, chart: &Chart, cap: u32, hand: &mut usize, 
         outline(ui, grid.expand(5.), 5, TEXT);
     }
     if let Some(i) = hovered {
-        control.on_hover_text(describe(i));
+        control.on_hover_text(describe(chart, cap, i));
     }
+    draw(ui, r, chart, cap, *hand, Mark::Hover(hovered));
+}
+
+fn describe(chart: &Chart, cap: u32, i: usize) -> String {
+    let Some(row) = &chart.classes[i] else {
+        return format!("{} has no reach here", class(i));
+    };
+    let mut text = class(i);
+    for (a, v) in chart.actions.iter().zip(row.choices()) {
+        text.push_str(&format!(
+            " · {} {}",
+            action_name(*a, cap, chart.node == 0),
+            percent(v.probability)
+        ));
+    }
+    text
+}
+
+pub(super) fn previous(ui: &Ui, r: Rect, chart: &Chart, cap: u32, hand: usize, taken: Action) {
+    let title = format!("Previous decision  ·  {}", SEAT[chart.actor]);
+    heading(ui, r.min + vec2(0., 12.), &title, 18., TEXT);
+    right(
+        ui,
+        r.right_top() + vec2(0., 12.),
+        format!("{}  ·  Read only", class(hand)),
+        15.,
+        MUTED,
+    );
+    readout(ui, r, "previous hands", || {
+        format!(
+            "{title}. Read only. {}. Back to change the selected hand.",
+            describe(chart, cap, hand)
+        )
+    });
+    draw(ui, r, chart, cap, hand, Mark::Taken(taken));
+}
+
+fn geometry(r: Rect) -> (Rect, Vec2) {
+    let grid = r.with_min_y(r.top() + 36.).with_max_y(r.bottom() - 38.);
+    let size = (grid.size() + vec2(2., 2.)) / 13.;
+    (grid, size)
+}
+
+#[derive(PartialEq)]
+enum Mark {
+    Hover(Option<usize>),
+    Taken(Action),
+}
+
+fn draw(ui: &Ui, r: Rect, chart: &Chart, cap: u32, hand: usize, mark: Mark) {
+    let (grid, size) = geometry(r);
     let font = bold((size.x * 0.37).clamp(12., 16.));
     let p = ui.painter();
     for (i, row) in chart.classes.iter().enumerate() {
@@ -113,7 +149,7 @@ pub(super) fn show(ui: &Ui, r: Rect, chart: &Chart, cap: u32, hand: &mut usize, 
             p.rect_filled(tile, 0, WELL);
             MUTED
         };
-        if i == *hand {
+        if i == hand {
             p.rect_filled(tile, 2, INK);
             p.rect_stroke(
                 tile.expand(1.),
@@ -121,7 +157,7 @@ pub(super) fn show(ui: &Ui, r: Rect, chart: &Chart, cap: u32, hand: &mut usize, 
                 Stroke::new(2., TEXT),
                 StrokeKind::Inside,
             );
-        } else if Some(i) == hovered {
+        } else if mark == Mark::Hover(Some(i)) {
             outline(ui, tile, 0, INK);
         }
         p.text(
@@ -129,7 +165,7 @@ pub(super) fn show(ui: &Ui, r: Rect, chart: &Chart, cap: u32, hand: &mut usize, 
             Align2::CENTER_CENTER,
             class(i),
             font.clone(),
-            if i == *hand { TEXT } else { fg },
+            if i == hand { TEXT } else { fg },
         );
     }
     let mut x = r.left();
@@ -141,9 +177,19 @@ pub(super) fn show(ui: &Ui, r: Rect, chart: &Chart, cap: u32, hand: &mut usize, 
             pos2(x + 18., y),
             Align2::LEFT_CENTER,
             name,
-            FontId::proportional(14.),
+            if mark == Mark::Taken(action) {
+                bold(14.)
+            } else {
+                FontId::proportional(14.)
+            },
             TEXT,
         );
+        if mark == Mark::Taken(action) {
+            p.line_segment(
+                [pos2(x, y + 12.), pos2(text.right(), y + 12.)],
+                Stroke::new(2., color(action, cap)),
+            );
+        }
         x = text.right() + 20.;
     }
 }
