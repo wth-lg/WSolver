@@ -98,6 +98,10 @@ pub struct Session {
     closed: bool,
 }
 
+fn scheduled(round: u32) -> bool {
+    round == 1 || round.is_multiple_of(10)
+}
+
 impl Session {
     /// Prepare once, including the combined memory preflight. Pass
     /// `Rake::default()` for ordinary Study. As in [Trainer::run_raked],
@@ -183,7 +187,6 @@ impl Session {
             return Err("navigation requires an unraked session".into());
         }
         let run = self.request(cap, target, cancel)?;
-        let scheduled = |round: u32| round == 1 || round.is_multiple_of(10);
         let mut backup = None;
         if let Some((_, prior)) = self.last
             && !scheduled(prior.iterations)
@@ -207,10 +210,6 @@ impl Session {
             notify(p)
         })?;
         let stop = measured.stopped;
-        let progress = Progress::unraked(measured.progress);
-        if stop == SessionStop::Paused {
-            return Ok((stop, progress, Vec::new()));
-        }
         if let Some((previous, rows)) = backup {
             if stop == SessionStop::Stopped(Stop::Deadline) {
                 return Ok((stop, previous, rows));
@@ -218,7 +217,18 @@ impl Session {
             // Consecutive short extensions (e.g. 13 -> 15) still need round 10.
             self.reports.pending = rows;
         }
-        Ok((stop, progress, copy_rows(&self.reports.completed)))
+        self.navigation_report()
+    }
+
+    pub(crate) fn navigation_report(
+        &self,
+    ) -> Result<(SessionStop, Progress, Vec<NodeReport>), String> {
+        let (stop, progress) = self.last.ok_or("missing compact measurement")?;
+        let nodes = match stop {
+            SessionStop::Paused => Vec::new(),
+            SessionStop::Stopped(_) => copy_rows(&self.reports.completed),
+        };
+        Ok((stop, Progress::unraked(progress), nodes))
     }
 
     /// Total active wall time including setup, measurement and callbacks.
