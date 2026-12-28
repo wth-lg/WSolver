@@ -18,7 +18,7 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.26.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.27.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -49,8 +49,9 @@ Use **Continue draft** to return to an unsolved Study.
 
 To keep a favorite, [save the solution](docs/local-tools.md#drill-a-saved-decision)
 and choose **Library → Saved solutions → Pin for practice**.
-Choose **Home → Practice 5 questions**. After switching tabs, use
-**Resume question** on Home to pick up where you left off in this window.
+On **Home**, choose **Practice 5 questions**. **Set goal** adds a label
+and optional review date. **Resume question** continues a paused drill
+in the same window.
 
 For a shared `.wsol`, choose **Review file…** in **Saved solutions**.
 Check the file before choosing **Add to Library**. Use **Drill here** on
@@ -65,6 +66,10 @@ diamonds and green clubs this session.
 
 ## Try another decision
 
+- In **Tools → Preflop → [Heads-up charts](docs/local-tools.md#read-a-heads-up-chart)**,
+  compare a button limp with a raise at 12 bb. What can the big blind do next?
+- Drop [river.ohh](examples/river.ohh) into **Review**.
+  [Grade the river raise](docs/local-tools.md#grade-an-open-hand-history) with aces.
 - [Inspect a live strategy](docs/local-tools.md#inspect-a-live-strategy) from
   turn to river, [refine it](docs/local-tools.md#refine-a-live-solve) or
   [compare a call across cards](docs/local-tools.md#compare-one-decision-across-cards).
@@ -88,12 +93,10 @@ diamonds and green clubs this session.
 - In **Tools → Push / fold → Bounties**, try the
   [KO example](docs/local-tools.md#call-with-ace-king). Does ace-king call
   against queens?
-- In **Tools → Omaha**, choose [Try Omaha](docs/local-tools.md#try-omaha).
-  Can you make a flush with four spades on the board? Then [compare chips
-  and prizes](docs/local-tools.md#call-for-chips-or-prizes). In **Explore streets → Prize example**,
-  choose **Check → Bet 20 → Practice this decision**. [Switch to Chips
-  and try a short stack](docs/local-tools.md#practice-an-omaha-decision) or
-  [play through a hand](docs/local-tools.md#play-an-omaha-hand).
+- In **Tools → Omaha → Preflop**, [change the shove mix](docs/local-tools.md#face-an-omaha-shove).
+  When does calling 10 into 22 pay? Then [try Omaha](docs/local-tools.md#try-omaha),
+  [compare chips and prizes](docs/local-tools.md#call-for-chips-or-prizes)
+  or [play through a hand](docs/local-tools.md#play-an-omaha-hand).
 - [Walk the betting tree](docs/local-tools.md#walk-the-betting-tree) and
   [copy each player’s range](docs/local-tools.md#copy-ranges) after a bet.
 - [Review a rare decision](docs/local-tools.md#review-a-rare-decision)
@@ -136,7 +139,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.26.0, build 30).
+The script builds and verifies `target/WSolver.app` (0.27.0, build 31).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

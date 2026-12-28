@@ -33,6 +33,7 @@ impl Queue {
             Source::Examples => "Examples",
             Source::AllIns => "All-ins",
             Source::Imported => "Imported hands",
+            Source::Ohh => "OHH hands",
         };
         let scope = if filter.active() && !self.requests.is_empty() {
             "Entire queue"
@@ -355,15 +356,10 @@ fn draw_row(
         .as_ref()
         .and_then(|r| r.decisions.get(req.decision_index));
     let p = r.min + vec2(12., 0.);
-    let id = record.id.as_deref().unwrap_or("?");
-    let id = if id.len() > 14 {
-        format!("…{}", &id[id.len() - 10..])
-    } else {
-        id.into()
-    };
+    let id = hand_id(record);
     let title = d.map_or_else(
-        || format!("#{id}   ·   No decision"),
-        |d| format!("#{id}   ·   {:?} {:?}", d.street, d.observed.kind),
+        || format!("{id}   ·   No decision"),
+        |d| format!("{id}   ·   {:?} {:?}", d.street, d.observed.kind),
     );
     fit(ui, rect(p.x, p.y + 6., 238., 24.), &title, 15., TEXT);
     label(

@@ -2,6 +2,7 @@
 //! original ranges. The summary conditions on coverage and reaching the line.
 
 pub mod archive;
+pub mod delta;
 pub mod drill;
 pub mod resume;
 

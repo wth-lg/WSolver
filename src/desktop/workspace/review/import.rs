@@ -12,7 +12,13 @@ const FILES: usize = 6;
 #[derive(Default)]
 pub(super) struct Draft {
     text: String,
+    ohh: bool,
     error: Option<String>,
+}
+
+fn is_ohh(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ohh"))
 }
 
 fn read(path: &Path, left: &mut usize) -> Result<String, &'static str> {
@@ -71,11 +77,19 @@ impl Table {
         }
 
         let multiple = files.len() > 1;
-        let imported = self.source == Source::Imported && source == Source::Imported;
-        let (preview, list) = if imported || multiple {
-            let current = imported.then_some((self.text.as_str(), self.hands.as_ref()));
-            match Preview::prepare(files, current) {
-                Ok((preview, list)) => (Some(preview), list),
+        let imported = self.source.imported() && source.imported();
+        let (preview, list) = if imported || multiple || source == Source::Ohh {
+            let current = (imported && self.source == source)
+                .then_some((self.text.as_str(), self.hands.as_ref()));
+            match Preview::prepare(source, files, current) {
+                Ok((mut preview, list)) => {
+                    if imported && self.source != source {
+                        preview.add = Some(Err(
+                            "English and OHH hands need separate lists. Replace this list or keep it.",
+                        ));
+                    }
+                    (Some(preview), list)
+                }
                 Err(error) => {
                     self.draft = Some(Draft {
                         error: Some(error.into()),
@@ -85,7 +99,7 @@ impl Table {
                 }
             }
         } else {
-            (None, List::parse(files.pop().unwrap()))
+            (None, List::parse(source, files.pop().unwrap()))
         };
         let filter = filter::Filter::load(&list.records);
         if preview.is_none() && cleared.is_empty() {
@@ -95,10 +109,12 @@ impl Table {
         if imported {
             cleared.insert(0, format!("Current list ({} imported)", self.hands.len()));
         }
-        let rejected = list.records.iter().filter(|r| r.review.is_none()).count();
-        let duplicates = (0..list.records.len())
-            .filter(|&i| filter.repeated(i))
+        let rejected = list
+            .records
+            .iter()
+            .filter(|r| r.identity().is_none())
             .count();
+        let duplicates = history::duplicates(&list.records).len();
         let usable = list.records.len() - rejected - duplicates;
         let counts = if multiple {
             format!("Usable  {usable}    ·    First playable hand per incoming ID")
@@ -175,7 +191,7 @@ impl Table {
         true
     }
 
-    pub(super) fn import(&mut self, ui: &mut Ui, bar: Rect) -> Option<Vec<String>> {
+    pub(super) fn import(&mut self, ui: &mut Ui, bar: Rect) -> Option<(Source, Vec<String>)> {
         if button(
             ui,
             rect(bar.right() - 146., bar.center().y - 18., 126., 36.),
@@ -197,6 +213,13 @@ impl Table {
                     Some(Err(format!("Drop up to {FILES} files together.")))
                 }
                 files => {
+                    let ohh = is_ohh(files[0].path());
+                    if files.iter().any(|file| is_ohh(file.path()) != ohh) {
+                        return Some(Err(
+                            "Drop .ohh files separately from English histories.".into()
+                        ));
+                    }
+                    let source = if ohh { Source::Ohh } else { Source::Imported };
                     let mut left = MAX_INPUT_BYTES;
                     Some(
                         files
@@ -206,15 +229,16 @@ impl Table {
                                 read(file.path(), &mut left)
                                     .map_err(|e| format!("File {}. {e}", i + 1))
                             })
-                            .collect::<Result<Vec<_>, _>>(),
+                            .collect::<Result<Vec<_>, _>>()
+                            .map(|files| (source, files)),
                     )
                 }
             })
         {
             match result {
-                Ok(text) => {
+                Ok(batch) => {
                     self.draft = None;
-                    return Some(text);
+                    return Some(batch);
                 }
                 Err(error) => {
                     self.draft = Some(Draft {
@@ -249,7 +273,12 @@ impl Table {
         if modal.inner.is_some() || modal.should_close() {
             let draft = self.draft.take().unwrap();
             if modal.inner == Some(true) {
-                return Some(vec![draft.text]);
+                let source = if draft.ohh {
+                    Source::Ohh
+                } else {
+                    Source::Imported
+                };
+                return Some((source, vec![draft.text]));
             }
         }
         None
@@ -270,6 +299,7 @@ impl Pending {
             Source::Examples => "Examples",
             Source::AllIns => "All-ins",
             Source::Imported => "Incoming hands only",
+            Source::Ohh => "Incoming Open Hand History only",
         };
         label(ui, r.min + vec2(0., 55.), source, 14., MUTED);
         heading(ui, r.min + vec2(0., 79.), &self.counts, 16., MINT);
@@ -316,16 +346,34 @@ impl Pending {
 
 impl Draft {
     fn show(&mut self, ui: &mut Ui) -> Option<bool> {
-        let (_, r) = ui.allocate_space(vec2(514., 286.));
+        let (_, r) = ui.allocate_space(vec2(514., 342.));
         let p = r.min;
         heading(ui, p + vec2(0., 12.), "Import hands", 22., TEXT);
+        for (ohh, name, x, width) in [
+            (false, "English text", 0., 140.),
+            (true, "Open Hand History", 148., 180.),
+        ] {
+            if button(
+                ui,
+                rect(p.x + x, p.y + 40., width, 34.),
+                name,
+                (self.ohh == ohh).then_some(MINT),
+            ) {
+                self.ohh = ohh;
+                self.error = None;
+            }
+        }
         paragraph(
             ui,
-            rect(p.x, p.y + 41., r.width(), 58.),
-            "English USD no-limit Hold’em cash from PokerStars or PokerCraft (HD/RC). One board. All-ins need two players. Fees beyond rake block only that hand. Saving is optional.",
+            rect(p.x, p.y + 89., r.width(), 58.),
+            if self.ohh {
+                "Paste OHH 1.4.9 or drop .ohh files. Two-player USD no-limit Hold’em cash, full blinds, one board and one pot. Leave a blank line between hands."
+            } else {
+                "English USD no-limit Hold’em cash from PokerStars or PokerCraft (HD/RC). One board. All-ins need two players. Fees beyond rake block only that hand. Saving is optional."
+            },
             MUTED,
         );
-        let field = rect(p.x, p.y + 96., r.width(), 90.);
+        let field = rect(p.x, p.y + 152., r.width(), 90.);
         ui.painter().rect_filled(field, 8, WELL);
         let status = if self.text.is_empty() {
             "Press Cmd+V or drop up to 6 files".into()
@@ -349,7 +397,7 @@ impl Draft {
             ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
         }
         if let Some(e) = &self.error {
-            fit(ui, rect(p.x, p.y + 194., r.width(), 34.), e, 14., CORAL);
+            paragraph(ui, rect(p.x, p.y + 252., r.width(), 45.), e, CORAL);
         }
         if button(
             ui,
@@ -367,6 +415,14 @@ impl Draft {
         ) {
             if self.text.trim().is_empty() {
                 self.error = Some("Paste a hand first.".into());
+            } else if !self.ohh
+                && self
+                    .text
+                    .trim_start_matches('\u{feff}')
+                    .trim_start()
+                    .starts_with('{')
+            {
+                self.error = Some("Choose Open Hand History for pasted OHH data.".into());
             } else {
                 return Some(true);
             }

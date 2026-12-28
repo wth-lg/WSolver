@@ -1,6 +1,6 @@
 use super::{Outcome, Record, filter::Hit};
 use crate::history::Kind;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Net {
@@ -41,23 +41,22 @@ impl Report {
             matched: hits.len(),
             ..Self::default()
         };
-        let mut seen = HashSet::new();
+        let repeated = crate::history::duplicates(records);
         let (mut whole, mut fraction) = (0_i64, 0_f64);
         let mut levels = BTreeMap::<_, Level>::new();
         let mut selected = hits.iter().peekable();
         for (i, record) in records.iter().enumerate() {
-            let hit = selected.next_if(|h| h.index == i);
-            let (Outcome::Replayed { hand }, Some(id)) = (&record.outcome, &record.id) else {
-                report.errors += usize::from(hit.is_some());
+            let Some(&hit) = selected.next_if(|h| h.index == i) else {
                 continue;
             };
-            // The first replayable copy owns the ID, even outside the filter.
-            let first = seen.insert(id.trim_start_matches('0'));
-            let Some(&hit) = hit else { continue };
-            if !first {
+            if repeated.contains_key(&i) {
                 report.duplicates += 1;
                 continue;
             }
+            let Outcome::Replayed { hand } = &record.outcome else {
+                report.errors += 1;
+                continue;
+            };
             let (Some(hero), Some(cents)) = (hand.hero, hand.hero_net) else {
                 report.missing += 1;
                 continue;
