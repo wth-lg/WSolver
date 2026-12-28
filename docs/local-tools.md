@@ -39,10 +39,15 @@ have three kings or be bluffing.
 3. Press **Return** on **How to read Study**, then on **Solve in Study**.
    This replaces your current setup. To leave the dialog instead,
    press **Esc** to return to **Start lesson**.
+4. Once Study opens, Tab to **Practice** and press **Return**. Choose
+   **1** for Fold or **2** for Call 10. Press **R** for **Answer details**.
+   **Esc** returns focus to **Review this answer**. Tab to **Next hand**
+   and press **Space**, or Tab to **Study** and press **Return**.
 
-The dialog gives macOS accessibility tools the step, visible cards,
-amounts and focused controls. Feedback appears after you choose an answer.
-Other screens have less coverage.
+The lesson, Study table and Practice question give macOS accessibility
+tools the visible cards, action and price. Practice leaves the setup
+out of keyboard navigation and accessibility labels. The answer adds
+your choice, grade and EV loss.
 
 ## Find a task
 
@@ -266,7 +271,12 @@ or time limit, then choose **Apply → Solve spot**.
 
 ## Practice a decision
 
-From a solved Study spot, choose **Practice → Drill**. **This decision**
+Choose **Practice** to draw a hand at the current Study decision.
+The table replaces the setup until you leave Practice. **Study** returns
+to your line with the setup open or closed as you left it. **History**
+keeps your attempts separately from the current question.
+
+For a set, choose **Practice → Drill**. **This decision**
 keeps the current line. **Whole street** draws from reached decisions
 and lets you filter by seat or by whether you face a bet. Hands can
 repeat because the draw follows the model’s frequencies and card removal.
@@ -358,7 +368,9 @@ already committed. Calling is worth −10.153 bb against this strategy,
 of the starting pot**. That [gap](README.md#does-cfr-find-an-equilibrium)
 averages the two players’ best-response gains across the game. It gives
 no error bound for a single hand. Rare lines carry little weight and
-their values can shift with the solve settings.
+their values can shift with the solve settings. A modeled loss also
+depends on [how you play later](#price-one-action-two-ways). It cannot
+tell you how much you personally would have lost.
 
 For an earlier answer, open **Practice → History → Answers** and choose
 **Details** beside the row. It keeps the original line, cards and prices
@@ -525,36 +537,75 @@ and each smaller menu’s low end must exceed it. Try `0.05` bb for OOP.
 The check-only estimate straddles that limit, so the smallest menu is
 unclear. A tighter gap and more rounds can help.
 
+## Edit lines
+
+1. Open **Tools → Solver lab → Edit lines**. Keep **River demo** and
+   **Stock**. With 10 bb in the pot, the first player (OOP) holds kings
+   or threes equally often against queens. Choose **Remove 30 → Compare lines**.
+   This removes the opening shove for every hand at that decision.
+   All hands keep their options on other surviving lines.
+2. Read **Street-start EV**. Both players train afresh in each game.
+   OOP goes from 8.750 bb **Wide** to 7.500 **Edited**. The change is
+   −1.250 bb for OOP and +1.250 for IP. In this example the largest
+   remaining opening bet `B` gives OOP `5 + 5B/(10+B)` bb.
+   With only Check left (`B = 0`), OOP gets 5 bb.
+3. Choose **Reset edits → After check → After 5 → Remove 15 → Compare lines**.
+   OOP can still raise to 10. Removing the raise to 15 alone costs nothing
+   in this example’s exact solution. The measured OOP change bounds
+   [−0.004, +0.001] bb span zero, so the solve alone leaves the sign open.
+
+The bounds use best responses within each menu. For the lowest change,
+subtract the wide upper bound from the edited lower bound. Reverse
+the endpoints for the highest change. The mix covers deals reaching
+this line. EV counts from the street start. **Use Study** copies an
+f32 setup into Compact. Edits leave Study alone, apply only on the
+starting street and never lock a hand.
+
 ## Browse flops
 
-1. Choose **Library → Flop reports**. If you changed the picks, choose
-   **Shove example**. Once the list loads, choose **Compare → Run comparison**.
-   At **Flop start**, WSolver solves four of the five boards. The fifth,
-   `2c Kh As`, blocks every legal pair of hands. Together the picks cover
-   **0.0150324%** of deals with these ranges.
-2. Change **Flop start** to **OOP All-in 10** and choose **Run comparison**
-   again. Read **Call 10** in **Weighted mix**. Facing the shove on these
-   flops, the player in position calls **0.820%** of the time.
+1. Choose **Library → Flop reports → Shove example**. Once the list
+   loads, choose **Compare → Run comparison**. Four of five boards
+   complete. `2c Kh As` blocks every legal pair of hands, so **Selected
+   chance** and **Complete chance** both read **0.0150324%** of all deals.
+2. From **Flop start**, press **→** twice to pass **OOP Check** and
+   reach **OOP All-in 10**. **Next**, **Prev**, **←** and the decision
+   menu use the same results. **Reached weight** is **0.0035017%** of
+   all deals. Among those shoves, IP calls **0.820%** of the time.
 3. Choose **Suits**. The call rate is **1.120%** on rainbow flops
    and **0.212%** on two-tone flops. Choose **View** beside **Two-tone**
-   to inspect the two boards, then **Back**. Try **Pairing** or
-   **High card** to regroup the same results without solving again.
-   Choose **Boards** for the full list.
+   to inspect both boards. **Esc** returns to the groups. Try **Pairing**
+   or **High card**, then **Boards** for the full list.
 
-Why so rarely? On `2c 9s Th` and `4c 6s Ts`, the player almost always calls,
-but the opponent hardly ever shoves. Most shoves come on `2c 3d 4h` and
-`2c 3c As`. Averaging the four call rates equally gives a misleading
-**50.26%**. WSolver weights each flop by its deal chance times the
-chance of reaching the decision there.
+The opponent almost never shoves on `2c 9s Th` and `4c 6s Ts`, where IP
+almost always calls. **Weighted mix** uses each complete board’s chance
+times the probability of reaching the decision there. Only boards that
+met the target contribute. EV counts from the flop start.
 
-The boards share a 60-second budget per run. **Stop after board**
-lets the current solve finish. Only complete rows that met the target
-count toward the mix and EV. Choose **Open** beside `2c 3d 4h` to replace
-Study and solve that flop again facing the shove.
+The batch has a 60-second budget. Native’s **Stop after board** lets
+the active solve finish. Compact’s **Stop comparison** can interrupt it.
+Finished boards stay available.
 
-Use **Edit picks** to return to all 22,100 physical flops. **Copy Study**
-uses your own flop setup. Filter by cards or texture and pick up to 32
-boards. Picks stay in memory. You can also [run the comparison in Rust](#count-flops-before-betting).
+**Open** replaces Study and solves the selected board and line again.
+**Edit picks** discards the results. **Copy Study** keeps your picks
+and uses your flop setup, including Compact method and suit preference.
+Check **Details** for the request and each Compact row for **Shared suits**
+or **No sharing**. Sharing requires symmetry on that board.
+
+### Suggest boards
+
+In **Library → Flop reports**, **Shove example** resets the list to five
+boards. Press **S** for **Suggest boards**. Preview up to 12 additions,
+then press **Enter** for **Add picks**.
+The original five stay, including the blocked board. Adding 12 brings
+the list to 17 of 32 and covers **0.0844126%** of all deals. Press **U**
+for **Undo picks** to remove the last batch. **Esc** cancels a preview.
+
+Try **Rainbow** under **Suit pattern** and suggest again. The filter
+limits new suggestions and keeps your picks. Changing filters or editing
+the list manually clears undo. Suggestions favor varied ranks and textures.
+Chance accounts for exact suits and card removal across all 22,100 flops.
+A varied set cannot represent the whole game.
+You can also [compare boards in Rust](#count-flops-before-betting).
 
 ## Read the equity graph
 
@@ -1185,7 +1236,12 @@ strategy to show a result. The app can use more memory than the estimate.
 3. With eight threads, Compact checks one next card at a time.
    Choose **Use 4 threads** to split that work across threads on all
    five lines. Both estimates rise. More splits don’t guarantee a faster
-   solve. Study offers fewer threads only if they split more lines.
+   solve.
+
+On some **Stock** turns with **Share equivalent** and 8 or 16 threads,
+you may also see an optional trial with fewer threads even when the
+same number of lines split. Some M3 Max runs were slower. The defaults
+stay the same.
 
 Choose **Restore 8 threads** or **Back to settings → Undo threads** to
 undo the change. **Esc** discards the whole draft. To use four threads,
@@ -1318,6 +1374,24 @@ after each outcome, assuming equal skill and no bounties.
 
 Both solves use Stock with alternating updates. Each has its own
 betting frequencies. The regular Omaha editor uses chips.
+
+### Practice an Omaha decision
+
+1. In **Tools → Omaha → Prize example**, keep **40%**. Choose
+   **Check → Bet 20 → Practice this decision**. Press **2** for **Call 20**.
+   The prize change is −8.02222 against −5.66667 for Fold, a loss of
+   2.35556 prize units using unrounded values.
+2. Press **Esc**, switch to **Chips** and practice the same decision.
+   Calling now leads by just 0.00138 chips. This solve hit its round
+   limit. Treat the ordering as provisional.
+3. Return to the explorer. Choose **River → Check → Bet 10 → Raise to 50 · all-in**
+   and **Practice this decision**. You have only 22 left. A call returns
+   18 unmatched chips to the raiser, leaving 84 to contest.
+
+Hands are drawn by their share of deals reaching the decision. After
+answering, check which two private cards and three board cards play.
+Press **N** to draw again or **Esc** to return. This drill stays out of
+Hold’em History.
 
 ## Explore Omaha streets
 
@@ -1617,8 +1691,33 @@ act and a third still has chips. The prizes are 60, 40 and 0.
    limit above target. Treat these mixes as provisional.
 
 **Back to ICM** returns to the calculator. These examples have their
-own stacks and payouts. For custom games, see the
-[Hold’em prize APIs](#price-holdem-for-prizes).
+own stacks and payouts. To try another game, use **From Study** or
+the [Hold’em prize APIs](#price-holdem-for-prizes).
+
+### Fund a Study spot
+
+1. In [Catch a bluff](#take-the-lesson-by-keyboard), choose **Solve in Study**.
+   Open **Tools → Tournament ICM → Hold’em → From Study**.
+   Keep the **Catch a bluff ledger**. At one tick per bb, **Pre-hand stacks**
+   `35,40,20` and **Paid into pot** `5,5,0` fund 10 bb. OOP and IP have
+   30 and 35 left, so the effective stack is 30. The third seat sits out.
+   **Payouts** `60,40` leave third place unpaid.
+2. **From Study** copies the setup and line, leaving the Native result
+   in Study. **Compare** runs two fresh Compact Stock solves. Both players
+   adapt to chips in one and prizes in the other. At **Study line**, `QdQc` faces
+   10 bb into 20. Under **Call 10**, the chip strategy calls **49.99%**
+   of the time and the prize strategy **44.93%**. Neither frequency
+   measures the chance of winning.
+3. Chips met the 0.03% pot target. Prizes show **Round limit** after
+   2,000 rounds. Mean gain **0.00086** exceeds the target of **0.00001**
+   prize units. The prize strategy is provisional. Chip EV counts from
+   the street start. Prize changes count from before the players paid in.
+
+Use **Start** to inspect the opening and **Study line** to return.
+For your own unlocked f32 flop, turn or river, choose **Copy Study**
+after changing Study. Compact setups keep their method. Use **Edit funding**
+to match the pot and effective stack. Every bet must fit whole ticks.
+The model assumes equal skill at one table without side pots, rake or bounties.
 
 ## Price a knockout
 
@@ -2139,6 +2238,8 @@ among the [five picks](#browse-flops). Only complete rows that met the
 target enter the mean. At the start each row counts by its deal probability.
 Facing a shove, multiply that weight by the chance of a shove on that board.
 Even a frequent call counts little if the opponent rarely shoves there.
+Use `reports::flops::strategy::compare_all` for every opening decision
+in one batch and `Batch::report` to look up a line by its action keys.
 
 ### Follow a Hold’em line and compare rivers
 
@@ -2274,8 +2375,9 @@ more than 0.00070 chips apart.
 It reports each hand’s reach, action frequencies and net EVs from the
 start of the spot. Facing the 10 bb bet, `QsQh` calls about half the time.
 EV is unavailable when no compatible opponent reaches the line.
-Solver lab shows the opening mix. [Study](#choose-a-study-solver) lets
-you follow decisions on the solved street.
+[Study](#choose-a-study-solver) lets you follow decisions on the
+solved street. Solver lab’s [Edit lines](#edit-lines) compares mixes
+at a decision available in both games.
 
 [`compact_study`](../examples/compact_study.rs) reads the queens call
 through the navigation API. In a separate turn example, it solves a new
@@ -2296,8 +2398,9 @@ layout alone. Use `shared_solve` above for a training run.
 
 ### Restrict a betting menu
 
-For heads-up Hold’em in Rust only, use `navigation::Tree::removal` with
-the starting-street line, acting seat and exact bet or raise key.
+For the Rust equivalent of [Edit lines](#edit-lines), use
+`navigation::Tree::removal` with the starting-street line, acting seat
+and exact bet or raise key.
 Pass removals from the same tree to `Tree::restrict`. Each applies to
 every hand at that decision. Remove a shove explicitly. Checks, folds,
 calls and later street menus stay intact. Start without locks.
@@ -2306,6 +2409,25 @@ Use `Restricted::estimate_compact` to check memory with reports, then
 `Restricted::solve_compact` to train both seats from the street start.
 The result stays in memory. Gains cover only the remaining actions.
 Solve the original game separately to compare the two menus.
+
+### Price one action two ways
+
+In Rust, pass a `postflop::Selection` (opening line, actor and exact
+cards) to `Preflight::continuation_bytes` and
+`Trainer::run_with_continuation` for an unraked Compact solve.
+Both columns hold the opponent’s average strategy fixed. `profile_loss`
+assumes you follow the model later. `best_later_loss` lets you take the
+best allowed replies later. Each compares moves under its own rule.
+
+For example, take `8h8d` in `88` against `AA` on `Ts 7d 3c`, pot 6 bb,
+57 behind. Allow half-pot bets on every street and one raise on the
+flop. Include a half-pot raise and the fixed flop sizes used here.
+After a bet of 2 and a raise to 6, calling 4 more trailed folding by
+**24.88 bb** following the model and **3.05 bb** with best later play.
+In this Stock solve targeting 0.1% of the pot, the joint probability
+of the hand and line was **0.0134%**. A small whole-game gap gives no
+error bound for either price. If no compatible opponent reaches the
+line, both prices are absent. Study and Practice keep their usual values.
 
 ### Continue a Compact solve
 
@@ -2414,7 +2536,8 @@ Use `replay` to follow public actions without retraining. The desktop
 
 ### Price Hold’em for prizes
 
-The [Mac examples](#compare-a-holdem-river-call) use preset rivers.
+The Mac tool offers [preset rivers](#compare-a-holdem-river-call)
+and [a copy of your Study setup](#fund-a-study-spot).
 In Rust, supply your own unraked heads-up Hold’em game and regular prizes.
 `icm::postflop::Table::holdem_cache` checks the pot and stacks against
 the funded table and prices folds, wins, losses and ties. Specify ticks

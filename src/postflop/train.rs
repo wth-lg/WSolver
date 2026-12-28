@@ -433,7 +433,14 @@ impl Trainer {
         } else {
             let mut seconds = spot.max_seconds;
             let pool = crate::pool(spot.threads, &mut seconds)?;
-            let all = Runouts::new(layout.board(), ranges, &pool, plans, cancel)?;
+            let all = Runouts::build(
+                layout.board(),
+                ranges,
+                &pool,
+                plans,
+                cancel,
+                sharing.as_ref().and_then(Plan::symmetry),
+            )?;
             (Tables::Full(all), size.parallel.then_some(pool))
         };
         clock.check(cancel)?;
@@ -831,6 +838,11 @@ fn shared_flop_restores_both_ranges_and_split_chance_gains() {
     let cancel = AtomicBool::new(false);
     let physical = Trainer::new(spot.clone(), &cancel).unwrap();
     let shared = Trainer::with_suit_sharing(spot, &cancel).unwrap();
+    let Tables::Full(plans) = &shared.runouts else {
+        panic!("the river still has betting decisions");
+    };
+    // Monotone flop, three interchangeable suits, reversed final sets counted once.
+    assert_eq!(plans.plan_count(), 1 + 23 + 422);
     assert!(shared.payload_bytes() < physical.payload_bytes());
     let solve = |t: Trainer| t.run(Schedule::Stock, &cancel, |_| {}).unwrap();
     let (a, b) = (solve(physical), solve(shared));
