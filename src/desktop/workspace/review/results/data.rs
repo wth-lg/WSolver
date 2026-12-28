@@ -27,6 +27,7 @@ pub(super) struct Report {
     pub levels: Vec<((i64, i64), Level)>,
     pub net: Net,
     pub rake: i64,
+    pub jackpot_fee: i64,
     pub voluntary: usize,
     pub raised: usize,
     pub errors: usize,
@@ -81,6 +82,7 @@ impl Report {
                     fraction
                 };
             report.rake += hand.rake;
+            report.jackpot_fee += hand.jackpot_fee;
             report.hands.push(Row {
                 hit,
                 blind: hand.big_blind,

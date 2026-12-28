@@ -490,6 +490,15 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
                 hand.rake as f64 / 100.
             );
             right(ui, r.right_top() + vec2(0., 12.), &amounts, 14., MUTED);
+            let payout = format!("Paid out ${:.2}", hand.net_pot() as f64 / 100.);
+            right(ui, r.right_top() + vec2(0., 54.), &payout, 16., TEXT);
+            let fee = if hand.jackpot_fee > 0 {
+                let fee = format!("Jackpot fee ${:.2}", hand.jackpot_fee as f64 / 100.);
+                right(ui, r.right_top() + vec2(0., 80.), &fee, 14., MUTED);
+                format!("{fee}. ")
+            } else {
+                String::new()
+            };
             for (i, s) in hand.streets.last().unwrap().board.iter().enumerate() {
                 card(
                     ui,
@@ -522,7 +531,7 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
                 MUTED,
             );
             readout(ui, rect(p.x, p.y, r.width(), 24.), "recorded pot", || {
-                format!("Hand result. {amounts}. {credit}")
+                format!("Hand result. {amounts}. {fee}{payout}. {credit}")
             });
             for (i, player) in hand.players.iter().enumerate() {
                 let y = p.y + 151. + i as f32 * 31.;
@@ -559,14 +568,25 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
                     || format!("{name}. {result}"),
                 );
             }
-            if let Some(net) = hand.hero_net {
+            if let Some(net) = hand.hero_net
+                && let Some(hero) = hand.players.iter().find(|p| Some(p.seat) == hand.hero)
+            {
+                let title = format!("Your net  {:+.2} USD", net as f64 / 100.);
+                let breakdown = format!(
+                    "Collected ${:.2}  −  paid in ${:.2} after returns",
+                    hero.collected as f64 / 100.,
+                    hero.invested as f64 / 100.,
+                );
+                let row = rect(p.x, r.bottom() - 53., r.width() - 125., 53.);
                 heading(
                     ui,
-                    r.left_bottom() - vec2(0., 17.),
-                    format!("Your net  {:+.2} USD", net as f64 / 100.),
+                    row.min + vec2(0., 12.),
+                    &title,
                     16.,
-                    MINT,
+                    results::color(net as f64),
                 );
+                fit(ui, row.with_min_y(row.top() + 24.), &breakdown, 14., MUTED);
+                readout(ui, row, "net detail", || format!("{title}. {breakdown}"));
             }
             button(
                 ui,

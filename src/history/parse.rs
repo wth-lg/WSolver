@@ -181,6 +181,7 @@ impl Hand {
             showdown: Showdown::None,
             total_pot: 0,
             rake: 0,
+            jackpot_fee: 0,
             hero_net: None,
         })
     }
@@ -318,10 +319,7 @@ impl Hand {
             Site::Stars => cents(rake)?,
             Site::PokerCraft => pokercraft::rake(rake)?,
         };
-        if cents(pot)? != self.total_pot
-            || collected == 0
-            || collected + self.rake != self.total_pot
-        {
+        if cents(pot)? != self.total_pot || collected == 0 || collected != self.net_pot() {
             return Err("actions, total pot, collections and rake do not balance");
         }
         let board = &self.streets.last().unwrap().board;

@@ -49,7 +49,7 @@ pub struct Start {
     receipt: Receipt,
     template: Spot,
     hero: Option<(u8, [String; 2])>,
-    rake: i64,
+    fees: i64,
 }
 
 impl Record {
@@ -99,6 +99,7 @@ fn same_start(a: &Hand, b: &Hand) -> bool {
     a.currency == b.currency
         && dealt_hero(a) == dealt_hero(b)
         && a.rake == b.rake
+        && a.jackpot_fee == b.jackpot_fee
         && a.button == b.button
         && a.small_blind == b.small_blind
         && a.big_blind == b.big_blind
@@ -117,8 +118,8 @@ impl Start {
         self.hero.as_ref()
     }
 
-    pub(crate) fn recorded_rake(&self) -> i64 {
-        self.rake
+    pub(crate) fn recorded_fees(&self) -> i64 {
+        self.fees
     }
 
     // Only called on a fresh, reconciled replay. The ledger bounds each
@@ -184,7 +185,7 @@ impl Start {
             receipt,
             template,
             hero: dealt_hero(hand),
-            rake: hand.rake,
+            fees: hand.rake + hand.jackpot_fee,
         })
     }
 }
