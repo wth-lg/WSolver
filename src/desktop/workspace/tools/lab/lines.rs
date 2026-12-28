@@ -1,5 +1,6 @@
 //! A private lab draft. Only public opening-street actions can change here.
 mod compare;
+mod trial;
 mod view;
 
 use super::*;
@@ -71,11 +72,13 @@ impl Game {
 enum Reply {
     Loaded(Box<Game>),
     Compared(Box<[Summary; 2]>),
+    Tested(trial::Answer),
 }
 
 #[derive(Default)]
 pub(super) struct Editor {
     focus_back: bool,
+    trial: Option<trial::Trial>,
     game: Option<Box<Game>>,
     copied: Option<Arc<Setup>>,
     job: Option<Job<Reply>>,
@@ -86,6 +89,9 @@ pub(super) struct Editor {
 impl Editor {
     fn clear(&mut self) {
         self.result = None;
+        if let Some(trial) = &mut self.trial {
+            trial.answer = None;
+        }
         self.error = None;
     }
 
@@ -103,6 +109,11 @@ impl Editor {
             match reply {
                 Ok(Reply::Loaded(game)) => self.game = Some(game),
                 Ok(Reply::Compared(result)) => self.result = Some(result),
+                Ok(Reply::Tested(answer)) => {
+                    if let Some(trial) = &mut self.trial {
+                        trial.answer = Some(answer);
+                    }
+                }
                 Err(error) => self.error = Some(error),
             }
         }
@@ -113,6 +124,7 @@ impl Editor {
                 self.copied = None;
             }
             self.game = None;
+            self.trial = None;
             self.result = None;
             self.error =
                 Some("Study changed. Choose Use Study again to load the new draft.".into());
@@ -173,6 +185,7 @@ impl Editor {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, lab: &Lab, study: &Setup) -> bool {
+        let running = self.job.is_some();
         self.poll(study);
         let left = body.with_max_x(body.left() + body.width() * 0.34);
         panel(ui, left);
@@ -185,7 +198,7 @@ impl Editor {
             let id = form.make_persistent_id("Back to lab");
             form.memory_mut(|m| m.request_focus(id));
         }
-        let escape = form.is_enabled()
+        let escape = (form.is_enabled() || self.trial.is_some())
             && !Popup::is_any_open(ui.ctx())
             && form.memory(|m| {
                 m.allows_interaction(form.layer_id())
@@ -195,18 +208,31 @@ impl Editor {
             })
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let p = r.min;
-        heading(&form, p + vec2(0., 13.), "Edit lines", 21., TEXT);
-        if escape
-            || button(
-                &form,
-                rect(r.right() - 112., p.y, 112., 28.),
-                "Back to lab",
-                None,
-            )
-        {
-            return false;
+        let (title, back) = if self.trial.is_some() {
+            ("Fewer sizes", "Back to edits")
+        } else {
+            ("Edit lines", "Back to lab")
+        };
+        heading(&form, p + vec2(0., 13.), title, 21., TEXT);
+        if escape || button(&form, rect(r.right() - 112., p.y, 112., 28.), back, None) {
+            if let Some(job) = &self.job {
+                job.stop();
+            } else if self.trial.is_some() {
+                self.leave_trial(ui);
+            } else {
+                return false;
+            }
         }
-        self.sources(&form, r, lab, study);
+        let mut enter = false;
+        if let Some(trial) = &mut self.trial {
+            let (changed, submit) = trial.limit(&mut form, r);
+            enter = submit;
+            if changed {
+                self.clear();
+            }
+        } else {
+            self.sources(&form, r, lab, study);
+        }
         let run = r.with_min_y(r.bottom() - 42.);
         if let Some(game) = &mut self.game {
             game.draft.preview(&form, r);
@@ -236,6 +262,18 @@ impl Editor {
             };
             if button(ui, run, name, Some(CORAL)) {
                 job.stop();
+            }
+        } else if let (Some(trial), Some(game)) = (&self.trial, &self.game) {
+            if trial.answer.is_some() {
+                if running {
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Change sizes")));
+                }
+                if button(ui, run, "Change sizes", None) {
+                    self.clear();
+                }
+            } else if button(ui, run, "Compare menus", Some(MINT)) || enter {
+                let job = trial.run(ui.ctx().clone(), game);
+                self.start(job);
             }
         } else if let Some(game) = &mut self.game {
             if button(

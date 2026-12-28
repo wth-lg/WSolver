@@ -5,6 +5,7 @@
 pub mod fresh;
 mod opponent;
 mod random;
+pub mod retry;
 
 use crate::{
     Stop,
