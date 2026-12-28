@@ -54,6 +54,18 @@ impl Schedule {
                 }
             }
         }
+        self.traverse(payoffs, jobs, policy, buffers, round, cancel)
+    }
+
+    pub(super) fn traverse(
+        &self,
+        payoffs: &Payoffs,
+        jobs: &mut [Job],
+        policy: &[f64],
+        buffers: &mut [Vec<Flow>],
+        round: Option<u32>,
+        cancel: &AtomicBool,
+    ) -> Option<()> {
         let discount = round.map(|r| {
             let t = f64::from(r);
             Discount {

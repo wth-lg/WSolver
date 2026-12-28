@@ -4,15 +4,16 @@
 //! choosing an action. Accumulate a strategy sum once per row.
 //!
 //! Selected boards condition even preflop play. [Plan::solve] trains only
-//! this finite game for chips. [Plan::solve_prizes] uses expected prize
-//! changes on a single tournament table. Neither game charges rake.
+//! this finite game for chips. [Plan::evaluate] prices a fixed cash policy.
+//! [Plan::solve_prizes] uses expected prize changes on a single tournament
+//! table. Neither game charges rake.
 //! [Plan::solve_grouped] and [Plan::solve_prizes_grouped] can reduce repeated
 //! work after the last decision without changing scenario or strategy indices.
 
 mod group;
 mod solve;
 pub use group::{GroupStats, Grouped};
-pub use solve::{Hand, PrizeReport, Report};
+pub use solve::{Evaluation, Hand, PrizeReport, Report};
 
 use super::plan::STACK;
 use crate::table::{
