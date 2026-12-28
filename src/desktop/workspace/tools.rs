@@ -58,7 +58,14 @@ impl Tools {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        gap: f32,
+        study: &Setup,
+        busy: bool,
+    ) -> Option<Setup> {
         let strip = body.with_max_y(body.top() + 26. + gap);
         let compact = strip.width() < 1160.;
         let mut x = strip.left();
@@ -125,7 +132,7 @@ impl Tools {
                 ) {
                     self.select(mode);
                     ui.ctx().request_discard("Switch preflop mode");
-                    return;
+                    return None;
                 }
                 ""
             }
@@ -135,7 +142,7 @@ impl Tools {
                 if let Some(mode) = omaha_mode(ui, strip.with_min_x(x + gap), self.active) {
                     self.select(mode);
                     ui.ctx().request_discard("Switch Omaha mode");
-                    return;
+                    return None;
                 }
                 ""
             }
@@ -162,7 +169,7 @@ impl Tools {
         let body = body.with_min_y(strip.bottom() + gap);
         match self.active {
             Tool::Tournament => self.tournament.show(ui, body, gap, study),
-            Tool::HeadsUp => self.heads_up.show(ui, body, gap),
+            Tool::HeadsUp => return self.heads_up.show(ui, body, gap, busy),
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
             Tool::Table => self.table.show(ui, body, gap),
@@ -175,6 +182,7 @@ impl Tools {
             Tool::OmahaPreflop => self.omaha.preflop.show(ui, body, gap),
             Tool::Lab => self.lab.get_or_insert_default().show(ui, body, study),
         }
+        None
     }
 }
 
