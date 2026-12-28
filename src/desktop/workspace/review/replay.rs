@@ -38,7 +38,8 @@ pub(super) fn show(
     } else {
         "Hand replay".into()
     };
-    heading(ui, pos2(x, y + 16.), title, 20., TEXT);
+    heading(ui, pos2(x, y + 16.), &title, 20., TEXT);
+    readout(ui, rect(x, y, w - 160., 32.), "decision", || title.clone());
     let previous = choices.iter().rev().find(|d| Cursor::at(d) < cursor);
     let following = choices.iter().find(|d| Cursor::at(d) > cursor);
     for (i, (name, d)) in [("Previous", previous), ("Next", following)]
@@ -136,14 +137,21 @@ pub(super) fn show(
     ui.painter().rect_filled(rect(x, y, w, 64.), 9, WELL);
     for (i, (name, value)) in stats.into_iter().enumerate() {
         let p = pos2(x + 11. + i as f32 * w / 3., y + 17.);
-        label(ui, p, name, 13., MUTED);
-        heading(
-            ui,
-            p + vec2(0., 26.),
-            value.map_or("—".into(), |n| format!("{n} bb")),
-            17.,
-            if i == 0 { MINT } else { TEXT },
-        );
+        label(ui, p, name, 14., MUTED);
+        let text = value.map_or("—".into(), |n| format!("{n} bb"));
+        let color = if i == 0 { MINT } else { TEXT };
+        let cell = rect(p.x, p.y + 14., w / 3. - 16., 24.);
+        let number = ui.painter().layout_no_wrap(text.clone(), bold(17.), color);
+        if number.size().x <= cell.width() {
+            ui.painter().galley(
+                cell.left_center() - vec2(0., number.size().y / 2.),
+                number,
+                color,
+            );
+        } else {
+            fit(ui, cell, &text, 14., color);
+        }
+        readout(ui, cell, ("stat", i), || format!("{name} {text}"));
     }
     ui.interact(rect(x,y,w,64.), ui.make_persistent_id("street stats"), Sense::hover())
         .on_hover_text(format!("Amounts in big blinds. Effective stack is the smaller stack at street start.\nPot at street start ${:.2} · Pot before this action ${:.2}", frame.pot_start as f64 / 100.,pot as f64 / 100.));
@@ -155,8 +163,46 @@ pub(super) fn show(
         16.,
         TEXT,
     );
-    right(ui, pos2(r.right(), y), "Pot after · bb", 13., MUTED);
-    let list = r.with_min_y(y + 18.).with_max_y(r.bottom() - 57.);
+    right(ui, pos2(r.right(), y), "Pot after · bb", 14., MUTED);
+    let mut list = r.with_min_y(y + 18.).with_max_y(r.bottom() - 57.);
+    if frame.street == Street::Preflop
+        && let Some(a) = current
+    {
+        let bridge = r.with_min_y(r.bottom() - 98.).with_max_y(r.bottom() - 47.);
+        list.set_bottom(bridge.top() - 7.);
+        let text = describe_in(a, |n| format!("{} bb", bb(n)));
+        let verb = if a.amount < 0 { "Returned" } else { "Paid now" };
+        let cents = a.amount.abs();
+        let cash = format!("{verb} ${}.{:02}", cents / 100, cents % 100);
+        ui.painter().rect_filled(bridge, 8, WELL);
+        for (left, title, value) in [
+            (x + 10., "Replay · bb", text),
+            (bridge.center().x + 10., "Hand receipt · USD", cash),
+        ] {
+            fit(
+                ui,
+                rect(left, bridge.top() + 3., w / 2. - 17., 22.),
+                title,
+                14.,
+                MUTED,
+            );
+            fit(
+                ui,
+                rect(left, bridge.top() + 24., w / 2. - 17., 23.),
+                &value,
+                16.,
+                TEXT,
+            );
+        }
+    } else {
+        fit(
+            ui,
+            rect(x + w * 0.39, y - 11., w * 0.26, 22.),
+            "Replay · bb",
+            14.,
+            MUTED,
+        );
+    }
     if frame.actions.is_empty() {
         paragraph(ui, list, "All-in runout. Betting is complete.", MUTED);
     } else {
@@ -190,23 +236,33 @@ pub(super) fn show(
                     let mine = Some(a.seat) == hand.hero;
                     let col = if mine { MINT } else { TEXT };
                     let c = row.center().y;
-                    let start = row.left() + 9.;
+                    let start = row.left() + 11.;
                     fit(
                         ui,
-                        rect(start, row.top(), w * 0.28 - 10., row.height()),
+                        rect(start, row.top(), w * 0.28 - 12., row.height()),
                         if mine { "You" } else { &player.name },
                         14.,
                         col,
                     );
                     let text = describe_in(a, |n| format!("{} bb", bb(n)));
+                    let pot = bb(a.pot_after);
+                    let amount =
+                        ui.painter()
+                            .layout_no_wrap(pot.clone(), FontId::proportional(14.), col);
+                    let left = row.right() - 6. - amount.size().x;
                     fit(
                         ui,
-                        rect(x + w * 0.29, row.top(), w * 0.51, row.height()),
+                        row.with_min_x(x + w * 0.29).with_max_x(left - 8.),
                         &text,
                         14.,
                         col,
                     );
-                    right(ui, pos2(row.right() - 6., c), bb(a.pot_after), 14., col);
+                    ui.painter()
+                        .galley(pos2(left, c - amount.size().y / 2.), amount, col);
+                    selection(ui, &b, active, || {
+                        let who = if mine { "You" } else { &player.name };
+                        format!("{who} · {text} · Pot after {pot} bb")
+                    });
                     b.on_hover_text(format!(
                         "Seat {} · {} · {}\nPot ${:.2} → ${:.2}",
                         a.seat,

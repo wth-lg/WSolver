@@ -406,7 +406,7 @@ impl Table {
                     |p| format!("{}  ·  {}", p.day, p.zone.as_deref().unwrap_or("no zone")),
                 );
                 let hint = format!("{hint} · {day}");
-                b.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &hint));
+                selection(ui, &b, selected, || hint.clone());
                 b.on_hover_text(hint);
                 let inner = row.shrink(10.);
                 let id = hand_id(item);
@@ -588,6 +588,25 @@ fn hero_cards(hand: &Hand) -> Option<[u8; 2]> {
         .cards
         .as_ref()?;
     Some([parse_card(a).ok()?, parse_card(b).ok()?])
+}
+
+fn selection(ui: &Ui, row: &Response, selected: bool, name: impl Fn() -> String) {
+    let r = row.rect;
+    if selected {
+        let inset = r.height() * 0.16;
+        ui.painter().rect_filled(
+            rect(r.left() + 3., r.top() + inset, 3., r.height() - 2. * inset),
+            2,
+            MINT,
+        );
+    }
+    if row.has_focus() {
+        ui.painter()
+            .rect_stroke(r, 8, Stroke::new(2., TEXT), StrokeKind::Inside);
+    }
+    row.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name()));
+    ui.ctx()
+        .accesskit_node_builder(row.id, |n| n.set_selected(selected));
 }
 
 // The receipt and retry replace the workspace until their modal closes.
