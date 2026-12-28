@@ -51,6 +51,12 @@ pub struct Cache<'a> {
 }
 
 impl Cache<'_> {
+    // Move the existing arrays into a replay that owns this exact tree.
+    // Each offset points to OOP followed by IP and any idle seats.
+    pub(crate) fn into_parts(self) -> (Vec<[u32; 3]>, Vec<Seat>) {
+        (self.offsets, self.prices)
+    }
+
     pub fn cost(&self) -> Cost {
         self.cost
     }

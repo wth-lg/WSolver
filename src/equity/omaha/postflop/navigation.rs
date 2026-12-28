@@ -2,7 +2,10 @@
 //! caller. Replay a shorter slice to go back or the empty slice to restart.
 //! Holding selection never conditions public deals or the other seat's play.
 
+mod prizes;
 mod replay;
+
+pub use prizes::{PrizeExplorer, PrizeHolding, PrizeNext, PrizeOptions, PrizePosition};
 
 use super::{Betting, Branch, Hand, Limits, Prepared, Progress, Solution, TrainOptions, deals};
 use crate::{equity::omaha::Combo, pot_limit::Action};
@@ -18,7 +21,7 @@ pub enum Step {
 
 /// A snapshot borrows its visible board and strategy rows from the solved game.
 #[derive(Debug)]
-pub struct Position<'a> {
+pub struct Position<'a, N = Next<'a>> {
     /// Betting prefix. Several deals can lead to the same betting node.
     pub node: usize,
     pub board: &'a [Card],
@@ -32,7 +35,7 @@ pub struct Position<'a> {
     pub committed: [u32; 2],
     /// Street payments. RaiseTo names the new street total, Call the extra cost.
     pub bets: [u32; 2],
-    pub next: Next<'a>,
+    pub next: N,
 }
 
 /// All net values are OOP then IP, in ticks from the start of the spot.
@@ -61,14 +64,14 @@ pub enum Next<'a> {
 }
 
 #[derive(Debug)]
-pub struct Holding<'a> {
+pub struct Holding<'a, M = Hand<'a>> {
     pub combo: Combo,
     /// Probability of this holding conditional on the entire public prefix.
     pub share: f64,
     /// Same order as the actions, even for a hand with zero share.
     pub policy: &'a [f64],
     /// Profile action EVs are available only with opposing support.
-    pub metrics: Hand<'a>,
+    pub metrics: M,
 }
 
 /// Which strategies the two seats see during each training round.
@@ -83,9 +86,13 @@ pub enum UpdateOrder {
 /// Immutable ownership keeps the trained strategy paired with its original
 /// betting tree, exact chance plan and per-seat, per-street row indices.
 pub struct Explorer {
+    layout: Layout,
+    solution: Solution,
+}
+
+struct Layout {
     betting: Betting,
     deals: deals::Plan,
-    solution: Solution,
     nodes: Vec<Option<Branch>>,
     local: [Vec<u32>; 6],
 }
@@ -138,11 +145,13 @@ impl Explorer {
         let nodes = game.nodes;
         let local = game.indexes.map(|index| index.local);
         Ok(Some(Self {
-            betting,
-            deals,
+            layout: Layout {
+                betting,
+                deals,
+                nodes,
+                local,
+            },
             solution,
-            nodes,
-            local,
         }))
     }
 
@@ -201,11 +210,23 @@ fn only_the_betting_range_can_supply_a_river() -> Result<(), String> {
 
     // Give only the rare kings a bet. The initial uniform average has
     // positive support everywhere, so evaluate this pure choice explicitly.
-    let g = Prepared::new(&x.betting, &x.deals, Limits::default(), &cancel)?.unwrap();
+    let g = Prepared::new(
+        &x.layout.betting,
+        &x.layout.deals,
+        Limits::default(),
+        &cancel,
+    )?
+    .unwrap();
     let ip = g.tree().root().play(0, Check)?;
     let kh = parse_card("Kh")?;
     for row in g.rows(ip.index()).unwrap() {
-        let bet = x.deals.hand(row.key.hand).unwrap().cards.contains(&kh);
+        let bet = x
+            .layout
+            .deals
+            .hand(row.key.hand)
+            .unwrap()
+            .cards
+            .contains(&kh);
         x.solution.strategy[row.cells].copy_from_slice(if bet { &[0., 1.] } else { &[1., 0.] });
     }
     x.solution.report = g.evaluate(&x.solution.strategy, &cancel)?.unwrap();
