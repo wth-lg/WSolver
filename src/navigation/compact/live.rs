@@ -3,10 +3,12 @@ use crate::postflop::{
     Session, SessionStop,
     inspect::{Limits, Position, Revision, Step},
 };
-use std::sync::Arc;
 use std::{
     ops::ControlFlow,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// A soft pause carries progress only. Only a solver stop yields a navigator.
@@ -75,6 +77,8 @@ impl CompactSession {
 
     /// Read a physical line from the same live average without solving or
     /// charging training time. Use a worker even when training is paused.
+    /// Start with an empty line. Append the actor and exact action from
+    /// a decision or a physical card from a chance result. Pop to go back.
     /// Cancel only this request with `cancel`. Keep the revision and path
     /// with the reply and discard it if either changes. A zero-reach action
     /// can be inspected, but only positive-probability deals can be followed.

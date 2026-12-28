@@ -39,7 +39,7 @@ impl Eq for Revision {}
 
 /// Use an exact returned action, including its street total. Card IDs are
 /// physical, in the original suits (rank × 4 + suit, clubs through spades).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
     Act { player: usize, action: Action },
     Deal(Card),
@@ -48,6 +48,8 @@ pub enum Step {
 /// Independent query limits. The byte cap covers logical heap data for
 /// scratch plus one result, outside the live quote. Excludes the supplied
 /// path, stack, allocator overhead and any other results still retained.
+/// The default covers all native widths. A query accepts at most 48 steps
+/// and 16 actions per decision. The independent time limit is cooperative.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub max_bytes: usize,
@@ -124,6 +126,9 @@ impl Decision {
 pub struct Hand {
     pub cards: [Card; 2],
     pub locked: bool,
+    /// No positive average sum on this free multi-action row. The displayed
+    /// uniform mix is the solver's fallback, even if own reach is positive.
+    pub uniform_fallback: bool,
     /// Starting weight times this seat's earlier action frequencies.
     pub own_reach: f64,
     /// Sum of reached opponent weights disjoint from this hand and board.
@@ -159,12 +164,12 @@ impl Trainer {
         if line.len() > 48 {
             return Err("live path exceeds 48 steps");
         }
-        // At most 1,176 rows per seat on a flop. One policy block and a
-        // lock reach buffer coexist with the returned hand-major rows.
+        // At most 1,176 hands per seat. Charge both reach precisions, one
+        // policy block and the hand-major output, including all choices.
         let [a, b] = self.layout.ranges().map(<[_]>::len);
         let bytes = 5 * size_of::<Card>()
-            + (a + b) * size_of::<f64>()
-            + a.max(b) * (size_of::<Hand>() + (2 * COLUMNS + 1) * size_of::<f32>())
+            + (a + b) * (size_of::<f64>() + size_of::<f32>())
+            + a.max(b) * (size_of::<Hand>() + 2 * COLUMNS * size_of::<f32>())
             + COLUMNS * size_of::<Action>()
             + 52 * size_of::<(Card, f64)>();
         if bytes > limits.max_bytes {
@@ -173,7 +178,10 @@ impl Trainer {
         let mut path = Path::new(self);
         for &step in line {
             check()?;
-            path.advance(step, &check)?;
+            match step {
+                Step::Act { player, action } => path.act(player, action)?,
+                Step::Deal(card) => path.deal(card, &check)?,
+            }
         }
         let result = path.position(&check)?;
         check()?;
