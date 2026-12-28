@@ -1,6 +1,7 @@
 mod game;
 mod lesson;
 mod report;
+mod worker;
 
 use crate::desktop::{fields, paint::*};
 use chop_solver::cards::parse_board;

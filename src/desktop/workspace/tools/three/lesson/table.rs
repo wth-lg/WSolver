@@ -59,13 +59,17 @@ pub(super) fn summary(ui: &Ui, area: Rect, book: &Book, gap: f32) {
     });
 
     let stats = area.with_min_y(pot.bottom() + gap);
+    values(ui, stats, &book.values);
+}
+
+pub(in super::super) fn values(ui: &Ui, stats: Rect, seats: &[wsolver::three::Values; 3]) {
     panel(ui, stats);
     let r = stats.shrink(16.);
     let at = |x, y| r.min + vec2(r.width() * x, r.height() * y);
     heading(ui, at(0., 0.05), "From turn start", 17., TEXT);
     right(ui, at(0.64, 0.05), "Avg EV (bb)", 14., MUTED);
     right(ui, at(1., 0.05), "Gain (bb)", 14., MUTED);
-    for (i, v) in book.values.iter().enumerate() {
+    for (i, v) in seats.iter().enumerate() {
         let y = 0.23 + i as f32 * 0.15;
         let seat = format!("Seat {}", i + 1);
         let ev = number(v.policy);
