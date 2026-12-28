@@ -1,6 +1,7 @@
 //! A saved copy is independent of the open list. No file access until requested.
 mod data;
 mod files;
+mod recovery;
 
 use super::*;
 use data::{NAME_LIMIT, Snapshot};
@@ -18,6 +19,7 @@ pub(super) struct Copies {
     name: String,
     focus_name: bool,
     confirm: Option<Choice>,
+    recovery: Option<Box<recovery::Recovery>>,
     message: Option<(&'static str, Color32)>,
 }
 
@@ -27,6 +29,7 @@ impl Table {
             return;
         };
         let confirming = copies.confirm.is_some();
+        let recovering = copies.recovery.is_some();
         let modal = Modal::new(Id::unique("review copies"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(190))
@@ -43,7 +46,11 @@ impl Table {
                 copies.message = Some((error, CORAL));
             }
         }
-        if done || copies.confirm.is_some() != confirming {
+        if copies.confirm.is_none() {
+            copies.recovery = None;
+        }
+        if done || copies.confirm.is_some() != confirming || recovering != copies.recovery.is_some()
+        {
             ctx.request_discard("Review copies dialog changed");
         }
         if done {
@@ -272,6 +279,15 @@ impl Copies {
             ),
         };
         let entry = &self.entries[i];
+        if let Some(mut recovery) = self.recovery.take() {
+            if recovery.show(ui) {
+                // Apply the same revision check again after the player reads the notes.
+                recovery.install(table, entry.open()?);
+                return Ok(true);
+            }
+            self.recovery = Some(recovery);
+            return Ok(false);
+        }
         let (_, r) = ui.allocate_space(vec2(494., 195.));
         heading(ui, r.min + vec2(0., 12.), title, 22., TEXT);
         let name = entry.preview.as_ref().map_or_else(
@@ -292,8 +308,8 @@ impl Copies {
         ) {
             match choice {
                 Choice::Open(_) => {
-                    entry.open()?.restore(table)?;
-                    return Ok(true);
+                    self.recovery = entry.open()?.restore(table)?;
+                    return Ok(self.recovery.is_none());
                 }
                 Choice::Remove(_) => {
                     self.entries = entry.remove()?;
