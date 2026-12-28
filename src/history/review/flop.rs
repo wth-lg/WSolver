@@ -48,6 +48,8 @@ pub struct Receipt {
 pub struct Start {
     receipt: Receipt,
     template: Spot,
+    hero: Option<(u8, [String; 2])>,
+    rake: i64,
 }
 
 impl Record {
@@ -82,6 +84,12 @@ impl Record {
     }
 }
 
+fn dealt_hero(hand: &Hand) -> Option<(u8, [String; 2])> {
+    let seat = hand.hero?;
+    let player = hand.players.iter().find(|p| p.seat == seat)?;
+    Some((seat, player.cards.clone()?))
+}
+
 fn same_start(a: &Hand, b: &Hand) -> bool {
     fn flop(h: &Hand) -> Option<(Street, &[String], i64)> {
         let f = h.streets.get(1)?;
@@ -89,6 +97,8 @@ fn same_start(a: &Hand, b: &Hand) -> bool {
     }
     let seats = |p: &Player| (p.seat, p.stack, p.folded_on == Some(Street::Preflop));
     a.currency == b.currency
+        && dealt_hero(a) == dealt_hero(b)
+        && a.rake == b.rake
         && a.button == b.button
         && a.small_blind == b.small_blind
         && a.big_blind == b.big_blind
@@ -100,6 +110,15 @@ fn same_start(a: &Hand, b: &Hand) -> bool {
 impl Start {
     pub fn receipt(&self) -> &Receipt {
         &self.receipt
+    }
+
+    // Context for checking assumptions only. Neither changes the Study inputs.
+    pub(crate) fn dealt_hero(&self) -> Option<&(u8, [String; 2])> {
+        self.hero.as_ref()
+    }
+
+    pub(crate) fn recorded_rake(&self) -> i64 {
+        self.rake
     }
 
     // Only called on a fresh, reconciled replay. The ledger bounds each
@@ -161,7 +180,12 @@ impl Start {
         }))
         .map_err(|e| e.to_string())?;
         template.validate()?;
-        Ok(Self { receipt, template })
+        Ok(Self {
+            receipt,
+            template,
+            hero: dealt_hero(hand),
+            rake: hand.rake,
+        })
     }
 }
 

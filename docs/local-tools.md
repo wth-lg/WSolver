@@ -8,7 +8,9 @@ In **Count outs**, choose **4 outs**. Any six wins on the river.
 
 - In **Ready cash**, [practice facing a bet](#practice-facing-a-bet),
   [compare two river hands](#compare-two-river-hands), [study another flop](#study-another-flop)
-  or open [12 solved examples](#ready-cash).
+  or open [18 solved examples](#ready-cash).
+- To play the exact river hand again, choose **Study → Keep hand**.
+  Return through [Find → Personal drills](#personal-drills).
 - On a fresh launch, **Another hand in Study** offers **Open example**
   and **Practice example** for a different river. Once you open it,
   **Current Study** offers **Resume Study** and **Practice this Study**.
@@ -70,16 +72,23 @@ adds your choice, grade and EV loss.
 
 ## Find a task
 
-Click **Find** on Home or Tools, type `solver lab` and click **Solver lab**.
+Click **Find** at the right end of the header on any tab. Type
+`solver lab` and choose **Solver lab**.
 Or press **Command-K** outside text fields and dialogs, type the same words
 and press **Enter**. The up and down arrows move between results. **Esc**
 closes Find. It searches built-in tasks on this Mac.
 
 ## Ready cash
 
-Choose **Ready cash** on **Home** or in **Library**. Both players start
-with 20 big blinds (bb). The button posts 0.5 bb and the big blind posts
-1 bb. There’s no ante or rake.
+Choose **Ready cash** on **Home** or in **Library**. Pick one of 12 studies
+under **20 bb · Heads-up** or six flops under
+[100 bb · Six-handed](#six-handed-starts). Both groups use blinds of
+0.5 and 1 big blind (bb), with no ante or rake.
+
+### Heads-up starts
+
+Choose **20 bb · Heads-up**. Each player starts with 20 bb.
+The button posts the small blind and acts last after the flop.
 
 1. Choose **Raised pot → Ace high**. The button raised to 2.5 bb and
    the big blind called. On `As 7d 2c` the pot holds 5 bb and each player
@@ -114,6 +123,28 @@ starting pot. All 12 met the 0.1% goal for their own game.
 
 See [Stock and DCFR+ on Ready cash](cash-methods.md) for measurements
 from fresh solves on these boards.
+
+### Six-handed starts
+
+Choose **100 bb · Six-handed**. Six players start with 100 bb each.
+Everyone before the button (BTN) folds. BTN opens to 2.5 bb. Only one
+blind and the button see the flop. The blind acts first.
+
+| Choose | What happens next | Pot | Each has left |
+| --- | --- | ---: | ---: |
+| **BB vs BTN** | The small blind folds, leaving 0.5 bb. The big blind adds 1.5 bb to call. | 5.5 bb | 97.5 bb |
+| **SB vs BTN** | The small blind raises to 9 bb. The big blind folds, leaving 1 bb. BTN calls 6.5 bb. | 19 bb | 91 bb |
+
+Try **BB vs BTN → Ace high → Open in Study**. This replaces Study and any
+unsaved edits. Choose **Practice this decision** to play as the big blind,
+or choose **Bet 2.75 bb → Practice this decision** to face the bet as BTN.
+Try **Connected** or **Paired** on either line.
+
+The ranges use assumed hand weights. The model removes incompatible cards
+without inferring preflop play or folded hands. Each game allows half-pot
+bets on the flop and turn and 75% on the river, with no raises. Bets at
+95% of the stack or more go all-in. Later play affects EV. The saved decisions
+cover only the flop. All six met the 0.1% starting-pot gap target.
 
 ### Practice facing a bet
 
@@ -535,6 +566,46 @@ again later, choose **History → Details**. **Back to history** leads to
 [Progress](#read-practice-progress) and [Costs](#find-costly-decisions).
 Use [Retry](#retry-a-practice-mistake) on this decision or
 [Retry saved](#retry-saved) for eligible river answers after leaving it.
+
+### Personal drills
+
+1. On your first visit to **Home**, choose **Open example**. In Study, select an
+   exact hand and choose **Keep hand**. Check the suits, position, pot
+   and price in the draft. You can keep even a hand with tied choices.
+2. Name the set. **Back to Study** lets you choose another hand or follow
+   a bet and keep the next decision. **Remove** drops one question.
+   **Close** leaves the draft in memory until you quit. Reopen it with
+   **Find → Personal drills → Edit draft**, or choose **Discard draft**.
+3. Check the count and choose **Save on this Mac → Start**. Pick a move
+   or press its number. **Saved mix** shows how often the saved strategy
+   plays each move with your cards. EV counts average net bb from the
+   river start. Loss compares your move with the best EV before rounding.
+4. Quit on that feedback screen. Reopen the app and choose **Find →
+   Personal drills → Resume**. You should see the same answer. **Next**
+   advances to the next question. Leave before answering and **Resume**
+   brings back that question with the strategy and EVs hidden.
+   No new solve is needed.
+5. Choose **Finish** to see the total loss. **Retry misses** repeats only
+   choices that cost more than 0.01 bb. Smaller losses still count toward
+   the total. **Restart → Start over** replaces the attempt and keeps all
+   the original questions. To remove a set and its answers, choose
+   **My sets → Delete**, check the name and choose **Delete set**.
+
+Use a solved heads-up river with **Target met**, no locks or rake and
+two to five priced actions. The line and your hand must have positive
+weight in a legal deal. A draft refuses duplicates and different prices
+for the same decision. Give each set a unique name of up to 32 characters.
+Save up to 16 sets with up to 20 questions each. Questions stay in the
+order you added them.
+
+**Save on this Mac** writes an unencrypted file at
+`~/Library/Application Support/WSolver/Personal drills/sets.wps`.
+Anyone who can read it can see names, boards, your cards, betting lines,
+strategies, values, answers and progress. Use a name you’re comfortable
+saving. If another window changed the file, choose **Reload** and check
+the saved state before trying again. Personal drills are separate from
+[Practice History](#save-practice-history), paused drills and
+[live progress](#save-live-progress).
 
 ### Drill a saved decision
 
@@ -1149,7 +1220,9 @@ At decision 5 of 5, keep the sample ranges and choose **Grade decision**.
 **You folded** identifies the recorded move. **Model EV loss** estimates
 9.184 bb because calling had the highest average return in this model.
 The hand’s recorded loss was $4.50. **Try this decision** lets you choose
-again with the grade hidden.
+again with the grade hidden. In a small window, follow **Scroll for model
+details** if it appears. Scroll over the grade or press **Page Down** with
+**Grade decision** focused. **Page Up** returns to the top.
 
 ## Grade an Open Hand History
 
@@ -2143,8 +2216,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.31 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.32 elsewhere and use the original app to
+resume 0.32 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.33 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2344,7 +2417,8 @@ earns 10 bb. **Back to solver** returns to your editable game. The
 
 ### Train a three-way turn
 
-1. Choose **Tools → Three-way → Train turn → Load turn example**.
+1. Open **Tools → Three-way**. Once the result appears, choose
+   **Train turn → Load turn example**.
    Keep **Stock** and **32 rounds**, then **Start training**. On
    `Qs 8s 4d 2c`, the pot holds 10 bb. Seats 1, 2 and 3 have 11, 2 and
    11 bb left. The example allows bets and calls without raises or rake.
@@ -2375,6 +2449,15 @@ single-pot refund in a recorded hand, see [Review](#grade-an-open-hand-history).
 To try your own ranges, choose **Edit turn**. Use one or two bet sizes
 per street. All three seats must start eligible for the whole pot.
 **Back to solver** keeps your original report.
+
+For a larger comparison, choose **Load wider example** in the turn editor.
+Each seat now has four hands, with half-pot bets on both streets. Check the
+worker count, memory estimate and work before **Start training**. They
+include the final measurement. **Auto workers** uses one worker for the
+short-call example. When every seat has at least four hands, it can use
+up to four available workers. Choose **1 worker** to run the same example
+serially. This setting applies only to **Train turn**. **Back to result**
+leaves your previous result intact.
 
 ## Face an Omaha shove
 
@@ -2519,6 +2602,24 @@ This preset allows one raise on the turn and none on the river.
 Choose **Bet 100 → Raise to 400**. Calling adds 300 chips, making a
 900-chip pot with 50 behind per player. Our run ended at 160 rounds
 with a **1.1423%** gap, above the 0.1% goal. Treat the mix as provisional.
+
+### Compare Omaha river calls
+
+Open **Tools → Omaha → Explore streets**. When the demo finishes, choose
+**Ace blockers**. On `Ks 8s 4s 2d 7c`, you checked and your opponent bet
+50 chips. Calling makes a 200-chip pot, so you need a 25% share.
+
+Both hands make a pair of kings using exactly two hole cards. With
+`As Qh Kd 9c` you block the opponent’s most likely flush. Calling gains
+**50.00 chips** over folding. With `Ah Qh Kd 9c` that flush is possible
+and calling loses **33.33 chips** on average. Each opposing hand counts according to
+how often it reaches this decision.
+
+Choose **Back to hand** to explore the line. **Compare calls** works on
+a reached river in a chip game facing a bet or raise. Select a hand with
+positive weight and action values. At least one other hand must qualify.
+The comparison keeps the line fixed. If you can raise, check that move
+separately in **Back to hand**.
 
 ### Play Omaha from the blinds
 
@@ -3055,6 +3156,41 @@ and faces an 8-chip call into 13.
 The independent chip model assumes equal skill at one table. Try another
 payout in **Edit setup**. List prizes highest first. Unpaid places default
 to zero.
+
+## Price a preflop call
+
+Choose **Tools → Tournament ICM → Preflop call → Try 50% wins**.
+Keep the example’s 4% tie chance, leaving 46% losses. Seven players
+remain and six get paid. You’re the big blind facing a button shove.
+Calling adds 8 to 28 chips. The button gets 11 back, leaving 25 to win.
+On a tie you get 13 and the button gets 12. **Hand & stacks** shows
+the payments and final stacks.
+
+| Stacks at other tables | Call minus fold in chips | Call minus fold in expected prize units |
+| --- | ---: | ---: |
+| 40 / 17 / 3 | +5.02 | −1.304 |
+| 20 / 20 / 20 | +5.02 | +0.502 |
+
+With a three-chip stack elsewhere, folding leaves you a better chance
+to outlast someone and get paid. Spreading the same 60 chips evenly
+changes the prize decision. The independent chip model (ICM) assumes
+equal skill. You supply the showdown odds. **Win needed** holds ties
+fixed and gives the break-even chance of an outright win.
+
+Choose **Edit spot**, edit one version 1 JSON object up to 8 KiB,
+then select **Use this spot**. List 2–6 dealt seats clockwise. Use whole
+chips for stacks before posts. Count everyone remaining, including
+outside stacks, up to 10. Use unique IDs of 1–16 ASCII letters, digits,
+hyphens or underscores.
+
+Enter at most two raises. Stop before your choice against one all-in
+opponent. Calling must close the action and let you win the whole matched
+pot. `raise_to` includes your blind and excludes the ante. `paid` is
+the amount added on that action.
+
+Enter prizes highest first in whole units. Omitted places pay zero.
+`win_bp`, `tie_bp` and `loss_bp` must total 10,000. An optional
+`alternate_outside` must keep the same player count and chip total.
 
 ## Compare a Hold’em river call
 
