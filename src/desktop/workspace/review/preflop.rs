@@ -1,10 +1,11 @@
 //! The record stays in cash. Only an explicit request opens the no-rake model.
+mod flop;
 mod price;
 
 use super::*;
-use history::review::preflop::Model;
+use history::review::preflop::{Flop, Model};
 use wsolver::table::Action;
-use wsolver::table::sampled::chart::{Conditional, Estimate, Row};
+use wsolver::table::sampled::chart::{Conditional, Estimate};
 
 fn cash(cents: i64) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)
@@ -147,8 +148,11 @@ pub(super) struct Panel {
     line: String,
     ranges: [String; 2],
     reset: bool,
-    job: Option<price::Job>,
-    result: Option<Result<Row, String>>,
+    job: Option<price::Job<price::Price>>,
+    result: Option<Result<price::Price, String>>,
+    flop: Result<Flop, &'static str>,
+    preparing: Option<price::Job<flop::Preview>>,
+    preview: Option<Result<flop::Preview, String>>,
 }
 
 impl Panel {
@@ -162,6 +166,9 @@ impl Panel {
             .collect::<Vec<_>>()
             .join("   /   ");
         Self {
+            flop: model.as_ref().map_err(|e| *e).and_then(|m| m.flop(hand)),
+            preparing: None,
+            preview: None,
             model,
             cards,
             seats: [hand.players[0].seat, hand.players[1].seat],
@@ -173,7 +180,13 @@ impl Panel {
         }
     }
 
-    pub fn close_requested(&mut self, ctx: &Context) -> bool {
+    pub fn show(&mut self, ctx: &Context, busy: bool) -> (bool, Option<Setup>) {
+        if let Some(result) = self.preparing.as_ref().and_then(price::Job::poll) {
+            self.preparing = None;
+            self.preview = Some(result);
+        }
+        let mut draft = None;
+        let previewing = self.preview.is_some();
         if let Some(result) = self.job.as_ref().and_then(price::Job::poll) {
             self.job = None;
             self.result = Some(result);
@@ -188,12 +201,21 @@ impl Panel {
                 ui.spacing_mut().item_spacing.y = 6.;
                 let back = ui
                     .horizontal(|ui| {
-                        ui.label(RichText::new("Preflop model").font(bold(22.)));
+                        ui.label(
+                            RichText::new(if previewing {
+                                "Study this flop"
+                            } else {
+                                "Preflop model"
+                            })
+                            .font(bold(22.)),
+                        );
                         ui.add_space(12.);
                         ui.colored_label(MINT, format!("You hold {}", card_names(&self.cards)));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let (_, b) = ui.allocate_space(vec2(150., 34.));
-                            let title = if self.job.is_some() {
+                            let title = if previewing {
+                                "Back to price"
+                            } else if self.job.is_some() || self.preparing.is_some() {
                                 "Cancel"
                             } else {
                                 "Back to Review"
@@ -204,16 +226,38 @@ impl Panel {
                     })
                     .inner;
                 ScrollArea::vertical()
+                    .id_salt(("preflop page", previewing))
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.model.clone() {
                         Err(reason) => {
                             ui.colored_label(GOLD, reason);
                         }
-                        Ok(model) => self.contents(ui, &model),
+                        Ok(model) => match (&self.preview, &self.flop, &self.result) {
+                            (Some(Ok(page)), Ok(flop), Some(Ok(price))) => {
+                                draft = page.show(ui, flop, self.seats, &model, &price.report, busy)
+                            }
+                            (Some(Err(reason)), _, _) => {
+                                ui.colored_label(GOLD, reason);
+                            }
+                            _ => self.contents(ui, &model),
+                        },
                     });
                 back
             });
-        modal.inner || modal.should_close()
+        if modal.inner || modal.should_close() {
+            if previewing || self.preparing.is_some() {
+                self.preview = None;
+                self.preparing = None;
+                ctx.request_discard("Back to the original price");
+                return (false, None);
+            }
+            return (true, None);
+        }
+        if draft.is_some() {
+            self.preview = None;
+            ctx.request_discard("Edit the flop in Study");
+        }
+        (false, draft)
     }
 
     fn contents(&mut self, ui: &mut Ui, model: &Arc<Model>) {
@@ -259,30 +303,28 @@ impl Panel {
             "Starting ranges    ·    * means all hands    ·    Try JJ+,AKs or specific cards",
         );
         let reset = std::mem::take(&mut self.reset);
-        ui.add_enabled_ui(self.job.is_none(), |ui| {
-            ui.columns(2, |columns| {
-                for (i, ui) in columns.iter_mut().enumerate() {
-                    let role = if i == g.button { "Button / SB" } else { "BB" };
-                    let who = if i == actor { "You" } else { "Opponent" };
-                    ui.label(format!(
-                        "{who}   ·   Seat {}   ·   {role}   ·   Start {}   ·   Paid {}",
-                        self.seats[i],
-                        cash(g.stacks[i].into()),
-                        cash(current.bets()[i].into())
-                    ));
-                    let (_, field) = ui.allocate_space(vec2(ui.available_width(), 32.));
-                    let id = ui.make_persistent_id(("starting range", i));
-                    if grading::range_input(ui, field, id, reset, &mut self.ranges[i]) != Ok(false)
-                    {
-                        self.job = None;
-                        self.result = None;
-                    }
+        ui.columns(2, |columns| {
+            for (i, ui) in columns.iter_mut().enumerate() {
+                let role = if i == g.button { "Button / SB" } else { "BB" };
+                let who = if i == actor { "You" } else { "Opponent" };
+                ui.label(format!(
+                    "{who}   ·   Seat {}   ·   {role}   ·   Start {}   ·   Paid {}",
+                    self.seats[i],
+                    cash(g.stacks[i].into()),
+                    cash(current.bets()[i].into())
+                ));
+                let (_, field) = ui.allocate_space(vec2(ui.available_width(), 32.));
+                let id = ui.make_persistent_id(("starting range", i));
+                if grading::range_input(ui, field, id, reset, &mut self.ranges[i]) != Ok(false) {
+                    self.job = None;
+                    self.preparing = None;
+                    self.result = None;
                 }
-            });
+            }
         });
         ui.separator();
         let values = match &self.result {
-            Some(Ok(row)) => price::support(ui, row),
+            Some(Ok(price)) => price::support(ui, &price.row),
             Some(Err(reason)) => {
                 ui.colored_label(GOLD, reason);
                 None
@@ -297,7 +339,8 @@ impl Panel {
                 let (_, b) = ui.allocate_space(vec2(166., 38.));
                 if button(ui, b, "Price decision", Some(MINT)) && !repeating(ui) {
                     let ctx = ui.ctx().clone();
-                    match price::Job::start(ctx, model.clone(), self.cards, self.ranges.clone()) {
+                    let (model, cards, ranges) = (model.clone(), self.cards, self.ranges.clone());
+                    match price::Job::start(ctx, move |stop| price::sample(&model, cards, &ranges, stop)) {
                         Ok(job) => self.job = Some(job),
                         Err(reason) => self.result = Some(Err(reason)),
                     }
@@ -305,6 +348,32 @@ impl Panel {
                 }
                 ui.colored_label(MUTED, "Seed 42   ·   64 batches of 8,192 tries, then 524,288 fresh tries   ·   No grade");
             });
+        } else if values.is_some()
+            && let Some(Ok(price)) = &self.result
+        {
+            if self.preparing.is_some() {
+                ui.colored_label(MINT, "Checking reached ranges and Study memory…");
+            } else if let Ok(flop) = &self.flop {
+                ui.horizontal(|ui| {
+                    let (_, b) = ui.allocate_space(vec2(164., 38.));
+                    if button(ui, b, "Study this flop", Some(MINT)) && !repeating(ui) {
+                        let (flop, button, report) = (flop.clone(), g.button, price.report.clone());
+                        match price::Job::start(ui.ctx().clone(), move |stop| {
+                            flop::Preview::prepare(&flop, button, &report, stop)
+                        }) {
+                            Ok(job) => self.preparing = Some(job),
+                            Err(reason) => self.preview = Some(Err(reason)),
+                        }
+                        ui.ctx().request_discard("Check flop ranges");
+                    }
+                    ui.colored_label(
+                        MUTED,
+                        "Preview both ranges after the full preflop line. Nothing changes yet.",
+                    );
+                });
+            } else if let Err(reason) = self.flop {
+                ui.colored_label(MUTED, reason);
+            }
         }
     }
 }
