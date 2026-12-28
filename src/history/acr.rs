@@ -1,4 +1,5 @@
 //! English ACR cash hands. All table amounts are in USD cents.
+mod showdown;
 use super::{
     Disclosure, Hand, Kind, Parsed, Played, Street,
     parse::{Lines, cents, seat_line},
@@ -89,18 +90,32 @@ fn summary(hand: &mut Hand, lines: &mut Lines<'_>) -> Parsed<i64> {
     Ok(pot)
 }
 
-pub(super) fn settle(hand: &mut Hand, lines: &mut Lines<'_>) -> Parsed<()> {
-    let winner = hand
-        .players
-        .iter()
-        .find(|p| p.folded_on.is_none())
-        .ok_or("missing ACR winner")?;
-    if lines.next()?.strip_prefix(&winner.name) != Some(" does not show")
-        || lines.next()? != "*** SUMMARY ***"
-    {
-        return Err("expected the remaining player's ACR fold-out and summary");
+pub(super) fn settle(hand: &mut Hand, lines: &mut Lines<'_>, shown: bool) -> Parsed<()> {
+    let final_display = shown && lines.peek().starts_with("Main pot $");
+    let collected = if shown {
+        snapshot(lines, hand.total_pot)?;
+        Some(showdown::collect(hand, lines)?)
+    } else {
+        let winner = hand
+            .players
+            .iter()
+            .find(|p| p.folded_on.is_none())
+            .ok_or("missing ACR winner")?;
+        if lines.next()?.strip_prefix(&winner.name) != Some(" does not show") {
+            return Err("expected the remaining player's ACR fold-out");
+        }
+        None
+    };
+    if lines.next()? != "*** SUMMARY ***" {
+        return Err("expected ACR summary");
     }
     let pot = summary(hand, lines)?;
+    if collected.is_some_and(|paid| paid != pot)
+        || final_display && lines.running_fees != hand.rake + hand.jackpot_fee
+    {
+        return Err("ACR main pot payments or final fees disagree with the summary");
+    }
+    let board = &hand.streets.last().ok_or("missing ACR board")?.board;
     let [sb, bb, ..] = hand.streets[0].actions.as_slice() else {
         return Err("missing ACR blind actions");
     };
@@ -149,6 +164,8 @@ pub(super) fn settle(hand: &mut Hand, lines: &mut Lines<'_>) -> Parsed<()> {
             {
                 return Err("ACR summary disagrees with a fold");
             }
+        } else if shown {
+            showdown::confirm(p, desc, board, lines)?;
         } else {
             let value = desc
                 .strip_prefix(" did not show and won ")
