@@ -21,13 +21,17 @@ pub(super) fn note(ui: &Ui, r: Rect, s: &str, color: Color32) {
 }
 
 pub(super) fn browse(
-    ui: &Ui,
+    ui: &mut Ui,
     body: Rect,
     gap: f32,
     run: &Run,
     escape: bool,
     first: bool,
+    error: Option<&str>,
 ) -> Option<Nav> {
+    if escape && run.selected.is_some() {
+        return Some(Nav::Hand(None));
+    }
     let top = body.with_max_y(body.top() + 50.);
     panel(ui, top);
     let control = |x, w, name| {
@@ -70,8 +74,11 @@ pub(super) fn browse(
     let side = area.with_min_x(left.right() + gap);
     let split = side.top() + side.height() * 0.52;
     let page = run.page();
-    ledger(ui, side.with_max_y(split), page);
-    table::values(ui, side.with_min_y(split + gap), &run.trained.values);
+    ledger(ui, side.with_max_y(split), page, run.selected.is_some());
+    let lower = side.with_min_y(split + gap);
+    if run.selected.is_none() {
+        table::values(ui, lower, &run.trained.values);
+    }
     panel(ui, left);
     let r = left.shrink(18.);
     let at = |y| r.min + vec2(0., y);
@@ -117,6 +124,11 @@ pub(super) fn browse(
             || text.clone(),
         );
     }
+    if let Some(i) = run.selected
+        && let Some(nav) = super::hand::picker(ui, lower, &page.hands, i, first)
+    {
+        return Some(nav);
+    }
     let start = if river.is_some() { 137. } else { 110. };
     let title = |s: &str| {
         heading(ui, at(start + 10.), s, 21., TEXT);
@@ -127,37 +139,81 @@ pub(super) fn browse(
             || s.into(),
         );
     };
-    if first {
+    if first && run.selected.is_none() {
         focus(ui, if n == 0 { "Edit turn" } else { "Back" });
     }
     match &page.next {
         Play::Seat(seat, choices) => {
-            title(&format!("Seat {} to act", seat + 1));
-            let scope = if page.probability == 0. {
-                "No reach. Legal actions only."
-            } else {
-                "Frequency across reached hands"
-            };
-            right(ui, end(start + 11.), scope, 14., MUTED);
-            if let Some(p) = run.river_chance() {
-                let msg = format!(
-                    "{} had {} chance after turn play.",
-                    card_name(page.river.unwrap()),
-                    frequency(p)
-                );
-                note(ui, r.with_min_y(r.bottom() - 36.), &msg, BLUE);
-            } else {
-                note(
+            let hand = run.selected.map(|i| &page.hands[i]);
+            let prices = hand.and_then(|h| h.prices.as_ref());
+            let scope = if let Some(i) = run.selected {
+                let h = &page.hands[i];
+                title(&format!("Seat {}", seat + 1));
+                for (j, &c) in h.cards.iter().enumerate() {
+                    card(
+                        ui,
+                        rect(r.left() + 79. + j as f32 * 31., at(start - 10.).y, 27., 38.),
+                        c,
+                    );
+                }
+                right(
                     ui,
-                    r.with_min_y(r.bottom() - 36.),
-                    "Choose an action. The percentages show how often this seat plays each move on this line.",
+                    end(start + 11.) - vec2(115., 0.),
+                    "Frequency",
+                    14.,
                     MUTED,
                 );
-            }
+                right(ui, end(start + 11.), "Net EV (bb)", 14., MUTED);
+                super::hand::summary(ui, r.with_min_y(r.bottom() - 66.), prices, error);
+                "Hand frequency"
+            } else {
+                title(&format!("Seat {} to act", seat + 1));
+                let scope = if page.probability == 0. {
+                    "No reach. Legal actions only."
+                } else {
+                    "Frequency across reached hands"
+                };
+                right(ui, end(start + 11.), scope, 14., MUTED);
+                if page.probability == 0. {
+                    note(
+                        ui,
+                        r.with_min_y(r.bottom() - 36.),
+                        "No hands reach this decision, so hand prices are unavailable.",
+                        GOLD,
+                    );
+                } else {
+                    let cue = run.river_chance().map_or_else(
+                        || "Compare the moves for one exact hand.".into(),
+                        |p| {
+                            format!(
+                                "{} had {} chance after turn play.",
+                                card_name(page.river.unwrap()),
+                                frequency(p)
+                            )
+                        },
+                    );
+                    note(
+                        ui,
+                        r.with_min_y(r.bottom() - 34.).with_max_x(r.right() - 158.),
+                        &cue,
+                        BLUE,
+                    );
+                    if button(
+                        ui,
+                        rect(r.right() - 146., r.bottom() - 42., 146., 40.),
+                        "Hand detail",
+                        Some(BLUE),
+                    ) && !repeating(ui)
+                    {
+                        return Some(Nav::Hand(Some(0)));
+                    }
+                }
+                scope
+            };
             for (i, c) in choices.iter().enumerate() {
-                let y = at(start + 47. + i as f32 * 65.).y;
+                let y = at(start + 47. + i as f32 * if hand.is_some() { 57. } else { 65. }).y;
                 let title = move_name(c.action);
-                let button_rect = rect(r.left(), y, 185., 48.);
+                let button_rect = rect(r.left(), y, if hand.is_some() { 134. } else { 185. }, 48.);
                 let b = keyed_button(
                     ui,
                     button_rect,
@@ -181,7 +237,14 @@ pub(super) fn browse(
                 } else {
                     format!("{add}   {} bb", chips(c.cost))
                 };
-                let pct = c.frequency.map(frequency).unwrap_or_else(|| "—".into());
+                let price = prices.map(|p| &p.actions[i]);
+                let pct = if hand.is_some() {
+                    price.map(|p| p.probability)
+                } else {
+                    c.frequency
+                }
+                .map(frequency)
+                .unwrap_or_else(|| "—".into());
                 label(
                     ui,
                     button_rect.right_center() + vec2(18., 0.),
@@ -189,14 +252,18 @@ pub(super) fn browse(
                     15.,
                     MUTED,
                 );
-                right(ui, pos2(r.right(), y + 24.), &pct, 17., TEXT);
-                b.widget_info(|| {
-                    WidgetInfo::labeled(
-                        Role::Button,
-                        b.enabled(),
-                        format!("{title}. {cost}. {scope} {pct}"),
-                    )
-                });
+                let mut desc = format!("{title}. {cost}. {scope} {pct}");
+                let mut freq_end = pos2(r.right(), y + 24.);
+                if hand.is_some() {
+                    let ev = price
+                        .map(|p| super::hand::signed(p.net))
+                        .unwrap_or_else(|| "—".into());
+                    right(ui, freq_end, &ev, 17., TEXT);
+                    freq_end.x -= 115.;
+                    desc.push_str(&format!(". Net EV {ev} bb from turn start"));
+                }
+                right(ui, freq_end, &pct, 17., TEXT);
+                b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), &desc));
                 if b.clicked() && !repeating(ui) {
                     return Some(Nav::Follow(Step::Act {
                         seat: *seat,
@@ -267,7 +334,7 @@ pub(super) fn browse(
     None
 }
 
-fn move_name(a: Action) -> String {
+pub(super) fn move_name(a: Action) -> String {
     match a.kind {
         Kind::Fold => "Fold".into(),
         Kind::Check => "Check".into(),
@@ -277,7 +344,7 @@ fn move_name(a: Action) -> String {
     }
 }
 
-fn ledger(ui: &Ui, area: Rect, page: &Page) {
+fn ledger(ui: &Ui, area: Rect, page: &Page, detail: bool) {
     panel(ui, area);
     let r = area.shrink(16.);
     let at = |x, y| r.min + vec2(r.width() * x, r.height() * y);
@@ -312,7 +379,11 @@ fn ledger(ui: &Ui, area: Rect, page: &Page) {
         note(
             ui,
             r.with_min_y(at(0., 0.66).y),
-            "Paid includes all chips added since the turn began. The gross pot includes any uncalled chips.",
+            if detail {
+                "Net EV counts payments and uncalled refunds from turn start. No rake or earlier side pots."
+            } else {
+                "Paid includes all chips added since the turn began. The gross pot includes any uncalled chips."
+            },
             MUTED,
         );
         return;
