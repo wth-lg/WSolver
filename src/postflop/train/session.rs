@@ -1,6 +1,8 @@
-use super::{CANCELLED, Layout, Method, Mode, Rake, RakedProgress, Reports, Spot, Stop, Trainer};
+use super::{
+    CANCELLED, Layout, Method, Mode, Progress, Rake, RakedProgress, Reports, Spot, Stop, Trainer,
+};
 use crate::postflop::update::Schedule;
-use chop_solver::solve::NodeReport;
+use chop_solver::solve::{ComboReport, NodeReport};
 use std::{
     ops::ControlFlow,
     sync::atomic::{AtomicBool, Ordering},
@@ -112,6 +114,69 @@ impl Session {
         self.trainer.estimated_bytes
     }
 
+    pub(crate) fn discard(&mut self) {
+        self.closed = true;
+        self.last = None;
+    }
+
+    pub(crate) fn report_bytes(&self) -> usize {
+        self.trainer.report_bytes()
+    }
+
+    // Snapshot v2 accepts round one, tens and the current cap. If we extend
+    // e.g. 13 to 23 and time out before 20, publish round 10, never relabel 13.
+    // Just after committing 13, pending holds the previous complete report.
+    // Protect it across the extension using the single output reservation.
+    pub(crate) fn advance_navigation(
+        &mut self,
+        cap: u32,
+        target: f32,
+        cancel: &AtomicBool,
+        regular: &mut Option<Progress>,
+        mut notify: impl FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<(SessionStop, Progress, Vec<NodeReport>), String> {
+        if self.trainer.rake.enabled() {
+            return Err("navigation requires an unraked session".into());
+        }
+        let run = self.request(cap, target, cancel)?;
+        let scheduled = |round: u32| round == 1 || round.is_multiple_of(10);
+        let mut backup = None;
+        if let Some((_, prior)) = self.last
+            && !scheduled(prior.iterations)
+            && cap > prior.iterations
+        {
+            let previous = regular.ok_or("missing scheduled checkpoint")?;
+            if f64::from(target) >= previous.exploitability_pct.min(prior.mean_gain_pct) {
+                return Err(
+                    "Keep this cap for an already met goal or extend with a tighter target.".into(),
+                );
+            }
+            backup = Some((previous, copy_rows(&self.reports.pending)));
+        }
+
+        let measured = self.advance_checked(run, cancel, |p| {
+            let p = Progress::unraked(p);
+            if scheduled(p.iterations) {
+                *regular = Some(p);
+                backup = None;
+            }
+            notify(p)
+        })?;
+        let stop = measured.stopped;
+        let progress = Progress::unraked(measured.progress);
+        if stop == SessionStop::Paused {
+            return Ok((stop, progress, Vec::new()));
+        }
+        if let Some((previous, rows)) = backup {
+            if stop == SessionStop::Stopped(Stop::Deadline) {
+                return Ok((stop, previous, rows));
+            }
+            // Consecutive short extensions (e.g. 13 -> 15) still need round 10.
+            self.reports.pending = rows;
+        }
+        Ok((stop, progress, copy_rows(&self.reports.completed)))
+    }
+
     /// Total active wall time including setup, measurement and callbacks.
     /// Unlike the last progress timestamp this includes interrupted work.
     pub fn active_seconds(&self) -> f64 {
@@ -165,9 +230,18 @@ impl Session {
         cancel: &AtomicBool,
         notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
     ) -> Result<Measurement<'_>, String> {
+        let run = self.request(max_iterations, target_exploitability, cancel)?;
+        self.advance_checked(run, cancel, notify)
+    }
+
+    fn request(
+        &mut self,
+        max_iterations: u32,
+        target_exploitability: f32,
+        cancel: &AtomicBool,
+    ) -> Result<Run, String> {
         if cancel.load(Ordering::Relaxed) {
-            self.closed = true;
-            self.last = None;
+            self.discard();
             return Err(CANCELLED.into());
         }
         if self.closed {
@@ -193,11 +267,23 @@ impl Session {
             return Err("target_exploitability must be a finite nonnegative number".into());
         }
 
+        Ok(Run {
+            method: self.run.method,
+            cap: max_iterations,
+            target: target_exploitability,
+        })
+    }
+
+    fn advance_checked(
+        &mut self,
+        run: Run,
+        cancel: &AtomicBool,
+        notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
+    ) -> Result<Measurement<'_>, String> {
         // Fail closed even if a callback unwinds. A partial pass may already
         // have updated some learned rows, so it is never safe to retry it.
         self.closed = true;
-        self.run.cap = max_iterations;
-        self.run.target = target_exploitability;
+        self.run = run;
         let prior = self.last.take().map(|(_, p)| p);
         self.trainer.clock.start = Instant::now() - self.active;
         let result = self
@@ -216,6 +302,29 @@ impl Session {
         self.last = Some((reason, progress));
         Ok(self.latest().unwrap())
     }
+}
+
+fn copy_rows(nodes: &[NodeReport]) -> Vec<NodeReport> {
+    nodes
+        .iter()
+        .map(|n| NodeReport {
+            line: n.line.clone(),
+            player: n.player,
+            actions: n.actions.clone(),
+            opponent_reach: n.opponent_reach,
+            combos: n
+                .combos
+                .iter()
+                .map(|h| ComboReport {
+                    cards: h.cards.clone(),
+                    weight: h.weight,
+                    reach: h.reach,
+                    strategy: h.strategy.clone(),
+                    ev: h.ev.clone(),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 #[test]
