@@ -18,17 +18,17 @@ impl Preview {
         let (_, r) = ui.allocate_space(vec2(w, 296. + extra + 30. * files.len() as f32));
         let p = r.min;
         heading(ui, p + vec2(0., 14.), "Preview hands", 23., TEXT);
-        right(
-            ui,
-            r.right_top() + vec2(0., 14.),
-            if self.source == Source::Ohh {
-                "OHH 1.4.9  ·  USD no-limit Hold’em cash  ·  On this Mac"
-            } else {
-                "On this Mac only"
-            },
-            14.,
-            MUTED,
-        );
+        let caption = if self.source == Source::Ohh {
+            "OHH 1.4.9  ·  USD no-limit Hold’em cash  ·  On this Mac".to_owned()
+        } else if self.acr > 0 {
+            format!("ACR IDs  {}    ·    On this Mac only", self.acr)
+        } else {
+            "On this Mac only".to_owned()
+        };
+        right(ui, r.right_top() + vec2(0., 14.), &caption, 14., MUTED);
+        readout(ui, r.with_max_y(p.y + 32.), "preview title", || {
+            format!("Preview hands. {caption}")
+        });
         let columns = [222., 334., 456., w - 12.];
         label(ui, p + vec2(12., 60.), "Source", 14., MUTED);
         for (x, name) in columns
@@ -51,6 +51,12 @@ impl Preview {
             } else {
                 format!("File {}", i + 1)
             };
+            readout(ui, rect(p.x, p.y + y - 15., w, 30.), ("preview", i), || {
+                format!(
+                    "{name}. New {}. Repeats {}. Conflicts {}. Rejected {}.",
+                    c.new, c.repeats, c.conflicts, c.rejected
+                )
+            });
             heading(
                 ui,
                 p + vec2(12., y),
@@ -78,22 +84,22 @@ impl Preview {
             }
         }
         let note = r.bottom() - 170. - extra;
-        paragraph(
-            ui,
-            r.with_min_y(note),
-            if let Some(rejection) = &self.rejection {
-                rejection
-            } else if self.source == Source::Ohh {
-                "2–10 seats, occupied button, full blinds, one board and pot. At larger tables, all-ins need two players with chips left and equal contributions at street start.\nRepeats match the first valid hand per network, site and game ID. Conflicts differ."
-            } else if matches!(self.add, Some(Ok(_))) {
-                "Add keeps the first playable hand per ID, starting with your list. Repeats match its text. Conflicts have the same ID but different text."
-            } else {
-                "Keep the first playable hand per ID in file order. Repeats match its text. Conflicts have the same ID but different text."
-            },
-            TEXT,
-        );
+        let explanation = if let Some(rejection) = &self.rejection {
+            rejection.as_str()
+        } else if self.source == Source::Ohh {
+            "2–10 seats, occupied button, full blinds, one board and pot. At larger tables, all-ins need two players with chips left and equal contributions at street start.\nRepeats match the first valid hand per network, site and game ID. Conflicts differ."
+        } else if matches!(self.add, Some(Ok(_))) {
+            "Add keeps the first playable hand per ID, starting with your list. Repeats match its text. Conflicts have the same ID but different text."
+        } else {
+            "Keep the first playable hand per ID in file order. Repeats match its text. Conflicts have the same ID but different text."
+        };
+        paragraph(ui, r.with_min_y(note), explanation, TEXT);
         let (message, color) = match &self.add {
-            _ if self.rejection.is_some() => (OHH_RULES, GOLD),
+            _ if self.rejection.is_some() && self.source == Source::Ohh => (OHH_RULES, GOLD),
+            _ if self.rejection.is_some() => (
+                "No playable hands. Include each complete USD cash hand from the header through the summary. Your list is unchanged.",
+                GOLD,
+            ),
             Some(Err(error)) => (*error, GOLD),
             Some(Ok(_)) => (
                 "New hands go at the end. Your notes, grades and queue stay in place.",
@@ -107,9 +113,19 @@ impl Preview {
                 "Enter both ranges to grade a heads-up postflop decision without rake. All-in grades require two dealt seats.",
                 MINT,
             ),
+            None if self.files.len() == 1 => (
+                "Open keeps every row. Results count only the first playable hand per ID.",
+                MINT,
+            ),
             None => ("Only new hands will open. Examples stay separate.", MINT),
         };
         paragraph(ui, r.with_min_y(note + 47. + extra), message, color);
+        readout(
+            ui,
+            r.with_min_y(note).with_max_y(note + 99. + extra),
+            "preview guidance",
+            || format!("{explanation} {message}"),
+        );
         if refused {
             label(
                 ui,

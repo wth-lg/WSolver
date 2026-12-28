@@ -79,7 +79,7 @@ impl Table {
 
         let multiple = files.len() > 1;
         let imported = self.source.imported() && source.imported();
-        let (preview, list) = if imported || multiple || source == Source::Ohh {
+        let (preview, list) = if source.imported() || multiple {
             // Replaying an older prefix with new rules can move notes to another hand.
             let separate = if imported && self.source != source {
                 Some("English and OHH hands need separate lists. Replace this list or keep it.")
@@ -97,7 +97,15 @@ impl Table {
                     if let Some(reason) = separate {
                         preview.add = Some(Err(reason));
                     }
-                    (Some(preview), list)
+                    // Keep the one-step path for existing English files. ACR users
+                    // can check the incoming IDs before installing their first list.
+                    let direct = !imported
+                        && !multiple
+                        && source == Source::Imported
+                        && preview.total.new > 0
+                        && preview.total.conflicts == 0
+                        && preview.acr == 0;
+                    ((!direct).then_some(preview), list)
                 }
                 Err(error) => {
                     self.draft = Some(Draft {
