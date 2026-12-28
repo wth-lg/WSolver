@@ -89,7 +89,7 @@ impl Shelf {
             .collect();
     }
 
-    pub fn save_button(&mut self, ui: &Ui, r: Rect, reopened: bool) {
+    pub fn save_button(&mut self, ui: &Ui, r: Rect) {
         if button(ui, r, "Save spot", Some(MINT)) {
             self.saved = None;
             self.dialog = Some(Dialog {
@@ -101,17 +101,17 @@ impl Shelf {
                 error: None,
             });
         }
+    }
+
+    pub fn save_notice(&self, ui: &Ui, reopened: bool) -> Option<&'static str> {
         if let Some(time) = self.saved {
             let remaining = Duration::from_secs(2).saturating_sub(time.elapsed());
             if !remaining.is_zero() {
-                right(ui, r.left_center() - vec2(12., 0.), "Saved", 14., MINT);
                 ui.ctx().request_repaint_after(remaining);
-                return;
+                return Some("Saved");
             }
         }
-        if reopened {
-            right(ui, r.left_center() - vec2(9., 0.), "Reopened", 13., MINT);
-        }
+        reopened.then_some("Reopened")
     }
 
     pub fn dialog(&mut self, ctx: &Context, setup: &Setup, study: Option<&Study>) {

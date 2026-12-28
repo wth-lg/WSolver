@@ -12,17 +12,27 @@ use wsolver::{
     postflop::sharing::Mode,
 };
 
-pub(super) fn show(ui: &Ui, area: Rect, page: Page, state: &State) {
+pub(super) fn show(ui: &Ui, area: Rect, page: Page, state: &State, notice: Option<&str>) {
     let (text, color) = match state {
-        State::Ready(session) => return solved(ui, area, page, &session.study),
+        State::Ready(session) => return solved(ui, area, page, &session.study, notice),
         State::Running { .. } => ("Solving locally…", MINT),
         State::Failed(_) => ("Check setup", CORAL),
         State::Editing => ("Setup changed", MUTED),
     };
+    if let Some(notice) = notice {
+        label(ui, area.left_center(), notice, 13., MINT);
+    }
     right(ui, area.right_center(), text, 14., color);
-    readout(ui, area, "solve status", || match state {
-        State::Failed(_) => "Solve failed. Check setup.".into(),
-        _ => text.into(),
+    readout(ui, area, "solve status", || {
+        let status = if matches!(state, State::Failed(_)) {
+            "Solve failed. Check setup."
+        } else {
+            text
+        };
+        match notice {
+            Some(name) => format!("{name}. {status}"),
+            None => status.into(),
+        }
     });
 }
 
@@ -64,7 +74,7 @@ fn gap(value: f64, target: f32) -> String {
     }
 }
 
-pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study) {
+pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study, notice: Option<&str>) {
     let (reason, color) = match study.stopped {
         Stop::Target => ("Target met", MINT),
         Stop::Iterations => ("Iteration limit", GOLD),
@@ -91,9 +101,16 @@ pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study) {
         outline(ui, area, 8, MINT);
     }
     let title = area.left_center() - vec2(0., 9.);
-    let end = area.right_center() + vec2(0., 9.);
+    let end = area.right_center() + vec2(0., if area.width() < 180. { -9. } else { 9. });
     p.circle_filled(title + vec2(11., 0.), 4., color);
-    right(ui, pos2(area.right() - 7., title.y), tag, 12., MUTED);
+    let tag_pos = pos2(area.right() - 7., title.y);
+    if let Some(notice) = notice {
+        right(ui, tag_pos, notice, 13., MINT);
+    } else if area.width() >= 180.
+        && (area.width() >= 224. || study.stopped != Stop::Target || tag == "Native")
+    {
+        right(ui, tag_pos, tag, 12., MUTED);
+    }
     heading(ui, title + vec2(21., 0.), outcome, 13., color);
     label(ui, title + vec2(21., 18.), &gap, 13., TEXT);
     p.add(Shape::line(
@@ -116,7 +133,13 @@ pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study) {
         format!("Target {goal}%")
     };
     b.widget_info(|| {
-        let source = if study.reopened { "Reopened. " } else { "" };
+        let source = if notice == Some("Saved") {
+            "Saved. "
+        } else if study.reopened {
+            "Reopened. "
+        } else {
+            ""
+        };
         let stop = if study.stopped == Stop::Target {
             reason.into()
         } else {
@@ -129,6 +152,10 @@ pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study) {
             format!("Solve details. {source}{method}. {stop}. Whole-game {gap}. {target}."),
         )
     });
+    if notice.is_some() {
+        ui.ctx()
+            .accesskit_node_builder(b.id, |n| n.set_live(accesskit::Live::Polite));
+    }
     let id = Popup::default_response_id(&b);
     let open = Popup::is_id_open(ui.ctx(), id);
     if b.clicked() || (open && ui.input(|i| i.key_pressed(Key::Escape))) {

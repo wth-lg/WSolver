@@ -1,4 +1,5 @@
 mod blinds;
+mod comparison;
 mod draft;
 mod editor;
 mod play;
@@ -17,7 +18,7 @@ use crate::desktop::paint::*;
 use draft::{Draft, STREETS};
 use editor::Command;
 use eframe::egui::*;
-use spots::{PRIZE_TARGET, Solved, Spot};
+use spots::{Origin, PRIZE_TARGET, Solved, Spot};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
@@ -182,7 +183,9 @@ impl Panel {
                 match result {
                     Ok(x) => {
                         self.editor = None;
-                        if !keep_line {
+                        if self.spot.origin == Origin::Aces {
+                            self.view = view::View::aces(ui, &x.chips);
+                        } else if !keep_line {
                             self.view = Default::default();
                         }
                         self.view.bluffs = x.bluffs;
@@ -312,8 +315,10 @@ impl Panel {
             return;
         }
         for (i, street) in STREETS.into_iter().enumerate() {
-            let active = lesson.is_none() && !self.spot.custom && street == self.spot.game.start;
-            let title = if self.spot.custom {
+            let active = lesson.is_none()
+                && self.spot.origin == Origin::Demo
+                && street == self.spot.game.start;
+            let title = if self.spot.origin != Origin::Demo {
                 format!("{street:?} demo")
             } else {
                 format!("{street:?}")
@@ -335,6 +340,21 @@ impl Panel {
             }
             let policy = game.policy(self.view.chips);
             Self::setup(ui, r, source, Some(policy), &mut self.start_page);
+            if lesson.is_none()
+                && source.origin == Origin::Demo
+                && button(
+                    ui,
+                    rect(r.right() - 141., r.bottom() - 141., 141., 30.),
+                    "Ace blockers",
+                    Some(BLUE),
+                )
+                && !practice::repeated(ui)
+            {
+                self.request(Spot::aces());
+                ui.ctx()
+                    .request_discard("Compare river calls with two aces");
+                return;
+            }
             if source.game.start == Street::Turn
                 && source.hands == wide::HANDS
                 && source.rounds < 160
@@ -391,6 +411,7 @@ impl Panel {
     }
 
     fn setup(ui: &Ui, r: Rect, s: &Spot, game: Option<Policy<'_>>, page: &mut usize) {
+        let custom = s.origin != Origin::Demo;
         let x = r.left();
         let extra = (r.height() - 520.).clamp(0., 160.);
         let p = |y: f32| pos2(x, r.top() + y);
@@ -399,7 +420,7 @@ impl Panel {
         paragraph(
             ui,
             Rect::from_min_size(
-                p(title + if s.custom { 13. } else { 18. }),
+                p(title + if custom { 13. } else { 18. }),
                 vec2(r.width(), 68.),
             ),
             &s.lesson,
@@ -428,7 +449,7 @@ impl Panel {
                 "live flop",
                 || format!("{}. {}. {detail}", s.title, s.lesson),
             );
-        } else if s.custom {
+        } else if custom {
             label(
                 ui,
                 p(145.),
@@ -439,7 +460,7 @@ impl Panel {
         }
         let top = if s.tournament.is_some() {
             244.
-        } else if s.custom {
+        } else if custom {
             170.
         } else {
             184.
@@ -485,8 +506,8 @@ impl Panel {
             14.,
             GOLD,
         );
-        let w = ((r.width() - 104.) / 8.).min(if s.custom { 24. } else { 31. });
-        let stride = w * 1.36 + if s.custom { 25. } else { 13. };
+        let w = ((r.width() - 104.) / 8.).min(if custom { 24. } else { 31. });
+        let stride = w * 1.36 + if custom { 25. } else { 13. };
         for (i, (seat, stack)) in [("OOP", a), ("IP", b)].into_iter().enumerate() {
             let at = p(top + 18. + i as f32 * stride);
             heading(ui, at + vec2(0., 7.), seat, 14., TEXT);
@@ -500,7 +521,7 @@ impl Panel {
                 let (name, weight) = h.split_once(':').unwrap_or((h, "1"));
                 let hand = parse_hand(name.trim()).expect("validated holding");
                 cards(ui, at, w, &hand, &[]);
-                if s.custom {
+                if custom {
                     let point = at + vec2(0., w * 1.36 + 10.);
                     if s.blocked[i][first + j] {
                         label(ui, point, "Blocked", 12., GOLD);
@@ -523,7 +544,7 @@ impl Panel {
             heading(
                 ui,
                 p(rules),
-                if s.custom {
+                if custom {
                     "Pot limit  ·  OOP then IP"
                 } else {
                     "Pot limit  ·  Preset sizes only"
@@ -540,7 +561,11 @@ impl Panel {
             label(
                 ui,
                 pos2(x, r.bottom() - 126.),
-                "Use exactly 2 hole cards + 3 board cards.",
+                if !custom && game.is_some() {
+                    "2 hole + 3 board"
+                } else {
+                    "Use exactly 2 hole cards + 3 board cards."
+                },
                 14.,
                 TEXT,
             );

@@ -39,35 +39,44 @@ pub(super) enum Reason {
     Deadline,
 }
 
-const VERSION: &[u8] = b"WSRetry1";
+const VERSION: &[u8; 8] = b"WSRetry1";
+
+pub(super) fn encode(version: &[u8; 8], record: &impl Serialize) -> Vec<u8> {
+    let mut bytes = version.to_vec();
+    serde_json::to_writer(&mut bytes, record).expect("validated finite record");
+    bytes.extend(checksum(&bytes).to_le_bytes());
+    debug_assert!(bytes.len() <= Retry::MAX_BYTES);
+    bytes
+}
+
+pub(super) fn decode<T: serde::de::DeserializeOwned>(
+    version: &[u8; 8],
+    bytes: &[u8],
+) -> Result<T, &'static str> {
+    if bytes.len() > Retry::MAX_BYTES {
+        return Err("The retry record is too large.");
+    }
+    if !bytes.starts_with(version) {
+        return Err("Unrecognized retry version.");
+    }
+    let (body, saved) = bytes.split_at(bytes.len() - 8);
+    if body.len() < version.len() || checksum(body).to_le_bytes() != saved {
+        return Err("The retry record is incomplete or damaged.");
+    }
+    serde_json::from_slice(&body[version.len()..]).map_err(|_| "Malformed retry record.")
+}
 
 impl Retry {
     /// Includes the version, score convention and checksum.
     pub const MAX_BYTES: usize = 4096;
 
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = VERSION.to_vec();
-        serde_json::to_writer(&mut bytes, &self.record).expect("validated finite record");
-        bytes.extend(checksum(&bytes).to_le_bytes());
-        debug_assert!(bytes.len() <= Self::MAX_BYTES);
-        bytes
+        encode(VERSION, &self.record)
     }
 
     /// Revalidate even if the checksum matches. Reject edits and unknown versions.
     pub fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
-        if bytes.len() > Self::MAX_BYTES {
-            return Err("The retry record is too large.");
-        }
-        if !bytes.starts_with(VERSION) {
-            return Err("Unrecognized retry version.");
-        }
-        let (body, saved) = bytes.split_at(bytes.len() - 8);
-        if body.len() < VERSION.len() || checksum(body).to_le_bytes() != saved {
-            return Err("The retry record is incomplete or damaged.");
-        }
-        let data = serde_json::from_slice(&body[VERSION.len()..])
-            .map_err(|_| "Malformed retry record.")?;
-        let retry = Self::admit(data)?;
+        let retry = Self::admit(decode(VERSION, bytes)?)?;
         if retry.encode() != bytes {
             return Err("Noncanonical retry record.");
         }
