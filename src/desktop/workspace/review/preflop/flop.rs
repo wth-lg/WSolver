@@ -44,6 +44,9 @@ impl Choice {
                     format!("{} · {} · {cost}", self.name, self.rule),
                 )
             });
+            if b.gained_focus() && !ui.clip_rect().contains_rect(r) {
+                b.scroll_to_me_animation(Some(Align::Center), style::ScrollAnimation::none());
+            }
             ui.add_space(6.);
             ui.label(self.rule);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -287,7 +290,8 @@ impl Preview {
             Ok(_) => {
                 ui.horizontal(|ui| {
                     let (_, b) = ui.allocate_space(vec2(174., 38.));
-                    let apply = button(ui, b, "Replace Study", Some(MINT)) && !repeating(ui);
+                    let replace = button_response(ui, b, "Replace Study", Some(MINT));
+                    replace.widget_info(|| WidgetInfo::labeled(Role::Button, replace.enabled(), "Replace Study"));
                     ui.add_space(6.);
                     ui.vertical(|ui| {
                         if choice.menus.is_some() {
@@ -301,7 +305,11 @@ impl Preview {
                             "Replacing ends live analysis and clears unsaved work. Review keeps your price.",
                         );
                     });
-                    apply.then(|| Setup {
+                    // Show the warning with the confirmation even when the range details are open.
+                    if replace.gained_focus() {
+                        ui.scroll_to_rect_animation(ui.min_rect(), None, style::ScrollAnimation::none());
+                    }
+                    (replace.clicked() && !repeating(ui)).then(|| Setup {
                         menus: choice.menus.clone(),
                         ..s.clone()
                     })
