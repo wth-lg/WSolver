@@ -1,4 +1,5 @@
 mod drill;
+mod forecast;
 mod history;
 mod play;
 mod range;
@@ -68,6 +69,7 @@ struct Deal {
     hand: usize,
     answer: Option<(history::Answer, AnswerView)>,
     retry: bool,
+    forecast: Option<Box<forecast::Exercise>>,
 }
 
 impl Deal {
@@ -77,6 +79,7 @@ impl Deal {
             hand,
             answer: None,
             retry: false,
+            forecast: None,
         }
     }
 }
@@ -146,6 +149,9 @@ impl Practice {
         index: usize,
         title: Option<&str>,
     ) {
+        if self.show_forecast(ui, main, study, index) {
+            return;
+        }
         if let Some(exercise) = &mut self.range {
             if exercise.show(ui, study, index) {
                 self.range = None;
@@ -375,9 +381,22 @@ impl Practice {
                     MINT,
                 );
             }
-            let Some(choice) = choices(ui, controls, node, key, graded, deal.id) else {
+            let choice = choices(ui, controls, node, key, graded, deal.id);
+            if self.drill.is_none()
+                && title.is_none()
+                && control_button(
+                    ui,
+                    rect(controls.left() + 235., controls.top() - 4., 132., 32.),
+                    "Forecast mix",
+                    None,
+                    deal.id,
+                )
+            {
+                deal.forecast = Some(Box::new(forecast::Exercise::new(node)));
+                ui.ctx().request_discard("Forecast this hand");
                 return;
-            };
+            }
+            let Some(choice) = choice else { return };
             let grade = Grade::new(hand, choice, graded);
             let answer = self
                 .history

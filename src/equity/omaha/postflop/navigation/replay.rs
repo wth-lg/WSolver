@@ -107,7 +107,7 @@ impl<'a, F: Fn(usize) -> f64> View<'a, F> {
         })
     }
 
-    fn row(&self, b: Branch, world: usize) -> (usize, &'a [f64]) {
+    pub(super) fn row(&self, b: Branch, world: usize) -> (usize, &'a [f64]) {
         let i = self.layout.local[b.slot][world] as usize;
         let start = b.first.cell + b.width * i;
         (b.first.row + i, &self.strategy[start..start + b.width])
@@ -217,6 +217,14 @@ impl<'a> Line<'a> {
 }
 
 impl Explorer {
+    pub(super) fn chip_view(&self) -> View<'_, impl Fn(usize) -> f64> {
+        View {
+            layout: &self.layout,
+            strategy: &self.solution.strategy,
+            own: |r| self.solution.report.row(r).unwrap().own_reach,
+        }
+    }
+
     /// Replay from the original board. Reject out-of-order steps, impossible
     /// cards, unsupported lines and positive reaches below f64 representation.
     /// One scan of the matching worlds with at most two previous decisions
@@ -225,11 +233,7 @@ impl Explorer {
     /// and cards (52). No per-world or history-sized allocations.
     pub fn replay(&self, steps: &[Step]) -> Result<Position<'_>, &'static str> {
         let metrics = |r| self.solution.report.row(r).unwrap();
-        let view = View {
-            layout: &self.layout,
-            strategy: &self.solution.strategy,
-            own: |r| metrics(r).own_reach,
-        };
+        let view = self.chip_view();
         let line = view.follow(steps)?;
         let node = line.node;
         let (next, total) = match node.kind() {

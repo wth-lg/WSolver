@@ -2,6 +2,7 @@
 //! caller. Replay a shorter slice to go back or the empty slice to restart.
 //! Holding selection never conditions public deals or the other seat's play.
 
+pub mod lesson;
 mod prizes;
 mod replay;
 
