@@ -177,6 +177,12 @@ impl Table {
         if self.grade.overlay(ui.ctx(), &self.hands, self.selected) {
             return None;
         }
+        if ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            && let Some(Some(id)) =
+                ui.data_mut(|d| d.remove_temp::<Option<Id>>(Id::unique("review return")))
+        {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         let imported = self.import(ui, bar);
         self.session(ui, bar);
         if self.draft.is_some() {
@@ -307,6 +313,9 @@ impl Table {
                 self.filter.duplicate(self.selected),
                 self.grade.busy() || self.queue.busy() || moved,
             );
+            if self.preflop.is_some() {
+                remember_focus(ui);
+            }
             return None;
         }
         self.grade.show(
@@ -579,6 +588,13 @@ fn hero_cards(hand: &Hand) -> Option<[u8; 2]> {
         .cards
         .as_ref()?;
     Some([parse_card(a).ok()?, parse_card(b).ok()?])
+}
+
+// The receipt and retry replace the workspace until their modal closes.
+fn remember_focus(ui: &Ui) {
+    if let Some(id) = ui.memory(|m| m.focused()) {
+        ui.data_mut(|d| d.insert_temp(Id::unique("review return"), Some(id)));
+    }
 }
 
 fn fit(ui: &mut Ui, r: Rect, s: &str, size: f32, color: Color32) {
