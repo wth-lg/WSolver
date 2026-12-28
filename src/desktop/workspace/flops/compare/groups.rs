@@ -9,13 +9,9 @@ use wsolver::reports::flops::{
     strategy::{Report, Status, Strategy, drill::Set},
 };
 
-#[derive(Clone, Copy, PartialEq)]
-enum By {
-    Boards,
-    Suits,
-    Pairing,
-    High,
-}
+use crate::desktop::store::reports::Grouping as By;
+use std::sync::Arc;
+use wsolver::reports::flops::strategy::archive::Comparison;
 
 pub(super) struct Group {
     pub title: String,
@@ -162,15 +158,19 @@ impl Group {
 pub(super) struct Results {
     pub set: Set,
     pub practice: Option<super::practice::Session>,
-    by: By,
+    pub by: By,
+    pub cache: Result<Arc<Vec<u8>>, String>,
+    pub marker: Option<String>,
     pub groups: Vec<Group>,
     pub focus: Option<usize>,
 }
 
 impl Results {
-    pub fn new(set: Set) -> Self {
+    pub fn new(comparison: Comparison) -> Self {
         Self {
-            set,
+            set: comparison.set,
+            cache: comparison.cache.map(Arc::new),
+            marker: None,
             practice: None,
             by: By::Boards,
             groups: vec![],

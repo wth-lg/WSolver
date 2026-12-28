@@ -171,7 +171,7 @@ impl Plan<'_> {
     }
 }
 
-fn draw(
+pub(super) fn draw(
     source: &mut Sampler,
     count: u32,
     pool: &ThreadPool,

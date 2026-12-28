@@ -1,4 +1,7 @@
 mod export;
+mod review;
+
+const REVIEW: &str = "Review file…";
 
 use super::{
     Job, Setup, Study,
@@ -32,6 +35,8 @@ pub(in crate::desktop) struct View {
     drill: Option<Box<SavedDrill>>,
     focus_slot: Option<(usize, &'static str)>,
     export: Option<export::Review>,
+    review: Option<review::Review>,
+    focus_review: bool,
     receipt: Option<&'static str>,
 }
 
@@ -50,7 +55,7 @@ impl View {
     }
 
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.export.is_some()
+        self.pending.is_some() || self.export.is_some() || self.review.is_some()
     }
 
     pub fn poll(&mut self, ui: &Ui) -> Option<(Setup, Study)> {
@@ -86,6 +91,15 @@ impl View {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, busy: bool, limits: &mut limits::Panel) {
+        if let Some(review) = &mut self.review {
+            if let Some(result) = review.show(ui.ctx(), limits) {
+                self.review = None;
+                self.focus_review = true;
+                self.error = result.err();
+                ui.ctx().request_discard("Return to saved solutions");
+            }
+            return;
+        }
         if let Some(review) = &mut self.export {
             if let Some(result) = review.show(ui.ctx()) {
                 let review = self.export.take().unwrap();
@@ -119,6 +133,27 @@ impl View {
         let r = Rect::from_center_size(body.center(), size).shrink(12.);
         let p = r.left_top();
         heading(ui, p + vec2(0., 18.), "Saved solutions", 27., TEXT);
+        let can_review = cfg!(target_os = "macos") && !busy;
+        if can_review {
+            let clicked = button(
+                ui,
+                rect(r.right() - 262., p.y, 144., 36.),
+                REVIEW,
+                Some(MINT),
+            );
+            if std::mem::take(&mut self.focus_review) {
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(REVIEW)));
+            }
+            if clicked && self.pending.is_none() && !repeating(ui) {
+                self.receipt = None;
+                self.error = None;
+                match review::Review::start(ui.ctx()) {
+                    Ok(review) => self.review = Some(review),
+                    Err(e) => self.error = Some(e),
+                }
+                return;
+            }
+        }
         if button(ui, rect(r.right() - 108., p.y, 108., 36.), "Refresh", None) {
             self.refresh(ui.ctx());
         }
@@ -131,7 +166,7 @@ impl View {
         let count = matches.len();
         right(
             ui,
-            r.right_top() + vec2(-126., 18.),
+            r.right_top() + vec2(if can_review { -280. } else { -126. }, 18.),
             format!("{count} shown   ·   {n} of {} on this Mac", files::SLOTS),
             14.,
             MUTED,
@@ -401,6 +436,14 @@ fn preview(ui: &mut Ui, row: Rect, entry: &Entry) {
         title.translate(vec2(0., 59.)),
         RichText::new(&preview.amounts).size(14.).color(MUTED),
     );
+}
+
+fn repeating(ui: &Ui) -> bool {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .any(|e| matches!(e, Event::Key { repeat: true, .. }))
+    })
 }
 
 fn solver(method: Option<&str>) -> String {

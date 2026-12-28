@@ -1,4 +1,4 @@
-use super::{Action, Cell, Coverage, Decision, Hand, Lane, Options, Tree, evaluate};
+use super::{Action, Cell, Coverage, Decision, Hand, Lane, Options, Tree, chart, evaluate};
 use crate::table::{MAX_SEATS, deals::sample::Sample};
 use chop_solver::equity::COMBOS;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,7 @@ type Previous = Option<(usize, usize)>;
 pub(super) enum Task {
     Train(Options),
     Evaluate(evaluate::Options),
+    Chart(chart::Options, usize),
 }
 
 pub(super) struct Branch {
@@ -57,6 +58,7 @@ impl<'a> Plan<'a> {
         let s = ranges.len() as u64;
         let (batch, threads, mb) = match task {
             Task::Train(o) => (o.batch_size, o.threads, o.max_memory_mb),
+            Task::Chart(o, _) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
             Task::Evaluate(o) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
         };
         let batch = batch as u64;
@@ -73,6 +75,15 @@ impl<'a> Plan<'a> {
                             + cells * 8
                             + rows * size_of::<Coverage>() as u64),
             ),
+            Task::Chart(o, node) => {
+                let target = tree.node(node).expect("checked chart decision");
+                let hands = ranges[target.actor().unwrap()].len() as u64;
+                let (work, bytes) = chart::budget(target, o, hands);
+                (
+                    work + cells + rows + n,
+                    bytes + n * size_of::<usize>() as u64,
+                )
+            }
             Task::Evaluate(o) => {
                 let hands = ranges.iter().map(|r| r.len() as u64).sum::<u64>();
                 // Each lane aggregates by hand and leaf. Test scratch holds
@@ -109,6 +120,7 @@ impl<'a> Plan<'a> {
             let phase = match task {
                 Task::Train(_) => "training",
                 Task::Evaluate(_) => "evaluation",
+                Task::Chart(..) => "chart",
             };
             return Err(format!(
                 "Estimated {bytes} bytes exceed the {mb} MiB {phase} budget."
