@@ -89,6 +89,7 @@ pub(super) fn hand<'a, const MAX: usize>(
         showdown: Showdown::None,
         total_pot: 0,
         rake: 0,
+        jackpot_fee: 0,
         hero_net: None,
     };
     let mut source = Reader {
@@ -260,7 +261,7 @@ impl<'a> Reader<'a, '_> {
             p.collected = i64::from(win.win_amount.0);
         }
         let mut awards = h.players.iter().map(|p| p.collected).filter(|&n| n > 0);
-        if awards.clone().sum::<i64>() + h.rake != h.total_pot {
+        if awards.clone().sum::<i64>() != h.net_pot() {
             return Err("collections and rake do not balance");
         }
         let least = awards.clone().min().ok_or("missing winner")?;

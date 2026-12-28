@@ -153,8 +153,8 @@ impl Offer {
     fn checked(start: &Start) -> Result<Self, String> {
         let r = start.receipt();
         let line = Line::matched(r)?;
-        if start.recorded_rake() != 0 {
-            return Err("The replay includes rake. Both examples require no rake.".into());
+        if start.recorded_fees() != 0 {
+            return Err("Both examples require a hand without rake or jackpot fees.".into());
         }
         let (id, cards) = start
             .dealt_hero()

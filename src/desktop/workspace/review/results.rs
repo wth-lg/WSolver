@@ -167,7 +167,7 @@ fn blinds(n: f64) -> String {
     format!("{}{amount}", sign(n))
 }
 
-fn color(value: f64) -> Color32 {
+pub(super) fn color(value: f64) -> Color32 {
     if value > 0. {
         MINT
     } else if value < 0. {
@@ -201,13 +201,21 @@ fn metrics(ui: &Ui, r: Rect, s: &Report) {
             TEXT,
         ),
         ("Whole table rake", dollars(s.rake), TEXT),
+        ("Table jackpot fees", dollars(s.jackpot_fee), TEXT),
     ];
-    let w = (r.width() + 10.) / 4.;
-    for (i, (title, value, col)) in items.into_iter().enumerate() {
+    let count = if s.jackpot_fee > 0 { 5 } else { 4 };
+    let w = (r.width() + 10.) / count as f32;
+    for (i, (title, value, col)) in items.into_iter().take(count).enumerate() {
         let p = r.min + vec2(w * i as f32, 68.);
         ui.painter()
             .rect_filled(Rect::from_min_size(p, vec2(w - 10., 75.)), 10, WELL);
         label(ui, p + vec2(14., 18.), title, 14., MUTED);
+        readout(
+            ui,
+            Rect::from_min_size(p, vec2(w - 10., 75.)),
+            ("recorded metric", i),
+            || format!("{title}. {value}"),
+        );
         fitted(ui, p + vec2(14., 47.), value, bold(23.), col, w - 38.);
     }
 }

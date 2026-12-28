@@ -92,7 +92,20 @@ pub struct Hand {
     pub showdown: Showdown,
     pub total_pot: i64,
     pub rake: i64,
+    /// A separate table charge. Player collections already exclude both fees.
+    #[serde(skip_serializing_if = "no_fee")]
+    pub jackpot_fee: i64,
     pub hero_net: Option<i64>,
+}
+
+fn no_fee(value: &i64) -> bool {
+    *value == 0
+}
+
+impl Hand {
+    pub fn net_pot(&self) -> i64 {
+        self.total_pot - self.rake - self.jackpot_fee
+    }
 }
 
 #[derive(Debug, Serialize)]
