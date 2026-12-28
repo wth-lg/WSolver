@@ -1,6 +1,6 @@
 //! Hypothetical USD settlement for one final call. Never read the recorded
 //! answer, later cards, awards or rake to price it.
-use crate::history::{Hand, Street, parse::cents};
+use crate::history::{Hand, Kind, Street, parse::cents};
 use chop_solver::{
     cards::{Card, parse_card},
     eval::evaluate,
@@ -14,7 +14,8 @@ pub(crate) const RANGE_LIMIT: usize = 4096;
 pub(crate) struct River {
     pub board: [Card; 5],
     pub hero: [Card; 2],
-    pub button: bool,
+    pub hero_seat: u8,
+    pub first_seat: u8,
     pub pot: i64,
     pub call: i64,
     pub refund: i64,
@@ -27,14 +28,6 @@ impl River {
         if hand.currency != "USD" || hand.small_blind <= 0 || hand.big_blind <= hand.small_blind {
             return Err("Choose a USD cash hand with known blinds.");
         }
-        let [a, b] = hand.players.as_slice() else {
-            return Err("Choose a hand with exactly two players dealt in.");
-        };
-        let (us, them) = if hand.hero == Some(a.seat) {
-            (a, b)
-        } else {
-            (b, a)
-        };
         let [preflop, flop, turn, river] = hand.streets.as_slice() else {
             return Err("Choose a river decision.");
         };
@@ -45,44 +38,74 @@ impl River {
         let action = rest
             .first()
             .ok_or("No river betting on an all-in runout.")?;
-        if hand.hero != Some(us.seat)
-            || action.seat != us.seat
-            || action.to_call.is_none_or(|p| p <= 0)
-        {
+        if hand.hero != Some(action.seat) || action.to_call.is_none_or(|p| p <= 0) {
             return Err("Select your river action facing an all-in bet or raise.");
         }
 
-        // Only earlier payments count. At a two-seat river start both players
-        // must have put in the same amount and still have chips behind.
-        let mut paid = [0i64; 2];
-        for steps in [&preflop.actions[..], &flop.actions, &turn.actions, prefix] {
-            if paid[0] != paid[1] {
+        // Follow all chips through the turn, including those of players who folded.
+        // Reconstruct the live seats without looking at any final player status.
+        let mut live = super::street_order(hand);
+        let mut pot = 0i64;
+        for frame in [preflop, flop, turn] {
+            if pot != frame.pot_start {
                 return Err(LEDGER);
             }
-            for step in steps {
-                let seat = usize::from(step.seat != us.seat);
-                if step.seat != [us.seat, them.seat][seat]
-                    || step.amount < 0
-                    || step.pot_before != paid[0].checked_add(paid[1]).ok_or(LEDGER)?
-                {
+            for step in &frame.actions {
+                let i = live
+                    .iter()
+                    .position(|(p, _)| p.seat == step.seat)
+                    .ok_or(LEDGER)?;
+                if step.pot_before != pot || step.amount < 0 || step.amount > live[i].1 {
                     return Err(LEDGER);
                 }
-                paid[seat] = paid[seat].checked_add(step.amount).ok_or(LEDGER)?;
+                pot = pot.checked_add(step.amount).ok_or(LEDGER)?;
+                live[i].1 -= step.amount;
+                if matches!(step.kind, Kind::Fold) {
+                    live.remove(i);
+                }
+            }
+            if pot != frame.pot_end {
+                return Err(LEDGER);
             }
         }
-        let pot = paid[0].checked_add(paid[1]).ok_or(LEDGER)?;
-        let behind = us.stack.checked_sub(paid[0]).ok_or(LEDGER)?;
-        let owed = paid[1] - paid[0];
-        let call = owed.min(behind);
-        if river.pot_start != turn.pot_end
-            || pot != action.pot_before
-            || call <= 0
-            || action.to_call != Some(call)
-            || paid[1] > them.stack
+        let &[first, last] = live.as_slice() else {
+            return Err("Choose a river that began with two players.");
+        };
+        let ((us, ours), (them, theirs)) = if first.0.seat == action.seat {
+            (first, last)
+        } else if last.0.seat == action.seat {
+            (last, first)
+        } else {
+            return Err(LEDGER);
+        };
+        if river.pot_start != pot
+            || ours <= 0
+            || theirs <= 0
+            || us.stack - ours != them.stack - theirs
         {
             return Err(LEDGER);
         }
-        if paid[1] < them.stack && call < behind {
+
+        // Count just the river prefix to determine the price. A fold or a
+        // short call on this step must give exactly the same quote.
+        let mut paid = [0i64; 2];
+        for step in prefix {
+            let seat = usize::from(step.seat != us.seat);
+            if step.seat != [us.seat, them.seat][seat] || step.amount < 0 || step.pot_before != pot
+            {
+                return Err(LEDGER);
+            }
+            paid[seat] = paid[seat].checked_add(step.amount).ok_or(LEDGER)?;
+            pot = pot.checked_add(step.amount).ok_or(LEDGER)?;
+        }
+        let behind = ours - paid[0];
+        let owed = paid[1] - paid[0];
+        let call = owed.min(behind);
+        if pot != action.pot_before || call <= 0 || action.to_call != Some(call) || paid[1] > theirs
+        {
+            return Err(LEDGER);
+        }
+        if paid[1] < theirs && call < behind {
             return Err("A raise is still possible. Choose a final all-in call or fold.");
         }
         let refund = owed - call;
@@ -103,7 +126,8 @@ impl River {
         Ok(Self {
             board: [a, b, c, d, e],
             hero: [f, g],
-            button: us.seat == hand.button,
+            hero_seat: us.seat,
+            first_seat: first.0.seat,
             pot,
             call,
             refund,
@@ -134,7 +158,12 @@ impl River {
         }
         let [wins, ties, _] = weights;
         let price = |pot: i64| {
-            let split = pot / 2 + if self.button { 0 } else { pot % 2 };
+            let split = pot / 2
+                + if self.hero_seat == self.first_seat {
+                    pot % 2
+                } else {
+                    0
+                };
             // At most 1,326 weights of one million each. All products fit i128.
             let net = i128::from(pot) * i128::from(wins) + i128::from(split) * i128::from(ties)
                 - i128::from(self.call) * i128::from(total);

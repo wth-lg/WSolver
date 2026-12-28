@@ -31,6 +31,11 @@ fn ev(cents: f64) -> String {
 }
 
 pub(super) fn entry(ui: &mut Ui, r: Rect, hand: &Hand, index: usize) -> Option<Panel> {
+    // At a larger table offer a price only at the actual final decision.
+    let spot = River::at(hand, index);
+    if hand.players.len() > 2 && spot.is_err() {
+        return None;
+    }
     let name = "Compare river price";
     let response = button_response(ui, r, name, None);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
@@ -41,11 +46,12 @@ pub(super) fn entry(ui: &mut Ui, r: Rect, hand: &Hand, index: usize) -> Option<P
         response.request_focus();
     }
     (response.clicked() && !repeating(ui)).then(|| Panel {
-        river: River::at(hand, index),
+        river: spot,
         stakes: format!(
-            "USD   ·   {} / {}",
+            "USD   ·   {} / {}   ·   {} dealt, 2 on river",
             cash(hand.small_blind),
-            cash(hand.big_blind)
+            cash(hand.big_blind),
+            hand.players.len()
         ),
         input: Default::default(),
         result: None,
@@ -87,7 +93,7 @@ impl Panel {
                 line(
                     ui,
                     106.,
-                    "Choose a two-player USD river where the bet or call puts a player all-in.",
+                    "Choose a USD river that began heads-up, where the bet or call puts a player all-in.",
                 );
             }
             Ok(spot) => {
@@ -141,7 +147,10 @@ impl Panel {
                 line(
                     ui,
                     520.,
-                    "Ties split the payout. The big blind gets any odd cent. See Reveal result for the actual settlement.",
+                    &format!(
+                        "For ties, seat {} gets any odd cent here as the first active seat left of the button.",
+                        spot.first_seat
+                    ),
                 );
             }
         }
@@ -202,7 +211,7 @@ fn fields(ui: &mut Ui, r: Rect, input: &mut [String; 3], focus: bool) -> (bool, 
 fn receipt(ui: &Ui, receipt: Rect, spot: &River, stakes: &str) {
     ui.painter().rect_filled(receipt, 9, WELL);
     let prices = [
-        format!("{}   ·   2 dealt", stakes),
+        stakes.to_owned(),
         format!("Pot {}   +   Call {}", cash(spot.pot), cash(spot.call)),
         format!(
             "Refund {}   ·   Contested pot {}",
@@ -222,8 +231,11 @@ fn receipt(ui: &Ui, receipt: Rect, spot: &River, stakes: &str) {
 }
 
 fn cards(ui: &mut Ui, r: Rect, s: &River) {
-    let who = if s.button { "You · SB" } else { "You · BB" };
-    for (cards, x, title) in [(s.board.as_slice(), 0., "Board"), (&s.hero, 286., who)] {
+    let who = format!("You · Seat {}", s.hero_seat);
+    for (cards, x, title) in [
+        (s.board.as_slice(), 0., "Board"),
+        (&s.hero, 286., who.as_str()),
+    ] {
         label(ui, r.min + vec2(x, 10.), title, 14., MUTED);
         for (i, &c) in cards.iter().enumerate() {
             card(
