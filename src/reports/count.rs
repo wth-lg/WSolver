@@ -12,7 +12,11 @@ pub(super) struct Deal {
 
 // The last two reports include all previous own actions. Use the same f32
 // reaches as Solved::next_spot, before removing any particular next card.
-pub(super) fn distribution<T: AsRef<str>>(parent: &Solved, line: &[T]) -> Result<Deal, String> {
+pub(super) fn distribution<T: AsRef<str>>(
+    parent: &Solved,
+    line: &[T],
+    equity: bool,
+) -> Result<Deal, String> {
     let tree = parent.tree();
     let board = parse_board(&tree.spot().board)?;
     let (last, prefix) = line.split_last().ok_or("select a completed betting line")?;
@@ -44,7 +48,7 @@ pub(super) fn distribution<T: AsRef<str>>(parent: &Solved, line: &[T]) -> Result
     // before opposing hole cards are removed.
     let bound = (left.len() + right.len()) * deck.len() * if board.len() == 3 { 46 } else { 1 };
     let limit = crate::equity::Options::default().max_evaluations;
-    if bound > limit {
+    if equity && bound > limit {
         return Err(format!(
             "up to {bound} equity evaluations exceeds {limit}, narrow the ranges"
         ));

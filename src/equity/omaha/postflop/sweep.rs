@@ -134,7 +134,7 @@ fn measure(
     }
     let mut data = Rows::empty(stats);
     let result =
-        pool(stats)?.install(|| Sweep::new(game, &mut data, cancel, utility).run(policy, None));
+        pool(stats)?.install(|| Sweep::new(game, &mut data, cancel, utility).measure(policy));
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
@@ -203,13 +203,19 @@ impl<'a, U: Utility> Sweep<'a, U> {
         &mut self,
         policy: &[f64],
         discount: Option<train::Discount>,
-    ) -> Result<[Value; 2], &'static str> {
+    ) -> Result<(), &'static str> {
         let [oop, ip] = &mut self.passes;
         let [a, b] = &mut self.buffers;
         let (x, y) = rayon::join(
             || oop.run(policy, a, discount),
             || ip.run(policy, b, discount),
         );
-        Ok([x?, y?])
+        x?;
+        y
+    }
+
+    fn measure(&mut self, policy: &[f64]) -> Result<[Value; 2], &'static str> {
+        self.run(policy, None)?;
+        Ok([self.passes[0].value()?, self.passes[1].value()?])
     }
 }

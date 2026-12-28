@@ -17,6 +17,7 @@ pub use chop_solver::tree::{Action, Kind};
 mod compact;
 pub mod distribution;
 mod native;
+pub mod response;
 mod snapshot;
 pub use compact::{CompactInfo, Method};
 pub use snapshot::MAX_SNAPSHOT_BYTES;
