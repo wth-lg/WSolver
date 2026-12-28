@@ -1,6 +1,7 @@
 //! Fixed slots in the private Solutions directory. A file holds a version,
 //! checksum, creation time, length-prefixed Saved JSON and a solver snapshot.
 //! The listing previews the setup. Reopening checks the report against it.
+pub(super) mod portable;
 #[cfg(target_os = "macos")]
 mod publish;
 
@@ -163,6 +164,10 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
         Ok(m) if m.is_file() && m.len() <= MAX_FILE as u64 => m,
         _ => return Err(ACCESS.into()),
     };
+    read_regular(path, &meta).map(Some)
+}
+
+fn read_regular(path: &Path, meta: &fs::Metadata) -> Result<Vec<u8>, String> {
     #[cfg(unix)]
     if meta.nlink() != 1 {
         return Err(ACCESS.into());
@@ -181,13 +186,13 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
         return Err(ACCESS.into());
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_FILE as u64 + 1)
+    file.take(meta.len() + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| ACCESS)?;
     if bytes.len() != meta.len() as usize {
         return Err(CHANGED.into());
     }
-    Ok(Some(bytes))
+    Ok(bytes)
 }
 
 fn decode(bytes: &[u8]) -> Result<(Saved, &[u8]), String> {
@@ -361,20 +366,7 @@ pub(super) fn prepare(entry: Entry) -> Result<Prepared, String> {
     if canonical != snapshot {
         return Err(INVALID.into());
     }
-    let status = match study.stopped {
-        wsolver::Stop::Target => "Target met",
-        wsolver::Stop::Iterations => "Provisional · Round limit",
-        wsolver::Stop::Deadline => "Provisional · Time limit",
-    };
-    let gap = if study.gap > 0. && study.gap < 0.001 {
-        "<0.001".to_string()
-    } else {
-        format!("{:.3}", study.gap)
-    };
-    let summary = format!(
-        "{status}   ·   Round {}   ·   Gap {gap}% of pot",
-        study.iterations
-    );
+    let summary = measurement(study.stopped, study.iterations, study.gap);
     let prepared = Prepared {
         entry,
         original,
@@ -382,6 +374,20 @@ pub(super) fn prepare(entry: Entry) -> Result<Prepared, String> {
     };
     prepared.check()?;
     Ok(prepared)
+}
+
+pub(super) fn measurement(stopped: wsolver::Stop, iterations: u32, gap: f64) -> String {
+    let status = match stopped {
+        wsolver::Stop::Target => "Target met",
+        wsolver::Stop::Iterations => "Provisional · Round limit",
+        wsolver::Stop::Deadline => "Provisional · Time limit",
+    };
+    let gap = if gap > 0. && gap < 0.001 {
+        "<0.001".to_string()
+    } else {
+        format!("{:.3}", gap)
+    };
+    format!("{status}   ·   Round {iterations}   ·   Gap {gap}% of pot")
 }
 
 impl Prepared {
