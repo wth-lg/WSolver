@@ -165,6 +165,11 @@ impl Workspace {
         if close || modal.inner.is_some() {
             self.find = None;
             if !close && let Some(target) = modal.inner {
+                if matches!(target, Destination::Personal) {
+                    self.personal.browse();
+                    ui.ctx().request_discard("Open personal drills");
+                    return;
+                }
                 self.find_opener = None;
                 self.visit(target.page(), state);
                 match target {

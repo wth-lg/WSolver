@@ -12,16 +12,10 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-Practice history stays in memory by default. To keep up to 200 answers,
-open **Practice → History**. Choose **Save on Mac** for summaries or
-**Save details** to include the line and action values.
-[Check what gets saved](docs/local-tools.md#save-practice-history)
-before confirming. Details let you [retry eligible river mistakes](docs/local-tools.md#retry-saved)
-after reopening. Range scores stay in memory.
-
-This guide covers 0.32.0. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.31 or earlier,
-keep the original app in a separate folder. Only the same build can resume it.
+This guide covers **0.33.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.32 or earlier,
+keep the original app in a separate Finder folder. Only the same build
+can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
 
@@ -46,9 +40,28 @@ use a different river.
 [New solve](docs/local-tools.md#local-tools) lets you set up a hand.
 Use **Continue draft** to return to an unsolved Study.
 
+## Keep a river hand
+
+1. On your first visit to **Home**, choose **Open example**. In **Study**, select
+   the exact suits you want and choose **Keep hand**.
+2. Name the drill. Use **Back to Study** to add more hands, or choose
+   **Save on this Mac → Start**. Pick a move to see its value.
+3. After quitting and reopening WSolver, choose **Find → Personal drills →
+   Resume**. You’ll return to the question or its feedback.
+   [See what the drill saves](docs/local-tools.md#personal-drills).
+
+Ordinary **Practice → History** stays in memory by default. Choose
+[Save on Mac or Save details](docs/local-tools.md#save-practice-history)
+to keep up to 200 answers. Details let you [retry eligible river mistakes](docs/local-tools.md#retry-saved).
+Range scores stay in memory.
+
 ## Face a flop bet
 
-1. From **Home** or **Library**, choose **Ready cash → Raised pot →
+Open **Ready cash** on **Home** or in **Library**. Choose **20 bb · Heads-up**
+for 12 examples or **100 bb · Six-handed** for
+[six deeper flops](docs/local-tools.md#six-handed-starts).
+
+1. Choose **20 bb · Heads-up → Raised pot →
    [Practice facing a bet](docs/local-tools.md#practice-facing-a-bet)**.
    You’re on the button. Call 2.5 bb into 7.5 bb or fold?
 2. Press **1** to fold or **2** to call. Choose **Next flop**. After four
@@ -59,7 +72,7 @@ Use **Continue draft** to return to an unsolved Study.
    [Compare two river hands](docs/local-tools.md#compare-two-river-hands)**.
    Answer both before checking how one suit changes the call.
 
-Want to choose the cards? In **Ready cash**, [Study another flop](docs/local-tools.md#study-another-flop)
+Want to choose the cards? Under **20 bb · Heads-up**, [Study another flop](docs/local-tools.md#study-another-flop)
 pairs one of five preflop lines with your flop. Check the preview before
 replacing Study. A matching line and exact flop open a stored result.
 Other combinations open as editable drafts.
@@ -83,6 +96,8 @@ diamonds and green clubs this session.
 
 ## Try another decision
 
+- In **Tools → Tournament ICM → [Preflop call](docs/local-tools.md#price-a-preflop-call)**,
+  choose **Try 50% wins**. Why does moving chips between other players change the call?
 - In **Tools → Three-way → [Train turn](docs/local-tools.md#train-a-three-way-turn)**,
   follow a short call and see which pot your aces can win.
 - In **Tools → Table → [Folded cards](docs/local-tools.md#folded-cards)**,
@@ -98,8 +113,9 @@ diamonds and green clubs this session.
   [practice facing a shove](docs/local-tools.md#practice-a-preflop-decision)
   or choose **12 bb → Limp → Check**. [Study a flop](docs/local-tools.md#study-a-flop-from-a-chart)
   opens a separate game with both players’ weighted ranges.
-- In **Tools → Omaha → Explore streets**, choose [From blinds](docs/local-tools.md#play-omaha-from-the-blinds).
-  See how a raise and call make a 12-chip pot, then play to the river.
+- In **Tools → Omaha → Explore streets**, try [Ace blockers](docs/local-tools.md#compare-omaha-river-calls)
+  to see how one suit changes a call. Or start [From blinds](docs/local-tools.md#play-omaha-from-the-blinds)
+  and play a 12-chip pot to the river.
 - Drop [river.ohh](examples/river.ohh) into **Review**.
   [Grade the river raise](docs/local-tools.md#grade-an-open-hand-history) with aces.
   Why did a winning hand show an estimated loss?
@@ -169,7 +185,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.32.0, build 36).
+The script builds and verifies `target/WSolver.app` (0.33.0, build 37).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
