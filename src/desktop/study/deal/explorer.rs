@@ -1,5 +1,5 @@
 //! Each picker owns its result channel. Dismissing it cancels the next card.
-mod chart;
+pub(super) mod chart;
 use super::*;
 use std::sync::{
     Arc,
@@ -34,7 +34,7 @@ pub(super) fn budget(study: &Study) -> Budget<'static> {
 pub(super) struct Explorer {
     mode: Mode,
     state: State<Report>,
-    selected: Option<Card>,
+    pub(super) selected: Option<Card>,
     sort: Sort,
     comparison: chart::Comparison,
 }
@@ -240,14 +240,27 @@ impl Explorer {
             Mode::Strategy => "Fresh solves",
             Mode::Equity => "Showdown equity",
         };
-        heading(ui, pos2(x + 340., y + 15.), label_mode, 15., MINT);
+        if matches!(self.state, State::Ready(_)) && self.comparison.open {
+            if button(
+                ui,
+                rect(x + 336., y - 1., 143., 32.),
+                "Decision report",
+                None,
+            ) {
+                return Some(Action::Decision);
+            }
+        } else {
+            heading(ui, pos2(x + 340., y + 15.), label_mode, 15., MINT);
+        }
         right(
             ui,
             pos2(r.right(), y + 48.),
             if self.comparison.open && self.mode == Mode::Equity {
                 "Parent target met · Equity assumes no further bets."
+            } else if self.comparison.open && self.mode == Mode::Quick {
+                "Quick pass · Native root solves · Parent target met"
             } else if self.comparison.open {
-                "Parent target met · Fresh root solves may change play."
+                "Fresh solves · Native roots · Parent target met"
             } else if self.mode == Mode::Equity {
                 "Range weights and blockers change each card’s chance."
             } else {
