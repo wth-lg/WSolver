@@ -36,8 +36,14 @@ impl Queue {
             }
             return None;
         }
-        if let Some(id) = self.focus.take() {
-            ui.memory_mut(|m| m.request_focus(id));
+        // The click that reopens Session would clear focus on the inspected row.
+        if let Some(id) = self.focus {
+            if ui.input(|i| i.pointer.any_click()) {
+                ui.ctx().request_repaint();
+            } else {
+                ui.memory_mut(|m| m.request_focus(id));
+                self.focus = None;
+            }
         }
         if self.patterns.is_some() {
             return self.pattern_page(ui, r, records, filter, cursor);
