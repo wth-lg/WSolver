@@ -4,7 +4,7 @@ mod start;
 mod table;
 
 use super::*;
-use crate::desktop::{model::Setup, saved::row_label};
+use crate::desktop::model::Setup;
 use chop_solver::cards::card_name;
 pub(super) use lesson::Topic;
 use start::{Destination, Menu};
@@ -14,6 +14,7 @@ pub(super) struct Home {
     pub(super) opened: bool,
     pub(super) pin: Option<solutions::Shortcut>,
     menu: Option<Menu>,
+    primary: Option<Id>,
     pub(super) restore: Option<&'static str>,
     pub(super) launch: Option<Topic>,
 }
@@ -30,18 +31,23 @@ impl Desk {
         let links = r.with_min_y(r.bottom() - (size.y * 0.22).clamp(136., 158.));
         let top = r.with_max_y(links.top() - 38. - 2. * gap);
         let side = top.with_min_x(top.right() - top.width() * 0.34);
-        let card = side.with_max_y(side.top() + (side.height() * 0.45).min(208.));
+        let card = side.with_max_y(side.top() + (side.height() * 0.48).clamp(184., 230.));
         let busy = matches!(self.state, State::Running { .. });
         let home = &mut self.workspace.home;
         let paused = self.workspace.paused.as_deref();
-        let arriving = home.pin.is_none() && home.launch.is_none();
+        if home.pin.is_none() {
+            home.primary = None;
+        }
         let pin = home
             .pin
             .get_or_insert_with(|| solutions::Shortcut::new(ui.ctx(), paused.is_some()));
         let pinned = paused.is_some() || pin.visible();
         let waiting = busy || self.report.is_some();
-        let choose = if let Some(drill) = paused {
-            match paused_card(ui, card, drill, pin, arriving) {
+        let resume_title = paused
+            .and_then(|drill| drill.session.saved_position())
+            .map(|(n, total)| format!("Resume question {n} of {total}"));
+        let choose = if let Some((drill, title)) = paused.zip(resume_title.as_deref()) {
+            match paused_card(ui, card, drill, pin, title) {
                 Some(PausedAction::Resume) => {
                     self.workspace.solutions = Some(solutions::View::resume(
                         ui,
@@ -64,19 +70,32 @@ impl Desk {
         } else {
             pinned && pin.show(ui, card, waiting, &mut self.limits)
         };
+        let pin_first = pin.available() && !waiting;
+        let study_first = !pinned
+            && (home.opened
+                || matches!(&self.state, State::Editing | State::Failed(_))
+                || matches!(&self.state, State::Ready(s) if s.study.reopened));
+        let lesson_first = paused.is_none() && !pin_first && !study_first;
         let solve = lesson::show(
             ui,
             top.with_max_x(side.left() - gap),
             busy,
             home.launch.take(),
-            paused.is_none() && (!pin.available() || waiting),
+            lesson_first,
         );
         let study = if pinned {
             links.with_max_x(links.left() + side.width())
         } else {
             card
         };
-        let resume = current(ui, study, &self.setup, &self.state, home.opened);
+        let (open, resume) = current(
+            ui,
+            study,
+            &self.setup,
+            &self.state,
+            home.opened,
+            study_first,
+        );
         let start = start::links(ui, side.with_min_y(card.bottom() + gap));
         let tiles = if pinned {
             links.with_min_x(study.right() + gap)
@@ -90,6 +109,24 @@ impl Desk {
             (top.bottom() + links.top()) * 0.5,
             self.workspace.review.is_some(),
         );
+        // A pin can finish loading after arrival. Only move focus if the user
+        // hasn't already navigated away from the previous main action.
+        let main = resume_title.as_deref().unwrap_or(if pin_first {
+            "Practice 5 questions"
+        } else if study_first {
+            open
+        } else {
+            "Start lesson"
+        });
+        let id = ui.make_persistent_id(main);
+        if ui.is_enabled() && home.primary != Some(id) {
+            ui.memory_mut(|m| {
+                if home.primary.is_none() || home.primary == m.focused() {
+                    m.request_focus(id);
+                }
+            });
+            home.primary = Some(id);
+        }
         if choose {
             self.workspace.visit(Page::Library, &mut self.state);
             self.workspace.browsing = false;
@@ -109,12 +146,10 @@ impl Desk {
                     self.state = State::Editing;
                     self.workspace.visit(Page::Study, &mut self.state);
                 }
-                Destination::Library { solutions } => {
+                Destination::Saved => {
                     self.workspace.visit(Page::Library, &mut self.state);
                     self.workspace.browsing = false;
-                    if solutions {
-                        self.workspace.solutions = Some(solutions::View::new(ui.ctx()));
-                    }
+                    self.workspace.solutions = Some(solutions::View::new(ui.ctx()));
                 }
                 Destination::Practice => self.workspace.visit(Page::Practice, &mut self.state),
                 Destination::Lesson(topic) => home.launch = Some(topic),
@@ -143,54 +178,57 @@ fn paused_card(
     area: Rect,
     drill: &SavedDrill,
     pin: &solutions::Shortcut,
-    arriving: bool,
+    resume: &str,
 ) -> Option<PausedAction> {
     panel(ui, area);
-    let r = area.shrink(15.);
-    let (number, size) = drill.session.saved_position()?;
-    let badge = format!(
-        "Paused · File {:02} · {}",
-        drill.slot,
-        pin.pin_status(drill)
-    );
-    label(ui, r.min + vec2(0., 14.), &badge, 14., MINT);
-    readout(ui, r.with_max_y(r.top() + 28.), "paused drill", || {
-        badge.clone()
-    });
+    let r = area.shrink2(vec2(18., 15.));
+    let status = pin.pin_status(drill);
+    let badge = match status.as_str() {
+        "Same pin" | "Checking pin…" => "Paused drill".to_owned(),
+        _ => format!("Paused drill   ·   {status}"),
+    };
+    label(ui, r.min + vec2(0., 16.), &badge, 15., MINT);
     if button(
         ui,
-        rect(r.right() - 90., r.top(), 90., 29.),
+        rect(r.right() - 100., r.top(), 100., 32.),
         "New drill…",
         None,
     ) {
         return Some(PausedAction::New);
     }
-    let actions = r.with_min_y(r.bottom() - 40.);
-    let middle = r.with_min_y(r.top() + 30.).with_max_y(actions.top() - 4.);
-    row_label(
-        ui,
-        middle.with_max_y(middle.center().y),
-        RichText::new(&drill.name).font(bold(19.)).color(TEXT),
-    );
-    label(
-        ui,
-        pos2(r.left(), (middle.center().y + middle.bottom()) * 0.5),
-        "Same hand and score in this window",
-        14.,
-        MUTED,
-    );
-    let title = format!("Resume question {number} of {size}");
-    let resume = button(ui, actions.with_max_x(r.right() - 92.), &title, Some(MINT));
-    if arriving && ui.is_enabled() {
-        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(&title)));
+    let actions = r.with_min_y(r.bottom() - 42.);
+    let name = r.with_min_y(r.top() + 36.).with_max_y(actions.top() - 28.);
+    let mut job = text::LayoutJob::simple(drill.name.clone(), bold(18.), TEXT, name.width());
+    job.wrap.max_rows = 2;
+    let title = ui.painter().layout_job(job);
+    if title.elided {
+        ui.interact(name, ui.make_persistent_id("full name"), Sense::hover())
+            .on_hover_text(&drill.name);
     }
-    if resume {
+    ui.painter().galley(
+        name.left_center() - vec2(0., title.size().y * 0.5),
+        title,
+        TEXT,
+    );
+    let hint = "Same hand and score in this window";
+    label(ui, pos2(r.left(), actions.top() - 18.), hint, 14., MUTED);
+    readout(ui, name, "paused drill", || {
+        format!("{badge}. {}. {hint}.", drill.name)
+    });
+    if button(ui, actions.with_max_x(r.right() - 92.), resume, Some(MINT)) {
         return Some(PausedAction::Resume);
     }
     button(ui, actions.with_min_x(r.right() - 83.), "End drill", None).then_some(PausedAction::End)
 }
 
-fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State, opened: bool) -> Option<Page> {
+fn current(
+    ui: &Ui,
+    r: Rect,
+    setup: &Setup,
+    state: &State,
+    opened: bool,
+    primary: bool,
+) -> (&'static str, Option<Page>) {
     use crate::desktop::model::display_chips;
     use chop_solver::tree::Kind;
 
@@ -281,8 +319,8 @@ fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State, opened: bool) -> Opti
     } else {
         actions
     };
-    if button(ui, read, open, None) {
-        return Some(Page::Study);
+    if button(ui, read, open, primary.then_some(MINT)) {
+        return (open, Some(Page::Study));
     }
     if practice {
         let name = if active {
@@ -294,10 +332,10 @@ fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State, opened: bool) -> Opti
         let hint = "Draw a fresh hand at this decision. Hands can repeat.";
         b.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
         if b.on_hover_text(hint).clicked() {
-            return Some(Page::Practice);
+            return (open, Some(Page::Practice));
         }
     }
-    None
+    (open, None)
 }
 
 fn on_target(s: &Session) -> bool {
@@ -353,7 +391,7 @@ fn shortcuts(ui: &Ui, r: Rect, tiles: Rect, y: f32, resume_review: bool) -> Opti
     let links = [
         (
             Page::Library,
-            "Open Library",
+            "Guides & spots",
             "Find lessons and saved spots.",
             GOLD,
         ),
