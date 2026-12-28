@@ -1,3 +1,4 @@
+mod betting;
 mod drill;
 mod forecast;
 mod history;
@@ -197,7 +198,15 @@ impl Practice {
         let y = r.top() + 14.;
         let controls = r.with_min_y(r.bottom() - if compact { 200. } else { 222. });
         let felt = r.with_min_y(y + 40.).with_max_y(controls.top() - 12.);
-        table::show(ui, felt, study, index, hand);
+        let rules = betting::rules(study, index);
+        table::show(ui, felt, study, index, hand, &rules);
+        let situation = || {
+            let mut line = super::table::situation(&study.board, node, &hand.cards);
+            if !rules.is_empty() {
+                line.push_str(&format!(" {rules}."));
+            }
+            line
+        };
 
         if self.dialog.is_some() {
             self.show_dialog(ui, study, current);
@@ -325,9 +334,7 @@ impl Practice {
                 }
                 _ => {}
             }
-            readout(ui, felt, "answered hand", || {
-                super::table::situation(&study.board, node, &hand.cards)
-            });
+            readout(ui, felt, "answered hand", situation);
             answer.feedback(ui, controls);
             let next = rect(r.right() - 132., r.bottom() - 37., 132., 37.);
             let review = rect(controls.left(), next.top(), 170., next.height());
@@ -364,7 +371,7 @@ impl Practice {
             }
         } else {
             announce(ui, felt, ("question", deal.id), || {
-                let mut question = super::table::situation(&study.board, node, &hand.cards);
+                let mut question = situation();
                 question.push_str(" What would you play?");
                 for (i, action) in node.actions.iter().enumerate() {
                     let name = move_label(action, i).0;
@@ -381,7 +388,7 @@ impl Practice {
                     MINT,
                 );
             }
-            let choice = choices(ui, controls, node, key, graded, deal.id);
+            let choice = choices(ui, controls, node, key, graded, deal.id, compact);
             if self.drill.is_none()
                 && title.is_none()
                 && control_button(
@@ -446,17 +453,24 @@ fn choices(
     shortcut: Option<Key>,
     graded: bool,
     deal: u64,
+    compact: bool,
 ) -> Option<usize> {
     let start = pos2(r.left(), r.top() + 12.);
     let end = pos2(r.right(), start.y);
-    let tiles = r.with_min_y(r.top() + 39.).with_max_y(r.bottom() - 51.);
+    let slot = r.with_min_y(r.top() + 39.).with_max_y(r.bottom() - 51.);
+    let height = if compact { 64. } else { 72. };
+    let tiles = Rect::from_center_size(slot.center(), vec2(slot.width(), height));
     let footer = pos2(r.left(), r.bottom() - 18.);
 
     heading(ui, start, "What would you play?", 20., TEXT);
     right(
         ui,
         end,
-        format!("Press 1–{} or click  ·  Amounts in bb", node.actions.len()),
+        if node.actions.len() == 1 {
+            "Press 1 or click  ·  Amounts in bb".into()
+        } else {
+            format!("Press 1–{} or click  ·  Amounts in bb", node.actions.len())
+        },
         14.,
         MUTED,
     );
@@ -525,53 +539,45 @@ fn action_tiles(
         b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
         let hot = b.hovered() || b.has_focus();
         let p = ui.painter();
-        let fill = if b.is_pointer_button_down_on() {
-            color.gamma_multiply(0.82)
-        } else if hot {
-            color.lerp_to_gamma(Color32::WHITE, 0.16)
-        } else {
-            color
-        };
-        p.rect_filled(tile, 9, fill);
+        p.rect_filled(
+            tile,
+            9,
+            if b.is_pointer_button_down_on() {
+                WELL
+            } else {
+                rgb(34, 44, 60)
+            },
+        );
+        outline(ui, tile, 9, LINE);
+        p.rect_filled(
+            rect(tile.left() + 1., tile.top() + 10., 4., tile.height() - 20.),
+            2,
+            color,
+        );
         if hot {
             outline(ui, tile.expand(2.), 10, TEXT);
         }
-        let stacked = if count > 3 {
-            name.rsplit_once(' ')
+        let key = tile.left_center() + vec2(24., 0.);
+        p.rect_filled(Rect::from_center_size(key, vec2(24., 24.)), 5, WELL);
+        p.text(key, Align2::CENTER_CENTER, i + 1, bold(14.), TEXT);
+        let center = tile.center() + vec2(15., 0.);
+        let width = tile.width() - 52.;
+        let font = fit(ui, &name, 18., width);
+        if font.size < 16.
+            && let Some((title, amount)) = name.rsplit_once(' ')
+        {
+            for (line, dy) in [(title, -12.), (amount, 12.)] {
+                p.text(
+                    center + vec2(0., dy),
+                    Align2::CENTER_CENTER,
+                    line,
+                    fit(ui, line, 18., width),
+                    TEXT,
+                );
+            }
         } else {
-            None
-        };
-        let key = tile.left_center()
-            + if stacked.is_some() {
-                vec2(20., -14.)
-            } else {
-                vec2(24., 0.)
-            };
-        p.rect_filled(
-            Rect::from_center_size(key, vec2(24., 24.)),
-            5,
-            Color32::from_black_alpha(34),
-        );
-        p.text(key, Align2::CENTER_CENTER, i + 1, bold(14.), INK);
-        let title = if let Some((title, amount)) = stacked {
-            p.text(
-                tile.center() + vec2(0., 14.),
-                Align2::CENTER_CENTER,
-                amount,
-                fit(ui, amount, 18., tile.width() - 8.),
-                INK,
-            );
-            title
-        } else {
-            &name
-        };
-        p.text(
-            pos2(tile.center().x + 15., key.y),
-            Align2::CENTER_CENTER,
-            title,
-            fit(ui, title, 18., tile.width() - 48.),
-            INK,
-        );
+            p.text(center, Align2::CENTER_CENTER, &name, font, TEXT);
+        }
         if (b.clicked() && !repeating(ui)) || shortcut.is_some_and(|k| keys.get(i) == Some(&k)) {
             picked.get_or_insert(i);
         }
