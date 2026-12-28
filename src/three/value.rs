@@ -302,6 +302,62 @@ impl Pass<'_> {
     }
 }
 
+struct Workspace {
+    ranks: Ranks,
+    reach: [Vec<f64>; 3],
+    scratch: Vec<Deal>,
+}
+
+impl Workspace {
+    fn new(game: &Game, cancel: &AtomicBool) -> Result<Self, String> {
+        check(cancel)?;
+        Ok(Self {
+            scratch: game.plan(&game.tree, None)?.scratch()?,
+            ranks: game.ranks(None, cancel)?,
+            reach: game.weights(),
+        })
+    }
+
+    fn seat(
+        &mut self,
+        profile: &Profile,
+        seat: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Values, String> {
+        let g = &profile.game;
+        let mut value = Values::default();
+        for hand in 0..g.hands[seat].len() {
+            let pass = Pass {
+                profile,
+                ranks: &self.ranks,
+                cancel,
+                seat,
+                hand,
+            };
+            let n = pass.deals(&self.reach, &mut self.scratch)?;
+            if n == 0 {
+                continue;
+            }
+            let (deals, rest) = self.scratch.split_at_mut(n);
+            let v = pass.walk(&g.tree, None, deals, rest)?;
+            value.policy += product(self.reach[seat][hand], v.policy)?;
+            value.best_response += product(self.reach[seat][hand], v.best_response)?;
+        }
+        value.policy /= g.prior;
+        value.best_response /= g.prior;
+        Ok(value)
+    }
+
+    fn measure(&mut self, profile: &Profile, cancel: &AtomicBool) -> Result<[Values; 3], String> {
+        let mut values = [Values::default(); 3];
+        for (seat, value) in values.iter_mut().enumerate() {
+            *value = self.seat(profile, seat, cancel)?;
+        }
+        check(cancel)?;
+        Ok(values)
+    }
+}
+
 impl Profile {
     /// Estimate one root measurement, including all three responses.
     /// Value queries allow at most 64 million candidate deal visits and
@@ -314,34 +370,7 @@ impl Profile {
     /// strategies. These gains measure deviations, without a convergence claim.
     pub fn evaluate(&self, cancel: &AtomicBool) -> Result<[Values; 3], String> {
         check(cancel)?;
-        let g = &self.game;
-        let mut scratch = g.plan(&g.tree, None)?.scratch()?;
-        let reach = g.weights();
-        let ranks = g.ranks(None, cancel)?;
-        let mut values = [Values::default(); 3];
-        for (seat, value) in values.iter_mut().enumerate() {
-            for hand in 0..g.hands[seat].len() {
-                let pass = Pass {
-                    profile: self,
-                    ranks: &ranks,
-                    cancel,
-                    seat,
-                    hand,
-                };
-                let n = pass.deals(&reach, &mut scratch)?;
-                if n == 0 {
-                    continue;
-                }
-                let (deals, rest) = scratch.split_at_mut(n);
-                let v = pass.walk(&g.tree, None, deals, rest)?;
-                value.policy += product(reach[seat][hand], v.policy)?;
-                value.best_response += product(reach[seat][hand], v.best_response)?;
-            }
-            value.policy /= g.prior;
-            value.best_response /= g.prior;
-        }
-        check(cancel)?;
-        Ok(values)
+        Workspace::new(&self.game, cancel)?.measure(self, cancel)
     }
 
     /// Estimate one acting hand's prices at this decision. This can fit
