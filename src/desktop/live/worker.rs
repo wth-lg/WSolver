@@ -22,29 +22,32 @@ enum Command {
 
 // Each read owns its reply channel. Dropping the receiver invalidates
 // exactly that request, even if the worker has already sent its answer.
-pub(super) struct Read<T> {
-    reply: Receiver<Result<T, &'static str>>,
+pub(super) struct Read<T, E = &'static str> {
+    reply: Receiver<Result<T, E>>,
     cancel: Weak<AtomicBool>,
 }
 
-impl<T> Drop for Read<T> {
+impl<T, E> Drop for Read<T, E> {
     fn drop(&mut self) {
         self.cancel();
     }
 }
 
-impl<T> Read<T> {
+impl<T, E> Read<T, E> {
     pub fn cancel(&self) {
         if let Some(cancel) = self.cancel.upgrade() {
             cancel.store(true, Relaxed);
         }
     }
 
-    pub fn poll(&self) -> Option<Result<T, &'static str>> {
+    pub fn poll(&self) -> Option<Result<T, E>>
+    where
+        E: From<&'static str>,
+    {
         match self.reply.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err("Live analysis is unavailable.")),
+            Err(TryRecvError::Disconnected) => Some(Err("Live analysis is unavailable.".into())),
         }
     }
 }
@@ -247,10 +250,10 @@ impl Worker {
         self.request(move |trainer, cancel| run(&trainer.live, cancel))
     }
 
-    pub fn request<T: Send + 'static>(
+    pub fn request<T: Send + 'static, E: From<&'static str> + Send + 'static>(
         &mut self,
-        run: impl FnOnce(&Trainer, &AtomicBool) -> Result<T, &'static str> + Send + 'static,
-    ) -> Option<Read<T>> {
+        run: impl FnOnce(&Trainer, &AtomicBool) -> Result<T, E> + Send + 'static,
+    ) -> Option<Read<T, E>> {
         if self.reading.strong_count() != 0 {
             return None;
         }
@@ -259,9 +262,12 @@ impl Worker {
         self.reading = Arc::downgrade(&cancel);
         // On disconnect the read's receiver reports the failure.
         let _ = self.send.try_send(Command::Read(Box::new(move |live| {
-            if !cancel.load(Relaxed) {
-                let _ = send.send(run(live, &cancel));
-            }
+            let answer = if cancel.load(Relaxed) {
+                Err("Request cancelled.".into())
+            } else {
+                run(live, &cancel)
+            };
+            let _ = send.send(answer);
         })));
         Some(Read {
             reply,

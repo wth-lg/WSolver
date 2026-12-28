@@ -283,7 +283,7 @@ impl Analysis {
             }
             #[cfg(target_os = "macos")]
             let (left, hint) = if self.can_save {
-                (366., "Keep training after you quit. This build only.")
+                (366., "Resume after quitting with the same app build.")
             } else {
                 (204., progress::ELIGIBILITY)
             };
@@ -315,7 +315,7 @@ impl Analysis {
             if paused {
                 "The clock stays paused. Resume uses the remaining time. Discard frees the trainer and returns to your setup."
             } else {
-                "Pause keeps the training on this Mac. Cancel releases it. Study and Practice become available when a target or limit stops the solve."
+                "Pause keeps training in memory. Cancel releases it. Study and Practice become available when a target or limit stops the solve."
             },
             MUTED,
         );

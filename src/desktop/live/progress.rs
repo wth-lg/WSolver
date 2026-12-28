@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use crate::desktop::{
-    model::{Compact, LINE_UNAVAILABLE, chips},
+    model::{Compact, chips},
     store,
 };
 use std::{
@@ -16,7 +16,7 @@ use std::{
 };
 use wsolver::{
     navigation::{
-        CompactStep, Method,
+        CompactStep, Method, Tree,
         local::{self, Entry},
     },
     postflop::Progress,
@@ -31,17 +31,16 @@ fn directory() -> Result<PathBuf, String> {
 
 struct Review {
     entry: Entry,
-    original: Result<Setup, String>,
+    original: Result<(Setup, Tree), String>,
 }
 
-fn original(entry: &Entry) -> Result<Setup, String> {
+fn original(entry: &Entry) -> Result<(Setup, Tree), String> {
     let info = entry.info()?;
     let setup: Setup = serde_json::from_slice(&info.recipe)
         .map_err(|_| "This save has an unreadable Study setup.")?;
-    setup
-        .study_tree()?
-        .decision(&setup.line)
-        .map_err(|_| LINE_UNAVAILABLE)?;
+    let tree = setup.study_tree()?;
+    tree.decision(&setup.line)
+        .map_err(|_| "The saved line does not belong to this Study setup.")?;
     if setup.limits.compact != Some(Compact::Stock)
         || setup.limits.sharing() != info.requested
         || setup.limits.max_memory_mb as usize != info.max_memory_mb
@@ -52,11 +51,12 @@ fn original(entry: &Entry) -> Result<Setup, String> {
     {
         return Err("The saved progress does not match its original Stock settings.".into());
     }
-    Ok(setup)
+    Ok((setup, tree))
 }
 
 pub(super) struct Reload {
     entry: Entry,
+    tree: Tree,
     readers: Vec<Weak<Solved>>,
 }
 
@@ -71,9 +71,7 @@ pub(super) fn restore(
         }
         thread::sleep(Duration::from_millis(10));
     }
-    let tree = setup.study_tree()?;
-    tree.decision(&setup.line).map_err(|_| LINE_UNAVAILABLE)?;
-    let (live, step) = local::restore(&directory()?, &saved.entry, tree, cancel)?;
+    let (live, step) = local::restore(&directory()?, &saved.entry, saved.tree, cancel)?;
     let progress = match &step {
         CompactStep::Paused(p) => *p,
         CompactStep::Solved(s) => match s.method() {
@@ -99,7 +97,7 @@ enum StateOfFile {
     Ready(Option<Box<Review>>),
     ConfirmDelete(Box<Review>),
     Deleting(JoinHandle<Result<(), String>>),
-    Saving(Read<Result<(), String>>),
+    Saving(Read<(), String>),
     Notice(Result<&'static str, String>),
 }
 
@@ -132,12 +130,28 @@ impl Panel {
         Self { saving, state }
     }
 
+    pub(super) fn failed(error: String) -> Self {
+        Self {
+            saving: false,
+            state: Notice(Err(format!(
+                "Couldn’t reopen progress.\n{error}\n\nYour previous setup is still editable. Choose Back to return to Solve settings."
+            ))),
+        }
+    }
+
     fn poll(&mut self, ctx: &Context) {
         match &self.state {
             Saving(job) => {
                 if let Some(answer) = job.poll() {
-                    self.state = Notice(answer.map_err(String::from).and_then(|r| r)
-                        .map(|_| "Progress saved. Reopen it from Study → Solve settings → Saved progress."));
+                    self.state = Notice(match answer {
+                        Ok(()) => Ok(
+                            "Progress saved. Reopen it from Study → Solve settings → Saved progress.",
+                        ),
+                        Err(e) if e.contains("cancelled") => Ok(
+                            "Save cancelled. Your live session and saved progress are unchanged.",
+                        ),
+                        Err(e) => Err(e),
+                    });
                     return;
                 }
             }
@@ -196,15 +210,13 @@ impl Desk {
             (Choice::Save, Ready(review)) => {
                 let job = self.live.as_mut().and_then(|live| {
                     live.worker.request(move |trainer, cancel| {
-                        Ok(directory().and_then(|dir| {
-                            local::save(
-                                &dir,
-                                review.as_ref().map(|r| &r.entry),
-                                &trainer.recipe,
-                                &trainer.live,
-                                cancel,
-                            )
-                        }))
+                        local::save(
+                            &directory()?,
+                            review.as_ref().map(|r| &r.entry),
+                            &trainer.recipe,
+                            &trainer.live,
+                            cancel,
+                        )
                     })
                 });
                 match job {
@@ -227,7 +239,7 @@ impl Desk {
     }
 
     fn reopen_progress(&mut self, review: Review) -> Result<(), String> {
-        let original = review.original?;
+        let (original, tree) = review.original?;
         let info = review.entry.info()?;
         let mut draft = original.clone();
         draft.limits.max_iterations = info.cap;
@@ -246,6 +258,7 @@ impl Desk {
         self.state = State::Editing;
         let reload = Reload {
             entry: review.entry,
+            tree,
             readers,
         };
         self.live = Some(Analysis {

@@ -121,6 +121,14 @@ impl Desk {
             match live.worker.poll() {
                 None => ui.ctx().request_repaint_after(Duration::from_millis(50)),
                 Some(Err(error)) => {
+                    #[cfg(target_os = "macos")]
+                    if matches!(live.phase, Phase::Restoring(_)) {
+                        self.release_live();
+                        self.limits.open(self.setup.limits);
+                        self.progress = Some(progress::Panel::failed(error));
+                        ui.ctx().request_discard("Reopen failed");
+                        return true;
+                    }
                     self.release_live();
                     self.state = State::Failed(error);
                     return false;
@@ -183,7 +191,13 @@ impl Desk {
                     *draft = None;
                 }
             }
-            Some(Action::Release) => self.release_live(),
+            Some(Action::Release) => {
+                #[cfg(target_os = "macos")]
+                if matches!(live.phase, Phase::Restoring(_)) {
+                    self.limits.open(self.setup.limits);
+                }
+                self.release_live();
+            }
         }
         ui.ctx().request_discard("Updated live analysis");
         true

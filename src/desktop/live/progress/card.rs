@@ -19,7 +19,7 @@ fn background(ui: &Ui, title: &str) -> Rect {
     label(
         ui,
         r.min + vec2(0., 48.),
-        "One private save on this Mac. Reopen with this exact app build.",
+        "One private save on this Mac. Reopen it with the same app build.",
         14.,
         MUTED,
     );
@@ -64,7 +64,7 @@ impl Review {
         ui.painter().rect_filled(r, 10, WELL);
         let x = r.left() + 18.;
         let y = r.top();
-        let setup = match &self.original {
+        let (setup, tree) = match &self.original {
             Ok(setup) => setup,
             Err(error) => {
                 paragraph(ui, r.shrink(18.), error, GOLD);
@@ -77,54 +77,49 @@ impl Review {
             SessionStop::Stopped(Stop::Target) => "Target met",
             _ => "Round limit",
         };
+        let spot = tree.spot();
         let board = setup.board.split_whitespace().collect::<Vec<_>>().join(" ");
         heading(ui, pos2(x, y + 25.), board, 19., TEXT);
-        right(
-            ui,
-            pos2(r.right() - 18., y + 25.),
-            format!("{status}  ·  Round {} / {}", info.round, info.cap),
-            16.,
-            MINT,
-        );
-        label(
-            ui,
-            pos2(x, y + 56.),
-            format!(
-                "Pot {} bb   ·   {} bb behind   ·   {} threads",
-                chips(setup.pot.trim().parse().unwrap_or_default()),
-                chips(setup.stack.trim().parse().unwrap_or_default()),
-                setup.threads.trim()
-            ),
-            14.,
+        let round = format!("{status}  ·  Round {} / {}", info.round, info.cap);
+        right(ui, pos2(r.right() - 18., y + 25.), round, 16., MINT);
+
+        let row = |dy, text, color| label(ui, pos2(x, y + dy), text, 14., color);
+        let pot = chips(spot.pot);
+        let stack = chips(spot.stack);
+        let line = if setup.line.is_empty() {
+            "Street start".into()
+        } else {
+            short(&setup.line.join(" → "))
+        };
+        row(
+            56.,
+            format!("Pot {pot} bb   ·   {stack} bb behind   ·   {line}"),
             TEXT,
         );
         for (name, range, dy) in [("OOP", &setup.oop, 83.), ("IP", &setup.ip, 106.)] {
             label(ui, pos2(x, y + dy), name, 14., MUTED);
             label(ui, pos2(x + 48., y + dy), short(range), 14., TEXT);
         }
-        label(
-            ui,
-            pos2(x, y + 139.),
-            format!(
-                "Gap {}   ·   Target {}%   ·   {:.3} / {} s active",
-                view::percent(info.gap_pct),
-                chips(info.target),
-                info.active_seconds,
-                setup.limits.max_seconds
-            ),
-            14.,
+
+        let gap = view::percent(info.gap_pct);
+        let goal = chips(info.target);
+        let clock = format!(
+            "{:.3} / {} s active",
+            info.active_seconds, setup.limits.max_seconds
+        );
+        row(
+            139.,
+            format!("Gap {gap}   ·   Target {goal}%   ·   {clock}"),
             TEXT,
         );
-        label(
-            ui,
-            pos2(x, y + 166.),
+        let file = memory(info.bytes as f64 / 1048576.);
+        let live = memory(info.live_bytes as f64 / 1048576.);
+        row(
+            166.,
             format!(
-                "File {}   ·   Live estimate {}   ·   {} MiB limit",
-                memory(info.bytes as f64 / 1048576.),
-                memory(info.live_bytes as f64 / 1048576.),
+                "File {file}   ·   Live estimate {live}   ·   {} MiB limit",
                 info.max_memory_mb
             ),
-            14.,
             MUTED,
         );
     }
@@ -178,7 +173,7 @@ impl Panel {
                 paragraph(
                     ui,
                     note,
-                    "This permanently removes the private save. Your current Study and saved solutions stay as they are.",
+                    "This permanently removes the private save. Your open Study and saved solutions stay as they are.",
                     GOLD,
                 );
                 if button(ui, action, "Delete permanently", Some(GOLD)) {
@@ -257,7 +252,7 @@ impl Panel {
                     paragraph(
                         ui,
                         note,
-                        "Reopening ends this Study, its drill and unsaved edits. The file stays here. Loading uses some of the remaining time.",
+                        "Replace Study closes the current result and discards unsaved edits before loading. The file stays here. Loading uses part of the remaining time.",
                         GOLD,
                     );
                     if button(ui, action, "Replace Study", Some(MINT)) {

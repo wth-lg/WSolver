@@ -305,18 +305,14 @@ impl Draft {
         ) {
             return Some(Action::Saved);
         }
+        let solver = if cfg!(target_os = "macos") {
+            rect(x + 178., y, 232., 32.)
+        } else {
+            rect(x + 205., y, 296., 32.)
+        };
         let switched = choices(
             ui,
-            rect(
-                x + 178.,
-                y,
-                if cfg!(target_os = "macos") {
-                    232.
-                } else {
-                    296.
-                },
-                32.,
-            ),
+            solver,
             &mut self.compact,
             &[(false, "Native"), (true, "Compact solver")],
         );
