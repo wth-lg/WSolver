@@ -100,7 +100,6 @@ impl View {
                 self.pin = pin;
             }
             Ok(Update::Pinned(pin, slot)) => {
-                self.pin = pin;
                 let (note, next) = if pin == Pin::Empty {
                     (
                         "Unpinned from Home. Your solution is still here.",
@@ -112,6 +111,7 @@ impl View {
                         "Unpin",
                     )
                 };
+                self.pin = pin;
                 self.receipt = Some(note.into());
                 self.focus_slot = Some((slot, next));
             }
@@ -482,7 +482,7 @@ impl View {
                                     if drill { "Drill here" } else { open_label },
                                 ));
                             }
-                            let previous = self.pin;
+                            let previous = self.pin.clone();
                             let prior = limits.take_job();
                             let load = Job::start(ui.ctx(), move || {
                                 if let Some(job) = prior {

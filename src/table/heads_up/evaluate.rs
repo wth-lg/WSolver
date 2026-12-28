@@ -25,6 +25,17 @@ pub struct Policy<'a> {
     probabilities: Vec<f64>,
 }
 
+impl Policy<'_> {
+    /// Probabilities in [Node::choices] order for one acting [class](super::class_index).
+    /// Returns `None` for a terminal, another tree or an invalid class.
+    pub fn row(&self, node: Node<'_>, class: usize) -> Option<&[f64]> {
+        if !std::ptr::eq(self.tree, node.tree) || class >= CLASSES {
+            return None;
+        }
+        Branch::new(node)?.rows(self).nth(class)
+    }
+}
+
 /// Full uniform private ranges, two seats, no ante or rake. All boards run
 /// out without further betting. Each seat observes its own class and the
 /// public action history. The caller owns the tree and the Rayon pool.
@@ -51,6 +62,30 @@ struct Branch {
     actor: usize,
     first: usize,
     width: usize,
+}
+
+impl Branch {
+    fn new(node: Node<'_>) -> Option<Self> {
+        let actor = node.actor()?;
+        let mut choices = node.choices();
+        Some(Self {
+            node: node.index(),
+            actor,
+            width: choices.len(),
+            first: choices.next().expect("decision has a child").1.index(),
+        })
+    }
+
+    fn cells(&self) -> std::ops::Range<usize> {
+        // Tree appends contiguous children in decision order. The root is
+        // the only node without an incoming action.
+        let start = (self.first - 1) * CLASSES;
+        start..start + self.width * CLASSES
+    }
+
+    fn rows<'a>(&self, policy: &'a Policy<'_>) -> std::slice::ChunksExact<'a, f64> {
+        policy.probabilities[self.cells()].chunks_exact(self.width)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -114,16 +149,8 @@ impl<'a> Prepared<'a> {
         let mut frames = storage(n)?;
         for i in 0..n {
             let node = tree.node(i).unwrap();
-            let terminal = if let Some(actor) = node.actor() {
-                let mut choices = node.choices();
-                let width = choices.len();
-                let first = choices.next().expect("decision has a child").1.index();
-                branches.push(Branch {
-                    node: i,
-                    actor,
-                    first,
-                    width,
-                });
+            let terminal = if let Some(branch) = Branch::new(node) {
+                branches.push(branch);
                 None
             } else {
                 Some(Payoff::new(node)?)
@@ -201,14 +228,24 @@ impl<'a> Prepared<'a> {
         policy: &Policy<'_>,
         cancel: &AtomicBool,
     ) -> Result<Option<Evaluation>, &'static str> {
+        self.check_policy(policy)?;
+        Ok(self.measure(policy, cancel))
+    }
+
+    fn check_policy(&self, policy: &Policy<'_>) -> Result<(), &'static str> {
         if !std::ptr::eq(self.tree, policy.tree) {
             return Err("policy belongs to a different tree");
         }
-        Ok(self.measure(policy, cancel))
+        Ok(())
     }
 }
 
+mod chart;
+mod train;
 mod walk;
+
+pub use chart::{ActionValue, Chart, Reach, ReachedClass};
+pub use train::{Options, Report};
 
 #[test]
 fn response_can_shove_even_when_the_button_always_folds() {
