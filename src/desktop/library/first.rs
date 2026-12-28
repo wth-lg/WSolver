@@ -2,7 +2,7 @@
 use super::*;
 use chop_solver::cards::{Card, parse_card};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Step {
     Hand,
     Price(Option<Answer>),
@@ -17,19 +17,55 @@ enum Answer {
 }
 
 pub(in crate::desktop) fn show(ui: &Ui, start: bool, busy: bool) -> bool {
+    walkthrough(ui, start, busy, "Start here")
+}
+
+pub(in crate::desktop) fn walkthrough(ui: &Ui, start: bool, busy: bool, opener: &str) -> bool {
     let id = ui.make_persistent_id("first lesson");
+    let restore = id.with("restore");
     let mut step = if start {
         Step::Hand
     } else if let Some(saved) = ui.data(|d| d.get_temp::<Step>(id)) {
         saved
     } else {
+        // The opener still sits behind the modal on the closing pass.
+        if ui.data_mut(|d| d.remove_temp::<()>(restore)).is_some() {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(opener)));
+        }
         return false;
     };
+    let previous = step;
     let modal = Modal::new(id)
         .frame(Frame::new().fill(PANEL).inner_margin(26).corner_radius(16))
         .backdrop_color(Color32::from_black_alpha(190))
-        .show(ui.ctx(), |ui| lesson(ui, &mut step, busy));
+        .show(ui.ctx(), |ui| {
+            let solve = lesson(ui, &mut step, busy);
+            if start || step != previous {
+                if !ui.input(|i| i.pointer.any_click()) {
+                    let target = match step {
+                        Step::Hand => "Price the call",
+                        Step::Price(None | Some(Answer::Quarter)) => "1 in 4",
+                        Step::Price(Some(Answer::Half)) => "1 in 2",
+                        Step::Price(Some(Answer::Third)) => "How to read Study",
+                        Step::Study if busy => "Back",
+                        Step::Study => "Solve in Study",
+                    };
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
+                }
+                ui.ctx().request_discard("Show lesson step");
+            }
+            solve
+        });
     let close = modal.should_close();
+    // The dialog is a separate area. Keep covered workspace controls out of its reading order.
+    ui.ctx()
+        .accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
+    if close {
+        if !ui.input(|i| i.pointer.any_click()) {
+            ui.data_mut(|d| d.insert_temp(restore, ()));
+        }
+        ui.ctx().request_repaint();
+    }
     ui.data_mut(|d| {
         if close || modal.inner {
             d.remove::<Step>(id);
@@ -49,7 +85,12 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
         Step::Price(_) => 2,
         Step::Study => 3,
     };
-    label(ui, p + vec2(268., 18.), format!("Step {n} of 3"), 14., TEXT);
+    let step_label = format!("Step {n} of 3");
+    label(ui, p + vec2(268., 18.), &step_label, 14., TEXT);
+    ui.ctx().accesskit_node_builder(ui.layer_id().id, |node| {
+        node.set_modal();
+        node.set_label(format!("{}. {step_label}", CATCH.title));
+    });
     for i in 0..3 {
         let bar = rect(p.x + 355. + 63. * i as f32, p.y + 15., 56., 6.);
         ui.painter()
@@ -87,13 +128,11 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
                     ),
                 ],
             );
-            label(
-                ui,
-                back.left_center(),
-                "Calling matches the bet. Folding gives up the pot.",
-                15.,
-                MUTED,
-            );
+            let hint = "Calling matches the bet. Folding gives up the pot.";
+            label(ui, back.left_center(), hint, 15., MUTED);
+            readout(ui, back.with_max_x(next.left()), "call hint", || {
+                hint.into()
+            });
             if button(ui, next, "Price the call", Some(MINT)) {
                 *step = Step::Price(None);
             }
@@ -135,20 +174,14 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
                 *step = Step::Hand;
             }
             if busy {
-                right(
-                    ui,
-                    next.right_center(),
-                    "A solve is running. Wait for it to finish.",
-                    15.,
-                    MUTED,
-                );
+                let wait = "A solve is running. Wait for it to finish.";
+                right(ui, next.right_center(), wait, 15., MUTED);
+                readout(ui, next.with_min_x(p.x + 224.), "busy", || wait.into());
             } else {
-                paragraph(
-                    ui,
-                    rect(p.x + 224., y + 3., 410., 42.),
-                    "Solving replaces your current Study setup. Then try Fold or Call 10 in Practice to see your grade.",
-                    TEXT,
-                );
+                let warning = "Solving replaces your current Study setup. Then try Fold or Call 10 in Practice to see your grade.";
+                let note = rect(p.x + 224., y + 3., 410., 42.);
+                paragraph(ui, note, warning, TEXT);
+                readout(ui, note, "solve warning", || warning.into());
                 return button(ui, next, "Solve in Study", Some(MINT));
             }
         }
@@ -158,28 +191,28 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
 
 fn explain(ui: &Ui, r: Rect, title: &str, sections: [(&str, &str); 3]) {
     heading(ui, r.min + vec2(0., 18.), title, 24., TEXT);
+    readout(ui, r.with_max_y(r.top() + 36.), "lesson title", || {
+        title.into()
+    });
     for (i, (name, body)) in sections.into_iter().enumerate() {
         let y = r.top() + 67. + 101. * i as f32;
         heading(ui, pos2(r.left(), y), name, 16., MINT);
         paragraph(ui, rect(r.left(), y + 15., r.width(), 73.), body, TEXT);
+        readout(ui, rect(r.left(), y - 12., r.width(), 100.), name, || {
+            format!("{name}\n{body}")
+        });
     }
 }
 
 fn question(ui: &Ui, r: Rect, answer: &mut Option<Answer>) {
     let p = r.min;
-    heading(
-        ui,
-        p + vec2(0., 18.),
-        "Is a call worth the price?",
-        24.,
-        TEXT,
-    );
-    paragraph(
-        ui,
-        rect(p.x, p.y + 47., r.width(), 60.),
-        "They bet 10 bb into a 10 bb pot. You risk 10 bb to win the 20 bb already there. That gives you pot odds of 2 to 1.",
-        TEXT,
-    );
+    let title = "Is a call worth the price?";
+    let price = "They bet 10 bb into a 10 bb pot. You risk 10 bb to win the 20 bb already there. That gives you pot odds of 2 to 1.";
+    heading(ui, p + vec2(0., 18.), title, 24., TEXT);
+    paragraph(ui, rect(p.x, p.y + 47., r.width(), 60.), price, TEXT);
+    readout(ui, r.with_max_y(p.y + 100.), "price", || {
+        format!("{title} {price}")
+    });
     let third = (r.width() + 8.) / 3.;
     for (i, (name, cost)) in [
         ("Pot now", "20 bb"),
@@ -193,13 +226,15 @@ fn question(ui: &Ui, r: Rect, answer: &mut Option<Answer>) {
         ui.painter().rect_filled(b, 8, WELL);
         label(ui, b.min + vec2(13., 17.), name, 13., MUTED);
         heading(ui, b.min + vec2(13., 42.), cost, 19., TEXT);
+        readout(ui, b, name, || format!("{name} {cost}"));
     }
-    heading(
+    let prompt = "How often must you win to break even?";
+    heading(ui, p + vec2(0., 195.), prompt, 18., TEXT);
+    readout(
         ui,
-        p + vec2(0., 195.),
-        "How often must you win to break even?",
-        18.,
-        TEXT,
+        rect(p.x, p.y + 177., r.width(), 36.),
+        "question",
+        || prompt.into(),
     );
     for (i, (choice, name)) in [
         (Answer::Quarter, "1 in 4"),
@@ -210,7 +245,12 @@ fn question(ui: &Ui, r: Rect, answer: &mut Option<Answer>) {
     .enumerate()
     {
         let b = rect(p.x + third * i as f32, p.y + 220., third - 8., 43.);
-        if button(ui, b, name, (*answer == Some(choice)).then_some(MINT)) {
+        let selected = *answer == Some(choice);
+        let option = button_response(ui, b, name, selected.then_some(MINT));
+        option.widget_info(|| {
+            WidgetInfo::selected(Role::RadioButton, option.enabled(), selected, name)
+        });
+        if option.clicked() {
             *answer = Some(choice);
         }
     }
@@ -238,6 +278,16 @@ fn question(ui: &Ui, r: Rect, answer: &mut Option<Answer>) {
     };
     heading(ui, p + vec2(0., 294.), title, 16., color);
     paragraph(ui, r.with_min_y(p.y + 311.), text, TEXT);
+    let feedback = ui.interact(
+        r.with_min_y(p.y + 277.),
+        ui.make_persistent_id("feedback"),
+        Sense::hover(),
+    );
+    feedback.widget_info(|| WidgetInfo::labeled(Role::Status, true, format!("{title}. {text}")));
+    if answer.is_some() {
+        ui.ctx()
+            .accesskit_node_builder(feedback.id, |node| node.set_live(accesskit::Live::Polite));
+    }
 }
 
 fn pair(a: &str, b: &str) -> [Card; 2] {
@@ -272,8 +322,17 @@ fn table(ui: &Ui, r: Rect) {
         }
     };
     center(22., "Opponent  ·  bets 10 bb", TEXT);
-    cards(x - 77., 42., &pair("Kh", "Ks"));
-    cards(x + 77., 42., &pair("3d", "3s"));
+    let kings = pair("Kh", "Ks");
+    let bluff = pair("3d", "3s");
+    cards(x - 77., 42., &kings);
+    cards(x + 77., 42., &bluff);
+    readout(ui, r.with_max_y(y + 143.), "opponent", || {
+        format!(
+            "Opponent bets 10 big blinds. Three kings with {}, or a bluff with {}.",
+            card_names(&kings),
+            card_names(&bluff)
+        )
+    });
     center(73., "or", MUTED);
     for (offset, text) in [(-77., "Three kings"), (77., "Bluff")] {
         p.text(
@@ -291,6 +350,15 @@ fn table(ui: &Ui, r: Rect) {
     );
     center(161., "Pot  20 bb", TEXT);
     cards(x, 178., board);
+    readout(
+        ui,
+        rect(r.left(), y + 143., r.width(), 105.),
+        "board",
+        || format!("Pot 20 big blinds. The board shows {}.", card_names(board)),
+    );
     cards(x, 263., &queens);
+    readout(ui, r.with_min_y(y + 263.), "hand", || {
+        format!("You hold {}. 10 big blinds to call.", card_names(&queens))
+    });
     center(342., "You  ·  10 bb to call", MINT);
 }

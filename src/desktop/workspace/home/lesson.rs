@@ -50,6 +50,9 @@ pub(super) fn show(
     if let Some(topic) = launch {
         ui.data_mut(|d| d.insert_temp(ui.make_persistent_id("home lesson"), topic));
     }
+    readout(ui, rect(x, tabs.top(), 144., 40.), "preview title", || {
+        "Lesson preview".into()
+    });
     let topic = select(ui, tabs);
     let area = r
         .with_min_y(tabs.bottom() + 8.)
@@ -84,9 +87,25 @@ pub(super) fn show(
     let top = y + 18. + gap;
     p.galley(pos2(x, top + title.size().y + gap * 0.7), copy, TEXT);
     p.galley(pos2(x, top), title, TEXT);
+    readout(
+        ui,
+        area.with_max_x(x + width).with_max_y(y + height - 44.),
+        "preview prompt",
+        || format!("{step}. {} {hand}", topic.question()),
+    );
+    if topic == Topic::River {
+        readout(ui, art, "preview cards", || {
+            let (board, hand) = library::first::cards();
+            format!(
+                "Opponent has two face-down cards. The board shows {}. You hold {}. 10 big blinds to call.",
+                card_names(board),
+                card_names(&hand)
+            )
+        });
+    }
     let start = start_button(ui, rect(x, y + height - 44., 170., 44.)) || launch.is_some();
     let solve = match topic {
-        Topic::River => library::first::show(ui, start, busy),
+        Topic::River => library::first::walkthrough(ui, start, busy, "Start lesson"),
         Topic::Turn | Topic::Flop => quiz(ui, topic, start, busy),
     };
     solve.then(|| topic.lesson())
