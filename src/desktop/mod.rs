@@ -60,6 +60,8 @@ pub struct Desk {
     parents: Vec<(Setup, Box<Session>)>,
     report: Option<thread::JoinHandle<()>>,
     live: Option<live::Analysis>,
+    #[cfg(target_os = "macos")]
+    progress: Option<live::progress::Panel>,
     retiring: Option<thread::JoinHandle<()>>,
     state: State,
 }
@@ -78,6 +80,8 @@ impl Desk {
             parents: Vec::new(),
             report: None,
             live: None,
+            #[cfg(target_os = "macos")]
+            progress: None,
             retiring: None,
             state: State::Editing,
         };
@@ -232,6 +236,12 @@ impl Desk {
             limits::Change::Applied => true,
             limits::Change::Guarded => {
                 self.launch_solve(ui.ctx(), None, true);
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            limits::Change::Saved => {
+                self.progress = Some(live::progress::Panel::open(false, busy || draining));
+                ui.ctx().request_discard("Review saved progress");
                 return;
             }
             limits::Change::Live => {

@@ -61,16 +61,37 @@ struct Data {
     hits: filters::Hits,
 }
 
+fn engine(limits: Limits) -> Engine {
+    match limits.compact {
+        None => Engine::Native,
+        Some(c) => Engine::Compact {
+            method: c.schedule(),
+            sharing: limits.sharing(),
+        },
+    }
+}
+
+fn method(limits: Limits) -> String {
+    match limits.compact {
+        Some(c) => format!("Compact {}", schedule_name(c.schedule())),
+        None if limits.storage == Storage::I16 => "Native i16".into(),
+        None => "Native f32".into(),
+    }
+}
+
+// Bound layout even for pasted blank lines. Study and Copy use the original text.
+fn preview(text: &str) -> String {
+    let mut chars = text.split_whitespace().flat_map(|w| w.chars().chain([' ']));
+    let mut preview: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() {
+        preview.push('…');
+    }
+    preview
+}
+
 impl Data {
     fn engine(&self) -> Engine {
-        let limits = self.setup.limits;
-        match limits.compact {
-            None => Engine::Native,
-            Some(c) => Engine::Compact {
-                method: c.schedule(),
-                sharing: limits.sharing(),
-            },
-        }
+        engine(self.setup.limits)
     }
 
     fn load(study: Option<Setup>, cancel: &AtomicBool) -> Result<Self, String> {
@@ -92,11 +113,7 @@ impl Data {
                 .join("  ·  "))
         };
         let limits = setup.limits;
-        let method = match limits.compact {
-            Some(c) => format!("Compact {}", schedule_name(c.schedule())),
-            None if limits.storage == Storage::I16 => "Native i16".into(),
-            None => "Native f32".into(),
-        };
+        let method = method(limits);
         let suits = if limits.isomorphism {
             "Share suits when possible"
         } else {
@@ -118,15 +135,7 @@ impl Data {
         let catalog =
             flops::calculate([&setup.oop, &setup.ip], s.threads, cancel)?.ok_or("Cancelled")?;
         let hits = filters::Filters::default().apply(&catalog);
-        // Bound layout, including pasted blank lines. Study and Copy use the original text.
-        let ranges = [&setup.oop, &setup.ip].map(|text| {
-            let mut chars = text.split_whitespace().flat_map(|w| w.chars().chain([' ']));
-            let mut preview: String = chars.by_ref().take(160).collect();
-            if chars.next().is_some() {
-                preview.push('…');
-            }
-            preview
-        });
+        let ranges = [&setup.oop, &setup.ip].map(|text| preview(text));
         Ok(Self {
             tree: Arc::new(tree),
             ranges,
@@ -230,6 +239,11 @@ impl Browser {
             if let Some(done) = dialog.show(ui.ctx()) {
                 match done {
                     saved::Done::Close => {}
+                    saved::Done::Compared(changes) => {
+                        if let Some(v) = &mut self.comparison {
+                            v.changes = Some(changes);
+                        }
+                    }
                     saved::Done::Saved(name) => {
                         if let Some(v) = &mut self.comparison {
                             v.saved(name);
