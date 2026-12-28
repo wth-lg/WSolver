@@ -1,5 +1,8 @@
 //! A single public-tree walk. Only the opponent's distribution weights
 //! terminal payoffs. In particular a pure choice need not be on policy.
+mod turn;
+pub use turn::{TurnAction, TurnLimits, TurnPrices, TurnValues};
+
 use super::super::{Limits, MAX_STEPS, Step};
 use super::{Action, COLUMNS, Card, Hand, INVALID, NodeKind, Path, Result, Trainer, product};
 use chop_solver::{eval::evaluate, tree::Kind};
@@ -82,12 +85,44 @@ pub struct RiverValues {
 // Check, bet, up to eight raises and a response. Allow one extra level.
 const DEPTH: usize = 12;
 
+enum Scope {
+    River(RiverLimits),
+    Turn(TurnLimits),
+}
+
+struct Quote {
+    hand: Hand,
+    before: f32,
+    street: f32,
+    total: f32,
+    actions: Vec<RiverAction>,
+}
+
+struct Work {
+    remaining: usize,
+    exhausted: &'static str,
+}
+
+impl Work {
+    fn charge(&mut self, work: usize) -> Result<()> {
+        self.remaining = self.remaining.checked_sub(work).ok_or(self.exhausted)?;
+        Ok(())
+    }
+}
+
+// The comparison cache is keyed by physical cards, never a suit
+// representative. A direct river request only needs the known row.
+enum Ranks {
+    Known(Vec<Ordering>),
+    ByRiver(Vec<Ordering>),
+}
+
 struct Query<'a> {
     check: &'a dyn Fn() -> Result<()>,
-    remaining: usize,
+    work: Work,
     hero: usize,
     index: usize,
-    ranks: Vec<Ordering>,
+    ranks: Ranks,
     compatible: f64,
 }
 
@@ -100,23 +135,53 @@ impl Trainer {
         limits: RiverLimits,
         cancel: &AtomicBool,
     ) -> Result<RiverPrices> {
-        let check = limits.limits.guard(cancel);
+        let q = self.price(line, player, cards, Scope::River(limits), cancel)?;
+        Ok(RiverPrices {
+            player,
+            hand: q.hand,
+            paid_before_river: q.before,
+            paid_on_river: q.street,
+            paid_total: q.total,
+            actions: q.actions,
+        })
+    }
+
+    fn price(
+        &self,
+        line: &[Step],
+        player: usize,
+        cards: [Card; 2],
+        scope: Scope,
+        cancel: &AtomicBool,
+    ) -> Result<Quote> {
+        let (limits, remaining, exhausted) = match scope {
+            Scope::River(l) => (l.limits, l.max_work, "river query work limit reached"),
+            Scope::Turn(l) => (l.limits, l.max_work, "turn query work limit reached"),
+        };
+        let mut work = Work {
+            remaining,
+            exhausted,
+        };
+        let check = limits.guard(cancel);
+        let turn = matches!(scope, Scope::Turn(_));
         let [a, b] = self.layout.ranges().map(<[_]>::len);
         // Each active decision can retain one physical path (including
         // lock reaches) and a policy block. Include the terminal path,
         // rank comparisons and the evaluator's two short rank lists.
         let path_bytes = 5 + (a + b) * (size_of::<f64>() + size_of::<f32>());
-        let bytes = (DEPTH + 1) * path_bytes
-            + DEPTH * COLUMNS * a.max(b) * size_of::<f32>()
-            + COLUMNS * size_of::<RiverAction>()
-            + a.max(b) * size_of::<Ordering>()
+        let street_bytes = (DEPTH + 1) * path_bytes + DEPTH * COLUMNS * a.max(b) * size_of::<f32>();
+        // Turn frames stay alive across the river subtree. Allow a full
+        // deck of rank comparisons and spare capacity when pushing a card.
+        let bytes = if turn {
+            2 * street_bytes + 52 * a.max(b) * size_of::<Ordering>() + 3
+        } else {
+            street_bytes + a.max(b) * size_of::<Ordering>()
+        } + COLUMNS * size_of::<RiverAction>()
             + 64;
         check()?;
-        let mut remaining = limits.max_work;
-        charge(&mut remaining, a + b)?;
+        work.charge(a + b)?;
         for step in line.iter().take(MAX_STEPS) {
-            charge(
-                &mut remaining,
+            work.charge(
                 a + b
                     + match step {
                         Step::Act { .. } => COLUMNS * a.max(b),
@@ -124,20 +189,32 @@ impl Trainer {
                     },
             )?;
         }
-        let mut path = self.replay(line, bytes, limits.limits, &check)?;
+        let mut path = self.replay(line, bytes, limits, &check)?;
+        let (board_len, invalid) = if turn {
+            (4, "select a live turn decision")
+        } else {
+            (5, "select a live river decision")
+        };
         let NodeKind::Decision {
             player: seat,
             actions,
             own_cells,
         } = path.node()
         else {
-            return Err("select a live river decision");
+            return Err(invalid);
         };
-        if player != *seat {
-            return Err("select the acting seat at a river decision");
+        if path.board.len() != board_len {
+            return Err(invalid);
         }
-        charge(&mut remaining, (a + b) * (actions.len() + 1))?;
-        let mut query = Query::new(&mut path, player, cards, remaining, &check)?;
+        if player != *seat {
+            return Err(if turn {
+                "select the acting seat at a turn decision"
+            } else {
+                "select the acting seat at a river decision"
+            });
+        }
+        work.charge((a + b) * (actions.len() + 1))?;
+        let mut query = Query::new(&mut path, player, cards, work, &check)?;
         let compatible = query.compatible;
         let range = self.layout.ranges()[player];
         let policy = path.policy(player, actions.len(), *own_cells)?;
@@ -185,12 +262,11 @@ impl Trainer {
             v.best_later_loss = best[1] - v.best_later;
         }
         check()?;
-        Ok(RiverPrices {
-            player,
+        Ok(Quote {
             hand,
-            paid_before_river: path.before_street[player],
-            paid_on_river: path.street[player],
-            paid_total: path.total[player],
+            before: path.before_street[player],
+            street: path.street[player],
+            total: path.total[player],
             actions: prices,
         })
     }
@@ -206,26 +282,14 @@ impl RiverValues {
     }
 }
 
-fn charge(remaining: &mut usize, work: usize) -> Result<()> {
-    *remaining = remaining
-        .checked_sub(work)
-        .ok_or("river query work limit reached")?;
-    Ok(())
-}
-
 impl<'a> Query<'a> {
-    // A single pass over physical holdings works even in forced games
-    // without a retained showdown plan for this particular river.
     fn new(
         path: &mut Path<'_>,
         hero: usize,
         cards: [Card; 2],
-        remaining: usize,
+        mut work: Work,
         check: &'a dyn Fn() -> Result<()>,
     ) -> Result<Self> {
-        let [a, b, c, d, e] = *path.board.as_slice() else {
-            return Err("select a live river decision");
-        };
         let [x, y] = cards;
         if x == y || x >= 52 || y >= 52 || path.board.contains(&x) || path.board.contains(&y) {
             return Err("select two distinct cards outside the board");
@@ -235,29 +299,51 @@ impl<'a> Query<'a> {
             .iter()
             .position(|h| h.holds(x) && h.holds(y))
             .ok_or("hand absent from the acting range")?;
-        let rank = |[x, y]: [Card; 2]| evaluate(&[x, y, a, b, c, d, e]);
-        let value = rank(cards);
         let other = &mut path.reach[1 - hero];
-        let mut ranks = Vec::with_capacity(other.len());
         let mut compatible = 0.;
-        for (hand, w) in ranges[1 - hero].iter().zip(other) {
-            check()?;
+        for (hand, w) in ranges[1 - hero].iter().zip(&mut *other) {
             if ranges[hero][index].overlaps(hand) {
                 *w = 0.;
             }
             compatible += *w;
-            ranks.push(if *w > 0. {
-                value.cmp(&rank(hand.cards))
-            } else {
-                Ordering::Equal
-            });
+        }
+
+        // Compare each physical pair once per river, even when several
+        // different turn lines lead to that card. This also serves forced
+        // games that retain no individual showdown boards.
+        let (&[a, b, c, d], rest) = path.board.split_first_chunk().ok_or(INVALID)?;
+        let turn = rest.is_empty();
+        if turn {
+            if compatible == 0. {
+                return Err("no compatible opponent at this turn decision");
+            }
+            work.charge(52 * other.len())?;
+        }
+        let mut ranks = vec![Ordering::Equal; other.len() * if turn { 52 } else { 1 }];
+        for (slot, row) in ranks.chunks_exact_mut(other.len()).enumerate() {
+            let river = rest.first().copied().unwrap_or(slot as Card);
+            if turn && (path.board.contains(&river) || cards.contains(&river)) {
+                continue;
+            }
+            let rank = |[x, y]: [Card; 2]| evaluate(&[x, y, a, b, c, d, river]);
+            let value = rank(cards);
+            for ((hand, &w), result) in ranges[1 - hero].iter().zip(&*other).zip(row) {
+                check()?;
+                if w > 0. && !hand.holds(river) {
+                    *result = value.cmp(&rank(hand.cards));
+                }
+            }
         }
         Ok(Self {
             check,
-            remaining,
+            work,
             hero,
             index,
-            ranks,
+            ranks: if turn {
+                Ranks::ByRiver(ranks)
+            } else {
+                Ranks::Known(ranks)
+            },
             compatible,
         })
     }
@@ -269,7 +355,7 @@ impl<'a> Query<'a> {
         let weights = &path.reach[1 - self.hero];
         let width = weights.len() + path.reach[self.hero].len();
         (self.check)()?;
-        charge(&mut self.remaining, width)?;
+        self.work.charge(width)?;
         if !weights.iter().any(|&w| w > 0.) {
             return Ok(RiverValues::default());
         }
@@ -286,9 +372,16 @@ impl<'a> Query<'a> {
                 let value = if let NodeKind::Fold { folder, .. } = *path.node() {
                     weights.iter().sum::<f64>() * if folder == self.hero { loss } else { win }
                 } else {
+                    let ranks = match &self.ranks {
+                        Ranks::Known(row) => row.as_slice(),
+                        Ranks::ByRiver(rows) => rows
+                            .chunks_exact(weights.len())
+                            .nth(usize::from(*path.board.get(4).ok_or(INVALID)?))
+                            .ok_or(INVALID)?,
+                    };
                     weights
                         .iter()
-                        .zip(&self.ranks)
+                        .zip(ranks)
                         .map(|(w, rank)| {
                             w * match rank {
                                 Ordering::Greater => win,
@@ -300,12 +393,16 @@ impl<'a> Query<'a> {
                 };
                 return Ok(RiverValues::settled(value));
             }
-            NodeKind::Chance { .. } => return Err(INVALID),
+            NodeKind::Chance { denominator, .. } => return self.rivers(path, denominator),
         };
         if depth >= DEPTH {
-            return Err("river decision depth exceeds query limit");
+            return Err(if path.board.len() == 4 {
+                "turn decision depth exceeds query limit"
+            } else {
+                "river decision depth exceeds query limit"
+            });
         }
-        charge(&mut self.remaining, width * actions.len())?;
+        self.work.charge(width * actions.len())?;
         let policy = path.policy(seat, actions.len(), cells)?;
         let own = seat == self.hero;
         let (locked, fallback) = if own {

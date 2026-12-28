@@ -5,6 +5,7 @@ mod filter;
 mod grading;
 mod import;
 mod models;
+mod preflop;
 mod rehearsal;
 mod replay;
 mod results;
@@ -48,6 +49,7 @@ pub struct Table {
     filter: filter::Filter,
     cursor: Cursor,
     grade: grading::Grader,
+    preflop: Option<preflop::Panel>,
     draft: Option<import::Draft>,
     editor: Option<annotations::Editor>,
     copies: Option<archive::Copies>,
@@ -67,6 +69,7 @@ impl Table {
             filter: filter::Filter::default(),
             cursor: Cursor::default(),
             grade: grading::Grader::default(),
+            preflop: None,
             draft: None,
             editor: None,
             copies: None,
@@ -84,6 +87,7 @@ impl Table {
         records: Vec<Record>,
         filter: filter::Filter,
     ) {
+        self.preflop = None;
         self.source = source;
         self.text = text;
         self.queue.reset();
@@ -132,6 +136,13 @@ impl Table {
         bar: Rect,
         study_busy: bool,
     ) -> Option<(Setup, Focus)> {
+        if let Some(panel) = &mut self.preflop {
+            if panel.close_requested(ui.ctx()) {
+                self.preflop = None;
+                ui.ctx().request_discard("Return to the cash receipt");
+            }
+            return None;
+        }
         if self.grade.rehearsal.show(ui.ctx(), |index| {
             &self.hands[self.selected]
                 .review
@@ -249,7 +260,8 @@ impl Table {
             self.cursor,
             &mut self.reveal,
         );
-        if next != self.cursor {
+        let moved = next != self.cursor;
+        if moved {
             self.queue.inspected = None;
             if next.street != self.cursor.street {
                 self.grade
@@ -261,6 +273,17 @@ impl Table {
             ui.ctx().request_repaint();
         }
         panel(ui, right);
+        if self.cursor.street == Street::Preflop as usize {
+            self.preflop = preflop::receipt(
+                ui,
+                right.shrink(16.),
+                hand,
+                self.cursor.action,
+                self.filter.duplicate(self.selected),
+                self.grade.busy() || self.queue.busy() || moved,
+            );
+            return None;
+        }
         self.grade.show(
             ui,
             right.shrink(16.),
