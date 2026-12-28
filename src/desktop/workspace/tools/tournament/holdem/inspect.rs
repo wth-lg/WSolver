@@ -207,6 +207,7 @@ impl Report {
                         15.,
                         color,
                     );
+                    view::mix_bar(ui, pos2(a, cy + 12.), hand.strategy[i], color);
                     right(
                         ui,
                         pos2(b, cy),
@@ -351,8 +352,9 @@ impl Comparison {
             "IP"
         };
         let note = format!(
-            "Gain is what one seat can improve alone. Prize targets use absolute units. A limit means provisional play.\n\nTicks per bb   {}   ·   Inactive seats paid {dead} ticks.\nChips split evenly on ties. ICM gives {rule} any extra tick.",
-            aw.grid.ticks_per_bb
+            "Gain is what one seat can improve alone. Prize targets use absolute units. A limit means provisional play.\n\nTicks per bb   {}   ·   Inactive seats paid {dead} {}.\nChips split evenly on ties. ICM gives {rule} any extra tick.",
+            aw.grid.ticks_per_bb,
+            if dead == 1 { "tick" } else { "ticks" }
         );
         paragraph(ui, r.with_min_y(y + 29. + step * 2.), note, MUTED);
     }

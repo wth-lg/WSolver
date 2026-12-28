@@ -99,9 +99,10 @@ impl Ledger {
             target: decimal(&self.target)?,
         };
         let tree = setup.tree()?;
-        let entry=tree.decision(&setup.line).map_err(|_|{
+        let decision = tree.decision(&setup.line).map_err(|_| {
             "The copied line is unavailable. Return to the street start in Study and copy again."
-        })?.index;
+        })?;
+        let entry = decision.index;
         let spot = tree.spot().clone();
         drop(tree);
         let pair = train(spot, stacks, paid, &payouts, grid, options, cancel)

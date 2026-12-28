@@ -11,6 +11,13 @@ pub(super) fn frequency(mix: &[f32], i: usize) -> String {
     }
 }
 
+pub(super) fn mix_bar(ui: &Ui, end: Pos2, p: f32, color: Color32) {
+    let bar = rect(end.x - 74., end.y, 74., 3.);
+    ui.painter().rect_filled(bar, 2, LINE);
+    ui.painter()
+        .rect_filled(bar.with_max_x(bar.left() + p * bar.width()), 2, color);
+}
+
 fn value(v: Option<f64>) -> String {
     match v {
         None => "—".into(),
@@ -121,10 +128,7 @@ impl Comparison {
                 let cy = first + i as f32 * step;
                 right(ui, pos2(pct, cy), frequency(mix, i), 16., color);
                 right(ui, pos2(end - 12., cy), value(values[i]), 16., TEXT);
-                let bar = rect(pct - 74., cy + 14., 74., 3.);
-                ui.painter().rect_filled(bar, 2, LINE);
-                ui.painter()
-                    .rect_filled(bar.with_max_x(bar.left() + p * 74.), 2, color);
+                mix_bar(ui, pos2(pct, cy + 14.), p, color);
             }
         }
         let note = first + 2. * step - 5.;
