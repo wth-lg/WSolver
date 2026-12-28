@@ -38,10 +38,10 @@ impl Shortcut {
             Pin::Saved(slot, revision)
                 if slot == saved.slot && Some(revision) == saved.revision =>
             {
-                "Pinned".into()
+                "Same pin".into()
             }
             Pin::Saved(slot, _) if slot == saved.slot => "Pin changed".into(),
-            Pin::Saved(slot, _) => format!("Pin is file {slot:02}"),
+            Pin::Saved(slot, _) => format!("Pin on {slot:02}"),
             Pin::Empty => "Not pinned".into(),
             Pin::Damaged => "Pin unavailable".into(),
         }

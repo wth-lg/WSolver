@@ -134,7 +134,7 @@ impl View {
     }
 
     pub fn resume(ui: &Ui, drill: Box<SavedDrill>) -> Self {
-        ui.input_mut(|i| i.events.clear());
+        ui.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Key { .. })));
         if let Some(id) = drill.focus {
             ui.memory_mut(|m| m.request_focus(id));
         }
@@ -161,7 +161,14 @@ impl View {
         let pause = drill
             .session
             .show_saved(ui, main, active.then_some(drill.name.as_str()));
-        if let Some(id) = ui.memory(|m| m.focused()) {
+        // Tabbing through the rail or typing in Find must not replace the last drill control.
+        if ui.is_enabled()
+            && let Some(id) = ui.memory(|m| m.focused())
+            && ui
+                .ctx()
+                .read_response(id)
+                .is_some_and(|r| body.contains(r.rect.center()))
+        {
             drill.focus = Some(id);
         }
         pause

@@ -34,13 +34,14 @@ impl Desk {
         let busy = matches!(self.state, State::Running { .. });
         let home = &mut self.workspace.home;
         let paused = self.workspace.paused.as_deref();
+        let arriving = home.pin.is_none() && home.launch.is_none();
         let pin = home
             .pin
             .get_or_insert_with(|| solutions::Shortcut::new(ui.ctx(), paused.is_some()));
         let pinned = paused.is_some() || pin.visible();
         let waiting = busy || self.report.is_some();
         let choose = if let Some(drill) = paused {
-            match paused_card(ui, card, drill, pin) {
+            match paused_card(ui, card, drill, pin, arriving) {
                 Some(PausedAction::Resume) => {
                     self.workspace.solutions = Some(solutions::View::resume(
                         ui,
@@ -142,11 +143,16 @@ fn paused_card(
     area: Rect,
     drill: &SavedDrill,
     pin: &solutions::Shortcut,
+    arriving: bool,
 ) -> Option<PausedAction> {
     panel(ui, area);
     let r = area.shrink(15.);
     let (number, size) = drill.session.saved_position()?;
-    let badge = format!("Paused · {:02} · {}", drill.slot, pin.pin_status(drill));
+    let badge = format!(
+        "Paused · File {:02} · {}",
+        drill.slot,
+        pin.pin_status(drill)
+    );
     label(ui, r.min + vec2(0., 14.), &badge, 14., MINT);
     readout(ui, r.with_max_y(r.top() + 28.), "paused drill", || {
         badge.clone()
@@ -174,7 +180,11 @@ fn paused_card(
         MUTED,
     );
     let title = format!("Resume question {number} of {size}");
-    if button(ui, actions.with_max_x(r.right() - 92.), &title, Some(MINT)) {
+    let resume = button(ui, actions.with_max_x(r.right() - 92.), &title, Some(MINT));
+    if arriving && ui.is_enabled() {
+        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(&title)));
+    }
+    if resume {
         return Some(PausedAction::Resume);
     }
     button(ui, actions.with_min_x(r.right() - 83.), "End drill", None).then_some(PausedAction::End)
