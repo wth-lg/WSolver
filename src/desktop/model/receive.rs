@@ -22,6 +22,20 @@ pub(in crate::desktop) struct Summary {
     pub mix: Vec<(Action, f64)>,
 }
 
+pub(in crate::desktop) fn check_budget(limits: &Limits) -> Result<(), &'static str> {
+    if limits.max_memory_mb > Limits::STANDARD_MIB {
+        limits.validate().map_err(|_| INVALID)?;
+        static LOCAL_ONLY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            format!(
+                "This solution is local only. To share it, solve again at {} MiB or less.",
+                Limits::STANDARD_MIB
+            )
+        });
+        return Err(&LOCAL_ONLY);
+    }
+    Ok(())
+}
+
 pub(in crate::desktop) fn check(
     setup: &Setup,
     report: &[u8],
@@ -39,6 +53,7 @@ pub(in crate::desktop) fn check(
     if setup.menus.is_some() && !setup.bets.is_empty() {
         setup.simple_sizes(&mut json!({}), 5).map_err(|_| INVALID)?;
     }
+    check_budget(&setup.limits)?;
     let tree = setup.tree().map_err(|_| INVALID)?;
     let index = tree.decision(&setup.line).map_err(|_| INVALID)?.index;
     let spot = tree.spot();
