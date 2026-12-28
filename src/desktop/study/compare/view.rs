@@ -28,7 +28,11 @@ impl Comparison {
         let node = &study.decisions[index];
         let x = r.left();
         let y = r.top();
-        heading(ui, pos2(x, y + 15.), "Compare ranges", 24., TEXT);
+        if self.pair.is_some() {
+            heading(ui, pos2(x, y + 15.), "Compare blockers", 21., TEXT);
+        } else {
+            heading(ui, pos2(x, y + 15.), "Compare ranges", 24., TEXT);
+        }
         for (i, &c) in study.board.iter().enumerate() {
             card(ui, rect(x + 211. + i as f32 * 32., y - 3., 27., 36.), c);
         }
@@ -66,18 +70,30 @@ impl Comparison {
             fit(ui, &path, 15., 387.),
             MINT,
         );
+        let paired = self.pair.is_some();
         for (graph, title, dx, width) in [
             (true, "Equity graph", 397., 114.),
-            (false, "Hands & blockers", 517., 147.),
+            (
+                false,
+                if paired {
+                    "Back to hands"
+                } else {
+                    "Hands & blockers"
+                },
+                517.,
+                147.,
+            ),
         ] {
             if button(
                 ui,
                 rect(x + dx, y + 35., width, 29.),
                 title,
-                (self.show_graph == graph).then_some(MINT),
-            ) && self.show_graph != graph
+                (!paired && self.show_graph == graph).then_some(MINT),
+            ) && (paired || self.show_graph != graph)
             {
                 self.show_graph = graph;
+                self.return_to_pair = paired && !graph;
+                self.pair = None;
                 ui.ctx().request_discard("Changed range view");
             }
         }
@@ -93,6 +109,28 @@ impl Comparison {
 
         if self.show_graph {
             return Ok(self.graph.show(ui, r, node, self.actor));
+        }
+        if let Some(pair) = &mut self.pair {
+            if pair.show(ui, r, study, index, &self.hands[1 - self.actor]) {
+                self.pair = None;
+                self.return_to_pair = true;
+                ui.ctx().request_discard("Return to hands");
+            }
+            return Ok(None);
+        }
+        let launch = "Compare blockers";
+        if self.return_to_pair {
+            self.return_to_pair = ui.input(|i| i.key_down(Key::Escape));
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(launch)));
+        }
+        if button(
+            ui,
+            rect(x + 381., r.bottom() - 37., 157., 37.),
+            launch,
+            Some(BLUE),
+        ) {
+            self.pair = Some(blockers::Pair::new(self, node));
+            ui.ctx().request_discard("Compare blocker contributions");
         }
         let opened = !std::mem::replace(&mut self.opened_hands, true);
         let mut pick = None;
@@ -173,13 +211,6 @@ impl Comparison {
         }
         let h = &self.hands[self.focus.seat][self.focus.index];
         self.inspector(ui, panel.shrink(16.), node, h, opened || pick.is_some());
-        label(
-            ui,
-            pos2(x + 381., r.bottom() - 18.),
-            "Shares use all deals on this line.",
-            13.,
-            MUTED,
-        );
         if let Some(grid) = self.focus.grid_index {
             let title = format!("Show {} in Study", h.name);
             if button(
