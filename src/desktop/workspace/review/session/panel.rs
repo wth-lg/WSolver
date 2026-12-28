@@ -28,7 +28,12 @@ impl Queue {
             Source::AllIns => "All-ins",
             Source::Imported => "Imported hands",
         };
-        label(ui, p + vec2(182., 18.), source_name, 14., MUTED);
+        let scope = if filter.active() && !self.requests.is_empty() {
+            "Entire queue"
+        } else {
+            source_name
+        };
+        label(ui, p + vec2(182., 18.), scope, 14., MUTED);
         if let Some(job) = &self.job
             && !job.retired
         {
