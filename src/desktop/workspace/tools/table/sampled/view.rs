@@ -138,7 +138,7 @@ impl Profile {
     fn summary(&self, ui: &Ui, r: Rect, node: Node<'_>) {
         let bottom = play::Study::seat_table(ui, r, node, &self.game, None);
         let x = r.left();
-        let note = "Bets exclude antes. No postflop betting or rake.";
+        let note = "Bets exclude antes. Check-down after preflop. No rake.";
         label(ui, pos2(x, bottom + 6.), note, 14., MUTED);
         let report = &self.report;
         let y = r.bottom() - 151.;
@@ -164,7 +164,7 @@ impl Profile {
         paragraph(
             ui,
             r.with_min_y(y + 78.),
-            "Each nonempty batch trains one round. Exact counts every outcome. Sampled draws hands and boards. Evaluate compares strategies on separate deals.",
+            "Each round trains on sampled hands and boards. Chart (C) prices moves at this seat. Evaluate compares whole strategies on separate deals.",
             MUTED,
         );
     }

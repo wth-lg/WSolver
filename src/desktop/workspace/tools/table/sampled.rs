@@ -1,5 +1,6 @@
 //! Chip strategies from fresh chance batches. Keep the native report and its tree together.
 mod boards;
+mod chart;
 mod evaluation;
 mod view;
 
@@ -49,6 +50,7 @@ pub(super) struct Wide {
     draft: Draft,
     budget: Budget,
     screen: Screen<Profile>,
+    chart: Option<chart::Panel>,
     editing: bool,
 }
 
@@ -90,6 +92,7 @@ impl Wide {
                 size: size.into(),
                 seed: "42".into(),
             },
+            chart: None,
             screen: if editing {
                 Screen::Edited
             } else {
@@ -152,6 +155,14 @@ impl Wide {
         ) {
             return false;
         }
+        if let Screen::Ready(profile) = &self.screen
+            && let Some(chart) = &mut self.chart
+        {
+            if chart.show(ui, profile, row, area, gap) {
+                self.chart = None;
+            }
+            return false;
+        }
         if let Screen::Ready(profile) = &mut self.screen
             && profile.boards.open
         {
@@ -182,13 +193,6 @@ impl Wide {
                 return false;
             }
         }
-        label(
-            ui,
-            pos2(row.left() + 627., row.center().y),
-            "Check-down",
-            15.,
-            TEXT,
-        );
         let end = row.with_min_x(row.right() - 124.);
         if self.editing {
             if matches!(self.screen, Screen::Ready(_)) && button(ui, end, "Back to study", None) {
@@ -213,8 +217,25 @@ impl Wide {
                 ui.ctx().request_discard("Train sample");
             }
         } else if let Screen::Ready(profile) = &mut self.screen {
+            if profile
+                .tree
+                .replay(&profile.line)
+                .unwrap()
+                .actor()
+                .is_some()
+                && (button(
+                    ui,
+                    end.translate(vec2(-256., 0.)).with_max_x(end.left() - 140.),
+                    "Chart",
+                    Some(MINT),
+                ) || chart::key(ui, Key::C))
+            {
+                self.chart = Some(chart::Panel::new(profile));
+                ui.ctx().request_discard("Measure this hand chart");
+                return false;
+            }
             let check = end.translate(vec2(-132., 0.));
-            if button(ui, check, "Evaluate", Some(MINT)) {
+            if button(ui, check, "Evaluate", None) {
                 profile.open_evaluation();
                 ui.ctx().request_discard("Evaluate sampled strategies");
                 return false;
