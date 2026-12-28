@@ -683,7 +683,7 @@ impl Panel {
                 if several && d.seats == 2 && d.prizes && d.field.outside.trim().is_empty() {
                     "With two seats, prize changes scale with chips. Try the three-player example to see tournament pressure."
                 } else if self.saved.as_ref().is_some_and(|s| s.same_game(d)) {
-                    "Solve to compare this line. Cancel keeps the last result."
+                    "Solve to compare this line. Cancel keeps the last result. Satellite opens a separate river question."
                 } else if d.seats > 3 {
                     "If the game is too large, try shorter stacks or turn off a bet. Solving starts a new line."
                 } else {

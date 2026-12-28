@@ -300,7 +300,7 @@ impl Explorer {
                             if i < self.stacks.len() {
                                 format!("Seat {}", i + 1)
                             } else {
-                                format!("Away {}", i + 1 - self.stacks.len())
+                                format!("Outside {}", i + 1 - self.stacks.len())
                             },
                             15.,
                             TEXT,
@@ -351,7 +351,7 @@ impl Explorer {
                     ui,
                     r.with_min_y(r.bottom() - 56.),
                     if tickets {
-                        "Qualify is the chance of a ticket on this line. Net tickets counts from before blinds. A change of +0.01 adds one percentage point."
+                        "Qualify shows the chance of a ticket after this hand. Tied finishers share qualifying places by a fair draw."
                     } else if prize {
                         "Prize EV averages the payouts and remaining prize chances for this line. Net prize EV is the change from before the blinds."
                     } else if f.node == 0 {
@@ -590,7 +590,7 @@ impl Explorer {
             } else if self.lesson {
                 "Paid includes blinds. Net EV and best-response gain are in chips from before posting. The turn checks through."
             } else if matches!(&self.start, Start::Blinds(d) if d.prizes && d.field.tickets) {
-                "Paid includes blinds. Start EV is the chance of a ticket before posting. Net tickets +0.01 adds one percentage point."
+                "Paid includes blinds. Start EV is the chance of a ticket before posting. A gain of 0.01 adds one percentage point."
             } else if matches!(self.profile, Profile::Prizes(..)) {
                 "Paid includes blinds. Net EV counts from before posting. Gain is the extra value of a best response."
             } else {
@@ -613,15 +613,16 @@ impl Explorer {
                 } else {
                     format!("Pool {pool}")
                 };
+                let chips = list(outside);
                 if outside.is_empty() {
                     format!("Target {TARGET} · {awards}")
-                } else if list(outside).len() > 27 {
+                } else if chips.len() > 23 {
                     format!(
-                        "Target {TARGET} · {awards} · {} away · See How it works",
+                        "Target {TARGET} · {awards} · {} outside · See How it works",
                         outside.len()
                     )
                 } else {
-                    format!("Target {TARGET} · {awards} · Away {}", list(outside))
+                    format!("Target {TARGET} · {awards} · Outside {chips}")
                 }
             } else if matches!(&self.start, Start::Blinds(draft) if draft.mode == Mode::Flops) {
                 format!("Target {TARGET} chips   ·   Turn and river checked through")
@@ -932,12 +933,12 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
         let away = if outside.is_empty() {
             "No outside players.".to_owned()
         } else {
-            format!("Away stacks {} stay fixed.", list(outside))
+            format!("Outside stacks {} stay fixed.", list(outside))
         };
         sections[3] = (
             "Tournament field",
             format!(
-                "Payouts {payouts}. {away} ICM values survivors. Larger starting stacks rank higher in a joint bust. Ties share prizes."
+                "Payouts {payouts}. {away} ICM values survivors. Players who bust together rank by starting stack. Ties split prizes."
             ),
         );
     }

@@ -50,7 +50,7 @@ impl Settings {
         let n = seats + outside.len();
         let mut payouts = Vec::new();
         if self.tickets {
-            let k = number(&self.count, "Tickets", 1, n as u32)?;
+            let k = number(&self.count, "Ticket count", 1, n as u32)?;
             payouts.resize(k as usize, 1.);
         } else {
             for value in self.ladder.split(',') {
@@ -76,10 +76,11 @@ impl Settings {
 
     pub(super) fn awards(&self, payouts: &[f64]) -> String {
         let pool = payouts.iter().sum::<f64>();
+        let ladder = list(payouts);
         if self.tickets {
             format!("Qualifying places  {pool}   ·   One ticket each")
-        } else if list(payouts).len() <= 31 {
-            format!("Prize pool  {pool}   ·   Payouts  {}", list(payouts))
+        } else if ladder.len() <= 28 {
+            format!("Prize pool  {pool}   ·   Payouts  {ladder}")
         } else {
             format!("Prize pool  {pool}   ·   {} places listed", payouts.len())
         }

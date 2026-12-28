@@ -198,7 +198,7 @@ impl Lesson {
             "1   Button · You",
             "2   Small blind · Fold",
             "3   Big blind · All-in",
-            "Away",
+            "Outside",
         ]
         .iter()
         .enumerate()
@@ -308,7 +308,7 @@ impl Lesson {
                 ui,
                 r.with_min_y(y + 351.),
                 format!(
-                    "Folding keeps 3 chips. Calling wins twice, ties once and busts five times in eight. You gain {chips:.3} chips on average over folding and lose {:.2} percentage points of ticket chance.",
+                    "Folding keeps 3 chips. Calling wins twice, ties once and busts five times in eight. That gains {chips:.3} chips over folding on average and cuts your chance to qualify by {:.2} percentage points.",
                     -points
                 ),
                 MINT,
