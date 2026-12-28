@@ -15,6 +15,7 @@ type Reply = Result<(Analysis, Option<study::Offer>), String>;
 #[derive(Default)]
 pub(super) struct Grader {
     pub(super) ranges: [String; 2],
+    pub(super) rehearsal: rehearsal::Rehearsal,
     result: Option<Reply>,
     retry: Option<session::retry::Single>,
     chooser: Option<models::Chooser>,
@@ -27,6 +28,7 @@ pub(super) struct Grader {
 
 impl Grader {
     pub fn invalidate(&mut self) {
+        self.rehearsal.close();
         self.result = None;
         self.retired = true;
         self.retry = None;
@@ -73,7 +75,7 @@ impl Grader {
     }
 
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.rehearsal.busy()
     }
 
     pub fn poll(&mut self) {
@@ -137,7 +139,11 @@ impl Grader {
         } else {
             "Decision analysis"
         };
-        heading(ui, pos2(x, y + 15.), title, 20., TEXT);
+        // A grade puts the Study link at the right of this row.
+        let study_link = matches!(self.result, Some(Ok((_, Some(_)))));
+        if !study_link {
+            heading(ui, pos2(x, y + 15.), title, 18., TEXT);
+        }
         let frame = &hand.streets[cursor.street];
         let Some((index, d)) = review
             .decisions
@@ -153,6 +159,21 @@ impl Grader {
             replay::seats(ui, r.with_min_y(y + 49.), hand, frame, reason);
             return None;
         };
+        if !self.busy()
+            && !queue.busy()
+            && ui.input(|i| i.raw.dropped_files.is_empty())
+            && button(
+                ui,
+                rect(if study_link { x } else { r.right() - 138. }, y, 138., 32.),
+                "Practice decision",
+                Some(BLUE),
+            )
+            && !repeating(ui)
+        {
+            self.rehearsal
+                .start(ui.ctx(), index, d.prefix(), self.ranges.clone());
+            return None;
+        }
         let action = &frame.actions[cursor.action];
         let name = replay::describe(action, hand.big_blind);
         fit(
@@ -252,7 +273,7 @@ impl Grader {
             ui.painter().text(
                 btn.center(),
                 Align2::CENTER_CENTER,
-                if self.retired {
+                if self.retired || self.rehearsal.busy() {
                     "Finishing previous solve…"
                 } else {
                     "Solving on this Mac…"
@@ -325,7 +346,7 @@ impl Grader {
                 paragraph(
                     ui,
                     body.with_min_y(body.top() + 147.),
-                    "The ranges above are editable assumptions. Grade decision compares expected values (EV) using recorded sizes and half-pot bets and raises. Target gap 0.1% of pot. Up to 2,000 iterations or 15 s.",
+                    "Practice decision uses the ranges above and hides your move. Grade decision includes recorded sizes. No rake. Target gap 0.1% of pot. Up to 2,000 iterations or 15 s.",
                     MUTED,
                 );
             }
@@ -334,13 +355,13 @@ impl Grader {
                 paragraph(
                     ui,
                     body.with_min_y(body.top() + 32.),
-                    "Give each player a range of possible hands. Include your cards. The grade compares your choice with the highest expected value (EV) in this model.",
+                    "Enter both street-start ranges, including your cards. Practice decision offers fresh choices without using your move to set the sizes.",
                     MUTED,
                 );
                 paragraph(
                     ui,
                     body.with_min_y(body.top() + 118.),
-                    "Both players train from the street start through the river, with no rake. The model uses recorded sizes and half-pot bets and raises. Target gap 0.1% of pot. Up to 2,000 iterations or 15 s.",
+                    "Grade decision uses recorded sizes and half-pot bets and raises. Both models train through the river with no rake. Target gap 0.1% of pot. Up to 2,000 iterations or 15 s.",
                     MUTED,
                 );
             }

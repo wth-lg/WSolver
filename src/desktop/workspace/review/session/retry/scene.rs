@@ -58,10 +58,11 @@ pub(super) fn earlier(ui: &Ui, p: Pos2, streets: &[history::Frame], d: &Decision
         });
 }
 
-pub(super) fn show(ui: &mut Ui, p: Pos2, d: &Decision) {
-    let (hero, role) = match d.hero {
-        Position::Oop => (d.oop.seat, "Out of position"),
-        Position::Ip => (d.ip.seat, "In position"),
+pub fn show(ui: &mut Ui, p: Pos2, d: &history::review::Prefix) {
+    let hero = d.hero_seat();
+    let role = match d.hero {
+        Position::Oop => "Out of position",
+        Position::Ip => "In position",
     };
     let x = p.x + 18.;
     let surface = rect(p.x, p.y, 346., 408.);
@@ -94,7 +95,7 @@ pub(super) fn show(ui: &mut Ui, p: Pos2, d: &Decision) {
         .map_or(0., |a| a.to_bb);
     for (i, (title, amount)) in [
         ("Pot now", d.pot_before_bb),
-        ("To call", d.observed.to_call_bb),
+        ("To call", d.to_call()),
         ("Effective left", d.stack_start_bb - paid),
     ]
     .into_iter()
