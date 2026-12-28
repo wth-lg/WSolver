@@ -89,7 +89,10 @@ impl Tools {
             x = tab.right() + 6.;
         }
         let description = match self.active {
-            Tool::Tournament => "All-in risk is limited to the smaller stack.",
+            Tool::Tournament => {
+                self.tournament.modes(ui, strip.with_min_x(x + gap));
+                ""
+            }
             Tool::Preflop => "HU chip EV in bb. No limps, flats, postflop or ICM.",
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
             Tool::Table => self.table.caption(),
