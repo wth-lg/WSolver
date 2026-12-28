@@ -6,7 +6,8 @@ byte. To read one study in Rust, deserialize the setup as `Setup` and call
 `setup.restore(snapshot_bytes)` with its Compact report (WSOL format 2,
 model 1). The index and [preflop chart](hu20-v1/hu20.json) use schema 1.
 The index’s `wsolver` field names the generator package, 0.27.0. That release
-shipped without these assets. Open a built-in report from Library → Ready cash.
+shipped without these assets. Choose **Ready cash** on **Home** or in
+**Library** to [open a built-in study](../../docs/local-tools.md#ready-cash).
 
 ## Reading the decisions
 

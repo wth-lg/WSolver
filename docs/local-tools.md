@@ -6,9 +6,10 @@ On **Home**, pick a card lesson under **Guided lessons**, then choose
 In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
-- On a fresh launch, **Open example** shows a different solved river.
-  **Practice example** deals a question from it. Once you have a solved
-  hand, **Current Study** offers **Resume Study** and **Practice this Study**.
+- **Ready cash** opens [12 solved examples](#ready-cash).
+- On a fresh launch, **Another hand in Study** offers **Open example**
+  and **Practice example** for a different river. Once you open it,
+  **Current Study** offers **Resume Study** and **Practice this Study**.
 - **New solve** opens a draft. Pick a street, pot and stack. **Cancel**
   leaves Study alone. **Edit in Study** replaces the current spot and any
   unsaved edits. Return via **Home → Continue draft** to
@@ -65,6 +66,43 @@ Click **Find** on Home or Tools, type `solver lab` and click **Solver lab**.
 Or press **Command-K** outside text fields and dialogs, type the same words
 and press **Enter**. The up and down arrows move between results. **Esc**
 closes Find. It searches built-in tasks on this Mac.
+
+## Ready cash
+
+Choose **Ready cash** on **Home** or in **Library**. Both players start
+with 20 big blinds (bb). The button posts 0.5 bb and the big blind posts
+1 bb. There’s no ante or rake.
+
+1. Choose **Raised pot → Ace high**. The button raised to 2.5 bb and
+   the big blind called. On `As 7d 2c` the pot holds 5 bb and each player
+   has 17.5 bb left. The big blind acts first.
+2. **Cancel** leaves your work alone. **Open in Study** replaces the
+   current Study, including unsaved edits, with the stored result.
+   Wait for pending work to finish. If a live strategy is open, return
+   to Study and choose **Refine live → End live** first.
+3. Choose **Practice this decision → Drill → This decision → 5 → Start drill**.
+   Press **1** to check or **2** to bet 2.5 bb. Compare your move’s
+   expected value (EV) with the best EV for the hand you drew. Choose
+   **Next question** for another draw, then **See results** after five.
+
+Try **Limped pot** to see what happens when the button calls and the
+big blind checks. The pot starts at 2 bb. Each pot has four flops
+(**Ace high**, **Connected**, **All clubs**, **Paired**). Two more
+examples follow the ace-high flop. **After the flop** opens the `4h`
+turn. **After the turn** opens the `Qh` river in the raised pot or
+`Qd` in the limped pot. Read **How you got here** for the actions.
+Both players can bet half pot on the flop and turn and 75% on the
+river, capped by the stack. On the raised-pot river the only bet
+is all-in for 10 bb. There are no raises. To try a different river,
+see [when to use Native](#when-compact-cannot-preserve-the-hand-weights).
+
+The [preflop chart](#read-a-heads-up-chart) assumes no later bets.
+Each example starts a separate game with hand weights based on the
+earlier actions and cards. The stored EV counts net bb from that
+game’s start if you choose the move and then both players follow
+the strategy. For **Raised pot → Ace high**, 120 rounds of training
+gave a [gap](#choose-a-hand-and-read-the-gap) of 0.0851% of the 5 bb
+starting pot. All 12 met the 0.1% goal for their own game.
 
 ## Choose a cash matchup
 
@@ -891,6 +929,18 @@ Deal after a check-through or a call on the flop or turn, with chips left
 to bet. The solve must meet its target and the card must leave a possible
 deal. A fold or a called all-in ends the betting.
 
+### When Compact cannot preserve the hand weights
+
+Try **Ready cash → Raised pot → After the flop → Open in Study**.
+On `As 7d 2c 4h`, choose **Check**, then **Deal river · 10 bb** under
+the other player’s **Check**. Pick `Qd`. Some hands now have much
+smaller weights than others. Compact cannot keep the required precision.
+
+If the Native estimate fits, review the memory limit and choose
+**Solve with Native**. This starts a fresh river solve with the reached
+ranges, 10 bb in the pot and 15 bb behind. **Back to turn** restores
+the original line. Selecting a card alone starts no solve.
+
 ## Compare cards
 
 1. Open **Library → Play a draw**. Choose **Deal river** under **Check**,
@@ -1403,9 +1453,9 @@ change. With no grades there is no total.
 
 1. Choose **Review → Session → Load sample queue → Grade session**, then
    **Breakdown → Decision patterns**. We saw eight opportunities and
-   three graded decisions from two hands. **Most frequent** counts
-   known postflop choices across all loaded hands, even outside your
-   filters and queue. A pattern matches the betting line since the flop,
+   three graded decisions from two hands. **All hands** starts with
+   known postflop choices across the loaded hands, including choices
+   outside your queue. A pattern matches the betting line since the flop,
    position, big blind and call price in dollars.
 2. Choose **Total loss → Details** for **River · OOP · $4.50 to call**.
    The fold in #103 cost **9.184 bb** in this model. Use **Inspect**
@@ -1415,6 +1465,15 @@ change. With no grades there is no total.
 that met the target. A dash means no grade. Check coverage before
 drawing conclusions. The losses depend on your ranges and modeled
 later play. [Results](#read-recorded-results) shows actual cash results.
+
+Choose **Current filter** to follow the Review list. With the sample
+hands, try **Review → Filter → River → Apply**, then **Session →
+Decision patterns → Current filter**. You’ll see three choices in two
+hands. Hand #103 counts twice because you checked and later folded.
+
+**Details** shows why a known choice may be ungraded, such as too many
+raises. **Excluded** counts replay errors, repeat hands, unknown heroes
+and missing prices separately. **All hands** broadens the view again.
 
 ### Reuse Review ranges
 
@@ -1439,20 +1498,23 @@ streets and both ranges, separate from saved hands.
 
 ### Add matching decisions
 
-1. Start with the sample hands, no Review filters and an empty queue.
-   Choose **Review → Session → Add matches → River**.
+1. With the sample hands and an empty queue, choose **Review → Filter →
+   River → Apply**. Open **Session → Decision patterns → Current filter →
+   Add matches**. You can also open **Add matches → River** from **Session**.
 2. Enter `88,77,66,55` for **OOP** and `Q8s,KJs,AJs` for **IP**.
    These street-start ranges apply to every selection. WSolver skips
-   hand #101 because its cards fall outside the IP range. Hand #102
-   ends preflop.
+   hand #101 because its cards fall outside the IP range.
 3. Keep both decisions from #103 selected. Choose **Add selected**, then
    **Grade session**. The check shows 0.000 bb of modeled EV loss and
    the fold shows 9.184 bb. Recorded winnings stay separate.
 
-**Add matches** follows the filtered hand list. An action filter limits
-each hand to the first matching action. Click a row to change its selection.
-Already queued decisions are skipped. Adding clears prior grades, so grade
-the queue again. Use **Queue decision** for a hand needing different ranges.
+With an action filter, replay opens at the first match. **Current filter**
+and **Add matches** include every matching choice by your seat on the
+selected street. For example, two raises by you on the river can both
+match **River → Raise**. Check each row for skipped moves and reasons.
+Click an eligible row to change its selection. Already queued decisions
+are skipped. Adding clears prior grades, so grade the queue again.
+Use **Queue decision** for a hand needing different ranges.
 
 ## Compare cash fees
 
@@ -1813,6 +1875,12 @@ street in Study, replacing Study or quitting releases the trainer.
 
 ### Save live progress
 
+**Before updating**, keep the app that made your save. For progress
+saved in 0.28, keep that copy of **WSolver.app** in its own Finder
+folder on this Mac and unpack 0.29 into a different folder. Open the
+original app to resume. Both versions share one save slot, so finish
+the old run before replacing the save.
+
 1. Try step 1 of [Refine a live solve](#refine-a-live-solve) with **Stock**.
    At the round limit, choose **Refine live → Save progress → Save on this Mac**.
    Wait for **Progress saved**. This keeps one private checkpoint with
@@ -1904,6 +1972,30 @@ use the open study’s settings, including on
 [reopened solutions](#reopen-a-saved-solution). The constrained gap
 counts only changes the rules allow. Compact locks keep runouts separate
 and can use more memory. The experiment leaves saved files unchanged.
+
+### Play against these rules
+
+1. Follow [Remove the bluffs](#remove-the-bluffs) through **Solve with lock**.
+   In the comparison choose **Play against these rules**. Play starts
+   at the beginning of the river. You hold queens in position.
+2. If the opponent bets, decide whether to call 10 bb. Remember which
+   hands can bet under your rule. If the opponent checks, you can
+   check back or bet. Press **1** or **2** for the move shown.
+3. **This deal** shows your net result for one fold or showdown.
+   **What if EV** estimates your average net bb from the river start
+   if you make that move and both players follow the solved strategy
+   afterward. **EV loss** compares your move with the highest EV for
+   your hand. You can lose a deal after making the best choice.
+
+Start with an unlocked, unraked river in Native or Compact. Set rules
+for one seat only. You play the other seat. Each player needs one bet
+size and no raises. The constrained solve must meet its target and have
+a supported hand for each decision you locked.
+
+If play reaches a hand or line the strategy cannot price, **Hand stopped**
+explains why. Only earlier priced choices keep their grades. There’s no
+deal result. Choose **Deal again** for a fresh draw or **Esc** to return
+to the comparison. These hands stay out of Practice history.
 
 ## Follow three players
 
@@ -2245,6 +2337,35 @@ hand, select **AKs** on the chart facing that shove. Fold is worth
 Either player can open for half the pot on the flop (1 bb here), capped
 at the remaining stack. No raises are allowed. Turn and river check
 through. The chart keeps its original prices assuming no bets after preflop.
+
+### Blinds to flop
+
+Choose **Tools → Table → Blinds to flop**. You can also choose **Blinds
+to flop** from a calculated [heads-up chart](#read-a-heads-up-chart).
+That shortcut starts a separate lesson at the blinds. **Back to chart**
+restores your chart stack, line and hand.
+
+Each player starts with 8 chips (4 bb). The button posts 1 and the big
+blind posts 2. One strategy covers preflop and flop betting. Either
+player can bet 2 chips on the flop. There are no raises or rake, and
+the turn and river check through.
+
+1. Choose **Call 1 → Check → Ac4h6s**. The big blind acts first.
+   **Practice hand** draws a hand that reached this choice. Try a move
+   to see its value in chips from before the blinds. Press **Esc** to
+   return to the same line.
+2. Choose **Bet 2 → Call 2**. On this flop the chance of `2d` on the
+   turn rises from **75.00%** before play to **78.53%** after the actions.
+   The actions make pocket nines more likely for the big blind.
+   That hand contains `9d`, the only other possible turn.
+3. Choose **2d → Jh**. The button ends with **9.813 chips** on average
+   across compatible hands on that line. Use **Back** to change a move
+   or **Start over** to return to the blinds.
+
+**How it works** lists the two hands per seat and five weighted runouts
+across two flops. Only those boards can appear. One runout has double
+weight. Cards in a player’s hand rule out paths that use them. These
+odds apply only to this lesson.
 
 ## Play a preflop table
 

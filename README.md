@@ -18,7 +18,9 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.28.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.29.0. Each ZIP includes its own guide. If you saved
+[live progress](docs/local-tools.md#save-live-progress) in 0.28, keep that
+app in a separate folder before updating. Resuming requires the same build.
 
 ## Mac quick start
 
@@ -42,10 +44,19 @@ or use **What if?** to [try folding every time](docs/local-tools.md#preview-a-cl
 Study’s table and the Practice question expose cards, price and available
 moves to Mac accessibility tools. Practice adds feedback after you answer.
 
-On **Home**, choose **Count outs** or **Draw two ways**, then **Start lesson**.
-On a fresh launch, **Open example** and **Practice example** use a different river.
+On **Home**, try **Count outs** or **Draw two ways**, then **Start lesson**.
+Under **Another hand in Study**, **Open example** and **Practice example**
+use a different river.
 [New solve](docs/local-tools.md#local-tools) lets you set up a hand.
 Use **Continue draft** to return to an unsolved Study.
+
+## Practice a solved hand
+
+Choose **Ready cash** on **Home** or in **Library** to explore
+[12 solved hands](docs/local-tools.md#ready-cash). Try **Raised pot → Ace high**.
+Save any work you want to keep. **Open in Study** replaces the current spot.
+Choose **Practice this decision → Drill → This decision → 5 → Start drill**.
+You play the big blind on the flop. Check or bet 2.5 bb into 5 bb.
 
 To keep a favorite, [save the solution](docs/local-tools.md#drill-a-saved-decision)
 and choose **Library → Saved solutions → Pin for practice**.
@@ -66,6 +77,10 @@ diamonds and green clubs this session.
 
 ## Try another decision
 
+- In **Study → What if?**, [play against a player who never bluffs](docs/local-tools.md#play-against-these-rules).
+  Compare the result of one deal with the average value of your choice.
+- In **Tools → Table → [Blinds to flop](docs/local-tools.md#blinds-to-flop)**,
+  see how a bet and call change the odds of the next card.
 - In **Tools → Preflop → [Heads-up charts](docs/local-tools.md#read-a-heads-up-chart)**,
   [practice facing a shove](docs/local-tools.md#practice-a-preflop-decision)
   or choose **12 bb → Limp → Check**. [Study a flop](docs/local-tools.md#study-a-flop-from-a-chart)
@@ -84,8 +99,8 @@ diamonds and green clubs this session.
   **Paid now** shows the cash added on one move. **Results** shows the
   hand’s net outcome. **Grade decision** estimates the cost of a postflop
   move under your chosen ranges.
-  [Decision patterns](docs/local-tools.md#decision-patterns) shows how often
-  you faced a choice and how many times you graded it.
+  [Decision patterns → Current filter](docs/local-tools.md#decision-patterns)
+  counts matching choices and shows how many you graded.
 - [Practice a Review decision](docs/local-tools.md#practice-a-review-decision),
   [combine hand histories](docs/local-tools.md#combine-hand-histories),
   [study a flop](docs/local-tools.md#study-this-flop) or
@@ -147,7 +162,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.28.0, build 32).
+The script builds and verifies `target/WSolver.app` (0.29.0, build 33).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
