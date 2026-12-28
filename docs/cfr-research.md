@@ -9,6 +9,9 @@ disagree on how often to call, compare the values of calling and folding. Near a
 a big change in frequency can cost very little. For a raise where even the
 highest-value action changes, [check a rare river in Study](compare-cfr.md#check-method-in-study).
 
+A [60-spot follow-up](sap-study.md) tests how much weight to give a prediction
+and compares it with Stock and DCFR+.
+
 ## What a small gap tells you
 
 [Andrew Kuznetsov's poker-ai.org article](https://poker-ai.org/how-cfr-shapes-the-future-of-online-poker-ai/)
