@@ -5,6 +5,7 @@ mod grid;
 mod practice;
 mod solve;
 
+use super::table;
 use crate::desktop::{model::Setup, paint::*};
 use eframe::egui::*;
 use solve::{Book, Library, Page, STACKS};
@@ -19,13 +20,49 @@ pub(super) struct Charts {
     line: Vec<(Action, usize)>,
     hand: usize,
     pub focus: bool,
+    pub(super) visit: Option<table::ChartVisit>,
 }
 
+const LESSON: &str = "Blinds to flop";
+const RETURN: &str = "Back to chart";
 const RULES: &str =
     "Equal stacks  ·  All starting hands  ·  No rake  ·  All boards run out without later bets";
 const SEAT: [&str; 2] = ["Button", "Big blind"];
 
 impl Charts {
+    pub(super) fn show_lesson(
+        &mut self,
+        ui: &mut Ui,
+        strip: Rect,
+        body: Rect,
+        gap: f32,
+        table: &mut table::Table,
+    ) -> bool {
+        let (Some(visit), Some(stack)) = (&mut self.visit, self.stack) else {
+            return false;
+        };
+        let back = strip.with_min_x(strip.right() - 140.);
+        let bb = STACKS[stack];
+        label(
+            ui,
+            strip.left_center(),
+            format_args!("{bb} bb chart checks down"),
+            14.,
+            MUTED,
+        );
+        let hint = format!("Return to the {bb} bb chart. All boards check down after preflop.");
+        if lesson_button(ui, back, RETURN, &hint)
+            || (!visit.practicing() && practice::shortcut(ui, Key::Escape))
+        {
+            self.visit = None;
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(LESSON)));
+            ui.ctx().request_discard("Return to chart");
+        } else {
+            table.show(ui, body, gap, Some(visit));
+        }
+        true
+    }
+
     pub fn leave(&mut self) {
         self.drill = None;
         self.flop.close();
@@ -105,9 +142,9 @@ impl Charts {
             "Stock  ·  {} fixed rounds  ·  Gap {:.5} bb",
             book.iterations, book.gap_bb
         );
-        let info = "Gap is the average best gain per hand against each fixed strategy.";
+        let info = "Gap is the average gain from a best response.";
         right(ui, area.right_top() + vec2(0., 18.), &quality, 16., TEXT);
-        right(ui, area.right_top() + vec2(0., 43.), info, 14., MUTED);
+        right(ui, area.right_top() + vec2(0., 46.), info, 14., MUTED);
         label(
             ui,
             area.min + vec2(0., 46.),
@@ -127,6 +164,21 @@ impl Charts {
                 self.focus = true;
             }
             return draft;
+        }
+        let r = rect(area.left() + 505., area.top() + 1., 136., 36.);
+        let hint = "Try flop betting in a separate 4 bb Table lesson. Your chart stays here.";
+        ui.painter().text(
+            r.center_bottom() + vec2(0., 9.),
+            Align2::CENTER_CENTER,
+            "4 bb · Flop betting",
+            FontId::proportional(14.),
+            BLUE,
+        );
+        if lesson_button(ui, r, LESSON, hint) {
+            self.visit = Some(table::ChartVisit::default());
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(RETURN)));
+            ui.ctx().request_discard("Try flop betting");
+            return None;
         }
         let split = body.left() + body.width() * 0.49;
         let left = body.with_max_x(split);
@@ -204,6 +256,14 @@ impl Charts {
         self.focus = true;
         ui.ctx().request_discard("Change chart stack");
     }
+}
+
+fn lesson_button(ui: &Ui, r: Rect, name: &str, hint: &str) -> bool {
+    let b = button_response(ui, r, name, None);
+    b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), name));
+    ui.ctx()
+        .accesskit_node_builder(b.id, |n| n.set_description(hint));
+    b.on_hover_text(hint).clicked() && !practice::repeating(ui)
 }
 
 fn welcome(ui: &Ui, area: Rect, focus: bool) -> Option<usize> {

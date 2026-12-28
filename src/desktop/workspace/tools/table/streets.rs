@@ -85,6 +85,50 @@ pub(super) struct Explorer {
     status: String,
 }
 
+// The two entrances share the trained game. Only the line, guide and drill
+// belong to a visit from the chart.
+#[derive(Default)]
+pub(in super::super) struct ChartVisit {
+    line: Vec<Frame>,
+    trial: Option<practice::Trial>,
+    guide: bool,
+}
+
+impl ChartVisit {
+    pub(in super::super) fn practicing(&self) -> bool {
+        self.trial.is_some()
+    }
+
+    fn exchange(&mut self, study: &mut Explorer) {
+        std::mem::swap(&mut self.line, &mut study.line);
+        std::mem::swap(&mut self.trial, &mut study.trial);
+        std::mem::swap(&mut self.guide, &mut study.guide);
+    }
+
+    fn show(&mut self, study: &mut Explorer, ui: &mut Ui, row: Rect, area: Rect, gap: f32) {
+        self.exchange(study);
+        if study.line.is_empty() {
+            let root = &self.line[0];
+            study.push(0, None, root.mass.clone(), root.last.clone(), 0);
+        }
+        if study.trial.is_some() {
+            study.practice(ui, row, area, gap);
+        } else {
+            heading(ui, row.left_center(), "Blinds to flop", 19., TEXT);
+            let rules = "Table lesson   ·   4 bb each   ·   One flop bet   ·   No raises   ·   5 weighted paths";
+            label(ui, row.left_center() + vec2(158., 0.), rules, 15., BLUE);
+            readout(
+                ui,
+                row.with_max_x(row.right() - 145.),
+                "chart lesson",
+                || format!("Blinds to flop. {rules}"),
+            );
+            study.show(ui, row, area, gap);
+        }
+        self.exchange(study);
+    }
+}
+
 struct Frame {
     via: usize,
     node: usize,
@@ -665,7 +709,14 @@ impl Panel {
         self.screen = Screen::launch(move |cancel| draft.solve(cancel));
     }
 
-    pub(super) fn streets(&mut self, ui: &mut Ui, row: Rect, area: Rect, gap: f32) -> bool {
+    pub(super) fn streets(
+        &mut self,
+        ui: &mut Ui,
+        row: Rect,
+        area: Rect,
+        gap: f32,
+        visit: Option<&mut ChartVisit>,
+    ) -> bool {
         if !matches!(self.satellite, Screen::First) {
             self.satellite(ui, row, area, gap);
             return false;
@@ -703,7 +754,9 @@ impl Panel {
             && let Screen::Error(error) = &self.screen
         {
             paragraph(ui, area.shrink(18.), error, CORAL);
-            if button(ui, row.with_max_x(row.left() + 145.), "Preflop table", None) {
+            if visit.is_none()
+                && button(ui, row.with_max_x(row.left() + 145.), "Preflop table", None)
+            {
                 return true;
             }
             if button(ui, row.with_min_x(row.right() - 120.), "Try again", None) {
@@ -740,6 +793,10 @@ impl Panel {
                     *selected = *previous;
                 }
             }
+        }
+        if let Some(visit) = visit {
+            visit.show(study, ui, row, area, gap);
+            return false;
         }
         if study.trial.is_some() {
             study.practice(ui, row, area, gap);

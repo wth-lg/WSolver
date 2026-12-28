@@ -991,7 +991,7 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
         ui,
         r.with_min_y(r.bottom() - 33.),
         if study.cash_lesson() {
-            "Heads-up charts assume no later betting. Cash shelf studies start on separate flops."
+            "Heads-up charts check down. Ready cash in Library starts on separate flops."
         } else {
             "Small gains don’t guarantee equilibrium in multiplayer."
         },
