@@ -40,6 +40,17 @@ fn read_origins<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Origins>, D::E
     Origins::deserialize(d).map(Some)
 }
 
+// A single OHH hand without its reader key can look like one rejected English
+// row with a valid default bookmark. Never save or restore it as that row.
+fn unmarked_ohh(text: &str, records: &[Record]) -> bool {
+    matches!(records, [row] if row.id.is_none())
+        && text
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .starts_with('{')
+        && ohh::table_records(text).iter().any(|r| r.review.is_some())
+}
+
 fn origins(records: &[Record]) -> Origins {
     records
         .iter()
@@ -77,6 +88,9 @@ impl Snapshot {
         }
         if table.text.trim().is_empty() {
             return Err("Load a hand history before saving a copy.");
+        }
+        if table.source == Source::Imported && unmarked_ohh(&table.text, &table.hands) {
+            return Err("Import this hand as Open Hand History before saving.");
         }
         let book = &table.filter.marks;
         let mut tags = vec![];
@@ -151,21 +165,25 @@ impl Snapshot {
     }
 
     pub fn restore(self, table: &mut Table) -> Result<Option<Box<Recovery>>, &'static str> {
+        let expected = self.ohh_v1.as_ref().or(self.ohh_v2.as_ref());
+        let source = if expected.is_some() {
+            Source::Ohh
+        } else {
+            Source::Imported
+        };
         let legacy = self.ohh_v1.is_some();
-        let (source, records) =
-            if let Some(expected) = self.ohh_v1.as_ref().or(self.ohh_v2.as_ref()) {
-                let records = if legacy {
-                    ohh::records(&self.source)
-                } else {
-                    Source::Ohh.records(&self.source)
-                };
-                if !records.iter().any(|r| r.review.is_some()) || *expected != origins(&records) {
-                    return Err(INVALID);
-                }
-                (Source::Ohh, records)
-            } else {
-                (Source::Imported, Source::Imported.records(&self.source))
-            };
+        let records = if legacy {
+            ohh::records(&self.source)
+        } else {
+            source.records(&self.source)
+        };
+        if let Some(expected) = expected {
+            if !records.iter().any(|r| r.review.is_some()) || *expected != origins(&records) {
+                return Err(INVALID);
+            }
+        } else if unmarked_ohh(&self.source, &records) {
+            return Err(INVALID);
+        }
         let Ok((filter, selected)) = self.validate(&records) else {
             if source == Source::Ohh {
                 return Err(INVALID);

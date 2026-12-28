@@ -16,6 +16,15 @@ impl Cursor {
     }
 }
 
+// A truncated name alone may identify several players at a larger table.
+fn seat_name(hand: &Hand, seat: u8, name: &str) -> String {
+    if hand.players.len() > 2 {
+        format!("{seat} · {name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     r: Rect,
@@ -241,10 +250,12 @@ pub(super) fn show(
                     let col = if mine { MINT } else { TEXT };
                     let c = row.center().y;
                     let start = row.left() + 11.;
+                    let who = if mine { "You" } else { &player.name };
+                    let who = seat_name(hand, a.seat, who);
                     fit(
                         ui,
                         rect(start, row.top(), w * 0.28 - 12., row.height()),
-                        if mine { "You" } else { &player.name },
+                        &who,
                         14.,
                         col,
                     );
@@ -264,7 +275,6 @@ pub(super) fn show(
                     ui.painter()
                         .galley(pos2(left, c - amount.size().y / 2.), amount, col);
                     selection(ui, &b, active, || {
-                        let who = if mine { "You" } else { &player.name };
                         format!("{who} · {text} · Pot after {pot} bb")
                     });
                     b.on_hover_text(format!(
@@ -351,7 +361,7 @@ pub(super) fn seats(
         Some(Reason::NoDealtHero) => "The history has no dealt hero cards to grade.",
         Some(Reason::HeroFolded) => "You folded before this street.",
         Some(Reason::MultiwayAtStreetStart) => {
-            "More than two players started this street. Only heads-up decisions can be graded."
+            "More than two players started this street. Grading requires a street that started heads-up."
         }
         Some(Reason::EffectiveAllIn) => "Grading all-ins requires two dealt players.",
         Some(Reason::MissingPrice) => "The recorded price is missing.",
@@ -443,10 +453,11 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
             for (i, player) in hand.players.iter().enumerate() {
                 let y = p.y + 151. + i as f32 * 31.;
                 let mine = Some(player.seat) == hand.hero;
+                let name = seat_name(hand, player.seat, &player.name);
                 fit(
                     ui,
                     rect(p.x, y - 14., 180., 28.),
-                    &player.name,
+                    &name,
                     15.,
                     if mine { MINT } else { TEXT },
                 );
@@ -471,7 +482,7 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
                     ui,
                     rect(r.right() - 180., y - 14., 180., 28.),
                     ("award", i),
-                    || format!("{}. {result}", player.name),
+                    || format!("{name}. {result}"),
                 );
             }
             if let Some(net) = hand.hero_net {
