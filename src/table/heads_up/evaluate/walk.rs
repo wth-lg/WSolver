@@ -6,13 +6,6 @@ impl Branch {
         (&mut before[self.node], &mut after[..self.width])
     }
 
-    fn rows<'a>(&self, policy: &'a Policy<'_>) -> impl Iterator<Item = &'a [f64]> {
-        // Tree appends contiguous children in decision order. The root is
-        // the only node without an incoming action.
-        let start = (self.first - 1) * CLASSES;
-        policy.probabilities[start..start + self.width * CLASSES].chunks_exact(self.width)
-    }
-
     fn forward(&self, frames: &mut [Frame], policy: &Policy<'_>) {
         let (parent, children) = self.split(frames);
         let a = self.actor;
