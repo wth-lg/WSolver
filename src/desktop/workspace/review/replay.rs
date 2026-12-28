@@ -340,20 +340,15 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
     let modal = Modal::new(Id::unique("hand result"))
         .frame(Frame::new().fill(PANEL).inner_margin(22).corner_radius(14))
         .show(ctx, |ui| {
-            let (_, r) = ui.allocate_space(vec2(440., 190. + hand.players.len() as f32 * 31.));
+            let (_, r) = ui.allocate_space(vec2(500., 220. + hand.players.len() as f32 * 31.));
             let p = r.min;
             heading(ui, p + vec2(0., 12.), "Hand result", 21., TEXT);
-            right(
-                ui,
-                r.right_top() + vec2(0., 12.),
-                format!(
-                    "Pot ${:.2}  ·  Rake ${:.2}",
-                    hand.total_pot as f64 / 100.,
-                    hand.rake as f64 / 100.
-                ),
-                14.,
-                MUTED,
+            let amounts = format!(
+                "Pot ${:.2}  ·  Rake ${:.2}",
+                hand.total_pot as f64 / 100.,
+                hand.rake as f64 / 100.
             );
+            right(ui, r.right_top() + vec2(0., 12.), &amounts, 14., MUTED);
             for (i, s) in hand.streets.last().unwrap().board.iter().enumerate() {
                 card(
                     ui,
@@ -361,8 +356,32 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
                     parse_card(s).unwrap(),
                 );
             }
+            let returned = hand
+                .streets
+                .iter()
+                .flat_map(|s| &s.actions)
+                .filter(|a| matches!(a.kind, Kind::Return))
+                .map(|a| -a.amount)
+                .sum::<i64>();
+            let receipt = format!(
+                "Recorded  ·  {} dealt  ·  ${:.2} / ${:.2}  ·  Returned ${:.2}",
+                hand.players.len(),
+                hand.small_blind as f64 / 100.,
+                hand.big_blind as f64 / 100.,
+                returned as f64 / 100.
+            );
+            fit(
+                ui,
+                rect(p.x, p.y + 104., r.width(), 24.),
+                &receipt,
+                14.,
+                MUTED,
+            );
+            readout(ui, rect(p.x, p.y, r.width(), 24.), "recorded pot", || {
+                format!("Hand result. {amounts}")
+            });
             for (i, player) in hand.players.iter().enumerate() {
-                let y = p.y + 121. + i as f32 * 31.;
+                let y = p.y + 151. + i as f32 * 31.;
                 let mine = Some(player.seat) == hand.hero;
                 fit(
                     ui,
@@ -387,7 +406,13 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
                 } else {
                     "No payout".into()
                 };
-                right(ui, pos2(r.right(), y), result, 14., TEXT);
+                right(ui, pos2(r.right(), y), &result, 14., TEXT);
+                readout(
+                    ui,
+                    rect(r.right() - 180., y - 14., 180., 28.),
+                    ("award", i),
+                    || format!("{}. {result}", player.name),
+                );
             }
             if let Some(net) = hand.hero_net {
                 heading(
