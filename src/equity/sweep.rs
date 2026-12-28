@@ -4,6 +4,8 @@
 
 use super::{COMBOS, Card, Combo, combo_cards, combo_index, evaluate, river::Terminal};
 
+mod pair;
+
 const NONE: u16 = u16::MAX;
 const CARD_SLOTS: usize = 64;
 const SMALL_BAND: usize = 128;
@@ -334,7 +336,8 @@ impl Board {
         }
         // At most 1326 terms: 24 bits per f32 + 11 for additions leave
         // 18 exponent steps for exact inclusion-exclusion in a 53-bit sum.
-        let single_band = (hi >> 23) - (lo >> 23) <= 18;
+        let span = (hi >> 23) - (lo >> 23);
+        let single_band = span <= 18;
         if let Some(value) = pay.fold
             && value == 0.
         {
@@ -355,6 +358,9 @@ impl Board {
         }
         if single_band {
             self.single_band(hero, reach, pay, out, cast);
+        } else if pay.fold.is_none() && span <= 37 {
+            // The top 19 exponents leave at most 19 more below the pivot.
+            self.two_bands(hero, reach, pay, ((hi >> 23) - 18) << 23, out, cast);
         } else if reach.len().max(out.len()) <= SMALL_BAND {
             // Short ranges only need to clear 1.5 KiB of scratch per skewed sweep.
             self.skewed::<SMALL_BAND, _>(hero, reach, pay, hi >> 23, out, cast);
