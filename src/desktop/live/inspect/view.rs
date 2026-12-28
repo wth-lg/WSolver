@@ -1,4 +1,7 @@
+mod compare;
 mod decision;
+
+pub(super) const COMPARE: &str = "Compare two rivers";
 
 use super::{Inspector, Load, Move, Next, Position, Step};
 use crate::desktop::{model::display_chips as chips, paint::*};
@@ -64,29 +67,35 @@ impl Inspector {
         readout(ui, rect(x, y, 470., 54.), "inspection status", || {
             format!("Inspect live strategy. {info}")
         });
-        if button(
-            ui,
-            rect(r.right() - 142., y + 4., 142., 40.),
-            "Back to Study",
-            None,
-        ) || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        let comparing = self.comparison.is_some();
+        let back = if comparing {
+            "Back to line"
+        } else {
+            "Back to Study"
+        };
+        if button(ui, rect(r.right() - 142., y + 4., 142., 40.), back, None)
+            || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
-            return Some(Move::Leave);
+            return Some(if comparing { Move::Return } else { Move::Leave });
         }
         if !self.line.is_empty()
-            && (button(
-                ui,
-                rect(r.right() - 278., y + 4., 124., 40.),
-                "Undo move",
-                None,
-            ) || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace)))
+            && ((!comparing
+                && button(
+                    ui,
+                    rect(r.right() - 278., y + 4., 124., 40.),
+                    "Undo move",
+                    None,
+                ))
+                || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace)))
         {
-            return Some(Move::Undo);
+            return Some(if comparing { Move::Return } else { Move::Undo });
         }
         right(
             ui,
             pos2(r.right(), y + 55.),
-            if self.line.is_empty() {
+            if comparing {
+                "Esc returns to the first river"
+            } else if self.line.is_empty() {
                 "Esc returns to Study"
             } else {
                 "Backspace undoes a move   ·   Esc returns to Study"
@@ -119,7 +128,7 @@ impl Inspector {
             }
             return None;
         };
-        ledger(ui, rect(x, y + 64., r.width(), 100.), p);
+        ledger(ui, rect(x, y + 64., r.width(), 100.), p, comparing);
         let lower = r.with_min_y(y + 178.);
         let history = lower.with_max_x(x + 226.);
         let main = lower.with_min_x(history.right() + 14.);
@@ -128,7 +137,30 @@ impl Inspector {
         self.history(ui, history.shrink(16.), p);
         let body = main.shrink(18.);
         match &p.next {
-            Next::Decision(d) => self.decision(ui, body, p, d),
+            Next::Decision(d) => {
+                if let Some(compare) = &self.comparison {
+                    return compare.show(ui, body, p, d, self.selected?);
+                }
+                if p.board.len() == 5
+                    && self
+                        .line
+                        .iter()
+                        .filter(|step| matches!(step, Step::Deal(_)))
+                        .count()
+                        == 1
+                    && !matches!(self.prices, Some(Load::Waiting(_)))
+                    && d.hands().len() > 0
+                    && button(
+                        ui,
+                        rect(r.right() - 476., y + 4., 186., 40.),
+                        COMPARE,
+                        Some(MINT),
+                    )
+                {
+                    return Some(Move::Compare(None));
+                }
+                self.decision(ui, body, p, d)
+            }
             Next::Chance { street, cards } => {
                 let title = if *street == wsolver::postflop::Street::Turn {
                     "Deal turn"
@@ -168,12 +200,17 @@ impl Inspector {
     fn history(&self, ui: &mut Ui, r: Rect, p: &Position) {
         let mut sidebar = child(ui, r, "public line");
         sidebar.label(RichText::new("Public line").font(bold(17.)));
+        let comparing = self.comparison.is_some();
         let probability = if p.probability > 0. && p.probability < 0.0001 {
             format!("{:.3e}%", p.probability * 100.)
         } else {
             chance(p.probability)
         };
-        sidebar.label(RichText::new(format!("{probability} chance")).color(MINT));
+        if comparing {
+            sidebar.label(RichText::new("Same moves on both rivers").color(MINT));
+        } else {
+            sidebar.label(RichText::new(format!("{probability} chance")).color(MINT));
+        }
         sidebar.add_space(5.);
         let area = sidebar
             .available_rect_before_wrap()
@@ -209,28 +246,36 @@ impl Inspector {
                             paid = [0.; 2];
                             let name = if street == 3 { "Turn" } else { "River" };
                             ui.label(
-                                RichText::new(format!("{name}   {}", card_name(c)))
-                                    .color(GOLD)
-                                    .font(bold(14.)),
+                                RichText::new(if comparing {
+                                    "River".into()
+                                } else {
+                                    format!("{name}   {}", card_name(c))
+                                })
+                                .color(GOLD)
+                                .font(bold(14.)),
                             );
                             street += 1;
                         }
                     }
                 }
             });
-        let note =
-            "Chance includes each move and exact deal. Picking a hand leaves both ranges in play.";
+        let note = if comparing {
+            "Both rivers use the same measured strategy. Back to line restores the first river."
+        } else {
+            "Chance includes each move and exact deal. Picking a hand leaves both ranges in play."
+        };
         let note_area = r.with_min_y(r.bottom() - 82.);
         paragraph(ui, note_area, note, MUTED);
         readout(ui, note_area, "chance note", || note.into());
     }
 }
 
-fn ledger(ui: &Ui, r: Rect, p: &Position) {
+fn ledger(ui: &Ui, r: Rect, p: &Position, comparing: bool) {
     panel(ui, r);
     let x = r.left() + 18.;
     let y = r.center().y;
-    for (i, &c) in p.board.iter().enumerate() {
+    let board = if comparing { &p.board[..4] } else { &p.board };
+    for (i, &c) in board.iter().enumerate() {
         card(ui, rect(x + i as f32 * 52., y - 32., 45., 63.), c);
     }
     label(ui, pos2(x + 280., y - 18.), "Pot", 14., MUTED);
@@ -267,7 +312,7 @@ fn ledger(ui: &Ui, r: Rect, p: &Position) {
     readout(ui, r, "live ledger", || {
         format!(
             "Board {}. Pot {} big blinds. Total paid, this street, behind. OOP {}, {}, {}. IP {}, {}, {}.",
-            card_names(&p.board),
+            card_names(board),
             p.pot,
             p.total[0],
             p.street[0],

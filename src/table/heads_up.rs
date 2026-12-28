@@ -6,6 +6,7 @@
 //! action likelihoods. The counts already include card removal and multiplicity.
 //! For a known flop or suit-specific play, return to the physical combos.
 
+pub mod cash;
 mod evaluate;
 pub use evaluate::{
     ActionValue, Chart, Evaluation, Flop, FlopRange, MAX_NODES, Options, Policy, Prepared, Reach,
