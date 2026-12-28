@@ -18,7 +18,7 @@ impl Draft {
         body: Rect,
         gap: f32,
         progress: Option<u32>,
-        retained: Option<super::Measurement>,
+        retained: Option<&str>,
         error: &mut Option<String>,
     ) -> Command {
         let form = body.with_max_y(body.bottom() - gap - 68.);
@@ -50,16 +50,12 @@ impl Draft {
         }
         let status = foot.shrink2(vec2(18., 4.)).with_max_x(foot.right() - 274.);
         if let Some(last) = retained {
-            let text = format!(
-                "Last result  ·  {} rounds  ·  {}  ·  {}",
-                last.rounds, last.status, last.score
-            );
-            label(ui, status.min + vec2(0., 50.), &text, 13., MUTED);
+            label(ui, status.min + vec2(0., 50.), last, 13., MUTED);
             readout(
                 ui,
                 status.with_min_y(status.top() + 40.),
                 "last result",
-                || text.clone(),
+                || last.to_owned(),
             );
         }
         let status = status.with_max_y(status.top() + 40.);

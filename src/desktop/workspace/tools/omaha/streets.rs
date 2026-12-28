@@ -224,11 +224,21 @@ impl Panel {
                 State::Start { .. } => Some(0),
                 _ => None,
             };
-            let retained = self
-                .solved
-                .as_deref()
-                .map(|(source, game)| game.policy(self.view.chips).measure(source));
-            match draft.edit(ui, body, gap, progress, retained, &mut self.error) {
+            let retained = self.solved.as_deref().map(|(source, game)| {
+                let last = game.policy(self.view.chips).measure(source);
+                format!(
+                    "Last result · {} ({}) · {} rounds · {} · {}",
+                    source.title, last.unit, last.rounds, last.status, last.score
+                )
+            });
+            match draft.edit(
+                ui,
+                body,
+                gap,
+                progress,
+                retained.as_deref(),
+                &mut self.error,
+            ) {
                 Command::Solve(spot) => self.request(*spot),
                 Command::Back => self.cancel(),
                 Command::Stay => return,
@@ -314,7 +324,7 @@ impl Panel {
                 && game.chips.solution().stopped == Stop::Iterations
                 && button(
                     ui,
-                    rect(r.right() - 148., r.top() + 132., 148., 26.),
+                    rect(r.right() - 148., r.top() + 129., 148., 26.),
                     "Fresh 160-round solve…",
                     None,
                 )
