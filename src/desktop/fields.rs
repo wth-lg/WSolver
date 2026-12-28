@@ -1,4 +1,6 @@
 //! Study and Equity keep the full draft, even when it is too large to draw.
+mod weights;
+
 use super::{
     editor::Editor,
     model::Setup,
@@ -6,6 +8,7 @@ use super::{
     range::{RangeEditor, Seat},
 };
 use eframe::egui::*;
+pub(super) use weights::Weights;
 
 // Fits a full weighted Hold’em range. This bounds layout, not the solver input.
 pub(super) const INLINE_BYTES: usize = 32 * 1024;
@@ -20,6 +23,23 @@ pub(super) fn range_editor(ui: &Ui, end: Pos2, seat: Seat, setup: &mut Setup) ->
 }
 
 pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: bool) -> bool {
+    edit(
+        ui,
+        r,
+        name,
+        text,
+        if multi { Input::Multi } else { Input::Single },
+    )
+}
+
+enum Input {
+    Single,
+    Multi,
+    Weights { first: bool },
+}
+
+fn edit(ui: &mut Ui, r: Rect, name: &str, text: &mut String, mode: Input) -> bool {
+    let multi = !matches!(mode, Input::Single);
     let id = ui.make_persistent_id(name);
     ui.painter().rect_filled(r, 7, WELL);
     if text.len() > INLINE_BYTES {
@@ -61,7 +81,11 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
     );
     child.shrink_clip_rect(r.shrink(3.));
     let area = child.max_rect();
-    let font = FontId::proportional(if multi { 13.5 } else { 15. });
+    let font = match mode {
+        Input::Weights { .. } => FontId::monospace(15.),
+        Input::Multi => FontId::proportional(13.5),
+        Input::Single => FontId::proportional(15.),
+    };
     // TextEdit lays out the edited buffer again in the paste frame. Let it
     // apply selections and keyboard events normally, but skip that large galley.
     let mut layout = |ui: &Ui, buffer: &dyn TextBuffer, width: f32| {
@@ -71,7 +95,9 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
         } else {
             value
         };
-        let mut job = if multi {
+        let mut job = if matches!(mode, Input::Weights { .. }) {
+            weights::layout(ui, visible, &font, width)
+        } else if multi {
             text::LayoutJob::simple(visible.into(), font.clone(), TEXT, width)
         } else {
             text::LayoutJob::simple_singleline(visible.into(), font.clone(), TEXT)
@@ -85,6 +111,7 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
         TextEdit::singleline(text)
     };
     let edit = edit
+        .cursor_at_end(!matches!(mode, Input::Weights { .. }))
         .id(id)
         .font(font.clone())
         .layouter(&mut layout)
@@ -93,10 +120,17 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
         .desired_width(area.width())
         .min_size(area.size());
     let response = if multi {
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut child, |ui| ui.add(edit))
-            .inner
+        let mut scroll = ScrollArea::vertical().auto_shrink([false, false]);
+        if let Input::Weights { first } = mode {
+            if first {
+                TextEdit::store_state(ui.ctx(), id, Default::default());
+                ui.memory_mut(|m| m.request_focus(id));
+                scroll = scroll.vertical_scroll_offset(0.);
+            }
+            ui.ctx()
+                .accesskit_node_builder(id, |node| node.set_label(name));
+        }
+        scroll.show(&mut child, |ui| ui.add(edit)).inner
     } else {
         child.add(edit.align(Align2::LEFT_CENTER))
     };
@@ -137,7 +171,7 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
         }
     }
 
-    if multi {
+    if matches!(mode, Input::Multi) {
         response.on_hover_text(
             "Use commas to separate hands. Add :0.5 to include a hand at half weight.",
         );

@@ -1,4 +1,4 @@
-use super::{model::Setup, paint::*, range::RangeEditor};
+use super::{fields::Weights, model::Setup, paint::*, range::RangeEditor};
 use chop_solver::cards::{Card, card_name, parse_board};
 use eframe::egui::*;
 use std::hash::{BuildHasher, RandomState};
@@ -6,6 +6,7 @@ use std::hash::{BuildHasher, RandomState};
 pub enum Editor {
     Board(Vec<Card>),
     Range(Box<RangeEditor>),
+    Weights(Box<Weights>),
 }
 
 impl Editor {
@@ -29,18 +30,27 @@ impl Editor {
             .frame(frame)
             .backdrop_color(Color32::from_black_alpha(185))
             .show(ctx, |ui| {
-                let (_, r) = ui.allocate_space(vec2(806., 588.));
+                let size = if matches!(self, Self::Weights(_)) {
+                    (ctx.content_rect().size() - vec2(128., 120.)).min(vec2(1000., 670.))
+                } else {
+                    vec2(806., 588.)
+                };
+                let (_, r) = ui.allocate_space(size);
                 let valid = match self {
                     Self::Board(cards) => board(ui, r, cards),
                     Self::Range(range) => range.show(ui, r),
+                    Self::Weights(weights) => weights.show(ui, r),
                 };
                 let y = r.bottom() - 38.;
                 ui.painter()
                     .hline(r.x_range(), y - 17., Stroke::new(1., LINE));
-                if button(ui, rect(r.left(), y, 105., 38.), "Clear", None) {
+                if !matches!(self, Self::Weights(_))
+                    && button(ui, rect(r.left(), y, 105., 38.), "Clear", None)
+                {
                     match self {
                         Self::Board(cards) => cards.clear(),
                         Self::Range(range) => range.clear(),
+                        Self::Weights(_) => unreachable!(),
                     }
                 }
                 if button(ui, rect(r.right() - 234., y, 104., 38.), "Cancel", None) {
@@ -58,6 +68,7 @@ impl Editor {
                 } else if button(ui, apply, "Apply", Some(MINT)) {
                     match self {
                         Self::Range(range) => range.apply(setup),
+                        Self::Weights(weights) => weights.apply(setup),
                         Self::Board(cards) => {
                             if parse_board(&setup.board).as_ref() != Ok(cards) {
                                 setup.board = cards
@@ -73,7 +84,11 @@ impl Editor {
                 }
                 false
             });
-        close || modal.inner || modal.should_close()
+        let closed = close || modal.inner || modal.should_close();
+        if closed && let Self::Weights(weights) = self {
+            weights.close(ctx);
+        }
+        closed
     }
 }
 
