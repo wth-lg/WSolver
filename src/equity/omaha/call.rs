@@ -2,9 +2,10 @@
 //! Both seats cover the wager. Folding is worth zero from the decision.
 //! There is no rake or raise. This compares payoffs, without solving a game.
 
+mod range;
 mod sweep;
 
-use super::{Combo, Outcome, mask, parse_range, ranks::RiverRanks, select};
+use super::{Combo, Outcome, mask, ranks::RiverRanks, select};
 use chop_solver::cards::{Card, parse_board};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -91,7 +92,11 @@ fn direct(hero: &[Ranked], bets: &[Ranked], stop: &AtomicBool) -> Option<Vec<Out
         .collect()
 }
 
-/// Compare two explicit weighted ranges, hero first. Hero weights do not
+/// Compare two ranges, hero first. Each can be an explicit list of weighted
+/// holdings or a single uniform pattern. `*` gives all hands off the board,
+/// `AcAd*` every hand with those two cards. Up to three cards may be fixed.
+/// This treats each completion equally, even for the betting range.
+/// Board and range text accept suit symbols and 10 for a ten. Hero weights do not
 /// affect conditional EV once a holding is known. Returns None on cancellation.
 /// Use a new [Price] to change the wager without rebuilding this chart.
 pub fn chart(
@@ -106,19 +111,21 @@ pub fn chart(
     if stop.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let board: [Card; 5] = parse_board(board)?
+    let board: [Card; 5] = parse_board(&range::cards(board))?
         .try_into()
         .map_err(|_| "Enter all five board cards to price a river call.")?;
     let dead = mask(&board);
     let read = |text, seat| -> Result<Vec<Combo>, String> {
-        let mut hands = parse_range(text).map_err(|e| format!("{seat} range · {e}"))?;
-        hands.retain(|h| mask(&h.cards) & dead == 0);
+        let hands = range::live(text, dead).map_err(|e| format!("{seat} range · {e}"))?;
         if hands.is_empty() {
             return Err(format!("{seat} range has no hands clear of the board."));
         }
         Ok(hands)
     };
     let hero = read(ranges[0], "Your")?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
     let bets = read(ranges[1], "Betting")?;
     let opponents = bets.len();
     let pool = crate::pool(threads, &mut None)?;
