@@ -18,7 +18,7 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.19.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.20.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -30,8 +30,12 @@ This guide covers 0.19.0. For earlier versions, use the guide in the ZIP.
    with the one-in-three chance of winning needed to break even.
    To see why always calling can backfire, [preview a change](docs/local-tools.md#try-a-different-move)
    before Practice.
-3. Try **Practice → Call 10 → History → Details** to compare calling and
-   folding. From **Back to history → Progress**, [track your results](docs/local-tools.md#read-practice-progress).
+3. Try **Practice → Call 10 → Review this answer** to compare calling
+   and folding. Press **Esc**, then **History → Progress** to
+   [track your results](docs/local-tools.md#read-practice-progress).
+
+[Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard)
+or [review a Practice answer](docs/local-tools.md#review-this-answer).
 
 On a fresh launch, **Open example** shows a different solved river.
 Choose **Home** under the WSolver name for [New solve or Open saved work](docs/local-tools.md#local-tools).
@@ -50,6 +54,8 @@ diamonds and green clubs this session.
 - [Practice a Review decision](docs/local-tools.md#practice-a-review-decision),
   [combine hand histories](docs/local-tools.md#combine-hand-histories) or
   [reuse a pair of ranges](docs/local-tools.md#reuse-review-ranges).
+- In **Tools → Table → [Several flops](docs/local-tools.md#compare-several-flops)**,
+  see why a fold makes a king-high flop more likely in a three-player game.
 - [Try the Blocker demo](docs/local-tools.md#compare-two-rivers). Why does
   the chance of the ace of clubs change after a bet and a call?
 - Which turn bet can you drop? In **Tools → Solver lab → Compare sizes**,
@@ -79,6 +85,10 @@ You can also [try queens against a player who never bluffs](docs/local-tools.md#
 [try two training methods](docs/local-tools.md#compare-training-methods).
 To [find a task](docs/local-tools.md#find-a-task), press **Command-K**.
 
+Why does Compact start with Stock? The [SAP study](docs/sap-study.md)
+found that the trial predictor never beat Stock on round count across
+24 new spots. [Download the study data](https://github.com/wth-lg/WSolver/releases/download/v0.20.0/WSolver-SAP-study.zip).
+
 ## Build from source
 
 Use Rust 1.95 or later and the macOS command line tools.
@@ -89,7 +99,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.19.0, build 23).
+The script builds and verifies `target/WSolver.app` (0.20.0, build 24).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
