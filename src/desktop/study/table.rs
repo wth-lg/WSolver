@@ -115,6 +115,38 @@ pub(super) fn situation(board: &[Card], node: &Decision, cards: &[Card]) -> Stri
     )
 }
 
+pub(super) fn hand_readout(ui: &Ui, area: Rect, session: &Session) {
+    let study = &session.study;
+    let node = session.current();
+    let hand = &node.hands[session.selected];
+    if !session.show_table {
+        readout(ui, area, "decision", || {
+            situation(&study.board, node, &hand.cards)
+        });
+    }
+    readout(ui, area, "hand strategy", || {
+        let mut summary = format!(
+            "{}. Exact hand, {}. Deal share here {}. ",
+            chooser::name(hand.cell()),
+            card_names(&hand.cards),
+            grid::percent(hand.deal_share)
+        );
+        if !practice::on_target(study) {
+            summary.push_str("Target missed. Provisional values. ");
+        }
+        summary.push_str("How often the solver plays each move with this hand.");
+        for (i, &f) in hand.frequency.iter().enumerate() {
+            let name = path::action_label(node, i).0;
+            summary.push_str(&format!(
+                " {name}, {}. EV {} big blinds.",
+                reach(f),
+                ev_text(hand.ev[i])
+            ));
+        }
+        summary
+    });
+}
+
 pub(super) fn draw(ui: &Ui, r: Rect, session: &Session) {
     let study = &session.study;
     let node = session.current();
@@ -197,22 +229,7 @@ pub(super) fn draw(ui: &Ui, r: Rect, session: &Session) {
         FontId::proportional(14.),
         TEXT,
     );
-    readout(ui, table, "hand strategy", || {
-        let mut summary = String::new();
-        if !practice::on_target(study) {
-            summary.push_str("Target missed. Provisional values. ");
-        }
-        summary.push_str("How often the solver plays each move with this hand.");
-        for (i, &f) in hand.frequency.iter().enumerate() {
-            let name = path::action_label(node, i).0;
-            summary.push_str(&format!(
-                " {name}, {}. EV {} big blinds.",
-                reach(f),
-                ev_text(hand.ev[i])
-            ));
-        }
-        summary
-    });
+    hand_readout(ui, table, session);
     let names = ["Out of position", "In position"];
     seat(
         ui,

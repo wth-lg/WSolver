@@ -120,12 +120,17 @@ impl Capture<'_> {
         reach: [&[f32]; 2],
         policy: &[f32],
         values: &[f32],
+        best: &[f32],
         board: &super::Board,
     ) -> Result<(), &'static str> {
         match self {
             Self::Street(c) => c.record(id, reach, policy, values, board),
             Self::Profile(p, layout, mass) if p.node == id => {
-                p.profile(layout, *mass, reach, policy, values)
+                p.profile(layout, *mass, reach, policy, values)?;
+                if !best.is_empty() {
+                    p.best(best)?;
+                }
+                Ok(())
             }
             Self::Best(p) if p.node == id => p.best(values),
             _ => Ok(()),
@@ -133,7 +138,7 @@ impl Capture<'_> {
     }
 }
 
-struct Walk<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> {
+struct Walk<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: bool> {
     threads: usize,
     hero: usize,
     pass: Pass,
@@ -150,6 +155,13 @@ struct Walk<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> {
     capture: Option<Capture<'a>>,
 }
 
+pub(super) struct PassResult {
+    pub(super) value: f64,
+    // Deviation gain when evaluating a best response, otherwise the profile fee.
+    pub(super) weighted: f64,
+    pub(super) paired_best: Option<f64>,
+}
+
 impl Trainer {
     pub(super) fn pass(
         &mut self,
@@ -157,33 +169,36 @@ impl Trainer {
         pass: Pass,
         cancel: &AtomicBool,
         reports: Option<&mut Output<'_>>,
-    ) -> Result<(f64, f64), &'static str> {
+    ) -> Result<PassResult, &'static str> {
         // Specialize once per pass. Keep cursor lookups and terminal
         // pricing out of the ordinary physical traversal.
+        let pair = self.paired && matches!(pass, Pass::Profile);
         let traverse = match (
             self.sharing.is_some(),
             self.rake.enabled(),
             !self.prices.is_empty(),
         ) {
-            (false, false, false) => Self::traverse::<false, false, false>,
-            (false, true, false) => Self::traverse::<false, true, false>,
-            (true, false, false) => Self::traverse::<true, false, false>,
-            (true, true, false) => Self::traverse::<true, true, false>,
-            (false, false, true) => Self::traverse::<false, false, true>,
-            (true, false, true) => Self::traverse::<true, false, true>,
+            (false, false, false) if pair => Self::traverse::<false, false, false, true>,
+            (true, false, false) if pair => Self::traverse::<true, false, false, true>,
+            (false, false, false) => Self::traverse::<false, false, false, false>,
+            (false, true, false) => Self::traverse::<false, true, false, false>,
+            (true, false, false) => Self::traverse::<true, false, false, false>,
+            (true, true, false) => Self::traverse::<true, true, false, false>,
+            (false, false, true) => Self::traverse::<false, false, true, false>,
+            (true, false, true) => Self::traverse::<true, false, true, false>,
             (_, true, true) => unreachable!("tournament prizes exclude rake"),
         };
         traverse(self, hero, pass, cancel, reports)
     }
 
-    fn traverse<const SHARED: bool, const CASH: bool, const PRIZE: bool>(
+    fn traverse<const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: bool>(
         &mut self,
         hero: usize,
         pass: Pass,
         cancel: &AtomicBool,
         reports: Option<&mut Output<'_>>,
-    ) -> Result<(f64, f64), &'static str> {
-        let mut walk = Walk::<SHARED, CASH, PRIZE> {
+    ) -> Result<PassResult, &'static str> {
+        let mut walk = Walk::<SHARED, CASH, PRIZE, PAIRED> {
             threads: self.layout.tree().spot().threads,
             hero,
             pass,
@@ -213,15 +228,27 @@ impl Trainer {
             },
         };
         let reach = self.initial.each_ref().map(Vec::as_slice);
-        let (out, work) = self.scratch.split_at_mut(reach[hero].len());
+        let (out, work) = self
+            .scratch
+            .split_at_mut(width::<PAIRED>(reach[hero].len()));
         let mut cells = Cells {
             regret: &mut self.regrets,
             sum: &mut self.sums,
             prediction: self.prediction.as_deref_mut(),
         };
         let weighted = walk.visit(0, Runouts::ROOT, reach, &mut cells, out, work)?;
-        Ok((dot(reach[hero], out) / self.mass, weighted / self.mass))
+        let (value, best) = out.split_at(reach[hero].len());
+        Ok(PassResult {
+            value: dot(reach[hero], value) / self.mass,
+            weighted: weighted / self.mass,
+            paired_best: PAIRED.then(|| dot(reach[hero], best) / self.mass),
+        })
     }
+}
+
+// A paired row holds profile first, then best response for the same hands.
+fn width<const PAIRED: bool>(hands: usize) -> usize {
+    if PAIRED { 2 * hands } else { hands }
 }
 
 fn dot(reach: &[f32], values: &[f32]) -> f64 {
@@ -232,7 +259,9 @@ fn dot(reach: &[f32], values: &[f32]) -> f64 {
         .sum()
 }
 
-impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> Walk<'a, SHARED, CASH, PRIZE> {
+impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: bool>
+    Walk<'a, SHARED, CASH, PRIZE, PAIRED>
+{
     fn frame(&self) -> Option<Cursor<'a>> {
         if SHARED { self.cursor } else { None }
     }
@@ -264,8 +293,9 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> Walk<'a, SHARE
         Ok((terminal, fee))
     }
 
-    // out is a counterfactual value per hero hand. The scalar carries
-    // reach-weighted deviation gains on Best or house fees on Profile.
+    // Each output lane holds a counterfactual value per hero hand.
+    // The scalar carries deviation gains on Best and paired chips,
+    // or house fees on a standalone Profile.
     // Both need the same chance normalization and orbit multiplicities.
     // Resolve leaves here so only decisions and deals enter a recursive frame.
     #[inline(always)]
@@ -299,9 +329,14 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> Walk<'a, SHARE
                 if let NodeKind::Fold { folder, .. } = kind {
                     terminal.folder = Some(*folder);
                 }
-                self.runouts
-                    .board(board)
-                    .values(hero, reach[1 - hero], terminal, out)?;
+                let board = self.runouts.board(board);
+                if PAIRED {
+                    let (profile, best) = out.split_at_mut(reach[hero].len());
+                    board.values(hero, reach[1 - hero], terminal, profile)?;
+                    best.copy_from_slice(profile);
+                } else {
+                    board.values(hero, reach[1 - hero], terminal, out)?;
+                }
                 Ok(fee)
             }
             _ => self.branch(id, board, reach, cells, out, work),
@@ -381,7 +416,8 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> Walk<'a, SHARE
                         && board == Runouts::ROOT
                         && let Some(c) = &mut self.capture
                     {
-                        c.record(id, reach, &[], out, self.runouts.board(board))?;
+                        let (value, best) = out.split_at(reach[hero].len());
+                        c.record(id, reach, &[], value, best, self.runouts.board(board))?;
                     }
                     return Ok(gain);
                 }
@@ -420,11 +456,13 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> Walk<'a, SHARE
                     return Ok(gain);
                 }
 
+                let n = reach[hero].len();
                 update::policy(n, source, policy);
                 if let Some(lock) = fixed {
                     lock.apply(policy, reach[hero], false)?;
                 }
                 let (values, rest) = rest.split_at_mut(*own_cells);
+                let (best, rest) = rest.split_at_mut(if PAIRED { *own_cells } else { 0 });
                 let (row, scratch) = rest.split_at_mut(n);
                 for (column, action) in actions.iter().enumerate() {
                     let span = column * n..(column + 1) * n;
@@ -435,16 +473,37 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> Walk<'a, SHARE
                         update::reach(reach[hero], &policy[span.clone()], row);
                         next[hero] = row;
                     }
-                    gain +=
-                        self.visit(action.child, board, next, cells, &mut values[span], scratch)?;
+                    if PAIRED {
+                        // The parent output is free until backup. Keep contiguous
+                        // action columns for the same capture and mix kernels.
+                        gain += self.visit(action.child, board, next, cells, out, scratch)?;
+                        values[span.clone()].copy_from_slice(&out[..n]);
+                        best[span].copy_from_slice(&out[n..]);
+                    } else {
+                        gain += self.visit(
+                            action.child,
+                            board,
+                            next,
+                            cells,
+                            &mut values[span],
+                            scratch,
+                        )?;
+                    }
                 }
                 // Keep the columns before either the profile mix or the best-response max.
                 if board == Runouts::ROOT
                     && let Some(c) = &mut self.capture
                 {
-                    c.record(id, reach, policy, values, self.runouts.board(board))?;
+                    c.record(id, reach, policy, values, best, self.runouts.board(board))?;
                 }
-                match self.pass {
+                let (backup, values, out) = if PAIRED {
+                    let (profile, response) = out.split_at_mut(n);
+                    update::mix(policy, values, profile);
+                    (Pass::Best, best, response)
+                } else {
+                    (self.pass, values, out)
+                };
+                match backup {
                     Pass::Train(d) => {
                         d.update(own.regret, own.sum, reach[hero], policy, values, out)
                     }
@@ -581,14 +640,14 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    fn run<const SHARED: bool, const CASH: bool, const PRIZE: bool>(
+    fn run<const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: bool>(
         mut self,
-        mut walk: Walk<'_, SHARED, CASH, PRIZE>,
+        mut walk: Walk<'_, SHARED, CASH, PRIZE, PAIRED>,
         id: usize,
         reach: [&[f32]; 2],
         jobs: usize,
     ) -> Result<(), &'static str> {
-        let n = reach[walk.hero].len();
+        let n = width::<PAIRED>(reach[walk.hero].len());
         let NodeKind::Chance { child, stride, .. } = walk.nodes[id].kind else {
             unreachable!()
         };
@@ -681,8 +740,11 @@ fn restore(
             1
         }
         (Some(a), None) => {
-            for i in 0..out.len() {
-                out[i] += value[i] + value[a[i] as usize];
+            // The same hand map applies independently to each value lane.
+            for (row, sum) in value.chunks(a.len()).zip(out.chunks_mut(a.len())) {
+                for i in 0..row.len() {
+                    sum[i] += row[i] + row[a[i] as usize];
+                }
             }
             2
         }
@@ -690,10 +752,12 @@ fn restore(
             // A three-card flop cannot be invariant under a transitive group
             // of four suits. Sort triples to make their f32 sum invariant too.
             debug_assert!(maps.next().is_none());
-            for i in 0..out.len() {
-                let mut terms = [value[i], value[a[i] as usize], value[b[i] as usize]];
-                terms.sort_unstable_by(f32::total_cmp);
-                out[i] += terms[0] + terms[1] + terms[2];
+            for (row, sum) in value.chunks(a.len()).zip(out.chunks_mut(a.len())) {
+                for i in 0..row.len() {
+                    let mut terms = [row[i], row[a[i] as usize], row[b[i] as usize]];
+                    terms.sort_unstable_by(f32::total_cmp);
+                    sum[i] += terms[0] + terms[1] + terms[2];
+                }
             }
             3
         }

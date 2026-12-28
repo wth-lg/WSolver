@@ -7,6 +7,7 @@
 //! The resulting strategy is for inspection or independent evaluation. This
 //! routine measures no payoffs or deviation gains for the returned profile.
 
+pub mod chart;
 mod condition;
 pub mod evaluate;
 mod plan;
