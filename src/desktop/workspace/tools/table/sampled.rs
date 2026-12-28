@@ -77,16 +77,17 @@ impl Drop for Wide {
 
 impl Wide {
     fn example(preset: usize, editing: bool) -> Self {
-        let (draft, batches) = match preset {
-            Draft::BLOCKERS => (Draft::blockers(), "2"),
-            1 => (Draft::wide(), "100"),
-            _ => (Draft::preset(0), "1000"),
+        let (draft, batches, size) = match preset {
+            Draft::BLOCKERS => (Draft::blockers(), "2", "512"),
+            Draft::SIX => (Draft::six(), "12", "32768"),
+            1 => (Draft::wide(), "100", "512"),
+            _ => (Draft::preset(0), "1000", "512"),
         };
         Self {
             draft,
             budget: Budget {
                 batches: batches.into(),
-                size: "512".into(),
+                size: size.into(),
                 seed: "42".into(),
             },
             screen: if editing {
@@ -169,19 +170,25 @@ impl Wide {
             return true;
         }
         for (preset, dx, name) in [
-            (1, 150., "Three seats"),
-            (0, 282., "Heads-up"),
-            (Draft::BLOCKERS, 414., "Blocker demo"),
+            (1, 138., "Three seats"),
+            (0, 258., "Heads-up"),
+            (Draft::BLOCKERS, 378., "Blocker demo"),
+            (Draft::SIX, 498., "Six seats"),
         ] {
             let active = self.draft.preset == Some(preset);
-            if button(ui, tile(dx, 124.), name, active.then_some(BLUE)) {
+            if button(ui, tile(dx, 112.), name, active.then_some(BLUE)) {
                 *self = Self::example(preset, self.editing);
                 ui.ctx().request_discard("Load sampled example");
                 return false;
             }
         }
-        let note = "Sampled · Check-down";
-        label(ui, pos2(row.left() + 554., row.center().y), note, 15., TEXT);
+        label(
+            ui,
+            pos2(row.left() + 627., row.center().y),
+            "Check-down",
+            15.,
+            TEXT,
+        );
         let end = row.with_min_x(row.right() - 124.);
         if self.editing {
             if matches!(self.screen, Screen::Ready(_)) && button(ui, end, "Back to study", None) {

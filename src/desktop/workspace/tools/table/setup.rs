@@ -120,6 +120,24 @@ impl Draft {
         }
     }
 
+    pub const SIX: usize = 4;
+
+    pub fn six() -> Self {
+        Self {
+            preset: Some(Self::SIX),
+            seats: vec![
+                Player {
+                    stack: "200".into(),
+                    range: "22+,32+,42+,52+,62+,72+,82+,92+,T2+,J2+,Q2+,K2+,A2+".into(),
+                };
+                6
+            ],
+            button: "4".into(),
+            raises: "5".into(),
+            ..Self::preset(0)
+        }
+    }
+
     pub fn wide() -> Self {
         Self {
             seats: [11, 16, 21]
