@@ -13,6 +13,7 @@
 mod group;
 mod solve;
 pub use group::{GroupStats, Grouped};
+pub(super) use solve::write_row;
 pub use solve::{Evaluation, Hand, PrizeReport, Report};
 
 use super::plan::STACK;
@@ -33,13 +34,13 @@ const MAX_WORK: u128 = 500_000_000;
 // Compensate for rounding across hidden worlds. A tiny positive regret
 // at a tie can turn a uniform policy into a pure one.
 #[derive(Clone, Copy, Default)]
-struct Sum {
-    total: f64,
+pub(super) struct Sum {
+    pub(super) total: f64,
     correction: f64,
 }
 
 impl Sum {
-    fn add(&mut self, value: f64) {
+    pub(super) fn add(&mut self, value: f64) {
         let x = value - self.correction;
         let next = self.total + x;
         self.correction = (next - self.total) - x;

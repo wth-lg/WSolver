@@ -1,5 +1,6 @@
 //! A disposable experiment. Only a cloned spot ever receives a lock.
 mod compare;
+mod play;
 mod presets;
 mod preview;
 mod rules;
@@ -17,7 +18,7 @@ use wsolver::navigation::{Method, Solved, Tree};
 type Job = Receiver<Result<Phase, String>>;
 
 enum Task {
-    Solve(Vec<Lock>),
+    Solve(Vec<(Lock, Scope)>),
     Preview(preview::Request),
 }
 
@@ -43,7 +44,7 @@ enum Phase {
     Preview(Box<preview::Impact>),
     Cancelled,
     Failed(String),
-    Ready(Box<Solved>),
+    Ready(Box<play::Candidate>),
 }
 
 // Cancel previews and Compact work on edits, close or Study replacement. Lab retains the
@@ -211,8 +212,13 @@ impl Lab {
         let Some(editor) = &mut self.editor else {
             return;
         };
+        let playing = matches!(&editor.phase, Phase::Ready(c) if c.page == play::Page::Playing);
         let modal = Modal::new(Id::unique("study experiment"))
-            .backdrop_color(Color32::from_black_alpha(184))
+            .backdrop_color(if playing {
+                BG
+            } else {
+                Color32::from_black_alpha(184)
+            })
             .frame(
                 Frame::new()
                     .fill(PANEL)
@@ -229,6 +235,11 @@ impl Lab {
                 let (_, area) = ui.allocate_space(size);
                 let min = area.min;
                 let scale = editor.scale();
+                if let Phase::Ready(candidate) = &mut editor.phase
+                    && playing
+                {
+                    return candidate.show(ui, area, scale);
+                }
                 if let Some(page) = &mut editor.saved {
                     if let Some((name, rules)) = page.show(ui, area, study, scale)
                         && self.pinned.is_empty()
@@ -329,6 +340,11 @@ impl Lab {
                     editor
                         .view
                         .show(ui, right, study, &editor.phase, self.pinned.len(), scale);
+                    if let Phase::Ready(candidate) = &mut editor.phase
+                        && study.board.len() == 5
+                    {
+                        candidate.offer(ui, right, scale);
+                    }
                     if control(
                         ui,
                         rect(right.left() + 394., left.top(), 148., 34.),
@@ -349,6 +365,14 @@ impl Lab {
                 )
             });
         if modal.inner || modal.should_close() {
+            if let Phase::Ready(candidate) = &mut editor.phase
+                && playing
+            {
+                candidate.page = play::Page::Returned;
+                editor.initial_focus = Some(play::PLAY);
+                ui.ctx().request_discard("Return to the comparison");
+                return;
+            }
             if let Some(page) = &mut editor.saved {
                 if !page.cancel_delete() {
                     editor.saved = None;
@@ -437,6 +461,7 @@ fn slot() -> Id {
 
 fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phase)> {
     let solved = study.solved.clone();
+    let river = study.board.len() == 5;
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     let phase = match &task {
@@ -458,9 +483,12 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
                 let method = *solved.method();
                 let mut spot = solved.tree().spot().clone();
                 drop(solved);
-                spot.locks.extend(rules);
+                let (locks, scopes): (Vec<_>, Vec<_>) = rules.into_iter().unzip();
+                spot.locks.extend(locks);
                 solve(spot, method, &stop)
-                    .map(|result| Phase::Ready(Box::new(result)))
+                    .map(|result| {
+                        Phase::Ready(Box::new(play::Candidate::new(result, scopes, river)))
+                    })
                     .map_err(|e| format!("Solve failed · {e}"))
             }
         };
@@ -898,7 +926,7 @@ impl Editor {
                     self.phase = Phase::Draft;
                     ui.ctx().request_discard("Show pinned rules");
                 }
-                Ok(rule) => return Some(Task::Solve(vec![rule.lock(study)])),
+                Ok(rule) => return Some(Task::Solve(vec![(rule.lock(study), rule.scope)])),
                 Err(e) => self.phase = Phase::Failed(e),
             }
         }

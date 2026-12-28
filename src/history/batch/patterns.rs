@@ -12,6 +12,8 @@ use wsolver::Stop;
 #[derive(Default)]
 pub(crate) struct Patterns {
     pub groups: Vec<Group>,
+    pub hands: usize,
+    pub total: f64,
     pub opportunities: usize,
     pub grades: usize,
     pub graded_hands: usize,
@@ -107,12 +109,15 @@ impl Patterns {
         indices
     }
 
-    pub fn collect(records: &[Record], requests: &[Request], report: Option<&Report>) -> Self {
+    pub fn collect(
+        records: &[Record],
+        requests: &[Request],
+        report: Option<&Report>,
+        indices: impl Iterator<Item = usize>,
+        matches_choice: impl Fn(&crate::history::Frame, usize) -> bool,
+    ) -> Self {
         let repeated = duplicates(records);
-        let mut out = Self {
-            repeats: repeated.len(),
-            ..Self::default()
-        };
+        let mut out = Self::default();
         let mut queued = HashMap::new();
         for (i, req) in requests.iter().enumerate() {
             queued
@@ -121,8 +126,10 @@ impl Patterns {
         }
         let mut prefixes = HashMap::new();
         let mut groups = HashMap::new();
-        for (index, record) in records.iter().enumerate() {
+        for index in indices {
+            let record = &records[index];
             if repeated.contains_key(&index) {
+                out.repeats += 1;
                 continue;
             }
             let (Outcome::Replayed { hand }, Some(review)) = (&record.outcome, &record.review)
@@ -135,6 +142,7 @@ impl Patterns {
                 continue;
             };
             let before = out.grades;
+            let seen = out.opportunities;
             let mut prefix = 0;
             for frame in hand.streets.iter().skip(1) {
                 let street = frame.street;
@@ -165,7 +173,7 @@ impl Patterns {
                     let prior = prefix;
                     let next = prefixes.len() + 1;
                     prefix = *prefixes.entry(key).or_insert(next);
-                    if !ours {
+                    if !ours || !matches_choice(frame, action) {
                         continue;
                     }
                     let Some(price) = a.to_call else {
@@ -202,7 +210,10 @@ impl Patterns {
                     };
                     let group = &mut out.groups[i];
                     group.responses[response] += 1;
-                    out.grades += usize::from(result.is_ok());
+                    if let Ok(loss) = &result {
+                        out.grades += 1;
+                        out.total += loss;
+                    }
                     group.add(Choice {
                         hand: index,
                         action,
@@ -212,6 +223,7 @@ impl Patterns {
                     out.opportunities += 1;
                 }
             }
+            out.hands += usize::from(out.opportunities > seen);
             out.graded_hands += usize::from(out.grades > before);
         }
         out

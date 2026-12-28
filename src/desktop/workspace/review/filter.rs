@@ -85,6 +85,16 @@ struct Criteria {
 }
 
 impl Criteria {
+    fn matches_line(&self, frame: &history::Frame, action: usize) -> bool {
+        let end = action + 1;
+        end >= self.line.len()
+            && self
+                .line
+                .iter()
+                .zip(&frame.actions[end - self.line.len()..end])
+                .all(|(step, a)| step.matches(a))
+    }
+
     // Return the first contiguous match, keeping the original action index
     // (including any earlier blind posts). Never span a street boundary.
     fn target(&self, hand: &Hand) -> Option<Cursor> {
@@ -95,13 +105,10 @@ impl Criteria {
             if self.line.is_empty() {
                 return Some(Cursor { street, action: 0 });
             }
-            for (start, actions) in frame.actions.windows(self.line.len()).enumerate() {
-                let action = start + self.line.len() - 1;
-                if (!self.hero || Some(frame.actions[action].seat) == hand.hero)
-                    && self.line.iter().zip(actions).all(|(s, a)| s.matches(a))
-                {
-                    return Some(Cursor { street, action });
-                }
+            if let Some(action) = frame.actions.iter().enumerate().position(|(i, a)| {
+                (!self.hero || Some(a.seat) == hand.hero) && self.matches_line(frame, i)
+            }) {
+                return Some(Cursor { street, action });
             }
         }
         None
@@ -155,6 +162,7 @@ pub(super) struct Filter {
     keys: Vec<Key>,
     pub marks: annotations::Book,
     pub hits: Vec<Hit>,
+    pub revision: usize,
     query: String,
     labels: Vec<String>,
     criteria: Criteria,
@@ -229,6 +237,32 @@ impl Filter {
         self.keys[index].repeated
     }
 
+    pub fn summary(&self, total: usize) -> String {
+        if !self.active() {
+            return "No filters applied. Use the Review hand list to narrow these choices.".into();
+        }
+        let mut parts = vec![format!(
+            "Current filter   ·   {} of {total} records",
+            self.hits.len()
+        )];
+        if let Some(span) = self.dates {
+            parts.push(span.label());
+        }
+        if !self.query.trim().is_empty() {
+            parts.push(self.query.trim().into());
+        }
+        parts.extend_from_slice(&self.labels);
+        parts.join("   ·   ")
+    }
+
+    pub fn street(&self) -> Option<Street> {
+        self.criteria.street
+    }
+
+    pub fn matches_choice(&self, frame: &history::Frame, action: usize) -> bool {
+        self.street().is_none_or(|s| s == frame.street) && self.criteria.matches_line(frame, action)
+    }
+
     pub fn targets_action(&self) -> bool {
         !self.criteria.line.is_empty()
     }
@@ -255,6 +289,7 @@ impl Filter {
             .unwrap_or(&query)
             .to_ascii_uppercase();
         let cards = query.split_whitespace().collect::<String>();
+        self.revision += 1;
         self.hits.clear();
         self.undated = 0;
         self.outside = 0;

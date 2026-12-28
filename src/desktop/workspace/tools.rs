@@ -44,7 +44,10 @@ pub(super) struct Tools {
 
 impl Tools {
     pub(super) fn select(&mut self, tool: Tool) {
-        if self.active == Tool::HeadsUp && tool != self.active {
+        if self.heads_up.visit.is_some() {
+            // Leaving the lesson should keep its source chart.
+            self.heads_up.visit = None;
+        } else if self.active == Tool::HeadsUp && tool != self.active {
             self.heads_up.leave();
         }
         self.active = tool;
@@ -107,6 +110,14 @@ impl Tools {
             );
             x = tab.right() + if compact { 4. } else { 6. };
         }
+        let body = body.with_min_y(strip.bottom() + gap);
+        if self.active == Tool::HeadsUp
+            && self
+                .heads_up
+                .show_lesson(ui, strip.with_min_x(x + gap), body, gap, &mut self.table)
+        {
+            return None;
+        }
         let description = match self.active {
             Tool::Tournament => self.tournament.modes(ui, strip.with_min_x(x + gap)),
             Tool::Preflop | Tool::HeadsUp => {
@@ -166,13 +177,12 @@ impl Tools {
                 MUTED,
             );
         }
-        let body = body.with_min_y(strip.bottom() + gap);
         match self.active {
             Tool::Tournament => self.tournament.show(ui, body, gap, study),
             Tool::HeadsUp => return self.heads_up.show(ui, body, gap, busy),
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
-            Tool::Table => self.table.show(ui, body, gap),
+            Tool::Table => self.table.show(ui, body, gap, None),
             Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),
             Tool::Omaha | Tool::OmahaRiver => {
