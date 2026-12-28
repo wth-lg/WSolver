@@ -1,10 +1,13 @@
 use super::super::Schedule;
-use super::{Chips, Prepared, Report, Rows, Sweep, gap, pool};
+use super::{Chips, Prepared, Report, Rows, Sweep, Utility, Value, gap, pool};
 use crate::postflop::update::Regret;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+
+mod prizes;
+pub use prizes::{PrizeProgress, PrizeSolution, PrizeTrainOptions};
 
 const CHECK: u32 = 32;
 const MAX_BYTES: usize = 512 << 20;
@@ -47,7 +50,8 @@ pub struct TrainEstimate {
     /// Alternating also scans the nodes and refreshes OOP cells once per round.
     pub work: u64,
     /// Prepared layout, worker stacks, scratch, learned arrays and returned output.
-    /// Excludes the borrowed tree and deals, callback and runtime/allocator overhead.
+    /// Prize training includes the retained evaluator and terminal cache.
+    /// Excludes borrowed inputs, callback and runtime/allocator overhead.
     pub total_bytes: usize,
 }
 
@@ -112,12 +116,60 @@ enum Profile {
     Average,
 }
 
+// Both trainers use the same horizon and checkpoint policy. The objective
+// supplies a score in the same units as its own stopping target.
+#[derive(Clone, Copy)]
+struct Plan<U> {
+    utility: U,
+    order: Order,
+    max_iterations: u32,
+    schedule: Schedule,
+    target: Option<f64>,
+    score: fn(&Prepared<'_>, [Value; 2]) -> Result<f64, &'static str>,
+    time_limit: Option<Duration>,
+    max_bytes: usize,
+    max_work: u64,
+    extra_bytes: usize,
+}
+
+struct Outcome {
+    strategy: Vec<f64>,
+    data: Rows,
+    seats: [Value; 2],
+    score: f64,
+    iterations: u32,
+    evaluations: u32,
+    elapsed: Duration,
+    stopped: Stop,
+}
+
+impl TrainOptions {
+    fn plan(self, order: Order) -> Plan<Chips> {
+        Plan {
+            utility: Chips,
+            order,
+            max_iterations: self.max_iterations,
+            schedule: self.schedule,
+            target: self.target_pct,
+            score: |game, seats| Ok(gap(game, seats)),
+            time_limit: self.time_limit,
+            max_bytes: self.max_bytes,
+            max_work: self.max_work,
+            extra_bytes: size_of::<Solution>() - size_of::<Report>(),
+        }
+    }
+}
+
 impl Prepared<'_> {
     /// Project the full horizon before any training allocations, even when
     /// over budget. A terminal start only pays for a single evaluation.
     pub fn train_estimate(&self, options: TrainOptions) -> Result<TrainEstimate, String> {
+        self.training_cost(options.plan(Order::Simultaneous))
+    }
+
+    fn training_cost(&self, options: Plan<impl Utility>) -> Result<TrainEstimate, String> {
         if !(1..=100_000).contains(&options.max_iterations)
-            || options.target_pct.is_some_and(|p| !p.is_finite() || p < 0.)
+            || options.target.is_some_and(|p| !p.is_finite() || p < 0.)
             || options.time_limit.is_some_and(|d| d.is_zero())
         {
             return Err(
@@ -131,7 +183,7 @@ impl Prepared<'_> {
         } else {
             options.max_iterations
         };
-        let evaluations = if rounds > 0 && options.target_pct.is_some() {
+        let evaluations = if rounds > 0 && options.target.is_some() {
             rounds.div_ceil(CHECK)
         } else {
             1
@@ -140,9 +192,12 @@ impl Prepared<'_> {
         // visits and cells. Widen before multiplying by the horizon.
         let per_sweep =
             2 * (self.tree.node_count() as u64 * self.deals.worlds().len() as u64 + s.cells as u64);
-        let work = per_sweep * u64::from(rounds + evaluations);
-        let total_bytes = s.total_bytes + size_of::<Solution>() - size_of::<Report>()
-            + s.cells * size_of::<Cell>();
+        let mut work = per_sweep * u64::from(rounds + evaluations);
+        if matches!(options.order, Order::Alternating) {
+            let refresh = self.nodes.len() as u64 + self.split.cell as u64;
+            work += refresh * u64::from(rounds);
+        }
+        let total_bytes = s.total_bytes + options.extra_bytes + s.cells * size_of::<Cell>();
         Ok(TrainEstimate {
             evaluations,
             work,
@@ -156,12 +211,7 @@ impl Prepared<'_> {
         &self,
         options: TrainOptions,
     ) -> Result<TrainEstimate, String> {
-        let mut cost = self.train_estimate(options)?;
-        if self.stats().rows != 0 {
-            let refresh = self.nodes.len() as u64 + self.split.cell as u64;
-            cost.work += refresh * u64::from(options.max_iterations);
-        }
-        Ok(cost)
+        self.training_cost(options.plan(Order::Alternating))
     }
 
     /// Both seats regret-match the same frozen profile on rounds t=1..=T.
@@ -205,13 +255,37 @@ impl Prepared<'_> {
         cancel: &AtomicBool,
         mut notify: impl FnMut(Progress) + Send,
     ) -> Result<Option<Solution>, String> {
+        let result = self.solve(
+            options.plan(order),
+            cancel,
+            |iterations, elapsed, measured| {
+                notify(Progress {
+                    iterations,
+                    elapsed,
+                    gap_pct: measured.map(|(_, score)| score),
+                });
+            },
+        )?;
+        Ok(result.map(|r| Solution {
+            strategy: r.strategy,
+            report: Report::new(self, r.data, r.seats),
+            iterations: r.iterations,
+            evaluations: r.evaluations,
+            elapsed: r.elapsed,
+            stopped: r.stopped,
+        }))
+    }
+
+    fn solve(
+        &self,
+        options: Plan<impl Utility>,
+        cancel: &AtomicBool,
+        mut notify: impl FnMut(u32, Duration, Option<([Value; 2], f64)>) + Send,
+    ) -> Result<Option<Outcome>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let cost = match order {
-            Order::Simultaneous => self.train_estimate(options)?,
-            Order::Alternating => self.train_alternating_estimate(options)?,
-        };
+        let cost = self.training_cost(options)?;
         if cost.work > options.max_work.min(MAX_WORK) {
             return Err(format!(
                 "{} training work units exceed budget. Reduce rounds, ranges or choices.",
@@ -233,7 +307,7 @@ impl Prepared<'_> {
         let mut data = Rows::empty(self.stats());
         let mut strategy = self.uniform();
         let result = pool(self.stats())?.install(|| {
-            let mut sweep = Sweep::new(self, &mut data, cancel, Chips);
+            let mut sweep = Sweep::new(self, &mut data, cancel, options.utility);
             for (pass, len) in sweep
                 .passes
                 .iter_mut()
@@ -254,7 +328,7 @@ impl Prepared<'_> {
                 }
                 if t > 0 {
                     let discount = Some(options.schedule.coefficients(t, options.max_iterations)?);
-                    match order {
+                    match options.order {
                         Order::Simultaneous => {
                             sweep.run(&strategy, discount)?;
                         }
@@ -265,35 +339,28 @@ impl Prepared<'_> {
                         }
                     }
                 }
-                let mut measure = || {
+                let mut measure = || -> Result<_, &'static str> {
                     sweep.freeze(self, &mut strategy, Profile::Average, cancel)?;
                     evaluations += 1;
-                    sweep.run(&strategy, None)
+                    let seats = sweep.measure(&strategy)?;
+                    Ok((seats, (options.score)(self, seats)?))
                 };
                 let last = terminal || expired() || t == options.max_iterations;
-                let check = options.target_pct.is_some() && t.is_multiple_of(CHECK);
-                let mut seats = (last || check).then(&mut measure).transpose()?;
-                let gap_pct = seats.map(|values| gap(self, values));
-                notify(Progress {
-                    iterations: t,
-                    elapsed: start.elapsed(),
-                    gap_pct,
-                });
+                let check = options.target.is_some() && t.is_multiple_of(CHECK);
+                let mut measured = (last || check).then(&mut measure).transpose()?;
+                notify(t, start.elapsed(), measured);
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Cancelled.");
                 }
                 // A checkpoint or its callback can consume the remaining time.
                 let deadline = expired();
-                if deadline && seats.is_none() {
-                    seats = Some(measure()?);
+                if deadline && measured.is_none() {
+                    measured = Some(measure()?);
                 }
-                if let Some(seats) = seats {
+                if let Some((seats, score)) = measured {
                     let stopped = if terminal {
                         Stop::Terminal
-                    } else if options
-                        .target_pct
-                        .is_some_and(|limit| gap(self, seats) <= limit)
-                    {
+                    } else if options.target.is_some_and(|limit| score <= limit) {
                         Stop::Target
                     } else if t == options.max_iterations {
                         Stop::Iterations
@@ -302,7 +369,7 @@ impl Prepared<'_> {
                     } else {
                         continue;
                     };
-                    return Ok((seats, t, evaluations, stopped));
+                    return Ok((seats, score, t, evaluations, stopped));
                 }
             }
             unreachable!("the final round always measures the average")
@@ -310,11 +377,12 @@ impl Prepared<'_> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let (seats, iterations, evaluations, stopped) = result?;
-        let report = Report::new(self, data, seats);
-        Ok(Some(Solution {
+        let (seats, score, iterations, evaluations, stopped) = result?;
+        Ok(Some(Outcome {
             strategy,
-            report,
+            data,
+            seats,
+            score,
             iterations,
             evaluations,
             elapsed: start.elapsed(),
@@ -323,7 +391,7 @@ impl Prepared<'_> {
     }
 }
 
-impl Sweep<'_> {
+impl<U: Utility> Sweep<'_, U> {
     fn freeze(
         &self,
         game: &Prepared<'_>,
