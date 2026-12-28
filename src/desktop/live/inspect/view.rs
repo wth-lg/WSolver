@@ -83,6 +83,17 @@ impl Inspector {
         {
             return Some(Move::Undo);
         }
+        right(
+            ui,
+            pos2(r.right(), y + 55.),
+            if self.line.is_empty() {
+                "Esc returns to Study"
+            } else {
+                "Backspace undoes a move   ·   Esc returns to Study"
+            },
+            12.,
+            MUTED,
+        );
         let Load::Done(Ok(p)) = &self.position else {
             let msg = match &self.position {
                 Load::Done(Err(e)) => *e,
@@ -157,7 +168,12 @@ impl Inspector {
     fn history(&self, ui: &mut Ui, r: Rect, p: &Position) {
         let mut sidebar = child(ui, r, "public line");
         sidebar.label(RichText::new("Public line").font(bold(17.)));
-        sidebar.label(RichText::new(format!("{} chance", chance(p.probability))).color(MINT));
+        let probability = if p.probability > 0. && p.probability < 0.0001 {
+            format!("{:.3e}%", p.probability * 100.)
+        } else {
+            chance(p.probability)
+        };
+        sidebar.label(RichText::new(format!("{probability} chance")).color(MINT));
         sidebar.add_space(5.);
         let area = sidebar
             .available_rect_before_wrap()
@@ -279,11 +295,12 @@ fn deals(ui: &Ui, r: Rect, title: &str, cards: &[(u8, f64)]) -> Option<Move> {
         );
         return None;
     }
-    let note = "Chances use both ranges after the actions above. Dealt cards and cards blocked by every remaining pair of hands are left out.";
+    let note = "Chances use both ranges after these actions. The grid skips dealt cards and cards blocked by every remaining pair of hands.";
     message(ui, r.with_max_y(r.top() + 88.), title, note);
     let w = r.width() / 13.;
     let h = ((r.height() - 94.) / 4.).min(85.);
-    for &(c, prob) in cards {
+    // Tab follows the grid from ace to deuce, one suit at a time.
+    for &(c, prob) in (0..4).flat_map(|s| cards.iter().rev().filter(move |(c, _)| c % 4 == s)) {
         let tile = rect(
             r.left() + f32::from(12 - c / 4) * w,
             r.top() + 94. + f32::from(c % 4) * h,

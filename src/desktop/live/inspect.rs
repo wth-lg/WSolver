@@ -35,6 +35,7 @@ pub(super) struct Inspector {
     // Keep only the selected index when undoing a move, never a range report.
     prior: Vec<Option<usize>>,
     selected: Option<usize>,
+    reveal_hand: bool,
     position: Load<Position>,
     prices: Option<Load<RiverPrices>>,
 }
@@ -44,6 +45,7 @@ enum Move {
     Undo,
     Follow(Step),
     Select(usize),
+    Cycle(usize),
     Retry,
     Price,
     ClearPrice,
@@ -72,6 +74,7 @@ impl Inspector {
             prior: vec![None; line.len()],
             line,
             selected: None,
+            reveal_hand: true,
             position: Load::Waiting(None),
             prices: None,
         }
@@ -120,7 +123,12 @@ impl Inspector {
 
     pub fn draw(&mut self, ui: &mut Ui, worker: &mut Worker) -> Option<Action> {
         self.poll(ui, worker);
-        let next = self.show(ui)?;
+        let next = self.show(ui);
+        if matches!(self.position, Load::Done(_)) {
+            self.reveal_hand = false;
+        }
+        let next = next?;
+        self.reveal_hand = matches!(next, Move::Undo | Move::Follow(_) | Move::Cycle(_));
         self.prices = None;
         match next {
             Move::Leave => return Some(Action::Back),
@@ -134,7 +142,7 @@ impl Inspector {
                 self.line.push(step);
                 self.position = Load::Waiting(None);
             }
-            Move::Select(i) => self.selected = Some(i),
+            Move::Select(i) | Move::Cycle(i) => self.selected = Some(i),
             Move::Retry => self.position = Load::Waiting(None),
             Move::Price => self.prices = Some(Load::Waiting(None)),
             Move::ClearPrice => {}

@@ -43,7 +43,7 @@ impl Inspector {
         let status = if hand.compatible_reach == 0. {
             "No compatible opponent · EV unavailable".into()
         } else if hand.own_reach == 0. {
-            "Off path · This hand never takes the earlier line".into()
+            "Off path · Assumes this hand reaches here".into()
         } else {
             format!(
                 "{} of hands on this line",
@@ -166,25 +166,31 @@ impl Inspector {
         let note = match &self.prices {
             Some(Load::Waiting(_)) => "Reading river values…".into(),
             Some(Load::Done(Err(e))) => format!("River EV unavailable. {e}. You can still follow the actions."),
-            Some(Load::Done(Ok(v))) => {
-                let fallback = if v.actions.iter().filter_map(|a| a.values).any(|v| v.profile_fallback || v.best_later_fallback) {
-" Some later play uses untrained equal mixes."
-} else {
-""
-};
-                format!(
-"EV in bb from solve start. Paid {} before river and {} on river. Mix follows the average. Best optimizes your later choices against the same strategy.{fallback}",
-chips(v.paid_before_river),chips(v.paid_on_river)
-)
-            }
+            Some(Load::Done(Ok(v))) => price_note(v),
             None => "Average shows how often this hand takes each action. Pay now is the extra cost in bb. Choose an action to follow the public line.".into()
         };
         let area = Rect::from_min_max(pos2(x, r.bottom() - 73.), r.right_bottom());
         paragraph(ui, area, &note, MUTED);
         readout(ui, area, "price guide", || note.clone());
         let list = r.with_max_x(x - 16.).with_min_y(top + 53.);
-        hands(ui, list, d, index).or(next)
+        hands(ui, list, d, index, self.reveal_hand).or(next)
     }
+}
+
+fn price_note(v: &super::super::RiverPrices) -> String {
+    let mut note = format!(
+        "EV in bb from solve start. Paid {} before river and {} on river. Mix follows the average. Best optimizes your later choices against the same strategy.",
+        chips(v.paid_before_river),
+        chips(v.paid_on_river)
+    );
+    if v.actions
+        .iter()
+        .filter_map(|a| a.values)
+        .any(|v| v.profile_fallback || v.best_later_fallback)
+    {
+        note.push_str(" Some later play uses untrained equal mixes.");
+    }
+    note
 }
 
 fn ev(x: f64) -> String {
@@ -197,13 +203,12 @@ fn ev(x: f64) -> String {
     }
 }
 
-fn hands(ui: &mut Ui, r: Rect, d: &Decision, selected: usize) -> Option<Move> {
+fn hands(ui: &mut Ui, r: Rect, d: &Decision, selected: usize, reveal: bool) -> Option<Move> {
     let count = d.hands().len();
     let mut next = None;
     let mut list = child(ui, r.with_max_y(r.bottom() - 30.), "holdings");
     let mut scroll = ScrollArea::vertical();
-    let id = ui.make_persistent_id("reveal hand");
-    if ui.data_mut(|m| m.remove_temp::<bool>(id)).unwrap_or(false) {
+    if reveal {
         scroll =
             scroll.vertical_scroll_offset(selected as f32 * (34. + list.spacing().item_spacing.y));
     }
@@ -235,18 +240,17 @@ fn hands(ui: &mut Ui, r: Rect, d: &Decision, selected: usize) -> Option<Move> {
                 outline(ui, b, 6, TEXT);
             }
             combo(ui, b.with_max_x(b.left() + 68.), hand.cards);
-            right(
-                ui,
-                b.right_center() - vec2(7., 0.),
-                if live { "" } else { "Off path" },
-                12.,
-                GOLD,
-            );
+            if !live {
+                right(ui, b.right_center() - vec2(7., 0.), "Off path", 12., GOLD);
+            }
             if response.clicked() && !active {
                 next = Some(Move::Select(i))
             }
         }
     });
+    if count < 2 {
+        return None;
+    }
     let back = button(ui, rect(r.left(), r.bottom() - 27., 65., 27.), "Prev", None)
         || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft));
     let forward = button(
@@ -255,9 +259,8 @@ fn hands(ui: &mut Ui, r: Rect, d: &Decision, selected: usize) -> Option<Move> {
         "Next",
         None,
     ) || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight));
-    if count > 1 && (back || forward) {
-        ui.data_mut(|m| m.insert_temp(id, true));
-        return Some(Move::Select(if back {
+    if back || forward {
+        return Some(Move::Cycle(if back {
             (selected + count - 1) % count
         } else {
             (selected + 1) % count
