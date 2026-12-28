@@ -7,6 +7,7 @@ mod report;
 mod restrict;
 mod session;
 mod walk;
+mod wide;
 
 pub use continuation::{Continuation, ContinuationAction, ContinuationValues, Selection};
 pub use estimate::{ChanceWork, CompactEstimate};
@@ -42,6 +43,7 @@ use std::{
     time::Instant,
 };
 use walk::Pass;
+pub use wide::WideStockPlan;
 
 #[cfg(test)]
 use update::Schedule;
@@ -125,6 +127,7 @@ pub struct Trainer {
     guarded: bool,
     root_policy: Vec<f32>,
     estimated_bytes: usize,
+    limit_bytes: usize,
     clock: Clock,
 }
 
@@ -420,6 +423,17 @@ impl Trainer {
         prices: Vec<[Payoff; 2]>,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
+        Self::allocate_inner(prepared, clock, size, prices, None, cancel)
+    }
+
+    fn allocate_inner(
+        prepared: Preflight,
+        clock: Clock,
+        size: Sizing,
+        prices: Vec<[Payoff; 2]>,
+        grant: Option<&wide::Grant>,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
         let estimated_bytes = size.estimated_bytes;
         let Preflight {
             layout,
@@ -431,7 +445,8 @@ impl Trainer {
         let ranges = layout.ranges();
         let cells = size.cells();
         let spot = layout.tree().spot();
-        if estimated_bytes > spot.max_memory_mb << 20 {
+        let limit_bytes = grant.map_or(spot.max_memory_mb << 20, wide::Grant::bytes);
+        if estimated_bytes > limit_bytes {
             return Err(format!(
                 "compact training needs {estimated_bytes} bytes, above max_memory_mb"
             ));
@@ -469,6 +484,10 @@ impl Trainer {
         } else {
             size.scratch
         };
+        let plane = || match grant {
+            Some(_) => wide::plane(cells, &clock, cancel),
+            None => Ok(vec![0.; cells]),
+        };
         let trainer = Self {
             pool,
             layout,
@@ -479,10 +498,11 @@ impl Trainer {
             initial,
             mass: 0.,
             estimated_bytes,
-            clock,
-            regrets: vec![0.; cells],
+            limit_bytes,
+            regrets: plane()?,
             prediction: None,
-            sums: vec![0.; cells],
+            sums: plane()?,
+            clock,
             scratch: vec![0.; scratch],
             paired,
             guarded: false,
@@ -536,7 +556,7 @@ impl Trainer {
     ) -> Result<(), String> {
         self.clock.check(cancel)?;
         let bytes = self.estimated_bytes_for(method, reports);
-        if bytes > self.layout.tree().spot().max_memory_mb << 20 {
+        if bytes > self.limit_bytes {
             let detail = if reports { " with reports" } else { "" };
             return Err(format!(
                 "compact training{detail} needs {bytes} bytes, above max_memory_mb"

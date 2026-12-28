@@ -103,7 +103,7 @@ impl eframe::App for Desk {
             Page::Home => {
                 let lesson = self.home(ui, body, gap);
                 open = lesson.map(|l| (l.setup(), Some(Focus::Lesson(l))));
-                self.show_cash(ui, busy);
+                draft = self.show_cash(ui, busy);
             }
             Page::Study | Page::Practice => {
                 if let Some(view) = &mut self.workspace.solutions {
@@ -194,7 +194,7 @@ impl eframe::App for Desk {
                         busy,
                     )
                     .map(|(setup, lesson)| (setup, lesson.map(Focus::Lesson)));
-                    self.show_cash(ui, busy);
+                    draft = self.show_cash(ui, busy);
                 }
             }
         }
@@ -226,11 +226,15 @@ impl eframe::App for Desk {
 }
 
 impl Desk {
-    fn show_cash(&mut self, ui: &Ui, busy: bool) {
+    fn show_cash(&mut self, ui: &Ui, busy: bool) -> Option<super::Setup> {
         let blocked = busy || self.report.is_some() || self.retiring.is_some();
-        if let Some((setup, study)) = self.workspace.cash.show(ui, blocked, self.live.is_some()) {
+        let (setup, study) = self.workspace.cash.show(ui, blocked, self.live.is_some())?;
+        ui.ctx().request_discard("Show the cash study");
+        if let Some(study) = study {
             self.reopen(setup, study);
-            ui.ctx().request_discard("Show the ready cash study");
+            None
+        } else {
+            Some(setup)
         }
     }
 
