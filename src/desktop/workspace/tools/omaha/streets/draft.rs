@@ -1,6 +1,6 @@
 use super::{
     blinds::Opening,
-    spots::{Spot, round},
+    spots::{Origin, Spot, round},
     training::Training,
 };
 use chop_solver::cards::{Card, parse_board};
@@ -254,7 +254,7 @@ impl Draft {
             rounds,
             target,
             threads,
-            custom: true,
+            origin: Origin::Editor,
             tournament: None,
             blocked,
             extended: start == 1 && self.extended,
