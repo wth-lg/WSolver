@@ -34,21 +34,28 @@ impl Trainer {
     /// Same exclusions as [Self::estimated_bytes].
     pub fn estimated_bytes_with_reports(&self) -> usize {
         let widths = self.initial.each_ref().map(Vec::len);
-        let mut bytes = size_of::<Reports>() + widths[0].max(widths[1]) * size_of::<f32>();
+        let scratch = size_of::<Reports>() + widths[0].max(widths[1]) * size_of::<f32>();
+        self.estimated_bytes
+            .saturating_add(scratch + 2 * self.report_bytes())
+    }
+
+    // One owned street, also used to budget independent navigable results.
+    pub(super) fn report_bytes(&self) -> usize {
+        let widths = self.initial.each_ref().map(Vec::len);
+        let mut bytes = 0;
         for d in self.layout.tree().decisions() {
             let actions = d.choices.len();
             // Each hand has a four-byte ASCII name and two action vectors.
             let combo = size_of::<ComboReport>()
                 + 4
                 + actions * (size_of::<f32>() + size_of::<Option<f32>>());
-            bytes += 2
-                * (size_of::<NodeReport>()
-                    + actions * size_of::<Action>()
-                    + size_of_val(d.line.as_slice())
-                    + d.line.iter().map(String::len).sum::<usize>()
-                    + widths[d.player] * combo);
+            bytes += size_of::<NodeReport>()
+                + actions * size_of::<Action>()
+                + size_of_val(d.line.as_slice())
+                + d.line.iter().map(String::len).sum::<usize>()
+                + widths[d.player] * combo;
         }
-        self.estimated_bytes.saturating_add(bytes)
+        bytes
     }
 
     /// Like [Self::run], with opening-street reports from the last completed

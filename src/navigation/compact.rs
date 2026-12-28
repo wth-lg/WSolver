@@ -2,10 +2,10 @@ use super::{Solved, Tree, card_name, parse_board, parse_range};
 #[cfg(test)]
 use crate::postflop::update::Schedule;
 use crate::{
-    Estimate, Solution,
+    Estimate, Solution, Stop,
     postflop::{Progress, Trainer, sharing::Mode, update::Method as TrainingMethod},
 };
-use chop_solver::cells::Storage;
+use chop_solver::{cells::Storage, solve::NodeReport};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Solver that produced a navigable result. Version 1 snapshots are native.
@@ -65,13 +65,8 @@ impl Tree {
         cancel: &AtomicBool,
         notify: impl FnMut(Progress),
     ) -> Result<Solved, String> {
+        self.check_compact_input()?;
         let spot = self.spot();
-        if spot.storage != Storage::F32 {
-            return Err("Choose f32 storage for compact training or solve in native mode.".into());
-        }
-        if spot.root_values {
-            return Err("Turn off root_values or use native mode for per-hand root values.".into());
-        }
         let trainer = match sharing {
             Mode::Physical => Trainer::new(spot.clone(), cancel),
             Mode::Suits => Trainer::with_suit_sharing(spot.clone(), cancel),
@@ -92,14 +87,42 @@ impl Tree {
             estimated_bytes: outcome.estimated_bytes,
             progress,
         };
-        let estimate = info.estimate(physical.physical_nodes, spot.max_memory_mb);
+        self.compact_result(
+            info,
+            physical.physical_nodes,
+            outcome.stopped,
+            result.nodes,
+            cancel,
+        )
+    }
+
+    fn check_compact_input(&self) -> Result<(), String> {
+        if self.spot.storage != Storage::F32 {
+            return Err("Choose f32 storage for compact training or solve in native mode.".into());
+        }
+        if self.spot.root_values {
+            return Err("Turn off root_values or use native mode for per-hand root values.".into());
+        }
+        Ok(())
+    }
+
+    fn compact_result(
+        self,
+        info: CompactInfo,
+        tree_nodes: usize,
+        stopped: Stop,
+        nodes: Vec<NodeReport>,
+        cancel: &AtomicBool,
+    ) -> Result<Solved, String> {
+        let estimate = info.estimate(tree_nodes, self.spot.max_memory_mb);
+        let progress = info.progress;
         let solution = Solution {
-            stopped: outcome.stopped,
+            stopped,
             iterations: progress.iterations,
             exploitability_pct: progress.exploitability_pct,
             seconds: progress.seconds,
-            tree_nodes: physical.physical_nodes,
-            nodes: result.nodes,
+            tree_nodes,
+            nodes,
             root_values: None,
         };
         self.check_actions(&solution)?;
