@@ -122,6 +122,37 @@ figures with the **Call 12** row to see how often each hand calls and
 what it earns on average. Equity counts half of each tie and assumes
 no more betting. When bets remain, use action EV to compare choices.
 
+### Try a different move
+
+1. Follow [Catch a bluff](../README.md#mac-quick-start) through **Solve in
+   Study**. Keep the queen of diamonds and queen of clubs (`QdQc`). Choose
+   **Explain hand → Best response**. Look at **Usual EV** and **Best later**.
+   Both assume the move in that row. The second lets you change later
+   decisions too. They match here because folding and calling end the hand.
+2. Choose **Preview a change → Always → Call 10**. Only `QdQc` changes,
+   from calling about half the time to calling every time. It’s one of six
+   equally likely pairs of queens here. To try a smaller change later,
+   choose **Halfway** for about 75% calls.
+3. If the opponent keeps betting as before, your **whole range** gains
+   about **0.000046 bb** when facing the bet. The bet occurs on about 75%
+   of deals, so the gain per starting deal is about **0.000035 bb**.
+4. If the opponent can change when to bet, their best expected value
+   rises by about **0.406 bb per starting deal**. These are separate
+   comparisons. Calling every time earns almost nothing extra against
+   fixed bets and gives the bettor a better reply.
+
+A best response changes one player’s strategy at a time, using only
+their own cards and public actions. The bottom row singles out the
+opposing hand with the largest gain here or the smallest drop if all lose EV.
+Values are estimates in net bb since the river began. They depend on
+this game, its legal moves and the measured strategy. Small changes
+can reflect rounding.
+
+On a starting river, even in a [reopened solution](#reopen-a-saved-solution),
+you can try this with any unlocked hand that has a choice.
+**Reset** restores the original mix. **Back** or **Esc** returns to Best
+response. The preview leaves Study unchanged.
+
 ### Read the EV map
 
 1. Open **Library → Draws & blockers → Draw two ways → EV map**.
@@ -559,6 +590,27 @@ the actions. **Choose Ks → Solve river** solves that card using the
 open **Library → Push or check**, check twice and choose
 **Explore cards → Compare cards**.
 
+### Compare one decision across cards
+
+1. In **Library → Play a draw**, choose **Deal river** under **Check**,
+   then **Decision report → Bet 6**. Both players checked the turn.
+   Compare replies to a 6 bb river bet into 12.
+2. Choose **Exact hand**, enter `JhTh` and select **Compare all cards**.
+   Select **Call 6**, then the ace of spades. In our run all 48 fresh
+   Native solves met the 0.1% target. This hand called **2.0%** on `As`
+   versus **33.7%** across rivers, weighted by how often this hand
+   faces the bet. The jack and ten of hearts are unavailable.
+3. Read **Joint chance** from the turn check-through. Multiply the chance
+   of `As` (2.119%) by the chance of the bet on that card (35.436%) and
+   this hand’s share after the bet (0.0002811%). Only about **0.0000021%**
+   of deals reach all three together. The target covers each river game
+   as a whole. It gives no accuracy guarantee for such a rare call.
+
+Only cards at target contribute to the mix. Check the coverage.
+**Choose As → Solve river** opens a fresh game at **River start** with
+both full remaining ranges (53 OOP and 67 IP combinations). The
+hand and bet filtered the report only.
+
 ## Count a draw once
 
 In **Equity → Hold’em**, enter board `7h 8h 2s`, first range `9hTh` and
@@ -653,6 +705,27 @@ the file and leaves the open list intact.
    $0.06 rake. Imports stay in memory unless you
    [save a copy](#keep-review-notes-and-tags).
 
+## Practice a Review decision
+
+1. Open **Review** on the bundled hand **#103**, decision **5 of 5**.
+   Keep the example ranges and choose **Practice decision**. With
+   **8♥ 8♦**, try **Call 9 bb** into 27 bb. In this model the call earns
+   about 0.092 bb less on average than **Raise to 27 bb**.
+2. Choose **Reveal recorded action**. The recorded fold costs 8.857 bb
+   against the best move here. A recorded size outside this menu gets
+   no grade. **Back to Review** leaves your grade and Session unchanged.
+
+Practice runs a fresh Native solve without rake using your street-start
+ranges and only the play before your choice. You can bet half the pot or
+raise by half the pot after calling, up to the stack. Earlier wagers
+can add sizes. Practice allows up to two raises on this street.
+**Grade decision** includes the recorded move when setting sizes and
+the raise limit. Here it allows just one raise. **Try this decision**
+and Session retries reuse the original grade’s menu and values.
+
+**Cancel** or **Esc** discards a pending result. The solve finishes in
+the background before another can start.
+
 ## Open a graded hand in Study
 
 1. Open **Review**. Start on sample **#103**, decision **5 of 5**.
@@ -731,6 +804,10 @@ is a duplicate.
    9.203 bb (mean 4.601 bb). The turn check accounts for 0.026 bb.
    Only graded choices count, including zero loss. Totals use unrounded
    values. Three choices tell you little about long-term habits.
+   Switch to **Position**. The out-of-position grade cost 9.184 bb and
+   the two in-position grades cost 0.045 bb together. Under **Rank by**,
+   try **Mean per grade** and **Largest loss**. In position, the mean is
+   0.022 bb and the largest loss is 0.026 bb. Return to **Total loss**.
 2. Choose **Street + action → View** beside **River Fold**. The group
    contains just hand #103. Choose **Retry group** to play it, or
    **Inspect** to see the decision and its saved ranges.
@@ -1017,6 +1094,63 @@ A time or iteration stop means the target was missed. Native checks time
 after each iteration. Compact counts setup time and needs a fully measured
 strategy to show a result. The app can use more memory than the estimate.
 
+### Estimate Compact memory
+
+1. In a fresh **Study**, enter board `8s 8h 3c Jd`, first range
+   `AA,KK,AKs`, second range `QQ,JJ,QJs` and **Threads** `8`. Keep the
+   12 bb pot, 36 bb stack and bet sizes `50, 100`.
+2. Choose **Solve settings → Compact solver → Stock → Estimate**.
+   Compare **Solve spot** (training and reports) with **Start live**
+   (room for one more result while the trainer stays open). **Fits**
+   checks the solver limit. The app can use more memory.
+3. With eight threads, Compact checks one next card at a time.
+   Choose **Use 4 threads** to split that work across threads on all
+   five lines. Both estimates rise. More splits don’t guarantee a faster
+   solve. Study offers fewer threads only if they split more lines.
+
+Choose **Restore 8 threads** or **Back to settings → Undo threads** to
+undo the change. **Esc** discards the whole draft. To use four threads,
+choose **Apply → Solve spot** or **Start live**.
+
+### Refine a live solve
+
+Save an answer you want to keep before starting or continuing. Both
+actions replace the previous answer and end its current drill.
+
+1. Choose **Library → Catch a bluff → Solve settings → Compact solver**.
+   Keep **Stock**, set **Iterations** to `1` and choose **Start live**.
+   The single round deliberately misses the target. Study opens with
+   queens facing a 10 bb bet and a gap of 18.75% of the pot.
+2. Choose **Refine live**. Leave **New target (%)** at `0.03`, set
+   **Total rounds** to `2000` and choose **Continue**. The same trainer
+   reached the target at round 1,060 in our run. Study keeps your betting
+   line, but it may highlight a different hand.
+3. Open **Refine live** again. You can aim for a smaller gap or choose
+   **End live** to release training memory and keep this result.
+   Use **Save spot → Include solved results → Save solution** to keep
+   the measured answer. [Reopen](#reopen-a-saved-solution) lets you study
+   it again. Further training starts fresh.
+
+The total includes completed rounds. Keep or raise the limit, leaving
+room for another round. Use a positive target below the measured gap
+and no higher than the previous target. **HS-15** and **HS-30** use the
+planned limit from round one. Extending either requires a fresh solve.
+
+**To try Pause**, start on a fresh launch in **Study**. Shorten the board
+to `Qs 9h 4d 2c`, set **Target gap (%)** to `0.0000001` and choose
+**Solve settings → Compact solver → PDCFR+**. Set **Iterations** to
+`1000`, choose **Start live** and press **Pause** promptly. Pause takes
+effect at a complete strategy check. The target or a limit can stop
+the run first. **Resume** uses the remaining time. **Discard** while
+paused or **Cancel solve** while running returns to the setup.
+
+Setup and training count against one time budget. The clock stops
+while paused or reading a result. If time runs out, training ends.
+Study can show a result only if a full measurement is available.
+Live mode needs room for the trainer and a separate result. The app
+can use more than **Est. peak**. Editing the setup, dealing, replacing
+Study or quitting releases the trainer.
+
 ### Remove the bluffs
 
 1. In **Library → Catch a bluff**, keep Native or use the Compact steps
@@ -1082,6 +1216,29 @@ Try **Capped bets**. The 60-chip stack turns the 75% and 100% bets into
 one all-in. The board blocks a hand containing `Kc`. Two more pairings
 share a card, leaving seven legal pairs. Both examples are heads-up
 river games without raises or rake.
+
+## Call for chips or prizes
+
+In **Tools → Omaha → Prize example**, keep **40%**. Two players each
+started with 40 chips and paid 10. A third sits out with 20. The prizes
+are 60, 40 and 0. The independent chip model (ICM) values the final stacks
+after each outcome, assuming equal skill and no bounties.
+
+1. Read **Why prizes?** Your three aces beat the eights but lose to a
+   flush. If both hands always bet, 40% of bets are bluffs. Calling
+   gains 4 chips over folding but costs about 2.36 prize units.
+   Choose **Got it → Check → Bet 20** to compare the trained strategies.
+2. With **Prizes**, eights still make up 40.00% of bets. Calling is worth
+   −8.02 prize units versus −5.67 for folding, measured from before the
+   players paid in. This strategy almost always folds. It met the mean
+   gain target of 0.000001 prize units at round 192.
+3. Switch to **Chips**. The bettor checks some eights, leaving 33.34%
+   bluffs among bets. Three aces now call about half the time. The chip
+   solve stopped at 8,192 rounds with a 0.0026% pot gap, above its
+   0.0001% target. Treat that result as provisional.
+
+Both solves use Stock with alternating updates. Each has its own
+betting frequencies. The regular Omaha editor uses chips.
 
 ## Explore Omaha streets
 
@@ -1732,6 +1889,11 @@ same turn in all five scenarios, so they share one decision row. Each of
 the three rivers gets its own row. The plan caches payouts by terminal
 node and finish order.
 
+In Rust, `Plan::solve_grouped` and `Plan::solve_prizes_grouped` combine
+deals with the same private hands, public cards through the last decision
+and finish order. They keep the original rows and price only the supplied
+deals. Rounding can change close choices.
+
 [`train_streets`](../examples/train_streets.rs) calls `Plan::solve` on
 the nine legal scenarios in [All streets](#play-all-streets). It prints
 the button’s strategy and action EVs from the blinds to each river.
@@ -1945,8 +2107,8 @@ future cards the trainer keeps separate storage.
 `wsolver::postflop::Trainer` on the heads-up flop and river samples. Compare the
 root frequencies and gap for `Stock`, `Hs15` and `Hs30`. On the flop,
 `Hs15` and `Hs30` reach the 200-iteration limit above the 0.2% pot target.
-This example uses separate suits. The trainer’s private thread pool
-prepares boards and can split larger chance branches across workers.
+This example uses separate suits. On flops and turns a private pool
+can prepare boards and split larger chance branches across workers.
 Small branches stay serial. This example starts the street without rake.
 [Cash games](#compare-cash-fees) uses `Trainer::run_raked_with_reports`
 to compare the two fee rules on its own setups.
@@ -1995,13 +2157,36 @@ layout alone. Use `shared_solve` above for a training run.
 
 ### Continue a Compact solve
 
-In Rust, `wsolver::postflop::Session::new` keeps a Compact trainer in memory.
+For the desktop exercise, see [Refine a live solve](#refine-a-live-solve).
+In Rust, `navigation::Tree::compact_session` retains a trainer. Its
+`advance` returns progress on pause or a navigable `Solved` at a stop.
+The lower-level `wsolver::postflop::Session::new` keeps a Compact trainer
+in memory.
 Call `advance` with an absolute round limit and target. Return
 `ControlFlow::Break(())` from the callback to pause at a measurement.
 Read `latest()`, then call `advance` again to continue with the same
 training state. HS-15 and HS-30 require the original round limit. A hard
 cancel or deadline closes the session. [Saved solutions](#reopen-a-saved-solution)
 contain reports only. This API doesn’t resume training from a file.
+
+The [desktop estimate](#estimate-compact-memory) uses
+`postflop::Preflight::new` to plan the layout before allocating training
+arrays. Rust callers can reuse one layout across methods with `estimate`,
+try any supported thread count with `estimate_for` and read the separate
+training-only cost. The solver budget excludes temporary builders, worker
+stacks and allocator overhead. Resident set size (RSS) measures physical
+memory used by the whole process.
+
+`ChanceWork::Runouts` counts outer branches that split at that thread
+setting. Actual CPU use and speed vary. On a starting river,
+Compact prepares the single board on the calling thread without a worker
+pool. This path also runs under the desktop’s background solve.
+
+On a solved starting river, Rust callers can use `Solved::river_response`
+to inspect both seats and `Solved::preview_river` to replace the mixes of
+several exact hands at one decision. Both evaluate the stored strategy
+within its tree and locks. The [desktop preview](#try-a-different-move)
+changes one hand at a time.
 
 ### Compare river training schedules
 
@@ -2070,8 +2255,15 @@ and 40, that same call costs about 2.36 expected prize units.
 `icm::postflop::Table` prices each outcome before averaging. For four-card
 Omaha, `equity::omaha::postflop::Prepared::prizes` builds a
 `PrizeEvaluator`. Its `evaluate` method compares a supplied strategy with
-each active player’s best response in prize units. This library feature
-uses equal-skill ICM without bounties. The Mac Omaha explorer trains in chips.
+each active player’s best response in prize units. For a custom tournament,
+`equity::omaha::postflop::navigation::PrizeExplorer::solve` trains once.
+Use `replay` to follow public actions without retraining. The desktop
+[Prize example](#call-for-chips-or-prizes) uses a fixed tournament.
+
+For heads-up Hold’em without rake, `icm::postflop::Table::holdem_cache`
+checks a betting tree against the funded pot, stacks and chip units.
+It prices folds, wins, losses and ties in tournament prizes. It does
+not train a Hold’em strategy.
 
 ### Study an Omaha river or tournament payouts
 

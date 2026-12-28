@@ -1,4 +1,4 @@
-use super::{Explorer, Panel, Screen, Start};
+use super::{Boards, Explorer, Panel, Screen, Start, flops};
 use crate::desktop::fields;
 use crate::desktop::paint::*;
 use chop_solver::cards::{card_name, parse_board, parse_card};
@@ -38,6 +38,7 @@ pub(super) fn role(seats: usize, i: usize) -> (&'static str, &'static str) {
 
 #[derive(Clone)]
 pub(super) struct Draft {
+    pub(super) several: bool,
     seats: usize,
     stacks: [String; 6],
     ranges: [String; 6],
@@ -53,6 +54,7 @@ pub(super) struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         Self {
+            several: false,
             seats: 3,
             stacks: ["10", "16", "22", "2", "2", "2"].map(String::from),
             ranges: ["AcAh", "KcKs,QdQs:0.5", "9s9c", "JcJh", "TcTh", "6c6h"].map(String::from),
@@ -78,8 +80,45 @@ fn number(value: &str, label: &str, min: u32, max: u32) -> Result<u32, String> {
 }
 
 impl Draft {
+    pub(super) fn flops(three: bool) -> Self {
+        let mut d = Self {
+            several: true,
+            sizes: ["4", "2", "0", "0"].map(String::from),
+            rounds: "4096".into(),
+            ..Self::default()
+        };
+        if three {
+            d.stacks[..3].fill("14".into());
+            d.ranges[..3]
+                .clone_from_slice(&["QhQs,AcAh:0.25", "KcKs,7c2d", "9s9c"].map(String::from));
+            d.rounds = "256".into();
+            d.flop = "2c3d4h, KcTh8h:0.5".into();
+            d.prizes = true;
+        } else {
+            d.seats = 2;
+            d.stacks[..2].fill("20".into());
+            d.ranges[..2].clone_from_slice(&["AsAd,QhJh", "KcKs,8d8s"].map(String::from));
+            d.flop = "7c6d2h, KhTd4d, 8c8h3s".into();
+        }
+        d
+    }
+
+    pub(super) fn hint(&self) -> Option<&'static str> {
+        if self.several {
+            let three = self.seats == 3;
+            self.same_game(&Self::flops(three)).then_some(if three {
+                "Call 2, fold, then check. Compare the king-high flop before play and after the small blind folds."
+            }else{
+                "Raise to 4, then call 2 to compare three flops. To see the odds change, try Edit game and the three-player example."
+            })
+        } else {
+            self.same_game(&Self::default()).then_some("Try both objectives on this hand. To compare rivers, raise to 4, call twice and check around twice.")
+        }
+    }
+
     pub(super) fn same_game(&self, other: &Self) -> bool {
-        self.seats == other.seats
+        self.several == other.several
+            && self.seats == other.seats
             && self.stacks[..self.seats] == other.stacks[..self.seats]
             && self.ranges[..self.seats] == other.ranges[..self.seats]
             && self.flop == other.flop
@@ -161,13 +200,31 @@ impl Draft {
         };
         let options = Options {
             threads: 3,
-            max_iterations: number(&self.rounds, "Round limit", 1, 512)?,
+            max_iterations: number(
+                &self.rounds,
+                "Round limit",
+                1,
+                if self.several { 4096 } else { 512 },
+            )?,
             target_ticks: Some(TARGET),
             max_memory_mb: 32,
         };
         let ranges = &self.ranges[..self.seats];
         if ranges.iter().any(|r| r.len() > 256 || !r.is_ascii()) {
             return Err("Use up to 256 plain characters per range. Try AcAh, AdAs:0.5.".into());
+        }
+        if self.several {
+            let (tree, deals, boards) =
+                flops::build(&game, &post, ranges, &self.flop, options.threads, cancel)?;
+            return Explorer::train(
+                Start::Blinds(Box::new(self)),
+                game.stacks,
+                tree,
+                deals,
+                Boards::Flops(boards),
+                options,
+                cancel,
+            );
         }
         if self.flop.len() > 32 || !parse_board(&self.flop).is_ok_and(|cards| cards.len() == 3) {
             return Err("Use three different flop cards, like 2c 3d 4h.".into());
@@ -225,7 +282,7 @@ impl Draft {
             game.stacks,
             tree,
             deals,
-            rivers,
+            Boards::Rivers(rivers),
             options,
             cancel,
         )
@@ -233,15 +290,7 @@ impl Draft {
 }
 
 impl Panel {
-    pub(super) fn edit(&mut self, ui: &mut Ui, row: Rect, area: Rect, gap: f32) -> bool {
-        heading(ui, row.left_center(), "Edit game", 21., TEXT);
-        label(
-            ui,
-            row.left_center() + vec2(143., 0.),
-            "Blinds 1 / 2   ·   No ante or rake",
-            15.,
-            MUTED,
-        );
+    fn street_examples(&mut self, ui: &Ui, row: Rect) {
         right(
             ui,
             row.right_center() - vec2(452., 0.),
@@ -272,6 +321,7 @@ impl Panel {
             None,
         ) {
             self.draft = Draft {
+                several: false,
                 seats: 3,
                 stacks: ["6", "12", "16", "2", "2", "2"].map(String::from),
                 ranges: ["AA", "KcKs,QdQs:0.5", "9s9c", "JcJh", "TcTh", "6c6h"].map(String::from),
@@ -294,7 +344,44 @@ impl Panel {
             self.draft = Draft::default();
             self.screen = Screen::Edited;
         }
+    }
 
+    pub(super) fn edit(&mut self, ui: &mut Ui, row: Rect, area: Rect, gap: f32) -> bool {
+        heading(ui, row.left_center(), "Edit game", 21., TEXT);
+        label(
+            ui,
+            row.left_center() + vec2(143., 0.),
+            "Blinds 1 / 2   ·   No ante or rake",
+            15.,
+            MUTED,
+        );
+        let several = self.draft.several;
+        if several {
+            for (three, title, offset) in [
+                (false, "Two players", 334.),
+                (true, "Three · Prize ICM", 164.),
+            ] {
+                if button(
+                    ui,
+                    rect(row.right() - offset, row.top(), 164., 34.),
+                    title,
+                    None,
+                ) {
+                    self.draft = Draft::flops(three);
+                    self.screen = Screen::Edited;
+                    ui.ctx().request_discard("Load flop example");
+                }
+            }
+            right(
+                ui,
+                row.right_center() - vec2(350., 0.),
+                "Examples",
+                14.,
+                MUTED,
+            );
+        } else {
+            self.street_examples(ui, row);
+        }
         let left = area.with_max_x(area.left() + area.width() * 0.52);
         let side = area.with_min_x(left.right() + gap);
         panel(ui, left);
@@ -306,8 +393,9 @@ impl Panel {
         let y = a.top();
         let d = &mut self.draft;
         heading(ui, pos2(x, y + 12.), "Starting seats", 20., TEXT);
-        for count in 2..=6 {
-            let at = a.right() - (7 - count) as f32 * 55.;
+        let max_seats = if several { 3 } else { 6 };
+        for count in 2..=max_seats {
+            let at = a.right() - (max_seats + 1 - count) as f32 * 55.;
             if button(
                 ui,
                 rect(at, y - 4., 48., 32.),
@@ -366,48 +454,71 @@ impl Panel {
             MUTED,
         );
         let y = (help + 42.).max(y + 269. + extra * 0.65);
-        heading(ui, pos2(x, y + 10.), "Selected board", 20., TEXT);
-        let y = if dense { y - 11. } else { y };
-        let split = a.width() * 0.64;
-        label(ui, pos2(x, y + 45.), "Flop", 14., MUTED);
-        label(ui, pos2(x + split, y + 45.), "Turn", 14., MUTED);
-        field(
-            ui,
-            rect(x, y + 58., split - 12., height),
-            "Fixed flop",
-            &mut d.flop,
-        );
-        field(
-            ui,
-            rect(x + split, y + 58., a.width() - split, height),
-            "Fixed turn",
-            &mut d.turn,
-        );
-        label(
-            ui,
-            pos2(x, y + 69. + height),
-            "Rivers   ·   1–5 cards   ·   Relative weights 0.01–99",
-            14.,
-            MUTED,
-        );
-        field(
-            ui,
-            rect(x, y + 82. + height, a.width(), height),
-            "River choices",
-            &mut d.rivers,
-        );
-        paragraph(
-            ui,
-            a.with_min_y(y + 89. + 2. * height),
-            "8s, Kd:2 gives the king double weight. Blocked deals drop out.",
-            BLUE,
-        );
-
+        if several {
+            heading(ui, pos2(x, y + 10.), "Selected flops", 20., TEXT);
+            label(
+                ui,
+                pos2(x, y + 41.),
+                "List 1–3 flops. Give a flop half weight with KcTh8h:0.5.",
+                14.,
+                MUTED,
+            );
+            field(
+                ui,
+                rect(x, y + 57., a.width(), 36.),
+                "Selected flops",
+                &mut d.flop,
+            );
+            paragraph(
+                ui,
+                a.with_min_y(y + 105.),
+                "Flops start at weight 1. Conflicting cards remove deals. Only these flops shape preflop choices. All legal turns and rivers run out without betting.",
+                BLUE,
+            );
+        } else {
+            heading(ui, pos2(x, y + 10.), "Selected board", 20., TEXT);
+            let y = if dense { y - 11. } else { y };
+            let split = a.width() * 0.64;
+            label(ui, pos2(x, y + 45.), "Flop", 14., MUTED);
+            label(ui, pos2(x + split, y + 45.), "Turn", 14., MUTED);
+            field(
+                ui,
+                rect(x, y + 58., split - 12., height),
+                "Fixed flop",
+                &mut d.flop,
+            );
+            field(
+                ui,
+                rect(x + split, y + 58., a.width() - split, height),
+                "Fixed turn",
+                &mut d.turn,
+            );
+            label(
+                ui,
+                pos2(x, y + 69. + height),
+                "Rivers   ·   1–5 cards   ·   Relative weights 0.01–99",
+                14.,
+                MUTED,
+            );
+            field(
+                ui,
+                rect(x, y + 82. + height, a.width(), height),
+                "River choices",
+                &mut d.rivers,
+            );
+            paragraph(
+                ui,
+                a.with_min_y(y + 89. + 2. * height),
+                "8s, Kd:2 gives the king double weight. Blocked deals drop out.",
+                BLUE,
+            );
+        }
         let x = b.left();
         let y = b.top();
         heading(ui, pos2(x, y + 12.), "Bet sizes in chips", 20., TEXT);
-        let w = (b.width() + 10.) / 4.;
-        for (i, title) in ["Raise to", "Flop bet", "Turn bet", "River bet"]
+        let sizes = if several { 2 } else { 4 };
+        let w = (b.width() + 10.) / sizes as f32;
+        for (i, title) in ["Raise to", "Flop bet", "Turn bet", "River bet"][..sizes]
             .iter()
             .enumerate()
         {
@@ -423,7 +534,11 @@ impl Panel {
         paragraph(
             ui,
             b.with_min_y(y + 102.),
-            "One raise to 4–100, then one bet of 2–100 per street. Use 0 for no raise or to check a street through. Betting your last chip is all-in. Larger sizes are skipped.",
+            if several {
+                "One raise to 4–100 and one flop bet of 2–100. Use 0 to turn either off. Sizes above a stack are skipped."
+            } else {
+                "One raise to 4–100, then one bet of 2–100 per street. Use 0 for no raise or to check a street through. Betting your last chip is all-in. Larger sizes are skipped."
+            },
             MUTED,
         );
         let y = y + 163. + extra * 0.35;
@@ -487,7 +602,17 @@ impl Panel {
             );
         }
         let y = y + 135. + extra * 0.30;
-        label(ui, pos2(x, y + 17.), "Rounds (1–512)", 15., TEXT);
+        label(
+            ui,
+            pos2(x, y + 17.),
+            if several {
+                "Rounds (1–4096)"
+            } else {
+                "Rounds (1–512)"
+            },
+            15.,
+            TEXT,
+        );
         field(
             ui,
             rect(x + 121., y, 74., 35.),
@@ -507,7 +632,11 @@ impl Panel {
         paragraph(
             ui,
             b.with_min_y(y + 43.),
-            "Up to 64 hand and river combinations before blockers and 5,000 nodes. Plan and solve each get 32 MiB and 500M work units.",
+            if several {
+                "Up to 32,768 deals before blockers, counting all turns and rivers. Plan and solve each get 32 MiB and 500M work units."
+            } else {
+                "Up to 64 hand and river combinations before blockers and 5,000 nodes. Plan and solve each get 32 MiB and 500M work units."
+            },
             MUTED,
         );
         let note = b.with_min_y(b.bottom() - 89.).with_max_y(b.bottom() - 41.);
@@ -517,7 +646,9 @@ impl Panel {
             paragraph(
                 ui,
                 note,
-                if self.saved.as_ref().is_some_and(|s| s.same_game(d)) {
+                if several && d.seats == 2 && d.prizes {
+                    "With two seats, prize changes scale with chips. Try the three-player example to see tournament pressure."
+                } else if self.saved.as_ref().is_some_and(|s| s.same_game(d)) {
                     "Solve to compare this line. Cancel keeps the last result."
                 } else if d.seats > 3 {
                     "If the game is too large, try shorter stacks or turn off a bet. Solving starts a new line."
@@ -533,7 +664,11 @@ impl Panel {
             if let Some(study) = self.saved.take() {
                 self.screen = Screen::Ready(study);
             } else {
-                *self = Self::default();
+                *self = if several {
+                    Self::flops()
+                } else {
+                    Self::default()
+                };
                 return true;
             }
         } else if button(
