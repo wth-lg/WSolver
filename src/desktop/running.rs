@@ -88,11 +88,11 @@ impl Job {
         let mode = if self.guarded { "Guarded" } else { "Regular" };
         let schedule = schedule_name(method.schedule());
         let threads = match input.threads.trim().parse::<usize>() {
-            Ok(1) => " · 1 thread".into(),
-            Ok(n) => format!(" · {n} threads"),
+            Ok(1) => " · 1 thread requested".into(),
+            Ok(n) => format!(" · {n} threads requested"),
             Err(_) => String::new(),
         };
-        let title = format!("Compact   ·   {mode} checks   ·   {schedule}{threads}");
+        let title = format!("Compact · {mode} checks · {schedule}{threads}");
         let (status, detail) = if self.cancelled() {
             (
                 "Cancelling…".into(),
@@ -113,10 +113,10 @@ impl Job {
                     seconds,
                     gap,
                 } => {
-                    let gap = if gap > 0. && gap < 0.001 {
+                    let gap = if gap > 0. && gap < 0.0001 {
                         format!("{gap:.2e}")
                     } else {
-                        format!("{gap:.3}")
+                        format!("{gap:.6}")
                     };
                     (
                         format!("Last full check   ·   Round {round}"),
@@ -154,7 +154,10 @@ impl Job {
         right(
             ui,
             p + vec2(450., 212.),
-            format!("{:.1} s since request", self.started.elapsed().as_secs_f32()),
+            format!(
+                "{:.2} s since request",
+                self.started.elapsed().as_secs_f32()
+            ),
             14.,
             MUTED,
         );

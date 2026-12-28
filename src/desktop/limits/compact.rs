@@ -118,14 +118,13 @@ fn guidance(q: CompactEstimate) -> String {
             return "Both exceed the largest limit. Try narrower ranges or fewer bet and raise sizes.".into();
         }
         return format!(
-            "Try a {need} MiB limit for Solve spot, or use narrower ranges and fewer sizes."
+            "Try {need} MiB for Solve spot or Run guarded, or use narrower ranges and fewer sizes."
         );
     }
     if !q.fits_live() {
-        return "Choose Apply then Solve spot to stay within this limit. Live needs an extra result in memory.".into();
+        return "Solve spot and Run guarded fit. Start live needs room for another result.".into();
     }
-    "Solve spot includes the reports. Start live keeps the trainer and one more set of results."
-        .into()
+    "Run guarded uses the Solve spot budget with reports. Start live keeps an extra result.".into()
 }
 
 fn work(ui: &Ui, p: Pos2, q: &CompactEstimate) {

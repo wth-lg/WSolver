@@ -230,6 +230,10 @@ impl Desk {
         let limits_changed = match self.limits.show(ui.ctx(), &mut self.setup, blocked) {
             limits::Change::None => false,
             limits::Change::Applied => true,
+            limits::Change::Guarded => {
+                self.launch_solve(ui.ctx(), None, true);
+                return;
+            }
             limits::Change::Live => {
                 self.start_live(ui.ctx());
                 return;
@@ -303,6 +307,12 @@ impl Desk {
                 } else {
                     (format!("Live · {schedule} · In memory"), MINT)
                 })
+            } else if matches!(&self.state, State::Ready(s) if s.study.guarded) {
+                let result = if missed { "Provisional" } else { "Target met" };
+                Some((
+                    format!("Guarded · {schedule} · {result}"),
+                    if missed { GOLD } else { MINT },
+                ))
             } else if missed {
                 Some((format!("Compact · {schedule} · Provisional"), GOLD))
             } else {
