@@ -1326,7 +1326,8 @@ Choose **Keep current list** to cancel. To return after quitting, choose
 **Saved copies**, name the view and choose **Save copy**. Reopen it with
 **Review → Saved copies → Open → Open copy** in this version. The
 [unencrypted local copy](#save-a-week-in-review) includes the full list
-and your notes. Grades and queues stay in memory.
+and your notes. Select **Include queue** to
+[keep questions and ranges](#resume-a-saved-queue). Grades stay in memory.
 
 **OHH · 2 seats only** copies accept only heads-up hands. **OHH · older
 rules** copies allow larger tables but require two dealt players for
@@ -1458,8 +1459,9 @@ Each copy keeps the entire original text of the list, including
 filtered-out hands, hidden cards and rejected rows. Hands skipped during
 Add stay out. The eight slots hold up to 4 MiB each, unencrypted in
 `~/Library/Application Support/WSolver/Review`. Save a new copy for later
-edits. Queues and grades stay in memory. Opening a copy replaces the
-list and clears unsaved marks, queues and grades. **Remove → Remove copy**
+edits. You can [include the queue](#resume-a-saved-queue) with its
+ranges and time limit. Opening a copy replaces the list and clears
+unsaved marks, the previous queue and grades. **Remove → Remove copy**
 deletes the file and leaves the open list intact.
 
 ### Recover an older Review copy
@@ -1795,8 +1797,9 @@ is a duplicate.
    answer counts toward the retry total.
 4. Choose **Back to session → All decisions**. **Retry graded** plays
    all three. Both retry modes reuse the original values without rake
-   or another solve. **Reset queue** clears requests and grades while
-   keeping the hands.
+   or another solve. **Reset queue → Clear queue** clears requests and grades
+   while keeping the hands and any saved copies. **Keep queue** or
+   **Escape** returns to the same session.
 
 To find the same decision by action, open **Filter** in Review. Choose
 **River → Bet → Fold → Apply**. Only hand #103 matches in the sample.
@@ -1809,6 +1812,47 @@ start of that street and choose **Queue decision**. Add up to 32 choices.
 **Grade session** starts the solves. Cancellation takes effect between
 choices. Editing the queue clears the breakdown. Grade again after a
 change. With no grades there is no total.
+
+### Resume a saved queue
+
+Try it once with the three example hands.
+
+1. Choose **Review → Session → Load sample queue**. Set the time
+   budget to **5 s**. Choose **Save queue**, name the copy `River practice`
+   and press **Enter**. **Back to session** leaves your current work open.
+2. Restart WSolver. Choose **Review → Saved copies → Open → Open copy**.
+   All five questions return with the five-second budget. Items 3 and 5
+   are the same river fold with different assumptions. **Inspect** either
+   one to review its ranges. Changing a range affects the selected item
+   when you choose **Update queue**.
+3. Choose **Grade session** when ready. Opening a copy never starts a
+   solve. Saving after grading keeps the questions and omits the answers.
+   The sample still has a preflop-only hand and a duplicate. Check the
+   coverage before comparing scores.
+
+**Save queue** opens the [local copy](#save-a-week-in-review) dialog
+with the queue option checked. Opening **Saved copies** directly leaves
+the option off. Both save the entire hand list, including hidden text,
+notes, tags, filters and replay step. Including the queue adds the selected
+time limit, up to 32 requests and both players’ range text for each
+request. Everything in the copy is unencrypted. Save under another name
+to keep later edits. Older versions cannot read copies that include a queue.
+
+#### Keep the current hand list
+
+After importing the same hands in a different order, choose **Saved
+copies → Queue only**. Read how many questions match and how many moved
+in the list. **Use queue** replaces the session and its grades. Your hands,
+current filter, replay step and notes stay in place. **Cancel** keeps the
+current session. Wait for any running grade to finish before using this
+option.
+
+WSolver replays the saved copy and checks each question against the
+current list. It checks the hand identity, repeated occurrence, player
+cards, stacks and betting line through the choice. A missing hand or a
+changed price blocks the whole transfer. Later results do not decide a
+match. To work with the original hands instead, **Open** the saved copy
+after saving any work you want to keep.
 
 ### Decision patterns
 
@@ -2328,8 +2372,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.37 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.38 elsewhere and use the original app to
+resume 0.38 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.39 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
