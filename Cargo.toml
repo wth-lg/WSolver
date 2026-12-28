@@ -1,12 +1,12 @@
 [package]
 name = "wsolver"
-version = "0.21.0"
+version = "0.22.0"
 edition = "2024"
 rust-version = "1.95"
 default-run = "wsolver"
 
 [package.metadata.macos]
-build = 25
+build = 26
 
 [dependencies]
 chop-solver = "=0.7.0"
@@ -21,5 +21,5 @@ eframe = { version = "=0.38.1", default-features = false, features = ["accesskit
 block2 = "0.6.2"
 libc = "0.2.192"
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow", "block2"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString", "NSURL", "std"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow", "block2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSString", "NSURL", "std"] }

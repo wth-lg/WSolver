@@ -96,8 +96,10 @@ impl Review {
             );
         } else {
             ui.label(
-                RichText::new("Use a name without outer spaces, a leading dot, slashes or colons.")
-                    .color(CORAL),
+                RichText::new(
+                    "Use plain ASCII without outer spaces, a leading dot, slashes or colons.",
+                )
+                .color(CORAL),
             );
         }
         let (_, row) = ui.allocate_space(vec2(540., 40.));
@@ -111,11 +113,7 @@ impl Review {
                 "Choose location…",
                 Some(MINT),
             )
-            && !ui.input(|i| {
-                i.events
-                    .iter()
-                    .any(|e| matches!(e, Event::Key { repeat: true, .. }))
-            })
+            && !repeating(ui)
         {
             match choose(&ctx, &self.name) {
                 Ok(job) => self.picker = Some(job),
@@ -145,8 +143,15 @@ fn panel(name: &str) -> Result<objc2::rc::Retained<objc2_app_kit::NSSavePanel>, 
 
 #[cfg(target_os = "macos")]
 fn choose(ctx: &Context, name: &str) -> Result<Job<Destination>, String> {
+    Ok(present(ctx, panel(name)?))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn present(
+    ctx: &Context,
+    picker: objc2::rc::Retained<objc2_app_kit::NSSavePanel>,
+) -> Job<Destination> {
     use objc2_app_kit::{NSModalResponseCancel, NSModalResponseOK};
-    let picker = panel(name)?;
     let source = picker.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     let ctx = ctx.clone();
@@ -161,12 +166,12 @@ fn choose(ctx: &Context, name: &str) -> Result<Job<Destination>, String> {
                 .map(Some)
                 .ok_or_else(|| "Choose a local file on this Mac.".into())
         } else {
-            Err("The Mac save panel could not open. Try again.".into())
+            Err("The Mac file panel could not open. Try again.".into())
         };
         let _ = tx.send(result);
         ctx.request_repaint();
     }));
-    Ok(Job(rx))
+    Job(rx)
 }
 
 #[cfg(not(target_os = "macos"))]

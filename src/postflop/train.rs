@@ -1,6 +1,7 @@
 mod continuation;
 mod estimate;
 mod forced;
+pub mod inspect;
 pub mod prizes;
 mod report;
 mod restrict;

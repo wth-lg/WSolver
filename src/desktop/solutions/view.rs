@@ -1,4 +1,8 @@
 mod export;
+mod review;
+mod shared;
+
+const REVIEW: &str = "Review file…";
 
 use super::{
     Job, Setup, Study,
@@ -12,6 +16,8 @@ enum Update {
     List(Vec<Entry>),
     Review(Box<files::Prepared>),
     Exported,
+    File(Box<files::portable::Document>),
+    SharedDrill(Box<shared::Drill>),
     Study(Box<(Setup, Study)>),
     Drill(Box<SavedDrill>),
 }
@@ -32,7 +38,10 @@ pub(in crate::desktop) struct View {
     drill: Option<Box<SavedDrill>>,
     focus_slot: Option<(usize, &'static str)>,
     export: Option<export::Review>,
-    receipt: Option<&'static str>,
+    review: Option<review::Review>,
+    focus_review: bool,
+    shared: Option<Box<shared::Drill>>,
+    receipt: Option<String>,
 }
 
 impl View {
@@ -50,7 +59,10 @@ impl View {
     }
 
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.export.is_some()
+        self.pending.is_some()
+            || self.export.is_some()
+            || self.review.is_some()
+            || self.shared.is_some()
     }
 
     pub fn poll(&mut self, ui: &Ui) -> Option<(Setup, Study)> {
@@ -68,9 +80,11 @@ impl View {
             }
             Ok(Update::List(rows)) => self.rows = rows,
             Ok(Update::Review(file)) => self.export = Some(export::Review::new(*file)),
+            Ok(Update::File(file)) => self.review = Some(review::Review::saved(file)),
+            Ok(Update::SharedDrill(drill)) => self.shared = Some(drill),
             Ok(Update::Exported) => {
                 self.receipt =
-                    Some("Exported a private .wsol copy. Your saved solution is unchanged.")
+                    Some("Exported a private .wsol copy. Your saved solution is unchanged.".into())
             }
             Err(e) => self.error = Some(e),
         }
@@ -86,6 +100,48 @@ impl View {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, busy: bool, limits: &mut limits::Panel) {
+        if let Some(review) = &mut self.review {
+            if let Some(result) = review.show(ui.ctx(), limits) {
+                self.review = None;
+                self.focus_review = self.focus_slot.is_none();
+                match result {
+                    Ok(Some(kept)) => {
+                        self.rows = kept.rows;
+                        self.focus_review = false;
+                        let visible = self
+                            .filters
+                            .matches(&self.rows)
+                            .iter()
+                            .any(|row| row.slot == kept.slot);
+                        let note = if kept.added {
+                            "Added to Library"
+                        } else {
+                            "Already in Library · No copy added"
+                        };
+                        let action = if visible {
+                            self.focus_slot = Some((kept.slot, "Drill here"));
+                            "Choose Drill here to practise."
+                        } else {
+                            self.focus_review = true;
+                            "Choose Reset to see it."
+                        };
+                        self.receipt =
+                            Some(format!("{note}   ·   File {:02}   ·   {action}", kept.slot));
+                    }
+                    Err(error) => self.error = Some(error),
+                    Ok(None) => {}
+                }
+                ui.ctx().request_discard("Return to saved solutions");
+            }
+            return;
+        }
+        if let Some(drill) = &mut self.shared {
+            if drill.show(ui.ctx()) {
+                self.shared = None;
+                ui.ctx().request_discard("Back to saved solutions");
+            }
+            return;
+        }
         if let Some(review) = &mut self.export {
             if let Some(result) = review.show(ui.ctx()) {
                 let review = self.export.take().unwrap();
@@ -100,7 +156,9 @@ impl View {
                             }),
                         ));
                     }
-                    Ok(None) => self.receipt = Some("Export cancelled. No file was written."),
+                    Ok(None) => {
+                        self.receipt = Some("Export cancelled. No file was written.".into())
+                    }
                     Err(error) => self.error = Some(error),
                 }
                 ui.ctx().request_discard("Return to saved solutions");
@@ -119,6 +177,27 @@ impl View {
         let r = Rect::from_center_size(body.center(), size).shrink(12.);
         let p = r.left_top();
         heading(ui, p + vec2(0., 18.), "Saved solutions", 27., TEXT);
+        let can_review = cfg!(target_os = "macos") && !busy;
+        if can_review {
+            let clicked = button(
+                ui,
+                rect(r.right() - 262., p.y, 144., 36.),
+                REVIEW,
+                Some(MINT),
+            );
+            if std::mem::take(&mut self.focus_review) {
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(REVIEW)));
+            }
+            if clicked && self.pending.is_none() && !repeating(ui) {
+                self.receipt = None;
+                self.error = None;
+                match review::Review::start(ui.ctx()) {
+                    Ok(review) => self.review = Some(review),
+                    Err(e) => self.error = Some(e),
+                }
+                return;
+            }
+        }
         if button(ui, rect(r.right() - 108., p.y, 108., 36.), "Refresh", None) {
             self.refresh(ui.ctx());
         }
@@ -127,11 +206,14 @@ impl View {
             && self
                 .filters
                 .show(ui, rect(p.x, p.y + 78., r.width(), 38.), &self.rows);
+        if changed {
+            self.receipt = None;
+        }
         let matches = self.filters.matches(&self.rows);
         let count = matches.len();
         right(
             ui,
-            r.right_top() + vec2(-126., 18.),
+            r.right_top() + vec2(if can_review { -280. } else { -126. }, 18.),
             format!("{count} shown   ·   {n} of {} on this Mac", files::SLOTS),
             14.,
             MUTED,
@@ -140,7 +222,7 @@ impl View {
             (*status, MINT)
         } else if let Some(error) = &self.error {
             (error.as_str(), CORAL)
-        } else if let Some(receipt) = self.receipt {
+        } else if let Some(receipt) = self.receipt.as_deref() {
             (receipt, MINT)
         } else if !matches.iter().any(|entry| entry.preview.is_some()) {
             (
@@ -151,7 +233,7 @@ impl View {
             ("Wait for Study to finish before opening a solution.", GOLD)
         } else {
             (
-                "Drill here starts five questions on the saved line. Study stays unchanged. Reopen loads the result into Study.",
+                "Drill here starts five questions. Shared solutions stay separate from Study and Practice history.",
                 MUTED,
             )
         };
@@ -201,28 +283,45 @@ impl View {
                     let row = row.with_max_y(row.bottom() - 10.);
                     preview(ui, row, entry);
                     let y = row.center().y - 41.;
-                    if !busy && entry.preview.is_some() {
+                    if !busy && let Some(preview) = &entry.preview {
                         let open = rect(row.right() - 224., y, 96., 36.);
-                        let reopen = button(ui, open, "Reopen", None);
+                        let shared = preview.shared;
+                        let open_label = if shared { "Review" } else { "Reopen" };
+                        let reopen = button(ui, open, open_label, None);
                         let drill = button(
                             ui,
                             rect(row.right() - 118., y, 102., 36.),
                             "Drill here",
                             Some(MINT),
                         );
-                        let export = cfg!(target_os = "macos")
+                        let export = !shared
+                            && cfg!(target_os = "macos")
                             && button(
                                 ui,
                                 rect(row.right() - 224., y + 46., 96., 36.),
                                 "Export…",
                                 None,
                             );
-                        if (reopen || drill || export) && self.pending.is_none() {
+                        if (reopen || drill || export) && self.pending.is_none() && !repeating(ui) {
                             let selected = entry.clone();
+                            if shared {
+                                self.focus_slot = Some((
+                                    entry.slot,
+                                    if drill { "Drill here" } else { open_label },
+                                ));
+                            }
                             let prior = limits.take_job();
                             let load = Job::start(ui.ctx(), move || {
                                 if let Some(job) = prior {
                                     let _ = job.recv();
+                                }
+                                if shared {
+                                    let file = files::portable::stored(&selected)?;
+                                    return if drill {
+                                        shared::Drill::new(file).map(Update::SharedDrill)
+                                    } else {
+                                        Ok(Update::File(file))
+                                    };
                                 }
                                 if export {
                                     return files::prepare(selected)
@@ -251,7 +350,7 @@ impl View {
                     {
                         self.confirm = Some(entry.clone());
                     }
-                    for id in ["Reopen", "Drill here", "Export…", "Delete"] {
+                    for id in ["Reopen", "Review", "Drill here", "Export…", "Delete"] {
                         if let Some(action) = ui.ctx().read_response(ui.make_persistent_id(id))
                             && action.has_focus()
                         {
@@ -267,6 +366,7 @@ impl View {
                         && self.pending.is_none()
                     {
                         self.focus_slot = None;
+                        ui.scroll_to_rect(row, None);
                         ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(action)));
                     }
                 });
@@ -384,6 +484,13 @@ fn preview(ui: &mut Ui, row: Rect, entry: &Entry) {
         14.,
         MUTED,
     );
+    if preview.shared {
+        let badge = rect(row.right() - 224., center + 5., 96., 36.);
+        ui.put(
+            badge,
+            Label::new(RichText::new("From file").color(GOLD).font(bold(14.))),
+        );
+    }
     let title = rect(x + 230., center - 43., row.right() - 240. - x - 230., 27.);
     right(ui, title.right_center(), solver(preview.method), 15., MINT);
     row_label(
@@ -401,6 +508,24 @@ fn preview(ui: &mut Ui, row: Rect, entry: &Entry) {
         title.translate(vec2(0., 59.)),
         RichText::new(&preview.amounts).size(14.).color(MUTED),
     );
+}
+
+fn repeating(ui: &Ui) -> bool {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .any(|e| matches!(e, Event::Key { repeat: true, .. }))
+    })
+}
+
+fn frequency(p: f64) -> String {
+    if p > 0. && p < 0.0005 {
+        "<0.1%".into()
+    } else if p < 1. && p > 0.9995 {
+        ">99.9%".into()
+    } else {
+        format!("{:.1}%", 100. * p)
+    }
 }
 
 fn solver(method: Option<&str>) -> String {
