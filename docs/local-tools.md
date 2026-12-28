@@ -1251,6 +1251,10 @@ returns from what you collected. It counts the hands that match your
 filter and converts each net using that hand’s big blind. **Session**
 estimates EV loss from your chosen ranges.
 
+**Whole table rake** and **Table jackpot fees** describe charges for the
+whole pot. The jackpot amount appears only when a fee is present. Your
+net already reflects your payout after these charges.
+
 Select **#103** in the chart or list to replay it. Choose **Reveal result**
 to see who collected the pot. Unreported opponent cards stay unknown.
 
@@ -1332,6 +1336,71 @@ You can’t append a new import to either list. Save your edits, import
 the original file and choose **Replace… → Replace list** to use today’s
 rules, or **Keep current list** to cancel. Older builds may reject newer copies.
 
+## Try an ACR hand
+
+Choose **Review → Import hands → English text → Try an ACR hand** before
+you paste anything. The lesson reads [a fictional hand](../examples/acr.txt)
+and leaves your own list and results alone. Use **1** to fold and **2** to call.
+
+Five players were dealt in. Two reached the river. Your three kings
+beat three eights and lose to three aces. Suppose the bettor has eights
+15% of the time. The bet is $3.50 into $3.35. You can call only $0.70,
+so $2.80 goes back. You play for **$4.75**, including your call.
+
+| Assumption | Win payout | Wins needed to break even | Average for calling |
+| --- | ---: | ---: | ---: |
+| No rake | $4.75 | $0.70 ÷ $4.75 = 14.74% | +1.25¢ |
+| 5% rake capped at $1 | $4.51 | $0.70 ÷ $4.51 = 15.52% | −2.35¢ |
+
+Choose **Try with rake**, answer again, then **Edit assumptions**.
+Change **Opponent hands at this bet** to `8h8d` and choose **Compare prices**.
+Now you always win. Calling earns $4.05 before rake or $3.81 with the
+fee. These two prices use a made-up range and fee rule. They say
+nothing about the room’s fee schedule or the actual winning hand.
+
+### Open an ACR export
+
+In the [ACR desktop client](https://faq.acrpoker.eu/gameplay/tables-features/how-do-i-export-my-hand-histories/),
+choose where to save hand histories in Settings. Use an English text
+export. [PokerTracker’s WPN guide](https://docs.pokertracker.com/pt4/site-configuration/winning-poker-network-configuration-guide-wpn/)
+also describes the language setting. WSolver reads only files you drop
+or text you paste.
+
+1. In **Review**, drop a complete file or paste it in **Import hands → English text**
+   and choose **Load hands**. Check **Preview hands**. **Keep current list**
+   cancels. [Adding and replacing](#combine-hand-histories) have different
+   effects on tags and grades.
+2. For a practice file, drop [acr.txt](../examples/acr.txt) into a fresh
+   Review and choose **Open hands**. This route counts the hand in
+   **Results**. Keep it separate from your own play.
+3. Choose **River → Step forward → Compare river price**. Enter
+   `AsAd:0.85,8h8d:0.15`, `5` and `1` for the lesson’s prices. Press
+   **Esc**. Another **Step forward** shows the return.
+4. **Reveal result** shows what happened. The $4.75 pot paid $4.52.
+   Rake was $0.19 and the jackpot fee was $0.04. Both were already taken
+   out. The player with kings paid in $2.20 and collected nothing.
+
+Supported files start with a numeric `Hand #`, `Holdem(No Limit)`,
+USD blinds and a UTC timestamp. Use a 2–9 seat table, occupied button,
+full blinds, one board and one pot. A seat marked as sitting out or
+waiting for the big blind can be skipped. A raise reports the amount paid
+now and the new total. At showdown every remaining player must show.
+Side pots, cashouts and tournaments are unsupported. A failed hand
+stays out of results. If the entire import fails, check the file and
+line shown in the preview.
+
+For an all-in at a larger table, two players must start the street with
+chips left and equal contributions. A [final river price](#compare-a-river-call-after-rake)
+is available even if more players were dealt in. All-in solver grades
+still require two dealt players. Replay can include an earlier eligible
+decision. Supply your own ranges to analyze it.
+
+`wsolver replay examples/acr.txt` reads the same file. The summary’s
+total is net. For this hand the output in cents is `total_pot` 475,
+`rake` 19, `jackpot_fee` 4 and `hero_net` −220. A zero jackpot fee is
+omitted. Running rake figures can include both fees. They never count
+as additional payments.
+
 ## Combine hand histories
 
 1. In a fresh **Review**, drop [replay.txt](../examples/replay.txt) from
@@ -1353,7 +1422,8 @@ count toward the import limit, including rejected hands and repeats.
 
 When you add hands, the first playable hand per ID wins, starting with
 your list. In English histories, numeric IDs ignore leading zeros.
-PokerCraft prefixes count.
+PokerCraft prefixes count. ACR uses its own prefix. For example,
+`#ACR101` and `#101` can coexist. Search by the full ID including the prefix.
 A matching ID with the same text is a repeat. Different text is a conflict.
 
 **Replace… → Replace list** clears the old list, unsaved marks, grades and
@@ -1565,16 +1635,20 @@ Board [Ah Kd 7c 2s 3h]
    and $1 rake. The comparison uses your range and fee rule. It ignores
    the showdown and actual settlement and leaves your grades unchanged.
 
-Use a USD cash hand with exactly two players dealt in, known blinds,
-your hole cards and no extra fees. The bets must add up to the pot.
-Choose your final river call or fold when you can’t raise. Weight the
-opponent’s hands at this bet. Your cards and the board rule out conflicts.
+Use a USD cash hand with known blinds and your hole cards. Two players
+must start the river with chips left and equal total payments. Chips
+from players who folded earlier stay in the pot. Select your own final
+river call or fold when you can’t raise. Weight the opponent’s hands at
+this bet. Your cards and the board rule out conflicts. The calculation
+ignores the recorded result, rake and jackpot fee.
 
 Enter a rate from 0 to 100% with up to two decimal places. WSolver
 refunds unmatched chips first, takes the percentage of the contested pot
 including the call, rounds to the nearest cent (half to even) and caps
 the fee once. No flop means no rake. Ties split the net pot with any odd
-cent going to the big blind.
+cent going to the first remaining seat clockwise after the button. In a
+hand dealt heads-up, that seat is the big blind. The hand’s actual
+payout can follow a different odd-cent rule.
 
 ## Practice a Review decision
 
@@ -2254,8 +2328,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.36 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.37 elsewhere and use the original app to
+resume 0.37 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.38 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -3429,10 +3503,12 @@ input path to read from standard input. For **replay**, **analyze** and
 [Open Hand History](#grade-an-open-hand-history). Standard input uses
 the English history reader.
 
-**Replay** accepts a subset of English PokerStars and PokerCraft USD
+**Replay** accepts a subset of English PokerStars, PokerCraft and
+[ACR](#open-an-acr-export) USD
 no-limit Hold’em cash histories (UTF-8, up to 1 MiB, one board). Include the
 full summary. PokerCraft headers start with `Poker Hand #HD` or `Poker Hand #RC`.
-Rake is allowed. Jackpot, Bingo, Fortune and Tax must be zero or absent.
+PokerCraft permits rake. Its Jackpot, Bingo, Fortune and Tax fields must
+be zero or absent. ACR can show rake and a separate JP Fee.
 Cashouts are unsupported. Check each record’s `status` for
 errors. Hand amounts are in cents. The `review` decisions use big blinds
 (bb). In [the all-in sample](../examples/all-in.txt), hand 202
@@ -3443,7 +3519,8 @@ under the same [single-pot rules as a fresh Mac import](#grade-an-open-hand-hist
 A short call must use the caller’s last chips. Replay returns any excess
 and runs out the board. In a hand dealt to more than two players, select
 an eligible earlier decision for analysis. The all-in finish has no grade.
-English histories still require two dealt players for all-ins.
+ACR follows the same all-in rule as OHH. PokerStars and PokerCraft
+still require two dealt players for all-ins.
 
 When all remaining players show their cards, WSolver checks the single
 pot against the final board. Replay rejects an award to a weaker hand.

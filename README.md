@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.37.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.36 or earlier,
+This guide covers **0.38.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.37 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -33,6 +33,11 @@ can resume it. The old and new apps share one save slot.
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
 moves to Mac accessibility tools. Practice adds feedback after you answer.
+
+In **Review → Import hands**, choose [Try an ACR hand](docs/local-tools.md#try-an-acr-hand)
+before pasting a file. Can you call with three kings? Press **1** to fold
+or **2** to call. Try again after a fee, then change the opponent’s hands.
+This lesson keeps your own results separate.
 
 On **Home**, try **Count outs** or **Draw two ways**, then **Start lesson**.
 Under **Another hand in Study**, **Open example** and **Practice example**
@@ -151,6 +156,9 @@ against the other two on fresh deals.
 - In **Tools → Omaha → Explore streets**, try [Ace blockers](docs/local-tools.md#compare-omaha-river-calls)
   to see how one suit changes a call. Or start [From blinds](docs/local-tools.md#play-omaha-from-the-blinds)
   and play a 12-chip pot to the river.
+- [Open a supported ACR cash export](docs/local-tools.md#open-an-acr-export)
+  or try [acr.txt](examples/acr.txt). Check a short call and see where
+  the unmatched chips went.
 - Drop [river.ohh](examples/river.ohh) into **Review**.
   [Grade the river raise](docs/local-tools.md#grade-an-open-hand-history) with aces.
   Why did a winning hand show an estimated loss?
@@ -220,7 +228,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.37.0, build 41).
+The script builds and verifies `target/WSolver.app` (0.38.0, build 42).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
