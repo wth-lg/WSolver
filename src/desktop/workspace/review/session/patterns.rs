@@ -22,7 +22,13 @@ impl Queue {
         if !button(ui, r, "Decision patterns", Some(BLUE)) || repeating(ui) {
             return false;
         }
-        let data = Patterns::collect(records, &self.requests, self.report.as_ref());
+        let data = Patterns::collect(
+            records,
+            &self.requests,
+            self.report.as_ref(),
+            0..records.len(),
+            |_, _| true,
+        );
         self.patterns = Some(Box::new(Page {
             scope: ui.scope_id(),
             order: data.order(Rank::Frequency),

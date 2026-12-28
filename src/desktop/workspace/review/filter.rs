@@ -85,6 +85,16 @@ struct Criteria {
 }
 
 impl Criteria {
+    fn matches_line(&self, frame: &history::Frame, action: usize) -> bool {
+        let end = action + 1;
+        end >= self.line.len()
+            && self
+                .line
+                .iter()
+                .zip(&frame.actions[end - self.line.len()..end])
+                .all(|(step, a)| step.matches(a))
+    }
+
     // Return the first contiguous match, keeping the original action index
     // (including any earlier blind posts). Never span a street boundary.
     fn target(&self, hand: &Hand) -> Option<Cursor> {
@@ -95,13 +105,10 @@ impl Criteria {
             if self.line.is_empty() {
                 return Some(Cursor { street, action: 0 });
             }
-            for (start, actions) in frame.actions.windows(self.line.len()).enumerate() {
-                let action = start + self.line.len() - 1;
-                if (!self.hero || Some(frame.actions[action].seat) == hand.hero)
-                    && self.line.iter().zip(actions).all(|(s, a)| s.matches(a))
-                {
-                    return Some(Cursor { street, action });
-                }
+            if let Some(action) = frame.actions.iter().enumerate().position(|(i, a)| {
+                (!self.hero || Some(a.seat) == hand.hero) && self.matches_line(frame, i)
+            }) {
+                return Some(Cursor { street, action });
             }
         }
         None
@@ -227,6 +234,14 @@ impl Filter {
     // Duplicate search includes all copies. Session grading accepts the first replayable one.
     pub fn repeated(&self, index: usize) -> bool {
         self.keys[index].repeated
+    }
+
+    pub fn street(&self) -> Option<Street> {
+        self.criteria.street
+    }
+
+    pub fn matches_choice(&self, frame: &history::Frame, action: usize) -> bool {
+        self.street().is_none_or(|s| s == frame.street) && self.criteria.matches_line(frame, action)
     }
 
     pub fn targets_action(&self) -> bool {
