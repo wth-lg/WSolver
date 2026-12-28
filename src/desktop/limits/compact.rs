@@ -7,7 +7,7 @@ use wsolver::postflop::{ChanceWork, CompactEstimate, Preflight, sharing::Mode};
 pub struct Quote {
     current: CompactEstimate,
     alternative: Option<CompactEstimate>,
-    trial: bool,
+    turn_trial: bool,
     // Restore returns to the draft being quoted. Undo returns to Spot setup.
     previous: Option<usize>,
 }
@@ -35,6 +35,29 @@ fn turn_trial(plan: &Preflight, q: &CompactEstimate, method: Compact) -> Option<
         _ => return None,
     };
     (n < q.threads).then_some(n)
+}
+
+// The M3 Max trial covered a large physical Stock flop with later betting.
+// Quote the larger pool on the same layout, without raising the draft budget.
+fn flop_trial(q: &CompactEstimate, method: Compact) -> bool {
+    cfg!(target_os = "macos")
+        && method == Compact::Stock
+        && q.threads == 8
+        && q.requested == Mode::Physical
+        && q.storage == Mode::Physical
+        && q.payload_bytes >= 512 << 20
+        && q.fits_with_reports()
+        && q.fits_live()
+        && matches!(
+            q.chance,
+            ChanceWork::Runouts {
+                cards_per_branch: 49,
+                betting: 1..,
+                parallel: 1..,
+                ..
+            }
+        )
+        && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 16)
 }
 
 impl Quote {
@@ -72,8 +95,8 @@ impl Quote {
                 }
             }
         }
-        // Only fall back to the local experiment if no smaller pool improved splitting.
-        let trial = alternative.is_none() && trial_threads.is_some();
+        // Prefer a better split over either machine-specific trial.
+        let turn_trial = alternative.is_none() && trial_threads.is_some();
         if alternative.is_none()
             && let Some(n) = trial_threads
         {
@@ -81,14 +104,36 @@ impl Quote {
                 Some(quote) => quote,
                 None => plan.estimate_for(current.method, n)?,
             });
+        } else if alternative.is_none() && flop_trial(&current, method) {
+            let larger = plan.estimate_for(current.method, 16)?;
+            if larger.fits_with_reports() && larger.fits_live() {
+                alternative = Some(larger);
+            }
         }
         Ok(Self {
             current,
             alternative,
-            trial,
+            turn_trial,
             previous,
         })
     }
+}
+
+// Keep keyboard focus on the same control when its label changes to Restore.
+fn flop_button(ui: &Ui, area: Rect, title: &str) -> bool {
+    let choice = keyed_button(ui, area, title, None, "compare threads");
+    choice.widget_info(|| WidgetInfo::labeled(Role::Button, choice.enabled(), title));
+    let held = |e: &Event| {
+        matches!(
+            e,
+            Event::Key {
+                key: Key::Enter | Key::Space,
+                repeat: true,
+                ..
+            }
+        )
+    };
+    choice.clicked() && !ui.input(|i| i.events.iter().any(held))
 }
 
 fn charge(ui: &Ui, r: Rect, name: &str, bytes: usize, fits: bool) {
@@ -202,16 +247,20 @@ impl Quote {
             (Mode::Physical, _) => "Suits kept separate by choice",
             (Mode::Suits, _) => "Sharing requested · Suits kept separate",
         };
-        label(
+        let larger_pool = self
+            .alternative
+            .is_some_and(|alt| alt.threads > self.current.threads);
+        let settings = format!(
+            "{}   ·   {count} requested   ·   {} MiB limit   ·   {storage}",
+            schedule_name(q.method),
+            q.limit_bytes >> 20
+        );
+        label(ui, at(0., 53.), &settings, 15., TEXT);
+        readout(
             ui,
-            at(0., 53.),
-            format!(
-                "{}   ·   {count} requested   ·   {} MiB limit   ·   {storage}",
-                schedule_name(q.method),
-                q.limit_bytes >> 20
-            ),
-            15.,
-            TEXT,
+            rect(r.left(), r.top() + 40., 720., 26.),
+            "estimate settings",
+            || settings.clone(),
         );
         charge(
             ui,
@@ -228,16 +277,21 @@ impl Quote {
             q.fits_live(),
         );
         let advice = rect(r.left(), r.top() + 209., 720., 40.);
-        let message = guidance(q);
+        let learned = memory(q.payload_bytes as f64 / 1048576.);
+        let extra = memory(q.result_bytes as f64 / 1048576.);
+        let mut message = guidance(q);
+        if larger_pool {
+            message.push_str(&format!(
+                "\nLearned tables  ·  {learned}       Extra live result  ·  {extra}"
+            ));
+        }
         paragraph(
             ui,
             advice,
             &message,
             if q.fits_live() { MUTED } else { GOLD },
         );
-        readout(ui, advice, "memory guidance", || {
-            format!("Solver budget {} MiB. {message}", q.limit_bytes >> 20)
-        });
+        readout(ui, advice, "memory guidance", || message.clone());
         work(ui, at(0., 259.), &q);
         let row = rect(r.left(), r.top() + 341., 720., 82.);
         ui.painter().rect_filled(row, 10, WELL);
@@ -249,41 +303,36 @@ impl Quote {
             {
                 let n = candidate.threads;
                 let count = thread_count(n);
-                heading(
-                    ui,
-                    at(16., 365.),
-                    format!("{count}  ·  {parallel} of {branches} lines split"),
-                    16.,
-                    TEXT,
+                let splits = format!("{count}  ·  {parallel} of {branches} lines split");
+                let costs = format!(
+                    "Solve spot {} bytes   ·   Start live {} bytes",
+                    candidate.with_reports_bytes, candidate.live_bytes
                 );
-                label(
+                heading(ui, at(16., 365.), &splits, 16., TEXT);
+                label(ui, at(16., 397.), &costs, 14., MUTED);
+                readout(
                     ui,
-                    at(16., 397.),
-                    format!(
-                        "Solve spot {} bytes   ·   Start live {} bytes",
-                        candidate.with_reports_bytes, candidate.live_bytes
-                    ),
-                    14.,
-                    MUTED,
+                    row.with_max_x(r.right() - 185.),
+                    "thread comparison",
+                    || format!("{splits}. {costs}"),
                 );
                 let title = if selected {
                     format!("Restore {count}")
                 } else {
                     format!("Use {count}")
                 };
-                if button(
-                    ui,
-                    rect(r.right() - 181., r.top() + 361., 164., 42.),
-                    &title,
-                    None,
-                ) {
+                let area = rect(r.right() - 181., r.top() + 361., 164., 42.);
+                let clicked = if larger_pool {
+                    flop_button(ui, area, &title)
+                } else {
+                    button(ui, area, &title, None)
+                };
+                if clicked {
                     *threads = if selected { self.previous } else { Some(n) };
                     ui.ctx().request_discard("Updated draft threads");
                 }
             }
         } else {
-            let learned = memory(q.payload_bytes as f64 / 1048576.);
-            let extra = memory(q.result_bytes as f64 / 1048576.);
             heading(
                 ui,
                 at(16., 365.),
@@ -303,7 +352,9 @@ impl Quote {
             };
             label(ui, at(16., 397.), detail, 14., MUTED);
         }
-        let note = if self.trial {
+        let note = if larger_pool {
+            "16 threads may speed up large flops on this Mac. They use more CPU and memory."
+        } else if self.turn_trial {
             "Local M3 Max test · Fewer threads sometimes helped at the same split count. Some runs were slower."
         } else if matches!(q.chance, ChanceWork::Runouts { .. }) {
             "More splits may help or hurt speed."
