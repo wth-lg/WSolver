@@ -868,18 +868,28 @@ inspection. Bundled examples stay separate.
 2. Choose **Filter → Any hand → Marked → Apply**. Only #103 appears.
    Replacing the list or quitting clears unsaved marks.
 
-Review stores **Saved copies** as unencrypted files in
-`~/Library/Application Support/WSolver/Review`. Each copy includes the
-whole list’s stored text, including hidden cards and any retained errors,
-plus notes and tags. Hands skipped during Add stay out of the copy.
-In this example you save all three hands. Filters, queues and grades stay
-out of the file.
+### Save a week in Review
 
-To keep the list, choose **Saved copies**, enter a name and choose
-**Save copy**. There are eight slots of up to 4 MiB each. Save another
-copy to keep later edits. **Open → Open copy** replaces the list and
-clears the queue and unsaved marks. **Remove → Remove copy** deletes
-the file and leaves the open list intact.
+1. [Mark and filter](#keep-review-notes-and-tags) sample **#103**. Choose
+   **Review → Dates**. Keep `2026-01-01` in **From**, leave **Through**
+   blank and choose **Apply dates** for January 1–7.
+2. Choose **River → Next** to reach decision 5 of 5. Open **Saved copies**,
+   enter `January week` and choose **Save copy**.
+3. After restarting, choose **Review → Saved copies**. Choose **Open**
+   beside `January week`, then **Open copy**. You return to the same step
+   with your filters, note and tag. **Clear** shows all three hands.
+
+Review uses the first date printed by the site without converting time
+zones. A blank end covers seven calendar days. An explicit end includes
+that day. A date range hides undated hands. **All dates** includes them.
+
+Each copy keeps the entire original text of the list, including
+filtered-out hands, hidden cards and rejected rows. Hands skipped during
+Add stay out. The eight slots hold up to 4 MiB each, unencrypted in
+`~/Library/Application Support/WSolver/Review`. Save a new copy for later
+edits. Queues and grades stay in memory. Opening a copy replaces the
+list and clears unsaved marks, queues and grades. **Remove → Remove copy**
+deletes the file and leaves the open list intact.
 
 ## Review a PokerCraft hand
 
@@ -1699,7 +1709,7 @@ Both runs stop at 256 rounds above target. **Try chips → Solve game**
 returns to the same hand and line if you keep the seats, stacks, ranges,
 boards and bet sizes unchanged.
 
-Only players at this table compete. Enter whole prizes highest first,
+On Mac, only players at this table compete. Enter whole prizes highest first,
 including zeros for unpaid places. The independent chip model (ICM)
 assumes equal skill and values each final stack distribution before
 averaging. **Net EV** measures the change from expected prize before
@@ -2321,6 +2331,10 @@ Seat 0 is the app’s Seat 1. Each tick is one chip.
 stacks into expected prizes. After 256 rounds, mean gain was 0.02697
 prize units, above the 0.001 target.
 [Try the prize game on Mac](#compare-prize-decisions).
+
+In Rust, `Plan::solve_field` accepts a `TournamentField` with 2–6 dealt
+seats and up to 10 players total, including outside stacks that stay fixed
+while their expected prizes change.
 
 [`pot_limit`](../examples/pot_limit.rs) follows heads-up pot-limit betting
 from flop to river. In Rust, `pot_limit::Menu::percent` accepts up to four
