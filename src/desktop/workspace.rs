@@ -3,11 +3,12 @@ mod find;
 mod flops;
 mod home;
 mod review;
+mod status;
 mod tools;
 
 use super::{Desk, Focus, Session, State, library, paint::*, saved::Shelf, solutions};
 use eframe::egui::*;
-use wsolver::{Stop, navigation::Method, postflop::sharing::Mode};
+use wsolver::Stop;
 
 #[derive(Default, PartialEq, Clone, Copy, Hash, Debug)]
 enum Page {
@@ -64,6 +65,13 @@ impl eframe::App for Desk {
         let bar = screen.with_max_y(screen.top() + top);
         let body = screen.shrink(gap).with_min_y(bar.bottom() + 6.);
         self.workspace.find_task(ui, &mut self.state);
+        if matches!(self.workspace.page, Page::Study | Page::Practice)
+            && !ui.memory(|m| m.allows_interaction(ui.layer_id()))
+        {
+            // Modal areas have their own accessibility roots.
+            ui.ctx()
+                .accesskit_node_builder(ui.unique_id(), |n| n.set_hidden());
+        }
         self.workspace.header(ui, bar, &mut self.state);
         let busy = matches!(self.state, State::Running { .. });
         let mut open = None;
@@ -76,7 +84,12 @@ impl eframe::App for Desk {
                 if let Some(view) = &mut self.workspace.solutions {
                     view.show(ui, body, busy, &mut self.limits);
                 } else {
+                    // The header precedes the editor in the tab order.
+                    let before = std::mem::discriminant(&self.state);
                     self.spot_view(ui, body, gap);
+                    if before != std::mem::discriminant(&self.state) {
+                        ui.ctx().request_discard("Refresh solve status");
+                    }
                 }
             }
             Page::Tools => {
@@ -271,7 +284,7 @@ impl Workspace {
         if let Some(view) = &mut self.solutions
             && let Some(study) = view.practice_study()
         {
-            study_status(ui, status_area, study);
+            status::solved(ui, status_area, self.page, study);
             if button(
                 ui,
                 rect(r.right() - 174., y - 18., 154., 36.),
@@ -336,7 +349,7 @@ impl Workspace {
                 ui.ctx().request_repaint();
             }
         } else {
-            status(ui, status_area, state);
+            status::show(ui, status_area, self.page, state);
             let reopened = matches!(state, State::Ready(s) if s.study.reopened);
             self.shelf.save_button(ui, save, reopened);
         }
@@ -397,163 +410,4 @@ fn icon(p: &Painter, center: Pos2, page: Page, color: Color32) {
             p.line_segment([at(3., -7.), at(8., 8.)], Stroke::new(2.5, color));
         }
     }
-}
-
-fn status(ui: &Ui, area: Rect, state: &State) {
-    let State::Ready(s) = state else {
-        let (text, color) = match state {
-            State::Running { .. } => ("Solving locally…", MINT),
-            State::Failed(_) => ("Check setup", CORAL),
-            _ => ("Setup changed", MUTED),
-        };
-        right(ui, area.right_center(), text, 14., color);
-        return;
-    };
-    study_status(ui, area, &s.study);
-}
-
-fn study_status(ui: &Ui, area: Rect, study: &super::model::Study) {
-    let (reason, col) = match study.stopped {
-        Stop::Target => ("Target met", MINT),
-        Stop::Iterations => ("Iteration limit", GOLD),
-        Stop::Deadline => ("Time limit", GOLD),
-    };
-    let gap = if !study.gap.is_finite() || study.gap < 0. {
-        "Gap unavailable".to_string()
-    } else if study.gap > 0. && study.gap < 0.001 {
-        "Gap  <0.001% pot".to_string()
-    } else if study.gap >= 1000. {
-        format!("Gap  {:.2e}% pot", study.gap)
-    } else {
-        format!("Gap  {:.3}% pot", study.gap)
-    };
-    let b = hit(ui, area, "solve details");
-    let p = ui.painter();
-    if b.hovered() || b.has_focus() {
-        p.rect_filled(area, 8, PANEL);
-    }
-    let title = area.left_center() - vec2(0., 9.);
-    let end = area.right_center() + vec2(0., 9.);
-    p.circle_filled(title + vec2(11., 0.), 4., col);
-    let outcome = if matches!(study.stopped, Stop::Target) {
-        if let Method::Compact(info) = study.solved.method() {
-            right(
-                ui,
-                pos2(area.right() - 10., title.y),
-                format!("Compact · {}", super::model::schedule_name(info.schedule)),
-                12.,
-                MUTED,
-            );
-        }
-        reason
-    } else {
-        right(ui, pos2(area.right() - 10., title.y), reason, 12., MUTED);
-        "Target missed"
-    };
-    heading(ui, title + vec2(21., 0.), outcome, 13., col);
-    label(ui, title + vec2(21., 18.), &gap, 13., TEXT);
-    p.add(Shape::line(
-        vec![
-            end - vec2(19., 2.),
-            end - vec2(15., -2.),
-            end - vec2(11., 2.),
-        ],
-        Stroke::new(1.7, MUTED),
-    ));
-    Popup::menu(&b).frame(Frame::new().inner_margin(17).corner_radius(12).fill(PANEL).stroke(Stroke::new(1.,LINE))).show(|ui|{
-        if let Method::Compact(info) = study.solved.method() {
-            compact_details(ui, info, study.solved.tree().spot().target_exploitability, &gap, reason, col);
-            return;
-        }
-        let (_,r)=ui.allocate_space(vec2(272.,132.));
-        let min=r.min;
-        heading(ui,min+vec2(0.,9.),"Solve details",18.,TEXT);
-        right(ui,r.right_top()+vec2(0.,9.),reason,14.,col);
-        let memory=if study.mib<0.01 { format!("{:.1} KiB",study.mib*1024.) } else {format!("{:.2} MiB",study.mib)};
-        label(ui,min+vec2(0.,42.),format!("{} iterations   ·   Est. {memory}",study.iterations),14.,TEXT);
-        paragraph(ui,r.with_min_y(r.top()+66.),format!("{gap}. This estimates how much a player can gain by adjusting to the other strategy. Smaller is closer to equilibrium."), MUTED);
-    });
-}
-
-fn compact_details(
-    ui: &mut Ui,
-    info: &wsolver::navigation::CompactInfo,
-    target: f32,
-    gap: &str,
-    reason: &str,
-    color: Color32,
-) {
-    let (_, r) = ui.allocate_space(vec2(350., 235.));
-    let schedule = super::model::schedule_name(info.schedule);
-    let pos = |y| r.min + vec2(0., y);
-    heading(
-        ui,
-        pos(9.),
-        format!("Compact solver · {schedule}"),
-        18.,
-        TEXT,
-    );
-    right(ui, r.right_top() + vec2(0., 9.), reason, 14., color);
-    let target = if !(0.001..1000.).contains(&target) {
-        format!("{target:.2e}")
-    } else {
-        target.to_string()
-    };
-    heading(
-        ui,
-        pos(42.),
-        format!("{gap}   ·   Target {target}%"),
-        15.,
-        color,
-    );
-    let progress = info.progress;
-    let unit = if progress.iterations == 1 {
-        "iteration"
-    } else {
-        "iterations"
-    };
-    let elapsed = if progress.seconds < 0.001 {
-        "<1 ms".to_owned()
-    } else {
-        format!("{:.3} s", progress.seconds)
-    };
-    label(
-        ui,
-        pos(67.),
-        format!(
-            "{} {unit}   ·   {elapsed} to checkpoint",
-            progress.iterations
-        ),
-        14.,
-        TEXT,
-    );
-    let sharing = match (info.requested, info.storage) {
-        (Mode::Physical, _) => "Kept separate as requested",
-        (Mode::Suits, Mode::Physical) => "Requested, none eligible",
-        (Mode::Suits, Mode::Suits) => "Requested and used",
-    };
-    let memory = |bytes| super::limits::memory(bytes as f64 / 1048576.);
-    for (i, (name, value)) in [
-        ("Suit sharing", sharing.to_owned()),
-        ("Training tables", memory(info.payload_bytes)),
-        (
-            "Tables without sharing",
-            memory(info.physical_payload_bytes),
-        ),
-        ("Solver estimate", memory(info.estimated_bytes)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let y = 104. + i as f32 * 28.;
-        label(ui, pos(y), name, 14., MUTED);
-        right(ui, pos2(r.right(), pos(y).y), value, 14., TEXT);
-    }
-    label(
-        ui,
-        pos(224.),
-        "Includes reports. The app can use more memory.",
-        14.,
-        MUTED,
-    );
 }
