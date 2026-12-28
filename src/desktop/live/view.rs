@@ -7,6 +7,8 @@ use crate::desktop::{
 use wsolver::postflop::Progress;
 
 pub(super) enum Action {
+    #[cfg(target_os = "macos")]
+    Save,
     Inspect,
     Pause,
     Resume,
@@ -121,7 +123,7 @@ impl Draft {
         let check = self.validate(setup, p);
         let (message, color) = match check {
             Ok(_) => (
-                "Continue replaces the result and ends its drill. To keep the answer, use Save spot and select Include solved results. Training stays in memory only.",
+                "Continue replaces the result and ends its drill. To keep the answer, use Save spot and select Include solved results.",
                 MUTED,
             ),
             Err(message) => (message, GOLD),
@@ -168,6 +170,10 @@ impl Analysis {
         }
         let area = ui.max_rect();
         ui.painter().rect_filled(area, 0, BG);
+        #[cfg(target_os = "macos")]
+        if matches!(self.phase, Phase::Restoring(_)) {
+            return progress::loading(ui).then_some(Action::Release);
+        }
         let card = Rect::from_center_size(
             area.center(),
             vec2(
@@ -196,6 +202,8 @@ impl Analysis {
             chips(target)
         };
         let (title, accent) = match self.phase {
+            #[cfg(target_os = "macos")]
+            Phase::Restoring(_) => unreachable!(),
             Phase::Running => ("Live analysis", MINT),
             Phase::Pausing => ("Pausing at the next check", GOLD),
             Phase::Paused => ("Analysis paused", GOLD),
@@ -262,10 +270,32 @@ impl Analysis {
             ) {
                 return Some(Action::Inspect);
             }
+            #[cfg(target_os = "macos")]
+            if self.can_save
+                && button(
+                    ui,
+                    rect(x + 202., y + 196., 150., 40.),
+                    "Save progress",
+                    None,
+                )
+            {
+                return Some(Action::Save);
+            }
+            #[cfg(target_os = "macos")]
+            let (left, hint) = if self.can_save {
+                (366., "Resume after quitting with the same app build.")
+            } else {
+                (204., progress::ELIGIBILITY)
+            };
+            #[cfg(not(target_os = "macos"))]
+            let (left, hint) = (
+                204.,
+                "Follow this Study line using the current strategy. No new solve.",
+            );
             paragraph(
                 ui,
-                rect(x + 204., y + 199., r.width() - 204., 44.),
-                "Follow this Study line using the current strategy. No new solve.",
+                rect(x + left, y + 199., r.width() - left, 51.),
+                hint,
                 MUTED,
             );
             return draft.draw(ui, lower.with_min_y(y + 266.), setup, sample.unwrap());
@@ -285,18 +315,28 @@ impl Analysis {
             if paused {
                 "The clock stays paused. Resume uses the remaining time. Discard frees the trainer and returns to your setup."
             } else {
-                "Pause keeps the training on this Mac. Cancel releases it. Study and Practice become available when a target or limit stops the solve."
+                "Pause keeps training in memory. Cancel releases it. Study and Practice become available when a target or limit stops the solve."
             },
             MUTED,
         );
-        label(
-            ui,
-            at(0., 311.),
-            "Editing, dealing, replacing the study or quitting releases live training.",
-            14.,
-            MUTED,
-        );
+        let hint = "Editing, dealing, replacing the study or quitting releases live training.";
+        #[cfg(target_os = "macos")]
+        let hint = if paused && self.can_save {
+            "Save progress to continue after quitting. This Mac and app build only."
+        } else if paused {
+            progress::ELIGIBILITY
+        } else {
+            hint
+        };
+        paragraph(ui, rect(x, y + 301., r.width(), 44.), hint, MUTED);
         let row = r.bottom() - 40.;
+        #[cfg(target_os = "macos")]
+        if paused
+            && self.can_save
+            && button(ui, rect(x + 218., row, 176., 40.), "Save progress", None)
+        {
+            return Some(Action::Save);
+        }
         if button(
             ui,
             rect(x, row, 146., 40.),
