@@ -320,6 +320,10 @@ impl Desk {
                 } else {
                     (format!("Live · {schedule} · In memory"), MINT)
                 })
+            } else if let State::Running { job, .. } = &self.state
+                && let Some(mib) = job.wide_mib
+            {
+                Some((format!("Wide · Stock · {mib} MiB this run"), MINT))
             } else if matches!(&self.state, State::Ready(s) if s.study.wide) {
                 let result = if missed { "Provisional" } else { "Target met" };
                 Some((

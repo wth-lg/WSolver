@@ -31,7 +31,7 @@ pub(super) struct Job {
     pub started: Instant,
     pub rx: Receiver<Result<Study, String>>,
     guarded: bool,
-    wide_mib: Option<usize>,
+    pub(super) wide_mib: Option<usize>,
     cancel: Arc<AtomicBool>,
     latest: Arc<Mutex<Stage>>,
 }
