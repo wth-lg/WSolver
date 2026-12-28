@@ -21,8 +21,11 @@ pub(super) fn percent(p: f64) -> String {
         "0%".into()
     } else if value < 0.000001 {
         format!("{value:.3e}%")
+    } else if p < 1. && value >= 99.99999995 {
+        ">99.9999999%".into()
     } else {
-        let s = format!("{value:.7}");
+        let digits = if value < 0.0001 { 9 } else { 7 };
+        let s = format!("{value:.digits$}");
         format!("{}%", s.trim_end_matches('0').trim_end_matches('.'))
     }
 }
