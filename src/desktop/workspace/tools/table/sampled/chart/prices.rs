@@ -49,18 +49,20 @@ fn note(row: &Row, v: &Conditional) -> String {
         gaps.push("earlier moves");
     }
     if v.actor_fallback > 0 {
-        gaps.push("this hand");
+        gaps.push(if row.training.dealt == 0 {
+            "this unseen hand"
+        } else if row.training.counterfactual == 0 {
+            "this hand (no opponent reach)"
+        } else {
+            "part of this hand class"
+        });
     }
     if v.suffix_fallback > 0 {
         gaps.push("later moves");
     }
-    if row.training.dealt == 0 {
-        "Unseen in training. Prices use uniform fallback, so no learned mix is shown.".into()
-    } else if row.training.counterfactual == 0 {
-        "Opponents never reached this hand in training. Prices use uniform fallback.".into()
-    } else if !gaps.is_empty() {
+    if !gaps.is_empty() {
         format!(
-            "Prices include uniform fallback for {}. Fully trained share {}.",
+            "Uniform fallback for {}. Fully trained share {}.",
             gaps.join(", "),
             play::percent(v.supported_share, true)
         )
@@ -205,7 +207,7 @@ pub(super) fn show(ui: &Ui, r: Rect, profile: &Profile, c: &Chart, row: &Row, co
     paragraph(
         ui,
         r.with_min_y(r.bottom() - 39.),
-        "Net is the average change from before posting. SE is the standard error from fresh hands and boards.",
+        "Net starts before posting. SE is the standard error from hands drawn by range and random boards.",
         MUTED,
     );
 }

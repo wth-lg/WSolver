@@ -92,8 +92,8 @@ pub(super) fn grid(
     }
     let report = &profile.report;
     let sample = format!(
-        "Fresh deals {}  ·  Training deals {}  ·  Seed {}",
-        c.interval.accepted, report.accepted, report.seed
+        "Fresh deals {}  ·  Training deals {}",
+        c.interval.accepted, report.accepted
     );
     label(ui, r.left_bottom() - vec2(0., 34.), sample, 14., TEXT);
     let info = format!(
