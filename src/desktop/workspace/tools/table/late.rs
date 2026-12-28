@@ -32,6 +32,7 @@ struct Study {
     prices: Arc<Prices>,
     practice: Screen<drill::Round>,
     flop: Screen<flop::Play>,
+    past: Vec<flop::Play>,
     selected: usize,
     spots: Vec<Spot>,
     node: usize,
@@ -68,6 +69,7 @@ impl Study {
             prices: Arc::new(prices),
             practice: Screen::First,
             flop: Screen::First,
+            past: Vec::new(),
             selected: 13,
         })
     }
@@ -158,6 +160,7 @@ impl Lesson {
             if study.show_flop(ui, row, area, gap, &mut self.focus) {
                 study.flop.stop();
                 study.flop = Screen::First;
+                study.past.clear();
                 self.page = Page::Chart;
                 self.focus = true;
                 ui.ctx().request_discard("Return to the preflop chart");
