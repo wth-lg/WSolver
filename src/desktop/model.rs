@@ -439,6 +439,13 @@ impl Setup {
     // Validate against the setup being saved, even when the selected line
     // also exists in a different solve. The readers never train.
     pub(super) fn snapshot(&self, solved: &Solved) -> Result<Vec<u8>, String> {
+        if matches!(solved.method(), Method::Compact(info) if info.estimated_bytes > (Limits::COMPACT_MIB as usize) << 20)
+        {
+            return Err(
+                "Wide results are session only. Uncheck Include solved results to save the setup."
+                    .into(),
+            );
+        }
         const MISMATCH: &str = "These results do not match the setup. Solve this spot again.";
         let tree = self.study_tree()?;
         tree.decision(&self.line).map_err(|_| LINE_UNAVAILABLE)?;
@@ -503,6 +510,7 @@ impl Study {
         Ok(Study {
             reopened,
             guarded: false,
+            wide: false,
             entry,
             board,
             decisions,
@@ -542,6 +550,7 @@ pub fn display_chips(value: f32) -> String {
 pub struct Study {
     pub reopened: bool,
     pub(super) guarded: bool,
+    pub(super) wide: bool,
     pub entry: usize,
     pub solved: Arc<Solved>,
     pub board: Vec<Card>,
