@@ -9,7 +9,7 @@ use std::{cmp::Ordering, sync::atomic::AtomicBool};
 pub struct PrizeEvaluator<'a> {
     pub(super) game: &'a Prepared<'a>,
     cache: Cache<'a>,
-    unit: f64,
+    scale: PrizeScale,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -148,14 +148,14 @@ impl Prepared<'_> {
         Ok(Some(PrizeEvaluator {
             game: self,
             cache,
-            unit,
+            scale: PrizeScale { unit },
         }))
     }
 }
 
 impl<'a> PrizeEvaluator<'a> {
-    pub(in crate::equity::omaha::postflop) fn into_cache(self) -> Cache<'a> {
-        self.cache
+    pub(in super::super) fn into_cache(self) -> (Cache<'a>, PrizeScale) {
+        (self.cache, self.scale)
     }
 
     /// Check the exact layout and ledger before reusing this evaluator with a
@@ -203,23 +203,11 @@ impl Utility for &PrizeEvaluator<'_> {
             .get(node.index(), order)
             .ok_or("Missing terminal price.")?[seat]
             .change;
-        let scaled = change / self.unit;
-        if change != 0. && !scaled.is_normal() {
-            return Err(
-                "A change is too small relative to the prize pool. Use a less extreme prize ladder.",
-            );
-        }
-        Ok(scaled)
+        self.scale.normalize(change)
     }
 
     fn weight(self, value: f64, reach: f64) -> Result<f64, &'static str> {
-        let weighted = value * reach;
-        if !weighted.is_normal() && value != 0. && reach != 0. {
-            return Err(
-                "A weighted prize is too small. Use less extreme deal or strategy weights.",
-            );
-        }
-        Ok(weighted)
+        self.scale.weight(value, reach)
     }
 
     fn gain(self, own: f64, prob: f64, delta: f64) -> Result<f64, &'static str> {
@@ -229,6 +217,38 @@ impl Utility for &PrizeEvaluator<'_> {
     }
 
     fn amount(self, value: f64, mass: f64) -> Result<f64, &'static str> {
+        self.scale.amount(value, mass)
+    }
+}
+
+// Keep the same binary scale for terminal expectations during replay.
+#[derive(Clone, Copy)]
+pub(in super::super) struct PrizeScale {
+    unit: f64,
+}
+
+impl PrizeScale {
+    pub(in super::super) fn normalize(self, change: f64) -> Result<f64, &'static str> {
+        let scaled = change / self.unit;
+        if change != 0. && !scaled.is_normal() {
+            return Err(
+                "A change is too small relative to the prize pool. Use a less extreme prize ladder.",
+            );
+        }
+        Ok(scaled)
+    }
+
+    pub(in super::super) fn weight(self, value: f64, reach: f64) -> Result<f64, &'static str> {
+        let weighted = value * reach;
+        if !weighted.is_normal() && value != 0. && reach != 0. {
+            return Err(
+                "A weighted prize is too small. Use less extreme deal or strategy weights.",
+            );
+        }
+        Ok(weighted)
+    }
+
+    pub(in super::super) fn amount(self, value: f64, mass: f64) -> Result<f64, &'static str> {
         // Divide by the scaled denominator when dividing by reach first
         // could lose a small change on a large ladder.
         let amount = if mass >= 1. && self.unit > 1. {

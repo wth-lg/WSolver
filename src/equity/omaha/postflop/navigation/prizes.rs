@@ -1,3 +1,4 @@
+use super::super::sweep::prizes::PrizeScale;
 use super::super::{PrizeHand, PrizeProgress, PrizeSolution, PrizeTrainOptions};
 use super::replay::{Sum, View};
 use super::{Betting, Holding, Layout, Limits, Position, Prepared, Step, UpdateOrder, deals};
@@ -65,6 +66,7 @@ pub struct PrizeExplorer {
     options: PrizeOptions,
     offsets: Vec<[u32; 3]>,
     prices: Vec<postflop::Seat>,
+    scale: PrizeScale,
 }
 
 impl PrizeExplorer {
@@ -94,7 +96,8 @@ impl PrizeExplorer {
         let Some(solution) = trained else {
             return Ok(None);
         };
-        let (offsets, prices) = evaluator.into_cache().into_parts();
+        let (cache, scale) = evaluator.into_cache();
+        let (offsets, prices) = cache.into_parts();
         let nodes = game.nodes;
         let local = game.indexes.map(|index| index.local);
         Ok(Some(Self {
@@ -108,6 +111,7 @@ impl PrizeExplorer {
             options,
             offsets,
             prices,
+            scale,
         }))
     }
 
@@ -179,30 +183,16 @@ impl PrizeExplorer {
                     let prize = self.changes(node.index(), order);
                     for seat in 0..2 {
                         net[seat].add(mass * ticks[seat] as f64);
-                        change[seat].add(weighted(prize[seat], mass, total)?);
+                        let scaled = self.scale.normalize(prize[seat])?;
+                        change[seat].add(self.scale.weight(scaled, mass)?);
                     }
                 }
                 let net = net.map(|v| v.total() / total);
-                let change = change.map(Sum::total);
+                let [oop, ip] = change.map(|s| self.scale.amount(s.total(), total));
+                let change = [oop?, ip?];
                 (PrizeNext::Showdown { net, change }, total)
             }
         };
         line.position(next, total)
     }
-}
-
-// A scaled mass times a large prize can overflow. Dividing mass by
-// total first can erase a rare outcome with a representable contribution.
-fn weighted(value: f64, mass: f64, total: f64) -> Result<f64, &'static str> {
-    let amount = if mass == total {
-        value
-    } else if total >= 1. && value.abs() > 1. {
-        mass / (total / value)
-    } else {
-        mass / total * value
-    };
-    if !amount.is_finite() || (amount == 0. && value != 0.) {
-        return Err("Rescale prizes or deal weights to represent the expected change.");
-    }
-    Ok(amount)
 }
