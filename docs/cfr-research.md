@@ -10,7 +10,8 @@ a big change in frequency can cost very little. For a raise where even the
 highest-value action changes, [check a rare river in Study](compare-cfr.md#check-method-in-study).
 
 A [60-spot follow-up](sap-study.md) tests how much weight to give a prediction
-and compares it with Stock and DCFR+.
+and compares it with Stock and DCFR+. The [adaptive study](adaptive-study.md)
+asks whether changing that weight as the solver learns saves time.
 
 ## What a small gap tells you
 

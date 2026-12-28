@@ -335,7 +335,7 @@ impl Dialog {
             });
         }
         if let Some(entry) = open {
-            self.start(ui.ctx(), "Reopening report…", true, move |stop| {
+            self.start(ui.ctx(), "Reading saved report…", true, move |stop| {
                 reopen(entry, stop)
             });
         }
