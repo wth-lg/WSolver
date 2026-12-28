@@ -6,6 +6,7 @@ mod live;
 mod model;
 mod paint;
 mod range;
+mod running;
 mod saved;
 mod sizing;
 mod solutions;
@@ -18,11 +19,7 @@ use eframe::egui::*;
 use model::Setup;
 use paint::*;
 use range::Seat;
-use std::{
-    sync::mpsc::{self, Receiver, TryRecvError},
-    thread,
-    time::{Duration, Instant},
-};
+use std::{sync::mpsc::TryRecvError, thread, time::Duration};
 use study::{Focus, Session};
 use workspace::Workspace;
 
@@ -45,9 +42,8 @@ enum State {
     Editing,
     Running {
         focus: Option<Focus>,
-        started: Instant,
         input: Box<Setup>,
-        rx: Receiver<Result<model::Study, String>>,
+        job: running::Job,
     },
     Failed(String),
     Ready(Box<Session>),
@@ -110,26 +106,21 @@ impl Desk {
     }
 
     fn solve(&mut self, ctx: &Context, focus: Option<Focus>) {
+        self.launch_solve(ctx, focus, false);
+    }
+
+    fn launch_solve(&mut self, ctx: &Context, focus: Option<Focus>, guarded: bool) {
         self.release_live();
         if let Err(message) = self.setup.check_size() {
             self.state = State::Failed(message);
             return;
         }
-        let (tx, rx) = mpsc::channel();
-        let drain = self.drain();
-        let input = self.setup.clone();
-        let ctx = ctx.clone();
+        let input = Box::new(self.setup.clone());
         self.state = State::Running {
             focus,
-            started: Instant::now(),
-            input: Box::new(input.clone()),
-            rx,
+            job: running::Job::start(ctx.clone(), (*input).clone(), guarded, self.drain()),
+            input,
         };
-        thread::spawn(move || {
-            drain();
-            let _ = tx.send(input.solve());
-            ctx.request_repaint();
-        });
     }
 
     fn poll(&mut self, ctx: &Context) {
@@ -147,13 +138,13 @@ impl Desk {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
         }
-        let State::Running {
-            rx, input, focus, ..
-        } = &self.state
-        else {
+        let State::Running { job, input, focus } = &self.state else {
             return;
         };
-        let result = match rx.try_recv() {
+        if **input != self.setup && input.limits.compact.is_some() {
+            job.cancel();
+        }
+        let result = match job.rx.try_recv() {
             Err(TryRecvError::Empty) => {
                 ctx.request_repaint_after(Duration::from_millis(100));
                 return;
@@ -163,7 +154,7 @@ impl Desk {
             }
             Ok(result) => result,
         };
-        self.state = if **input != self.setup {
+        self.state = if job.cancelled() || **input != self.setup {
             State::Editing
         } else {
             match result.and_then(|study| Session::from_solve(study, *focus, &input.line)) {
@@ -286,9 +277,15 @@ impl Desk {
                 menus.set_start(board.len() - 3);
             }
         }
-        if !busy && (edited || limits_changed) {
-            self.state = State::Editing;
-            self.release_live();
+        if edited || limits_changed {
+            if let State::Running { job, input, .. } = &self.state {
+                if input.limits.compact.is_some() {
+                    job.cancel();
+                }
+            } else {
+                self.state = State::Editing;
+                self.release_live();
+            }
         }
         let settings = rect(x, body.bottom() - 42., (w - 8.) / 2., 42.);
         let solve = settings.translate(vec2(settings.width() + 8., 0.));
@@ -429,14 +426,13 @@ impl Desk {
                 ),
                 Err(e) => ("Check your spot", e, CORAL),
             },
-            State::Running { started, input, .. } => {
+            State::Running { job, input, .. } => {
+                if let Some(method) = input.limits.compact {
+                    job.show(ui, main, input, method);
+                    return;
+                }
                 let message = if **input != self.setup {
                     "Settings changed. This result will be discarded. Solve again when the current job finishes.".into()
-                } else if input.limits.compact.is_some() {
-                    format!(
-                        "Compact solver · {} s limit including setup. Only a fully measured strategy can be shown.",
-                        input.limits.max_seconds
-                    )
                 } else {
                     format!(
                         "The solver checks its {}-second limit after each iteration. Setup and reporting can add time.",
@@ -447,7 +443,7 @@ impl Desk {
                     "Solving locally",
                     format!(
                         "{:.1} s elapsed   ·   {message}",
-                        started.elapsed().as_secs_f32()
+                        job.started.elapsed().as_secs_f32()
                     ),
                     MINT,
                 )
