@@ -2,7 +2,8 @@
 use super::super::{Record, Source, Table, annotations::*, filter};
 use super::recovery::Recovery;
 use crate::desktop::store;
-use serde::{Deserialize, Serialize};
+use crate::history::ohh;
+use serde::{Deserialize, Deserializer, Serialize};
 
 pub(super) const NAME_LIMIT: usize = 24;
 pub(super) const INVALID: &str = "Damaged or incompatible copy. Your open list is unchanged.";
@@ -13,17 +14,44 @@ pub(super) struct Snapshot {
     pub name: String,
     pub count: usize,
     pub(super) source: String,
-    // Existing copies are English. OHH binds every position, including duplicates,
-    // before restoring the view and its index-based annotations.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ohh_v1: Option<Vec<Option<[String; 3]>>>,
+    // The key selects the reader before it decides which export owns each ID.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_origins"
+    )]
+    ohh_v1: Option<Origins>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_origins"
+    )]
+    ohh_v2: Option<Origins>,
     tags: Vec<(String, String)>,
     marks: Vec<Row>,
     // Earlier copies contain only the source, tags and notes.
     view: Option<filter::View>,
 }
 
-fn origins(records: &[Record]) -> Vec<Option<[String; 3]>> {
+type Origins = Vec<Option<[String; 3]>>;
+
+// English copies omit both fields. A present field must contain an array.
+fn read_origins<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Origins>, D::Error> {
+    Origins::deserialize(d).map(Some)
+}
+
+// A single OHH hand without its reader key can look like one rejected English
+// row with a valid default bookmark. Never save or restore it as that row.
+fn unmarked_ohh(text: &str, records: &[Record]) -> bool {
+    matches!(records, [row] if row.id.is_none())
+        && text
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .starts_with('{')
+        && ohh::table_records(text).iter().any(|r| r.review.is_some())
+}
+
+fn origins(records: &[Record]) -> Origins {
     records
         .iter()
         .map(|r| {
@@ -61,6 +89,9 @@ impl Snapshot {
         if table.text.trim().is_empty() {
             return Err("Load a hand history before saving a copy.");
         }
+        if table.source == Source::Imported && unmarked_ohh(&table.text, &table.hands) {
+            return Err("Import this hand as Open Hand History before saving.");
+        }
         let book = &table.filter.marks;
         let mut tags = vec![];
         for tag in &book.tags {
@@ -92,7 +123,9 @@ impl Snapshot {
             name: name.into(),
             count: table.hands.len(),
             source: table.text.clone(),
-            ohh_v1: (table.source == Source::Ohh).then(|| origins(&table.hands)),
+            ohh_v1: table.legacy_ohh.then(|| origins(&table.hands)),
+            ohh_v2: (table.source == Source::Ohh && !table.legacy_ohh)
+                .then(|| origins(&table.hands)),
             tags,
             marks,
             view: Some(filter::View::capture(table)),
@@ -104,6 +137,11 @@ impl Snapshot {
         (valid(&s.name, NAME_LIMIT)
             && !s.source.trim().is_empty()
             && s.source.len() <= wsolver::MAX_INPUT_BYTES
+            && !(s.ohh_v1.is_some() && s.ohh_v2.is_some())
+            && s.ohh_v1
+                .as_ref()
+                .or(s.ohh_v2.as_ref())
+                .is_none_or(|ids| ids.len() == s.count)
             && s.tags.len() <= TAG_LIMIT
             && s.marks.len() <= s.count
             && s.view.as_ref().is_none_or(|v| v.valid(s.count))
@@ -117,7 +155,9 @@ impl Snapshot {
             |v| v.summary(self.count),
         );
         let detail = if self.ohh_v1.is_some() {
-            format!("OHH   ·   {detail}")
+            format!("OHH · 2 seats only · {detail}")
+        } else if self.ohh_v2.is_some() {
+            format!("OHH · {detail}")
         } else {
             detail
         };
@@ -125,15 +165,23 @@ impl Snapshot {
     }
 
     pub fn restore(self, table: &mut Table) -> Result<Option<Box<Recovery>>, &'static str> {
-        let source = if self.ohh_v1.is_some() {
+        let expected = self.ohh_v1.as_ref().or(self.ohh_v2.as_ref());
+        let source = if expected.is_some() {
             Source::Ohh
         } else {
             Source::Imported
         };
-        let records = source.records(&self.source);
-        if let Some(expected) = &self.ohh_v1
-            && (!records.iter().any(|r| r.review.is_some()) || *expected != origins(&records))
-        {
+        let legacy = self.ohh_v1.is_some();
+        let records = if legacy {
+            ohh::records(&self.source)
+        } else {
+            source.records(&self.source)
+        };
+        if let Some(expected) = expected {
+            if !records.iter().any(|r| r.review.is_some()) || *expected != origins(&records) {
+                return Err(INVALID);
+            }
+        } else if unmarked_ohh(&self.source, &records) {
             return Err(INVALID);
         }
         let Ok((filter, selected)) = self.validate(&records) else {
@@ -143,6 +191,7 @@ impl Snapshot {
             return Recovery::prepare(&self, records).map(Some);
         };
         table.install(source, self.source, records, filter);
+        table.legacy_ohh = legacy;
         if let Some(hit) = selected {
             table.select(hit);
         }
