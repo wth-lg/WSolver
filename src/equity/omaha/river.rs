@@ -17,8 +17,9 @@
 
 mod direct;
 mod train;
+mod wide;
 
-use super::{Combo, mask, range, ranks};
+use super::{Combo, mask, range, ranks, sweep};
 use crate::Stop;
 pub use crate::postflop::update::Schedule;
 use chop_solver::cards::{Card, parse_board};
@@ -28,6 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 use train::{Choice, Discount};
+use wide::Wide;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Spot<'a> {
@@ -180,6 +182,7 @@ fn sizes(spot: Spot<'_>) -> Result<Vec<f64>, String> {
 }
 
 struct Deal {
+    wide: bool,
     board: [Card; 5],
     hands: [Vec<Combo>; 2],
     blocked: Vec<Combo>,
@@ -208,17 +211,23 @@ fn prepare(spot: Spot<'_>, sizes: usize, iterations: u32) -> Result<Deal, String
     let left = read(a)?;
     let right = read(b)?;
     let candidates = left.len() * right.len();
-    if candidates > 65_536 {
-        return Err("limit is 65536 candidate pairs".into());
+    if candidates == 0 {
+        return Err("no legal pair of hands on this board".into());
     }
-    let sweeps = iterations + iterations.div_ceil(CHECK_EVERY);
-    let work = 2 * candidates as u64 * sizes as u64 * u64::from(sweeps);
-    if work > 200_000_000 {
-        return Err(format!(
-            "need up to {work} pair-size visits, limit is 200000000"
-        ));
+    let passes = u64::from(iterations + iterations.div_ceil(CHECK_EVERY));
+    let direct = 2 * candidates as u64 * sizes as u64 * passes;
+    let wide = candidates > 65_536 || direct > 200_000_000;
+    if wide {
+        let lanes = 1 + sizes * if spot.ip_only { 1 } else { 2 };
+        let work = 2 * (left.len() + right.len()) as u64 * lanes as u64 * passes;
+        if work > 200_000_000 {
+            return Err(format!(
+                "need up to {work} hand-action visits, limit is 200000000"
+            ));
+        }
     }
     Ok(Deal {
+        wide,
         board,
         hands: [left, right],
         blocked,
@@ -288,9 +297,10 @@ fn nodes(
 }
 
 /// Solve synchronously in a private pool of 1 to 64 workers. Limits are
-/// 1024 board-compatible combos per side, 65536 candidate pairs and 100000
-/// rounds. At most 200 million pair-size visits summed across
-/// both seats, all bet sizes, training rounds and gap checks.
+/// 1024 board-compatible combos per side and 100000 rounds. Use direct
+/// pairs up to 65536 candidates and 200 million pair-size visits. Wider
+/// games have a 200 million hand-action budget across both seat passes
+/// and gap checks, including checks, bets and calls.
 pub fn solve(spot: Spot<'_>, options: Options) -> Result<Solution, String> {
     run(spot, options, None)
 }
@@ -345,19 +355,49 @@ pub fn solve_controlled(
         if cancelled() {
             return Ok(None);
         }
-        let ranked = ranks::both(&deal.board, deal.hands.each_ref().map(Vec::as_slice));
+        let mut ranked = ranks::both(&deal.board, deal.hands.each_ref().map(Vec::as_slice));
+        if deal.wide {
+            let [left, right] = &mut ranked;
+            rayon::join(|| sweep::sort(left), || sweep::sort(right));
+        }
         let mut hands = [0, 1].map(|seat| {
             let sizes = if seat == 0 && spot.ip_only {
                 0
             } else {
                 bets.len()
             };
-            deal.hands[seat]
+            ranked[seat]
                 .iter()
-                .map(|&h| Hand::new(h, sizes))
+                .map(|r| Hand::new(r.hand, sizes))
                 .collect::<Vec<_>>()
         });
-        let direct = Direct::new(&mut hands, ranked)?;
+        enum Engine {
+            Direct(Direct),
+            Wide(Wide),
+        }
+        let (mut engine, matchups) = if deal.wide {
+            let Some(w) = Wide::new(&mut hands, ranked, cancel)? else {
+                return Ok(None);
+            };
+            let count = w.matchups;
+            (Engine::Wide(w), count)
+        } else {
+            let d = Direct::new(&mut hands, ranked)?;
+            let count = d.matchups;
+            (Engine::Direct(d), count)
+        };
+        let mut evaluate =
+            |seat: usize, hands: &[Vec<Hand>; 2], average: bool, out: &mut [Values]| {
+                match &mut engine {
+                    Engine::Direct(d) => {
+                        d.evaluate(seat, hands, &bets, average, out);
+                        true
+                    }
+                    Engine::Wide(w) => w
+                        .evaluate(seat, hands, &bets, average, out, cancel)
+                        .is_some(),
+                }
+            };
         let mut values = hands
             .each_ref()
             .map(|side| side.iter().map(|_| Values::default()).collect::<Vec<_>>());
@@ -369,7 +409,9 @@ pub fn solve_controlled(
             iterations += 1;
             let discount = Discount::at(iterations, options.max_iterations, control.schedule)?;
             for seat in 0..2 {
-                direct.evaluate(seat, &hands, &bets, false, &mut values[seat]);
+                if !evaluate(seat, &hands, false, &mut values[seat]) {
+                    return Ok(None);
+                }
                 for (h, v) in hands[seat].iter_mut().zip(&values[seat]) {
                     h.update(v, bets.len(), seat == 0, discount);
                 }
@@ -391,7 +433,9 @@ pub fn solve_controlled(
             let mut ev = [0.; 2];
             let mut best = [0.; 2];
             for seat in 0..2 {
-                direct.evaluate(seat, &hands, &bets, true, &mut values[seat]);
+                if !evaluate(seat, &hands, true, &mut values[seat]) {
+                    return Ok(None);
+                }
                 for (v, h) in values[seat].iter().zip(&hands[seat]) {
                     ev[seat] += h.prior * v.ev;
                     best[seat] += h.prior * v.best;
@@ -422,7 +466,7 @@ pub fn solve_controlled(
                 nodes: nodes(&hands, &values, &amounts, spot.pot),
                 iterations,
                 stopped,
-                matchups: direct.matchups,
+                matchups,
                 exploitability_pct,
                 gain_pct,
                 ev: ev.map(|x| x * spot.pot),
