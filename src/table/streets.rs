@@ -196,8 +196,8 @@ impl Tree {
         for (i, paid) in root.committed[..seats].iter_mut().enumerate() {
             *paid = game.ante + round.bets[i];
         }
-        let line = match entry {
-            Entry::Blinds => &[][..],
+        let line: &[_] = match entry {
+            Entry::Blinds => &[],
             Entry::AfterPreflop(line) => line,
             Entry::Button => &button::FOLDS,
         };
