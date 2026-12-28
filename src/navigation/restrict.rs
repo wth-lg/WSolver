@@ -1,4 +1,4 @@
-//! Public starting-street menus for analysis before training.
+//! Edit and train the exact public menus on the starting street.
 //!
 //! ```
 //! use wsolver::navigation::Tree;
@@ -10,6 +10,9 @@
 //! assert!(view.decision(&["check"])?.choice("bet:10").is_ok());
 //! # Ok::<(), String>(())
 //! ```
+
+mod solve;
+pub use solve::RestrictedSolution;
 
 use super::{Choice, Decision, Kind, MAX_DECISIONS, Next, Node, Tree};
 use crate::postflop::{self, Layout, sharing};
@@ -39,11 +42,26 @@ impl<'a> Removal<'a> {
 #[derive(Debug)]
 pub struct Restricted<'a> {
     layout: Layout,
+    projection: Projection<'a>,
     removed: Vec<Removal<'a>>,
+}
+
+// Bind the cut indices to the original input across weight preparation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Projection<'a> {
+    source: &'a crate::Spot,
+    cuts: Cuts,
+}
+
+impl<'a> Projection<'a> {
+    pub(crate) fn input(self) -> (&'a crate::Spot, Cuts) {
+        (self.source, self.cuts)
+    }
 }
 
 // Only Tree::restrict can construct a nonempty set. Slots identify the
 // original reply decisions, never a percentage or a projected column.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Cuts([bool; MAX_DECISIONS]);
 
 impl Cuts {
@@ -67,7 +85,7 @@ impl Tree {
 
     /// Compile a Compact f32 template without solving. The unrestricted
     /// tree must fit the ordinary decision and builder caps. An empty list
-    /// keeps the original layout. Solve the original tree for that case.
+    /// keeps the original layout. Only the original tree supports snapshots.
     /// Reject locks with edits, foreign trees (including clones), duplicates
     /// and any edit below a removed action, regardless of input order.
     pub fn restrict<'a>(&'a self, edits: &[Removal<'a>]) -> Result<Restricted<'a>, String> {
@@ -95,10 +113,18 @@ impl Tree {
                 return Err("duplicate removal".into());
             }
         }
-        let layout = Layout::project(self, Cuts(cut))?;
+        let projection = Projection {
+            source: &self.spot,
+            cuts: Cuts(cut),
+        };
+        let layout = Layout::project(self, projection.cuts)?;
         let mut removed = edits.to_vec();
         removed.sort_unstable_by_key(|r| (r.decision.index, r.choice.column));
-        Ok(Restricted { layout, removed })
+        Ok(Restricted {
+            layout,
+            projection,
+            removed,
+        })
     }
 
     // Trim only the temporary builder's action/child pairs. Navigation and
