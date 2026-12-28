@@ -359,8 +359,18 @@ impl Trainer {
         mode: Mode,
         cuts: Cuts,
     ) -> Result<(Preflight, Clock), String> {
+        Self::prepare_at(spot, cancel, mode, cuts, Instant::now())
+    }
+
+    fn prepare_at(
+        spot: Spot,
+        cancel: &AtomicBool,
+        mode: Mode,
+        cuts: Cuts,
+        start: Instant,
+    ) -> Result<(Preflight, Clock), String> {
         let clock = Clock {
-            start: Instant::now(),
+            start,
             limit: spot.max_seconds.unwrap_or(60.),
         };
         if !(clock.limit > 0. && clock.limit <= 3600.) {
