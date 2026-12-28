@@ -32,6 +32,7 @@ pub(super) struct Practice {
     line: String,
     seat: usize,
     behind: [u32; 2],
+    paid: [u32; 2],
     pot: u32,
     reach: f64,
     price: String,
@@ -54,7 +55,7 @@ fn sample(rows: &[Row], unit: f64) -> usize {
     rows.len() - 1 // rounding at the end of the last positive interval
 }
 
-fn price<N>(seat: usize, actions: &[(Action, f64)], pos: &Position<'_, N>) -> String {
+pub(super) fn price<N>(seat: usize, actions: &[(Action, f64)], pos: &Position<'_, N>) -> String {
     let Some(cost) = actions.iter().find_map(|&(a, _)| match a {
         Action::Call(n) => Some(n),
         _ => None,
@@ -79,6 +80,8 @@ fn price<N>(seat: usize, actions: &[(Action, f64)], pos: &Position<'_, N>) -> St
             "Raise"
         };
         format!("Call {cost} more  ·  {kind} to {total} total ({extra} now)")
+    } else if pos.behind[1 - seat] == 0 {
+        format!("Facing all-in  ·  Call {cost} more  ·  Pot after call {pot}")
     } else {
         format!("Call {cost} more  ·  {pot} chips in the pot after calling")
     }
@@ -115,6 +118,7 @@ impl Practice {
             line: view::line_text(line),
             seat,
             behind: pos.behind,
+            paid: pos.committed,
             pot: pos.pot,
             reach: pos.reach,
             price: price(seat, actions, pos),
@@ -321,6 +325,15 @@ impl Practice {
                 21.,
                 if i == 0 { GOLD } else { TEXT },
             );
+            if i > 0 {
+                label(
+                    ui,
+                    p + vec2(0., 49.),
+                    format!("{} paid", self.paid[i - 1]),
+                    14.,
+                    MUTED,
+                );
+            }
         }
         let line = if self.line.is_empty() {
             "First action of the street"
@@ -329,7 +342,7 @@ impl Practice {
         };
         paragraph(
             ui,
-            r.with_min_y(y + 54.).with_max_y(r.bottom() - 42.),
+            r.with_min_y(y + 69.).with_max_y(r.bottom() - 42.),
             line,
             TEXT,
         );
@@ -344,11 +357,13 @@ impl Practice {
                 format!(". {} with {}.", card_names(&f.hole), card_names(&f.board))
             });
             format!(
-                "Omaha practice. {street}. {mode}. Board: {}. Your hand, {who}: {}. Pot {} chips. OOP has {} left, IP has {} left. {line}. {rule}{selection}",
+                "Omaha practice. {street}. {mode}. Board: {}. Your hand, {who}: {}. Pot {} chips. OOP paid {} with {} left. IP paid {} with {} left. {line}. {rule}{selection}",
                 card_names(&self.board),
                 card_names(&row.cards),
                 self.pot,
+                self.paid[0],
                 self.behind[0],
+                self.paid[1],
                 self.behind[1]
             )
         });

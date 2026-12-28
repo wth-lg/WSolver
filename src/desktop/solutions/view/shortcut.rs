@@ -15,13 +15,35 @@ pub(in crate::desktop) struct Shortcut {
 }
 
 impl Shortcut {
-    pub fn new(ctx: &Context) -> Self {
+    pub fn new(ctx: &Context, paused: bool) -> Self {
         Self {
-            job: Some(Job::start(ctx, || {
+            job: Some(Job::start(ctx, move || {
                 let pin = Pin::load();
-                Ok(Loaded::Preview(pin, pin.preview().ok().map(Box::new)))
+                let entry = if paused {
+                    None
+                } else {
+                    pin.preview().ok().map(Box::new)
+                };
+                Ok(Loaded::Preview(pin, entry))
             })),
             ..Self::default()
+        }
+    }
+
+    pub fn pin_status(&self, saved: &SavedDrill) -> String {
+        if self.job.is_some() {
+            return "Checking pin…".into();
+        }
+        match self.pin {
+            Pin::Saved(slot, revision)
+                if slot == saved.slot && Some(revision) == saved.revision =>
+            {
+                "Same pin".into()
+            }
+            Pin::Saved(slot, _) if slot == saved.slot => "Pin changed".into(),
+            Pin::Saved(slot, _) => format!("Pin on {slot:02}"),
+            Pin::Empty => "Not pinned".into(),
+            Pin::Damaged => "Pin unavailable".into(),
         }
     }
 
