@@ -101,7 +101,7 @@ impl Panel {
         }
     }
 
-    pub fn show(&mut self, ctx: &Context, setup: &mut Setup, solving: bool) -> Change {
+    pub fn show(&mut self, ctx: &Context, setup: &mut Setup, blocked: Option<&str>) -> Change {
         self.poll(ctx);
         let Some(draft) = &mut self.draft else {
             return Change::None;
@@ -118,7 +118,7 @@ impl Panel {
             .backdrop_color(Color32::from_black_alpha(185))
             .show(ctx, |ui| {
                 let (_, area) = ui.allocate_space(vec2(720., 568.));
-                draft.draw(ui, area, solving, self.job.is_some())
+                draft.draw(ui, area, blocked, self.job.is_some())
             });
         if escape || modal.should_close() {
             self.dismiss();
@@ -215,7 +215,13 @@ impl Draft {
         Ok(limits)
     }
 
-    fn draw(&mut self, ui: &mut Ui, r: Rect, solving: bool, pending: bool) -> Option<Action> {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        blocked: Option<&str>,
+        pending: bool,
+    ) -> Option<Action> {
         let x = r.left();
         let y = r.top();
         heading(ui, pos2(x, y + 15.), "Solve settings", 24., TEXT);
@@ -351,13 +357,13 @@ impl Draft {
         let area = r
             .with_min_y(y + if compact { 362. } else { 316. })
             .with_max_y(r.bottom() - 52.);
-        let estimate = self.estimate_card(ui, area, &limits, solving, pending);
+        let estimate = self.estimate_card(ui, area, &limits, blocked, pending);
         let bottom = r.bottom() - 38.;
         label(
             ui,
             pos2(x, bottom + 19.),
-            if compact && !solving {
-                "Start live replaces the result and keeps your line."
+            if compact && blocked.is_none() {
+                "Start live replaces the result and ends its drill."
             } else {
                 "Applying changes clears the answer and keeps your line."
             },
@@ -375,7 +381,7 @@ impl Draft {
         let apply = rect(r.right() - 112., bottom, 112., 38.);
         if let Ok(settings) = limits {
             if compact
-                && !solving
+                && blocked.is_none()
                 && button(
                     ui,
                     rect(r.right() - 350., bottom, 112., 38.),
@@ -408,7 +414,7 @@ impl Draft {
         ui: &Ui,
         area: Rect,
         limits: &Result<Limits, String>,
-        solving: bool,
+        blocked: Option<&str>,
         pending: bool,
     ) -> bool {
         ui.painter().rect_filled(area, 12, WELL);
@@ -439,7 +445,7 @@ impl Draft {
                 paragraph(
                     ui,
                     right.with_min_y(right.top() + 27.),
-                    "Pause and refine in memory. Live mode budgets an extra set of results within the limit. Apply for a regular solve.",
+                    blocked.unwrap_or("Pause and refine in memory. The limit includes extra result rows. The app can use more. Apply for a regular solve."),
                     MUTED,
                 );
                 label(
@@ -460,7 +466,7 @@ impl Draft {
             return false;
         }
         let calculate = rect(inner.right() - 120., inner.top(), 120., 34.);
-        let can_run = limits.is_ok() && !pending && !solving;
+        let can_run = limits.is_ok() && !pending && blocked.is_none();
         let requested = can_run && button(ui, calculate, "Estimate", None);
         if !can_run {
             ui.painter().text(
@@ -487,8 +493,8 @@ impl Draft {
                     17.,
                     TEXT,
                 );
-                let message = if solving {
-                    "Wait for the current solve to finish before estimating."
+                let message = if let Some(reason) = blocked {
+                    reason
                 } else if matches!(self.preview, Preview::Waiting) {
                     "Counting nodes and sizing the tables on this Mac…"
                 } else if pending {

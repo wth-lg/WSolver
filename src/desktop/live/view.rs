@@ -2,14 +2,14 @@ use super::*;
 use crate::desktop::{
     field,
     limits::memory,
-    model::{Compact, schedule_name},
+    model::{Compact, chips, schedule_name},
 };
 use wsolver::postflop::Progress;
 
 pub(super) enum Action {
     Pause,
     Resume,
-    Continue(String, u32),
+    Continue(f32, u32),
     Back,
     Release,
 }
@@ -42,9 +42,9 @@ impl Draft {
         let cap = setup.limits.max_iterations;
         Self {
             goal: if p.exploitability_pct <= f64::from(goal) {
-                ((p.exploitability_pct / 2.) as f32).to_string()
+                chips((p.exploitability_pct / 2.) as f32)
             } else {
-                setup.target.clone()
+                chips(goal)
             },
             cap: if p.iterations == cap && !fixed(setup) {
                 (cap * 2).min(100_000)
@@ -55,12 +55,13 @@ impl Draft {
         }
     }
 
-    fn validate(&self, setup: &Setup, p: Progress) -> Result<u32, &'static str> {
+    fn validate(&self, setup: &Setup, p: Progress) -> Result<(f32, u32), &'static str> {
         let original = setup.limits.max_iterations;
-        if fixed(setup) && p.iterations == original {
-            return Err(
-                "All planned rounds ran. End live and start a fresh solve for more rounds.",
-            );
+        if p.exploitability_pct <= 0. {
+            return Err("There is no smaller positive target. End live to release training.");
+        }
+        if p.iterations == 100_000 || fixed(setup) && p.iterations == original {
+            return Err("This run has reached its round limit. End live to release training.");
         }
         let cap = self
             .cap
@@ -72,12 +73,9 @@ impl Draft {
         let goal = self.goal.trim().parse::<f32>().ok().filter(|&n| {
             n > 0. && n <= setup.goal().unwrap() && f64::from(n) < p.exploitability_pct
         });
-        if goal.is_none() {
-            return Err(
-                "Use a positive target below the measured gap, no higher than the original goal.",
-            );
-        }
-        Ok(cap)
+        let goal =
+            goal.ok_or("Choose a positive target below the gap, no higher than the last target.")?;
+        Ok((goal, cap))
     }
 
     fn draw(&mut self, ui: &mut Ui, r: Rect, setup: &Setup, p: Progress) -> Option<Action> {
@@ -86,7 +84,7 @@ impl Draft {
         field(
             ui,
             rect(x, y + 24., 188., 38.),
-            "Target gap (%)",
+            "New target (%)",
             &mut self.goal,
             false,
         );
@@ -101,7 +99,7 @@ impl Draft {
             paragraph(
                 ui,
                 rect(x + 208., y + 27., r.width() - 208., 40.),
-                "HS uses the planned round count from the start. Changing it requires a fresh solve.",
+                "HS uses this limit from round one. More rounds need a new solve. Time left carries over.",
                 MUTED,
             );
         } else {
@@ -115,19 +113,26 @@ impl Draft {
             paragraph(
                 ui,
                 rect(x + 414., y + 23., r.width() - 414., 45.),
-                "The time limit stays the same.",
+                "Time left carries over.",
                 MUTED,
             );
         }
         let check = self.validate(setup, p);
         let (message, color) = match check {
             Ok(_) => (
-                "Continuing replaces this result and ends its drill. Save it first to keep a copy. Ending live frees the trainer and keeps this result open.",
+                "Continue replaces the result and ends its drill. To keep the answer, use Save spot and select Include solved results. Training stays in memory only.",
                 MUTED,
             ),
             Err(message) => (message, GOLD),
         };
-        paragraph(ui, rect(x, y + 80., r.width(), 56.), message, color);
+        paragraph(ui, rect(x, y + 74., r.width(), 52.), message, color);
+        label(
+            ui,
+            pos2(x, y + 128.),
+            "End live keeps the result. Editing, dealing or quitting also ends live training.",
+            14.,
+            MUTED,
+        );
         let bottom = r.bottom() - 40.;
         if button(ui, rect(x, bottom, 118., 40.), "End live", None) {
             return Some(Action::Release);
@@ -141,7 +146,7 @@ impl Draft {
         {
             return Some(Action::Back);
         }
-        if let Ok(cap) = check
+        if let Ok((goal, cap)) = check
             && button(
                 ui,
                 rect(r.right() - 144., bottom, 144., 40.),
@@ -149,7 +154,7 @@ impl Draft {
                 Some(MINT),
             )
         {
-            return Some(Action::Continue(self.goal.trim().to_owned(), cap));
+            return Some(Action::Continue(goal, cap));
         }
         None
     }
@@ -170,7 +175,12 @@ impl Analysis {
         let cap = setup.limits.max_iterations;
         let now = sample.map_or(0, |p| p.iterations);
         let active = sample.map_or(0., |p| p.seconds).max(self.active);
-        let goal = percent(f64::from(setup.goal().unwrap()));
+        let target = setup.goal().unwrap();
+        let goal = if target >= 1000. {
+            format!("{target:e}")
+        } else {
+            chips(target)
+        };
         let (title, accent) = match self.phase {
             Phase::Running => ("Live analysis", MINT),
             Phase::Pausing => ("Pausing at the next check", GOLD),
@@ -185,17 +195,18 @@ impl Analysis {
             16.,
             accent,
         );
-        label(
-            ui,
-            at(0., 48.),
-            format!(
-                "{}   ·   Target {goal}   ·   {} s total",
-                setup.board.split_whitespace().collect::<Vec<_>>().join(" "),
-                setup.limits.max_seconds
-            ),
-            15.,
-            MUTED,
+        let board = setup.board.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut detail = format!(
+            "{board}   ·   Target {goal}%   ·   {} s total",
+            setup.limits.max_seconds
         );
+        if self.bytes > 0 {
+            detail.push_str(&format!(
+                "   ·   Est. peak {}",
+                memory(self.bytes as f64 / 1048576.)
+            ));
+        }
+        label(ui, at(0., 48.), detail, 14., MUTED);
         ui.painter()
             .rect_filled(rect(x, y + 78., r.width(), 98.), 10, WELL);
         for (i, (name, value)) in [
@@ -204,7 +215,14 @@ impl Analysis {
                 "Measured gap",
                 sample.map_or_else(|| "Waiting…".into(), |p| percent(p.exploitability_pct)),
             ),
-            ("Active time", format!("{active:.2} s")),
+            (
+                "Active time",
+                if active < 0.001 && active > 0. {
+                    "<1 ms".into()
+                } else {
+                    format!("{active:.3} s")
+                },
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -226,14 +244,11 @@ impl Analysis {
         }
         let paused = matches!(self.phase, Phase::Paused);
         let note = if paused {
-            format!(
-                "Training is held in memory. Reserved peak {}.",
-                memory(self.bytes as f64 / 1048576.)
-            )
+            "Training is held in memory."
         } else if sample.is_none() {
-            "Preparing the spot and checking memory…".into()
+            "Preparing the spot and checking memory…"
         } else {
-            "Progress updates after complete strategy checks.".into()
+            "Progress updates after complete strategy checks."
         };
         heading(ui, at(0., 216.), note, 16., TEXT);
         paragraph(

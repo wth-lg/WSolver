@@ -220,11 +220,21 @@ impl Desk {
             self.editor = None;
         }
         let applied = sizing::show(ui.ctx(), &mut self.sizing, &mut self.setup);
-        let limits_changed = match self.limits.show(
-            ui.ctx(),
-            &mut self.setup,
-            busy || self.report.is_some() || self.live.is_some() || self.retiring.is_some(),
-        ) {
+        // A dismissed What if? or Check method can still be finishing a pass.
+        let draining = self.report.is_some()
+            || self.retiring.is_some()
+            || ui.data(|data| {
+                data.get_temp::<std::sync::Weak<()>>(Id::unique("What if worker"))
+                    .is_some_and(|job| job.strong_count() > 0)
+            });
+        let blocked = if self.live.is_some() {
+            Some("Use Refine live to continue or end training. Applying changes releases it.")
+        } else if busy || draining {
+            Some("Wait for the current job to finish.")
+        } else {
+            None
+        };
+        let limits_changed = match self.limits.show(ui.ctx(), &mut self.setup, blocked) {
             limits::Change::None => false,
             limits::Change::Applied => true,
             limits::Change::Live => {
@@ -276,7 +286,11 @@ impl Desk {
         let summary = if let Some(compact) = limits.compact {
             let schedule = model::schedule_name(compact.schedule());
             if self.live.is_some() {
-                Some((format!("Live · {schedule} · In memory"), MINT))
+                Some(if missed {
+                    (format!("Live · {schedule} · Provisional"), GOLD)
+                } else {
+                    (format!("Live · {schedule} · In memory"), MINT)
+                })
             } else if missed {
                 Some((format!("Compact · {schedule} · Provisional"), GOLD))
             } else {
@@ -318,7 +332,9 @@ impl Desk {
                 MINT,
             );
         } else if let Some(live) = &mut self.live {
-            if button(ui, solve, "Refine live", Some(MINT)) {
+            if draining {
+                right(ui, solve.right_center(), "Finishing job…", 14., MUTED);
+            } else if button(ui, solve, "Refine live", Some(MINT)) {
                 live.refine(&self.setup);
                 ui.ctx().request_discard("Review live limits");
             }

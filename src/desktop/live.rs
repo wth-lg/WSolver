@@ -57,6 +57,8 @@ impl Desk {
         let result = self
             .setup
             .check_size()
+            .and_then(|_| self.setup.cards())
+            .and_then(|_| self.setup.goal())
             .and_then(|_| Worker::start(self.setup.clone(), self.drain()));
         match result {
             Ok(worker) => {
@@ -128,7 +130,7 @@ impl Desk {
             }
             Some(Action::Resume) => self.advance_live(),
             Some(Action::Continue(goal, cap)) => {
-                self.setup.target = goal;
+                self.setup.target = super::model::chips(goal);
                 self.setup.limits.max_iterations = cap;
                 self.advance_live();
             }
