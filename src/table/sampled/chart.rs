@@ -74,6 +74,8 @@ pub struct Row {
     /// Number of input combos with positive counterfactual training coverage.
     pub trained: usize,
     /// Training counts at this decision, summed over the row's combos.
+    /// Inspect individual combos to distinguish unobserved cards (dealt = 0)
+    /// from cards seen only with zero opponent reach (counterfactual = 0).
     pub training: Coverage,
     /// Accepted chart deals with these cards, before public action weighting.
     /// Zero cannot distinguish a blocked combo from a sampling miss.
@@ -318,4 +320,58 @@ pub(super) fn budget(target: Node<'_>, options: Options, hands: u64) -> (u64, u6
         u64::from(options.proposals) * per_deal + rows * 64,
         bytes as u64 + rows * per_row as u64,
     )
+}
+
+#[test]
+fn unseen_and_off_path_hands_do_not_get_a_price() -> Result<(), String> {
+    use crate::table::{Game, Menu, sampled};
+    let tree = Tree::new(
+        &Game {
+            stacks: vec![10; 2],
+            button: 0,
+            small_blind: 1,
+            big_blind: 2,
+            ante: 0,
+            raises: vec![Menu {
+                to: vec![],
+                all_in: true,
+            }],
+            allow_limps: false,
+        },
+        5,
+    )?;
+    let stop = AtomicBool::new(false);
+    let train = sampled::Options {
+        batches: 1,
+        batch_size: 1,
+        ..Default::default()
+    };
+    let mut p = sampled::solve(&tree, &["AcAh", "KcKs,9s9d"], train, &stop)?.unwrap();
+    let node = tree.replay(&[(0, Action::RaiseTo(10))])?.index();
+    let chart = |p: &Report, proposals| {
+        let options = Options {
+            proposals,
+            ..Default::default()
+        };
+        p.chart(&tree, node, options, &stop).unwrap().unwrap()
+    };
+    let measured = chart(&p, 128);
+    assert_eq!(measured.total.trained, 1);
+    let reply = measured.total.conditional.unwrap();
+    assert!(reply.mix.is_none() && reply.actor_fallback > 0);
+    assert_eq!(reply.values[0].ticks, -2.);
+    let single = chart(&p, 1);
+    assert!(
+        single
+            .combos
+            .iter()
+            .any(|h| h.row.dealt == 0 && h.row.conditional.is_none())
+    );
+
+    // The trainer starts with positive mass on every action. Model an exact zero here.
+    p.decisions[0].hands[0].strategy = vec![1., 0.];
+    p.identity = p.identity_for(&tree);
+    let off = chart(&p, 128);
+    assert!(off.total.dealt > 0 && off.total.reached == 0 && off.total.conditional.is_none());
+    Ok(())
 }

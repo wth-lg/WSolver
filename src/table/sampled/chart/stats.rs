@@ -34,7 +34,7 @@ impl Conditional {
             });
         }
         let (i, j) = (a.max(b), a.min(b));
-        let mut pair = self.differences[i * (i - 1) / 2 + j];
+        let mut pair = *self.differences.get(i * (i - 1) / 2 + j)?;
         if a < b {
             pair.ticks = -pair.ticks;
         }

@@ -79,7 +79,10 @@ impl<'a> Plan<'a> {
                 let target = tree.node(node).expect("checked chart decision");
                 let hands = ranges[target.actor().unwrap()].len() as u64;
                 let (work, bytes) = chart::budget(target, o, hands);
-                (work + cells + rows + n, bytes + n * size_of::<usize>() as u64)
+                (
+                    work + cells + rows + n,
+                    bytes + n * size_of::<usize>() as u64,
+                )
             }
             Task::Evaluate(o) => {
                 let hands = ranges.iter().map(|r| r.len() as u64).sum::<u64>();
