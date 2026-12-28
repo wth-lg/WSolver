@@ -1,6 +1,7 @@
 use super::*;
 
-const SEARCH_LIMIT: usize = 96;
+pub(super) const SEARCH_LIMIT: usize = 96;
+pub(super) const MAX_STEPS: usize = 4;
 const STEPS: [Step; 6] = [
     Step::Check,
     Step::Bet,
@@ -189,7 +190,7 @@ impl Scope {
 }
 
 impl Criteria {
-    fn labels(&self) -> Vec<String> {
+    pub(super) fn labels(&self) -> Vec<String> {
         let mut tags = vec![];
         match self.records {
             Records::All => {}
@@ -327,7 +328,7 @@ impl Criteria {
             for (i, s) in STEPS.into_iter().enumerate() {
                 let name = s.name();
                 let b = rect(x + i as f32 * step, y + 255., step - 6., 34.);
-                if self.line.len() == 4 {
+                if self.line.len() == MAX_STEPS {
                     ui.painter()
                         .text(b.center(), Align2::CENTER_CENTER, name, bold(14.), MUTED);
                 } else if button(ui, b, name, None) {

@@ -1,6 +1,10 @@
 //! Combine the player's marks with public actions and their own dealt cards.
 mod controls;
 mod dates;
+mod saved;
+
+pub(super) use saved::View;
+use serde::{Deserialize, Serialize};
 
 pub(super) use dates::Span;
 
@@ -9,7 +13,7 @@ use chop_solver::cards::{card_name, rank, rank_char, suit};
 use history::{Action, Kind};
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 enum Records {
     #[default]
     All,
@@ -17,7 +21,7 @@ enum Records {
     Duplicates,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum Step {
     Check,
     Bet,
@@ -42,7 +46,7 @@ impl Step {
     }
 }
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 enum Scope {
     #[default]
     Any,
@@ -69,7 +73,8 @@ impl Scope {
     }
 }
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Criteria {
     records: Records,
     scope: Scope,

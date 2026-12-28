@@ -1,5 +1,5 @@
-//! Serialize only the original text, private marks and copy metadata.
-use super::super::{Record, Table, annotations::*, history};
+//! Keep the full source so clearing filters and duplicate ownership survive a restart.
+use super::super::{Source, Table, annotations::*, filter, history};
 use crate::desktop::store;
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,8 @@ pub(super) struct Snapshot {
     source: String,
     tags: Vec<(String, String)>,
     marks: Vec<Row>,
+    // Earlier copies contain only the source, tags and notes.
+    view: Option<filter::View>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -73,6 +75,7 @@ impl Snapshot {
             source: table.text.clone(),
             tags,
             marks,
+            view: Some(filter::View::capture(table)),
         })
     }
 
@@ -83,11 +86,20 @@ impl Snapshot {
             && s.source.len() <= wsolver::MAX_INPUT_BYTES
             && s.tags.len() <= TAG_LIMIT
             && s.marks.len() <= s.count
+            && s.view.as_ref().is_none_or(|v| v.valid(s.count))
             && (1..=s.source.len()).contains(&s.count))
         .then_some(s)
     }
 
-    pub fn restore(self) -> Result<(String, Vec<Record>, Book), &'static str> {
+    pub fn preview(self) -> (String, String) {
+        let detail = self.view.map_or_else(
+            || super::record_count(self.count),
+            |v| v.summary(self.count),
+        );
+        (self.name, detail)
+    }
+
+    pub fn restore(self, table: &mut Table) -> Result<(), &'static str> {
         let records = history::replay(&self.source);
         if records.len() != self.count {
             return Err(INVALID);
@@ -152,6 +164,17 @@ impl Snapshot {
         if used[..book.tags.len()].contains(&false) {
             return Err(INVALID);
         }
-        Ok((self.source, records, book))
+        let (filter, selected) = if let Some(view) = self.view {
+            view.restore(&records, book).ok_or(INVALID)?
+        } else {
+            let mut filter = filter::Filter::load(&records);
+            filter.marks = book;
+            (filter, None)
+        };
+        table.install(Source::Imported, self.source, records, filter);
+        if let Some(hit) = selected {
+            table.select(hit);
+        }
+        Ok(())
     }
 }

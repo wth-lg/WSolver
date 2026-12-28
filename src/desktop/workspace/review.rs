@@ -346,13 +346,7 @@ impl Table {
                 };
                 let day = item.played.as_ref().map_or_else(
                     || "Undated".to_owned(),
-                    |p| {
-                        format!(
-                            "{}  ·  {}",
-                            p.day,
-                            p.zone.as_deref().unwrap_or("zone unknown")
-                        )
-                    },
+                    |p| format!("{}  ·  {}", p.day, p.zone.as_deref().unwrap_or("no zone")),
                 );
                 let hint = format!("{hint} · {day}");
                 b.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &hint));
@@ -457,17 +451,24 @@ impl Table {
             let f = &self.filter;
             fit(
                 ui,
-                rect(x, y + 82., r.width(), 21.),
+                rect(x, y + 77., r.width(), 19.),
                 &format!("{} undated  ·  {} outside", f.undated, f.outside),
                 13.,
                 MUTED,
             );
             fit(
                 ui,
-                rect(x, y + 104., r.width(), 21.),
+                rect(x, y + 96., r.width(), 19.),
                 &format!("{} rejected in this view", f.rejected),
                 13.,
                 MUTED,
+            );
+            fit(
+                ui,
+                rect(x, y + 115., r.width(), 19.),
+                "Keep via Saved copies",
+                13.,
+                TEXT,
             );
         } else {
             paragraph(
