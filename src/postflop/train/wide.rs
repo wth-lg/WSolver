@@ -6,7 +6,6 @@ use std::{
 };
 
 const MIB: usize = 1 << 20;
-const MAX_MIB: usize = 6144;
 
 /// A single physical f32 Stock flop with reports. Planning reserves no workers
 /// or learned arrays. Only [Self::run] can spend a separate memory allowance.
@@ -35,9 +34,10 @@ impl Tree {
             prepared,
             quote,
         };
-        if plan.minimum_mib() > MAX_MIB {
+        let max = WideStockPlan::MAX_MIB;
+        if plan.minimum_mib() > max {
             return Err(format!(
-                "wide Stock with reports needs {} MiB, above the {MAX_MIB} MiB limit",
+                "wide Stock with reports needs {} MiB, above the {max} MiB limit",
                 plan.minimum_mib()
             ));
         }
@@ -46,6 +46,9 @@ impl Tree {
 }
 
 impl WideStockPlan {
+    /// Ceiling for one explicit allowance including reports. The spot keeps its own limit.
+    pub const MAX_MIB: usize = 8192;
+
     /// Original input and legal actions, including the reusable spot budget.
     pub fn tree(&self) -> &Tree {
         &self.tree
@@ -65,7 +68,7 @@ impl WideStockPlan {
         self.tree.spot().max_seconds.unwrap_or(60.)
     }
 
-    /// Run off the UI thread with an explicit logical budget up to 6144 MiB.
+    /// Run off the UI thread with an explicit logical budget up to [Self::MAX_MIB].
     /// Only one wide run can be active in this process. Uses the complete
     /// checkpoints and cancellation rules of [Tree::solve_compact_guarded].
     /// The allowance expires here. Results above the original spot budget
@@ -88,9 +91,10 @@ impl WideStockPlan {
         if bytes != self.quote.with_reports_bytes {
             return Err("wide Stock report estimate changed".into());
         }
-        if !(self.minimum_mib()..=MAX_MIB).contains(&limit_mib) {
+        let max = Self::MAX_MIB;
+        if !(self.minimum_mib()..=max).contains(&limit_mib) {
             return Err(format!(
-                "wide Stock with reports needs a limit of {} to {MAX_MIB} MiB",
+                "wide Stock with reports needs a limit of {} to {max} MiB",
                 self.minimum_mib()
             ));
         }
