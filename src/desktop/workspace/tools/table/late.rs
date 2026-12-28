@@ -1,6 +1,8 @@
 //! A guided entrance to the six-handed late position preset.
 mod chart;
 mod setup;
+mod spots;
+use spots::Spot;
 
 use super::Screen;
 use crate::desktop::paint::*;
@@ -25,10 +27,12 @@ struct Study {
     policy: Profile,
     prices: Prices,
     selected: usize,
+    spots: Vec<Spot>,
+    node: usize,
 }
 
 impl Study {
-    fn solve(cancel: &AtomicBool) -> Result<Self, String> {
+    fn solve(cancel: &AtomicBool, seat: usize) -> Result<Self, String> {
         let policy = late::train(
             late::Options {
                 batches: 1024,
@@ -49,16 +53,19 @@ impl Study {
                 cancel,
             )?
             .ok_or("Pricing stopped.")?;
+        let node = Self::shortcut(&policy, seat);
         Ok(Self {
+            spots: Spot::list(&policy),
+            node,
             policy,
             prices,
             selected: 13,
         })
     }
 
-    fn node(&self, seat: usize) -> usize {
+    fn shortcut(policy: &Profile, seat: usize) -> usize {
         let line = [(3, Action::RaiseTo(10)), (4, Action::Fold)];
-        self.policy.tree().replay(&line[..seat]).unwrap().index()
+        policy.tree().replay(&line[..seat]).unwrap().index()
     }
 }
 
@@ -68,6 +75,7 @@ pub(super) struct Lesson {
     seat: usize,
     result: Screen<Study>,
     setup: bool,
+    overview: bool,
 }
 
 impl Drop for Lesson {
@@ -99,13 +107,31 @@ impl Lesson {
         if focus {
             self.focus = false;
         }
-        heading(
-            ui,
-            row.left_center(),
-            if intro { "Choose a seat" } else { "View as" },
-            18.,
-            TEXT,
-        );
+        if intro {
+            heading(ui, row.left_center(), "Choose a seat", 18., TEXT);
+        } else if let Screen::Ready(study) = &mut self.result {
+            if self.overview {
+                let back = ui.is_enabled()
+                    && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+                    && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+                if let Some(node) = study
+                    .overview(ui, row, area, gap, focus)
+                    .or_else(|| back.then_some(study.node))
+                {
+                    self.overview = false;
+                    study.node = node;
+                    self.focus = true;
+                    ui.ctx().request_discard("Show this decision");
+                }
+                return;
+            }
+            if button(ui, row.with_max_x(row.left() + 134.), "All 14 spots", None) {
+                self.overview = true;
+                self.focus = true;
+                ui.ctx().request_discard("List decisions");
+                return;
+            }
+        }
         for (i, &name) in SEATS.iter().enumerate() {
             let b = rect(
                 row.left() + 153. + i as f32 * 118.,
@@ -116,8 +142,16 @@ impl Lesson {
             if focus && intro && i == self.seat {
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(name)));
             }
-            if button(ui, b, name, (i == self.seat).then_some(BLUE)) {
+            let selected = match &self.result {
+                Screen::Ready(study) if !intro => study.node == Study::shortcut(&study.policy, i),
+                _ => i == self.seat,
+            };
+            if button(ui, b, name, selected.then_some(BLUE)) {
                 self.seat = i;
+                if !intro && let Screen::Ready(study) = &mut self.result {
+                    study.node = Study::shortcut(&study.policy, i);
+                    self.focus = true;
+                }
                 ui.ctx().request_discard("Selected seat");
             }
         }
@@ -139,34 +173,28 @@ impl Lesson {
             if setup::start(ui, area, gap, &mut self.seat, ready, error) {
                 self.setup = false;
                 self.focus = true;
-                if !ready {
-                    self.result = Screen::launch(Study::solve);
+                let seat = self.seat;
+                if let Screen::Ready(study) = &mut self.result {
+                    if study.current().seat != seat {
+                        study.node = Study::shortcut(&study.policy, seat);
+                    }
+                } else {
+                    self.result = Screen::launch(move |flag| Study::solve(flag, seat));
                 }
                 ui.ctx().request_discard("Open the button and blinds chart");
             }
         } else if let Screen::Ready(study) = &mut self.result {
             if button(ui, row.with_min_x(row.right() - 132.), "How it works", None) {
                 self.setup = true;
+                self.seat = study.current().seat;
                 self.focus = true;
                 ui.ctx().request_discard("Show the six-seat table");
                 return;
             }
-            let node = study.node(self.seat);
-            let chart = study.prices.chart(node).unwrap();
-            let pot = study
-                .policy
-                .tree()
-                .node(node)
-                .unwrap()
-                .committed()
-                .iter()
-                .sum::<u32>() as f64
-                / 4.;
-            let reach = chart.total.weight / f64::from(chart.total.dealt);
-            let context = format!(
-                "Pot {pot} bb   ·   {:.1}% of deals reach this spot",
-                100. * reach
-            );
+            let spot = study.current();
+            let chart = study.prices.chart(spot.node).unwrap();
+            let reach = chart::rate(chart.total.weight / f64::from(chart.total.dealt));
+            let context = format!("Pot {} bb   ·   {reach} of deals", spot.pot);
             let pos = row.right_center() - vec2(157., 0.);
             right(ui, pos, &context, 15., MUTED);
             readout(
@@ -175,7 +203,14 @@ impl Lesson {
                 "pot",
                 || context.clone(),
             );
-            chart::show(ui, area, gap, chart, &mut study.selected, focus);
+            let mut selected = study.selected;
+            let next = chart::show(ui, area, gap, chart, spot, &mut selected, focus);
+            study.selected = selected;
+            if let Some(node) = next {
+                study.node = node;
+                self.focus = true;
+                ui.ctx().request_discard("Follow public action");
+            }
         }
     }
 }
