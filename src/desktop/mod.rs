@@ -502,6 +502,75 @@ fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) -> b
     fields::input(ui, r, name, value, multi)
 }
 
+// Cache only the current text for each seat. A count before card removal stays
+// valid across board edits and uses the parser's overlap and zero-weight rules.
+fn range_button(ui: &Ui, area: Rect, name: &str, text: &str, origin: Option<&str>) {
+    let id = ui.make_persistent_id(name);
+    let count = ui.data_mut(|data| {
+        let (source, count) = data.get_temp_mut_or_default::<(String, Option<usize>)>(id);
+        if source != text {
+            text.clone_into(source);
+            *count = chop_solver::range::parse_range(text, &[])
+                .ok()
+                .map(|c| c.len());
+        }
+        *count
+    });
+    let (title, detail, color) = match count {
+        None => ("Invalid range".into(), "Check the format", CORAL),
+        Some(0) => ("Empty range".into(), "Use positive weights", GOLD),
+        Some(n) => {
+            let unit = if n == 1 { "combo" } else { "combos" };
+            (
+                format!("{n} {unit}"),
+                origin.unwrap_or("Before card removal"),
+                TEXT,
+            )
+        }
+    };
+    let open = hit(ui, area, ("Edit weights", name));
+    open.widget_info(|| {
+        WidgetInfo::labeled(
+            Role::Button,
+            open.enabled(),
+            format!("Edit weights for {name}"),
+        )
+    });
+    ui.ctx().accesskit_node_builder(open.id, |node| {
+        node.set_description(format!("{title}. {detail}."))
+    });
+    ui.painter().rect_filled(area, 7, WELL);
+    let focused = open.has_focus();
+    let hot = open.hovered() || focused;
+    outline(ui, area, 7, if hot { MINT } else { LINE });
+    heading(ui, area.left_center() + vec2(9., -9.), title, 14., color);
+    label(ui, area.left_center() + vec2(9., 9.), detail, 12.5, MUTED);
+    right(
+        ui,
+        area.right_center() - vec2(9., 0.),
+        "Edit weights",
+        13.,
+        MINT,
+    );
+    // Wait for key-up so a held Enter or Space cannot type into the draft.
+    let pending = open.id.with("activation");
+    let armed = ui.data_mut(|data| data.remove_temp::<()>(pending).is_some());
+    let clicked = open.clicked();
+    if focused
+        && (clicked || armed)
+        && ui.input(|i| i.key_down(Key::Enter) || i.key_down(Key::Space))
+    {
+        ui.data_mut(|data| data.insert_temp(pending, ()));
+    } else if clicked
+        || (armed
+            && focused
+            && ui.input(|i| i.key_released(Key::Enter) || i.key_released(Key::Space)))
+    {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    open.on_hover_text("Each hand with positive weight counts once, before removing board cards.");
+}
+
 fn form(
     ui: &mut Ui,
     r: Rect,
@@ -583,32 +652,15 @@ fn form(
         let text = seat.text(s);
         let name = seat.label();
         let id = ui.make_persistent_id(name);
-        // Keep long generated weights out of the galley until the user edits
-        // them. The same focus ID opens the original, unabridged text field.
-        if let Some(summary) = range_summary
-            && (96..=fields::INLINE_BYTES).contains(&text.len())
-            && !ui.memory(|m| m.has_focus(id))
-        {
+        if (96..=fields::INLINE_BYTES).contains(&text.len()) && !ui.memory(|m| m.has_focus(id)) {
             label(ui, area.left_top() - vec2(0., 15.), name, 13., MUTED);
-            let open = hit(ui, area, name);
-            open.widget_info(|| {
-                WidgetInfo::labeled(Role::Button, true, format!("Edit weights for {name}"))
-            });
-            ui.painter().rect_filled(area, 7, WELL);
-            outline(ui, area, 7, if open.hovered() { MINT } else { LINE });
-            heading(ui, area.left_center() + vec2(9., 0.), summary, 14., TEXT);
-            right(
-                ui,
-                area.right_center() - vec2(9., 0.),
-                "Edit weights",
-                13.,
-                MINT,
-            );
-            if open.clicked() {
-                open.request_focus();
-            }
+            range_button(ui, area, name, text, range_summary);
         } else {
             changed |= field(ui, area, name, text, true);
+            if text.len() <= fields::INLINE_BYTES {
+                ui.ctx()
+                    .accesskit_node_builder(id, |node| node.set_label(name));
+            }
         }
         if let Some(range) = fields::range_editor(ui, pos2(r.right(), y - 15.), seat, s) {
             *editor = Some(range);

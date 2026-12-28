@@ -5,6 +5,7 @@ pub mod batch;
 mod betting;
 mod date;
 pub use date::{Date, Played};
+pub mod ohh;
 mod parse;
 mod pokercraft;
 pub mod review;
