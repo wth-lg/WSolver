@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.38.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.37 or earlier,
+This guide covers **0.39.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.38 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -38,6 +38,12 @@ In **Review → Import hands**, choose [Try an ACR hand](docs/local-tools.md#try
 before pasting a file. Can you call with three kings? Press **1** to fold
 or **2** to call. Try again after a fee, then change the opponent’s hands.
 This lesson keeps your own results separate.
+
+To study a few hands over more than one sitting, choose **Review →
+Session → Load sample queue → Save queue**. Give the copy a name. After
+restarting, [open the five questions](docs/local-tools.md#resume-a-saved-queue)
+and grade them when you're ready. Copies include the full hand list and
+are unencrypted on this Mac.
 
 On **Home**, try **Count outs** or **Draw two ways**, then **Start lesson**.
 Under **Another hand in Study**, **Open example** and **Practice example**
@@ -228,7 +234,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.38.0, build 42).
+The script builds and verifies `target/WSolver.app` (0.39.0, build 43).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
