@@ -1,5 +1,4 @@
-//! A view belongs to one finished report. Keep the indices of excluded
-//! boards for inspection, but give them no weight in the strategy.
+//! Excluded boards stay available for inspection with no weight in the strategy.
 use super::super::{filters::texture, list::percent};
 use crate::desktop::paint::*;
 use chop_solver::cards::rank_char;
@@ -7,7 +6,7 @@ use eframe::egui::*;
 use std::collections::BTreeMap;
 use wsolver::reports::flops::{
     Flop, Pairing, Suits,
-    strategy::{Report, Status, Strategy},
+    strategy::{Batch, Report, Status, Strategy},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -161,23 +160,28 @@ impl Group {
 }
 
 pub(super) struct Results {
-    pub report: Report,
+    pub batch: Batch,
     by: By,
     pub groups: Vec<Group>,
     pub focus: Option<usize>,
 }
 
 impl Results {
-    pub fn new(report: Report) -> Self {
+    pub fn new(batch: Batch) -> Self {
         Self {
-            report,
+            batch,
             by: By::Boards,
             groups: vec![],
             focus: None,
         }
     }
 
-    pub fn tabs(&mut self, ui: &Ui, p: Pos2) {
+    // The same physical boards form the same buckets on every line.
+    pub fn regroup(&mut self, decision: usize) {
+        self.groups = self.by.groups(&self.batch.reports[decision]);
+    }
+
+    pub fn tabs(&mut self, ui: &Ui, p: Pos2, decision: usize) {
         let mut x = p.x;
         for (by, name, width) in [
             (By::Boards, "Boards", 80.),
@@ -188,7 +192,7 @@ impl Results {
             let cell = rect(x, p.y - 16., width, 32.);
             if button(ui, cell, name, (self.by == by).then_some(MINT)) {
                 self.by = by;
-                self.groups = by.groups(&self.report);
+                self.regroup(decision);
                 self.focus = None;
                 ui.ctx().request_discard("Change flop grouping");
             }
