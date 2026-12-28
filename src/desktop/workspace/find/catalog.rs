@@ -181,6 +181,12 @@ pub(super) const TASKS: &[Task] = &[
         "lesson beginner showdown quiz plo plo4 four cards two card rule 2 3 flush split pot tie best five",
     ),
     task(
+        Calculator(Tool::OmahaPreflop),
+        "Omaha preflop",
+        "Fold or call a shove against two different ranges.",
+        "plo plo4 all in allin shove button call fold chips pot odds four cards",
+    ),
+    task(
         Calculator(Tool::OmahaRiver),
         "Omaha river",
         "Edit a quick heads-up river game with four hole cards each.",
