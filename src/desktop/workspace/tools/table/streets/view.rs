@@ -111,7 +111,10 @@ impl Explorer {
                 rect(r.right() - 333., y, 139., 33.),
                 "Practice hand",
                 Some(MINT),
-            ) || key(ui, Key::P))
+            ) || (ui.memory(|m| m.allows_interaction(ui.layer_id()))
+                && !Popup::is_any_open(ui.ctx())
+                && !ui.ctx().text_edit_focused()
+                && key(ui, Key::P)))
         {
             self.begin();
             ui.ctx().request_discard("Practice this decision");
@@ -137,6 +140,15 @@ impl Explorer {
                         GOLD,
                     );
                     return;
+                }
+                if matches!(practice, Some(Ok(()))) {
+                    right(
+                        ui,
+                        r.right_bottom() - vec2(0., 9.),
+                        "P to practice",
+                        14.,
+                        MUTED,
+                    );
                 }
                 decision(
                     ui,
@@ -506,10 +518,16 @@ impl Explorer {
             right(ui, at(1., cy), gain, 14., GOLD);
         }
         if practice {
+            let history = self.street_line();
+            readout(ui, felt, "practice board", || {
+                let mut board = visible.to_vec();
+                board.extend(river);
+                format!("Board, {}. Pot {pot} chips. {history}", card_names(&board))
+            });
             paragraph(
                 ui,
                 r.with_min_y(top + 18. + seats as f32 * height),
-                self.street_line(),
+                history,
                 TEXT,
             );
             label(

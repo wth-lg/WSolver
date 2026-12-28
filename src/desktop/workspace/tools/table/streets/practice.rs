@@ -173,7 +173,7 @@ impl Explorer {
         let due = node.bets().iter().max().unwrap() - node.bets()[actor];
         let price = due.min(left);
         let face = if due > left {
-            format!("Bet {due}   ·   Call {price} all-in")
+            format!("Facing {due}   ·   Call {price} all-in")
         } else if due > 0 {
             format!("Call {price} chips")
         } else {
@@ -241,7 +241,7 @@ impl Explorer {
             heading(
                 ui,
                 pos2(x, top + 8.),
-                result,
+                &result,
                 19.,
                 if loss == 0. { MINT } else { GOLD },
             );
@@ -284,11 +284,23 @@ impl Explorer {
             } else {
                 note.push_str("Later moves follow the trained strategy.");
             }
+            readout(ui, r.with_min_y(top), "practice feedback", || {
+                let prices = h
+                    .choices
+                    .iter()
+                    .map(|c| format!("{} {} {} chips", c.name, c.frequency, c.value))
+                    .collect::<Vec<_>>()
+                    .join(". ");
+                format!(
+                    "You chose {}. {result}. {note} Trained play and net chips from before blinds. {prices}. Rare lines can be unreliable.",
+                    h.choices[answer].name
+                )
+            });
             paragraph(ui, r.with_min_y(top + 119.), note, TEXT);
             paragraph(
                 ui,
                 r.with_min_y(r.bottom() - 69.),
-                "Mix and net EV from before blinds. Rare lines can be unreliable even when the whole game meets its target.",
+                "Percentages show trained play. Chips show average change from before blinds. Rare lines can be unreliable even when the game meets its target.",
                 MUTED,
             );
         } else {
@@ -305,7 +317,11 @@ impl Explorer {
             paragraph(
                 ui,
                 r.with_min_y(top + 167.),
-                "This hand was drawn from deals that reached this line. Choose a move to compare chip values without changing the hand.",
+                if self.lesson && actor == 1 && due > left {
+                    "You’re short. You can call a larger bet with your last chip. Try either move on this rare line without changing the hand."
+                } else {
+                    "This hand was drawn from deals that reached this line. Choose a move to compare chip values without changing the hand."
+                },
                 MUTED,
             );
         }
