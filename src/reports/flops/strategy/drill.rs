@@ -1,12 +1,28 @@
 //! Blind practice on complete, reached rows of an exact flop comparison.
 //! Inspect [Set::batch] for selected, covered and reached mass and each omitted
 //! board's status. A drill conditions on just the complete rows of that line.
+//! If any such row cannot fit or lacks even one action price, [Set::line]
+//! refuses that line. Other reports stay available.
+//!
+//! ```
+//! use wsolver::reports::flops::strategy::{Engine, drill};
+//! let spot = wsolver::from_json(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
+//!     "/examples/flop.json"))).unwrap();
+//! let boards = [[0, 5, 10], [0, 31, 34]];
+//! let set = drill::compare_all(&spot, &boards, Engine::Native, 60.,
+//!     drill::MAX_BYTES, &false.into(), |_| true).unwrap();
+//! let reply = set.line(&["allin"]).unwrap();
+//! let deal = reply.deal(0.4, 0.7).unwrap();
+//! // Send only the question to the blind view.
+//! assert_eq!(deal.question.price, 10.);
+//! let answer = deal.answer("call").unwrap();
+//! assert!(answer.loss >= 0.);
+//! ```
 
-use super::{Action, Batch, Card, Decision, Engine, Progress, Report, Request, Solved, Spot};
-use crate::navigation::{
-    Method,
-    distribution::{Distribution, Hand},
-};
+mod store;
+
+use super::{Action, Batch, Card, Engine, Progress, Report, Request, Spot};
+use crate::navigation::{Method, distribution::Hand};
 use std::sync::atomic::AtomicBool;
 
 /// Hard limit for extra practice storage, independent of the solver budget.
@@ -225,7 +241,8 @@ impl<'a> Line<'a> {
     /// Two independent draws in [0, 1). Select by flop chance × line reach,
     /// then by the actor's conditional deal share. Both orders put the smallest
     /// masses first so tiny rows survive. Ties use pick order then card IDs.
-    /// Exact cumulative boundaries belong to the following interval.
+    /// Exact cumulative boundaries belong to the following interval. A
+    /// finite-resolution random source can miss very narrow intervals.
     pub fn deal(&self, board_unit: f64, hand_unit: f64) -> Result<Deal<'a>, Unavailable> {
         let board = pick(self.boards, board_unit, |b| b.mass)?;
         let entry = pick(&board.hands, hand_unit, |e| e.hand.probability)?;
@@ -284,118 +301,4 @@ pub(super) struct Collector {
     limit: usize,
     bytes: usize,
     lines: Vec<Rows>,
-}
-
-impl Collector {
-    pub(super) fn prepare(&mut self, decisions: &[Decision], picks: usize) {
-        let headers = decisions.len() * size_of::<Rows>();
-        if headers > self.limit {
-            return;
-        }
-        self.bytes = headers;
-        self.lines = Vec::with_capacity(decisions.len());
-        for d in decisions {
-            let bytes = picks * size_of::<Board>();
-            self.lines.push(if d.choices.len() < 2 {
-                Err(Unavailable::Forced)
-            } else if bytes > self.limit - self.bytes {
-                Err(Unavailable::MemoryLimit)
-            } else {
-                self.bytes += bytes;
-                Ok(Vec::with_capacity(picks))
-            });
-        }
-    }
-
-    pub(super) fn record(
-        &mut self,
-        line: usize,
-        index: usize,
-        chance: f64,
-        solved: &Solved,
-        dist: Distribution<'_>,
-    ) {
-        let Some(rows @ Ok(_)) = self.lines.get_mut(line) else {
-            return;
-        };
-        match Board::capture(index, chance, solved, dist, self.limit - self.bytes) {
-            Ok(board) => {
-                let Ok(boards) = rows else { unreachable!() };
-                self.bytes += board.bytes();
-                let at = boards.partition_point(|b| b.mass <= board.mass);
-                boards.insert(at, board);
-            }
-            Err(error) => {
-                // Discard the entire line, including any previously captured boards.
-                let Ok(boards) = rows else { unreachable!() };
-                self.bytes -= boards.capacity() * size_of::<Board>()
-                    + boards.iter().map(Board::bytes).sum::<usize>();
-                *rows = Err(error);
-            }
-        }
-    }
-}
-
-impl Board {
-    fn bytes(&self) -> usize {
-        self.hands.capacity() * size_of::<Entry>() + self.moves.capacity() * size_of::<Move>()
-    }
-
-    fn capture(
-        index: usize,
-        chance: f64,
-        solved: &Solved,
-        mut dist: Distribution<'_>,
-        available: usize,
-    ) -> Result<Self, Unavailable> {
-        let node = dist.decision;
-        let hands = std::mem::take(&mut dist.hands[node.player]);
-        let combos = &solved.solution().nodes[node.index].combos;
-        let n = hands.iter().filter(|h| h.probability > 0.).count();
-        let width = node.choices.len();
-        let invalid = Unavailable::MissingValues { board: index };
-        if hands.len() != combos.len() || n == 0 {
-            return Err(invalid);
-        }
-        // At most 1,326 private pairs and one column per legal tree action.
-        if n * (size_of::<Entry>() + width * size_of::<Move>()) > available {
-            return Err(Unavailable::MemoryLimit);
-        }
-        let mut entries = Vec::with_capacity(n);
-        let mut moves = Vec::with_capacity(n * width);
-        for (hand, combo) in hands.into_iter().zip(combos) {
-            if hand.probability == 0. {
-                continue;
-            }
-            if !(hand.probability > 0. && hand.probability.is_finite())
-                || combo.strategy.len() != width
-                || combo.ev.len() != width
-            {
-                return Err(invalid);
-            }
-            entries.push(Entry {
-                hand,
-                offset: moves.len(),
-            });
-            for (&frequency, value) in combo.strategy.iter().zip(&combo.ev) {
-                if !(0.0..=1.).contains(&frequency) {
-                    return Err(invalid);
-                }
-                let ev = value.filter(|v| v.is_finite()).ok_or(invalid)?;
-                moves.push(Move { frequency, ev });
-            }
-        }
-        entries.sort_unstable_by(|a, b| {
-            a.hand
-                .probability
-                .total_cmp(&b.hand.probability)
-                .then_with(|| a.hand.combo.cards.cmp(&b.hand.combo.cards))
-        });
-        Ok(Self {
-            index,
-            mass: chance * dist.probability,
-            hands: entries,
-            moves,
-        })
-    }
 }

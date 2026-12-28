@@ -6,10 +6,13 @@ pub mod drill;
 use super::Flop;
 use crate::{
     Spot, Stop,
-    navigation::{Action, Decision, MAX_DECISIONS, Solved, Tree},
+    navigation::{Action, Decision, MAX_DECISIONS, Solved, Tree, distribution::Distribution},
     postflop::{sharing::Mode, update::Method},
 };
-use chop_solver::cards::{Card, card_name, parse_board};
+use chop_solver::{
+    cards::{Card, card_name, parse_board},
+    solve::ComboReport,
+};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Instant,
@@ -291,9 +294,9 @@ fn run(
                 line_probability: None,
             };
             row.status = match &solved {
-                Ok(policy) => evaluate(policy, decision, &mut row, |dist| {
+                Ok(policy) => evaluate(policy, decision, &mut row, |dist, combos| {
                     if let Some(store) = &mut practice {
-                        store.record(i, runs.len(), flop.probability, policy, dist);
+                        store.record(i, runs.len(), flop.probability, combos, dist);
                     }
                 })
                 .unwrap_or_else(Status::Failed),
@@ -361,7 +364,7 @@ fn evaluate(
     solved: &Solved,
     decision: &Decision,
     row: &mut Row,
-    complete: impl FnOnce(crate::navigation::distribution::Distribution<'_>),
+    complete: impl FnOnce(Distribution<'_>, &[ComboReport]),
 ) -> Result<Status, String> {
     let tree = solved.tree();
     let node = tree.decision(&decision.line)?;
@@ -399,10 +402,8 @@ fn evaluate(
         return Ok(Status::Unreached);
     };
     let mut ev = 0.;
-    for (hand, combo) in dist.hands[decision.player]
-        .iter()
-        .zip(&result.nodes[index].combos)
-    {
+    let combos = &result.nodes[index].combos;
+    for (hand, combo) in dist.hands[decision.player].iter().zip(combos) {
         if hand.probability == 0. {
             continue;
         }
@@ -423,7 +424,7 @@ fn evaluate(
         ev,
         frequencies: dist.actions.iter().map(|a| a.probability).collect(),
     };
-    complete(dist);
+    complete(dist, combos);
     Ok(Status::Complete(strategy))
 }
 
