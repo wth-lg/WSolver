@@ -76,7 +76,7 @@ impl Shortcut {
         limits: &mut limits::Panel,
     ) -> bool {
         panel(ui, area);
-        let r = area.shrink(14.);
+        let r = area.shrink2(vec2(18., (area.height() * 0.09).min(20.)));
         let p = r.left_top();
         let preview = self
             .entry
@@ -90,14 +90,15 @@ impl Shortcut {
         let color = if preview.is_some() { MINT } else { GOLD };
         heading(ui, p + vec2(0., 8.), &title, 14., color);
         readout(ui, r.with_max_y(p.y + 18.), "pin status", || title.clone());
-        let actions = r.with_min_y(r.bottom() - 38.);
+        let actions = r.with_min_y(r.bottom() - (area.height() * 0.24).min(44.));
         let body = r.with_min_y(p.y + 21.).with_max_y(actions.top() - 4.);
         if let Some(error) = &self.error {
             paragraph(ui, body, error, CORAL);
         } else if let Some(s) = preview {
+            let row = body.height() / 3.;
             row_label(
                 ui,
-                body.with_max_y(body.top() + 26.),
+                body.with_max_y(body.top() + row),
                 RichText::new(&s.name).font(bold(19.)).color(TEXT),
             );
             let board = s
@@ -107,17 +108,17 @@ impl Shortcut {
                 .map(chop_solver::cards::card_name)
                 .collect::<Vec<_>>()
                 .join(" ");
-            label(ui, pos2(p.x, body.top() + 36.), &board, 14., TEXT);
+            label(ui, pos2(p.x, body.center().y), &board, 14., TEXT);
             readout(
                 ui,
-                body.with_min_y(body.top() + 26.)
-                    .with_max_y(body.top() + 46.),
+                body.with_min_y(body.top() + row)
+                    .with_max_y(body.bottom() - row),
                 "saved board",
                 || card_names(&s.cards),
             );
             row_label(
                 ui,
-                body.with_min_y(body.top() + 46.),
+                body.with_min_y(body.bottom() - row),
                 RichText::new(&s.decision).size(14.).color(MUTED),
             );
         } else {
@@ -131,7 +132,7 @@ impl Shortcut {
         let open = actions.with_max_x(r.right() - 98.);
         let pin = self.pin;
         if preview.is_none() {
-            if button(ui, open, "Choose saved decision", Some(MINT)) && !repeating(ui) {
+            if button(ui, open, "Choose saved decision", None) && !repeating(ui) {
                 return true;
             }
         } else if busy || self.job.is_some() {

@@ -24,9 +24,9 @@ pub(super) fn links(ui: &Ui, r: Rect) -> Option<Menu> {
     panel(ui, r);
     let height = r.height() / 3.;
     for (i, (name, hint)) in [
-        (NEW, "Set up a hand in Study"),
+        (NEW, "Set up a new hand in Study"),
         (SAVED, "Setups and solved hands"),
-        (DRILLS, "Short lessons and practice"),
+        (DRILLS, "Choose a lesson or practice set"),
     ]
     .into_iter()
     .enumerate()
