@@ -58,12 +58,7 @@ impl Play {
             return false;
         }
         self.last_frame = frame;
-        // The next decision can reuse exactly the same button bounds.
-        let ready = practice::ready(ui, self.changed)
-            && !ui.input(|i| {
-                i.pointer.button_double_clicked(PointerButton::Primary)
-                    || i.pointer.button_triple_clicked(PointerButton::Primary)
-            });
+        let ready = practice::ready(ui, self.changed);
         let ui = &ui.new_child(
             UiBuilder::new()
                 .id_salt(("Omaha hand", self.changed))
@@ -92,6 +87,12 @@ impl Play {
         context(ui, left.shrink(20.), &v, line);
         let stats = game.policy(true).measure(source);
         if let Next::Act(actions) = &v.next {
+            // The next decision can reuse exactly the same button bounds.
+            let ready = ready
+                && !ui.input(|i| {
+                    i.pointer.button_double_clicked(PointerButton::Primary)
+                        || i.pointer.button_triple_clicked(PointerButton::Primary)
+                });
             if let Some(action) = prompt(ui, r, &v, actions, &stats, self.changed, ready) {
                 match lesson.play(action, unit) {
                     Ok(()) => self.reviews = lesson.review().unwrap_or_default(),
