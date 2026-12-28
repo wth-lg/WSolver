@@ -53,7 +53,8 @@ pub(super) fn show(
     data: &Report,
     selected: &mut Option<Card>,
     column: &mut usize,
-) {
+    open_error: &mut Option<String>,
+) -> Option<Action> {
     let actor = SEATS[data.player];
     let who = data
         .hand
@@ -143,8 +144,31 @@ pub(super) fn show(
         14.,
         MUTED,
     );
-    if let Some(row) = grid(ui, p + vec2(0., 219.), data, selected, *column) {
-        detail(ui, p + vec2(0., 405.), row, data);
+    let prior = *selected;
+    let row = grid(ui, p + vec2(0., 219.), data, selected, *column)?;
+    if prior != *selected {
+        *open_error = None;
+    }
+    detail(ui, p + vec2(0., 405.), row, data);
+    footer(ui, p + vec2(0., 528.), data, row, open_error.as_deref())
+}
+
+fn footer(ui: &Ui, p: Pos2, data: &Report, row: &Row, open_error: Option<&str>) -> Option<Action> {
+    let note = p + vec2(171., 9.);
+    let can_deal = data.parent_stop == Stop::Target;
+    if can_deal
+        && button(
+            ui,
+            rect(p.x + 606., p.y, 125., 38.),
+            &format!("Choose {}", card_name(row.card)),
+            None,
+        )
+    {
+        return Some(Action::Deck(Some(row.card)));
+    }
+    if let Some(error) = open_error {
+        paragraph(ui, rect(note.x, p.y, 420., 38.), error, CORAL);
+        return None;
     }
     let basis = if data.hand.is_some() {
         "Card chance × line chance × hand share"
@@ -153,11 +177,45 @@ pub(super) fn show(
     };
     label(
         ui,
-        p + vec2(171., 547.),
-        format!("Fresh solves at target    ·    {basis}"),
+        p + vec2(171., 29.),
+        format!("Mean at target   ·   {basis}"),
         14.,
         MUTED,
     );
+    if !can_deal {
+        label(
+            ui,
+            note,
+            "Reach the parent target before dealing in Study.",
+            14.,
+            GOLD,
+        );
+    } else if !matches!(row.status, Status::Complete(_)) {
+        label(
+            ui,
+            note,
+            "Pick a completed card to open this decision in Study.",
+            14.,
+            GOLD,
+        );
+    } else {
+        label(
+            ui,
+            note,
+            "Fresh Study solve with both ranges. Results may differ.",
+            14.,
+            TEXT,
+        );
+        if button(
+            ui,
+            rect(p.x + 741., p.y, 175., 38.),
+            "Solve at decision",
+            Some(MINT),
+        ) {
+            return Some(Action::SolveAt(row.card));
+        }
+    }
+    None
 }
 
 fn grid<'a>(
