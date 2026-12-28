@@ -242,7 +242,12 @@ impl Panel {
                 &mut self.error,
             ) {
                 Command::Solve(spot) => self.request(*spot),
-                Command::Back => self.cancel(),
+                Command::Back => {
+                    if draft.opening.is_some() {
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("From blinds")));
+                    }
+                    self.cancel();
+                }
                 Command::Stay => return,
             }
             ui.ctx().request_discard("Edit Omaha game");
@@ -259,12 +264,12 @@ impl Panel {
         panel(ui, menu);
         let r = menu.shrink(16.);
         let lesson = self.spot.tournament;
-        let split = lesson.is_none() && ready;
-        let width = if split { (r.width() - 12.) / 3. } else { 124. };
-        if split
+        let w = (r.width() - 12.) / 3.;
+        if lesson.is_none()
+            && ready
             && button(
                 ui,
-                rect(r.left(), r.top() - 4., width, 31.),
+                rect(r.left(), r.top() - 4., w, 31.),
                 "From blinds",
                 None,
             )
@@ -273,12 +278,11 @@ impl Panel {
             ui.ctx().request_discard("Start Omaha from blinds");
             return;
         }
-        let example = if split {
-            rect(r.left() + width + 6., r.top() - 4., width + 10., 31.)
+        let (example, edit_width) = if lesson.is_none() {
+            (rect(r.left() + w + 6., r.top() - 4., w + 10., 31.), w - 10.)
         } else {
-            rect(r.left(), r.top() - 4., r.width() - 132., 31.)
+            (rect(r.left(), r.top() - 4., r.width() - 132., 31.), 124.)
         };
-        let edit_width = if split { width - 10. } else { 124. };
         if lesson.is_some() && ready {
             if button(ui, example, "Why prizes?", None) {
                 self.explain = true;
@@ -307,7 +311,6 @@ impl Panel {
             ui.ctx().request_discard("Open Omaha editor");
             return;
         }
-        let w = (r.width() - 12.) / 3.;
         for (i, street) in STREETS.into_iter().enumerate() {
             let active = lesson.is_none() && !self.spot.custom && street == self.spot.game.start;
             let title = if self.spot.custom {
@@ -414,7 +417,10 @@ impl Panel {
             MUTED,
         );
         if s.opening.is_some() {
-            let detail = format!("BB first · Min bet {} · Net from flop", s.game.min_bet);
+            let detail = format!(
+                "BB first · Min bet {} · Paid & net from flop",
+                s.game.min_bet
+            );
             label(ui, p(145.), &detail, 14., MUTED);
             readout(
                 ui,

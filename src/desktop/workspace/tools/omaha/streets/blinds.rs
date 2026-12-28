@@ -56,7 +56,17 @@ impl Opening {
         heading(ui, at(16.), "From blinds", 21., TEXT);
         for (i, line) in [Self::Raise, Self::Limp].into_iter().enumerate() {
             let b = rect(r.right() - 260. + i as f32 * 134., r.top(), 126., 33.);
-            if button(ui, b, line.title(), (*self == line).then_some(BLUE)) {
+            let selected = *self == line;
+            let response = button_response(ui, b, line.title(), selected.then_some(BLUE));
+            response.widget_info(|| {
+                WidgetInfo::selected(
+                    Role::RadioButton,
+                    response.enabled(),
+                    selected,
+                    line.title(),
+                )
+            });
+            if response.clicked() {
                 *self = line;
             }
         }
@@ -85,7 +95,7 @@ impl Opening {
             let cols = [
                 names[i].to_string(),
                 format!("Pay {cost}"),
-                format!("Paid {paid} total"),
+                format!("Total paid {paid}"),
                 format!("Pot {}", to.pot()),
             ];
             receipt.push_str(&format!(". {}", cols.join(", ")));

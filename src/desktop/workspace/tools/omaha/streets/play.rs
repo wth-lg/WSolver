@@ -127,7 +127,10 @@ impl Play {
 fn context(ui: &Ui, r: Rect, v: &View<'_>, prefix: &[Step], from_blinds: bool) {
     let at = |y| r.min + vec2(0., y);
     let who = if from_blinds {
-        ["BB · OOP · Net from flop", "BTN · IP · Net from flop"][v.seat]
+        [
+            "BB · OOP · Paid & net from flop",
+            "BTN · IP · Paid & net from flop",
+        ][v.seat]
     } else {
         ["OOP · out of position", "IP · in position"][v.seat]
     };
