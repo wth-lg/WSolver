@@ -139,7 +139,7 @@ pub(super) fn receipt(
             let name = if mine { "You" } else { &p.name };
             let post = actions[..index.min(2)].iter().find(|b| b.seat == p.seat);
             let blind = post.map_or(String::new(), |b| format!("  ·  {}", recorded(b)));
-            ui.add_space(4.);
+            ui.add_space(3.);
             ui.add(
                 Label::new(
                     RichText::new(format!("Seat {}{blind}  ·  {name}", p.seat)).color(if mine {
@@ -160,6 +160,7 @@ pub(super) fn receipt(
                 ),
             );
         }
+        ui.add_space(6.);
     });
     open
 }

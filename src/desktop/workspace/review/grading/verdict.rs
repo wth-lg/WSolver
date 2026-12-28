@@ -93,18 +93,15 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
                         "The top two moves are within 0.01 bb. A tighter solve could change their order.",
                     );
                 }
-                ui.add_space(4.);
                 moves(ui, actions, *observed_index, observed.to_call_bb);
-                ui.add_space(6.);
+                ui.add_space(if r.width() < 320. { 16. } else { 6. });
                 ui.colored_label(
                     TEXT,
                     "EV estimates net value from street start, including later play. Winnings can differ. Rare lines are less reliable.",
                 );
             }
         }
-        ui.add_space(6.);
         ui.separator();
-        ui.add_space(4.);
         let spot = &result.spot;
         ui.colored_label(
             MUTED,
@@ -114,7 +111,6 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
             ),
         );
         if let Some(c) = &result.convergence {
-            ui.add_space(4.);
             ui.colored_label(
                 MUTED,
                 format!(
@@ -131,7 +127,6 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
             );
         }
         if matches!(result.grade, Grade::Graded { .. }) {
-            ui.add_space(2.);
             ui.colored_label(
                 MUTED,
                 "Compare best replies against a fixed strategy.",
