@@ -5,6 +5,7 @@ use super::{Page, Tool, home::Topic};
 pub(super) enum Destination {
     Tab(Page),
     Lesson(Topic),
+    WhatIf,
     Flops,
     Saved,
     Calculator(Tool),
@@ -15,6 +16,7 @@ impl Destination {
         match self {
             Self::Tab(page) => page,
             Self::Lesson(_) => Page::Home,
+            Self::WhatIf => Page::Study,
             Self::Flops | Self::Saved => Page::Library,
             Self::Calculator(_) => Page::Tools,
         }
@@ -50,7 +52,7 @@ pub(super) const TASKS: &[Task] = &[
         Lesson(Topic::River),
         Topic::River.lesson().title,
         "Play the river with two queens and learn when a call breaks even.",
-        "call calling price pot odds bluffing catcher queens lesson beginner guided river",
+        "call calling price pot odds bluffing catcher queens lessons beginner guided river",
     ),
     task(
         Tab(Page::Study),
@@ -77,6 +79,12 @@ pub(super) const TASKS: &[Task] = &[
         "odds chance win calculator multiway hold em holdem omaha plo preflop",
     ),
     task(
+        Destination::WhatIf,
+        "What if?",
+        "Preview a mix or set a lock for the selected Study hand.",
+        "lock locks locking preview mix whatif river change strategy",
+    ),
+    task(
         Tab(Page::Study),
         "Compare ranges",
         "At a solved decision, choose Compare ranges for the equity graph.",
@@ -98,13 +106,13 @@ pub(super) const TASKS: &[Task] = &[
         Lesson(Topic::Turn),
         Topic::Turn.lesson().title,
         "Count the river cards that put you ahead.",
-        "guided lesson beginner turn draw straight",
+        "guided lessons beginner turn draw straight",
     ),
     task(
         Lesson(Topic::Flop),
         Topic::Flop.lesson().title,
         "Count the cards that make a straight or a flush on the turn.",
-        "guided lesson beginner flop outs straight flush",
+        "guided lessons beginner flop outs straight flush",
     ),
     task(
         Tab(Page::Library),

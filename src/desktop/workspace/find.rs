@@ -3,6 +3,7 @@ mod catalog;
 use super::{tools::Tool, *};
 use catalog::{Destination, Task};
 
+const NEED_STUDY: &str = "Solve a spot and choose a decision with live hands first.";
 const QUERY_LIMIT: usize = 96;
 const ROW: f32 = 56.;
 const GAP: f32 = 6.;
@@ -35,12 +36,31 @@ impl Workspace {
         heading(ui, p + vec2(36., 0.), "Find", 15., TEXT);
         right(ui, r.right_center() - vec2(12., 0.), "Cmd+K", 13., MUTED);
         if response.clicked() {
+            self.find_opener = Some(response.id);
             self.find = Some(Find::new());
             ui.ctx().request_repaint();
         }
     }
 
-    pub(super) fn find_task(&mut self, ui: &mut Ui, state: &mut State) {
+    pub(super) fn find_task(&mut self, ui: &mut Ui, state: &mut State, busy: bool) {
+        // Holding Return must neither launch a newly enabled result nor answer its first question.
+        if self.find.is_some() {
+            self.find_key = ui.input(|i| {
+                [Key::Enter, Key::Space, Key::Escape]
+                    .into_iter()
+                    .find(|&k| i.key_down(k))
+            });
+        }
+        if let Some(key) = self.find_key {
+            ui.input_mut(|input| {
+                input.events.retain(|event| {
+                    !matches!(event, Event::Key { key: held, repeat: true, .. } if *held == key)
+                });
+                if !input.key_down(key) {
+                    self.find_key = None;
+                }
+            });
+        }
         let ctx = ui.ctx();
         if self.find.is_none()
             && ui.is_enabled()
@@ -61,9 +81,32 @@ impl Workspace {
             && ui.memory(|m| m.top_modal_layer().is_none())
             && !Popup::is_any_open(ctx)
         {
+            self.find_opener = ui.memory(|m| m.focused());
             self.find = Some(Find::new());
         }
-        let Some(find) = &mut self.find else { return };
+        let Some(find) = &mut self.find else {
+            // The workspace is still disabled on the frame that closes Find.
+            if self.find_opener.is_some()
+                && self.find_key.is_none()
+                && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+                && let Some(id) = self.find_opener.take()
+            {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            return;
+        };
+        let what_if = match state {
+            _ if self.page == Page::Practice => {
+                Some((false, "Return to Study and select a hand first."))
+            }
+            _ if busy || !ui.is_enabled() || matches!(state, State::Running { .. }) => {
+                Some((false, "Wait for the current Study job to finish."))
+            }
+            State::Ready(session) if !session.current().hands.is_empty() => {
+                session.experiment_notice(ui)
+            }
+            _ => Some((false, NEED_STUDY)),
+        };
         // Anchor the search field while the results shrink to fit.
         let id = Id::unique("find task");
         let top = (ctx.content_rect().height() - 584.) * 0.5;
@@ -71,7 +114,7 @@ impl Workspace {
             .area(Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0., top.max(0.))))
             .frame(Frame::new().fill(PANEL).inner_margin(22).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(160))
-            .show(ctx, |ui| find.show(ui, playable(state)));
+            .show(ctx, |ui| find.show(ui, playable(state), what_if));
         let close = modal.should_close();
         // Practice and Table read raw keys. The modal owns input through the closing frame.
         ui.input_mut(|i| {
@@ -82,8 +125,14 @@ impl Workspace {
         if close || modal.inner.is_some() {
             self.find = None;
             if !close && let Some(target) = modal.inner {
+                self.find_opener = None;
                 self.visit(target.page(), state);
                 match target {
+                    Destination::WhatIf => {
+                        if let State::Ready(session) = state {
+                            session.open_experiment();
+                        }
+                    }
                     Destination::Lesson(topic) => self.home.launch = Some(topic),
                     Destination::Calculator(tool) => {
                         self.tools.get_or_insert_default().select(tool)
@@ -112,7 +161,12 @@ impl Find {
         }
     }
 
-    fn show(&mut self, ui: &mut Ui, can_practice: bool) -> Option<Destination> {
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        can_practice: bool,
+        what_if: Option<(bool, &str)>,
+    ) -> Option<Destination> {
         let (_, r) = ui.allocate_space(vec2(668., 94.));
         let p = r.min;
         heading(ui, p + vec2(0., 16.), "Find a task", 24., TEXT);
@@ -229,10 +283,14 @@ impl Find {
         let shown = scroll.show_rows(&mut child, ROW, n, |ui, range| {
             for index in range {
                 let item = self.matches[index];
-                let enabled = can_practice || item.destination.page() != Page::Practice;
+                let (enabled, hint) = match item.destination {
+                    Destination::WhatIf => what_if.unwrap_or((true, item.hint)),
+                    Destination::Tab(Page::Practice) if !can_practice => (false, NEED_STUDY),
+                    _ => (true, item.hint),
+                };
                 let (_, tile) = ui.allocate_space(vec2(list.width() - 12., ROW));
                 let selected = index == self.active;
-                if item.row(ui, tile, enabled, selected) || (selected && enter && enabled) {
+                if item.row(ui, tile, enabled, selected, hint) || (selected && enter && enabled) {
                     chosen = Some(item.destination);
                 }
             }
@@ -251,13 +309,8 @@ impl Find {
 }
 
 impl Task {
-    fn row(&self, ui: &Ui, r: Rect, enabled: bool, selected: bool) -> bool {
+    fn row(&self, ui: &Ui, r: Rect, enabled: bool, selected: bool, hint: &str) -> bool {
         let page = self.destination.page();
-        let hint = if enabled {
-            self.hint
-        } else {
-            "Solve a spot and choose a decision with live hands first."
-        };
         let response = ui.interact(
             r,
             ui.make_persistent_id(self.title),
