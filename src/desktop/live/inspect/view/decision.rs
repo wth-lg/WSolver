@@ -74,8 +74,9 @@ impl Inspector {
         readout(ui, rect(x, top, r.right() - x, 80.), "live actor", || {
             format!("{title}, {}. {detail}", card_names(&hand.cards))
         });
-        if p.board.len() == 5 && hand.compatible_reach > 0. {
+        if matches!(p.board.len(), 4 | 5) && hand.compatible_reach > 0. {
             let title = match &self.prices {
+                None if p.board.len() == 4 => "Show turn EV",
                 None => "Show river EV",
                 Some(Load::Waiting(_)) => "Cancel EV",
                 Some(Load::Done(Ok(_))) => "Hide EV",
@@ -114,7 +115,9 @@ impl Inspector {
         let mut scroll = child(ui, rows, "live actions");
         ScrollArea::vertical().show(&mut scroll, |ui| {
             for (j, (&action, &frequency)) in d.actions().iter().zip(policy).enumerate() {
-                let (_, row) = ui.allocate_space(vec2(w, 38.));
+                let values = prices.and_then(|rows| rows[j].values);
+                let height = if values.is_some() { 46. } else { 38. };
+                let (_, row) = ui.allocate_space(vec2(w, height));
                 let name = action_name(action, p.street[seat]);
                 let pay = chips(action.amount - p.street[seat]);
                 let mix = chance(f64::from(frequency));
@@ -145,18 +148,39 @@ impl Inspector {
                     2,
                     color,
                 );
-                let values = prices.and_then(|p| p.actions[j].values);
                 if let Some(v) = values {
-                    right(ui, at(0.79), ev(v.profile), 15., TEXT);
-                    right(ui, at(0.99), ev(v.best_later), 15., TEXT);
+                    for (x, value, loss, fallback) in [
+                        (0.79, v.profile, v.profile_loss, v.profile_fallback),
+                        (0.99, v.best_later, v.best_later_loss, v.best_later_fallback),
+                    ] {
+                        let marker = if fallback { "*" } else { "" };
+                        right(
+                            ui,
+                            at(x) - vec2(0., 10.),
+                            format!("{}{marker}", ev(value)),
+                            15.,
+                            TEXT,
+                        );
+                        right(
+                            ui,
+                            at(x) + vec2(0., 10.),
+                            format!("Loss {}", ev(loss)),
+                            13.,
+                            MUTED,
+                        );
+                    }
                 }
                 hit.widget_info(|| {
                     let mut msg = format!("{name}, pay {pay} big blinds, frequency {mix}");
                     if let Some(v) = values {
                         msg += &format!(
-                            ", average EV {}, best later EV {}",
+                            ", mix EV {}, loss {}{}, best later EV {}, loss {}{}",
                             ev(v.profile),
-                            ev(v.best_later)
+                            ev(v.profile_loss),
+                            fallback_note(v.profile_fallback),
+                            ev(v.best_later),
+                            ev(v.best_later_loss),
+                            fallback_note(v.best_later_fallback),
                         );
                     }
                     WidgetInfo::labeled(Role::Button, true, msg)
@@ -164,9 +188,9 @@ impl Inspector {
             }
         });
         let note = match &self.prices {
-            Some(Load::Waiting(_)) => "Reading river values…".into(),
-            Some(Load::Done(Err(e))) => format!("River EV unavailable. {e}. You can still follow the actions."),
-            Some(Load::Done(Ok(v))) => price_note(v),
+            Some(Load::Waiting(_)) => "Reading the live strategy…".into(),
+            Some(Load::Done(Err(e))) => format!("EV unavailable. {e}. You can still follow the actions."),
+            Some(Load::Done(Ok(rows))) => price_note(rows, p.total[seat]),
             None => "Average shows how often this hand takes each action. Pay now is the extra cost in bb. Choose an action to follow the public line.".into()
         };
         let area = Rect::from_min_max(pos2(x, r.bottom() - 73.), r.right_bottom());
@@ -177,18 +201,25 @@ impl Inspector {
     }
 }
 
-fn price_note(v: &super::super::RiverPrices) -> String {
+fn fallback_note(fallback: bool) -> &'static str {
+    if fallback {
+        ", includes an untrained equal mix"
+    } else {
+        ""
+    }
+}
+
+fn price_note(rows: &[super::super::RiverAction], paid: f32) -> String {
     let mut note = format!(
-        "EV in bb from solve start. Paid {} before river and {} on river. Mix follows the average. Best optimizes your later choices against the same strategy.",
-        chips(v.paid_before_river),
-        chips(v.paid_on_river)
+        "EV in bb from solve start includes Pay now and {} bb already paid. Loss is the gap to the highest EV in each column. Mix follows the live average. Best optimizes your later unlocked moves against the same opponent mix.",
+        chips(paid)
     );
-    if v.actions
+    if rows
         .iter()
         .filter_map(|a| a.values)
         .any(|v| v.profile_fallback || v.best_later_fallback)
     {
-        note.push_str(" Some later play uses untrained equal mixes.");
+        note.push_str(" * Includes untrained equal mixes.");
     }
     note
 }
