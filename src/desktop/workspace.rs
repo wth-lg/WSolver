@@ -22,8 +22,20 @@ enum Page {
     Tools,
 }
 
+// Move the validated session between the active view and the window's single paused slot.
+pub(super) struct SavedDrill {
+    pub session: Session,
+    pub slot: usize,
+    pub revision: Option<u64>,
+    pub name: String,
+    pub decision: String,
+    pub method: Option<&'static str>,
+    pub focus: Option<Id>,
+}
+
 #[derive(Default)]
 pub struct Workspace {
+    paused: Option<Box<SavedDrill>>,
     page: Page,
     home: home::Home,
     find: Option<find::Find>,
@@ -49,6 +61,7 @@ impl eframe::App for Desk {
             && let Some(drill) = pin.poll(ui)
         {
             self.workspace.solutions = Some(drill);
+            self.workspace.page = Page::Practice;
         }
         if let Some(view) = &mut self.workspace.solutions {
             if let Some((setup, study)) = view.poll(ui) {
@@ -58,7 +71,9 @@ impl eframe::App for Desk {
                 self.state = State::Ready(Box::new(Session::new(study, None)));
                 self.workspace.solutions = None;
                 self.workspace.page = Page::Study;
-            } else if view.practice_study().is_some() {
+            } else if self.workspace.page == Page::Library && view.practice_study().is_some() {
+                // Only a successful, explicitly requested load replaces the paused set.
+                self.workspace.paused = None;
                 self.workspace.page = Page::Practice;
             } else if view.busy() {
                 // Keep the current Study intact until the requested file validates.
@@ -94,7 +109,10 @@ impl eframe::App for Desk {
             }
             Page::Study | Page::Practice => {
                 if let Some(view) = &mut self.workspace.solutions {
-                    view.show(ui, body, busy, &mut self.limits);
+                    if view.show_drill(ui, body) {
+                        self.workspace.visit(Page::Home, &mut self.state);
+                        ui.ctx().request_discard("Pause saved drill");
+                    }
                 } else {
                     // The header precedes the editor in the tab order.
                     let before = std::mem::discriminant(&self.state);
@@ -136,7 +154,13 @@ impl eframe::App for Desk {
             }
             Page::Library => {
                 if let Some(view) = &mut self.workspace.solutions {
-                    view.show(ui, body, busy || self.report.is_some(), &mut self.limits);
+                    view.show(
+                        ui,
+                        body,
+                        busy || self.report.is_some(),
+                        &mut self.limits,
+                        self.workspace.paused.as_deref(),
+                    );
                 } else if self.workspace.browsing {
                     open = self
                         .workspace
@@ -179,6 +203,9 @@ impl Workspace {
     fn visit(&mut self, page: Page, state: &mut State) {
         if page == Page::Home {
             self.home.pin = None;
+        }
+        if let Some(drill) = self.solutions.as_mut().and_then(solutions::View::suspend) {
+            self.paused = Some(drill);
         }
         self.page = page;
         self.solutions = None;
@@ -301,6 +328,7 @@ impl Workspace {
         {
             status::solved(ui, status_area, self.page, study);
             if view.back(ui, rect(r.right() - 174., y - 18., 154., 36.)) {
+                self.paused = view.suspend();
                 self.page = Page::Library;
             }
         } else if self.page == Page::Review {

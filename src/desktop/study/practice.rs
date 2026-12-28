@@ -15,6 +15,8 @@ const CLOSE: f32 = 0.01;
 
 #[derive(Default)]
 pub(super) struct Practice {
+    saved: bool,
+    pause: bool,
     deal: Option<Deal>,
     play: Option<play::Table>,
     range: Option<range::Exercise>,
@@ -27,6 +29,18 @@ pub(super) struct Practice {
     loss: f64,
     // A hand index is meaningful only within its original decision.
     miss: Option<(usize, usize)>,
+}
+
+impl Session {
+    pub(in crate::desktop) fn saved_position(&self) -> Option<(usize, usize)> {
+        self.practice.drill.as_ref().map(drill::Drill::position)
+    }
+
+    pub(in crate::desktop) fn show_saved(&mut self, ui: &mut Ui, area: Rect) -> bool {
+        self.practice.saved = true;
+        self.show(ui, area, 12., false);
+        std::mem::take(&mut self.practice.pause)
+    }
 }
 
 enum AnswerView {
@@ -231,7 +245,8 @@ impl Practice {
                 AnswerView::Review => {
                     ui.ctx()
                         .accesskit_node_builder(ui.unique_id(), |n| n.set_hidden());
-                    if answer.review(ui) {
+                    let pause = (self.saved && self.drill.is_some()).then_some(&mut self.pause);
+                    if answer.review(ui, pause) {
                         *view = AnswerView::Return;
                     }
                     return;

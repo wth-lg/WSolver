@@ -11,7 +11,9 @@ use super::{
     files::{self, Entry, pin::Pin},
     filters::Filters,
 };
-use crate::desktop::{Session, limits, model::chips, paint::*, saved::row_label};
+use crate::desktop::{
+    Session, limits, model::chips, paint::*, saved::row_label, workspace::SavedDrill,
+};
 use eframe::egui::*;
 
 enum Update {
@@ -25,19 +27,18 @@ enum Update {
     Drill(Box<SavedDrill>),
 }
 
-struct SavedDrill {
-    session: Session,
-    slot: usize,
-    source: files::Preview,
-}
-
 impl SavedDrill {
     fn load(entry: Entry) -> Result<Box<Self>, String> {
         let (_, study) = files::reopen(&entry)?;
+        let source = entry.preview.expect("only listed solutions can open");
         Ok(Box::new(Self {
             session: Session::saved_drill(study)?,
             slot: entry.slot,
-            source: entry.preview.expect("only listed solutions can open"),
+            revision: entry.revision,
+            name: source.name,
+            method: source.method,
+            decision: source.decision,
+            focus: None,
         }))
     }
 }
@@ -50,6 +51,7 @@ pub(in crate::desktop) struct View {
     pending: Option<(&'static str, Job<Update>)>,
     error: Option<String>,
     confirm: Option<Entry>,
+    replace: Option<Entry>,
     drill: Option<Box<SavedDrill>>,
     focus_slot: Option<(usize, &'static str)>,
     export: Option<export::Review>,
@@ -125,6 +127,38 @@ impl View {
         None
     }
 
+    pub fn suspend(&mut self) -> Option<Box<SavedDrill>> {
+        self.drill
+            .take()
+            .filter(|d| d.session.saved_position().is_some())
+    }
+
+    pub fn resume(ui: &Ui, drill: Box<SavedDrill>) -> Self {
+        ui.input_mut(|i| i.events.clear());
+        if let Some(id) = drill.focus {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        Self {
+            drill: Some(drill),
+            ..Self::default()
+        }
+    }
+
+    pub fn show_drill(&mut self, ui: &mut Ui, body: Rect) -> bool {
+        let Some(drill) = &mut self.drill else {
+            return false;
+        };
+        let side = body.with_max_x(body.left() + 266.);
+        source(ui, side, drill);
+        let pause = drill
+            .session
+            .show_saved(ui, body.with_min_x(side.right() + 12.));
+        if let Some(id) = ui.memory(|m| m.focused()) {
+            drill.focus = Some(id);
+        }
+        pause
+    }
+
     pub fn practice_study(&self) -> Option<&Study> {
         self.drill.as_ref().map(|d| &d.session.study)
     }
@@ -136,7 +170,7 @@ impl View {
             && !Popup::is_any_open(ui.ctx())
             && ui.input(|i| i.key_pressed(Key::Escape));
         if (button(ui, area, "Back to solutions", None) || escape) && !repeating(ui) {
-            self.focus_slot = self.drill.take().map(|drill| (drill.slot, "Drill here"));
+            self.focus_slot = self.drill.as_ref().map(|drill| (drill.slot, "Drill here"));
             // Home restores just one file. Load the shelf only on return.
             if self.rows.is_empty() {
                 self.refresh(ui.ctx());
@@ -146,7 +180,14 @@ impl View {
         false
     }
 
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, busy: bool, limits: &mut limits::Panel) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        busy: bool,
+        limits: &mut limits::Panel,
+        paused: Option<&SavedDrill>,
+    ) {
         if let Some(review) = &mut self.review {
             if let Some(result) = review.show(ui.ctx(), limits) {
                 self.review = None;
@@ -210,14 +251,6 @@ impl View {
                 }
                 ui.ctx().request_discard("Return to saved solutions");
             }
-            return;
-        }
-        if let Some(drill) = &mut self.drill {
-            let side = body.with_max_x(body.left() + 266.);
-            source(ui, side, drill);
-            drill
-                .session
-                .show(ui, body.with_min_x(side.right() + 12.), 12., false);
             return;
         }
         let size = vec2(body.width().min(1300.), body.height());
@@ -368,6 +401,10 @@ impl View {
                             && !repeating(ui)
                         {
                             let selected = entry.clone();
+                            if drill && !shared {
+                                self.replace = Some(selected);
+                                return;
+                            }
                             if pin {
                                 self.focus_slot = Some((entry.slot, pin_label));
                             } else if shared {
@@ -401,9 +438,6 @@ impl View {
                                     return files::prepare(selected)
                                         .map(Box::new)
                                         .map(Update::Review);
-                                }
-                                if drill {
-                                    return SavedDrill::load(selected).map(Update::Drill);
                                 }
                                 files::reopen(&selected).map(Box::new).map(Update::Study)
                             });
@@ -453,6 +487,26 @@ impl View {
                 });
             }
         });
+        if let Some(next) = &self.replace
+            && let Some(start) = paused.map_or(Some(true), |previous| {
+                replace_drill(ui.ctx(), previous, next)
+            })
+        {
+            let next = self.replace.take().unwrap();
+            self.focus_slot = Some((next.slot, "Drill here"));
+            if start && !busy {
+                let prior = limits.take_job();
+                self.pending = Some((
+                    "Checking saved results…",
+                    Job::start(ui.ctx(), move || {
+                        if let Some(job) = prior {
+                            let _ = job.recv();
+                        }
+                        SavedDrill::load(next).map(Update::Drill)
+                    }),
+                ));
+            }
+        }
         if let Some(entry) = &self.confirm
             && let Some(delete) = confirm(ui.ctx(), entry)
         {
@@ -471,7 +525,7 @@ impl View {
 }
 
 fn source(ui: &mut Ui, area: Rect, drill: &SavedDrill) {
-    let preview = &drill.source;
+    let preview = drill;
     let study = &drill.session.study;
     let spot = study.solved.tree().spot();
     panel(ui, area);
@@ -486,11 +540,7 @@ fn source(ui: &mut Ui, area: Rect, drill: &SavedDrill) {
         left.add_space(6.);
         left.label(RichText::new(&preview.name).font(bold(18.)));
         left.add_space(12.);
-        left.label(
-            RichText::new(format!("{}   ·   Saved line", preview.street))
-                .size(14.)
-                .color(MUTED),
-        );
+        left.label(RichText::new("Saved line").size(14.).color(MUTED));
         left.label(RichText::new(&preview.decision).size(16.));
         let count = drill.session.current().hands.len();
         let draws = if count == 1 {
@@ -525,7 +575,7 @@ fn source(ui: &mut Ui, area: Rect, drill: &SavedDrill) {
         left.label(RichText::new("Your Study stays open").font(bold(16.)));
         left.label(
             RichText::new(
-                "Choose Study to return to your work. Leaving Practice ends this session.",
+                "Switch tabs and resume from Home in this window. End drill clears your place.",
             )
             .size(14.)
             .color(MUTED),
@@ -615,6 +665,56 @@ fn frequency(p: f64) -> String {
 
 fn solver(method: Option<&str>) -> String {
     method.map_or_else(|| "Native".into(), |m| format!("Compact {m}"))
+}
+
+fn replace_drill(ctx: &Context, previous: &SavedDrill, next: &Entry) -> Option<bool> {
+    let modal = Modal::new(Id::unique("replace saved drill"))
+        .frame(Frame::new().inner_margin(24).corner_radius(16).fill(PANEL))
+        .show(ctx, |ui| {
+            let (_, r) = ui.allocate_space(vec2(490., 234.));
+            let (number, size) = previous.session.saved_position()?;
+            heading(ui, r.min + vec2(0., 14.), "Start a new drill?", 23., TEXT);
+            label(
+                ui,
+                r.min + vec2(0., 52.),
+                format!("This ends your paused drill at question {number} of {size}."),
+                16.,
+                TEXT,
+            );
+            for (y, kind, slot, name) in [
+                (74., "Paused", previous.slot, &previous.name),
+                (112., "New", next.slot, &next.preview.as_ref()?.name),
+            ] {
+                row_label(
+                    ui,
+                    rect(r.left(), r.top() + y, r.width(), 32.),
+                    RichText::new(format!("{kind}  ·  File {slot:02}  ·  {name}"))
+                        .size(16.)
+                        .color(TEXT),
+                );
+            }
+            label(
+                ui,
+                r.min + vec2(0., 164.),
+                "Cancel to keep your place. Resume it from Home.",
+                15.,
+                MUTED,
+            );
+            let y = r.bottom() - 38.;
+            if button(ui, rect(r.right() - 270., y, 104., 38.), "Cancel", None) {
+                return Some(false);
+            }
+            (button(
+                ui,
+                rect(r.right() - 154., y, 154., 38.),
+                "Start new drill",
+                Some(MINT),
+            ) && !repeating(ui))
+            .then_some(true)
+        });
+    modal
+        .inner
+        .or_else(|| modal.should_close().then_some(false))
 }
 
 fn confirm(ctx: &Context, entry: &Entry) -> Option<bool> {
