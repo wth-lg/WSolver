@@ -5,13 +5,13 @@ use wsolver::{
     navigation::{Choice, Kind, Next},
 };
 
-const SEATS: [&str; 2] = ["OOP", "IP"];
+pub(super) const SEATS: [&str; 2] = ["OOP", "IP"];
 
-fn title(s: impl Into<String>) -> RichText {
+pub(super) fn title(s: impl Into<String>) -> RichText {
     RichText::new(s).font(bold(19.)).color(TEXT)
 }
 
-fn note(s: impl Into<String>) -> RichText {
+pub(super) fn note(s: impl Into<String>) -> RichText {
     RichText::new(s).size(14.).color(MUTED)
 }
 
@@ -28,7 +28,7 @@ fn link(ui: &mut Ui, width: f32, text: String) -> bool {
     response.clicked()
 }
 
-fn movement(c: &Choice) -> String {
+pub(super) fn movement(c: &Choice) -> String {
     match c.action.kind {
         Kind::Call => "Call".into(),
         Kind::Raise => format!("Raise to {}", display_chips(c.action.amount)),
@@ -37,7 +37,7 @@ fn movement(c: &Choice) -> String {
 }
 
 impl Game {
-    fn path_name(&self, path: &[String]) -> String {
+    pub(super) fn path_name(&self, path: &[String]) -> String {
         let mut at = 0;
         let mut labels = Vec::new();
         for key in path {
@@ -51,7 +51,12 @@ impl Game {
         labels.join("   /   ")
     }
 
-    fn menu(&mut self, ui: &mut Ui, pair: Option<&[Summary; 2]>) -> bool {
+    fn menu(
+        &mut self,
+        ui: &mut Ui,
+        pair: Option<&[Summary; 2]>,
+        trial: &mut Option<trial::Trial>,
+    ) -> bool {
         let d = &self.decisions[self.current];
         let seat = SEATS[d.player];
         // Check or fold retains exactly the actor's previous commitment.
@@ -72,6 +77,23 @@ impl Game {
                 }
             }
             ui.label(note(format!("{} removed", self.cuts.len())));
+            if self.draft.board.len() == 5
+                && self.cuts.is_empty()
+                && d.choices.iter().any(trial::aggressive)
+            {
+                let try_here = ui.add_sized(
+                    [174., 28.],
+                    Button::new(
+                        RichText::new("Try fewer sizes here")
+                            .font(bold(15.))
+                            .color(MINT),
+                    ),
+                );
+                if try_here.clicked() {
+                    *trial = Some(trial::Trial::new(d, try_here.id));
+                    ui.ctx().request_discard("Choose river sizes");
+                }
+            }
         });
         if d.line.is_empty() {
             ui.label(note("Street start   ·   OOP acts first. IP acts second."));
@@ -87,7 +109,15 @@ impl Game {
             )));
         } else {
             ui.label(note(
-                "Remove a move for every hand here. Follow a move to edit its replies.",
+                if !self.cuts.is_empty() && self.draft.board.len() == 5 {
+                    "Compare your edits, or restore all removed moves before trying fewer sizes."
+                } else if self.draft.board.len() != 5 {
+                    "Edit individual moves here. To test smaller menus, start on the river."
+                } else if !d.choices.iter().any(trial::aggressive) {
+                    "No bet or raise to test here. Follow a different line to try fewer sizes."
+                } else {
+                    "Remove a move for every hand here. Follow a move to edit its replies."
+                },
             ));
         }
         let spacing = 8.;
@@ -195,12 +225,24 @@ impl Editor {
         inner.spacing_mut().item_spacing.y = 7.;
         inner.visuals_mut().widgets.inactive.weak_bg_fill = rgb(34, 44, 60);
         inner.style_mut().override_font_id = Some(FontId::proportional(15.));
+        if let (Some(trial), Some(game)) = (&mut self.trial, &mut self.game) {
+            let apply = ScrollArea::vertical()
+                .id_salt(("try sizes", trial.answer.is_some(), game.current))
+                .show(&mut inner, |ui| {
+                    trial.show(ui, game, self.job.as_ref(), &mut self.error)
+                })
+                .inner;
+            if apply {
+                self.leave_trial(ui);
+            }
+            return;
+        }
         ScrollArea::vertical()
             .id_salt("line report")
             .show(&mut inner, |ui| {
                 if let Some(game) = &mut self.game {
                     let changed = ui.add_enabled_ui(self.job.is_none(), |ui| {
-                        game.menu(ui, self.result.as_deref())
+                        game.menu(ui, self.result.as_deref(), &mut self.trial)
                     });
                     if changed.inner {
                         self.clear();
