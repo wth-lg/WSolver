@@ -199,7 +199,7 @@ pub(super) fn hand_table(ui: &mut Ui, r: Rect, node: &Decision, hand: &Hand) -> 
                     TEXT,
                 );
             }
-            let mut text = path::action_label(node, i).0;
+            let mut text = path::action_label(node, i).0.replace(" bb", " big blinds");
             if let Some(value) = class_share {
                 right(ui, pos2(class_x, y), &value, 13., MUTED);
                 text.push_str(&format!(". {} class {value}", class(hand.cell())));
@@ -229,7 +229,7 @@ pub(super) fn hand_table(ui: &mut Ui, r: Rect, node: &Decision, hand: &Hand) -> 
             ui.painter()
                 .rect_filled(track.with_max_x(x + track.width() * f), 2, color);
             text.push_str(&format!(
-                ". Hand mix {share}. EV {ev} bb for these cards from the street start."
+                ". Hand mix {share}. EV {value} big blinds for these cards from the street start."
             ));
             let sense = if scroll {
                 Sense::focusable_noninteractive()
