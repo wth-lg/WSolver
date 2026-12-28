@@ -1,0 +1,237 @@
+//! Session coverage starts with the replay, including choices outside the heads-up model.
+//! Requests and their optional report must belong to this same immutable import.
+use super::{Record, Report, Request, Status, Street, originals};
+use crate::history::{
+    Kind, Outcome,
+    analysis::{WagerIssue, wager_issue},
+    review::Reason,
+};
+use std::collections::HashMap;
+use wsolver::Stop;
+
+#[derive(Default)]
+pub(crate) struct Patterns {
+    pub groups: Vec<Group>,
+    pub opportunities: usize,
+    pub grades: usize,
+    pub graded_hands: usize,
+    pub repeats: usize,
+    pub errors: usize,
+    pub unknown_hero: usize,
+    pub missing_price: usize,
+}
+
+pub(crate) const RESPONSES: [&str; 5] = ["Check", "Bet", "Fold", "Call", "Raise"];
+
+pub(crate) struct Group {
+    pub street: Street,
+    /// One-based order among seats live at street start, starting left of the button.
+    pub position: (usize, usize),
+    pub blind: i64,
+    pub price: i64,
+    pub rows: Vec<Choice>,
+    pub graded: Vec<usize>,
+    pub responses: [usize; 5],
+    pub total: f64,
+    pub largest: f64,
+}
+
+pub(crate) struct Choice {
+    pub hand: usize,
+    pub action: usize,
+    pub request: Option<usize>,
+    pub result: Result<f64, Missing>,
+}
+
+pub(crate) enum Missing {
+    Omitted(Reason),
+    Wager(WagerIssue),
+    Other(&'static str),
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Rank {
+    #[default]
+    Frequency,
+    Total,
+    Mean,
+    Largest,
+}
+
+impl Group {
+    pub fn value(&self, rank: Rank) -> Option<f64> {
+        match rank {
+            Rank::Frequency => Some(self.rows.len() as f64),
+            _ if self.graded.is_empty() => None,
+            Rank::Total => Some(self.total),
+            Rank::Mean => Some(self.total / self.graded.len() as f64),
+            Rank::Largest => Some(self.largest),
+        }
+    }
+
+    fn add(&mut self, choice: Choice) {
+        if let (Some(item), Ok(loss)) = (choice.request, &choice.result) {
+            self.graded.push(item);
+            self.total += loss;
+            self.largest = self.largest.max(*loss);
+        }
+        self.rows.push(choice);
+    }
+}
+
+impl Patterns {
+    pub fn order(&self, rank: Rank) -> Vec<usize> {
+        let mut indices: Vec<_> = (0..self.groups.len()).collect();
+        // Losses are finite and nonnegative. Unmeasured groups follow even exact zero.
+        let value = |i: &usize| self.groups[*i].value(rank).unwrap_or(-1.);
+        indices.sort_by(|a, b| value(b).total_cmp(&value(a)));
+        indices
+    }
+
+    pub fn collect(records: &[Record], requests: &[Request], report: Option<&Report>) -> Self {
+        let (first, repeats) = originals(records);
+        let mut out = Self {
+            repeats,
+            ..Self::default()
+        };
+        let mut queued = HashMap::new();
+        for (i, req) in requests.iter().enumerate() {
+            queued
+                .entry((req.hand_index, req.decision_index))
+                .or_insert(i);
+        }
+        let mut prefixes = HashMap::new();
+        let mut groups = HashMap::new();
+        for (index, record) in records.iter().enumerate() {
+            let (Outcome::Replayed { hand }, Some(review)) = (&record.outcome, &record.review)
+            else {
+                out.errors += 1;
+                continue;
+            };
+            if let Some(id) = &record.id
+                && first[id.trim_start_matches('0')] != index
+            {
+                continue;
+            }
+            let Some(hero) = hand.hero else {
+                out.unknown_hero += 1;
+                continue;
+            };
+            let before = out.grades;
+            let mut prefix = 0;
+            let mut seats: Vec<_> = hand
+                .players
+                .iter()
+                .filter(|p| p.folded_on != Some(Street::Preflop))
+                .collect();
+            seats.sort_by_key(|p| (p.seat <= hand.button, p.seat));
+            for frame in hand.streets.iter().skip(1) {
+                let street = frame.street;
+
+                for (action, a) in frame.actions.iter().enumerate() {
+                    let response = match a.kind {
+                        Kind::Check => 0,
+                        Kind::Bet => 1,
+                        Kind::Fold => 2,
+                        Kind::Call => 3,
+                        Kind::Raise { .. } => 4,
+                        _ => continue,
+                    };
+                    let seat = seats
+                        .iter()
+                        .position(|p| p.seat == a.seat)
+                        .expect("live seat");
+                    let position = (seat + 1, seats.len());
+                    let ours = a.seat == hero;
+                    // Intern the ordered public postflop line. Exact payments plus previous
+                    // payments determine raise-to amounts. The current response enters only
+                    // the *next* prefix. Even long raise sequences use linear space.
+                    let key = (
+                        prefix,
+                        street as u8,
+                        position,
+                        ours,
+                        response,
+                        a.amount,
+                        a.all_in,
+                    );
+                    let prior = prefix;
+                    let next = prefixes.len() + 1;
+                    prefix = *prefixes.entry(key).or_insert(next);
+                    if !ours {
+                        continue;
+                    }
+                    let Some(price) = a.to_call else {
+                        out.missing_price += 1;
+                        continue;
+                    };
+                    let blind = hand.big_blind;
+                    let key = (prior, street as u8, position, blind, price);
+                    let i = *groups.entry(key).or_insert_with(|| {
+                        out.groups.push(Group {
+                            street,
+                            position,
+                            blind,
+                            price,
+                            rows: vec![],
+                            graded: vec![],
+                            responses: [0; 5],
+                            total: 0.,
+                            largest: 0.,
+                        });
+                        out.groups.len() - 1
+                    });
+                    let decision = review
+                        .decisions
+                        .iter()
+                        .position(|d| d.street == street && d.line.len() == action);
+                    let request = decision.and_then(|d| queued.get(&(index, d)).copied());
+                    let result = if let Some(d) = decision {
+                        grade(&review.decisions[d], request, report)
+                    } else if let Some(o) = review.omissions.iter().find(|o| o.street == street) {
+                        Err(Missing::Omitted(o.reason))
+                    } else {
+                        Err(Missing::Other("Outside Review model"))
+                    };
+                    let group = &mut out.groups[i];
+                    group.responses[response] += 1;
+                    out.grades += usize::from(result.is_ok());
+                    group.add(Choice {
+                        hand: index,
+                        action,
+                        request,
+                        result,
+                    });
+                    out.opportunities += 1;
+                }
+                seats.retain(|p| p.folded_on != Some(street));
+            }
+            out.graded_hands += usize::from(out.grades > before);
+        }
+        out
+    }
+}
+
+fn grade(
+    d: &super::Decision,
+    request: Option<usize>,
+    report: Option<&Report>,
+) -> Result<f64, Missing> {
+    if let Some(issue) = wager_issue(d) {
+        return Err(Missing::Wager(issue));
+    }
+    let i = request.ok_or(Missing::Other("Not queued"))?;
+    let report = report.ok_or(Missing::Other("Queued · not graded yet"))?;
+    let reason = match &report.rows[i].status {
+        Status::Graded { ev_loss_bb, .. } => return Ok(*ev_loss_bb),
+        Status::MissedTarget { convergence } if convergence.stopped == Stop::Deadline => {
+            "Time limit · missed target"
+        }
+        Status::MissedTarget { .. } => "Missed target",
+        Status::Failed { reason } | Status::Unsupported { reason } => reason,
+        Status::BudgetExhausted => "Session budget exhausted",
+        Status::Cancelled => "Cancelled",
+        Status::DuplicateHand { .. } | Status::DuplicateRequest { .. } => "Duplicate",
+    };
+    Err(Missing::Other(reason))
+}
