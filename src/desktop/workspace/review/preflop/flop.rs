@@ -7,16 +7,57 @@ use wsolver::{
     table::sampled::Report,
 };
 
+#[derive(Clone, Copy)]
+struct Budget {
+    name: &'static str,
+    mib: u32,
+    workers: usize,
+    seconds: u32,
+}
+
+const BUDGETS: [Budget; 2] = [
+    Budget {
+        name: "Standard budget",
+        mib: 128,
+        workers: 1,
+        seconds: 10,
+    },
+    Budget {
+        name: "Larger budget",
+        mib: Limits::COMPACT_MIB,
+        workers: 8,
+        seconds: 60,
+    },
+];
+
+impl Budget {
+    fn apply(self, setup: &mut Setup) {
+        setup.threads = self.workers.to_string();
+        setup.limits.max_memory_mb = self.mib;
+        setup.limits.max_seconds = self.seconds;
+    }
+}
+
+fn option(ui: &mut Ui, name: &str, selected: bool, description: impl Fn() -> String) -> bool {
+    let (_, r) = ui.allocate_space(vec2(162., 34.));
+    let b = button_response(ui, r, name, selected.then_some(MINT));
+    b.widget_info(|| WidgetInfo::selected(Role::RadioButton, b.enabled(), selected, description()));
+    if b.gained_focus() && !ui.clip_rect().contains_rect(r) {
+        b.scroll_to_me_animation(Some(Align::Center), style::ScrollAnimation::none());
+    }
+    b.clicked() && !repeating(ui)
+}
+
 struct Choice {
     name: &'static str,
     rule: &'static str,
     menus: Option<Box<Menus>>,
-    quote: Result<CompactEstimate, String>,
+    quotes: [Result<CompactEstimate, String>; BUDGETS.len()],
 }
 
 impl Choice {
-    fn select(&self, ui: &mut Ui, selected: bool) -> bool {
-        let (cost, color) = match &self.quote {
+    fn select(&self, ui: &mut Ui, selected: bool, budget: usize) -> bool {
+        let (cost, color) = match &self.quotes[budget] {
             Ok(q) => {
                 let (status, color) = if q.fits_with_reports() {
                     ("Fits", MINT)
@@ -34,25 +75,15 @@ impl Choice {
             Err(_) => ("Unavailable".to_owned(), GOLD),
         };
         ui.horizontal(|ui| {
-            let (_, r) = ui.allocate_space(vec2(162., 34.));
-            let b = button_response(ui, r, self.name, selected.then_some(MINT));
-            b.widget_info(|| {
-                WidgetInfo::selected(
-                    Role::RadioButton,
-                    b.enabled(),
-                    selected,
-                    format!("{} · {} · {cost}", self.name, self.rule),
-                )
+            let clicked = option(ui, self.name, selected, || {
+                format!("{} · {} · {cost}", self.name, self.rule)
             });
-            if b.gained_focus() && !ui.clip_rect().contains_rect(r) {
-                b.scroll_to_me_animation(Some(Align::Center), style::ScrollAnimation::none());
-            }
             ui.add_space(6.);
             ui.label(self.rule);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.colored_label(color, cost);
             });
-            b.clicked() && !repeating(ui)
+            clicked
         })
         .inner
     }
@@ -62,7 +93,7 @@ fn quote(setup: &Setup, stop: &AtomicBool) -> Result<CompactEstimate, String> {
     if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Cancelled".into());
     }
-    let tree = setup.tree()?;
+    let tree = setup.study_tree()?;
     Preflight::new(tree.spot().clone(), setup.limits.sharing(), stop)?
         .estimate(Compact::Stock.schedule())
         .map_err(String::from)
@@ -78,6 +109,7 @@ pub(super) struct Preview {
     positive: usize,
     choices: [Choice; 3],
     selected: usize,
+    budget: usize,
     large: bool,
 }
 
@@ -100,13 +132,11 @@ impl Preview {
             ip,
             bets: "50".into(),
             menus: None,
-            threads: "1".into(),
+            threads: String::new(),
             target: "0.1".into(),
             limits: Limits {
                 compact: Some(Compact::Stock),
-                max_memory_mb: 128,
                 max_iterations: 500,
-                max_seconds: 10,
                 isomorphism: false,
                 ..Default::default()
             },
@@ -128,14 +158,18 @@ impl Preview {
                 }
                 setup.menus = Some(Box::new(menus));
             }
-            let quote = quote(&setup, stop);
+            let quotes = BUDGETS.map(|budget| {
+                budget.apply(&mut setup);
+                quote(&setup, stop)
+            });
             Choice {
                 name,
                 rule,
                 menus: setup.menus.take(),
-                quote,
+                quotes,
             }
         });
+        BUDGETS[0].apply(&mut setup);
         Ok(Self {
             setup,
             board,
@@ -146,6 +180,7 @@ impl Preview {
             positive: reach.positive,
             choices,
             selected: 0,
+            budget: 0,
             large: false,
         })
     }
@@ -177,6 +212,7 @@ impl Preview {
         let s = &self.setup;
         let scale = if self.large { 1.25 } else { 1. };
         if self.large {
+            ui.spacing_mut().item_spacing.y = 4.;
             for font in ui.style_mut().text_styles.values_mut() {
                 font.size *= scale;
             }
@@ -256,31 +292,70 @@ impl Preview {
         ui.separator();
         ui.label(
             RichText::new(format!(
-                "Betting streets   ·   Compact Stock   ·   No rake   ·   {} MiB limit with reports",
-                s.limits.max_memory_mb
+                "Compact Stock   ·   No rake   ·   {}% gap goal   ·   Up to {} rounds   ·   {} MiB limit",
+                s.target, s.limits.max_iterations, s.limits.max_memory_mb
             ))
             .font(bold(16. * scale)),
         );
-        ui.label("The preflop price assumes no later bets. Study keeps both reached ranges and deals every legal turn and river. Removing later bets can change flop play.");
+        ui.label("The sampled price assumes no later bets. Study deals every runout. Fewer bets can change flop play.");
         ui.label("Half-pot bets only, no raises. Bets reaching 95% of the stack go all-in.");
+        let mut budget = self.budget;
+        ui.columns(2, |columns| {
+            for (i, (ui, b)) in columns.iter_mut().zip(BUDGETS).enumerate() {
+                ui.horizontal(|ui| {
+                    let workers = if b.workers == 1 {
+                        "1 worker".to_string()
+                    } else {
+                        format!("up to {} workers", b.workers)
+                    };
+                    let detail = format!("{} MiB · {workers} · {} s", b.mib, b.seconds);
+                    if option(ui, b.name, i == self.budget, || {
+                        format!("{} · {detail}", b.name)
+                    }) {
+                        budget = i;
+                    }
+                    ui.label(detail);
+                });
+            }
+        });
+        if budget != self.budget {
+            self.budget = budget;
+            BUDGETS[budget].apply(&mut self.setup);
+            ui.ctx().request_discard("Update flop estimates");
+            return None;
+        }
+        ui.label("Estimates include reports. Allow extra RAM for the app and system. All streets can take longer and miss the goal.");
         for (i, choice) in self.choices.iter().enumerate() {
-            if choice.select(ui, self.selected == i) {
+            if choice.select(ui, self.selected == i, budget) {
                 self.selected = i;
                 ui.ctx().request_discard("Select betting streets");
             }
         }
-        ui.label(format!(
-            "{} worker   ·   {}% gap goal for this game   ·   {} rounds or {} s",
-            s.threads, s.target, s.limits.max_iterations, s.limits.max_seconds
-        ));
+        if s.limits.max_memory_mb > Limits::STANDARD_MIB {
+            ui.colored_label(
+                GOLD,
+                format!(
+                    "Local only. To share a solution, solve again at {} MiB or less.",
+                    Limits::STANDARD_MIB
+                ),
+            );
+        }
         let choice = &self.choices[self.selected];
-        match &choice.quote {
+        match &choice.quotes[budget] {
             Err(reason) => {
                 ui.colored_label(GOLD, reason);
                 None
             }
             Ok(q) if !q.fits_with_reports() => {
-                ui.colored_label(GOLD, "Select a menu that fits, or price narrower ranges. Narrowing changes the model.");
+                let advice = if choice.quotes[1]
+                    .as_ref()
+                    .is_ok_and(CompactEstimate::fits_with_reports)
+                {
+                    "Choose Larger budget to keep this menu, or limit betting to use less memory."
+                } else {
+                    "Select a menu that fits, or price narrower ranges. Narrowing changes the model."
+                };
+                ui.colored_label(GOLD, advice);
                 None
             }
             Ok(_) if busy => {
@@ -290,13 +365,12 @@ impl Preview {
             Ok(_) => {
                 ui.horizontal(|ui| {
                     let (_, b) = ui.allocate_space(vec2(174., 38.));
-                    let replace = button_response(ui, b, "Replace Study", Some(MINT));
+                    let replace = keyed_button(ui, b, "Replace Study", Some(MINT), ("Replace Study", budget, self.selected));
                     replace.widget_info(|| WidgetInfo::labeled(Role::Button, replace.enabled(), "Replace Study"));
                     ui.add_space(6.);
                     ui.vertical(|ui| {
                         if choice.menus.is_some() {
                             ui.label(format!("{}   ·   Edit in Advanced sizes, then choose Solve spot.", choice.name));
-                            ui.label("Practice shows which streets check through.");
                         } else {
                             ui.label("All streets   ·   Edit in Study, then choose Solve spot.");
                         }
@@ -304,6 +378,9 @@ impl Preview {
                             MUTED,
                             "Replacing ends live analysis and clears unsaved work. Review keeps your price.",
                         );
+                        if choice.menus.is_some() {
+                            ui.label("Practice shows which streets check through.");
+                        }
                     });
                     // Show the warning with the confirmation even when the range details are open.
                     if replace.gained_focus() {
