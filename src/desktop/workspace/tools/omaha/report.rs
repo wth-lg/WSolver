@@ -301,6 +301,8 @@ impl Report {
         let (x, y, end) = (t.left(), t.top() + 11., t.right());
         let (status, col) = if s.stopped == Stop::Target {
             ("Target met", MINT)
+        } else if s.stopped == Stop::Deadline {
+            ("Provisional · time limit", GOLD)
         } else {
             ("Provisional · round limit", GOLD)
         };
