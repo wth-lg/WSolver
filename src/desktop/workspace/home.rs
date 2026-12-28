@@ -190,7 +190,7 @@ fn paused_card(
     let status = pin.pin_status(drill);
     let badge = match status.as_str() {
         "Same pin" | "Checking pin…" => "Paused drill".to_owned(),
-        _ => format!("Paused drill   ·   {status}"),
+        _ => format!("Paused · {status}"),
     };
     label(ui, r.min + vec2(0., 16.), &badge, 15., MINT);
     if button(
