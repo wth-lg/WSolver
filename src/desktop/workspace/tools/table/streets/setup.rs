@@ -33,6 +33,7 @@ pub(super) enum Mode {
     Fixed,
     Flops,
     Paths,
+    Cash,
 }
 
 #[derive(Clone)]
@@ -116,6 +117,19 @@ impl Draft {
         }
     }
 
+    pub(super) fn cash() -> Self {
+        Self {
+            mode: Mode::Cash,
+            seats: 2,
+            stacks: ["8", "8", "", "", "", ""].map(String::from),
+            ranges: ["AsAd,KcKd", "AsQc,9s9d", "", "", "", ""].map(String::from),
+            flop: "2c7d9hJc3s:2, 2c7d9hQcKh, 2c7d9hAsKs, Ac4h6s2dJh, Ac4h6s9dQh".into(),
+            sizes: ["0", "2", "0", "0"].map(String::from),
+            rounds: "4096".into(),
+            ..Self::default()
+        }
+    }
+
     fn paths() -> Self {
         Self {
             mode: Mode::Paths,
@@ -128,7 +142,11 @@ impl Draft {
     }
 
     pub(super) fn hint(&self) -> Option<&'static str> {
-        if self.mode == Mode::Paths {
+        if self.mode == Mode::Cash {
+            Some(
+                "Try Call 1 (a limp), then Check. Choose the ace-high flop, Bet 2 and Call 2 to see how the turn odds change.",
+            )
+        } else if self.mode == Mode::Paths {
             self.same_game(&Self::paths()).then_some("Call 2, call 1 all-in, then check. Deal the flop to compare the two turns. The flop checks through.")
         } else if self.mode == Mode::Flops {
             let three = self.seats == 3;
@@ -243,7 +261,7 @@ impl Draft {
                 &post,
                 ranges,
                 &self.flop,
-                self.mode == Mode::Paths,
+                self.mode,
                 options.threads,
                 cancel,
             )?;
