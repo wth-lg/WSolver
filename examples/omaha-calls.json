@@ -1,0 +1,8 @@
+{
+  "board": "2c 7d 9h Js Qs",
+  "pot_before_bet": 100,
+  "bet": 100,
+  "callers": "Tc8cAcAd,Tc8cQhQd",
+  "after_bet": "QhQd2h3d:0.5,Td8d3h4h:0.25,KsTs5d6d,8c3s4s5s:0.75,TcAcQhQd:0.125,Tc8cAdKh,AdTc8cAc:0.5",
+  "threads": 4
+}

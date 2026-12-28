@@ -1,6 +1,7 @@
 mod cfr_bench;
 mod desktop;
 pub mod history;
+mod omaha_calls;
 
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -19,6 +20,10 @@ fn usage() -> String {
        wsolver replay FILE
        wsolver analyze HISTORY REQUEST.json
        wsolver session HISTORY REQUESTS.json
+       wsolver omaha-calls FILE
+Try wsolver omaha-calls examples/omaha-calls.json for four-card Omaha river call values.
+Enter the pot before the bet and the range after the bet. Both players cover the wager.
+No rake or raises. Shares are fractions. A blocked hand has a null result.
 For solve-compact, use one of these exact method keys.
 {keys}
 Try wsolver solve-compact examples/river.json pcfr-plus
@@ -129,6 +134,7 @@ fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
             "estimate" => run_file(path, estimate),
             "preflop" => run_file(path, preflop),
             "three" => run_file(path, three),
+            "omaha-calls" => return omaha_calls::export(path, out),
             "replay" if is_ohh(path) => {
                 serde_json::to_string(&history::ohh::replay(&history_text(path)?))
                     .map_err(|e| e.to_string())
