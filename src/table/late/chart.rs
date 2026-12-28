@@ -98,6 +98,8 @@ impl Chart {
 #[derive(Debug, PartialEq)]
 pub struct Prices {
     pub seed: u64,
+    /// Half-open range used to train the profile behind these charts.
+    pub training: Range<u64>,
     pub proposals: Range<u64>,
     pub charts: Vec<Chart>,
 }
@@ -257,6 +259,7 @@ impl Profile {
             .collect();
         Ok(Some(Prices {
             seed: self.options().seed,
+            training: self.proposals(),
             proposals,
             charts,
         }))
