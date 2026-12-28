@@ -60,14 +60,15 @@ impl Run {
         let at = |y| pos2(r.left(), r.top() + y);
         let end = |y| pos2(r.right(), r.top() + y);
         heading(ui, at(15.), "Solving the river…", 22., TEXT);
+        let elapsed = self.start.elapsed().as_secs_f32();
+        let method = draft.method_label();
         right(
             ui,
             end(15.),
-            format!(
-                "{}  ·  {:.1} s",
-                draft.method_label(),
-                self.start.elapsed().as_secs_f32()
-            ),
+            match draft.seconds {
+                Some(s) => format!("{method}  ·  {elapsed:.1} s of {s} s"),
+                None => format!("{method}  ·  {elapsed:.1} s"),
+            },
             15.,
             MINT,
         );
@@ -101,7 +102,7 @@ impl Run {
                     .parse::<f64>()
                     .ok()
                     .filter(|x| x.is_finite())
-                    .map_or_else(|| "—".into(), |v| v.to_string())
+                    .map_or_else(|| "—".into(), |v| super::solve::amount(v))
             ),
             17.,
             MINT,

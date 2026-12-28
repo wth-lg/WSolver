@@ -26,6 +26,7 @@ pub(super) struct Draft {
     pub rounds: String,
     pub target: String,
     pub schedule: Option<Schedule>,
+    pub seconds: Option<u64>,
 }
 
 impl Default for Draft {
@@ -53,6 +54,7 @@ impl Draft {
         Self {
             example: Some(example),
             schedule: full.then_some(Schedule::DcfrPlus),
+            seconds: None,
             board: if full { "2c7d9hJsQs" } else { "KcTd7h4s2c" }.into(),
             ranges: ranges.map(String::from),
             pot: "100".into(),
@@ -62,14 +64,6 @@ impl Draft {
             threads: if full { 8 } else { Options::default().threads }.to_string(),
             rounds: if full { "256" } else { "50000" }.into(),
             target: if full { "0.01" } else { "0.001" }.into(),
-        }
-    }
-
-    pub fn method_label(&self) -> &'static str {
-        if self.schedule.is_some() {
-            "DCFR+"
-        } else {
-            "Quick"
         }
     }
 
@@ -114,7 +108,7 @@ impl Draft {
         let control = Control {
             schedule: self.schedule,
             cancel: Some(cancel),
-            ..Default::default()
+            time_limit: self.seconds.map(Duration::from_secs),
         };
         let mut result =
             river::solve_controlled(spot, options, control, record)?.ok_or("Solve cancelled.")?;

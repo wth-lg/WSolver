@@ -18,7 +18,7 @@
 /// the old sum before adding this round's contribution. Both arrays start
 /// at zero. A measured best-response gain describes this average profile
 /// in the configured game. It does not guarantee convergence or speed.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Schedule {
     /// Chop-compatible DCFR, α = 1.5, β = 0, γ = 3. Stock and both HS modes
     /// keep `1/(1+t^(-x))` of signed regret (α if positive, β otherwise)

@@ -1,4 +1,5 @@
 pub(super) mod lesson;
+mod method;
 mod preflop;
 mod progress;
 mod report;
@@ -63,6 +64,7 @@ pub(super) struct Omaha {
     screen: Screen,
     job: Option<Job<Game>>,
     run: progress::Run,
+    settings: bool,
     streets: streets::Panel,
 }
 
@@ -169,13 +171,6 @@ impl Draft {
                 ui.ctx().request_discard("Change opening bets");
             }
         }
-        label(
-            ui,
-            pos2(x, r.bottom() - 62.),
-            format!("{}  ·  No raises or rake", self.method_label()),
-            13.,
-            MUTED,
-        );
         if changed {
             // Work settings change the solve, but the lesson still describes this spot.
             self.example = self.example.filter(|&id| {
@@ -196,6 +191,7 @@ impl Draft {
 
 impl Omaha {
     fn start(&mut self, ctx: Context) {
+        self.settings = false;
         let draft = self.draft.clone();
         self.run = progress::Run::default();
         let meter = self.run.meter.clone();
@@ -238,8 +234,37 @@ impl Omaha {
             if let Some(job) = &self.job {
                 job.cancel.store(true, Ordering::Relaxed);
             }
+            if matches!(state, Screen::Example) {
+                self.settings = false;
+            }
             self.screen = state;
         }
+        let bar = rect(
+            inner.left(),
+            inner.bottom() - 78.,
+            inner.width() - 118.,
+            29.,
+        );
+        if self.job.is_none() {
+            if button(
+                ui,
+                bar,
+                &self.draft.method_title(),
+                self.settings.then_some(BLUE),
+            ) {
+                self.settings = !self.settings;
+                ui.ctx().request_discard("Toggle river settings");
+            }
+        } else {
+            label(ui, bar.left_center(), self.draft.method_title(), 13., MUTED);
+        }
+        right(
+            ui,
+            bar.right_center() + vec2(118., 0.),
+            "No raises or rake",
+            13.,
+            MUTED,
+        );
         let run = inner.with_min_y(inner.bottom() - 42.);
         if let Some(job) = &self.job {
             if matches!(self.screen, Screen::Running) {
@@ -265,6 +290,16 @@ impl Omaha {
         }
 
         let desk = body.with_min_x(form.right() + gap);
+        if self.settings {
+            if self.draft.options(ui, desk, &mut self.settings) {
+                self.screen = Screen::Edited;
+                ui.ctx().request_discard("Update river method");
+            }
+            if !self.settings {
+                ui.ctx().request_discard("Close river settings");
+            }
+            return;
+        }
         let (title, description, color) = match &mut self.screen {
             Screen::Solved(report) => return report.show(ui, desk, gap),
             Screen::Edited => (
