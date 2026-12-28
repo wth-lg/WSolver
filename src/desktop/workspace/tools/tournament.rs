@@ -1,6 +1,7 @@
 //! The exact engine is called on input and seat changes only. A rejected edit replaces
 //! the previous table, including its comparison.
 mod bounty;
+mod call;
 mod holdem;
 mod large;
 
@@ -13,6 +14,7 @@ const LIST_BYTES: usize = 100;
 #[derive(Default)]
 pub(super) struct Tournament {
     exact: Exact,
+    call: Option<Box<call::Panel>>,
     large: Option<large::Field>,
     bounty: Option<bounty::Panel>,
     holdem: holdem::Panel,
@@ -23,6 +25,7 @@ pub(super) struct Tournament {
 enum View {
     #[default]
     Exact,
+    Call,
     Large,
     Bounties,
     Holdem,
@@ -86,15 +89,24 @@ fn calculate(stacks: &str, prizes: &str, seats: &mut [usize; 2]) -> Result<Table
 }
 
 impl Tournament {
+    fn call(&mut self) -> &mut call::Panel {
+        self.call
+            .get_or_insert_with(|| Box::new(call::Panel::new()))
+    }
+
     pub(super) fn modes(&mut self, ui: &Ui, strip: Rect) -> &'static str {
         let (text, hint, accent, next, key) = match self.view {
-            View::Exact => (
-                "Hold’em",
-                "H · Chips or prizes",
-                Some(MINT),
-                View::Holdem,
-                Key::H,
-            ),
+            View::Exact => {
+                let entry = rect(strip.left() + 143., strip.top(), 130., strip.height());
+                label(ui, entry.right_center() + vec2(8., 0.), "C", 14., MUTED);
+                let click = call::entry(ui, entry, "Preflop call", Some(GOLD));
+                if call::fresh(ui) && (click || holdem::key(ui, Key::C)) {
+                    self.view = View::Call;
+                    call::go(ui, "Try 50% wins");
+                    return "";
+                }
+                ("Hold’em", "H", Some(MINT), View::Holdem, Key::H)
+            }
             View::Holdem => (
                 "Back to ICM",
                 "Esc · Arrow keys",
@@ -102,6 +114,12 @@ impl Tournament {
                 View::Exact,
                 Key::Escape,
             ),
+            View::Call => {
+                if self.call().back(ui, strip) {
+                    self.view = View::Exact;
+                }
+                return "";
+            }
             View::Large | View::Bounties => return "All-in risk is limited to the smaller stack.",
         };
         let tab = strip.with_max_x(strip.left() + 106.);
@@ -116,6 +134,7 @@ impl Tournament {
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
         let open = match self.view {
+            View::Call => return self.call().show(ui, body, gap),
             View::Holdem => return self.holdem.show(ui, body, gap, study),
             View::Exact => return self.exact.show(ui, body, gap, &mut self.view),
             View::Large => self

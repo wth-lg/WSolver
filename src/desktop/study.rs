@@ -155,7 +155,14 @@ impl Session {
         self.practice.toggle(&self.study.decisions[self.node]);
     }
 
-    pub fn show(&mut self, ui: &mut Ui, main: Rect, gap: f32, reporting: bool) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        main: Rect,
+        gap: f32,
+        reporting: bool,
+        personal: &mut super::personal::Panel,
+    ) {
         if self.practicing() {
             self.practice.show(ui, main, &self.study, self.node);
             return;
@@ -265,6 +272,16 @@ impl Session {
                     MUTED,
                 );
             }
+            return;
+        }
+        let keep = rect(note.left() + 9., note.bottom() - 45., 80., 36.);
+        if personal.keep_button(hands, keep) && !practice::repeating(ui) {
+            personal.keep(wsolver::play::retry::Drill::study(
+                &self.study.solved,
+                self.node,
+                node.hands[self.selected].cards,
+            ));
+            ui.ctx().request_discard("Show personal drill draft");
             return;
         }
         if practice_button(hands, note, lesson.is_some()) {
@@ -485,20 +502,18 @@ fn details(
 
 fn practice_button(ui: &Ui, note: Rect, lesson: bool) -> bool {
     let area = note.shrink(9.);
-    let mut button = area.with_min_y(area.bottom() - 36.);
-    let (at, cue) = if lesson {
-        button.set_left(area.left() + 88.);
-        (
-            area.left_bottom() - vec2(0., 18.),
-            "Draw a hand\nfrom this line",
-        )
-    } else {
-        (
+    let button = area
+        .with_min_y(area.bottom() - 36.)
+        .with_min_x(area.left() + 88.);
+    if !lesson {
+        label(
+            ui,
             area.left_top() + vec2(4., 39.),
-            "Draw a hand from this line.",
-        )
-    };
-    label(ui, at, cue, 14., MUTED);
+            "Keep this hand or draw from this line.",
+            14.,
+            MUTED,
+        );
+    }
     let title = "Practice this decision";
     let response = button_response(ui, button, title, Some(MINT));
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
