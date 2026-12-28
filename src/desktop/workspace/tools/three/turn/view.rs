@@ -3,92 +3,21 @@ use super::super::{
     report::{frequency, number},
 };
 use super::{
-    Draft, Nav,
+    Nav,
     data::{Page, Play, Run},
     focus, repeating,
 };
-use crate::desktop::{model::chips, paint::*};
-use chop_solver::cards::{card_name, parse_board};
+use crate::desktop::{model::display_chips as chips, paint::*};
+use chop_solver::cards::card_name;
 use eframe::egui::*;
 use wsolver::{
     postflop::update::Schedule,
     three::{Action, Kind, Step},
 };
 
-fn note(ui: &Ui, r: Rect, s: &str, color: Color32) {
+pub(super) fn note(ui: &Ui, r: Rect, s: &str, color: Color32) {
     paragraph(ui, r, s, color);
     readout(ui, r, ("note", r.top() as i32), || s.into());
-}
-
-pub(super) fn setup(ui: &Ui, area: Rect, draft: &Draft, error: Option<&str>) -> bool {
-    panel(ui, area);
-    let r = area.shrink(24.);
-    let at = |y| r.min + vec2(0., y);
-    heading(ui, at(14.), "Train turn", 24., TEXT);
-    let cards = parse_board(&draft.board).unwrap_or_default();
-    if cards.len() == 4 {
-        readout(
-            ui,
-            rect(r.left(), r.top() + 53., 222., 69.),
-            "turn cards",
-            || card_names(&cards),
-        );
-    }
-    for (i, c) in cards.iter().take(4).enumerate() {
-        card(
-            ui,
-            rect(r.left() + i as f32 * 57., r.top() + 53., 50., 69.),
-            *c,
-        );
-    }
-    let hint = if cards.len() == 4 {
-        "Choose Start training to follow this turn onto a river."
-    } else {
-        "Use four cards. Remove any river from the field or load the example below."
-    };
-    note(
-        ui,
-        rect(r.left() + 248., r.top() + 60., r.width() - 248., 62.),
-        hint,
-        BLUE,
-    );
-    note(
-        ui,
-        rect(r.left(), r.top() + 147., r.width(), 69.),
-        "Edit a copy of your setup. Back to solver keeps the original report. Training uses one worker and a fixed round count. Each player starts eligible for the whole pot. No raises, rake or previous side pots.",
-        TEXT,
-    );
-    if let Some(error) = error {
-        note(
-            ui,
-            rect(r.left(), r.top() + 222., r.width(), 80.),
-            error,
-            CORAL,
-        );
-    } else {
-        note(
-            ui,
-            rect(r.left(), r.top() + 222., r.width(), 80.),
-            "Use one or two opening sizes per street, in percent of pot. Bets at 95% of the effective stack or more go all-in. The measured gains can rise or fall with training.",
-            MUTED,
-        );
-    }
-    let demo = r.with_min_y(r.bottom() - 166.);
-    ui.painter().rect_filled(demo, 10, WELL);
-    let b = demo.shrink(17.);
-    heading(ui, b.min + vec2(0., 12.), "Try a short call", 19., TEXT);
-    note(
-        ui,
-        b.with_min_y(b.top() + 37.),
-        "Load the example, then start training. Bet 5 bb, call 2 bb with the short stack and call 5 bb. Pick a river to see who can win each pot.",
-        TEXT,
-    );
-    button(
-        ui,
-        rect(b.left(), b.bottom() - 36., 182., 36.),
-        "Load turn example",
-        Some(BLUE),
-    ) && !repeating(ui)
 }
 
 pub(super) fn browse(
@@ -177,7 +106,7 @@ pub(super) fn browse(
                 Step::River(_) => None,
             })
             .collect::<Vec<_>>()
-            .join("   ·   ");
+            .join(" · ");
         let y = 83. + i as f32 * 25.;
         let text = format!("{street}    {actions}");
         label(ui, at(y), &text, 14., MUTED);
@@ -392,15 +321,22 @@ fn ledger(ui: &Ui, area: Rect, page: &Page) {
         let seats = (0..3)
             .filter(|&s| layer.eligible[s])
             .map(|s| (s + 1).to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<Vec<_>>();
         let y = 0.68 + i as f32 * 0.13;
-        let name = if i == 0 { "Main pot" } else { "Side pot" };
-        let amount = format!("{name}   {} bb", chips(layer.amount));
-        let owner = if !seats.contains(',') {
-            format!("Seat {seats} wins")
+        // With no raises, a single-seat turn layer is the unmatched part of the bet.
+        // At showdown the refund is already separated from any uncontested side pot.
+        let name = if i == 0 {
+            "Main pot"
+        } else if seats.len() == 1 && matches!(page.next, Play::River(_)) {
+            "Uncalled"
         } else {
-            format!("Eligible   ·   {seats}")
+            "Side pot"
+        };
+        let amount = format!("{name}   {} bb", chips(layer.amount));
+        let owner = match seats.as_slice() {
+            [only] if matches!(page.next, Play::End) => format!("Seat {only} wins"),
+            [only] => format!("Seat {only}"),
+            _ => format!("Eligible   ·   {}", seats.join(", ")),
         };
         heading(
             ui,
@@ -414,7 +350,7 @@ fn ledger(ui: &Ui, area: Rect, page: &Page) {
             ui,
             rect(r.left(), at(0., y).y - 10., r.width(), 20.),
             ("pot", i),
-            || format!("{amount}. Eligible seats {seats}."),
+            || format!("{amount}. {owner}."),
         );
     }
 }

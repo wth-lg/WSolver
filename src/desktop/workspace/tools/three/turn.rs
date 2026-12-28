@@ -1,5 +1,6 @@
 //! A private copy of the form leaves the solver and its last report untouched.
 mod data;
+mod setup;
 mod view;
 use super::{Draft, lesson::repeating, worker::Worker};
 use crate::desktop::paint::*;
@@ -145,98 +146,7 @@ impl Turn {
             }
             return false;
         }
-        panel(ui, form);
-        let r = form.shrink(14.);
-        if first {
-            focus(ui, "Back to solver");
-        }
-        if escape
-            || (button(
-                ui,
-                r.with_max_y(r.top() + 29.).with_max_x(r.left() + 137.),
-                "Back to solver",
-                None,
-            ) && !repeating(ui))
-        {
-            return true;
-        }
-        match self.draft.edit(ui, r, true) {
-            Err(e) => self.error = Some(e),
-            Ok(true) => self.error = None,
-            _ => {}
-        }
-        let desk = body.with_min_x(form.right() + gap);
-        if view::setup(ui, desk, &self.draft, self.error.as_deref()) {
-            self.draft = Draft {
-                board: "Qs 8s 4d 2c".into(),
-                pot: "10".into(),
-                stacks: ["11", "2", "11"].map(String::from),
-                ranges: ["KsJs,KhKd:0.25", "8c8d,JsTs,AsTs", "AcAd"].map(String::from),
-                turn: "50".into(),
-                river: "100".into(),
-                ..Draft::default()
-            };
-            self.error = None;
-            focus(ui, "Start training");
-            ui.ctx().request_discard("Load short call");
-            return false;
-        }
-        let y = r.bottom() - 159.;
-        let controls = |i: usize, n: usize, row: f32, name: &str, selected: bool| {
-            let w = (r.width() + 6.) / n as f32;
-            let b = button_response(
-                ui,
-                rect(r.left() + i as f32 * w, y + row, w - 6., 32.),
-                name,
-                selected.then_some(BLUE),
-            );
-            b.widget_info(|| WidgetInfo::selected(Role::RadioButton, b.enabled(), selected, name));
-            b.clicked() && !repeating(ui)
-        };
-        let mut changed = false;
-        for (i, (n, name)) in [(1, "1 round"), (32, "32 rounds"), (128, "128 rounds")]
-            .into_iter()
-            .enumerate()
-        {
-            if controls(i, 3, 0., name, self.settings.rounds == n) {
-                self.settings.rounds = n;
-                changed = true;
-            }
-        }
-        for (i, name) in ["Stock", "DCFR+"].into_iter().enumerate() {
-            if controls(i, 2, 40., name, self.settings.plus == (i == 1)) {
-                self.settings.plus = i == 1;
-                changed = true;
-            }
-        }
-        if changed {
-            self.error = None;
-            ui.ctx().request_discard("Select training settings");
-        }
-        label(
-            ui,
-            pos2(r.left(), y + 95.),
-            "1 worker    ·    Fixed rounds    ·    128 MiB",
-            13.,
-            MUTED,
-        );
-        if button(
-            ui,
-            r.with_min_y(r.bottom() - 42.),
-            "Start training",
-            Some(MINT),
-        ) && !repeating(ui)
-        {
-            let draft = self.draft.clone();
-            let settings = self.settings;
-            self.progress.store(0, Ordering::Relaxed);
-            let progress = self.progress.clone();
-            self.reading = false;
-            self.launch(move |stop| Run::train(draft, settings, stop, &progress));
-            self.stage = None;
-            ui.ctx().request_discard("Train turn");
-        }
-        false
+        self.edit(ui, form, body.with_min_x(form.right() + gap), escape, first)
     }
 }
 fn focus(ui: &Ui, key: impl AsIdSalt) {
