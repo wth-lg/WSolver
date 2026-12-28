@@ -1,4 +1,5 @@
 pub(super) mod lesson;
+mod preflop;
 mod report;
 mod solve;
 mod streets;
@@ -56,6 +57,7 @@ impl<T> Drop for Job<T> {
 #[derive(Default)]
 pub(super) struct Omaha {
     pub(super) lesson: lesson::Lesson,
+    pub(super) preflop: preflop::Lesson,
     draft: Draft,
     screen: Screen,
     job: Option<Job<Game>>,
