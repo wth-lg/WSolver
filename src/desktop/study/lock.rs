@@ -45,7 +45,7 @@ enum Phase {
     Ready(Box<Solved>),
 }
 
-// Cancel Compact work on edits, close or Study replacement. Lab retains the
+// Cancel previews and Compact work on edits, close or Study replacement. Lab retains the
 // receiver until the worker returns, so the next run cannot overlap it.
 impl Drop for Phase {
     fn drop(&mut self) {
@@ -59,6 +59,7 @@ struct Editor {
     node: usize,
     selected: usize,
     listing: bool,
+    focus_scope: bool,
     scope: Scope,
     fields: Vec<String>,
     phase: Phase,
@@ -148,12 +149,17 @@ impl Lab {
                 node,
                 selected,
                 listing: false,
+                focus_scope: true,
                 scope: Scope::Hand,
                 fields: draft(study, hand),
                 phase: Phase::Draft,
                 view: compare::Selection::new(study, node, hand),
             });
         }
+        let was_previewing = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| matches!(e.phase, Phase::Previewing(_)));
         self.poll();
         let Some(editor) = &mut self.editor else {
             return;
@@ -175,10 +181,14 @@ impl Lab {
                 let min = area.min;
                 heading(ui, min + vec2(0., 14.), "What if?", 25., TEXT);
                 editor.tabs(ui, min, self.pinned.len());
+                if editor.focus_scope && !ui.is_sizing_pass() {
+                    editor.focus_scope = false;
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Hand")));
+                }
                 label(
                     ui,
                     min + vec2(0., 44.),
-                    "One mix for every hand in a rule. Nothing is saved or applied to Study.",
+                    "Set one mix for all selected hands. Study stays unchanged.",
                     14.,
                     MUTED,
                 );
@@ -230,8 +240,14 @@ impl Lab {
                 }
                 let right = area.with_min_x(left.right() + 26.).with_min_y(left.top());
                 if let Phase::Preview(impact) = &mut editor.phase {
+                    if was_previewing {
+                        ui.memory_mut(|m| {
+                            m.request_focus(ui.make_persistent_id("Compare decisions"))
+                        });
+                    }
                     if impact.show(ui, right, study, editor.node, &editor.fields) {
                         editor.phase = Phase::Draft;
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Preview mix")));
                         ui.ctx().request_discard("Return to decisions");
                     }
                 } else {
@@ -322,18 +338,19 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
 }
 
 fn solve(spot: wsolver::Spot, method: Method, stop: &AtomicBool) -> Result<Solved, String> {
-    Tree::new(spot).and_then(|tree| match method {
-            Method::Native => tree.solve(),
-            Method::Compact(info) => {
-                tree.solve_compact(info.schedule, info.requested, stop, |_| {}).map_err(|e| {
-                    if e.ends_with("above max_memory_mb") {
-                        "Separate runouts exceed this memory limit. Narrow the ranges or raise Memory in Solve settings, then solve Study again.".to_owned()
-                    } else {
-                        e
-                    }
-                })
-            }
-    })
+    let tree = Tree::new(spot)?;
+    match method {
+        Method::Native => tree.solve(),
+        Method::Compact(info) => tree
+            .solve_compact(info.schedule, info.requested, stop, |_| {})
+            .map_err(|e| {
+                if e.ends_with("above max_memory_mb") {
+                    "Separate runouts exceed this memory limit. Narrow the ranges or raise Memory in Solve settings, then solve Study again.".to_owned()
+                } else {
+                    e
+                }
+            }),
+    }
 }
 
 impl Editor {
@@ -370,9 +387,9 @@ impl Editor {
             self.phase = Phase::Draft;
             self.listing = false;
         } else {
-            self.phase = Phase::Failed(
-                "Choose a hand that reaches this decision with EVs in the original study.".into(),
-            );
+            self.phase = Phase::Failed(format!(
+                "{combo} is blocked, unreachable or missing EVs here. Your draft is unchanged."
+            ));
         }
     }
 
@@ -392,7 +409,7 @@ impl Editor {
         heading(
             ui,
             pos2(x, y + 22.),
-            format!("Draft   ·   {}", node.position),
+            format!("Editing   ·   {}", node.position),
             18.,
             TEXT,
         );
@@ -404,6 +421,24 @@ impl Editor {
             fit(ui, &path, 14., 276.),
             MUTED,
         );
+        readout(ui, rect(x, y, 276., 70.), "draft seat", || {
+            format!(
+                "Editing {}. Board {}. {path}. {}",
+                node.position,
+                study
+                    .board
+                    .iter()
+                    .copied()
+                    .map(card_name)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                match self.scope {
+                    Scope::Hand => cards(hand),
+                    Scope::Class => class(hand.cell()),
+                    Scope::Range => "Live range".into(),
+                }
+            )
+        });
         let mut changed = false;
         for (i, (scope, name)) in [
             (Scope::Hand, "Hand"),
@@ -468,7 +503,8 @@ impl Editor {
                 TEXT,
             ),
         }
-        label(ui, pos2(x, y + 178.), "Always choose (bb)", 13., MUTED);
+        label(ui, pos2(x, y + 178.), "Always (bb)", 13., MUTED);
+        right(ui, pos2(x + 183., y + 178.), "Original", 13., MUTED);
         right(ui, pos2(x + 276., y + 178.), "Set each (%)", 13., MUTED);
         let step = (151. / node.actions.len() as f32).min(51.);
         let height = (step - 4.).min(34.);
@@ -479,7 +515,7 @@ impl Editor {
                 .rect_filled(rect(x, top + 5., 4., height - 10.), 2, color);
             if button(
                 ui,
-                rect(x + 10., top, 150., height),
+                rect(x + 8., top, 108., height),
                 &format!("{name} only"),
                 None,
             ) {
@@ -488,19 +524,35 @@ impl Editor {
                 changed = true;
                 ui.ctx().request_discard("Reflect pure action");
             }
+            let prior = match self.scope {
+                Scope::Hand => Some(f64::from(hand.frequency[i])),
+                _ if node.missing_ev > 0. => None,
+                Scope::Class => Some(node.cells[cell].mix[i]),
+                Scope::Range => Some(node.mix[i]),
+            };
+            let prior = prior.map_or_else(|| "—".into(), reach);
+            right(ui, pos2(x + 183., top + height / 2.), &prior, 14., TEXT);
             let field = ui.put(
-                rect(x + 176., top, 100., height),
+                rect(x + 194., top, 82., height),
                 TextEdit::singleline(&mut self.fields[i])
                     .id(ui.make_persistent_id(("mix", self.node, self.selected, self.scope, i)))
                     .char_limit(24)
                     .hint_text("—")
                     .font(FontId::proportional(16.))
-                    .margin(Margin::symmetric(9, 5)),
+                    .margin(Margin::symmetric(7, 3)),
             );
             ui.ctx().accesskit_node_builder(field.id, |n| {
-                n.set_label(format!("{name}, percent per hand"))
+                n.set_label(format!("{name}, original {prior}, set percent per hand"))
             });
             changed |= field.changed();
+        }
+        if node.actions.len() == 2 {
+            let caption = match self.scope {
+                Scope::Hand => "Use a move or enter a mix for this hand.",
+                _ if node.missing_ev > 0. => "Preview includes hands without action EVs.",
+                _ => "Original mix weighted by deal share.",
+            };
+            label(ui, pos2(x, y + 327.), caption, 13., MUTED);
         }
         let untouched = self.fields.iter().all(String::is_empty);
         let mix = self
@@ -521,7 +573,13 @@ impl Editor {
             pos2(x, y + 356.),
             status,
             14.,
-            if valid { MINT } else { GOLD },
+            if untouched {
+                TEXT
+            } else if valid {
+                MINT
+            } else {
+                GOLD
+            },
         );
         if valid {
             right(
@@ -545,7 +603,7 @@ impl Editor {
             && button(
                 ui,
                 rect(x + 149., y + 341., 127., 31.),
-                &format!("Copy {} mix", cards(hand)),
+                &format!("Use {} mix", cards(hand)),
                 None,
             )
         {
@@ -568,6 +626,8 @@ impl Editor {
                 13.,
                 GOLD,
             );
+        } else if untouched && node.actions.len() == 1 {
+            label(ui, note, "Only one move. Its mix stays fixed.", 14., MUTED);
         } else if untouched {
             label(
                 ui,
@@ -579,15 +639,24 @@ impl Editor {
                 14.,
                 MINT,
             );
-        } else if valid && !busy && !matches!(self.phase, Phase::Ready(_) | Phase::Preview(_)) {
-            if button(ui, rect(x, y + 380., 276., 36.), "Preview mix", Some(MINT)) {
-                return Some(Task::Preview(preview::Request {
-                    index: self.node,
-                    scope: self.scope,
-                    selected: hand.cards,
-                    mix: mix?,
-                }));
+        } else if matches!(self.phase, Phase::Preview(_)) {
+            if button(ui, rect(x, y + 380., 276., 36.), "Reset mix", None) {
+                self.fields = draft(study, hand);
+                self.phase = Phase::Draft;
+                ui.ctx().request_discard("Reset mix");
+                return None;
             }
+        } else if valid
+            && !busy
+            && !matches!(self.phase, Phase::Ready(_))
+            && button(ui, rect(x, y + 380., 276., 36.), "Preview mix", Some(MINT))
+        {
+            return Some(Task::Preview(preview::Request {
+                index: self.node,
+                scope: self.scope,
+                selected: hand.cards,
+                mix: mix?,
+            }));
         }
         let Some(mix) = mix.filter(|_| valid) else {
             label(
@@ -658,12 +727,8 @@ impl Editor {
             );
             false
         } else {
-            button(
-                ui,
-                run,
-                title,
-                (self.listing || matches!(self.phase, Phase::Preview(_))).then_some(MINT),
-            )
+            let primary = self.listing || matches!(self.phase, Phase::Preview(_));
+            button(ui, run, title, primary.then_some(MINT))
         }
     }
 }

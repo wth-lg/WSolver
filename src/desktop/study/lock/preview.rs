@@ -34,9 +34,11 @@ impl Request {
         let mut share = 0.;
         let mut absent = 0;
         let mut blocked = 0;
+        let mut covers_range = true;
         let report = &solved.solution().nodes[self.index];
         for (hand, row) in deals.hands[actor].iter().zip(&report.combos) {
             if !self.scope.includes(self.selected, hand.combo.cards) {
+                covers_range &= hand.probability == 0.;
                 continue;
             }
             if hand.reach == 0. {
@@ -67,7 +69,7 @@ impl Request {
             hands: edits.len(),
             blocked,
             absent,
-            share,
+            share: if covers_range { 1. } else { share },
             original,
             start: preview.root[reply],
             line: preview.line.map(|values| values[reply]),
@@ -77,7 +79,9 @@ impl Request {
 }
 
 fn pct(p: f64) -> String {
-    if p > 0. && p < 0.00001 {
+    if p == 0. || p == 1. {
+        format!("{:.0}%", p * 100.)
+    } else if p > 0. && p < 0.00001 {
         format!("{:.2e}%", p * 100.)
     } else if p > 0.99999 && p < 1. {
         ">99.999%".into()
@@ -117,14 +121,15 @@ impl Impact {
             None,
         );
         let caption = format!(
-            "{} live   ·   {} of deals here   ·   Line reach {}",
+            "{} {}   ·   {} of deals here   ·   Line reach {}",
             self.hands,
+            if self.hands == 1 { "hand" } else { "hands" },
             pct(self.share),
             pct(node.line_probability)
         );
         label(ui, p(0., 48.), &caption, 15., TEXT);
         let note = format!(
-            "{} with zero reach   ·   {} blocked by the other range   ·   Pot {} bb",
+            "No own reach   {}     ·     Blocked by other range   {}     ·     Pot {} bb",
             self.absent,
             self.blocked,
             display_chips(node.pot)
@@ -133,12 +138,15 @@ impl Impact {
         let cols = [315., 443., 575.];
         label(ui, p(0., 95.), "Action (bb)", 14., MUTED);
         right(ui, p(cols[0], 95.), "Exact key", 14., MUTED);
-        right(ui, p(cols[1], 95.), "Weighted mix", 14., MUTED);
+        right(ui, p(cols[1], 95.), "Original mix", 14., MUTED);
         right(ui, p(cols[2], 95.), "Set per hand", 14., MINT);
         for c in &d.choices {
             let i = c.column;
             let y = 120. + i as f32 * 22.;
-            let (name, color) = action(&node.actions[i], i);
+            let (mut name, color) = action(&node.actions[i], i);
+            if c.action.kind == wsolver::navigation::Kind::Raise {
+                name = format!("Raise to {}", display_chips(c.action.amount));
+            }
             let original = pct(self.original[i]);
             let proposed = format!("{}%", fields[i].trim());
             label(ui, p(0., y), &name, 14., color);
@@ -157,34 +165,35 @@ impl Impact {
                 },
             );
         }
-        let top = 120. + node.actions.len() as f32 * 22. + 13.;
+        let top = 240.;
+        ui.painter()
+            .hline(r.x_range(), r.top() + top + 39., Stroke::new(1., LINE));
         let header = if self.here {
-            "Net bb per deal reaching this line"
+            "EV per deal reaching this line (bb)"
         } else {
-            "Net bb per starting river deal"
+            "EV per starting river deal (bb)"
         };
         heading(ui, p(0., top), header, 17., TEXT);
-        if index != 0
-            && self.line.is_some()
-            && button(
+        if index != 0 && self.line.is_some() {
+            let title = if self.here {
+                "Show river start"
+            } else {
+                "Show this line"
+            };
+            let toggle = keyed_button(
                 ui,
                 Rect::from_min_size(p(419., top - 16.), vec2(160., 32.)),
-                if self.here {
-                    "Show river start"
-                } else {
-                    "Show this line"
-                },
+                title,
                 None,
-            )
-        {
-            self.here = !self.here;
-            ui.ctx().request_discard("Change deal basis");
+                "reach basis",
+            );
+            toggle.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+            if toggle.clicked() {
+                self.here = !self.here;
+                ui.ctx().request_discard("Change deal basis");
+            }
         }
-        let change = if self.here {
-            self.line.unwrap()
-        } else {
-            self.start
-        };
+        let change = self.line.filter(|_| self.here).unwrap_or(self.start);
         for (x, title) in cols.into_iter().zip(["Original", "Draft", "Change"]) {
             right(ui, p(x, top + 29.), title, 14., MUTED);
         }
@@ -233,9 +242,11 @@ impl Impact {
             );
         }
         let help = if self.here {
-            "Earlier play stays fixed. The reply adapts only from here. EV counts from the river start."
+            "Earlier play stays fixed. Only the replying seat adapts here. EV counts from the river start."
+        } else if index == 0 {
+            "Only the replying seat adapts. Gain is the extra EV from switching to its best reply."
         } else {
-            "Only the replying seat adapts, even on earlier moves. Gain is best reply minus current play."
+            "The replying seat can also change earlier moves. Gain is best reply minus current play."
         };
         paragraph(
             ui,
@@ -246,7 +257,7 @@ impl Impact {
         paragraph(
             ui,
             Rect::from_min_size(p(0., 406.), vec2(r.width(), 40.)),
-            "The edited seat keeps its other strategies. Solve with lock trains both seats again, so all unlocked hands can adjust.",
+            "Other hands of the edited seat stay fixed. Solve with lock trains both seats again, so unlocked hands can adjust.",
             MUTED,
         );
         let method = match study.solved.method() {
@@ -259,7 +270,10 @@ impl Impact {
         label(
             ui,
             p(0., 454.),
-            format!("{method}   ·   No rake or prizes   ·   Tiny changes can reflect rounding."),
+            format!(
+                "{method}   ·   No rake or prizes   ·   Target {}% pot   ·   Allow for rounding.",
+                chips(study.solved.tree().spot().target_exploitability)
+            ),
             13.,
             MUTED,
         );
