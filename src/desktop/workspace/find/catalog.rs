@@ -171,6 +171,12 @@ pub(super) const TASKS: &[Task] = &[
         "preflop tournament bubble side pots two three six seats all streets multiway",
     ),
     task(
+        Calculator(Tool::Late),
+        "Button & blinds",
+        "Study 100 bb cash after three folds. Train three seats through the flop.",
+        "six seats six handed cash range chart strategy preflop small big blind btn sb bb 6max late position",
+    ),
+    task(
         Calculator(Tool::Cash),
         "Cash games",
         "Try Quick river or choose From Study to compare hands with and without rake.",
