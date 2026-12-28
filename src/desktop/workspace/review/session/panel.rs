@@ -265,10 +265,11 @@ impl Queue {
     fn footer(&mut self, ui: &Ui, r: Rect, records: &Arc<[Record]>, busy: bool) {
         let p = r.min;
         let y = r.bottom() - 79.;
+        label(ui, pos2(p.x, y - 3.), GRADE_NOTE, 14., GOLD);
         let note = "Shared time budget. Setup and final evaluation can run over. Only graded decisions count.";
         label(
             ui,
-            pos2(p.x, y),
+            pos2(p.x, y + 17.),
             self.error.as_deref().unwrap_or(note),
             14.,
             if self.error.is_some() { GOLD } else { MUTED },

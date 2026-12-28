@@ -137,7 +137,7 @@ impl Preview {
             && !repeating(ui)
         {
             let a = &example().assumptions;
-            let pairs = [["88", "AA"], ["88", "KJs"], [&a.oop_range, &a.ip_range]];
+            let pairs = [["88", "KJs"], ["88", "KJs"], [&a.oop_range, &a.ip_range]];
             for (m, pair) in self.models.iter_mut().zip(pairs) {
                 m.ranges = pair.map(String::from);
                 m.saved = None;
@@ -146,11 +146,12 @@ impl Preview {
         }
         label(
             ui,
-            at(0., 54.),
+            at(0., 47.),
             "Choose or enter street-start ranges. Each pair applies to all your decisions on that street only.",
             15.,
             TEXT,
         );
+        label(ui, at(0., 67.), GRADE_NOTE, 14., GOLD);
         for (x, title) in [
             (0., "Street"),
             (104., "Saved on this Mac"),

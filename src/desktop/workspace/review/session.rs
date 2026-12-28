@@ -20,6 +20,7 @@ use std::sync::{
 const SAMPLE: &[u8] = include_bytes!("../../../../examples/session.json");
 
 const CAPACITY: usize = 32;
+const GRADE_NOTE: &str = "Grades include the model’s later play. Rare lines can be unreliable even when the target is met.";
 
 fn request(hand_index: usize, decision_index: usize, ranges: &[String; 2]) -> Request {
     let [oop_range, ip_range] = ranges.clone();
