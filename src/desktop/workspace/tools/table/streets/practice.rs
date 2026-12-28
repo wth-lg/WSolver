@@ -59,7 +59,7 @@ impl Explorer {
         let Page::Decision { hands, .. } = &f.page else {
             return None;
         };
-        if !matches!(&self.start, Start::Blinds(d) if d.mode == Mode::Fixed && !d.prizes)
+        if !matches!(&self.start, Start::Blinds(d) if matches!(d.mode, Mode::Fixed | Mode::Cash) && !d.prizes)
             || self.tree.node(f.node)?.board_len() == 0
         {
             return None;

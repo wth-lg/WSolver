@@ -1,3 +1,4 @@
+pub(super) mod cash;
 #[cfg(test)]
 mod cash_build;
 pub(super) mod first;
@@ -91,11 +92,13 @@ pub fn show(
     ui: &mut Ui,
     body: Rect,
     shelf: &mut Shelf,
+    cash: &mut cash::Book,
     busy: bool,
 ) -> Option<(Setup, Option<&'static Lesson>)> {
     let inner = body.shrink(10.);
     let split = inner.left() + inner.width() * 0.62;
     let left = inner.with_max_x(split);
+    cash.entry(ui, rect(left.right() - 412., left.top(), 132., 37.));
     let matchup = matchups::show(ui, left, busy);
     let lesson = guides(ui, left, busy);
     let saved = shelf.list(ui, inner.with_min_x(split + 22.), busy);
