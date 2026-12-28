@@ -1,7 +1,7 @@
 //! Keep the full source so clearing filters and duplicate ownership survive a restart.
 use super::super::{OhhReader, Record, Source, Table, annotations::*, filter};
 use super::recovery::Recovery;
-use crate::desktop::store;
+use crate::{desktop::store, history::batch::draft::Draft};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub(super) const NAME_LIMIT: usize = 24;
@@ -36,6 +36,22 @@ pub(super) struct Snapshot {
     marks: Vec<Row>,
     // Earlier copies contain only the source, tags and notes.
     view: Option<filter::View>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_queue"
+    )]
+    queue_v1: Option<Draft>,
+}
+
+fn read_queue<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Draft>, D::Error> {
+    Draft::deserialize(d).map(Some)
+}
+
+pub(super) struct Summary {
+    pub name: String,
+    pub detail: String,
+    pub queued: usize,
 }
 
 type Origins = Vec<Option<[String; 3]>>;
@@ -90,7 +106,7 @@ fn valid(name: &str, limit: usize) -> bool {
 }
 
 impl Snapshot {
-    pub fn capture(name: &str, table: &Table) -> Result<Self, &'static str> {
+    pub fn capture(name: &str, table: &Table, include_queue: bool) -> Result<Self, &'static str> {
         if !valid(name, NAME_LIMIT) {
             return Err("Choose a name of 1 to 24 characters.");
         }
@@ -138,6 +154,9 @@ impl Snapshot {
             tags,
             marks,
             view: Some(filter::View::capture(table)),
+            queue_v1: include_queue
+                .then(|| table.queue.draft(&table.hands))
+                .transpose()?,
         })
     }
 
@@ -160,11 +179,14 @@ impl Snapshot {
             && s.tags.len() <= TAG_LIMIT
             && s.marks.len() <= s.count
             && s.view.as_ref().is_none_or(|v| v.valid(s.count))
+            && s.queue_v1
+                .as_ref()
+                .is_none_or(|q| s.view.is_some() && q.validate().is_ok())
             && (1..=s.source.len()).contains(&s.count))
         .then_some(s)
     }
 
-    pub fn preview(self) -> (String, String) {
+    pub fn preview(self) -> Summary {
         let detail = self.view.map_or_else(
             || super::record_count(self.count),
             |v| v.summary(self.count),
@@ -178,7 +200,11 @@ impl Snapshot {
         } else {
             detail
         };
-        (self.name, detail)
+        Summary {
+            name: self.name,
+            detail,
+            queued: self.queue_v1.as_ref().map_or(0, Draft::count),
+        }
     }
 
     pub fn restore(self, table: &mut Table) -> Result<Option<Box<Recovery>>, &'static str> {
@@ -196,15 +222,26 @@ impl Snapshot {
             (Source::Imported, OhhReader::V3, records)
         };
         let Ok((filter, selected)) = self.validate(&records) else {
-            if source == Source::Ohh {
+            if source == Source::Ohh || self.queue_v1.is_some() {
                 return Err(INVALID);
             }
             return Recovery::prepare(&self, records).map(Some);
         };
+        let restored = self
+            .queue_v1
+            .as_ref()
+            .map(|q| q.resolve(&records))
+            .transpose()?;
+        if restored.as_ref().is_some_and(|r| r.moved != 0) {
+            return Err(INVALID);
+        }
         table.install(source, self.source, records, filter);
         table.ohh_reader = reader;
         if let Some(hit) = selected {
             table.select(hit);
+        }
+        if let Some(restored) = restored {
+            table.queue.resume(restored.session);
         }
         Ok(None)
     }

@@ -1,5 +1,5 @@
 //! Private fixed slots. A reader sees a complete file or no file.
-use super::data::{INVALID, Snapshot};
+use super::data::{INVALID, Snapshot, Summary};
 use crate::desktop::store;
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::OpenOptionsExt;
@@ -21,7 +21,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 pub(super) struct Entry {
     pub slot: usize,
-    pub preview: Option<(String, String)>,
+    pub preview: Option<Summary>,
     revision: Option<u64>,
 }
 
@@ -181,7 +181,7 @@ pub(super) fn save(copy: Snapshot) -> Result<Vec<Entry>> {
     if entries
         .iter()
         .filter_map(|e| e.preview.as_ref())
-        .any(|(n, _)| n.to_lowercase() == name)
+        .any(|s| s.name.to_lowercase() == name)
     {
         return Err("That name is taken. Choose another name.");
     }
