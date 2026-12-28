@@ -44,8 +44,7 @@ impl Report {
     pub fn show(&mut self, ui: &mut Ui, area: Rect, gap: f32) {
         let pair = &self.pair;
         let nodes = &pair.chips.nodes;
-        let award = &pair.awards;
-        let layout = &award.layout;
+        let layout = &pair.awards.layout;
         let side = area.with_min_x(area.right() - area.width() * 0.37);
         panel(ui, side);
         pair.summary(ui, side.shrink(16.));
@@ -166,7 +165,15 @@ impl Report {
                 c,
             );
         }
-        let chips = &hands[self.hand];
+        self.actions(ui, r, paid);
+    }
+
+    fn actions(&self, ui: &Ui, r: Rect, paid: f32) {
+        let x = r.left();
+        let y = r.top();
+        let node = &self.pair.chips.nodes[self.node];
+        let award = &self.pair.awards;
+        let chips = &node.combos[self.hand];
         let prizes = &award.scaled_nodes[self.node].combos[self.hand];
         let col = |fraction: f32| x + fraction * r.width();
         let top = y + 201.;
@@ -275,6 +282,7 @@ impl Comparison {
                       color,
                       stop,
                       rounds,
+                      seconds: f64,
                       gain: [f64; 2],
                       mean,
                       target,
@@ -287,6 +295,11 @@ impl Comparison {
             };
             heading(ui, pos2(x, top), title, 16., color);
             right(ui, pos2(r.right(), top), reason, 15., color);
+            let elapsed = if seconds < 0.001 {
+                "<1 ms".into()
+            } else {
+                format!("{seconds:.3} s")
+            };
             let rows = [
                 format!(
                     "OOP gain {}   ·   IP gain {}",
@@ -298,7 +311,7 @@ impl Comparison {
                     amount(mean),
                     amount(target)
                 ),
-                format!("{rounds} rounds   ·   {bytes} bytes estimated"),
+                format!("{rounds} rounds  ·  {elapsed}  ·  {bytes} B est."),
             ];
             for (i, text) in rows.iter().enumerate() {
                 label(ui, pos2(x, top + 25. + i as f32 * 22.), text, 14., TEXT);
@@ -311,6 +324,7 @@ impl Comparison {
             MINT,
             ch.stopped,
             c.iterations,
+            c.seconds,
             c.gain,
             c.exploitability_pct,
             spot.target_exploitability.into(),
@@ -323,6 +337,7 @@ impl Comparison {
             GOLD,
             aw.stopped,
             p.iterations,
+            p.seconds,
             p.gain,
             p.mean_gain,
             aw.options.target,
@@ -336,7 +351,7 @@ impl Comparison {
             "IP"
         };
         let note = format!(
-            "Gain is what one seat can improve alone. Chip percentages use the starting pot. Prize targets use absolute units. A limit means provisional play.\n\nTicks per bb   {}   ·   Inactive seats paid {dead} ticks.\n Chips split evenly on ties. ICM gives {rule} any extra tick.",
+            "Gain is what one seat can improve alone. Prize targets use absolute units. A limit means provisional play.\n\nTicks per bb   {}   ·   Inactive seats paid {dead} ticks.\nChips split evenly on ties. ICM gives {rule} any extra tick.",
             aw.grid.ticks_per_bb
         );
         paragraph(ui, r.with_min_y(y + 29. + step * 2.), note, MUTED);

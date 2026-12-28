@@ -53,13 +53,33 @@ fn decimal(s: &str) -> Result<f64, String> {
     Err("Use nonnegative decimal amounts for prizes and the prize target.".into())
 }
 
+fn ticks(s: &str) -> Result<Vec<u32>, String> {
+    s.split(',')
+        .map(|v| {
+            v.trim().parse().map_err(|_| {
+                "Enter whole ticks for each seat, separated by commas. Include zeros.".into()
+            })
+        })
+        .collect()
+}
+
 impl Ledger {
+    fn totals(&self) -> Option<String> {
+        let stacks = ticks(&self.stacks).ok()?;
+        let paid = ticks(&self.paid).ok()?;
+        if stacks.len() != paid.len() || paid.len() < 2 {
+            return None;
+        }
+        let pot = paid.iter().copied().try_fold(0u32, u32::checked_add)?;
+        let behind = stacks[0]
+            .checked_sub(paid[0])?
+            .min(stacks[1].checked_sub(paid[1])?);
+        Some(format!("Pot {pot} ticks   ·   Effective {behind} ticks"))
+    }
+
     fn solve(&self, setup: &Setup, cancel: &AtomicBool) -> Result<inspect::Report, String> {
-        let list = |s: &str| {
-            s.split(',').map(|v|v.trim().parse::<u32>().map_err(|_|"Enter whole ticks for each seat, separated by commas. Include zero contributions.")).collect::<Result<Vec<_>,_>>()
-        };
-        let stacks = list(&self.stacks)?;
-        let paid = list(&self.paid)?;
+        let stacks = ticks(&self.stacks)?;
+        let paid = ticks(&self.paid)?;
         let payouts = self
             .payouts
             .split(',')
@@ -79,10 +99,13 @@ impl Ledger {
             target: decimal(&self.target)?,
         };
         let tree = setup.tree()?;
-        let entry=tree.decision(&setup.line).map_err(|_|"The copied line is unavailable. Return to the street start in Study and copy again.")?.index;
+        let entry=tree.decision(&setup.line).map_err(|_|{
+            "The copied line is unavailable. Return to the street start in Study and copy again."
+        })?.index;
         let spot = tree.spot().clone();
         drop(tree);
-        let pair = train(spot, stacks, paid, &payouts, grid, options, cancel)?;
+        let pair = train(spot, stacks, paid, &payouts, grid, options, cancel)
+            .map_err(|error| error.replace("max_memory_mb", "your Study memory limit"))?;
         Ok(inspect::Report::new(pair, entry))
     }
 
@@ -212,13 +235,16 @@ impl Custom {
                 20.,
                 TEXT,
             );
+            if !stopping {
+                label(ui, area.min + vec2(158., 94.), "X to cancel", 14., MUTED);
+            }
             if !stopping
-                && button(
+                && (button(
                     ui,
                     rect(area.left() + 20., area.top() + 76., 112., 36.),
                     "Cancel",
                     None,
-                )
+                ) || key(ui, Key::X))
             {
                 self.cancel.store(true, Relaxed);
             }
@@ -227,15 +253,20 @@ impl Custom {
         if button(ui, rect(body.right() - 105., y, 105., 36.), "Lessons", None) {
             return true;
         }
+        let ladder;
         let (hint, color) = match &self.copy {
             Ok(copy) if copy != study => (
                 "Study changed. This copy still uses the previous setup.",
                 GOLD,
             ),
-            Ok(_) => (
-                "This copy is separate from Study. Only the setup carries over.",
-                MUTED,
-            ),
+            Ok(_) if self.report.is_some() && self.ledger.payouts.len() <= 28 => {
+                ladder = format!("Payouts {}   ·   E to edit funding", self.ledger.payouts);
+                (ladder.as_str(), MUTED)
+            }
+            Ok(_) if self.report.is_some() => {
+                ("E to edit funding or review the copied setup.", MUTED)
+            }
+            Ok(_) => ("Only the setup carries over. Press C to compare.", MUTED),
             Err(_) => ("Correct the setup in Study, then copy again.", MUTED),
         };
         label(ui, pos2(x + 151., y + 18.), hint, 15., color);
@@ -245,7 +276,8 @@ impl Custom {
                 rect(body.right() - 239., y, 124., 36.),
                 "Edit funding",
                 None,
-            ) {
+            ) || key(ui, Key::E)
+            {
                 self.report = None;
                 ui.ctx().request_discard("Edit funding");
             } else {
@@ -263,7 +295,12 @@ impl Custom {
             self.message.clear();
             ui.ctx().request_discard("Replace copied setup");
         }
-        let left = area.with_max_x(x + area.width() * 0.55);
+        self.form(ui, area, gap);
+        false
+    }
+
+    fn form(&mut self, ui: &mut Ui, area: Rect, gap: f32) {
+        let left = area.with_max_x(area.left() + area.width() * 0.55);
         let right_panel = area.with_min_x(left.right() + gap);
         panel(ui, left);
         panel(ui, right_panel);
@@ -297,6 +334,9 @@ impl Custom {
             Ok(true) => self.message.clear(),
             _ => {}
         }
+        if let Some(totals) = self.ledger.totals() {
+            right(ui, pos2(r.right(), r.bottom() - 19.), totals, 14., MUTED);
+        }
         let preview = right_panel.shrink(16.);
         match &self.copy {
             Err(error) => paragraph(ui, preview, format!("Copy unavailable. {error}"), CORAL),
@@ -307,7 +347,8 @@ impl Custom {
                     rect(r.left(), r.bottom() - 38., 146., 38.),
                     "Compare",
                     Some(MINT),
-                ) {
+                ) || key(ui, Key::C)
+                {
                     self.message.clear();
                     self.cancel.store(false, Relaxed);
                     let flag = self.cancel.clone();
@@ -337,7 +378,6 @@ impl Custom {
         } else {
             paragraph(ui, note, &self.message, CORAL);
         }
-        false
     }
 }
 
