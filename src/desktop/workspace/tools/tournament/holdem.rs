@@ -1,4 +1,6 @@
-//! Two independent Compact strategies on the same river.
+//! Two independently trained Compact profiles on the same postflop tree.
+mod inspect;
+mod study;
 mod view;
 
 use super::*;
@@ -26,8 +28,8 @@ const FIXED: &[u8] = br#"{
 }"#;
 
 struct Comparison {
-    stacks: [u32; 3],
-    paid: [u32; 3],
+    stacks: Vec<u32>,
+    paid: Vec<u32>,
     chips: ReportedOutcome,
     awards: prizes::Outcome,
 }
@@ -47,16 +49,39 @@ fn compare(fixed: Option<OddTick>) -> Result<Comparison, String> {
     spot.threads = 1;
     spot.max_seconds = Some(2.);
     spot.max_memory_mb = 4;
-    let table = Table::new(&stacks, &paid, &[60., 40.])?;
-    let cancel = AtomicBool::new(false);
-    let chips =
-        Trainer::new(spot.clone(), &cancel)?.run_with_reports(Schedule::Stock, &cancel, |_| {})?;
     let options = prizes::Options {
         method: Schedule::Stock.into(),
         sharing: Mode::Physical,
         target: 0.00001,
     };
-    let awards = prizes::solve(spot, &table, grid, options, &cancel, |_| {})?;
+    train(
+        spot,
+        stacks.into(),
+        paid.into(),
+        &[60., 40.],
+        grid,
+        options,
+        &AtomicBool::new(false),
+    )
+}
+
+fn train(
+    spot: Spot,
+    stacks: Vec<u32>,
+    paid: Vec<u32>,
+    payouts: &[f64],
+    grid: Grid,
+    options: prizes::Options,
+    cancel: &AtomicBool,
+) -> Result<Comparison, String> {
+    let table = Table::new(&stacks, &paid, payouts)?;
+    // Price first so a mismatched pot, stack or later bet fails before any training.
+    let awards = prizes::solve(spot.clone(), &table, grid, options, cancel, |_| {})?;
+    let chips = match options.sharing {
+        Mode::Suits => Trainer::with_suit_sharing(spot, cancel),
+        Mode::Physical => Trainer::new(spot, cancel),
+    }?
+    .run_with_reports(options.method, cancel, |_| {})?;
     Ok(Comparison {
         stacks,
         paid,
@@ -79,6 +104,7 @@ pub(super) struct Panel {
     unlocked: bool,
     odd: usize,
     hand: usize,
+    custom: Option<Box<study::Custom>>,
 }
 
 pub(super) fn key(ui: &Ui, k: Key) -> bool {
@@ -87,6 +113,21 @@ pub(super) fn key(ui: &Ui, k: Key) -> bool {
         && !Popup::is_any_open(ui.ctx())
         && ui.memory(|m| m.top_modal_layer().is_none())
         && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
+}
+
+fn finished<T>(
+    job: &mut Option<JoinHandle<Result<T, String>>>,
+    ui: &Ui,
+) -> Option<Result<T, String>> {
+    if !job.as_ref()?.is_finished() {
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+        return None;
+    }
+    Some(
+        job.take()?
+            .join()
+            .unwrap_or_else(|_| Err("Comparison stopped unexpectedly.".into())),
+    )
 }
 
 impl Panel {
@@ -105,18 +146,19 @@ impl Panel {
                 Err(_) => self.results = Some(Err("Could not start the river comparisons.".into())),
             }
         }
-        if let Some(job) = self.job.take_if(|job| job.is_finished()) {
-            self.results = Some(
-                job.join()
-                    .unwrap_or_else(|_| Err("The river comparisons stopped unexpectedly.".into())),
-            );
-        }
-        if self.job.is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        if let Some(done) = finished(&mut self.job, ui) {
+            self.results = Some(done);
         }
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+    pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
+        if let Some(custom) = &mut self.custom {
+            if custom.show(ui, body, gap, study) {
+                self.custom = None;
+                ui.ctx().request_discard("Return to lessons");
+            }
+            return;
+        }
         self.poll(ui);
         let x = body.left();
         let y = body.top();
@@ -130,6 +172,11 @@ impl Panel {
                 self.unlocked = open;
                 ui.ctx().request_discard("Change river lesson");
             }
+        }
+        if button(ui, rect(x + 502., y, 120., 36.), "From Study", None) || key(ui, Key::Num3) {
+            self.custom = Some(Box::new(study::Custom::new(study)));
+            ui.ctx().request_discard("Copy Study");
+            return;
         }
         let (prompt, choices, selected): (_, &[&str], _) = if self.unlocked {
             ("Inspect", &["Threes", "Queens", "Kings"], &mut self.hand)

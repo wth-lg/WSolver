@@ -1,9 +1,10 @@
 use super::*;
 
-fn frequency(p: f32, other: f32) -> String {
+pub(super) fn frequency(mix: &[f32], i: usize) -> String {
+    let p = mix[i];
     if p > 0. && p < 0.0001 {
         "<0.01%".into()
-    } else if p > 0.9999 && other > 0. {
+    } else if p > 0.9999 && mix.iter().enumerate().any(|(j, &q)| j != i && q > 0.) {
         ">99.99%".into()
     } else {
         format!("{:.2}%", 100. * p)
@@ -118,7 +119,7 @@ impl Comparison {
             right(ui, pos2(end - 12., first - 36.), ev, 14., MUTED);
             for (i, &p) in mix.iter().enumerate() {
                 let cy = first + i as f32 * step;
-                right(ui, pos2(pct, cy), frequency(p, mix[1 - i]), 16., color);
+                right(ui, pos2(pct, cy), frequency(mix, i), 16., color);
                 right(ui, pos2(end - 12., cy), value(values[i]), 16., TEXT);
                 let bar = rect(pct - 74., cy + 14., 74., 3.);
                 ui.painter().rect_filled(bar, 2, LINE);
