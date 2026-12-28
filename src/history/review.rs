@@ -1,5 +1,7 @@
 //! Observations at the time of each choice. A decision contains neither
 //! showdown data nor a range or strategy for either player.
+pub(crate) mod preflop;
+
 use super::{Frame, Hand, Kind, Player, Street};
 use chop_solver::{solve::NodeReport, tree::Kind as ActionKind};
 use serde::Serialize;

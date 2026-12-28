@@ -29,101 +29,117 @@ impl Table {
             call,
         }
     }
+
+    fn readout(&self, ui: &Ui, area: Rect) {
+        readout(ui, area, "preview cards", || {
+            let opponent = self
+                .opponent
+                .map_or_else(|| "two face-down cards".to_owned(), |c| card_names(&c));
+            format!(
+                "Opponent has {opponent}. The board shows {}. You hold {}. Pot {} big blinds. {} big blinds to call.",
+                card_names(&self.board),
+                card_names(&self.hand),
+                self.pot,
+                self.call
+            )
+        });
+    }
 }
 
 pub(super) fn draw(ui: &Ui, area: Rect, preview: &Table) {
+    preview.readout(ui, area);
     let p = ui.painter();
-    let w = area.width().min(area.height());
-    let h = area.height().min(w * 1.22);
+    let w = area.width().min(area.height() * 1.14);
+    let h = area.height().min(w);
     let center = area.center();
     let table = Rect::from_center_size(center, vec2(w, h));
-    let curve = (w * 0.4) as u8;
+    let curve = (h * 0.42) as u8;
     p.rect_filled(table.translate(vec2(0., 5.)), curve, rgb(10, 24, 32));
     p.rect_filled(table, curve, rgb(26, 55, 62));
-    outline(ui, table, curve, rgb(49, 83, 90));
+    outline(ui, table, curve, rgb(62, 99, 105));
     let felt = table.shrink(10.);
-    p.rect_filled(felt, curve.saturating_sub(10), rgb(18, 76, 73));
+    p.rect_filled(felt, curve.saturating_sub(10), rgb(17, 81, 76));
     outline(ui, felt, curve.saturating_sub(10), rgb(11, 42, 47));
     outline(
         ui,
         felt.shrink(7.),
         curve.saturating_sub(17),
-        rgb(44, 105, 97),
+        rgb(53, 115, 105),
     );
 
     let at = |x: f32, y: f32| center + vec2(x * w, y * h);
-    for (i, side) in [-1., 1.].into_iter().enumerate() {
-        let back = Rect::from_center_size(at(side * 0.072, -0.33), vec2(w * 0.126, w * 0.17));
+    let size = vec2(w * 0.151, h * 0.223);
+    for (i, &c) in preview.board.iter().enumerate() {
+        let offset = i as f32 - (preview.board.len() - 1) as f32 * 0.5;
+        card(ui, Rect::from_center_size(at(offset * 0.17, 0.), size), c);
+    }
+    let pair =
+        |i: usize, row: f32| Rect::from_center_size(at(-0.244 + i as f32 * 0.149, row), size * 0.9);
+    for (i, c) in preview.hand.into_iter().enumerate() {
+        card(ui, pair(i, 0.266), c);
+        let back = pair(i, -0.266);
         if let Some(cards) = preview.opponent {
             card(ui, back, cards[i]);
-            continue;
-        }
-        p.rect_filled(back, 5, rgb(190, 211, 227));
-        p.rect_filled(back.shrink(2.), 4, rgb(36, 67, 104));
-        let d = w * 0.013;
-        for row in -2..=2 {
-            for col in -1..=1 {
-                let c = back.center() + vec2(col as f32 * d * 2.7, row as f32 * d * 2.4);
-                p.add(Shape::convex_polygon(
-                    vec![
-                        c - vec2(d, 0.),
-                        c - vec2(0., d),
-                        c + vec2(d, 0.),
-                        c + vec2(0., d),
-                    ],
-                    rgb(73, 112, 151),
-                    Stroke::NONE,
-                ));
-            }
+        } else {
+            card_back(p, back);
         }
     }
-
-    let pot = at(0., -0.165);
-    let bar = Rect::from_center_size(pot, vec2(134., 32.));
-    p.rect_filled(bar, 16, rgb(12, 52, 54));
-    for (offset, height, color) in [(-43., 3, GOLD), (-29., 2, CORAL)] {
+    let font = (w * 0.051).clamp(15., 19.);
+    let pot = at(0.174, -0.266);
+    let bar = Rect::from_center_size(pot, vec2(font * 7.1, font * 2.36));
+    p.rect_filled(bar, 10, rgb(10, 55, 54));
+    for (offset, height, color) in [(0.96, 3, GOLD), (1.74, 2, CORAL)] {
         for i in 0..height {
-            let c = pot + vec2(offset, 6. - i as f32 * 4.);
-            p.add(Shape::ellipse_filled(c + vec2(0., 2.), vec2(10., 5.), INK));
-            p.add(Shape::ellipse_filled(c, vec2(10., 5.), color));
-            p.add(Shape::ellipse_stroke(c, vec2(6., 3.), Stroke::new(1., INK)));
+            let c = bar.left_center() + vec2(offset * font, 5. - i as f32 * 4.);
+            p.add(Shape::ellipse_filled(c + vec2(0., 2.), vec2(9., 5.), INK));
+            p.add(Shape::ellipse_filled(c, vec2(9., 5.), color));
+            p.add(Shape::ellipse_stroke(c, vec2(5., 3.), Stroke::new(1., INK)));
         }
     }
     heading(
         ui,
-        pot - vec2(12., 0.),
+        bar.left_center() + vec2(font * 2.55, 0.),
         format!("Pot {} bb", preview.pot),
-        15.,
+        font * 0.92,
         TEXT,
     );
-    for (i, &c) in preview.board.iter().enumerate() {
-        let slot = Rect::from_center_size(
-            at(
-                (i as f32 - (preview.board.len() - 1) as f32 / 2.) * 0.17,
-                0.01,
-            ),
-            vec2(w * 0.148, w * 0.20),
-        );
-        card(ui, slot, c);
-    }
-    for (i, c) in preview.hand.into_iter().enumerate() {
-        let slot = Rect::from_center_size(
-            at((i as f32 - 0.5) * 0.19, 0.25),
-            vec2(w * 0.166, w * 0.215),
-        );
-        card(ui, slot, c);
-    }
-    let price = at(0., 0.424);
-    p.rect_filled(
-        Rect::from_center_size(price, vec2(124., 26.)),
-        13,
-        rgb(12, 52, 54),
+    let price = at(0.174, 0.266);
+    p.text(
+        price - vec2(0., font * 0.7),
+        Align2::CENTER_CENTER,
+        "You",
+        bold(14.),
+        rgb(171, 222, 207),
     );
     p.text(
-        price,
+        price + vec2(0., font * 0.65),
         Align2::CENTER_CENTER,
         format!("{} bb to call", preview.call),
-        bold(15.),
-        MINT,
+        bold(font),
+        TEXT,
     );
+}
+
+fn card_back(p: &Painter, back: Rect) {
+    p.rect_filled(
+        back.translate(vec2(0., 3.)),
+        6,
+        Color32::from_black_alpha(70),
+    );
+    p.rect_filled(back, 6, rgb(198, 213, 226));
+    p.rect_filled(back.shrink(2.), 5, rgb(34, 62, 96));
+    let ink = rgb(102, 147, 181);
+    let d = back.width() * 0.113;
+    for i in -1..=1 {
+        let c = back.center() + vec2(0., i as f32 * d * 2.5);
+        let diamond = [vec2(-d, 0.), vec2(0., -d), vec2(d, 0.), vec2(0., d)];
+        for x in -1..=1 {
+            let center = c + vec2(x as f32 * d * 2.3, 0.);
+            p.add(Shape::convex_polygon(
+                diamond.map(|v| center + v).to_vec(),
+                ink,
+                Stroke::NONE,
+            ));
+        }
+    }
 }

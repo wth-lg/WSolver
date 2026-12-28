@@ -117,7 +117,14 @@ pub(super) fn show(
     let y = y + 138. + h;
     let pot = current.map_or(frame.pot_start, |a| a.pot_before);
     let price = current.and_then(|a| a.to_call);
-    let bb = |cents: i64| chips(cents as f32 / hand.big_blind as f32);
+    let bb = |cents: i64| {
+        if frame.street != Street::Preflop {
+            return chips(cents as f32 / hand.big_blind as f32);
+        }
+        // Even a u32-cent blind needs at most ten decimals to distinguish adjacent cents.
+        let value = format!("{:.10}", cents as f64 / hand.big_blind as f64);
+        value.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
     let stats = [
         ("Pot before", Some(bb(pot))),
         ("To call", price.map(bb)),
@@ -191,7 +198,7 @@ pub(super) fn show(
                         14.,
                         col,
                     );
-                    let text = describe(a, hand.big_blind);
+                    let text = describe_in(a, |n| format!("{} bb", bb(n)));
                     fit(
                         ui,
                         rect(x + w * 0.29, row.top(), w * 0.51, row.height()),
@@ -246,14 +253,17 @@ pub(super) fn show(
 }
 
 pub(super) fn describe(a: &Action, blind: i64) -> String {
-    let bb = |n: i64| chips(n as f32 / blind as f32);
-    let amount = format!("{} bb", bb(a.amount.abs()));
+    describe_in(a, |n| format!("{} bb", chips(n as f32 / blind as f32)))
+}
+
+pub(super) fn describe_in(a: &Action, units: impl Fn(i64) -> String) -> String {
+    let amount = units(a.amount.abs());
     let mut text = match a.kind {
         Kind::SmallBlind => format!("Small blind {amount}"),
         Kind::BigBlind => format!("Big blind {amount}"),
         Kind::Bet => format!("Bet {amount}"),
         Kind::Call => format!("Call {amount}"),
-        Kind::Raise { to } => format!("Raise to {} bb", bb(to)),
+        Kind::Raise { to } => format!("Raise to {}", units(to)),
         Kind::Fold => "Fold".into(),
         Kind::Check => "Check".into(),
         Kind::Return => format!("Return {amount}"),
@@ -286,9 +296,6 @@ pub(super) fn seats(
         Some(Reason::EffectiveAllIn) => "Grading all-ins requires two dealt players.",
         Some(Reason::MissingPrice) => "The recorded price is missing.",
         Some(Reason::RaiseLimit) => "This sequence exceeds the raise limit.",
-        None if frame.street == Street::Preflop => {
-            "Grading starts on the flop. Next jumps to your next heads-up decision."
-        }
         None => "Choose one of your heads-up actions to analyze it.",
     };
     paragraph(ui, r, message, MUTED);

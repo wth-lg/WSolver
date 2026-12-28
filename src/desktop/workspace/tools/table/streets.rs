@@ -1,6 +1,8 @@
 //! Finite street studies. Draw only the cards needed at the next decision.
+mod field;
 mod flops;
 mod practice;
+mod satellite;
 mod setup;
 mod view;
 
@@ -21,21 +23,21 @@ use wsolver::table::{
     deals::streets::{Key, Scenario, Street},
     streets::{Node, Tree},
     train::{
-        Options, PrizeOptions, Stop,
+        Options, PrizeOptions, Stop, TournamentField,
         streets::{Plan, PrizeReport, Report},
     },
 };
 
 enum Profile {
     Chips(Report),
-    Prizes(PrizeReport),
+    Prizes(Box<PrizeReport>, TournamentField),
 }
 
 impl Profile {
     fn report(&self) -> &Report {
         match self {
             Self::Chips(r) => r,
-            Self::Prizes(r) => &r.changes,
+            Self::Prizes(r, _) => &r.changes,
         }
     }
 }
@@ -258,9 +260,12 @@ impl Explorer {
         options: Options,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        let (ladder, hint, unit) = match &start {
+        let (field, hint, unit) = match &start {
             Start::Blinds(draft) => (
-                draft.prizes.then(|| draft.ladder()).transpose()?,
+                draft
+                    .prizes
+                    .then(|| draft.field.build(&stacks))
+                    .transpose()?,
                 draft.hint(),
                 draft.unit(),
             ),
@@ -283,10 +288,13 @@ impl Explorer {
         };
         let (profile, summary) = match &boards {
             Boards::Rivers(rivers) => {
-                let profile = if let Some(ladder) = ladder {
+                let profile = if let Some(field) = field {
                     Profile::Prizes(
-                        plan.solve_prizes(&ladder, settings, cancel)?
-                            .ok_or("Stopped")?,
+                        Box::new(
+                            plan.solve_field(&field, settings, cancel)?
+                                .ok_or("Stopped")?,
+                        ),
+                        field,
                     )
                 } else {
                     Profile::Chips(plan.solve(options, cancel)?.ok_or("Stopped")?)
@@ -297,11 +305,11 @@ impl Explorer {
                 )
             }
             Boards::Selected(_) => {
-                let (profile, stats) = if let Some(ladder) = ladder {
+                let (profile, stats) = if let Some(field) = field {
                     let g = plan
-                        .solve_prizes_grouped(&ladder, settings, cancel)?
+                        .solve_field_grouped(&field, settings, cancel)?
                         .ok_or("Stopped")?;
-                    (Profile::Prizes(g.report), g.stats)
+                    (Profile::Prizes(Box::new(g.report), field), g.stats)
                 } else {
                     let g = plan.solve_grouped(options, cancel)?.ok_or("Stopped")?;
                     (Profile::Chips(g.report), g.stats)
@@ -498,7 +506,11 @@ impl Explorer {
         } else {
             let mut uncalled = None;
             let net = (total > 0.).then(|| {
-                let mut net = vec![Outcome::default(); self.stacks.len()];
+                let stacks = match &self.profile {
+                    Profile::Chips(_) => self.stacks.as_slice(),
+                    Profile::Prizes(_, field) => field.stacks(),
+                };
+                let mut net = vec![Outcome::default(); stacks.len()];
                 for (world, (s, &p)) in self.deals.iter().zip(&mass).enumerate() {
                     if p == 0. {
                         continue;
@@ -509,15 +521,19 @@ impl Explorer {
                     // Price each compatible settlement before averaging. A
                     // surviving stack can be worth different prizes on each deal.
                     let prizes = match &self.profile {
-                        Profile::Prizes(report) => {
+                        Profile::Prizes(report, _) => {
                             Some((&report.baseline, report.net(id, world).unwrap()))
                         }
                         Profile::Chips(_) => None,
                     };
                     for (i, row) in net.iter_mut().enumerate() {
-                        let delta = outcome.net[i] as f64;
+                        let delta = if i < self.stacks.len() {
+                            outcome.net[i] as f64
+                        } else {
+                            0.
+                        };
                         row.net_chips += weight * delta;
-                        row.final_chips += weight * (self.stacks[i] as f64 + delta);
+                        row.final_chips += weight * (stacks[i] as f64 + delta);
                         if let Some((before, changes)) = prizes {
                             row.net_prize += weight * changes[i];
                             row.prize_ev += weight * (before[i] + changes[i]);
@@ -604,6 +620,8 @@ impl Explorer {
 pub(super) struct Panel {
     screen: Screen<Explorer>,
     draft: Draft,
+    edit_field: Option<field::Settings>,
+    satellite: Screen<satellite::Lesson>,
     // Keep the last playable line intact until its replacement succeeds.
     saved: Option<Box<Explorer>>,
 }
@@ -618,6 +636,7 @@ impl Panel {
 
     pub(super) fn stop(&self) {
         self.screen.stop();
+        self.satellite.stop();
     }
 
     fn start(&mut self) {
@@ -626,6 +645,14 @@ impl Panel {
     }
 
     pub(super) fn streets(&mut self, ui: &mut Ui, row: Rect, area: Rect, gap: f32) -> bool {
+        if !matches!(self.satellite, Screen::First) {
+            self.satellite(ui, row, area, gap);
+            return false;
+        }
+        if self.edit_field.is_some() {
+            self.tournament(ui, row, area, gap);
+            return false;
+        }
         if matches!(self.screen, Screen::First) {
             self.start();
         }
@@ -696,7 +723,13 @@ impl Panel {
         };
         heading(ui, row.left_center() + vec2(168., 0.), title, 19., TEXT);
         let prizes = draft.prizes;
-        let objective = if prizes { "Prize ICM" } else { "Chips" };
+        let objective = if !prizes {
+            "Chips"
+        } else if draft.field.tickets {
+            "Tickets"
+        } else {
+            "Prize ICM"
+        };
         label(
             ui,
             row.left_center() + vec2(offset, 0.),
