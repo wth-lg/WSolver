@@ -4,43 +4,49 @@ use lesson::{Topic, choice};
 
 pub(super) enum Menu {
     New(Box<Setup>),
+    Drills,
+}
+
+pub(super) enum Link {
+    New,
     Saved,
     Drills,
 }
 
 pub(super) enum Destination {
     Draft(Box<Setup>),
-    Library { solutions: bool },
+    Saved,
     Practice,
     Lesson(Topic),
     Omaha,
 }
 
 const NEW: &str = "New solve";
-const SAVED: &str = "Open saved work";
+const SAVED: &str = "Saved solutions";
 const DRILLS: &str = "Browse drills";
 
-pub(super) fn links(ui: &Ui, r: Rect) -> Option<Menu> {
+pub(super) fn links(ui: &Ui, r: Rect) -> Option<Link> {
     panel(ui, r);
     let height = r.height() / 3.;
+    let edge = |i: usize| r.top() + height * i as f32;
     for (i, (name, hint)) in [
-        (NEW, "Set up a new hand in Study"),
-        (SAVED, "Setups and solved hands"),
-        (DRILLS, "Choose a lesson or practice set"),
+        (NEW, "Build a hand in Study"),
+        (SAVED, "Reopen a result or practice a line"),
+        (DRILLS, "Pick a lesson or a practice set"),
     ]
     .into_iter()
     .enumerate()
     {
-        let row = rect(r.left(), r.top() + height * i as f32, r.width(), height);
+        let row = r.with_min_y(edge(i)).with_max_y(edge(i + 1));
         if i > 0 {
             ui.painter()
                 .hline(r.shrink(18.).x_range(), row.top(), Stroke::new(1., LINE));
         }
         if link(ui, row, name, hint) {
             return Some(match name {
-                NEW => Menu::New(Box::new(template(0))),
-                SAVED => Menu::Saved,
-                _ => Menu::Drills,
+                NEW => Link::New,
+                SAVED => Link::Saved,
+                _ => Link::Drills,
             });
         }
     }
@@ -60,7 +66,13 @@ fn link(ui: &Ui, row: Rect, name: &str, hint: &str) -> bool {
     }
     let at = row.left_center() + vec2(19., 0.);
     heading(ui, at - vec2(0., 11.), name, 18., TEXT);
-    label(ui, at + vec2(0., 12.), hint, 14., MUTED);
+    label(
+        ui,
+        at + vec2(0., 12.),
+        hint,
+        if row.width() < 400. { 14. } else { 15. },
+        MUTED,
+    );
     p.arrow(
         row.right_center() - vec2(40., 0.),
         vec2(18., 0.),
@@ -73,7 +85,7 @@ impl Home {
     pub(super) fn choose(
         &mut self,
         ui: &Ui,
-        start: Option<Menu>,
+        start: Option<Link>,
         state: &State,
     ) -> Option<Destination> {
         // The background buttons are still behind the modal on its closing frame.
@@ -81,13 +93,16 @@ impl Home {
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(title)));
         }
         let opening = start.is_some();
-        if opening {
-            self.menu = start;
+        if let Some(link) = start {
+            self.menu = Some(match link {
+                Link::New => Menu::New(Box::new(template(0))),
+                Link::Saved => return Some(Destination::Saved),
+                Link::Drills => Menu::Drills,
+            });
         }
         let menu = self.menu.as_mut()?;
         let (title, height, first) = match menu {
             Menu::New(_) => (NEW, 418., "River"),
-            Menu::Saved => (SAVED, 265., "Saved spots"),
             Menu::Drills => (
                 DRILLS,
                 525.,
@@ -112,22 +127,6 @@ impl Home {
                         setup,
                         matches!(state, State::Running { .. }),
                         self.opened,
-                    ),
-                    Menu::Saved => choices(
-                        ui,
-                        body,
-                        [
-                            (
-                                "Saved spots",
-                                "Opening a setup runs a new solve in Study.",
-                                Destination::Library { solutions: false },
-                            ),
-                            (
-                                "Saved solutions",
-                                "Reopen a result or drill its saved line without solving.",
-                                Destination::Library { solutions: true },
-                            ),
-                        ],
                     ),
                     Menu::Drills => drills(ui, body, state, self.opened),
                 };
@@ -207,7 +206,7 @@ fn drills(ui: &Ui, r: Rect, state: &State, opened: bool) -> Option<Destination> 
             (
                 "Saved solution drills",
                 "In Saved solutions, choose Drill here for five questions.",
-                Destination::Library { solutions: true },
+                Destination::Saved,
             ),
             (
                 "Price a call",
