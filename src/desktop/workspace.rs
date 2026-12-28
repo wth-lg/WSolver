@@ -237,15 +237,15 @@ impl Workspace {
     fn header(&mut self, ui: &Ui, r: Rect, state: &mut State) {
         let p = ui.painter();
         let y = r.center().y;
-        let mark = rect(r.left() + 11., y - 24., 154., 48.);
+        let mark = rect(r.left() + 11., y - 26., 154., 52.);
         let home = hit(ui, mark, Page::Home);
         let color = nav_tab(ui, &home, "Home", self.page == Page::Home);
         if home.clicked() {
             self.visit(Page::Home, state);
         }
-        brand(ui, pos2(r.left() + 22., y - 19.));
-        icon(p, pos2(r.left() + 73., y + 11.), Page::Home, color);
-        heading(ui, pos2(r.left() + 84., y + 11.), "Home", 12., color);
+        brand(ui, pos2(r.left() + 22., y - 18.));
+        icon(p, pos2(r.left() + 69., y + 12.), Page::Home, color);
+        heading(ui, pos2(r.left() + 80., y + 12.), "Home", 12., color);
         p.vline(r.left() + 174., y - 12. ..=y + 12., Stroke::new(1., LINE));
         p.hline(r.x_range(), r.bottom() - 3., Stroke::new(1., LINE));
         let drilling = self
