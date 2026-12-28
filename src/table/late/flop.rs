@@ -4,8 +4,10 @@
 //! moves have constant likelihood across the two hidden hands, so we keep
 //! that factor separate from the normalization of the joint distribution.
 
+mod price;
 use super::{Card, Observation, Profile, Runouts, Street, plan::Branch};
 use crate::table::streets::Node;
+pub use price::{Move, Price, Value};
 
 #[derive(Clone, Copy)]
 struct Holding {
