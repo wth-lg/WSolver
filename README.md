@@ -18,22 +18,25 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.25.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.26.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
 1. On **Home**, keep **Catch a bluff** and choose **Start lesson → Price the call**.
    With 20 big blinds (bb) in the pot, calling costs 10 bb and makes
    a 30 bb pot. You need 10 ÷ 30 to break even. Choose **1 in 3**.
-2. Choose **How to read Study → Solve in Study**. Facing **OOP Bet 10**,
-   the model calls **49.9%** of the time with queens. That’s a play
-   frequency. One in three is the chance of winning needed to break even.
-3. Choose **Home → Practice this Study**. Press **1** to fold or **2** to
-   call, then **R** to [review your answer](docs/local-tools.md#review-this-answer).
+2. Choose **How to read Study → Solve in Study**. **Line reach** shows
+   that about 75% of deals get to this bet. **Whole range at this decision**
+   combines all hands that got here. **Class mix** covers every pair of
+   queens. **Hand mix** shows how often the model plays each move with
+   your exact suits. Here it calls **49.9%** of the time.
+3. Choose **Practice** for a blind question. Press **1** to fold or **2** to
+   call. Press **R** for [Answer details](docs/local-tools.md#review-this-answer)
+   to compare the call price with the estimated loss.
 
-Back in Study, [choose exact suits and read the gap](docs/local-tools.md#choose-a-hand-and-read-the-gap).
-What if you always fold? Choose **What if? → Larger text** and
-[preview the bettor’s reply](docs/local-tools.md#preview-a-class).
+Press **Esc** and choose **Next hand** to [forecast the mix](docs/local-tools.md#forecast-a-mix).
+Back in **Study**, [choose exact suits](docs/local-tools.md#choose-a-hand-and-read-the-gap)
+or use **What if?** to [try folding every time](docs/local-tools.md#preview-a-class).
 
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
@@ -46,8 +49,8 @@ Use **Continue draft** to return to an unsolved Study.
 
 To keep a favorite, [save the solution](docs/local-tools.md#drill-a-saved-decision)
 and choose **Library → Saved solutions → Pin for practice**.
-Next time, choose **Home → Practice 5 questions**. If you switch tabs,
-Home lets you resume the same question in this window.
+Choose **Home → Practice 5 questions**. After switching tabs, use
+**Resume question** on Home to pick up where you left off in this window.
 
 For a shared `.wsol`, choose **Review file…** in **Saved solutions**.
 Check the file before choosing **Add to Library**. Use **Drill here** on
@@ -65,12 +68,15 @@ diamonds and green clubs this session.
 - [Inspect a live strategy](docs/local-tools.md#inspect-a-live-strategy) from
   turn to river, [refine it](docs/local-tools.md#refine-a-live-solve) or
   [compare a call across cards](docs/local-tools.md#compare-one-decision-across-cards).
-- [Review a whole hand](docs/local-tools.md#review-a-whole-hand). Which cost
-  more in the model, checking the turn or folding the river?
+- [Review a whole hand](docs/local-tools.md#review-a-whole-hand). Preflop,
+  **Paid now** shows the cash added on one move. **Results** shows the
+  hand’s net outcome. **Grade decision** estimates the cost of a postflop
+  move under your chosen ranges.
   [Decision patterns](docs/local-tools.md#decision-patterns) shows how often
   you faced a choice and how many times you graded it.
 - [Practice a Review decision](docs/local-tools.md#practice-a-review-decision),
-  [combine hand histories](docs/local-tools.md#combine-hand-histories) or
+  [combine hand histories](docs/local-tools.md#combine-hand-histories),
+  [study a flop](docs/local-tools.md#study-this-flop) or
   [reuse a pair of ranges](docs/local-tools.md#reuse-review-ranges).
 - In **Tools → Table → [Several flops](docs/local-tools.md#compare-several-flops)**,
   see why a fold makes a king-high flop more likely in a three-player game.
@@ -86,7 +92,8 @@ diamonds and green clubs this session.
   Can you make a flush with four spades on the board? Then [compare chips
   and prizes](docs/local-tools.md#call-for-chips-or-prizes). In **Explore streets → Prize example**,
   choose **Check → Bet 20 → Practice this decision**. [Switch to Chips
-  and try a short stack](docs/local-tools.md#practice-an-omaha-decision).
+  and try a short stack](docs/local-tools.md#practice-an-omaha-decision) or
+  [play through a hand](docs/local-tools.md#play-an-omaha-hand).
 - [Walk the betting tree](docs/local-tools.md#walk-the-betting-tree) and
   [copy each player’s range](docs/local-tools.md#copy-ranges) after a bet.
 - [Review a rare decision](docs/local-tools.md#review-a-rare-decision)
@@ -129,7 +136,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.25.0, build 29).
+The script builds and verifies `target/WSolver.app` (0.26.0, build 30).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
