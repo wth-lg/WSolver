@@ -59,13 +59,17 @@ pub(super) fn summary(ui: &Ui, area: Rect, book: &Book, gap: f32) {
     });
 
     let stats = area.with_min_y(pot.bottom() + gap);
+    values(ui, stats, &book.values);
+}
+
+pub(in super::super) fn values(ui: &Ui, stats: Rect, seats: &[wsolver::three::Values; 3]) {
     panel(ui, stats);
     let r = stats.shrink(16.);
     let at = |x, y| r.min + vec2(r.width() * x, r.height() * y);
     heading(ui, at(0., 0.05), "From turn start", 17., TEXT);
     right(ui, at(0.64, 0.05), "Avg EV (bb)", 14., MUTED);
     right(ui, at(1., 0.05), "Gain (bb)", 14., MUTED);
-    for (i, v) in book.values.iter().enumerate() {
+    for (i, v) in seats.iter().enumerate() {
         let y = 0.23 + i as f32 * 0.15;
         let seat = format!("Seat {}", i + 1);
         let ev = number(v.policy);
@@ -237,18 +241,44 @@ pub(super) fn deck(ui: &Ui, r: Rect, book: &Book, selected: Card) -> Option<Card
     ) {
         return Some(selected);
     }
+    let grid = r.with_min_y(r.top() + 82.).with_max_y(r.bottom() - 102.);
+    if let Some(c) = river_grid(ui, grid, Some(selected), |c| {
+        book.rivers[c as usize]
+            .as_ref()
+            .map(|row| row.chance)
+            .map_err(|reason| *reason)
+    }) {
+        return Some(c);
+    }
+    let hint = "Try Qh. It rules out Seat 1’s queens.";
+    label(ui, r.min + vec2(0., 57.), hint, 16., GOLD);
+    let blocked = "Dark cards are unavailable. As 7d 5c 2h are on the board, you hold Kc Kd and Seat 2 holds Ah Ad.";
+    paragraph(ui, r.with_min_y(r.bottom() - 74.), blocked, MUTED);
+    readout(ui, r, "deck", || format!("{hint} {blocked}"));
+    None
+}
+
+pub(in super::super) fn river_grid(
+    ui: &Ui,
+    r: Rect,
+    selected: Option<Card>,
+    chance: impl Fn(Card) -> Result<f64, &'static str>,
+) -> Option<Card> {
     let step = r.width() / 13.;
-    let pitch = (r.height() - 184.) / 4.;
-    for (i, result) in book.rivers.iter().enumerate() {
+    let pitch = r.height() / 4.;
+    for i in 0..52 {
         let c = i as Card;
         let cell = rect(
             r.left() + (12 - i / 4) as f32 * step,
-            r.top() + 82. + (i % 4) as f32 * pitch,
+            r.top() + (i % 4) as f32 * pitch,
             step,
             pitch,
         );
-        let face = cell.shrink2(vec2(4., 5.));
-        match result {
+        let mut face = cell.shrink2(vec2(4., 5.));
+        if selected.is_none() {
+            face.max.y -= 16.;
+        }
+        match chance(c) {
             Err(reason) => {
                 ui.painter().rect_filled(face, 6, WELL);
                 ui.painter().text(
@@ -262,21 +292,30 @@ pub(super) fn deck(ui: &Ui, r: Rect, book: &Book, selected: Card) -> Option<Card
                     format!("{} unavailable. {reason}", card_names(&[c]))
                 });
             }
-            Ok(row) => {
+            Ok(p) => {
                 let response = hit(ui, cell, ("river", c));
                 card(ui, face, c);
+                if selected.is_none() {
+                    ui.painter().text(
+                        cell.center_bottom() - vec2(0., 10.),
+                        Align2::CENTER_CENTER,
+                        frequency(p),
+                        FontId::proportional(12.),
+                        MUTED,
+                    );
+                }
                 response.widget_info(|| {
                     WidgetInfo::selected(
                         Role::Button,
                         response.enabled(),
-                        c == selected,
-                        format!("{} · {}", card_names(&[c]), frequency(row.chance)),
+                        Some(c) == selected,
+                        format!("{} · {}", card_names(&[c]), frequency(p)),
                     )
                 });
                 if response.clicked() && !repeating(ui) {
                     return Some(c);
                 }
-                if response.has_focus() || response.hovered() || c == selected {
+                if response.has_focus() || response.hovered() || Some(c) == selected {
                     outline(
                         ui,
                         face.expand(3.),
@@ -284,14 +323,10 @@ pub(super) fn deck(ui: &Ui, r: Rect, book: &Book, selected: Card) -> Option<Card
                         if response.has_focus() { TEXT } else { MINT },
                     );
                 }
-                response.on_hover_text(format!("{} · {}", card_name(c), frequency(row.chance)));
+                response.on_hover_text(format!("{} · {}", card_name(c), frequency(p)));
             }
         }
     }
-    let hint = "Try Qh. It rules out Seat 1’s queens.";
-    label(ui, r.min + vec2(0., 57.), hint, 16., GOLD);
-    let blocked = "Dark cards are unavailable. As 7d 5c 2h are on the board, you hold Kc Kd and Seat 2 holds Ah Ad.";
-    paragraph(ui, r.with_min_y(r.bottom() - 74.), blocked, MUTED);
-    readout(ui, r, "deck", || format!("{hint} {blocked}"));
+
     None
 }

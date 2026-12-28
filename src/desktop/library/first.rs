@@ -1,12 +1,16 @@
 //! The walkthrough lives only in the current egui context. Study owns the solve.
+mod price;
 use super::*;
 use chop_solver::cards::{Card, parse_card};
+use price::Choice;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
     Hand,
     Price(Option<Answer>),
-    Study,
+    Play(Option<Choice>),
+    Study(Option<Choice>),
+    Confirm(Option<Choice>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -17,11 +21,33 @@ enum Answer {
 }
 
 pub(in crate::desktop) fn show(ui: &Ui, start: bool, busy: bool) -> bool {
-    walkthrough(ui, start, busy, "Start here")
+    walkthrough(ui, start, busy, false)
 }
 
-pub(in crate::desktop) fn walkthrough(ui: &Ui, start: bool, busy: bool, opener: &str) -> bool {
-    let id = ui.make_persistent_id("first lesson");
+pub(in crate::desktop) fn home(ui: &Ui, start: bool, busy: bool) -> bool {
+    walkthrough(
+        ui,
+        start && !ui.input(|i| i.events.iter().any(held)),
+        busy,
+        true,
+    )
+}
+
+fn held(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Key {
+            key: Key::Space | Key::Enter,
+            repeat: true,
+            pressed: true,
+            ..
+        }
+    )
+}
+
+fn walkthrough(ui: &Ui, start: bool, busy: bool, home: bool) -> bool {
+    let opener = if home { "Start lesson" } else { "Start here" };
+    let id = ui.make_persistent_id(("first lesson", opener));
     let restore = id.with("restore");
     let mut step = if start {
         Step::Hand
@@ -34,21 +60,29 @@ pub(in crate::desktop) fn walkthrough(ui: &Ui, start: bool, busy: bool, opener: 
         }
         return false;
     };
+    // A held key must not activate the next step's newly focused control.
+    if home {
+        ui.input_mut(|input| input.events.retain(|event| !held(event)));
+    }
     let previous = step;
     let modal = Modal::new(id)
         .frame(Frame::new().fill(PANEL).inner_margin(26).corner_radius(16))
         .backdrop_color(Color32::from_black_alpha(190))
         .show(ui.ctx(), |ui| {
-            let solve = lesson(ui, &mut step, busy);
+            let solve = lesson(ui, &mut step, busy, home);
             if start || step != previous {
-                if !ui.input(|i| i.pointer.any_click()) {
+                if home || !ui.input(|i| i.pointer.any_click()) {
                     let target = match step {
                         Step::Hand => "Price the call",
                         Step::Price(None | Some(Answer::Quarter)) => "1 in 4",
                         Step::Price(Some(Answer::Half)) => "1 in 2",
+                        Step::Price(Some(Answer::Third)) if home => "Try a new bet",
                         Step::Price(Some(Answer::Third)) => "How to read Study",
-                        Step::Study if busy => "Back",
-                        Step::Study => "Solve in Study",
+                        Step::Play(None) => "Fold",
+                        Step::Play(Some(_)) => "Finish lesson",
+                        Step::Study(_) | Step::Confirm(_) if busy => "Back",
+                        Step::Study(_) => "Solve in Study",
+                        Step::Confirm(_) => "Cancel",
                     };
                     ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
                 }
@@ -61,7 +95,7 @@ pub(in crate::desktop) fn walkthrough(ui: &Ui, start: bool, busy: bool, opener: 
     ui.ctx()
         .accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
     if close {
-        if !ui.input(|i| i.pointer.any_click()) {
+        if home || !ui.input(|i| i.pointer.any_click()) {
             ui.data_mut(|d| d.insert_temp(restore, ()));
         }
         ui.ctx().request_repaint();
@@ -76,16 +110,20 @@ pub(in crate::desktop) fn walkthrough(ui: &Ui, start: bool, busy: bool, opener: 
     modal.inner && !close
 }
 
-fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
+fn lesson(ui: &mut Ui, step: &mut Step, busy: bool, home: bool) -> bool {
     let (_, r) = ui.allocate_space(vec2(818., 512.));
     let p = r.min;
     heading(ui, p + vec2(0., 18.), CATCH.title, 24., TEXT);
     let n = match step {
         Step::Hand => 1,
         Step::Price(_) => 2,
-        Step::Study => 3,
+        _ => 3,
     };
-    let step_label = format!("Step {n} of 3");
+    let step_label = if home && matches!(step, Step::Study(_) | Step::Confirm(_)) {
+        "Optional".into()
+    } else {
+        format!("Step {n} of 3")
+    };
     label(ui, p + vec2(268., 18.), &step_label, 14., TEXT);
     ui.ctx().accesskit_node_builder(ui.layer_id().id, |node| {
         node.set_modal();
@@ -100,14 +138,19 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
         ui.close();
     }
 
-    table(ui, rect(p.x, p.y + 64., 336., 360.));
+    let bet = if matches!(step, Step::Play(_)) {
+        price::BET
+    } else {
+        10
+    };
+    table(ui, rect(p.x, p.y + 64., 336., 360.), bet);
     let content = rect(p.x + 366., p.y + 64., 452., 360.);
     let y = r.bottom() - 43.;
     let next = rect(r.right() - 154., y, 154., 42.);
     let back = rect(p.x, y, 92., 42.);
     ui.painter()
         .hline(r.x_range(), y - 22., Stroke::new(1., LINE));
-    match step {
+    match *step {
         Step::Hand => {
             explain(
                 ui,
@@ -137,17 +180,25 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
                 *step = Step::Price(None);
             }
         }
-        Step::Price(answer) => {
+        Step::Price(ref mut answer) => {
             question(ui, content, answer);
             if button(ui, back, "Back", None) {
                 *step = Step::Hand;
-            } else if *answer == Some(Answer::Third)
-                && button(ui, next, "How to read Study", Some(MINT))
-            {
-                *step = Step::Study;
+            } else if *answer == Some(Answer::Third) {
+                let study = if home {
+                    next.translate(vec2(-168., 0.))
+                } else {
+                    next
+                };
+                if button(ui, study, "How to read Study", (!home).then_some(MINT)) {
+                    *step = Step::Study(None);
+                } else if home && button(ui, next, "Try a new bet", Some(MINT)) {
+                    *step = Step::Play(None);
+                }
             }
         }
-        Step::Study => {
+        Step::Play(answer) => price::play(ui, content, back, next, step, answer),
+        Step::Study(from) | Step::Confirm(from) => {
             explain(
                 ui,
                 content,
@@ -167,8 +218,29 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
                     ),
                 ],
             );
+            if matches!(step, Step::Confirm(_)) && !busy {
+                let warning = "Replace Study with the original 10 bb bet? Unsaved edits will be lost and any live run will end.";
+                let note = rect(p.x, y + 2., 476., 42.);
+                paragraph(ui, note, warning, TEXT);
+                readout(ui, note, "confirm solve", || warning.into());
+                // A second click on Solve in Study must never confirm replacement.
+                let replace = button(
+                    ui,
+                    next.translate(vec2(-168., 0.)),
+                    "Replace Study",
+                    Some(GOLD),
+                );
+                if button(ui, next, "Cancel", None) {
+                    *step = Step::Study(from);
+                    return false;
+                }
+                return replace;
+            }
             if button(ui, back, "Back", None) {
-                *step = Step::Price(Some(Answer::Third));
+                *step = match from {
+                    Some(choice) => Step::Play(Some(choice)),
+                    None => Step::Price(Some(Answer::Third)),
+                };
             }
             if button(ui, back.translate(vec2(102., 0.)), "Replay", None) {
                 *step = Step::Hand;
@@ -178,11 +250,20 @@ fn lesson(ui: &mut Ui, step: &mut Step, busy: bool) -> bool {
                 right(ui, next.right_center(), wait, 15., MUTED);
                 readout(ui, next.with_min_x(p.x + 224.), "busy", || wait.into());
             } else {
-                let warning = "Solving replaces your current Study setup. Then try Fold or Call 10 in Practice to see your grade.";
+                let warning = if home {
+                    "Study solves the original 10 bb bet. The solver chooses how often to bluff. Our fixed example ends here."
+                } else {
+                    "Solving replaces your current Study setup. Then try Fold or Call 10 in Practice to see your grade."
+                };
                 let note = rect(p.x + 224., y + 3., 410., 42.);
                 paragraph(ui, note, warning, TEXT);
                 readout(ui, note, "solve warning", || warning.into());
-                return button(ui, next, "Solve in Study", Some(MINT));
+                if button(ui, next, "Solve in Study", Some(MINT)) {
+                    if !home {
+                        return true;
+                    }
+                    *step = Step::Confirm(from);
+                }
             }
         }
     }
@@ -204,6 +285,25 @@ fn explain(ui: &Ui, r: Rect, title: &str, sections: [(&str, &str); 3]) {
     }
 }
 
+fn ledger(ui: &Ui, r: Rect, bet: i32) {
+    let p = r.min;
+    let third = (r.width() + 8.) / 3.;
+    for (i, (name, cost)) in [
+        ("Pot now", format!("{} bb", 10 + bet)),
+        ("Your call", format!("+ {bet} bb")),
+        ("Final pot", format!("= {} bb", 10 + 2 * bet)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = rect(p.x + third * i as f32, p.y + 100., third - 8., 63.);
+        ui.painter().rect_filled(b, 8, WELL);
+        label(ui, b.min + vec2(13., 17.), name, 13., MUTED);
+        heading(ui, b.min + vec2(13., 42.), &cost, 19., TEXT);
+        readout(ui, b, name, || format!("{name} {cost}"));
+    }
+}
+
 fn question(ui: &Ui, r: Rect, answer: &mut Option<Answer>) {
     let p = r.min;
     let title = "Is a call worth the price?";
@@ -213,21 +313,8 @@ fn question(ui: &Ui, r: Rect, answer: &mut Option<Answer>) {
     readout(ui, r.with_max_y(p.y + 100.), "price", || {
         format!("{title} {price}")
     });
+    ledger(ui, r, 10);
     let third = (r.width() + 8.) / 3.;
-    for (i, (name, cost)) in [
-        ("Pot now", "20 bb"),
-        ("Your call", "+ 10 bb"),
-        ("Final pot", "= 30 bb"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let b = rect(p.x + third * i as f32, p.y + 100., third - 8., 63.);
-        ui.painter().rect_filled(b, 8, WELL);
-        label(ui, b.min + vec2(13., 17.), name, 13., MUTED);
-        heading(ui, b.min + vec2(13., 42.), cost, 19., TEXT);
-        readout(ui, b, name, || format!("{name} {cost}"));
-    }
     let prompt = "How often must you win to break even?";
     heading(ui, p + vec2(0., 195.), prompt, 18., TEXT);
     readout(
@@ -300,7 +387,7 @@ pub(in crate::desktop) fn cards() -> (&'static [Card], [Card; 2]) {
     (&BOARD, pair("Qd", "Qc"))
 }
 
-fn table(ui: &Ui, r: Rect) {
+fn table(ui: &Ui, r: Rect, bet: i32) {
     let (board, queens) = cards();
     let p = ui.painter();
     p.rect_filled(r, 14, WELL);
@@ -321,14 +408,14 @@ fn table(ui: &Ui, r: Rect) {
             card(ui, rect(start + i as f32 * 52., y + top, 44., 60.), c);
         }
     };
-    center(22., "Opponent  ·  bets 10 bb", TEXT);
+    center(22., &format!("Opponent  ·  bets {bet} bb"), TEXT);
     let kings = pair("Kh", "Ks");
     let bluff = pair("3d", "3s");
     cards(x - 77., 42., &kings);
     cards(x + 77., 42., &bluff);
     readout(ui, r.with_max_y(y + 143.), "opponent", || {
         format!(
-            "Opponent bets 10 big blinds. Three kings with {}, or a bluff with {}.",
+            "Opponent bets {bet} big blinds. Three kings with {}, or a bluff with {}.",
             card_names(&kings),
             card_names(&bluff)
         )
@@ -348,17 +435,26 @@ fn table(ui: &Ui, r: Rect) {
         14,
         rgb(22, 69, 70),
     );
-    center(161., "Pot  20 bb", TEXT);
+    let pot = 10 + bet;
+    center(161., &format!("Pot  {pot} bb"), TEXT);
     cards(x, 178., board);
     readout(
         ui,
         rect(r.left(), y + 143., r.width(), 105.),
         "board",
-        || format!("Pot 20 big blinds. The board shows {}.", card_names(board)),
+        || {
+            format!(
+                "Pot {pot} big blinds. The board shows {}.",
+                card_names(board)
+            )
+        },
     );
     cards(x, 263., &queens);
     readout(ui, r.with_min_y(y + 263.), "hand", || {
-        format!("You hold {}. 10 big blinds to call.", card_names(&queens))
+        format!(
+            "You hold {}. {bet} big blinds to call.",
+            card_names(&queens)
+        )
     });
-    center(342., "You  ·  10 bb to call", MINT);
+    center(342., &format!("You  ·  {bet} bb to call"), MINT);
 }
