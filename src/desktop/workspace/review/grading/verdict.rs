@@ -34,10 +34,12 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
         }
         ui.set_width(r.width() - 9.);
         ui.style_mut().override_font_id = Some(FontId::proportional(14.));
+        ui.spacing_mut().item_spacing.y = 2.;
         match &result.grade {
             Grade::NoGrade { reason } => {
                 ui.label(RichText::new("No grade").font(bold(17.)).color(GOLD));
                 ui.colored_label(TEXT, reason);
+                status(ui, result);
             }
             Grade::Graded {
                 actions,
@@ -45,12 +47,30 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
                 ev_loss_bb,
                 ..
             } => {
-                let price = result.decision.observed.to_call_bb;
-                ui.label(
-                    RichText::new(recorded(&result.decision.observed))
-                        .font(bold(18.))
-                        .color(TEXT),
-                );
+                let observed = &result.decision.observed;
+                let ev = |a: &ActionValue| action_ev(a.ev_bb, actions);
+                let (best, top) = actions
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, a), (_, b)| a.ev_bb.total_cmp(&b.ev_bb))
+                    .unwrap();
+                let runner_up = actions
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != best)
+                    .map(|(_, a)| a.ev_bb)
+                    .reduce(f32::max);
+                let tied = runner_up == Some(top.ev_bb);
+                let rank = if tied { "Tied best" } else { "Best" };
+                let played = recorded(observed);
+                let value = ev(&actions[*observed_index]);
+                if *ev_loss_bb == 0. {
+                    price_row(ui, &format!("{played} · {rank}"), &value);
+                } else {
+                    price_row(ui, &played, &value);
+                    let name = session::retry::action(top.kind, top.to_bb, observed.to_call_bb);
+                    price_row(ui, &format!("{rank} · {name}"), &ev(top));
+                }
                 let loss = if *ev_loss_bb > 0. && *ev_loss_bb < 0.001 {
                     "<0.001".to_owned()
                 } else {
@@ -58,55 +78,116 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
                 };
                 ui.horizontal_wrapped(|ui| {
                     ui.set_row_height(32.);
-                    ui.label(RichText::new("Model EV loss").size(16.).color(TEXT));
+                    ui.label(RichText::new("Model EV loss").size(16.).color(TEXT))
+                        .on_hover_text("Best EV minus your move’s EV, before rounding. Actual winnings can differ.");
                     ui.label(
                         RichText::new(format!("{loss} bb"))
                             .font(bold(26.))
                             .color(TEXT),
                     );
                 });
-                ui.colored_label(TEXT, explanation(actions, price, *ev_loss_bb));
-                ui.colored_label(
-                    MUTED,
-                    "EV from street start includes later play. No rake. Rare lines can mislead.",
-                );
+                status(ui, result);
+                if !tied && runner_up.is_some_and(|ev| top.ev_bb - ev <= 0.01) {
+                    ui.colored_label(
+                        MUTED,
+                        "The top two moves are within 0.01 bb. A tighter solve could change their order.",
+                    );
+                }
                 ui.add_space(4.);
-                moves(ui, actions, *observed_index, price);
+                moves(ui, actions, *observed_index, observed.to_call_bb);
             }
         }
-        ui.add_space(12.);
+        ui.add_space(6.);
         ui.separator();
+        if matches!(result.grade, Grade::Graded { .. }) {
+            ui.colored_label(
+                TEXT,
+                "EV estimates net value from street start, including later play. Actual winnings can differ. Rare lines can mislead.",
+            );
+        }
+        let spot = &result.spot;
         ui.colored_label(
             MUTED,
             format!(
                 "Exact sizes + half pot · No rake · Raise cap {}",
-                result.spot["raise_cap"]
+                spot["raise_cap"]
             ),
         );
         if let Some(c) = &result.convergence {
-            ui.add_space(20.);
-            let stop = match c.stopped {
-                Stop::Target => "Target met",
-                Stop::Iterations => "Iteration limit",
-                Stop::Deadline => "Time limit",
-            };
+            ui.add_space(4.);
             ui.colored_label(
                 MUTED,
-                format!("Native  ·  {stop}  ·  {} rounds", c.iterations),
+                format!(
+                    "Native  ·  {} rounds  ·  Target {}% of pot",
+                    c.iterations, spot["target_exploitability"]
+                ),
             );
             ui.colored_label(
                 MUTED,
-                format!("Gap {:.3}%  ·  Target 0.1% of pot", c.exploitability_pct),
+                format!(
+                    "Limits  ·  {} rounds  ·  {} seconds",
+                    spot["max_iterations"], spot["max_seconds"]
+                ),
             );
         }
         if matches!(result.grade, Grade::Graded { .. }) {
-            ui.add_space(6.);
+            ui.add_space(2.);
             ui.colored_label(
                 MUTED,
-                "Compare later play tests your best follow-ups against a fixed opponent.",
+                "Compare best replies against a fixed strategy.",
             );
         }
     });
+}
+
+fn status(ui: &mut Ui, result: &Analysis) {
+    if let Some(c) = &result.convergence {
+        let (stop, color) = match c.stopped {
+            Stop::Target => ("Target met", MINT),
+            Stop::Iterations => ("Iteration limit", GOLD),
+            Stop::Deadline => ("Time limit", GOLD),
+        };
+        ui.colored_label(
+            color,
+            format!(
+                "{stop}  ·  Gap {:.3}% of starting pot",
+                c.exploitability_pct
+            ),
+        );
+    }
+}
+
+// Preserve distinct prices when two actions would round to the same EV.
+fn action_ev(value: f32, actions: &[ActionValue]) -> String {
+    let rounded = |v: f32| match v {
+        0. => "0.000".into(),
+        v if v.abs() < 1e-6 => format!("{v:+e}"),
+        v if v.abs() < 0.01 => format!("{v:+.6}"),
+        v => format!("{v:+.3}"),
+    };
+    let text = rounded(value);
+    if actions.iter().any(|a| {
+        let diff = (value - a.ev_bb).abs();
+        diff > 0. && diff < 0.001 && rounded(a.ev_bb) == text
+    }) {
+        format!("{value:+}")
+    } else {
+        text
+    }
+}
+
+fn price_row(ui: &mut Ui, title: &str, value: &str) {
+    let w = ui.available_width();
+    let amount = format!("EV {value} bb");
+    let price = ui.painter().layout_no_wrap(amount.clone(), bold(16.), TEXT);
+    let name = ui
+        .painter()
+        .layout(title.to_owned(), bold(18.), TEXT, w - price.size().x - 12.);
+    let (_, row) = ui.allocate_space(vec2(w, name.size().y + 4.));
+    ui.painter().galley(row.min + vec2(0., 2.), name, TEXT);
+    ui.painter()
+        .galley(row.right_top() + vec2(-price.size().x, 3.), price, TEXT);
+    readout(ui, row, title, || format!("{title}, {amount}"));
 }
 
 fn recorded(a: &history::review::Observed) -> String {
@@ -114,7 +195,7 @@ fn recorded(a: &history::review::Observed) -> String {
         Kind::Fold => "You folded".into(),
         Kind::Check => "You checked".into(),
         Kind::Call => {
-            let tag = if a.all_in { " · all-in" } else { "" };
+            let tag = if a.all_in { " all-in" } else { "" };
             format!("You called {} bb{tag}", chips(a.amount_bb as f32))
         }
         Kind::Bet | Kind::Raise | Kind::AllIn => {
@@ -130,28 +211,11 @@ fn recorded(a: &history::review::Observed) -> String {
     }
 }
 
-fn explanation(actions: &[ActionValue], price: f64, loss: f32) -> String {
-    if loss == 0. {
-        return "Your move matched the best average value.".into();
-    }
-    let best = actions
-        .iter()
-        .max_by(|a, b| a.ev_bb.total_cmp(&b.ev_bb))
-        .unwrap();
-    if actions.iter().filter(|a| a.ev_bb == best.ev_bb).count() > 1 {
-        return "Several other moves tied for the highest EV.".into();
-    }
-    format!(
-        "{} was best on average.",
-        session::retry::action(best.kind, best.to_bb, price)
-    )
-}
-
 fn moves(ui: &mut Ui, actions: &[ActionValue], observed: usize, price: f64) {
     let w = ui.available_width();
     let (_, header) = ui.allocate_space(vec2(w, 20.));
     let end = header.right() - 6.;
-    let ev = |a: &ActionValue| format!("{:.3}", if a.ev_bb == 0. { 0. } else { a.ev_bb });
+    let ev = |a: &ActionValue| action_ev(a.ev_bb, actions);
     let ev_width = actions
         .iter()
         .map(|a| {
@@ -177,7 +241,7 @@ fn moves(ui: &mut Ui, actions: &[ActionValue], observed: usize, price: f64) {
             _ => GOLD,
         };
         let name = session::retry::action(a.kind, a.to_bb, price);
-        let played = if i == observed { " · Recorded" } else { "" };
+        let played = if i == observed { " · You" } else { "" };
         let title = format!("{name}{played}");
         let text = ui.painter().layout(
             title.clone(),
