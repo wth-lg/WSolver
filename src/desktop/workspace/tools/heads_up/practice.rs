@@ -44,7 +44,7 @@ fn sample(chart: &Chart, unit: f64) -> Option<usize> {
     last
 }
 
-fn shortcut(ui: &Ui, key: Key) -> bool {
+pub(super) fn shortcut(ui: &Ui, key: Key) -> bool {
     ui.is_enabled()
         && !ui.ctx().text_edit_focused()
         && !Popup::is_any_open(ui.ctx())
@@ -61,7 +61,7 @@ fn shortcut(ui: &Ui, key: Key) -> bool {
 }
 
 // egui can activate the newly focused button while Return or Space is held.
-fn repeating(ui: &Ui) -> bool {
+pub(super) fn repeating(ui: &Ui) -> bool {
     ui.input(|i| {
         i.events.iter().any(|e| {
             matches!(

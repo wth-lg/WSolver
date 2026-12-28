@@ -123,6 +123,7 @@ impl Explorer {
             return;
         }
         let tickets = matches!(&self.start, Start::Blinds(d) if d.prizes && d.field.tickets);
+        let cash = self.cash_lesson();
         let f = self.line.last_mut().unwrap();
         label(ui, pos2(x, y + 52.), &f.last, 14., MUTED);
         let choice = match &mut f.page {
@@ -163,6 +164,12 @@ impl Explorer {
                         Some(note)
                     } else if f.node == 0 {
                         self.hint
+                    } else if cash && node.board_len() == 0 {
+                        Some("Check to see both flops. The big blind cannot raise in this lesson.")
+                    } else if cash && node.bets().contains(&2) {
+                        Some(
+                            "Call 2 makes an 8-chip pot. Compare turn odds after the call. Prices on rare lines can be uncertain.",
+                        )
                     } else if self.lesson
                         && actor == 1
                         && node.board_len() > 0
@@ -225,6 +232,8 @@ impl Explorer {
                         "The short stack can win only the main pot. Folded chips stay in. Final stacks average the compatible hands and boards."
                     } else if fold {
                         "Everyone else folded. Uncalled chips return to the bettor. The remaining player takes the pot."
+                    } else if cash {
+                        "The turn and river checked through. Final stacks average the hands that fit this board, weighted by how often they play this line."
                     } else if node.board_len() < 5 {
                         "No more betting. Final stacks average over the remaining compatible boards and hands. Only live hands can win."
                     } else {
@@ -390,6 +399,11 @@ impl Explorer {
                     4 => "Turn draw",
                     _ => "River draw",
                 }
+            }
+            (Boards::Selected(prefixes), Page::Finish { .. })
+                if selected.is_some_and(|i| prefixes[i].key.len() == 5) =>
+            {
+                "River"
             }
             _ => match n.board_len() {
                 0 => "Preflop",
@@ -587,6 +601,8 @@ impl Explorer {
             r.with_min_y(top + 18. + seats as f32 * height),
             if turn {
                 "Paid includes antes and bets. Net EV and gain describe the turn start. EV counts from before posts."
+            } else if self.cash_lesson() {
+                "Whole game in chips (2 = 1 bb). Net EV starts before blinds. Gain is the most a seat could add by changing its play against the other seat’s strategy."
             } else if self.lesson {
                 "Paid includes blinds. Net EV and best-response gain are in chips from before posting. The turn checks through."
             } else if matches!(&self.start, Start::Blinds(d) if d.prizes && d.field.tickets) {
@@ -598,6 +614,21 @@ impl Explorer {
             },
             MUTED,
         );
+        if self.cash_lesson() {
+            heading(
+                ui,
+                pos2(x, r.bottom() - 105.),
+                "Selected runouts   ·   Flop, then turn and river",
+                15.,
+                BLUE,
+            );
+            paragraph(
+                ui,
+                r.with_min_y(r.bottom() - 90.),
+                "2c 7d 9h    ·    Jc 3s (double weight), Qc Kh or As Ks\nAc 4h 6s    ·    2d Jh or 9d Qh",
+                TEXT,
+            );
+        }
         label(ui, pos2(x, r.bottom() - 36.), &self.status, 14., GOLD);
         label(
             ui,
@@ -624,6 +655,8 @@ impl Explorer {
                 } else {
                     format!("Target {TARGET} · {awards} · Outside {chips}")
                 }
+            } else if self.cash_lesson() {
+                format!("Target {TARGET} chips   ·   4,096 rounds max   ·   No rake")
             } else if matches!(&self.start, Start::Blinds(draft) if draft.mode == Mode::Flops) {
                 format!("Target {TARGET} chips   ·   Turn and river checked through")
             } else if turn {
@@ -903,6 +936,12 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
             ("Reading the odds", "Hand + line includes earlier moves since the turn. Viewing a hand changes no odds. Every action updates river chances across all hands, including folded blockers.".into()),
             ("Net chips and gain", "Action EV counts from before posts, assuming average play after the action. Gain measures a best response from the turn only. The target uses the mean over all seats.".into()),
         ],
+        Start::Blinds(draft) if draft.mode == Mode::Cash => [
+            ("One strategy from the blinds", "Each starts with 8 chips. Button posts 1, big blind posts 2. No raises. Either seat can bet 2 on the flop, then the turn and river check through.".into()),
+            ("Button  AsAd or KdKc    ·    Big blind  AsQc or 9s9d", "Start each hand and path at weight 1, except the double path. Remove deals with repeated cards. The 10 legal deals split 13 weight units, 9 on the first flop and 4 on the second.".into()),
+            ("Why the paths matter preflop", "Only these boards can come. Holding As rules out the As turn, so even the starting hand odds change. After actions also counts how often each hand takes this line.".into()),
+            ("Reading a decision", "Net EV counts from before posts and assumes trained play resumes after your move. The target uses the mean of both gains. Rare lines can still be uncertain.".into()),
+        ],
         Start::Blinds(draft) if draft.mode == Mode::Paths => {
             let [raise, flop, turn, river] = draft.sizes.each_ref().map(|s| s.trim());
             let before = if raise == "0" { "No raises.".to_owned() } else { format!("Raise to {raise}.") };
@@ -951,7 +990,11 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
     paragraph(
         ui,
         r.with_min_y(r.bottom() - 33.),
-        "Small gains don’t guarantee equilibrium in multiplayer.",
+        if study.cash_lesson() {
+            "Heads-up charts check down. Ready cash in Library starts on separate flops."
+        } else {
+            "Small gains don’t guarantee equilibrium in multiplayer."
+        },
         GOLD,
     );
 }

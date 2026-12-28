@@ -17,6 +17,7 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
+pub(super) use streets::ChartVisit;
 
 struct Job<T> {
     cancel: Arc<AtomicBool>,
@@ -31,6 +32,7 @@ pub(super) struct Table {
     wide: sampled::Wide,
     explorer: streets::Panel,
     flops: Option<Box<streets::Panel>>,
+    cash: Option<Box<streets::Panel>>,
     mode: Mode,
     editing: bool,
 }
@@ -42,6 +44,7 @@ enum Mode {
     Wide,
     Streets,
     Flops,
+    Cash,
 }
 
 #[derive(Default)]
@@ -58,7 +61,7 @@ impl Drop for Table {
     fn drop(&mut self) {
         self.screen.stop();
         self.explorer.stop();
-        if let Some(panel) = &self.flops {
+        for panel in self.flops.iter().chain(&self.cash) {
             panel.stop();
         }
     }
@@ -66,7 +69,7 @@ impl Drop for Table {
 
 impl Table {
     pub(super) fn caption(&self) -> &'static str {
-        if matches!(self.mode, Mode::Streets | Mode::Flops) {
+        if matches!(self.mode, Mode::Streets | Mode::Flops | Mode::Cash) {
             "Selected boards   ·   No rake"
         } else {
             "Restricted preflop   ·   No rake"
@@ -162,21 +165,30 @@ impl<T: Send + 'static> Screen<T> {
 }
 
 impl Table {
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
-        let ui = &mut ui.new_child(UiBuilder::new().id_salt("preflop table").max_rect(body));
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, visit: Option<&mut ChartVisit>) {
+        let id = if visit.is_some() {
+            "chart lesson"
+        } else {
+            "preflop table"
+        };
+        let ui = &mut ui.new_child(UiBuilder::new().id_salt(id).max_rect(body));
         let row = body.with_max_y(body.top() + 34.);
         let area = body.with_min_y(row.bottom() + gap);
         let end = row.with_min_x(row.right() - 124.);
 
-        if matches!(self.mode, Mode::Streets | Mode::Flops) {
-            let panel = if self.mode == Mode::Flops {
+        if visit.is_some() || matches!(self.mode, Mode::Streets | Mode::Flops | Mode::Cash) {
+            let panel = if visit.is_some() || self.mode == Mode::Cash {
+                self.cash
+                    .get_or_insert_with(|| Box::new(streets::Panel::cash()))
+                    .as_mut()
+            } else if self.mode == Mode::Flops {
                 self.flops
                     .get_or_insert_with(|| Box::new(streets::Panel::flops()))
                     .as_mut()
             } else {
                 &mut self.explorer
             };
-            if panel.streets(ui, row, area, gap) {
+            if panel.streets(ui, row, area, gap, visit) {
                 self.mode = Mode::Preflop;
                 ui.ctx().request_discard("Return to preflop");
             }
@@ -202,38 +214,32 @@ impl Table {
             return;
         }
         self.editing |= matches!(self.screen, Screen::Error(_));
-        let wide = rect(row.left() + 525., row.top(), 108., 34.);
-        if button(ui, wide, "Wide ranges", None) {
-            self.mode = Mode::Wide;
-            ui.ctx().request_discard("Open sampled table");
-            return;
+        for (mode, title, offset, width, accent) in [
+            (Mode::Wide, "Wide ranges", 460., 97., None),
+            (Mode::Streets, "All streets", 563., 82., Some(GOLD)),
+            (Mode::Flops, "Several flops", 651., 102., None),
+            (Mode::Cash, "Blinds to flop", 759., 110., Some(MINT)),
+        ] {
+            if button(
+                ui,
+                rect(row.left() + offset, row.top(), width, 34.),
+                title,
+                accent,
+            ) {
+                self.mode = mode;
+                ui.ctx().request_discard("Open table study");
+                return;
+            }
         }
-        let streets = rect(wide.right() + 6., row.top(), 98., 34.);
-        if button(ui, streets, "All streets", Some(GOLD)) {
-            self.mode = Mode::Streets;
-            ui.ctx().request_discard("Open all streets");
-            return;
-        }
-        if button(
-            ui,
-            rect(streets.right() + 6., row.top(), 114., 34.),
-            "Several flops",
-            None,
-        ) {
-            self.mode = Mode::Flops;
-            ui.ctx().request_discard("Open several flops");
-            return;
-        }
-        for (i, title) in ["Shove or fold", "Unequal stacks", "Bubble"]
-            .into_iter()
-            .enumerate()
+        for (i, (title, offset, width)) in [
+            ("Shove or fold", 0., 103.),
+            ("Unequal stacks", 109., 116.),
+            ("Bubble", 231., 60.),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let tile = rect(
-                row.left() + i as f32 * 124.,
-                row.top(),
-                if i == 2 { 74. } else { 118. },
-                34.,
-            );
+            let tile = rect(row.left() + offset, row.top(), width, 34.);
             if button(
                 ui,
                 tile,
@@ -251,8 +257,8 @@ impl Table {
             }
         }
         for (prizes, title, offset, width) in [
-            (false, "Chips", 332., 68.),
-            (true, "Prizes · ICM", 406., 108.),
+            (false, "Chips", 298., 54.),
+            (true, "Prizes · ICM", 358., 94.),
         ] {
             let selected = self.payouts.enabled == prizes;
             let tile = rect(row.left() + offset, row.top(), width, 34.);

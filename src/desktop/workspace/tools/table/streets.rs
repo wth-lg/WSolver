@@ -85,6 +85,50 @@ pub(super) struct Explorer {
     status: String,
 }
 
+// The two entrances share the trained game. Only the line, guide and drill
+// belong to a visit from the chart.
+#[derive(Default)]
+pub(in super::super) struct ChartVisit {
+    line: Vec<Frame>,
+    trial: Option<practice::Trial>,
+    guide: bool,
+}
+
+impl ChartVisit {
+    pub(in super::super) fn practicing(&self) -> bool {
+        self.trial.is_some()
+    }
+
+    fn exchange(&mut self, study: &mut Explorer) {
+        std::mem::swap(&mut self.line, &mut study.line);
+        std::mem::swap(&mut self.trial, &mut study.trial);
+        std::mem::swap(&mut self.guide, &mut study.guide);
+    }
+
+    fn show(&mut self, study: &mut Explorer, ui: &mut Ui, row: Rect, area: Rect, gap: f32) {
+        self.exchange(study);
+        if study.line.is_empty() {
+            let root = &self.line[0];
+            study.push(0, None, root.mass.clone(), root.last.clone(), 0);
+        }
+        if study.trial.is_some() {
+            study.practice(ui, row, area, gap);
+        } else {
+            heading(ui, row.left_center(), "Blinds to flop", 19., TEXT);
+            let rules = "Table lesson   ·   4 bb each   ·   One flop bet   ·   No raises   ·   5 weighted paths";
+            label(ui, row.left_center() + vec2(158., 0.), rules, 15., BLUE);
+            readout(
+                ui,
+                row.with_max_x(row.right() - 145.),
+                "chart lesson",
+                || format!("Blinds to flop. {rules}"),
+            );
+            study.show(ui, row, area, gap);
+        }
+        self.exchange(study);
+    }
+}
+
 struct Frame {
     via: usize,
     node: usize,
@@ -181,6 +225,10 @@ fn name(start: u32, node: Node, seat: usize, action: Action) -> String {
 }
 
 impl Explorer {
+    fn cash_lesson(&self) -> bool {
+        matches!(&self.start, Start::Blinds(d) if d.mode == Mode::Cash)
+    }
+
     fn same_game(&self, draft: &Draft) -> bool {
         matches!(&self.start, Start::Blinds(previous) if previous.same_game(draft))
     }
@@ -358,6 +406,10 @@ impl Explorer {
         // Scaling every world equally keeps tiny conditional masses representable
         // through later actions. Only ratios of these masses enter the display.
         let (last, scale) = match start {
+            Start::Blinds(ref draft) if draft.mode == Mode::Cash => (
+                "Blinds 1 / 2   ·   2 chips = 1 bb   ·   No raises",
+                2_f64.powi(256),
+            ),
             Start::Blinds(ref draft) if draft.mode == Mode::Paths => (
                 "Blinds posted   ·   Only selected paths shape play",
                 2_f64.powi(256),
@@ -424,12 +476,18 @@ impl Explorer {
     fn push(&mut self, id: usize, draw: Option<usize>, mass: Vec<f64>, last: String, via: usize) {
         let node = self.tree.node(id).unwrap();
         let total = mass.iter().sum::<f64>();
+        // At a contested cash lesson showdown, deal the rest of the
+        // chosen path even though there are no later betting decisions.
+        let reveal = if node.actor().is_some() {
+            node.board_len()
+        } else if self.cash_lesson() && node.live_mask().count_ones() > 1 {
+            5
+        } else {
+            0
+        };
         let page = if let Boards::Selected(prefixes) = &self.boards
-            && node.actor().is_some()
-            && draw.map_or(0, |i| prefixes[i].key.len()) < node.board_len()
+            && draw.map_or(0, |i| prefixes[i].key.len()) < reveal
         {
-            // The tree skips streets without betting. Reveal those cards one
-            // step at a time before showing the next actor's information set.
             Page::Deal(flops::chances(prefixes, draw, &self.deals, &mass))
         } else if let Boards::Rivers(rivers) = &self.boards
             && node.board_len() == 5
@@ -627,6 +685,13 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn cash() -> Self {
+        Self {
+            draft: Draft::cash(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn flops() -> Self {
         Self {
             draft: Draft::flops(false),
@@ -644,7 +709,14 @@ impl Panel {
         self.screen = Screen::launch(move |cancel| draft.solve(cancel));
     }
 
-    pub(super) fn streets(&mut self, ui: &mut Ui, row: Rect, area: Rect, gap: f32) -> bool {
+    pub(super) fn streets(
+        &mut self,
+        ui: &mut Ui,
+        row: Rect,
+        area: Rect,
+        gap: f32,
+        visit: Option<&mut ChartVisit>,
+    ) -> bool {
         if !matches!(self.satellite, Screen::First) {
             self.satellite(ui, row, area, gap);
             return false;
@@ -661,7 +733,9 @@ impl Panel {
             ui,
             row,
             area,
-            if self.draft.mode == Mode::Paths {
+            if self.draft.mode == Mode::Cash {
+                "Training from blinds to flop…"
+            } else if self.draft.mode == Mode::Paths {
                 "Solving selected paths…"
             } else if several {
                 "Solving several flops…"
@@ -674,6 +748,21 @@ impl Panel {
                 "Training on selected boards from the blinds through the river"
             },
         ) {
+            return false;
+        }
+        if self.draft.mode == Mode::Cash
+            && let Screen::Error(error) = &self.screen
+        {
+            paragraph(ui, area.shrink(18.), error, CORAL);
+            if visit.is_none()
+                && button(ui, row.with_max_x(row.left() + 145.), "Preflop table", None)
+            {
+                return true;
+            }
+            if button(ui, row.with_min_x(row.right() - 120.), "Try again", None) {
+                self.screen = Screen::First;
+                ui.ctx().request_discard("Restart lesson");
+            }
             return false;
         }
         let Screen::Ready(study) = &mut self.screen else {
@@ -705,6 +794,10 @@ impl Panel {
                 }
             }
         }
+        if let Some(visit) = visit {
+            visit.show(study, ui, row, area, gap);
+            return false;
+        }
         if study.trial.is_some() {
             study.practice(ui, row, area, gap);
             return false;
@@ -716,12 +809,27 @@ impl Panel {
             unreachable!("The editor trains only from the blinds")
         };
         let (title, offset) = match draft.mode {
+            Mode::Cash => ("Blinds to flop", 326.),
             Mode::Paths => ("Selected paths", 322.),
             Mode::Flops => ("Several flops", 304.),
             Mode::Fixed if study.lesson => ("Side pot lesson", 342.),
             Mode::Fixed => ("All streets", 290.),
         };
         heading(ui, row.left_center() + vec2(168., 0.), title, 19., TEXT);
+        if draft.mode == Mode::Cash {
+            label(
+                ui,
+                row.left_center() + vec2(offset, 0.),
+                format_args!(
+                    "Heads-up cash   ·   2 flops   ·   5 selected paths   ·   {} legal deals",
+                    study.deals.len()
+                ),
+                15.,
+                BLUE,
+            );
+            study.show(ui, row, area, gap);
+            return false;
+        }
         let prizes = draft.prizes;
         let objective = if !prizes {
             "Chips"

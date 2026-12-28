@@ -30,6 +30,7 @@ struct Draft {
 struct Row {
     hand: usize,
     decision: Option<usize>,
+    step: Option<usize>,
     skip: Option<&'static str>,
     range_issue: Option<&'static str>,
     checked: bool,
@@ -56,7 +57,7 @@ impl Preview {
         let mut draft = Self {
             street: STREETS
                 .into_iter()
-                .position(|s| s as usize == cursor.street)
+                .position(|s| s as usize == filter.street().map_or(cursor.street, |s| s as usize))
                 .unwrap_or(STREETS.len() - 1),
             editor_street: cursor.street,
             drafts: Default::default(),
@@ -81,42 +82,65 @@ impl Preview {
         if !rows.is_empty() {
             return;
         }
+        if filter.street().is_some_and(|s| s != street) {
+            return;
+        }
         for hit in &filter.hits {
             let hand = hit.index;
-            let review = records[hand].review.as_ref();
+            let record = &records[hand];
+            let review = record.review.as_ref();
+            let reason = || match review {
+                None => "Replay error",
+                Some(_) if filter.repeated(hand) => "Duplicate hand",
+                Some(r) => match r
+                    .omissions
+                    .iter()
+                    .find(|o| o.street == street || o.reason == Reason::NoPostflop)
+                {
+                    Some(o) => omission(o.reason),
+                    None if filter.targets_action() => "No matching hero action",
+                    None => "No hero choice here",
+                },
+            };
             let before = rows.len();
-            for (i, d) in review.into_iter().flat_map(|r| &r.decisions).enumerate() {
-                if d.street != street || (filter.targets_action() && Cursor::at(d) != hit.cursor) {
-                    continue;
+            if let (Outcome::Replayed { hand: source }, Some(review)) = (&record.outcome, review)
+                && let Some(frame) = source.streets.get(street as usize)
+            {
+                for (action, a) in frame.actions.iter().enumerate() {
+                    if Some(a.seat) != source.hero
+                        || a.to_call.is_none()
+                        || !filter.matches_choice(frame, action)
+                    {
+                        continue;
+                    }
+                    let cursor = Cursor {
+                        street: street as usize,
+                        action,
+                    };
+                    let decision = review
+                        .decisions
+                        .binary_search_by_key(&cursor, Cursor::at)
+                        .ok();
+                    let skip = match decision {
+                        Some(i) => exclusion(filter, queue, hand, i, &review.decisions[i]),
+                        None => Some(reason()),
+                    };
+                    rows.push(Row {
+                        hand,
+                        decision,
+                        step: Some(action),
+                        skip,
+                        range_issue: None,
+                        checked: true,
+                    });
                 }
-                let skip = exclusion(filter, queue, hand, i, d);
-                rows.push(Row {
-                    hand,
-                    decision: Some(i),
-                    skip,
-                    range_issue: None,
-                    checked: true,
-                });
             }
             if rows.len() == before {
-                let reason = match review {
-                    None => "Replay error",
-                    Some(_) if filter.repeated(hand) => "Duplicate hand",
-                    Some(r) => match r
-                        .omissions
-                        .iter()
-                        .find(|o| o.street == street || o.reason == Reason::NoPostflop)
-                        .map(|o| o.reason)
-                    {
-                        Some(reason) => omission(reason),
-                        None if filter.targets_action() => "No matching hero action",
-                        None => "No hero choice here",
-                    },
-                };
                 rows.push(Row {
                     hand,
                     decision: None,
-                    skip: Some(reason),
+                    step: None,
+                    skip: Some(reason()),
                     range_issue: None,
                     checked: false,
                 });
