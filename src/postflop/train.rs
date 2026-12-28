@@ -121,6 +121,8 @@ pub struct Trainer {
     sums: Vec<f32>,
     scratch: Vec<f32>,
     paired: bool,
+    // Enabled only by consuming, unraked one-shot entry points.
+    guarded: bool,
     root_policy: Vec<f32>,
     estimated_bytes: usize,
     clock: Clock,
@@ -473,6 +475,7 @@ impl Trainer {
             sums: vec![0.; cells],
             scratch: vec![0.; scratch],
             paired,
+            guarded: false,
             root_policy: vec![0.; size.root],
         };
         trainer.clock.check(cancel)?;
@@ -553,6 +556,34 @@ impl Trainer {
             notify(Progress::unraked(p))
         })
         .map(Outcome::unraked)
+    }
+
+    /// One-shot unraked [Self::run] with fewer best-response checks.
+    /// Training still visits both seats every round. At a scheduled check,
+    /// OOP's gain alone can prove the target was missed. In that case skip
+    /// IP's evaluation and the callback. Always check both seats at round
+    /// one, multiples of 40 and the cap, or whenever the target is zero.
+    ///
+    /// Only a full check can reach the target. Each delivered measurement
+    /// gets the usual validation. Skips reduce cross-seat checks and can
+    /// leave an older complete measurement to return at a deadline.
+    ///
+    /// ```
+    /// use wsolver::postflop::{Trainer, update::Schedule};
+    /// let spot = wsolver::from_json(wsolver::DEMO.as_bytes())?;
+    /// let cancel = &false.into();
+    /// let result = Trainer::new(spot, cancel)?.run_guarded(Schedule::Stock, cancel, |_| {})?;
+    /// assert!(result.progress.exploitability_pct.is_finite());
+    /// # Ok::<(), String>(())
+    /// ```
+    pub fn run_guarded(
+        mut self,
+        method: impl Into<Method>,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<Outcome, String> {
+        self.guarded = true;
+        self.run(method, cancel, notify)
     }
 
     /// Like [Self::run], with [Rake] charged once on the matched pot at
@@ -728,6 +759,18 @@ impl Trainer {
         Ok((stopped, last.ok_or(DEADLINE)?.1))
     }
 
+    // Both kernels sum nonnegative local losses. Substitute zero for IP's
+    // gain in the full gap, preserving the order and precision of operations.
+    fn rules_out_target(&self, iterations: u32, cap: u32, oop_gain: f64) -> bool {
+        let spot = self.layout.tree().spot();
+        let target = f64::from(spot.target_exploitability);
+        iterations != 1
+            && iterations != cap
+            && !iterations.is_multiple_of(40)
+            && target > 0.
+            && 50. * oop_gain / f64::from(spot.pot) > target
+    }
+
     fn round(
         &mut self,
         iterations: u32,
@@ -772,6 +815,16 @@ impl Trainer {
             if !residual.is_finite() || residual.abs() > tolerance {
                 return Err("best-response and profile values disagree at f32 precision");
             }
+            if self.guarded {
+                // A finite residual also requires finite EVs and gain.
+                if gain[hero] < 0. {
+                    return Err("negative best-response gain");
+                }
+                if hero == 0 && self.rules_out_target(iterations, cap, gain[0]) {
+                    self.clock.check(cancel)?;
+                    return Ok(None);
+                }
+            }
         }
         self.clock.check(cancel)?;
         Ok(Some(Values {
@@ -783,6 +836,28 @@ impl Trainer {
             expected_rake,
         }))
     }
+}
+
+#[test]
+fn guarded_checks_skip_misses_but_publish_the_full_cap() {
+    let mut spot: Spot = crate::from_json(crate::DEMO.as_bytes()).unwrap();
+    spot.target_exploitability = 1e-6;
+    spot.max_iterations = 47;
+    let cancel = &false.into();
+    let mut fixed = Vec::new();
+    let mut guarded = Vec::new();
+    let a = Trainer::new(spot.clone(), cancel)
+        .unwrap()
+        .run(Schedule::Stock, cancel, |p| fixed.push(p.iterations))
+        .unwrap();
+    let b = Trainer::new(spot, cancel)
+        .unwrap()
+        .run_guarded(Schedule::Stock, cancel, |p| guarded.push(p.iterations))
+        .unwrap();
+    assert_eq!(fixed, [1, 10, 20, 30, 40, 47]);
+    assert_eq!(guarded, [1, 40, 47]);
+    assert_eq!(a.progress.gain, b.progress.gain);
+    assert_eq!(a.root_policy, b.root_policy);
 }
 
 #[test]
