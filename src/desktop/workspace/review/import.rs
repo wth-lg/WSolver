@@ -202,12 +202,7 @@ impl Table {
     }
 
     pub(super) fn import(&mut self, ui: &mut Ui, bar: Rect) -> Option<(Source, Vec<String>)> {
-        if button(
-            ui,
-            rect(bar.right() - 146., bar.center().y - 18., 126., 36.),
-            "Import hands",
-            None,
-        ) {
+        if button(ui, bar.with_min_x(bar.right() - 108.), "Import hands", None) {
             self.draft = Some(Draft::default());
         }
         if !self.reveal
