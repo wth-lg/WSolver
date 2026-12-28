@@ -11,6 +11,7 @@ use wsolver::table::sampled::Report;
 pub(crate) struct Reach {
     pub ranges: [String; 2],
     pub counts: [usize; 2],
+    pub starting: [usize; 2],
     pub legal: usize,
     pub positive: usize,
     pub probability: f64,
@@ -131,6 +132,7 @@ impl Flop {
         }
         Ok(Reach {
             ranges,
+            starting: rows.each_ref().map(Vec::len),
             counts,
             legal,
             positive,

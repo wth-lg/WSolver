@@ -234,14 +234,7 @@ impl Panel {
                         }
                         Ok(model) => match (&self.preview, &self.flop, &self.result) {
                             (Some(Ok(page)), Ok(flop), Some(Ok(price))) => {
-                                draft = page.show(
-                                    ui,
-                                    flop,
-                                    self.seats,
-                                    model.game.button,
-                                    &price.report,
-                                    busy,
-                                )
+                                draft = page.show(ui, flop, self.seats, &model, &price.report, busy)
                             }
                             (Some(Err(reason)), _, _) => {
                                 ui.colored_label(GOLD, reason);
