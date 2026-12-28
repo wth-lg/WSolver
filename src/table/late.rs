@@ -10,11 +10,13 @@ pub mod chart;
 pub mod evaluate;
 mod plan;
 pub mod practice;
+mod runouts;
 mod train;
 pub use super::sampled::{Coverage, Options};
 use super::{deals::sample::Sample, heads_up::class_index, streets::Street};
 use crate::equity::multiway::sample::Sampler;
 use chop_solver::cards::{Card, rank, suit};
+pub use runouts::Runouts;
 pub use train::{Profile, Row, train};
 
 /// Bump when the meaning or ordering of an observation changes.
