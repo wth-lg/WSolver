@@ -25,6 +25,14 @@ pub(super) fn receipt(
 ) -> Option<Panel> {
     let actions = &hand.streets[0].actions;
     let a = &actions[index];
+    let can_page = ui.memory(|m| {
+        m.allows_interaction(ui.layer_id())
+            && m.focused().is_none_or(|id| {
+                ["Step forward", "Back", "Preflop", "Reveal result"]
+                    .iter()
+                    .any(|key| id == ui.make_persistent_id(key))
+            })
+    });
     let ui = &mut ui.new_child(
         UiBuilder::new()
             .id_salt("preflop receipt")
@@ -32,8 +40,17 @@ pub(super) fn receipt(
             .layout(Layout::top_down(Align::Min)),
     );
     ui.shrink_clip_rect(r);
+    let paid_before = |seat| {
+        actions[..index]
+            .iter()
+            .filter(|b| b.seat == seat)
+            .map(|b| b.amount)
+            .sum::<i64>()
+    };
+    let actor = hand.players.iter().find(|p| p.seat == a.seat)?;
+    let behind = actor.stack - paid_before(actor.seat);
     let mut open = None;
-    ScrollArea::vertical().show(ui, |ui| {
+    ui.vertical(|ui| {
         ui.label(RichText::new("Preflop receipt").font(bold(18.)));
         ui.colored_label(
             MUTED,
@@ -44,46 +61,8 @@ pub(super) fn receipt(
                 hand.button
             ),
         );
-        ui.add_space(14.);
-        ui.strong("Before this action");
-        let mut behind = 0;
-        for p in &hand.players {
-            let paid: i64 = actions[..index]
-                .iter()
-                .filter(|b| b.seat == p.seat)
-                .map(|b| b.amount)
-                .sum();
-            if p.seat == a.seat {
-                behind = p.stack - paid;
-            }
-            let mine = Some(p.seat) == hand.hero;
-            let name = if mine { "You" } else { &p.name };
-            let post = actions[..index.min(2)].iter().find(|b| b.seat == p.seat);
-            let blind = post.map_or(String::new(), |b| format!("  ·  {}", recorded(b)));
-            ui.add_space(8.);
-            ui.add(
-                Label::new(
-                    RichText::new(format!("Seat {}{blind}  ·  {name}", p.seat)).color(if mine {
-                        MINT
-                    } else {
-                        TEXT
-                    }),
-                )
-                .truncate(),
-            );
-            ui.colored_label(
-                MUTED,
-                format!(
-                    "Start {}   ·   Paid {}   ·   {} behind",
-                    cash(p.stack),
-                    cash(paid),
-                    cash(p.stack - paid)
-                ),
-            );
-        }
+
         ui.add_space(10.);
-        ui.separator();
-        ui.add_space(8.);
         let who = if hand.hero == Some(a.seat) {
             "You".into()
         } else {
@@ -95,7 +74,7 @@ pub(super) fn receipt(
                 .color(MINT),
         );
         ui.add_space(6.);
-        Grid::new("cash record").spacing([42., 10.]).show(ui, |ui| {
+        Grid::new("cash record").spacing([42., 4.]).show(ui, |ui| {
             let mut row = |what, value| {
                 ui.colored_label(MUTED, what);
                 ui.label(cash(value));
@@ -112,9 +91,9 @@ pub(super) fn receipt(
             row("Pot after", a.pot_after);
             row("Left behind", behind - a.amount);
         });
-        ui.add_space(15.);
+        ui.add_space(6.);
         let help = if duplicate {
-            "This hand ID appears more than once. Import a single copy to model it."
+            "Duplicate hand ID. To use the preflop model, import one copy of a hand dealt to two players."
         } else if hand.players.len() != 2 {
             "This hand started multiway. The preflop model needs exactly two seats."
         } else if hand.hero.is_none() {
@@ -136,7 +115,52 @@ pub(super) fn receipt(
             "Inspect the choices and ranges before sampling. No grade or change to Study."
         };
         ui.add_space(5.);
-        ui.colored_label(MUTED, help);
+        ui.colored_label(if duplicate { GOLD } else { MUTED }, help);
+    });
+    ui.add_space(6.);
+    ui.separator();
+    ui.strong("Stacks before this action");
+    ui.spacing_mut().scroll.dormant_handle_opacity = 0.65;
+    let height = ui.available_height();
+    ScrollArea::vertical().show(ui, |ui| {
+        if can_page {
+            for (key, step) in [(Key::PageDown, -1.), (Key::PageUp, 1.)] {
+                if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                    ui.scroll_with_delta_animation(
+                        vec2(0., step * height * 0.9),
+                        style::ScrollAnimation::none(),
+                    );
+                }
+            }
+        }
+        for p in &hand.players {
+            let paid = paid_before(p.seat);
+            let mine = Some(p.seat) == hand.hero;
+            let name = if mine { "You" } else { &p.name };
+            let post = actions[..index.min(2)].iter().find(|b| b.seat == p.seat);
+            let blind = post.map_or(String::new(), |b| format!("  ·  {}", recorded(b)));
+            ui.add_space(3.);
+            ui.add(
+                Label::new(
+                    RichText::new(format!("Seat {}{blind}  ·  {name}", p.seat)).color(if mine {
+                        MINT
+                    } else {
+                        TEXT
+                    }),
+                )
+                .truncate(),
+            );
+            ui.colored_label(
+                MUTED,
+                format!(
+                    "Start {} · Paid {} · Left {}",
+                    cash(p.stack),
+                    cash(paid),
+                    cash(p.stack - paid)
+                ),
+            );
+        }
+        ui.add_space(6.);
     });
     open
 }
