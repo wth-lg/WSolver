@@ -166,15 +166,9 @@ impl Model {
             return Err("Both players need chips to bet on the flop.");
         }
         let blind = hand.big_blind;
-        let to_bb = |amount: i64| {
-            let bb = amount as f64 / blind as f64;
-            super::exact(bb, blind)
-                .then_some(bb as f32)
-                .ok_or("Study cannot preserve these amounts to the cent.")
-        };
         Ok(Flop {
-            pot_bb: to_bb(pot)?,
-            stack_bb: to_bb(i64::from(behind[0].min(behind[1])))?,
+            pot_bb: super::model_bb(pot, blind)?,
+            stack_bb: super::model_bb(i64::from(behind[0].min(behind[1])), blind)?,
             board: flop.board.join(" "),
             line,
             behind,

@@ -99,7 +99,9 @@ impl Turn {
             self.progress.store(0, Ordering::Relaxed);
             let progress = self.progress.clone();
             self.reading = false;
-            self.launch(move |stop| Run::train(draft, settings, stop, &progress));
+            self.launch(move |stop| {
+                Run::train(draft, settings, stop, &progress).map(super::Reply::Run)
+            });
             self.stage = None;
             ui.ctx().request_discard("Train turn");
         }

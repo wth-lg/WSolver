@@ -62,6 +62,23 @@ impl Menus {
     }
 
     pub fn configure(&self, spec: &mut Value, first: usize) -> Result<(), String> {
+        self.write_rules(spec, first, false)
+    }
+
+    // A stored recipe has no board or stack. Check even its first street for
+    // impossible raises, then check prices against the actual spot on use.
+    pub fn plan_rules(&self) -> Result<Value, String> {
+        let first = self
+            .streets
+            .iter()
+            .position(Option::is_some)
+            .ok_or("Missing betting rules.")?;
+        let mut spec = json!({});
+        self.write_rules(&mut spec, first, true)?;
+        Ok(spec)
+    }
+
+    fn write_rules(&self, spec: &mut Value, first: usize, plan: bool) -> Result<(), String> {
         if self.cap > 2 || !matches!(self.threshold, 95 | 100) {
             return Err("Choose a raise cap of 0, 1 or 2 and a threshold of 95% or 100%.".into());
         }
@@ -86,7 +103,11 @@ impl Menus {
                 };
                 let can_reraise =
                     self.cap == 2 && can_open(seat) && !other.raises.trim().is_empty();
-                if i > first && !seat.raises.trim().is_empty() && !can_open(other) && !can_reraise {
+                if (plan || i > first)
+                    && !seat.raises.trim().is_empty()
+                    && !can_open(other)
+                    && !can_reraise
+                {
                     return Err(format!(
                         "{name} — No bet to raise. Add a non-all-in bet for the other seat or clear this raise."
                     ));
