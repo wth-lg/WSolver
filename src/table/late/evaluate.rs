@@ -11,8 +11,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const BLOCK: usize = 512;
-const STACK: usize = 512 * 1024;
+pub(super) const BLOCK: usize = 512;
+pub(super) const STACK: usize = 512 * 1024;
 
 /// Starting point for this game. The generic sampled defaults fit too few
 /// hands in the smaller flop groups to compare responses reliably.
@@ -115,16 +115,16 @@ impl Profile {
     }
 }
 
-struct Pass<'a> {
-    profile: &'a Profile,
-    pool: ThreadPool,
-    cancel: &'a AtomicBool,
+pub(super) struct Pass<'a> {
+    pub profile: &'a Profile,
+    pub pool: ThreadPool,
+    pub cancel: &'a AtomicBool,
 }
 
 impl Pass<'_> {
     // A bounded block of proposal slots makes the reduction order independent
     // of the number of workers. A cancelled block is always discarded.
-    fn draw<T: Send + Clone>(
+    pub fn draw<T: Send + Clone>(
         &self,
         range: Range<u64>,
         empty: T,
