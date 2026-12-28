@@ -204,27 +204,25 @@ impl History {
         grade: Grade,
     ) -> Answer {
         let node = &study.decisions[index];
-        journal.answers.insert(
-            0,
-            Answer {
-                board: study.board.clone(),
-                hand: hand.cards,
-                ip: study.solved.tree().decisions()[index].player == 1,
-                choice: move_with(&node.actions[choice], choice, chips).0,
-                grade,
-                live: Some(Attempt {
-                    study: self.study.clone(),
-                    node: index,
-                }),
-                details: Some(Box::new(details::Snapshot::new(study, index, hand, choice))),
-            },
-        );
+        let answer = Answer {
+            board: study.board.clone(),
+            hand: hand.cards,
+            ip: study.solved.tree().decisions()[index].player == 1,
+            choice: move_with(&node.actions[choice], choice, chips).0,
+            grade,
+            live: Some(Attempt {
+                study: self.study.clone(),
+                node: index,
+            }),
+            details: Some(Box::new(details::Snapshot::new(study, index, hand, choice))),
+        };
+        // Keep this deal independent of history clearing, retention and later retries.
+        journal.answers.insert(0, answer.clone());
         journal.answers.truncate(LIMIT);
         if let Some(mode) = journal.mode() {
             journal.persist(Some(mode));
         }
-        // Keep this deal independent of history clearing, retention and later retries.
-        journal.answers[0].clone()
+        answer
     }
 
     pub(super) fn show(

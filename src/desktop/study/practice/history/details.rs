@@ -180,9 +180,8 @@ impl Snapshot {
         let bottom = self.table(ui, table, true);
         let note = mix_note(self.choices.iter().map(|c| (c.action, c.frequency, c.ev)))
             .unwrap_or_default();
-        let mix = format!(
-            "Hand mix shows how often the solver plays each move with these cards.  {note}"
-        );
+        let mix =
+            format!("Hand mix is how often the solver plays each move with these cards.  {note}");
         ui.painter().text(
             pos2(p.x, bottom + 14.),
             Align2::LEFT_CENTER,
@@ -193,7 +192,7 @@ impl Snapshot {
         label(
             ui,
             pos2(p.x, bottom + 35.),
-            "Line reach counts how often both ranges follow this path from street start, before you look at your hand.",
+            "Line reach is how often both players take this path from street start, across all possible hands.",
             15.,
             MUTED,
         );

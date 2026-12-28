@@ -37,8 +37,7 @@ enum AnswerView {
 
 struct Deal {
     hand: usize,
-    answer: Option<history::Answer>,
-    view: AnswerView,
+    answer: Option<(history::Answer, AnswerView)>,
     retry: bool,
 }
 
@@ -47,7 +46,6 @@ impl Deal {
         Self {
             hand,
             answer: None,
-            view: AnswerView::Summary,
             retry: false,
         }
     }
@@ -222,18 +220,18 @@ impl Practice {
             None if one => "Retry hand",
             None => "Next hand",
         };
-        if let Some(answer) = &deal.answer {
-            match deal.view {
+        if let Some((answer, view)) = &mut deal.answer {
+            match view {
                 AnswerView::Review => {
                     if answer.review(ui) {
-                        deal.view = AnswerView::Return;
+                        *view = AnswerView::Return;
                     }
                     return;
                 }
                 // The modal owns focus until its layer has closed.
                 AnswerView::Return if ui.memory(|m| m.allows_interaction(ui.layer_id())) => {
                     ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(REVIEW)));
-                    deal.view = AnswerView::Summary;
+                    *view = AnswerView::Summary;
                 }
                 _ => {}
             }
@@ -241,7 +239,7 @@ impl Practice {
             let next = rect(r.right() - 132., r.bottom() - 37., 132., 37.);
             let review = rect(controls.left(), next.top(), 170., next.height());
             if control_button(ui, review, REVIEW, None) || key == Some(Key::R) {
-                deal.view = AnswerView::Review;
+                *view = AnswerView::Review;
                 return;
             }
             let retry = if self.drill.is_some() {
@@ -270,10 +268,10 @@ impl Practice {
             }
         } else if let Some(choice) = choices(ui, controls, node, key, graded) {
             let grade = Grade::new(hand, choice, graded);
-            deal.answer = Some(
-                self.history
-                    .record(journal, study, index, hand, choice, grade),
-            );
+            let answer = self
+                .history
+                .record(journal, study, index, hand, choice, grade);
+            deal.answer = Some((answer, AnswerView::Summary));
             self.answer(index, grade);
             if key.is_some() || ui.ctx().egui_wants_keyboard_input() {
                 let id = ui.make_persistent_id(label_next);
@@ -435,6 +433,9 @@ fn control_button(ui: &Ui, r: Rect, text: &str, accent: Option<Color32>) -> bool
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
         if response.has_focus() {
             outline(ui, r.expand(2.), 10, TEXT);
+        }
+        if text == REVIEW {
+            response.on_hover_text("Press R to review this hand. Escape returns to your answer.");
         }
     }
     clicked && !repeating(ui)
