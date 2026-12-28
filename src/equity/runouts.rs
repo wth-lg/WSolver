@@ -5,6 +5,7 @@
 use super::{
     Card, Combo,
     sweep::{Board, Rows, board_mask},
+    symmetry::{Street, Symmetry},
 };
 use rayon::{ThreadPool, prelude::*};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,6 +106,19 @@ impl Runouts {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<Self, &'static str> {
+        Self::build(board, ranges, pool, max_bytes, cancel, None)
+    }
+
+    // Compact alone can restrict Board lookups to the two levels of its
+    // representative walk. Keep physical ordinals and the full v2 bound.
+    pub(crate) fn build(
+        board: &[Card],
+        ranges: [&[Combo]; 2],
+        pool: &ThreadPool,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        sharing: Option<&Symmetry>,
+    ) -> Result<Self, &'static str> {
         let check = || {
             if cancel.load(Ordering::Relaxed) {
                 Err("runout build cancelled")
@@ -122,37 +136,61 @@ impl Runouts {
         let mut cards = [0; 5];
         cards[..board.len()].copy_from_slice(board);
         let mut sets = vec![(cards, board.len())];
+        // At most 1 + 49 + 1176 plans and 2401 paths. An unvisited
+        // edge must never resolve to the root or another board.
+        const UNUSED: u16 = u16::MAX;
+        let representatives = |street: Street<'_>| {
+            street
+                .orbits()
+                .iter()
+                .fold(0u64, |mask, orbit| mask | (1 << orbit.representative()))
+        };
+        let first = sharing.map_or(u64::MAX, |s| representatives(s.root()));
         let mut children = Vec::new();
         if board.len() < 5 {
             for &card in &deck {
-                cards[board.len()] = card;
-                let id = sets.len() as u16;
-                sets.push((cards, board.len() + 1));
+                let path = (children.len() + 1) as u16;
+                let plan = if first & (1 << card) != 0 {
+                    cards[board.len()] = card;
+                    let id = sets.len() as u16;
+                    sets.push((cards, board.len() + 1));
+                    id
+                } else {
+                    UNUSED
+                };
                 children.push(Child {
                     card,
-                    index: Index { path: id, plan: id },
+                    index: Index { path, plan },
                 });
             }
         }
         let fanout = children.len();
         if board.len() == 3 {
-            // The first order creates the plan. The reverse order reuses
-            // that plan ID while receiving a fresh path ID.
-            let mut pairs = [[0u16; 52]; 52];
+            // Either order can be the only visited one. Allocate on the
+            // first visit and always rank the same canonical card order.
+            let mut pairs = [[UNUSED; 52]; 52];
             for &turn in &deck {
+                let rivers = match sharing {
+                    None => u64::MAX,
+                    Some(_) if first & (1 << turn) == 0 => 0,
+                    Some(s) => representatives(s.after_turn(turn).ok_or("missing shared turn")?),
+                };
                 for &card in &deck {
                     if turn == card {
                         continue;
                     }
-                    let plan = if turn < card {
-                        cards[3] = turn;
-                        cards[4] = card;
-                        let id = sets.len() as u16;
-                        sets.push((cards, 5));
-                        pairs[card as usize][turn as usize] = id;
-                        id
+                    let plan = if rivers & (1 << card) == 0 {
+                        UNUSED
                     } else {
-                        pairs[turn as usize][card as usize]
+                        let (a, b) = (turn.min(card), turn.max(card));
+                        let id = &mut pairs[a as usize][b as usize];
+                        if *id == UNUSED {
+                            cards[3] = a;
+                            cards[4] = b;
+                            *id = sets.len() as u16;
+                            sets.push((cards, 5));
+                        }
+                        *id
                     };
                     let path = (children.len() + 1) as u16;
                     children.push(Child {
