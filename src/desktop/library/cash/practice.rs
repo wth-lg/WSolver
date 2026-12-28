@@ -10,6 +10,8 @@ struct Question {
     item: &'static Item,
     board: [Card; 3],
     hand: Hand,
+    class_mix: Option<[f64; 2]>,
+    range_mix: Option<[f64; 2]>,
 }
 
 impl Question {
@@ -43,7 +45,14 @@ impl Question {
             cumulative += h.deal_share;
             (point < cumulative || i == last).then_some(h)
         })?;
+        // Keep only the two reach-weighted comparisons from this exact decision.
+        let class_mix = node
+            .cells
+            .get(hand.cell())
+            .and_then(|cell| cell.mix.as_slice().try_into().ok());
         Some(Self {
+            class_mix,
+            range_mix: node.mix.as_slice().try_into().ok(),
             item,
             board: study.board.try_into().ok()?,
             hand,

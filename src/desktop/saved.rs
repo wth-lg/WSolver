@@ -187,10 +187,11 @@ impl Shelf {
                             ui.memory_mut(|m| m.request_focus(id));
                         }
                         let area = rect(x, y + 132., r.width(), 32.);
-                        if solution_option(ui, area, include, study) {
+                        let (action, changed) = solution_option(ui, area, include, study);
+                        if changed {
                             draft.error = None;
                         }
-                        (if *include { "Save solution" } else { "Save" }, MINT)
+                        (action, MINT)
                     }
                     Action::Delete(spot) => {
                         heading(ui, pos2(x, y + 12.), "Delete saved spot?", 23., TEXT);
@@ -384,7 +385,24 @@ impl Shelf {
     }
 }
 
-fn solution_option(ui: &mut Ui, area: Rect, include: &mut bool, study: Option<&Study>) -> bool {
+fn solution_option(
+    ui: &mut Ui,
+    area: Rect,
+    include: &mut bool,
+    study: Option<&Study>,
+) -> (&'static str, bool) {
+    let detail = Rect::from_min_size(area.left_bottom() + vec2(0., 4.), vec2(area.width(), 46.));
+    #[cfg(target_os = "macos")]
+    if study.is_some_and(|s| s.wide) {
+        let title = "Save only the setup. Results stay in this session.";
+        let note = "Reopen it from Saved spots in Library. In Solve settings, choose Estimate to see if you can approve another wide solve.";
+        heading(ui, area.left_center(), title, 15., TEXT);
+        paragraph(ui, detail, note, MUTED);
+        readout(ui, area.union(detail), "wide save", || {
+            format!("{title} {note}")
+        });
+        return ("Save setup", std::mem::take(include));
+    }
     let mut changed = false;
     if let Some(study) = study {
         let mut row = ui.new_child(
@@ -423,13 +441,8 @@ fn solution_option(ui: &mut Ui, area: Rect, include: &mut bool, study: Option<&S
         }
         _ => "Save the setup in Saved spots. Opening it runs a new solve.",
     };
-    paragraph(
-        ui,
-        Rect::from_min_size(area.left_bottom() + vec2(0., 4.), vec2(area.width(), 46.)),
-        note,
-        MUTED,
-    );
-    changed
+    paragraph(ui, detail, note, MUTED);
+    (if *include { "Save solution" } else { "Save" }, changed)
 }
 
 pub(super) fn row_label(ui: &mut Ui, r: Rect, text: RichText) {
