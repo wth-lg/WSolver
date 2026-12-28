@@ -214,14 +214,21 @@ impl Draft {
             return Err("Use up to 256 plain characters per range. Try AcAh, AdAs:0.5.".into());
         }
         if self.several {
-            let (tree, deals, boards) =
-                flops::build(&game, &post, ranges, &self.flop, options.threads, cancel)?;
+            let (tree, deals, boards) = flops::build(
+                &game,
+                &post,
+                ranges,
+                &self.flop,
+                false,
+                options.threads,
+                cancel,
+            )?;
             return Explorer::train(
                 Start::Blinds(Box::new(self)),
                 game.stacks,
                 tree,
                 deals,
-                Boards::Flops(boards),
+                Boards::Selected(boards),
                 options,
                 cancel,
             );

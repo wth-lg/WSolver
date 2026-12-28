@@ -1,4 +1,4 @@
-//! Finite street studies. The public draw is either a flop or a river.
+//! Finite street studies. Draw only the cards needed at the next decision.
 mod flops;
 mod setup;
 mod view;
@@ -51,14 +51,14 @@ enum Start {
 
 enum Boards {
     Rivers(Vec<(Card, String)>),
-    Flops(Vec<flops::Flop>),
+    Selected(Vec<flops::Prefix>),
 }
 
 impl Boards {
     fn matches(&self, draw: usize, board: &[Card]) -> bool {
         match self {
             Self::Rivers(rivers) => board[4] == rivers[draw].0,
-            Self::Flops(flops) => board[..3] == flops[draw].key,
+            Self::Selected(prefixes) => board.starts_with(&prefixes[draw].key),
         }
     }
 }
@@ -95,7 +95,7 @@ enum Page {
         selected: usize,
     },
     Draw(Vec<Draw>),
-    Flops(Vec<flops::Chance>),
+    Deal(Vec<flops::Chance>),
     Finish {
         net: Option<Vec<Outcome>>,
         uncalled: Option<(usize, u32)>,
@@ -270,7 +270,7 @@ impl Explorer {
             cancel,
         )?
         .ok_or("Stopped")?;
-        let grouped = matches!(boards, Boards::Flops(_));
+        let grouped = matches!(boards, Boards::Selected(_));
         let settings = PrizeOptions {
             threads: options.threads,
             max_memory_mb: options.max_memory_mb,
@@ -292,7 +292,7 @@ impl Explorer {
                     format!("{} seats   ·   Rivers  {}", stacks.len(), rivers.len()),
                 )
             }
-            Boards::Flops(_) => {
+            Boards::Selected(_) => {
                 let (profile, stats) = if let Some(ladder) = ladder {
                     let g = plan
                         .solve_prizes_grouped(&ladder, settings, cancel)?
@@ -371,12 +371,13 @@ impl Explorer {
     fn push(&mut self, id: usize, draw: Option<usize>, mass: Vec<f64>, last: String, via: usize) {
         let node = self.tree.node(id).unwrap();
         let total = mass.iter().sum::<f64>();
-        let page = if let Boards::Flops(flops) = &self.boards
-            && draw.is_none()
+        let page = if let Boards::Selected(prefixes) = &self.boards
             && node.actor().is_some()
-            && node.board_len() == 3
+            && draw.map_or(0, |i| prefixes[i].key.len()) < node.board_len()
         {
-            Page::Flops(flops::chances(flops, &self.deals, &mass))
+            // The tree skips streets without betting. Reveal those cards one
+            // step at a time before showing the next actor's information set.
+            Page::Deal(flops::chances(prefixes, draw, &self.deals, &mass))
         } else if let Boards::Rivers(rivers) = &self.boards
             && node.board_len() == 5
             && draw.is_none()
@@ -519,21 +520,30 @@ impl Explorer {
                     which,
                 );
             }
-            Page::Draw(_) | Page::Flops(_) => {
-                let title = match &self.boards {
-                    Boards::Rivers(rivers) => {
-                        format!("River dealt   ·   {}", card_name(rivers[which].0))
+            Page::Draw(_) | Page::Deal(_) => {
+                let (index, title) = match (&self.boards, &f.page) {
+                    (Boards::Rivers(rivers), _) => (
+                        which,
+                        format!("River dealt   ·   {}", card_name(rivers[which].0)),
+                    ),
+                    (Boards::Selected(prefixes), Page::Deal(choices)) => {
+                        let i = choices[which].index;
+                        let prefix = &prefixes[i];
+                        (
+                            i,
+                            format!("{} dealt   ·   {}", prefix.street(), prefix.name),
+                        )
                     }
-                    Boards::Flops(flops) => format!("Flop dealt   ·   {}", flops[which].name),
+                    _ => unreachable!(),
                 };
                 for (s, p) in self.deals.iter().zip(&mut mass) {
-                    if !self.boards.matches(which, s.board(Street::River)) {
+                    if !self.boards.matches(index, s.board(Street::River)) {
                         *p = 0.;
                     }
                 }
                 self.push(
                     f.node,
-                    Some(which),
+                    Some(index),
                     mass,
                     format!("Step {}   ·   {title}", self.line.len()),
                     which,
@@ -601,6 +611,12 @@ impl Panel {
         {
             for (i, frame) in old.line.iter().enumerate() {
                 if i > 0 {
+                    // A new policy can give a previously dealt card zero mass.
+                    if let Page::Deal(choices) = &study.line[i - 1].page
+                        && !choices[frame.via].available
+                    {
+                        break;
+                    }
                     study.advance(frame.via);
                 }
                 if let (
