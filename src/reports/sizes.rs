@@ -1,8 +1,10 @@
-//! Compare a finite list of opening menus with independent compact solves.
+//! Compare opening menus or selected river actions with independent Compact solves.
 //! All values are chips from the start of the spot, even for IP, whose
 //! opening decision comes after a check. Both players adapt in each game.
 
+mod line;
 mod simplify;
+pub use line::{LineMeasurement, LineReport, LineRow, PricedChoice, simplify_at};
 pub use simplify::{Loss, Reduction, Simplification, Suggestion, simplify};
 
 use crate::{
