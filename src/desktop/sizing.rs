@@ -1,4 +1,6 @@
 //! Edit an isolated draft. Only Apply can replace the active sizes.
+mod line;
+
 use super::{
     fields,
     model::{
@@ -17,6 +19,8 @@ pub(super) struct Editor {
     first: usize,
     street: usize,
     preview: Result<(String, String), String>,
+    line: line::Preview,
+    opening: bool,
 }
 
 pub(super) fn field(ui: &mut Ui, r: Rect, setup: &mut Setup, editor: &mut Option<Editor>) -> bool {
@@ -53,6 +57,14 @@ pub(super) fn field(ui: &mut Ui, r: Rect, setup: &mut Setup, editor: &mut Option
             .on_hover_text("Fix the board or input length before selecting streets.");
         return changed;
     };
+    if ui.memory(|m| m.allows_interaction(ui.layer_id()))
+        && ui.data_mut(|data| {
+            data.remove_temp::<()>(Id::unique("restore sizing"))
+                .is_some()
+        })
+    {
+        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Advanced sizes")));
+    }
     if button(ui, edit, "Advanced sizes", None) {
         let first = board.len() - 3;
         let mut draft = setup.clone();
@@ -63,6 +75,8 @@ pub(super) fn field(ui: &mut Ui, r: Rect, setup: &mut Setup, editor: &mut Option
             .set_start(first);
         *editor = Some(Editor {
             preview: preview(&draft, first),
+            line: line::Preview::default(),
+            opening: true,
             draft,
             inactive: None,
             inactive_bets: setup.bets.clone(),
@@ -102,61 +116,109 @@ fn preview(setup: &Setup, first: usize) -> Result<(String, String), String> {
 
 pub(super) fn show(ctx: &Context, editor: &mut Option<Editor>, setup: &mut Setup) -> bool {
     let Some(sizes) = editor else { return false };
+    let walking = sizes.line.is_open();
     let cancel = ctx.input(|i| i.key_pressed(Key::Escape));
+    let margin = if ctx.content_rect().width() < 810. {
+        12
+    } else {
+        24
+    };
     let modal = Modal::new(Id::unique("sizing editor"))
         .frame(
             Frame::new()
-                .inner_margin(24)
+                .inner_margin(margin)
                 .corner_radius(18)
                 .fill(PANEL)
                 .stroke(Stroke::new(1., LINE)),
         )
         .backdrop_color(Color32::from_black_alpha(185))
         .show(ctx, |ui| {
-            let (_, r) = ui.allocate_space(vec2(728., 506.));
-            sizes.draw(ui, r);
-            let y = r.bottom() - 38.;
-            let split = r.right() - 226.;
-            let status = r.with_max_x(split - 12.).with_min_y(y - 6.);
-            if button(ui, rect(split, y, 102., 38.), "Cancel", None) {
-                return Some(false);
-            }
-            let apply = rect(r.right() - 112., y, 112., 38.);
-            match &sizes.preview {
-                Ok((info, sizes)) => {
-                    heading(ui, status.left_top(), info, 14., MINT);
-                    label(ui, status.left_top() + vec2(0., 28.), sizes, 13., TEXT);
-                    if button(ui, apply, "Apply", Some(MINT)) {
-                        return Some(true);
+            let space = ctx.content_rect().size() - Vec2::splat(2. * margin as f32 + 16.);
+            ui.set_width(space.x.min(736.));
+            ui.set_height(space.y.min(514.));
+            ScrollArea::both()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let result = sizes.panel(ui);
+                    if let Some(id) = ui.memory(|m| m.focused())
+                        && let Some(control) = ctx.read_response(id)
+                        && control.layer_id == ui.layer_id()
+                        && control.gained_focus()
+                    {
+                        ui.scroll_to_rect_animation(
+                            control.rect.expand(4.),
+                            None,
+                            style::ScrollAnimation::none(),
+                        );
                     }
-                }
-                Err(e) => {
-                    paragraph(ui, status, e, CORAL);
-                    ui.painter().text(
-                        apply.center(),
-                        Align2::CENTER_CENTER,
-                        "Apply",
-                        bold(14.),
-                        MUTED,
-                    );
-                }
-            }
-            None
+                    result
+                })
+                .inner
         });
-    if cancel || modal.should_close() || modal.inner == Some(false) {
-        *editor = None;
-    } else if modal.inner == Some(true) {
-        let draft = editor.take().unwrap().draft;
-        if draft.menus != setup.menus || draft.bets != setup.bets {
-            setup.bets = draft.bets;
-            setup.menus = draft.menus;
-            return true;
-        }
+    let closed = modal.should_close() || cancel;
+    if !closed && modal.inner.is_none() {
+        return false;
+    }
+    if walking {
+        sizes.line.close();
+        return false;
+    }
+    ctx.data_mut(|data| data.insert_temp(Id::unique("restore sizing"), ()));
+    ctx.request_repaint();
+    let draft = editor.take().unwrap().draft;
+    if !closed
+        && modal.inner == Some(true)
+        && (draft.menus != setup.menus || draft.bets != setup.bets)
+    {
+        setup.bets = draft.bets;
+        setup.menus = draft.menus;
+        return true;
     }
     false
 }
 
 impl Editor {
+    fn panel(&mut self, ui: &mut Ui) -> Option<bool> {
+        let (_, bounds) = ui.allocate_space(vec2(736., 514.));
+        let r = bounds.shrink(4.);
+        if self.line.is_open() {
+            return self.line.draw(ui, r, &self.draft).then_some(false);
+        }
+        if !ui.is_sizing_pass() && std::mem::take(&mut self.opening) {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(STREETS[self.first])));
+        }
+        self.draw(ui, r);
+        let y = r.bottom() - 38.;
+        let split = r.right() - 226.;
+        let status = r.with_max_x(split - 12.).with_min_y(y - 6.);
+        if button(ui, rect(split, y, 102., 38.), "Cancel", None) {
+            return Some(false);
+        }
+        let apply = rect(r.right() - 112., y, 112., 38.);
+        match &self.preview {
+            Ok((info, sizes)) => {
+                readout(ui, status, "opening amounts", || format!("{info}. {sizes}"));
+                heading(ui, status.left_top(), info, 14., MINT);
+                label(ui, status.left_top() + vec2(0., 28.), sizes, 13., TEXT);
+                if button(ui, apply, "Apply", Some(MINT)) {
+                    return Some(true);
+                }
+            }
+            Err(e) => {
+                paragraph(ui, status, e, CORAL);
+                readout(ui, status, "size error", || e.clone());
+                ui.painter().text(
+                    apply.center(),
+                    Align2::CENTER_CENTER,
+                    "Apply",
+                    bold(14.),
+                    MUTED,
+                );
+            }
+        }
+        None
+    }
+
     fn draw(&mut self, ui: &mut Ui, r: Rect) {
         let x = r.left();
         let y = r.top();
@@ -197,7 +259,7 @@ impl Editor {
                 let area = rect(x + i as f32 * 372., y + 104., 356., 200.);
                 let mut child =
                     ui.new_child(UiBuilder::new().max_rect(area).id_salt((self.street, i)));
-                changed |= seat(&mut child, area, sizes, i);
+                changed |= seat(&mut child, area, sizes, i, STREETS[self.street]);
             }
             label(ui, pos2(x, y + 338.), "Raise cap per street", 14., TEXT);
             for n in 0..=2 {
@@ -211,7 +273,13 @@ impl Editor {
                     changed = true;
                 }
             }
-            label(ui, pos2(x + 372., y + 338.), "All-in threshold", 14., TEXT);
+            label(
+                ui,
+                pos2(x + 372., y + 338.),
+                "Convert to all-in at",
+                14.,
+                TEXT,
+            );
             for (i, n) in [95, 100].into_iter().enumerate() {
                 if button(
                     ui,
@@ -238,7 +306,7 @@ impl Editor {
                 ),
                 (
                     "Limits",
-                    "At the stack threshold, sizes become shoves. Equal sizes merge. Match the last increase or go all-in.",
+                    "Add shove offers an extra all-in. Even with it off, sizes near the stack can convert. Equal sizes merge.",
                 ),
             ];
             for (i, (title, detail)) in guide.iter().enumerate() {
@@ -274,10 +342,14 @@ impl Editor {
         if changed {
             self.preview = preview(&self.draft, self.first);
         }
+        if self.draft.menus.is_some() && self.preview.is_ok() {
+            self.line
+                .entry(ui, rect(x + 144., y, 142., 32.), &self.draft);
+        }
     }
 }
 
-fn seat(ui: &mut Ui, r: Rect, sizes: &mut Sizes, i: usize) -> bool {
+fn seat(ui: &mut Ui, r: Rect, sizes: &mut Sizes, i: usize, street: &str) -> bool {
     ui.painter().rect_filled(r, 12, rgb(29, 37, 51));
     let x = r.left() + 16.;
     let y = r.top();
@@ -289,32 +361,34 @@ fn seat(ui: &mut Ui, r: Rect, sizes: &mut Sizes, i: usize) -> bool {
         16.,
         [GOLD, BLUE][i],
     );
-    let mut changed = button(
+    let who = format!("{street} {}", ["OOP", "IP"][i]);
+    let shove = if sizes.allin {
+        "Add shove on"
+    } else {
+        "Add shove off"
+    };
+    let toggle = button_response(
         ui,
-        rect(r.right() - 113., y + 15., 97., 30.),
-        if sizes.allin {
-            "All-in on"
-        } else {
-            "All-in off"
-        },
+        rect(r.right() - 144., y + 15., 128., 30.),
+        shove,
         sizes.allin.then_some(MINT),
     );
+    toggle.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{who} {shove}")));
+    let mut changed = toggle.clicked();
     if changed {
         sizes.allin = !sizes.allin;
     }
-    changed |= super::field(
-        ui,
-        rect(x, y + 78., w, 36.),
-        "Bets   ·   50, 9bb, geo",
-        &mut sizes.bets,
-        false,
-    );
-    changed |= super::field(
-        ui,
-        rect(x, y + 148., w, 36.),
-        "Raises   ·   2.5x, 40%, 27bb",
-        &mut sizes.raises,
-        false,
-    );
+    for (dy, name, value) in [
+        (78., "Bets   ·   50, 9bb, geo", &mut sizes.bets),
+        (148., "Raises   ·   2.5x, 40%, 27bb", &mut sizes.raises),
+    ] {
+        changed |= super::field(ui, rect(x, y + dy, w, 36.), name, value, false);
+        if value.len() <= fields::INLINE_BYTES {
+            ui.ctx()
+                .accesskit_node_builder(ui.make_persistent_id(name), |node| {
+                    node.set_label(format!("{who} {name}"));
+                });
+        }
+    }
     changed
 }
