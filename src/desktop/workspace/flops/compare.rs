@@ -231,6 +231,14 @@ impl View {
     }
 }
 
+fn shortcut(ui: &Ui, key: Key) -> bool {
+    ui.is_enabled()
+        && !ui.ctx().text_edit_focused()
+        && !Popup::is_any_open(ui.ctx())
+        && ui.memory(|m| m.top_modal_layer().is_none())
+        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key))
+}
+
 fn decision(ui: &Ui, r: Rect, v: &mut View) {
     let b = hit(ui, r, "comparison line");
     b.widget_info(|| {
@@ -261,19 +269,13 @@ fn decision(ui: &Ui, r: Rect, v: &mut View) {
             }
         });
     });
-    let shortcut = |key| {
-        ui.is_enabled()
-            && !ui.ctx().text_edit_focused()
-            && !Popup::is_any_open(ui.ctx())
-            && ui.memory(|m| m.top_modal_layer().is_none())
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key))
-    };
+
     let n = v.lines.len();
     let x = r.right() + 8.;
-    if button(ui, rect(x, r.top(), 68., 36.), "Prev", None) || shortcut(Key::ArrowLeft) {
+    if button(ui, rect(x, r.top(), 68., 36.), "Prev", None) || shortcut(ui, Key::ArrowLeft) {
         v.decision = (v.decision + n - 1) % n;
     }
-    if button(ui, rect(x + 76., r.top(), 68., 36.), "Next", None) || shortcut(Key::ArrowRight) {
+    if button(ui, rect(x + 76., r.top(), 68., 36.), "Next", None) || shortcut(ui, Key::ArrowRight) {
         v.decision = (v.decision + 1) % n;
     }
     let line = r.shrink2(vec2(12., 0.)).with_max_x(r.right() - 32.);
@@ -458,8 +460,11 @@ pub(super) fn show(
         let text = value.map_or_else(|| "—".into(), percent);
         heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
-    let note =
-        "EV starts at the flop. Weight = chance × line reach. Inspect keeps Study unchanged.";
+    let note = if complete {
+        "EV since flop start. Weight = chance × reach. Press I for rows, then Tab and Enter."
+    } else {
+        "Run a comparison to inspect individual flops without changing Study."
+    };
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
     if let Some(batch) = batch {
         let elapsed = batch.seconds;

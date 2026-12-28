@@ -205,6 +205,18 @@ pub(super) fn show(
     child.spacing_mut().scroll.bar_width = 6.;
     let height = (list.height() / 5.).floor().clamp(56., 74.);
     let mut inspect = None;
+    let mut jump =
+        report.is_some() && !super::practice::repeating(ui) && super::shortcut(ui, Key::I);
+    let mut focus_row = |b: &Response| {
+        // The previous modal layer blocks focus for one pass after dismissal.
+        if b.sense.is_focusable()
+            && (view.return_to == Some(b.id) || (jump && list.contains_rect(b.rect)))
+        {
+            b.request_focus();
+            view.return_to = None;
+            jump = false;
+        }
+    };
     let rows = match (grouped, detail) {
         (Some(s), _) => s.groups.len(),
         (_, Some(g)) => g.rows.len(),
@@ -229,7 +241,12 @@ pub(super) fn show(
                     } else {
                         label(ui, pos2(start, y), "No complete flops", 14., GOLD);
                     }
-                    if button(&line, launch, "View", None) {
+                    let b = button_response(&line, launch, "View", None);
+                    b.widget_info(|| {
+                        WidgetInfo::labeled(Role::Button, b.enabled(), format!("View {}", g.title))
+                    });
+                    focus_row(&b);
+                    if b.clicked() {
                         focus = Some(i);
                     }
                     continue;
@@ -278,11 +295,7 @@ pub(super) fn show(
                         format!("Inspect {}", card_names(&flop.cards)),
                     )
                 });
-                // The previous modal layer blocks focus for one pass after dismissal.
-                if view.return_to == Some(b.id) && b.sense.is_focusable() {
-                    b.request_focus();
-                    view.return_to = None;
-                }
+                focus_row(&b);
                 if b.clicked() {
                     inspect = Some(Inspector::new(index, b.id));
                 }
