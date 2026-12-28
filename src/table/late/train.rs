@@ -6,7 +6,7 @@
 use super::{Coverage, Deal, Observation, Options, plan::*};
 use crate::table::{
     deals::sample::{MAX_BATCH, STREAM_END},
-    streets::{Street, Tree},
+    streets::Tree,
 };
 use rayon::prelude::*;
 use std::{
@@ -114,15 +114,11 @@ fn normalize(mut v: [f64; 3], len: usize) -> [f64; 3] {
 }
 
 fn visit(plan: &Plan, rows: &[Row], deal: Deal, out: &mut [Delta]) {
-    let keys: [_; 3] = std::array::from_fn(|actor| deal.observe(3 + actor, Street::Flop).unwrap());
+    let keys = keys(&deal);
     let mut flow = [[0.; 3]; NODES];
     flow[0] = [1.; 3];
     for (b, item) in plan.branches.iter().zip(out.iter_mut()) {
-        let mut key = keys[b.actor];
-        if !b.flop {
-            key.flop = None;
-        }
-        let id = b.index(key).unwrap();
+        let id = b.row(&keys);
         item.row = id as u32;
         let reach = flow[b.node];
         for a in 0..b.len {
