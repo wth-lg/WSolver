@@ -74,9 +74,9 @@ impl Inspector {
             } else if busy {
                 "Study is busy. Finish the current solve before opening this flop."
             } else {
-                "Opening replaces Study and solves this flop again. This comparison stays here."
+                "Opening this flop starts a new solve and replaces your Study. This report stays here."
             };
-            ui.label(RichText::new(note).color(MUTED).size(14.));
+            ui.label(RichText::new(note).color(GOLD).size(14.));
             ui.horizontal(|ui| {
                 let back = ui.add_sized([152., 38.], Button::new("Back to report"));
                 if self.focus {
@@ -170,7 +170,7 @@ fn strategy(ui: &mut Ui, row: &Row, line: &Line) {
                     ui.label(RichText::new(&a.payment).size(14.).color(MUTED));
                     if let Some(s) = mix {
                         ui.label(
-                            RichText::new(table::frequency(s.frequencies[i], 4))
+                            RichText::new(table::frequency(s.frequencies[i]))
                                 .color(TEXT)
                                 .size(20.)
                                 .strong(),
@@ -209,14 +209,15 @@ fn weights(ui: &mut Ui, report: &Report, row: &Row) {
     if let Some(p) = weight {
         ui.label(
             RichText::new(format!(
-                "{} of the weighted mix across all complete flops at this decision.",
-                percent(p)
+                "This board supplies {} of the weighted mix   ·   Reached weight {} of all deals",
+                percent(p),
+                percent(report.reached_mass)
             ))
             .size(15.)
             .color(MINT),
         );
     } else {
-        ui.colored_label(GOLD, "Excluded from the weighted mix.");
+        ui.colored_label(GOLD, "Excluded from the weighted mix and Practice.");
     }
 }
 

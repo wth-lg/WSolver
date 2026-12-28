@@ -164,11 +164,13 @@ struct Move {
     payment: String,
 }
 
-// Native wagers are street totals. Folding never refunds chips already in the pot.
-fn additional(a: Action, paid: f32) -> f32 {
-    match a.kind {
-        Kind::Fold | Kind::Check => 0.,
-        _ => a.amount - paid,
+// All native amounts include prior payments, even on a fold. Only smooth
+// arithmetic roundoff when subtracting, never an explicit opening size.
+fn payment(a: Action, paid: f32) -> String {
+    if paid == 0. {
+        chips(a.amount)
+    } else {
+        display_chips(a.amount - paid)
     }
 }
 
@@ -176,7 +178,7 @@ fn move_name(a: Action, paid: f32) -> String {
     match a.kind {
         Kind::Raise => format!("Raise to {}", chips(a.amount)),
         Kind::AllIn if paid > 0. => format!("All-in to {}", chips(a.amount)),
-        Kind::Call => format!("Call {}", display_chips(additional(a, paid))),
+        Kind::Call => format!("Call {}", payment(a, paid)),
         _ => action(&a, 0).0,
     }
 }
@@ -224,10 +226,10 @@ impl View {
             let call = d.choices.iter().find(|c| c.action.kind == Kind::Call);
             let price = match call {
                 Some(c) => {
-                    let due = additional(c.action, paid[p]);
+                    let due = c.action.amount - paid[p];
                     format!(
                         "{} bb to call   ·   {} bb after calling",
-                        display_chips(due),
+                        payment(c.action, paid[p]),
                         display_chips(pot + due)
                     )
                 }
@@ -255,10 +257,7 @@ impl View {
                 lines[d.index].actions.push(Move {
                     name,
                     color: action(&c.action, c.column).1,
-                    payment: format!(
-                        "Pay {} bb now",
-                        display_chips(additional(c.action, paid[p]))
-                    ),
+                    payment: format!("Pay {} bb now", payment(c.action, paid[p])),
                 });
             }
         }
@@ -287,7 +286,10 @@ fn decision(ui: &Ui, r: Rect, v: &mut View) {
         WidgetInfo::labeled(
             Role::Button,
             b.enabled(),
-            format!("Decision · {}", v.lines[v.decision].title),
+            format!(
+                "Decision · {} · {}",
+                v.lines[v.decision].actor, v.lines[v.decision].title
+            ),
         )
     });
     ui.painter().rect_filled(r, 8, WELL);
@@ -454,9 +456,9 @@ pub(super) fn show(
         TEXT,
     );
     let node = &data.tree.decisions()[v.decision];
-    let actor = ["Out of position", "In position"][node.player];
-    let seat = pos2(top.right() - 185., q.y);
-    heading(ui, seat, format!("{actor} to act"), 17., MINT);
+    let actor = &v.lines[v.decision].actor;
+    let seat = pos2(top.right() - 209., q.y);
+    heading(ui, seat, actor, 14., MINT);
     let run = if complete {
         rect(end - 220., p.y - 10., 92., 38.)
     } else {
@@ -501,10 +503,13 @@ pub(super) fn show(
         let at = q + vec2((top.width() - 32.) * i as f32 / 3., 41.);
         label(ui, at, name, 14., MUTED);
         let text = value.map_or_else(|| "—".into(), percent);
-        heading(ui, at + vec2(128., 0.), text, 17., TEXT);
+        heading(ui, at + vec2(128., 0.), &text, 17., TEXT);
+        readout(ui, rect(at.x, at.y - 12., 292., 24.), name, || {
+            format!("{name}. {text} of all deals.")
+        });
     }
     let note = if complete {
-        "EV since flop start. Weight = chance × reach. Press I for rows, then Tab and Enter."
+        "Shares of all deals. Only complete flops add chance × reach.    I for rows, Tab, Enter."
     } else {
         "Run a comparison to inspect individual flops without changing Study."
     };
@@ -516,10 +521,16 @@ pub(super) fn show(
         } else {
             format!("{elapsed:.2} s")
         };
+        readout(
+            ui,
+            rect(q.x, q.y + 56., top.width() - 186., 26.),
+            "weight basis",
+            || format!("{note} Original solve time {time}"),
+        );
         right(
             ui,
             pos2(top.right() - 164., q.y + 69.),
-            format!("Elapsed  ·  {time}"),
+            format!("Original solve time  ·  {time}"),
             14.,
             MINT,
         );

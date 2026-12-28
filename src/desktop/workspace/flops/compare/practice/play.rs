@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::model::display_chips;
+use crate::desktop::model::{chips, display_chips};
 use wsolver::{navigation::Method, postflop::sharing::Mode};
 
 fn center(ui: &Ui, p: Pos2, text: &str, size: f32, color: Color32) {
@@ -68,7 +68,7 @@ pub(super) fn felt(
         center(
             ui,
             pos2(cx, middle),
-            &format!("{} bb paid", display_chips(line.paid[i])),
+            &format!("{} bb paid", chips(line.paid[i])),
             18.,
             TEXT,
         );
@@ -88,7 +88,7 @@ pub(super) fn felt(
             card_names(&q.board),
             card_names(&q.cards),
             SEAT[other],
-            display_chips(line.paid[other]),
+            chips(line.paid[other]),
             display_chips(q.behind[other])
         )
     });
@@ -142,7 +142,7 @@ pub(super) fn choose(ui: &Ui, r: Rect, line: &Line, key: impl Fn(Key) -> bool) -
             ui,
             t.center(),
             &a.name,
-            if a.name.len() > 13 { 15. } else { 20. },
+            if a.name.len() > 11 { 15. } else { 20. },
             a.color,
         );
         center(ui, t.center() + vec2(0., 27.), &a.payment, 14., TEXT);
@@ -153,9 +153,7 @@ pub(super) fn choose(ui: &Ui, r: Rect, line: &Line, key: impl Fn(Key) -> bool) -
     center(
         ui,
         r.center_top() + vec2(0., 172.),
-        &format!(
-            "Choose a move or press 1–{n}    ·    Raises show the total. Pay now is what you add."
-        ),
+        &format!("Choose a move or press 1–{n}    ·    Pay now shows what you add to the pot."),
         15.,
         MUTED,
     );
@@ -172,6 +170,7 @@ pub(super) fn feedback(
     first: bool,
 ) -> bool {
     let cost = format!("{} bb EV cost", bb(a.loss));
+    let basis = "Cost vs best measured move   ·   EV from flop start includes chips already paid";
     heading(
         ui,
         r.min + vec2(0., 11.),
@@ -179,13 +178,7 @@ pub(super) fn feedback(
         21.,
         if a.loss > 0. { GOLD } else { MINT },
     );
-    right(
-        ui,
-        r.right_top() + vec2(0., 11.),
-        "Cost vs best measured move   ·   EV from flop start includes chips already paid",
-        14.,
-        MUTED,
-    );
+    right(ui, r.right_top() + vec2(0., 11.), basis, 14., MUTED);
     for (i, (action, m)) in line.actions.iter().zip(a.moves).enumerate() {
         let t = tile(r, a.moves.len(), i);
         let picked = i == a.chosen;
@@ -195,7 +188,7 @@ pub(super) fn feedback(
             action.name.clone()
         };
         let ev = format!("{} bb EV", bb(m.ev.into()));
-        let mix = format!("{} mix", table::frequency(m.frequency.into(), 3));
+        let mix = format!("{} mix", table::frequency(m.frequency.into()));
         ui.painter().rect_filled(t, 10, WELL);
         if picked {
             outline(ui, t, 10, action.color);
@@ -204,7 +197,7 @@ pub(super) fn feedback(
             ui,
             t.center() - vec2(0., 31.),
             &title,
-            if title.len() > 17 { 14. } else { 17. },
+            if title.len() > 17 { 13. } else { 17. },
             action.color,
         );
         center(ui, t.center() - vec2(0., 10.), &action.payment, 14., MUTED);
@@ -238,20 +231,21 @@ pub(super) fn feedback(
         a.measurement.iterations,
         table::gap(a.measurement.gap_pct)
     );
-    let caution = "Rare lines can still be unreliable, even when the whole game meets its target.";
-    heading(ui, r.min + vec2(0., 161.), &hint, 17., TEXT);
-    label(ui, r.min + vec2(0., 191.), &info, 14., MUTED);
-    label(ui, r.min + vec2(0., 214.), caution, 14., MUTED);
+    let draws = format!(
+        "Share of draws in this set    ·    Board {}    ·    Board + hand {}",
+        percent(a.board_share),
+        percent(a.board_share * a.hand.probability)
+    );
+    let caution =
+        "Mix shows how often this hand plays each move. Rare lines can still be unreliable.";
+    heading(ui, r.min + vec2(0., 156.), &hint, 17., TEXT);
+    label(ui, r.min + vec2(0., 181.), &draws, 15., MINT);
+    label(ui, r.min + vec2(0., 205.), &info, 14., MUTED);
+    label(ui, r.min + vec2(0., 226.), caution, 14., MUTED);
     readout(ui, r.with_max_x(r.right() - 180.), "feedback", || {
-        format!("{cost}. EV from flop start. {hint} {info}. {caution}")
+        format!("{cost}. {basis}. {hint} {draws}. {info}. {caution}")
     });
-    let odds = table::frequency(a.board_share * a.hand.probability, 3);
-    let share = format!("Board + hand   {odds}");
-    let area = rect(r.right() - 164., r.top() + 210., 164., 26.);
-    center(ui, area.center(), &share, 13., MUTED);
-    readout(ui, area, "odds", || {
-        format!("Chance of this board and hand in the set is {odds}")
-    });
+    center(ui, r.right_top() + vec2(-82., 224.), "Press N", 13., MUTED);
     primary(
         ui,
         r.right_top() + vec2(-164., 161.),

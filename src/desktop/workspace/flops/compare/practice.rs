@@ -303,11 +303,11 @@ fn preview(
         if support.hands == 1 { "" } else { "s" }
     );
     let weight = format!(
-        "This decision on these flops   ·   {} of all deals",
+        "Reached weight   ·   {} of all deals",
         percent(support.reached_mass)
     );
-    let how = "We draw from all qualifying picks, weighted by flop chance × line reach.";
-    let hands = "Both players’ earlier moves and card removal affect which hands you see.";
+    let how = "Each board’s share of draws is its chance × reach divided by reached weight.";
+    let hands = "Both ranges, earlier moves and blocked cards determine the hand you see.";
     let note =
         "Groups don’t limit draws. Deals can repeat. This set stays out of Practice history.";
     heading(ui, at(90.), &count, 24., TEXT);

@@ -24,13 +24,11 @@ pub(super) fn fit(ui: &Ui, r: Rect, text: &str, size: f32, color: Color32) {
         .galley(r.left_center() - vec2(0., g.size().y / 2.), g, color);
 }
 
-pub(super) fn frequency(p: f64, digits: usize) -> String {
-    if p > 0. && p < 0.00001 {
+pub(super) fn frequency(p: f64) -> String {
+    if (p > 0. && p < 0.00001) || (p < 1. && p > 0.999995) {
         percent(p)
-    } else if p < 1. && p > 0.999995 {
-        ">99.999%".into()
     } else {
-        format!("{:.*}%", digits, p * 100.)
+        format!("{:.3}%", p * 100.)
     }
 }
 
@@ -98,14 +96,14 @@ pub(super) fn show(
     let at = |i: usize| start + i as f32 * step;
     let y = p.y + 13.;
     let [first, second, third, last] = match grouped {
-        Some(s) => [s.heading(), "COMPLETE", "WEIGHT", "FLOPS"],
+        Some(s) => [s.heading(), "COMPLETE", "ALL DEALS", "FLOPS"],
         None => ["FLOP  /  CHANCE", "REACH", "GAP  /  POT", "RESULT"],
     };
     for (x, title) in [
         (p.x + 6., first),
         (reach, second),
         (quality, third),
-        (ev, "EV (bb)"),
+        (ev, "FLOP EV (bb)"),
         (area.right() - 77., last),
     ] {
         heading(ui, pos2(x, y), title, 12., MUTED);
@@ -131,7 +129,8 @@ pub(super) fn show(
         for (i, &f) in s.frequencies.iter().enumerate() {
             let x = at(i);
             let color = decision.actions[i].color;
-            heading(ui, pos2(x, y - 7.), frequency(f, 3), 15., TEXT);
+            let size = if step < 112. { 13. } else { 15. };
+            heading(ui, pos2(x, y - 7.), frequency(f), size, TEXT);
             let bar = rect(x, y + 8., step - 18., 6.);
             ui.painter().rect_filled(bar, 3, LINE);
             ui.painter()
@@ -166,7 +165,7 @@ pub(super) fn show(
                 13.,
                 TEXT,
             );
-            label(ui, pos2(quality, mid.y - 9.), "Weight", 12., MUTED);
+            label(ui, pos2(quality, mid.y - 9.), "Of all deals", 12., MUTED);
             label(
                 ui,
                 pos2(quality, mid.y + 10.),
@@ -266,7 +265,7 @@ pub(super) fn show(
                     continue;
                 };
                 if let Some(prob) = row.line_probability {
-                    label(ui, pos2(reach, y), frequency(prob, 4), 14., TEXT);
+                    label(ui, pos2(reach, y), percent(prob), 13., TEXT);
                 }
                 if let Some(m) = &row.measurement {
                     let color = if m.stopped == Stop::Target {
