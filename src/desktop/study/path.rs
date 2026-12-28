@@ -4,11 +4,17 @@ use wsolver::navigation::{Kind, Next};
 pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
     let node = &session.study.decisions[session.node];
     let native = &session.study.solved.tree().decisions()[session.node];
-    let x = r.left();
+    let focused = session.focused(ui);
+    let x = r.left() + if focused { 122. } else { 0. };
     let y = r.top();
+    let call = node.actions.iter().find(|a| a.kind == Kind::Call);
     let amounts = if !session.show_table {
-        node.amounts()
-    } else if let Some(call) = node.actions.iter().find(|a| a.kind == Kind::Call) {
+        let mut amounts = node.amounts();
+        if focused && let Some(call) = call {
+            amounts.push_str(&format!("   ·   {} bb to call", display_chips(call.amount)));
+        }
+        amounts
+    } else if let Some(call) = call {
         format!("{} bb to call", display_chips(call.amount))
     } else if node.path.is_empty() {
         "First to act".into()
@@ -25,7 +31,7 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
         .layout_no_wrap(amounts.clone(), font.clone(), color)
         .size()
         .x;
-    let seat = if width + 198. > r.width() {
+    let seat = if width + 198. > r.right() - x {
         ["OOP", "IP"][native.player]
     } else {
         node.position
@@ -40,14 +46,21 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
     );
 
     let start = ["Flop start", "Turn start", "River start"][session.study.board.len() - 3];
-    if let Some(index) = trail(ui, rect(x, y + 31., r.width() - 76., 28.), start, node) {
+    if let Some(index) = trail(ui, rect(x, y + 31., r.right() - x - 76., 28.), start, node) {
         return Some(index);
     }
 
-    let buttons = r.with_min_y(y + 69.);
+    let buttons = r.with_min_y(y + if focused { 64. } else { 69. });
     for choice in &native.choices {
         let i = choice.column;
-        let area = action_slot(buttons, i, native.choices.len(), 44., 6.);
+        let area = action_slot(
+            buttons,
+            i,
+            native.choices.len(),
+            if focused { 40. } else { 44. },
+            6.,
+            focused,
+        );
         let a = &node.actions[i];
         let (name, color) = action_label(node, i);
         let outcome = match choice.next {
@@ -70,7 +83,8 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
                     "river"
                 };
                 let caption = format!("Deal {street}  ·  {} bb", display_chips(pot));
-                let pressed = link(ui, area, color, ("deal", session.node, i));
+                let pressed = link(ui, area, color, ("deal", session.node, i))
+                    .on_hover_text(format!("Follow {name} and choose the {street} card"));
                 pressed.widget_info(|| {
                     WidgetInfo::labeled(Role::Button, true, format!("{name}, {caption}"))
                 });
@@ -100,10 +114,10 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
             fit(ui, &name, 14., area.width() - 8.),
             color,
         );
+        ui.interact(area, ui.make_persistent_id(("outcome", i)), Sense::hover())
+            .on_hover_text(format!("{name} · {outcome}. No further decision to open."));
         let outcome_font = fit(ui, &outcome, 12., area.width() - 6.);
         let outcome = if outcome_font.size < 10.5 {
-            ui.interact(area, ui.make_persistent_id(("outcome", i)), Sense::hover())
-                .on_hover_text(&outcome);
             outcome.replace("Showdown", "Final")
         } else {
             outcome
@@ -230,15 +244,16 @@ fn link(
             PANEL.lerp_to_gamma(color, 0.54)
         },
     );
-    label(ui, area.right_center() - vec2(20., 1.), "›", 22., color);
+    label(ui, area.right_center() - vec2(15., 1.), "›", 22., color);
     pressed
 }
 
 fn follow(ui: &Ui, area: Rect, name: &str, color: Color32, child: usize) -> bool {
-    let pressed = link(ui, area, color, ("follow", child));
+    let pressed = link(ui, area, color, ("follow", child))
+        .on_hover_text(format!("Follow {name} to the next decision"));
     pressed.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let mut text = name.to_owned();
-    if fit(ui, name, 15., area.width() - 34.).size < 12.
+    if fit(ui, name, 15., area.width() - 24.).size < 12.
         && let Some(n) = name.find(|c: char| c.is_ascii_digit())
     {
         text = format!("{}\n{}", name[..n].trim_end(), &name[n..]);
@@ -247,7 +262,7 @@ fn follow(ui: &Ui, area: Rect, name: &str, color: Color32, child: usize) -> bool
         area.center() - vec2(6., 0.),
         Align2::CENTER_CENTER,
         &text,
-        fit(ui, &text, 15., area.width() - 34.),
+        fit(ui, &text, 15., area.width() - 24.),
         color,
     );
     pressed.clicked()
