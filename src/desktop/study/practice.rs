@@ -138,6 +138,13 @@ impl Practice {
         self.deal = sample(&node.hands, random_unit()).map(Deal::new);
     }
 
+    pub(super) fn focus_question(&self, ui: &Ui) {
+        if let Some(deal) = &self.deal {
+            let id = ui.make_persistent_id(choice_key(Some(deal.id), 0));
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui, main: Rect, study: &Study, index: usize) {
         self.show_inner(ui, main, study, index, None);
     }
@@ -522,6 +529,10 @@ fn action_buttons(
     action_tiles(ui, tiles, actions, shortcut, None)
 }
 
+fn choice_key(deal: Option<u64>, index: usize) -> impl std::hash::Hash + std::fmt::Debug {
+    ("practice choice", deal, index)
+}
+
 fn action_tiles(
     ui: &Ui,
     tiles: Rect,
@@ -535,7 +546,7 @@ fn action_tiles(
     for (i, a) in actions.enumerate() {
         let (name, color) = move_label(&a, i);
         let tile = tile(tiles, i, count);
-        let b = hit(ui, tile, ("practice choice", deal, i));
+        let b = hit(ui, tile, choice_key(deal, i));
         b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
         let hot = b.hovered() || b.has_focus();
         let p = ui.painter();
@@ -657,7 +668,7 @@ fn move_with(
 }
 
 // egui also delivers held Return and Space as clicks on a focused button.
-fn repeating(ui: &Ui) -> bool {
+pub(super) fn repeating(ui: &Ui) -> bool {
     ui.input(|i| {
         i.events.iter().any(|e| {
             matches!(

@@ -121,6 +121,13 @@ impl eframe::App for Desk {
                     // The header precedes the editor in the tab order.
                     let before = std::mem::discriminant(&self.state);
                     self.spot_view(ui, body, gap);
+                    if self.workspace.page == Page::Study
+                        && matches!(&self.state, State::Ready(session) if session.practicing())
+                    {
+                        self.workspace.visit(Page::Practice, &mut self.state);
+                        ui.ctx()
+                            .request_discard("Practice the current Study decision");
+                    }
                     if before != std::mem::discriminant(&self.state) {
                         ui.ctx().request_discard("Refresh solve status");
                     }
