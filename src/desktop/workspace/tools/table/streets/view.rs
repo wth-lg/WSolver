@@ -1,5 +1,7 @@
 use super::{
-    Boards, Draw, Explorer, Frame, Holding, Page, Profile, Start, Street, amount, flops,
+    Boards, Draw, Explorer, Frame, Holding, Page, Profile, Start, Street, amount,
+    field::list,
+    flops,
     setup::{Mode, TARGET, role},
 };
 use crate::desktop::paint::*;
@@ -120,6 +122,7 @@ impl Explorer {
             ui.ctx().request_discard("Practice this decision");
             return;
         }
+        let tickets = matches!(&self.start, Start::Blinds(d) if d.prizes && d.field.tickets);
         let f = self.line.last_mut().unwrap();
         label(ui, pos2(x, y + 52.), &f.last, 14., MUTED);
         let choice = match &mut f.page {
@@ -171,7 +174,7 @@ impl Explorer {
                     } else {
                         None
                     },
-                    matches!(self.profile, Profile::Prizes(_)),
+                    &self.start,
                 )
             }
             Page::Deal(chances) => {
@@ -240,6 +243,7 @@ impl Explorer {
                 }
                 if let Some((seat, chips)) = *uncalled
                     && (self.lesson
+                        || matches!(self.profile, Profile::Prizes(..))
                         || matches!(self.start, Start::Turn { .. })
                         || matches!(self.boards, Boards::Selected(_)))
                 {
@@ -254,7 +258,7 @@ impl Explorer {
                         BLUE,
                     );
                 }
-                let prize = matches!(self.profile, Profile::Prizes(_));
+                let prize = matches!(self.profile, Profile::Prizes(..));
                 let column = |fraction| x + 12. + (r.width() - 24.) * fraction;
                 let chips = column(if prize { 0.35 } else { 0.50 });
                 let net_x = column(if prize { 0.55 } else { 1. });
@@ -262,8 +266,24 @@ impl Explorer {
                 right(ui, pos2(chips, y + 174.), "Final chips", 14., MUTED);
                 right(ui, pos2(net_x, y + 174.), "Net chips", 14., MUTED);
                 if prize {
-                    right(ui, pos2(column(0.77), y + 174.), "Prize EV", 14., MUTED);
-                    right(ui, pos2(column(1.), y + 174.), "Net prize EV", 14., MUTED);
+                    right(
+                        ui,
+                        pos2(column(0.77), y + 174.),
+                        if tickets { "Qualify" } else { "Prize EV" },
+                        14.,
+                        MUTED,
+                    );
+                    right(
+                        ui,
+                        pos2(column(1.), y + 174.),
+                        if tickets {
+                            "Net tickets"
+                        } else {
+                            "Net prize EV"
+                        },
+                        14.,
+                        MUTED,
+                    );
                 }
                 if let Some(net) = net {
                     let step = ((r.height() - 285.) / (net.len() - 1) as f32).min(44.);
@@ -277,7 +297,11 @@ impl Explorer {
                         heading(
                             ui,
                             pos2(x + 12., cy),
-                            format_args!("Seat {}", i + 1),
+                            if i < self.stacks.len() {
+                                format!("Seat {}", i + 1)
+                            } else {
+                                format!("Outside {}", i + 1 - self.stacks.len())
+                            },
                             15.,
                             TEXT,
                         );
@@ -303,7 +327,11 @@ impl Explorer {
                             right(
                                 ui,
                                 pos2(column(0.77), cy),
-                                amount(result.prize_ev, 3, false),
+                                if tickets {
+                                    super::percent(result.prize_ev.clamp(0., 1.), false)
+                                } else {
+                                    amount(result.prize_ev, 3, false)
+                                },
                                 15.,
                                 TEXT,
                             );
@@ -322,7 +350,9 @@ impl Explorer {
                 paragraph(
                     ui,
                     r.with_min_y(r.bottom() - 56.),
-                    if prize {
+                    if tickets {
+                        "Qualify shows the chance of a ticket after this hand. Tied finishers share qualifying places by a fair draw."
+                    } else if prize {
                         "Prize EV averages the payouts and remaining prize chances for this line. Net prize EV is the change from before the blinds."
                     } else if f.node == 0 {
                         "The blinds leave no decision. Uncalled chips return to the bettor. Choose Edit game to try deeper stacks."
@@ -417,12 +447,16 @@ impl Explorer {
         let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), top + h);
         label(ui, at(0., 0.), "Seat", 14., MUTED);
         let practice = self.trial.is_some();
-        let cumulative =
-            practice || self.lesson || turn || matches!(self.boards, Boards::Selected(_));
+        let cumulative = practice
+            || self.lesson
+            || turn
+            || matches!(self.profile, Profile::Prizes(..))
+            || matches!(self.boards, Boards::Selected(_));
         let (paid, remaining, start, bet) = match &self.boards {
+            _ if matches!(self.profile, Profile::Prizes(..)) => (0.34, 0.43, 0.61, 0.82),
             Boards::Selected(_) => (0.37, 0.45, 0.61, 0.82),
             Boards::Rivers(_) if practice => (0.45, 0.62, 0.8, 1.),
-            Boards::Rivers(_) if turn || self.lesson => (0.37, 0.47, 0.61, 0.82),
+            Boards::Rivers(_) if cumulative => (0.37, 0.47, 0.61, 0.82),
             Boards::Rivers(_) => (0.32, 0.42, 0.61, 0.82),
         };
         for (p, title) in [
@@ -430,7 +464,7 @@ impl Explorer {
             (remaining, "Left"),
             (
                 start,
-                if matches!(self.profile, Profile::Prizes(_)) {
+                if matches!(self.profile, Profile::Prizes(..)) {
                     "Start EV"
                 } else {
                     "Start"
@@ -451,6 +485,15 @@ impl Explorer {
             let folded = n.live_mask() & (1 << i) == 0;
             let (position, short) = self.position(i);
             let label = if cumulative {
+                let short = if seats == 2
+                    && i == 0
+                    && (folded || left == 0)
+                    && matches!(self.profile, Profile::Prizes(..))
+                {
+                    "SB"
+                } else {
+                    short
+                };
                 if folded {
                     format!("{short} · Fold")
                 } else if left == 0 {
@@ -497,7 +540,7 @@ impl Explorer {
             right(ui, at(remaining, cy), left, 15., color);
             match &self.profile {
                 Profile::Chips(_) => right(ui, at(start, cy), self.stacks[i], 14., TEXT),
-                Profile::Prizes(report) => right(
+                Profile::Prizes(report, _) => right(
                     ui,
                     at(0.61, cy),
                     amount(report.baseline[i], 3, false),
@@ -546,8 +589,10 @@ impl Explorer {
                 "Paid includes antes and bets. Net EV and gain describe the turn start. EV counts from before posts."
             } else if self.lesson {
                 "Paid includes blinds. Net EV and best-response gain are in chips from before posting. The turn checks through."
-            } else if matches!(self.profile, Profile::Prizes(_)) {
-                "Start EV is prize value before blinds. Net EV is its change. Gain is the most a seat can add by changing its play."
+            } else if matches!(&self.start, Start::Blinds(d) if d.prizes && d.field.tickets) {
+                "Paid includes blinds. Start EV is the chance of a ticket before posting. A gain of 0.01 adds one percentage point."
+            } else if matches!(self.profile, Profile::Prizes(..)) {
+                "Paid includes blinds. Net EV counts from before posting. Gain is the extra value of a best response."
             } else {
                 "Net EV is the average chip change from the start. Gain is the extra value of a best response to the other seats."
             },
@@ -557,19 +602,27 @@ impl Explorer {
         label(
             ui,
             pos2(x, r.bottom() - 9.),
-            if let Start::Blinds(draft) = &self.start
-                && draft.prizes
+            if let (Start::Blinds(draft), Profile::Prizes(_, field)) = (&self.start, &self.profile)
             {
-                let ladder = draft
-                    .payouts()
-                    .iter()
-                    .map(|p| p.trim())
-                    .collect::<Vec<_>>()
-                    .join(" / ");
-                if draft.mode == Mode::Flops {
-                    format!("Target {TARGET} · Payouts {ladder} · No bets after flop")
+                let outside = &field.stacks()[field.dealt()..];
+                let pool = field.payouts().iter().sum::<f64>();
+                let awards = if draft.field.tickets {
+                    format!("Tickets {pool}")
+                } else if outside.is_empty() {
+                    format!("Payouts  {}", list(field.payouts()))
                 } else {
-                    format!("Target {TARGET} · Payouts  {ladder}")
+                    format!("Pool {pool}")
+                };
+                let chips = list(outside);
+                if outside.is_empty() {
+                    format!("Target {TARGET} · {awards}")
+                } else if chips.len() > 23 {
+                    format!(
+                        "Target {TARGET} · {awards} · {} outside · See How it works",
+                        outside.len()
+                    )
+                } else {
+                    format!("Target {TARGET} · {awards} · Outside {chips}")
                 }
             } else if matches!(&self.start, Start::Blinds(draft) if draft.mode == Mode::Flops) {
                 format!("Target {TARGET} chips   ·   Turn and river checked through")
@@ -606,7 +659,7 @@ fn decision(
     selected: &mut usize,
     position: &str,
     hint: Option<&str>,
-    prizes: bool,
+    start: &Start,
 ) -> Option<usize> {
     let x = r.left();
     let y = r.top();
@@ -679,10 +732,10 @@ fn decision(
     right(
         ui,
         pos2(r.right() - 12., y + 198.),
-        if prizes {
-            "Net prize EV"
-        } else {
-            "Net EV (chips)"
+        match start {
+            Start::Blinds(d) if d.prizes && d.field.tickets => "Net tickets",
+            Start::Blinds(d) if d.prizes => "Net prize EV",
+            _ => "Net EV (chips)",
         },
         14.,
         MUTED,
@@ -701,7 +754,10 @@ fn decision(
                     c.name,
                     c.frequency,
                     c.value,
-                    if prizes { "prize units" } else { "chips" }
+                    match start {
+                        Start::Blinds(d) => d.unit(),
+                        Start::Turn { .. } => "chips",
+                    }
                 ),
             )
         });
@@ -840,7 +896,7 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(" / ");
-    let sections = match &study.start {
+    let mut sections = match &study.start {
         Start::Turn { button, blinds: [sb,bb], ante, bets: [turn,river] } => [
             ("From the preflop line", format!("Button at Seat {}. Blinds {sb} / {bb}, ante {ante} each. Starting stacks {stacks}. The flop checked through.", button + 1)),
             ("Selected rivers only", format!("The sampled preflop strategy assumed a check-down. It stays fixed. One bet per street, {turn} on the turn and {river} on the river. No raises. Short stacks can call all-in.")),
@@ -854,14 +910,14 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
                 ("Play from the blinds", format!("Stacks {stacks}. Blinds 1 / 2. {before} One bet per street. Flop {flop}, turn {turn}, river {river}. A zero checks that street through.")),
                 ("Only selected paths", "Each weight covers a whole path. Paths with the same board so far share a decision. The next card stays hidden until you deal it.".into()),
                 ("Compare the odds", "Before play uses the board so far. After actions also counts how likely each hand was to play this line. Folded hands still block cards.".into()),
-                ("Value from the start", "Net EV counts from before the blinds. ICM prices this table alone. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
+                ("Value from the start", "Net EV counts from before the blinds. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
             ]
         },
         Start::Blinds(draft) if draft.mode == Mode::Flops => [
             ("Play from the blinds", format!("Stacks {stacks}. Blinds 1 / 2. One raise to {}, one flop bet of {}. Zero turns a size off. All legal turns and rivers run out without betting.",draft.sizes[0].trim(), draft.sizes[1].trim())),
             ("Why these flops matter", "Only your listed flops can come. This can change preflop choices. Deals with identical hands, visible cards and finish order train together.".into()),
             ("Compare the odds", "Earlier actions change which hands are likely. Even folded cards can block a flop. Inspecting a hand never changes the odds.".into()),
-            ("Value from the start", "Net EV counts from before the blinds. ICM prices this table alone. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
+            ("Value from the start", "Net EV counts from before the blinds. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
         ],
         Start::Blinds(_) if study.lesson => [
             ("Six dealt · Button at Seat 1", "Blinds 1 and 2. All six put in 2 before the flop. Seat 2 started with 3 and can call for less, but cannot win the side pot.".into()),
@@ -871,6 +927,21 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
         ],
         Start::Blinds(draft) => blinds_guide(draft, &stacks),
     };
+    if let Profile::Prizes(_, field) = &study.profile {
+        let payouts = list(field.payouts());
+        let outside = &field.stacks()[field.dealt()..];
+        let away = if outside.is_empty() {
+            "No outside players.".to_owned()
+        } else {
+            format!("Outside stacks {} stay fixed.", list(outside))
+        };
+        sections[3] = (
+            "Tournament field",
+            format!(
+                "Payouts {payouts}. {away} ICM values survivors. Players who bust together rank by starting stack. Ties split prizes."
+            ),
+        );
+    }
     heading(ui, r.min + vec2(0., 16.), "How this hand works", 22., TEXT);
     for (i, (title, text)) in sections.into_iter().enumerate() {
         let y = r.top() + 58. + i as f32 * ((r.height() - 94.) / 4.);
@@ -899,25 +970,15 @@ fn blinds_guide(draft: &super::Draft, stacks: &str) -> [(&'static str, String); 
         "Limps allowed. {preflop} One bet per street. Flop {flop}, turn {turn}, river {river}. A zero checks that street through. Sizes above a stack are skipped."
     );
     let actions = format!(
-        "Bet and Left count chips. Net EV is the change in {} from before blinds if you take this action and resume average play. Inspecting a hand keeps all ranges intact.",
+        "Left shows chips behind. Net EV is the change in {} from before blinds if you take this action and resume average play. Inspecting a hand keeps all ranges intact.",
         draft.unit()
     );
-    let last = if draft.prizes {
-        (
-            "Prize ICM",
-            "Only this table competes. ICM estimates prizes from stacks left in play. If players bust together, the larger starting stack places higher. Equal starting stacks split those prizes.",
-        )
-    } else {
-        (
-            "Changing hands",
-            "Hand + line includes the hand, cards and actions so far. Try Prize ICM to compare this decision using tournament payouts.",
-        )
-    };
+
     [
         ("One selected game", game),
         ("Limited bets", bets),
         ("Reading the actions", actions),
-        (last.0, last.1.into()),
+        ("Changing hands", "Hand + line includes the hand, cards and actions so far. Try Prize ICM to compare this decision using tournament payouts.".into()),
     ]
 }
 

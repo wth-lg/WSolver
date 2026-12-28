@@ -1,7 +1,7 @@
 use super::{CompactInfo, Mode, Progress, Solved, TrainingMethod, Tree};
 use crate::postflop::{
     Session, SessionStop,
-    inspect::{Limits, Position, Revision, RiverLimits, RiverPrices, Step},
+    inspect::{Limits, Position, Revision, RiverLimits, RiverPrices, Step, TurnLimits, TurnPrices},
 };
 use std::{
     ops::ControlFlow,
@@ -94,8 +94,8 @@ impl CompactSession {
 
     /// Price every pure action for one physical hand at a river decision.
     /// Supply the exact [Self::inspect] line, acting seat (OOP 0, IP 1) and
-    /// two distinct cards in either order. Earlier streets and terminals
-    /// cannot be priced. Only live, unraked chip averages are supported.
+    /// two distinct cards in either order. Use [Self::price_turn] for turn
+    /// decisions. Only live, unraked chip averages are supported.
     ///
     /// Run on a worker. This shares the revision rules of [Self::inspect]
     /// and never advances the session or charges training time. Invalidate
@@ -112,6 +112,30 @@ impl CompactSession {
     ) -> Result<RiverPrices, &'static str> {
         self.measured(revision)?
             .price_river(line, player, cards, limits, cancel)
+    }
+
+    /// Price all legal actions at a live turn decision for one physical holding.
+    /// Pass the exact ordered [Self::inspect] line, actor (OOP 0, IP 1) and
+    /// cards in either order. Includes every compatible river, also after
+    /// called shoves. EVs are net chips from the start of this solve.
+    ///
+    /// A hand with zero own reach is priced counterfactually. Without a
+    /// compatible opponent this returns an error. Only measured, live,
+    /// unraked chip sessions qualify. As with [Self::price_river], run on
+    /// a worker and discard replies on revision, line, actor or hand changes.
+    /// Cancellation or exceeding a query limit returns no partial prices
+    /// and leaves the session and its training clock unchanged.
+    pub fn price_turn(
+        &self,
+        revision: &Revision,
+        line: &[Step],
+        player: usize,
+        cards: [chop_solver::cards::Card; 2],
+        limits: TurnLimits,
+        cancel: &AtomicBool,
+    ) -> Result<TurnPrices, &'static str> {
+        self.measured(revision)?
+            .price_turn(line, player, cards, limits, cancel)
     }
 
     fn measured(&self, revision: &Revision) -> Result<&super::Trainer, &'static str> {

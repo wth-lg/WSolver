@@ -16,7 +16,7 @@ fn iterations(n: u32) -> String {
     }
 }
 
-pub(super) fn status(ui: &Ui, at: Pos2, name: &str, result: &Solution) {
+pub(super) fn status_text(name: &str, result: &Solution) -> (String, String, Color32) {
     let (stop, color) = match result.stopped {
         Stop::Target => ("Target met", MINT),
         Stop::Iterations => ("Iteration limit · provisional", GOLD),
@@ -28,14 +28,17 @@ pub(super) fn status(ui: &Ui, at: Pos2, name: &str, result: &Solution) {
     } else {
         format!("{gap:.5}")
     };
-    label(ui, at, format!("{name} gap   {gap}% pot"), 14., TEXT);
-    label(
-        ui,
-        at + vec2(258., 0.),
+    (
+        format!("{name} gap   {gap}% pot"),
         format!("{stop}   ·   {}", iterations(result.iterations)),
-        14.,
         color,
-    );
+    )
+}
+
+fn status(ui: &Ui, at: Pos2, name: &str, result: &Solution) {
+    let (gap, stop, color) = status_text(name, result);
+    label(ui, at, gap, 14., TEXT);
+    label(ui, at + vec2(258., 0.), stop, 14., color);
 }
 
 fn storage(original: &Solved, locked: Option<&Solved>) -> String {
@@ -90,9 +93,28 @@ fn forced_cost(solved: &Solved, node: usize, hand: &ComboReport) -> Option<Strin
     Some(format!("Forced mix cost vs best action   {cost} bb"))
 }
 
+// A missing EV alone cannot distinguish a blocked hand from an unreachable line.
+fn missing(solved: &Solved, index: usize, row: usize) -> &'static str {
+    match solved.distribution(index) {
+        Ok(None) => "With rules · No deals reach this line",
+        Ok(Some(deals)) => {
+            let hand = &deals.hands[deals.decision.player][row];
+            if hand.reach == 0. {
+                "With rules · This hand never reaches this line"
+            } else if hand.probability == 0. {
+                "With rules · No compatible opponent here"
+            } else {
+                "With rules · Action values unavailable"
+            }
+        }
+        Err(_) => "With rules · Reach unavailable",
+    }
+}
+
 pub(super) struct Selection {
     decision: usize,
     hands: Vec<usize>,
+    unavailable: Option<&'static str>,
 }
 
 impl Selection {
@@ -109,7 +131,11 @@ impl Selection {
             .iter()
             .position(|c| c.cards == name)
             .expect("Study hands come from this report");
-        Self { decision, hands }
+        Self {
+            decision,
+            hands,
+            unavailable: None,
+        }
     }
 
     pub(super) fn selected<'a>(&self, study: &'a Study) -> (usize, &'a str) {
@@ -124,6 +150,7 @@ impl Selection {
         study: &Study,
         phase: &Phase,
         count: usize,
+        scale: f32,
     ) {
         let x = r.left();
         let y = r.top();
@@ -132,8 +159,9 @@ impl Selection {
             Phase::Ready(solved) => Some(solved.as_ref()),
             _ => None,
         };
-        heading(ui, pos2(x, y + 17.), "Compare decisions", 20., TEXT);
+        heading(ui, pos2(x, y + 17.), "Compare decisions", 20. * scale, TEXT);
 
+        let cursor = (self.decision, self.hands[self.decision]);
         let mut row = ui.new_child(
             UiBuilder::new()
                 .id_salt("comparison")
@@ -149,7 +177,16 @@ impl Selection {
             .wrap()
             .show_index(&mut row, &mut self.decision, study.decisions.len(), |i| {
                 let path = line(&study.decisions[i]);
-                let font = fit(ui, &path, if path.contains('\n') { 13. } else { 15. }, 284.);
+                let font = fit(
+                    ui,
+                    &path,
+                    if path.contains('\n') {
+                        13.
+                    } else {
+                        15. * scale
+                    },
+                    284.,
+                );
                 RichText::new(path).size(font.size)
             });
         let node = &study.decisions[self.decision];
@@ -159,16 +196,20 @@ impl Selection {
             .width(134.)
             .height(270.)
             .show_index(&mut row, selected, combos.len(), |i| {
-                RichText::new(&combos[i].cards).size(15.)
+                RichText::new(&combos[i].cards).size(15. * scale)
             });
 
+        // A new solve always passes through Running. Check support only once per selection.
+        if locked.is_none() || cursor != (self.decision, *selected) {
+            self.unavailable = None;
+        }
         let current = &combos[*selected];
         for (i, token) in [&current.cards[..2], &current.cards[2..]]
             .into_iter()
             .enumerate()
         {
             if let Ok(c) = chop_solver::cards::parse_card(token) {
-                card(ui, rect(x + 502. + 41. * i as f32, y + 30., 36., 50.), c);
+                card(ui, rect(x + 502. + 41. * i as f32, y + 40., 36., 50.), c);
             }
         }
         let before = live(current).then_some(current);
@@ -176,12 +217,13 @@ impl Selection {
             s.solution().nodes[self.decision]
                 .combos
                 .iter()
-                .find(|c| c.cards == current.cards)
+                .enumerate()
+                .find(|(_, c)| c.cards == current.cards)
         });
-        let after = changed.filter(|c| live(c));
+        let after = changed.map(|(_, hand)| hand).filter(|c| live(c));
         label(
             ui,
-            pos2(x, y + 95.),
+            pos2(x, y + 100.),
             format!(
                 "{} to act   ·   Pot {} bb",
                 node.position,
@@ -190,26 +232,39 @@ impl Selection {
             14.,
             MUTED,
         );
-        let note = match (before, changed, after) {
-            (_, Some(c), None) if c.reach <= 0. => "With rules · This hand never reaches this line",
-            (_, Some(_), None) if matches!(study.solved.method(), Method::Compact(_)) => {
-                "With rules · No compatible opponent here"
-            }
-            (_, Some(_), None) => "With rules · Action values unavailable",
-            (None, _, _) => "Original · Hand unreachable or EV unavailable",
-            (_, None, _) if locked.is_some() => "With rules · Hand unavailable",
+        let notice = match (locked, changed, after) {
+            (Some(s), Some((row, _)), None) => *self
+                .unavailable
+                .get_or_insert_with(|| missing(s, self.decision, row)),
+            (Some(_), None, _) => "With rules · Hand unavailable",
+            _ if node.line_probability == 0. => "Original · No deals reach this line",
+            _ if before.is_none() => "Original · Hand unreachable or EV unavailable",
             _ => "",
         };
-        let edge = pos2(r.right() - 9., y + 95.);
-        if !note.is_empty() {
-            right(ui, edge, note, 14., GOLD);
+        let edge = pos2(r.right() - 9., y + 100.);
+        if !notice.is_empty() {
+            right(ui, edge, notice, 14., GOLD);
+            readout(ui, rect(x, y + 90., r.width(), 20.), "availability", || {
+                notice.into()
+            });
         } else if let (Some(result), Some(hand)) = (locked, after)
             && let Some(cost) = forced_cost(result, self.decision, hand)
         {
-            right(ui, edge, cost, 14., TEXT);
+            right(ui, edge, &cost, 14. * scale, TEXT);
+            readout(ui, rect(x, y + 90., r.width(), 20.), "forced cost", || {
+                cost.clone()
+            });
         }
         let heading = if count == 0 { "With lock" } else { "With pins" };
-        table(ui, pos2(x, y + 126.), node, before, after, heading);
+        if locked.is_none()
+            && count == 0
+            && study.board.len() == 5
+            && study.solved.tree().spot().locks.is_empty()
+        {
+            original_hand(ui, r, node, before, scale);
+        } else {
+            table(ui, pos2(x, y + 126.), node, before, after, heading);
+        }
 
         label(
             ui,
@@ -235,9 +290,9 @@ impl Selection {
             13.,
             MUTED,
         );
-        let bottom = pos2(x, y + 400.);
+        let bottom = pos2(x, y + 404.);
         status(ui, bottom, "Original", original);
-        let second = bottom + vec2(0., 23.);
+        let second = bottom + vec2(0., 27.);
         match phase {
             Phase::Preview(_) => return,
             Phase::Previewing(_) => label(
@@ -251,7 +306,7 @@ impl Selection {
                 ui,
                 second,
                 if count == 0 {
-                    "Draft only   ·   Choose a move or set a mix to try a rule."
+                    "Solve with lock trains both seats again while keeping your rule fixed."
                 } else {
                     "Pending   ·   Solve pinned rules together. The draft is excluded."
                 },
@@ -276,10 +331,11 @@ impl Selection {
                 14.,
                 MINT,
             ),
-            Phase::Failed(message) => paragraph(
+            Phase::Failed(message) => note(
                 ui,
-                rect(second.x, second.y - 9., r.width(), 66.),
+                rect(second.x, second.y - 9., r.width(), r.bottom() - second.y),
                 message,
+                15. * scale,
                 CORAL,
             ),
             Phase::Ready(solved) => status(ui, second, "Constrained", solved.solution()),
@@ -290,10 +346,59 @@ impl Selection {
             } else if locked.is_some() {
                 "The gap counts only changes your rules allow. EV estimates each choice here, even a forbidden one. pp = percentage points."
             } else {
-                "Back to Study discards the result. Pins stay until you choose Clear all in Pinned rules or open a new study."
+                "Use as draft selects this decision and hand for editing."
             };
-            paragraph(ui, rect(x, y + 447., r.width(), 45.), help, MUTED);
+            note(
+                ui,
+                rect(x, y + 455., r.width(), 75.),
+                help,
+                14. * scale,
+                MUTED,
+            );
         }
+    }
+}
+
+// Until a solve exists, show just the inspected hand. It can differ from the draft.
+fn original_hand(ui: &Ui, r: Rect, node: &Decision, hand: Option<&ComboReport>, scale: f32) {
+    let x = r.left();
+    let y = r.top() + 132.;
+    let edge = r.right() - 10.;
+    label(ui, pos2(x, y), "Action (bb)", 14. * scale, MUTED);
+    right(ui, pos2(edge - 170., y), "Original mix", 14. * scale, MUTED);
+    right(ui, pos2(edge, y), "EV (bb)", 14. * scale, MUTED);
+    let step = (175. / node.actions.len() as f32).min(44.);
+    for (i, a) in node.actions.iter().enumerate() {
+        let (name, color) = action(a, i);
+        let top = y + 16. + step * i as f32;
+        ui.painter().hline(r.x_range(), top, Stroke::new(1., LINE));
+        let mid = top + step * 0.5;
+        heading(ui, pos2(x, mid), name, 16. * scale, color);
+        if let Some(c) = hand {
+            right(
+                ui,
+                pos2(edge - 170., mid),
+                preview::pct(c.strategy[i].into()),
+                16. * scale,
+                TEXT,
+            );
+            right(
+                ui,
+                pos2(edge, mid),
+                value(c.ev[i].unwrap(), false),
+                16. * scale,
+                TEXT,
+            );
+        }
+    }
+    if node.actions.len() <= 3 {
+        note(
+            ui,
+            rect(x, y + 154., r.width(), 58.),
+            "Preview mix shows how the other player could respond. Your other hands keep their original play.",
+            15. * scale,
+            TEXT,
+        );
     }
 }
 
