@@ -333,7 +333,7 @@ impl Table {
                     } else if self.source == Source::Ohh {
                         import::OHH_RULES
                     } else {
-                        "Include the full English PokerStars or PokerCraft USD cash hand and summary. Other hands in this batch remain available."
+                        "Include the full English USD cash hand from PokerStars, PokerCraft or ACR, through the summary. Other hands in this batch remain available."
                     },
                     MUTED,
                 );
@@ -679,6 +679,22 @@ impl Table {
             } else {
                 label(ui, pos2(x, y + 99.), "Open Hand History", 14., MUTED);
             }
+        } else if !self.filter.hits.is_empty()
+            && let Some(row) = self.hands.get(self.selected)
+            && let Some(number) = row.id.as_deref().and_then(|id| id.strip_prefix("ACR"))
+        {
+            let line = match &row.outcome {
+                Outcome::Replayed { hand } => format!("Line {}  ·  {}", row.line, hand.table),
+                Outcome::Error { .. } => format!("Line {}", row.line),
+            };
+            fit(
+                ui,
+                rect(x, y + 83., r.width(), 20.),
+                &format!("ACR #{number}"),
+                if number.len() > 16 { 12. } else { 14. },
+                TEXT,
+            );
+            fit(ui, rect(x, y + 106., r.width(), 20.), &line, 13., MUTED);
         } else {
             paragraph(
                 ui,
@@ -721,6 +737,9 @@ fn hand_id(record: &Record) -> String {
         };
     }
     match record.id.as_deref() {
+        Some(id) if id.starts_with("ACR") && id.len() > 12 => {
+            format!("#ACR…{}", &id[id.len() - 7..])
+        }
         Some(id) if id.starts_with("HD") || id.starts_with("RC") => {
             if id.len() <= 14 {
                 format!("#{id}")
