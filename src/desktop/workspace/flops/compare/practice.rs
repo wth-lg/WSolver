@@ -297,7 +297,7 @@ impl Focus {
                 bold(16.),
                 color,
             );
-            if first && active {
+            if (first && active) || (ready && tab.clicked()) {
                 tab.request_focus();
             }
             if ready && !active && tab.clicked() {
@@ -355,7 +355,7 @@ fn preview(
     let exclusions = if why.is_empty() {
         "All boards in this set reached the decision and met the target.".into()
     } else {
-        format!("Excluded   {why}")
+        format!("Excluded   {why}.")
     };
     let support = match source {
         Ok(l) => l.support(),
@@ -385,7 +385,7 @@ fn preview(
             label(ui, at(195.), &exclusions, 15., MUTED);
             label(ui, at(245.), reason, 17., TEXT);
             readout(ui, area, "reason", || {
-                format!("{title}. {exclusions}. {reason}")
+                format!("{title}. {exclusions} {reason}")
             });
             return None;
         }
@@ -412,7 +412,7 @@ fn preview(
     label(ui, at(256.), hands, 16., TEXT);
     label(ui, at(349.), note, 15., MUTED);
     readout(ui, area, "pool", || {
-        format!("{count}. {exclusions}. {weight}. {how} {hands} {note}")
+        format!("{count}. {exclusions} {weight}. {how} {hands} {note}")
     });
     if primary(ui, at(286.), "5 deals", first && group.is_none()) {
         Some(5)
