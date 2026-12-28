@@ -18,7 +18,7 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.24.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.25.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -46,7 +46,8 @@ Use **Continue draft** to return to an unsolved Study.
 
 To keep a favorite, [save the solution](docs/local-tools.md#drill-a-saved-decision)
 and choose **Library → Saved solutions → Pin for practice**.
-Next time, choose **Home → Practice 5 questions**.
+Next time, choose **Home → Practice 5 questions**. If you switch tabs,
+Home lets you resume the same question in this window.
 
 For a shared `.wsol`, choose **Review file…** in **Saved solutions**.
 Check the file before choosing **Add to Library**. Use **Drill here** on
@@ -66,6 +67,8 @@ diamonds and green clubs this session.
   [compare a call across cards](docs/local-tools.md#compare-one-decision-across-cards).
 - [Review a whole hand](docs/local-tools.md#review-a-whole-hand). Which cost
   more in the model, checking the turn or folding the river?
+  [Decision patterns](docs/local-tools.md#decision-patterns) shows how often
+  you faced a choice and how many times you graded it.
 - [Practice a Review decision](docs/local-tools.md#practice-a-review-decision),
   [combine hand histories](docs/local-tools.md#combine-hand-histories) or
   [reuse a pair of ranges](docs/local-tools.md#reuse-review-ranges).
@@ -81,7 +84,7 @@ diamonds and green clubs this session.
   against queens?
 - In **Tools → Omaha**, choose [Try Omaha](docs/local-tools.md#try-omaha).
   Can you make a flush with four spades on the board? Then [compare chips
-  and prizes](docs/local-tools.md#call-for-chips-or-prizes). In **Prize example**,
+  and prizes](docs/local-tools.md#call-for-chips-or-prizes). In **Explore streets → Prize example**,
   choose **Check → Bet 20 → Practice this decision**. [Switch to Chips
   and try a short stack](docs/local-tools.md#practice-an-omaha-decision).
 - [Walk the betting tree](docs/local-tools.md#walk-the-betting-tree) and
@@ -95,6 +98,8 @@ diamonds and green clubs this session.
   **→ 5 deals** to face a shove. Press **Esc** to return to the report.
   [Inspect a flop](docs/local-tools.md#inspect-one-flop) to see how much
   it counts or [suggest boards](docs/local-tools.md#suggest-boards).
+  [Save report…](docs/local-tools.md#continue-a-saved-flop-report) keeps your work.
+  Reopen it in **Saved reports** to **Continue pending** or **Retry misses**.
 - [Price a knockout](docs/local-tools.md#price-a-knockout) in
   **Tools → Tournament ICM → Bounties**. How much pays out right away?
 - In [Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees),
@@ -124,7 +129,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.24.0, build 28).
+The script builds and verifies `target/WSolver.app` (0.25.0, build 29).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
