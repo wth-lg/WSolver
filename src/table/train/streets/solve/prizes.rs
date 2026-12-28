@@ -134,7 +134,7 @@ impl Plan<'_> {
         let local;
         let prices = match ladder {
             Ladder::Table(payouts) => {
-                local = Prizes::new(stacks, payouts)?;
+                local = Prizes::for_streets(stacks, payouts)?;
                 &local
             }
             Ladder::Field(field) => {
@@ -142,12 +142,6 @@ impl Plan<'_> {
                 &field.prices
             }
         };
-        if prices.spread() > 0.
-            && prices.spread() / prices.stacks.iter().map(|&v| v as f64).sum::<f64>()
-                < f64::MIN_POSITIVE
-        {
-            return Err("Rescale payouts so the prize spread per chip is a normal number.".into());
-        }
         let limits = Limits {
             threads: options.threads,
             max_iterations: options.max_iterations,

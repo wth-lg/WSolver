@@ -140,6 +140,15 @@ impl Prizes {
         })
     }
 
+    pub(super) fn for_streets(stacks: &[u32], payouts: &[f64]) -> Result<Self, String> {
+        let prices = Self::new(stacks, payouts)?;
+        let chips: f64 = stacks.iter().copied().map(f64::from).sum();
+        if prices.spread() > 0. && prices.spread() / chips < f64::MIN_POSITIVE {
+            return Err("Rescale payouts so the prize spread per chip is a normal number.".into());
+        }
+        Ok(prices)
+    }
+
     pub(super) fn spread(&self) -> f64 {
         self.payouts[0]
     }

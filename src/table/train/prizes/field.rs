@@ -5,6 +5,26 @@ use crate::table::streets;
 /// first, followed by distinct outside players in the supplied order.
 /// Outside players keep their stacks and have no cards, posts or actions.
 /// Only this hand can cause eliminations. No rake, bounties or concurrent play.
+///
+/// To train on selected boards, pass the field to
+/// [Plan::solve_field](crate::table::train::streets::Plan::solve_field).
+/// For a single outcome, replay the actual bets and supply final strengths.
+///
+/// ```
+/// use wsolver::table::{Action::*, Game, Menu, Tree, train::TournamentField};
+/// let game = Game {
+///     stacks: vec![8, 4, 4, 6], button: 0, small_blind: 1, big_blind: 2, ante: 0,
+///     raises: vec![Menu { to: vec![6], all_in: false }], allow_limps: true,
+/// };
+/// let tree = Tree::new(&game, 1000)?;
+/// let leaf = tree.replay(&[(3, RaiseTo(6)), (0, Call), (1, Call), (2, Call)])?;
+/// let field = TournamentField::new(&game.stacks, &[9], &[60., 30., 8., 2.])?;
+/// let result = field.settle(leaf, &[4, 3, 1, 2])?;
+/// assert_eq!(result.stacks, [22, 0, 0, 0, 9]);
+/// assert_eq!(&result.gross[1..4], &[1., 1., 8.]);
+/// assert!((result.gross[4] - 1200. / 31.).abs() < 1e-10);
+/// # Ok::<(), String>(())
+/// ```
 #[derive(Debug)]
 pub struct TournamentField {
     dealt: usize,
@@ -38,7 +58,8 @@ impl TournamentField {
     /// the table. Seat numbers are implicit and cannot overlap the outside rows.
     ///
     /// Prizes are finite, nonnegative and nonincreasing, at most 1e300 each.
-    /// Omitted trailing places pay zero. For K equal tickets supply K ones.
+    /// A positive prize spread per chip must be normal. Omitted trailing
+    /// places pay zero. For K equal tickets supply K ones.
     /// Each resulting gross value then measures expected tickets (qualification
     /// probability under a fair draw for tied places).
     pub fn new(table: &[u32], outside: &[u32], payouts: &[f64]) -> Result<Self, String> {
@@ -46,7 +67,7 @@ impl TournamentField {
             return Err("Supply 2–6 table seats and at most ten players in total.".into());
         }
         let stacks = [table, outside].concat();
-        let prices = Prizes::new(&stacks, payouts)?;
+        let prices = Prizes::for_streets(&stacks, payouts)?;
         let mut payouts = payouts.to_vec();
         payouts.resize(stacks.len(), 0.);
         Ok(Self {
@@ -78,7 +99,7 @@ impl TournamentField {
 
     pub(in crate::table::train) fn check_table(&self, stacks: &[u32]) -> Result<(), String> {
         if self.stacks()[..self.dealt] != *stacks {
-            return Err("Table seats must match the field's pre-post stacks in order.".into());
+            return Err("Match the field's seat order and stacks before antes and blinds.".into());
         }
         Ok(())
     }
