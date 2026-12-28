@@ -1,12 +1,15 @@
 //! Heads-up PLO4 high on the river. OOP acts first. A check lets IP check
 //! back or bet. Either bet ends in fold or call. No raises or rake.
 //!
-//! One iteration updates OOP then IP against the new OOP policy. This
-//! Brown/Sandholm discounted CFR variant starts uniformly. At round t >= 1
+//! One iteration updates OOP then IP against the new OOP policy.
+//! [solve] starts uniformly and uses a variant of Brown and Sandholm's
+//! discounted CFR. At round t >= 1
 //! it multiplies old positive regrets by t^1.5 / (t^1.5 + 1), all other
 //! regrets by 1/2, then adds counterfactual regrets and matches positives.
 //! It discounts old strategy sums by (t / (t + 1))^2 before adding each
 //! pre-update policy weighted by that player's own reach.
+//! [solve_with_schedule] also accepts the update rules used by the
+//! multi-street trainer while keeping this river tree and stopping rule.
 //!
 //! Every 32 rounds and at the cap, each player best responds to the other's
 //! average strategy. The reported gap is half NashConv as a percentage of
@@ -16,6 +19,7 @@ mod train;
 
 use super::{Combo, best_five, mask, parse_range};
 use crate::Stop;
+pub use crate::postflop::update::Schedule;
 use chop_solver::cards::{Card, parse_board};
 use rayon::prelude::*;
 use train::{Choice, Discount};
@@ -302,6 +306,23 @@ fn nodes(
 /// rounds. At most 200 million pair-size visits summed across
 /// both seats, all bet sizes, training rounds and gap checks.
 pub fn solve(spot: Spot<'_>, options: Options) -> Result<Solution, String> {
+    run(spot, options, None)
+}
+
+/// Train with the indicated full-precision regret and averaging rule.
+/// The original [solve] discounts at round t. [Schedule::Dcfr] instead
+/// scales prior regrets and strategy sums using the t − 1 completed rounds.
+/// For HS schedules the planned horizon is always `options.max_iterations`.
+/// All methods keep the same alternating updates and resource limits.
+pub fn solve_with_schedule(
+    spot: Spot<'_>,
+    options: Options,
+    schedule: Schedule,
+) -> Result<Solution, String> {
+    run(spot, options, Some(schedule))
+}
+
+fn run(spot: Spot<'_>, options: Options, schedule: Option<Schedule>) -> Result<Solution, String> {
     if !(1..=100_000).contains(&options.max_iterations)
         || !(0.0..=100.).contains(&options.target_pct)
     {
@@ -318,7 +339,7 @@ pub fn solve(spot: Spot<'_>, options: Options) -> Result<Solution, String> {
         let mut iterations = 0;
         loop {
             iterations += 1;
-            let discount = Discount::at(iterations);
+            let discount = Discount::at(iterations, options.max_iterations, schedule)?;
             let [oop, ip] = &mut hands;
             let advance = |side: &mut [Hand], opponents: &[Hand], first: bool| {
                 let update = |h: &mut Hand| h.update(opponents, &bets, first, discount);

@@ -1,19 +1,32 @@
-use super::{Combo, Hand, Values};
+use super::{Combo, Hand, Schedule, Values};
+use crate::postflop::update::Regret;
 
 #[derive(Clone, Copy)]
 pub(super) struct Discount {
-    positive: f64,
+    rule: Regret<f64>,
     strategy: f64,
 }
 
 impl Discount {
-    pub(super) fn at(t: u32) -> Self {
+    pub(super) fn at(
+        t: u32,
+        horizon: u32,
+        schedule: Option<Schedule>,
+    ) -> Result<Self, &'static str> {
+        if let Some(schedule) = schedule {
+            let (rule, strategy) = schedule.coefficients(t, horizon)?;
+            return Ok(Self { rule, strategy });
+        }
+        // Preserve the original Quick river indexing and arithmetic.
         let t = f64::from(t);
         let positive = t * t.sqrt();
-        Self {
-            positive: positive / (1. + positive),
+        Ok(Self {
+            rule: Regret::Signed {
+                positive: positive / (1. + positive),
+                negative: 0.5,
+            },
             strategy: (t / (t + 1.)).powi(2),
-        }
+        })
     }
 }
 
@@ -51,8 +64,14 @@ impl<const N: usize> Choice<N> {
         for (i, value) in values.into_iter().take(self.len).enumerate() {
             self.sum[i] = self.sum[i] * discount.strategy + reach * self.play[i];
             let r = self.regret[i];
-            let keep = if r > 0. { discount.positive } else { 0.5 };
-            self.regret[i] = r * keep + (value - base);
+            let delta = value - base;
+            self.regret[i] = match discount.rule {
+                Regret::Signed { positive, negative } => {
+                    let keep = if r > 0. { positive } else { negative };
+                    r * keep + delta
+                }
+                Regret::Clipped(keep) => (r * keep + delta).max(0.),
+            };
         }
         let total: f64 = self.regret.iter().map(|r| r.max(0.)).sum();
         if total > 0. {
