@@ -8,8 +8,13 @@ pub(super) enum Choice {
 
 impl Preview {
     pub(super) fn show(&self, ui: &mut Ui, refused: bool, protect: bool) -> Option<Choice> {
+        let files = if self.files.len() == 1 {
+            &[][..]
+        } else {
+            &self.files[..]
+        };
         let w = 592.;
-        let (_, r) = ui.allocate_space(vec2(w, 296. + 30. * self.files.len() as f32));
+        let (_, r) = ui.allocate_space(vec2(w, 296. + 30. * files.len() as f32));
         let p = r.min;
         heading(ui, p + vec2(0., 14.), "Preview hands", 23., TEXT);
         right(
@@ -27,15 +32,17 @@ impl Preview {
         {
             right(ui, p + vec2(x, 60.), name, 14., MUTED);
         }
-        for (i, c) in self.files.iter().chain([&self.total]).enumerate() {
-            let total = i == self.files.len();
+        for (i, c) in files.iter().chain([&self.total]).enumerate() {
+            let total = i == files.len();
             let y = 91. + 30. * i as f32;
             let name = if total {
                 ui.painter()
                     .rect_filled(rect(p.x, p.y + y - 15., w, 30.), 6, WELL);
-                "Total".to_owned()
-            } else if self.files.len() == 1 {
-                "Incoming".into()
+                if files.is_empty() {
+                    "Incoming".to_owned()
+                } else {
+                    "Total".to_owned()
+                }
             } else {
                 format!("File {}", i + 1)
             };
@@ -70,23 +77,23 @@ impl Preview {
             ui,
             r.with_min_y(note),
             if self.add.is_some() {
-                "Your list wins matching IDs, then the first playable hand in file order. Repeats match the same text. Conflicts have different text for that ID."
+                "Add keeps the first playable hand per ID, starting with your list. Repeats match its text. Conflicts have the same ID but different text."
             } else {
-                "The first playable hand for each ID wins in file order. Repeats match the same text. Conflicts have different text for that ID."
+                "Keep the first playable hand per ID in file order. Repeats match its text. Conflicts have the same ID but different text."
             },
             TEXT,
         );
         let (message, color) = match &self.add {
             Some(Err(error)) => (*error, GOLD),
             Some(Ok(_)) => (
-                "Add keeps your current hands, notes, grades and queue. Only new playable hands go at the end.",
+                "New hands go at the end. Your notes, grades and queue stay in place.",
                 MINT,
             ),
             None if self.total.new == 0 => (
                 "No playable hands. Include complete histories with headers and summaries.",
                 GOLD,
             ),
-            None => ("Open only the new hands. Examples stay separate.", MINT),
+            None => ("Only new hands will open. Examples stay separate.", MINT),
         };
         paragraph(ui, r.with_min_y(note + 47.), message, color);
         if refused {

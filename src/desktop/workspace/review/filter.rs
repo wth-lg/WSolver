@@ -166,11 +166,11 @@ impl Filter {
             reset_editor: true,
             ..Default::default()
         };
-        filter.extend(records);
+        filter.reindex(records);
         filter
     }
 
-    pub fn extend(&mut self, records: &[Record]) {
+    pub fn reindex(&mut self, records: &[Record]) {
         let mut counts = HashMap::new();
         for (i, record) in records.iter().enumerate() {
             if let Some(id) = number(record) {

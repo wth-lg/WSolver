@@ -2,6 +2,7 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+#[derive(Default)]
 pub(super) struct List {
     pub text: String,
     pub records: Vec<Record>,
@@ -162,6 +163,9 @@ impl Preview {
         let list = if inputs.len() == 1 {
             // Replacing from one file preserves the original error and duplicate rows.
             inputs.pop().unwrap()
+        } else if replacement.is_empty() {
+            // An empty string replays as one error. There is no list to install.
+            List::default()
         } else {
             List::join(("", &[]), &replacement)?
         };

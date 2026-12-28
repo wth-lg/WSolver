@@ -16,7 +16,7 @@ pub(super) struct Draft {
 }
 
 fn read(path: &Path, left: &mut usize) -> Result<String, &'static str> {
-    let regular = "Use a regular UTF-8 text file without links.";
+    let regular = "Use a regular UTF-8 text file, with no symbolic links.";
     let large = "Drop up to 1 MiB in total, including rejected hands.";
     let mut options = OpenOptions::new();
     options.read(true);
@@ -49,7 +49,7 @@ pub(super) struct Pending {
     list: List,
     filter: filter::Filter,
     counts: String,
-    cleared: String,
+    cleared: Option<String>,
     preview: Option<Preview>,
     refused_drop: bool,
 }
@@ -70,8 +70,9 @@ impl Table {
             cleared.push("Pending decision analysis".into());
         }
 
+        let multiple = files.len() > 1;
         let imported = self.source == Source::Imported && source == Source::Imported;
-        let (preview, list) = if imported || files.len() > 1 {
+        let (preview, list) = if imported || multiple {
             let current = imported.then_some((self.text.as_str(), self.hands.as_ref()));
             match Preview::prepare(files, current) {
                 Ok((preview, list)) => (Some(preview), list),
@@ -92,22 +93,26 @@ impl Table {
             return;
         }
         if imported {
-            cleared.insert(0, format!("Current list ({} records)", self.hands.len()));
+            cleared.insert(0, format!("Current list ({} imported)", self.hands.len()));
         }
         let rejected = list.records.iter().filter(|r| r.review.is_none()).count();
         let duplicates = (0..list.records.len())
             .filter(|&i| filter.repeated(i))
             .count();
         let usable = list.records.len() - rejected - duplicates;
-        let counts = format!(
-            "Usable  {usable}    ·    Duplicates  {duplicates}    ·    Rejected  {rejected}"
-        );
+        let counts = if multiple {
+            format!("Usable  {usable}    ·    First playable hand per incoming ID")
+        } else {
+            format!(
+                "Usable  {usable}    ·    Duplicates  {duplicates}    ·    Rejected  {rejected}"
+            )
+        };
         self.pending = Some(Box::new(Pending {
             source,
             list,
             filter,
             counts,
-            cleared: cleared.join(" · "),
+            cleared: (usable > 0 && !cleared.is_empty()).then(|| cleared.join(" · ")),
             preview,
             refused_drop: false,
         }));
@@ -123,9 +128,7 @@ impl Table {
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
             .backdrop_color(BG)
             .show(ctx, |ui| match &pending.preview {
-                Some(preview) => {
-                    preview.show(ui, pending.refused_drop, !pending.cleared.is_empty())
-                }
+                Some(preview) => preview.show(ui, pending.refused_drop, pending.cleared.is_some()),
                 None => pending.warning(ui),
             });
         let choice = if modal.should_close() {
@@ -143,14 +146,14 @@ impl Table {
                 // Keep the original indices, including errors and duplicates. Any running
                 // analysis still owns the exact same prefix through its Arc.
                 let empty = self.filter.hits.is_empty();
-                self.filter.extend(&list.records);
+                self.filter.reindex(&list.records);
                 self.text = list.text;
                 self.hands = list.records.into();
                 if empty {
                     self.first();
                 }
             }
-            Some(Choice::Replace) if pending.preview.is_some() && !pending.cleared.is_empty() => {
+            Some(Choice::Replace) if pending.preview.is_some() && pending.cleared.is_some() => {
                 pending.preview = None;
                 self.pending = Some(pending);
             }
@@ -256,7 +259,7 @@ impl Table {
 impl Pending {
     fn warning(&self, ui: &mut Ui) -> Option<Choice> {
         let (_, r) = ui.allocate_space(vec2(556., 294.));
-        let usable = self.list.records.iter().any(|r| r.review.is_some());
+        let usable = self.cleared.is_some();
         let title = if usable {
             "Replace this hand list?"
         } else {
@@ -270,8 +273,8 @@ impl Pending {
         };
         label(ui, r.min + vec2(0., 55.), source, 14., MUTED);
         heading(ui, r.min + vec2(0., 79.), &self.counts, 16., MINT);
-        let (what, detail) = if usable {
-            ("Work that will be cleared", self.cleared.as_str())
+        let (what, detail) = if let Some(work) = &self.cleared {
+            ("Work that will be cleared", work.as_str())
         } else {
             (
                 "Your current list is unchanged",
