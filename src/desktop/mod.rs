@@ -2,6 +2,7 @@ mod editor;
 mod fields;
 mod library;
 mod limits;
+mod live;
 mod model;
 mod paint;
 mod range;
@@ -62,6 +63,8 @@ pub struct Desk {
     // Only a deal pushes a session. A flop can have at most two successors.
     parents: Vec<(Setup, Box<Session>)>,
     report: Option<thread::JoinHandle<()>>,
+    live: Option<live::Analysis>,
+    retiring: Option<thread::JoinHandle<()>>,
     state: State,
 }
 
@@ -78,6 +81,8 @@ impl Desk {
             limits: limits::Panel::default(),
             parents: Vec::new(),
             report: None,
+            live: None,
+            retiring: None,
             state: State::Editing,
         };
         desk.start(ctx, None);
@@ -89,14 +94,29 @@ impl Desk {
         self.solve(ctx, focus);
     }
 
+    // Estimates, card reports and a retiring live trainer can still own worker pools.
+    fn drain(&mut self) -> impl FnOnce() + Send + use<> {
+        let estimate = self.limits.take_job();
+        let report = self.report.take();
+        let live = self.retiring.take();
+        move || {
+            if let Some(job) = estimate {
+                let _ = job.recv();
+            }
+            for job in [report, live].into_iter().flatten() {
+                let _ = job.join();
+            }
+        }
+    }
+
     fn solve(&mut self, ctx: &Context, focus: Option<Focus>) {
+        self.release_live();
         if let Err(message) = self.setup.check_size() {
             self.state = State::Failed(message);
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let prior_estimate = self.limits.take_job();
-        let prior_report = self.report.take();
+        let drain = self.drain();
         let input = self.setup.clone();
         let ctx = ctx.clone();
         self.state = State::Running {
@@ -106,20 +126,20 @@ impl Desk {
             rx,
         };
         thread::spawn(move || {
-            // A dismissed estimate may still own a Rayon pool. Drain it off the UI thread.
-            if let Some(job) = prior_estimate {
-                let _ = job.recv();
-            }
-            // Closing a report cancels between cards. Wait out the current card here.
-            if let Some(job) = prior_report {
-                let _ = job.join();
-            }
+            drain();
             let _ = tx.send(input.solve());
             ctx.request_repaint();
         });
     }
 
     fn poll(&mut self, ctx: &Context) {
+        if let Some(job) = &self.retiring {
+            if job.is_finished() {
+                self.retiring = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+        }
         if let Some(job) = &self.report {
             if job.is_finished() {
                 self.report = None;
@@ -200,9 +220,28 @@ impl Desk {
             self.editor = None;
         }
         let applied = sizing::show(ui.ctx(), &mut self.sizing, &mut self.setup);
-        let limits_changed =
-            self.limits
-                .show(ui.ctx(), &mut self.setup, busy || self.report.is_some());
+        // A dismissed What if? or Check method can still be finishing a pass.
+        let draining = self.report.is_some()
+            || self.retiring.is_some()
+            || ui.data(|data| {
+                data.get_temp::<std::sync::Weak<()>>(Id::unique("What if worker"))
+                    .is_some_and(|job| job.strong_count() > 0)
+            });
+        let blocked = if self.live.is_some() {
+            Some("Use Refine live to continue or end training. Applying changes releases it.")
+        } else if busy || draining {
+            Some("Wait for the current job to finish.")
+        } else {
+            None
+        };
+        let limits_changed = match self.limits.show(ui.ctx(), &mut self.setup, blocked) {
+            limits::Change::None => false,
+            limits::Change::Applied => true,
+            limits::Change::Live => {
+                self.start_live(ui.ctx());
+                return;
+            }
+        };
         let range_summary = if !self.parents.is_empty() {
             Some("Reached range")
         } else if matches!(&self.state, State::Ready(s) if s.study.reopened) {
@@ -234,6 +273,7 @@ impl Desk {
         }
         if !busy && (edited || limits_changed) {
             self.state = State::Editing;
+            self.release_live();
         }
         let settings = rect(x, body.bottom() - 42., (w - 8.) / 2., 42.);
         let solve = settings.translate(vec2(settings.width() + 8., 0.));
@@ -245,7 +285,13 @@ impl Desk {
             matches!(&self.state, State::Ready(s) if s.study.stopped != wsolver::Stop::Target);
         let summary = if let Some(compact) = limits.compact {
             let schedule = model::schedule_name(compact.schedule());
-            if missed {
+            if self.live.is_some() {
+                Some(if missed {
+                    (format!("Live · {schedule} · Provisional"), GOLD)
+                } else {
+                    (format!("Live · {schedule} · In memory"), MINT)
+                })
+            } else if missed {
                 Some((format!("Compact · {schedule} · Provisional"), GOLD))
             } else {
                 Some((
@@ -285,6 +331,13 @@ impl Desk {
                 bold(15.),
                 MINT,
             );
+        } else if let Some(live) = &mut self.live {
+            if draining {
+                right(ui, solve.right_center(), "Finishing job…", 14., MUTED);
+            } else if button(ui, solve, "Refine live", Some(MINT)) {
+                live.refine(&self.setup);
+                ui.ctx().request_discard("Review live limits");
+            }
         } else if button(
             ui,
             solve,
