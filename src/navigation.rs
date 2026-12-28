@@ -18,6 +18,7 @@ mod compact;
 pub mod distribution;
 mod native;
 pub mod response;
+pub mod restrict;
 mod snapshot;
 pub use compact::{CompactInfo, CompactSession, CompactStep, Method};
 pub use snapshot::MAX_SNAPSHOT_BYTES;
