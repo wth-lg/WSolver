@@ -30,6 +30,7 @@ fn line_text(line: &[Step]) -> String {
 impl Filter {
     pub fn dismiss(&mut self) {
         self.draft = None;
+        self.calendar = None;
     }
 
     fn search(&mut self, ui: &mut Ui, r: Rect) -> bool {
@@ -42,7 +43,13 @@ impl Filter {
             .changed()
     }
 
-    fn query_field(ui: &mut Ui, r: Rect, id: Id, query: &mut String, hint: &str) -> Response {
+    pub(super) fn query_field(
+        ui: &mut Ui,
+        r: Rect,
+        id: Id,
+        query: &mut String,
+        hint: &str,
+    ) -> Response {
         // Reject a multiline paste before it reaches the text layout or undo buffer.
         if ui.memory(|m| m.has_focus(id)) {
             ui.input_mut(|input| {
@@ -82,11 +89,12 @@ impl Filter {
     ) -> (f32, bool) {
         let x = r.left();
         let y = r.top();
-        heading(ui, pos2(x, y + 15.), "Hands", 21., TEXT);
+        heading(ui, pos2(x, y + 15.), "Hands", 18., TEXT);
+        let dates_changed = self.dates_button(ui, rect(r.right() - 118., y, 56., 31.), records);
         let filtered = self.criteria != Criteria::default();
         if button(
             ui,
-            rect(r.right() - 73., y, 73., 31.),
+            rect(r.right() - 56., y, 56., 31.),
             "Filter",
             filtered.then_some(MINT),
         ) {
@@ -94,6 +102,7 @@ impl Filter {
             self.draft = Some(self.criteria.clone());
         }
         let mut changed = self.search(ui, rect(x, y + 40., r.width(), 34.));
+        changed |= dates_changed;
         let mut clear =
             self.active() && editor_link(ui, pos2(r.right(), y + 94.), "Clear", "review clear");
         if let Some(mut draft) = self.draft.take() {
@@ -130,6 +139,16 @@ impl Filter {
         };
         label(ui, pos2(x, y + 94.), count, 14., MUTED);
         let mut top = y + 114.;
+        if let Some(span) = self.dates {
+            fit(
+                ui,
+                rect(x, top - 4., r.width(), 20.),
+                &span.label(),
+                13.,
+                MINT,
+            );
+            top += 20.;
+        }
         for text in &self.labels {
             fit(ui, rect(x, top - 4., r.width(), 20.), text, 13., MINT);
             top += 20.;

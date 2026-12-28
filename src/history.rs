@@ -3,6 +3,8 @@
 pub mod analysis;
 pub mod batch;
 mod betting;
+mod date;
+pub use date::{Date, Played};
 mod parse;
 mod pokercraft;
 pub mod review;
@@ -13,6 +15,9 @@ use serde::Serialize;
 pub struct Record {
     pub line: usize,
     pub id: Option<String>,
+    /// Header-local day for Review. Keep the existing replay JSON unchanged.
+    #[serde(skip)]
+    pub played: Option<Played>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<review::Review>,
     #[serde(flatten)]
@@ -130,6 +135,7 @@ pub fn replay(input: &str) -> Vec<Record> {
         return vec![Record {
             line: 1,
             id: None,
+            played: None,
             review: None,
             outcome: Outcome::Error {
                 line_number: 1,
