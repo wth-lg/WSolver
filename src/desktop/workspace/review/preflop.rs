@@ -197,7 +197,7 @@ impl Panel {
             .backdrop_color(BG)
             .show(ctx, |ui| {
                 ui.set_width(840.);
-                ui.set_height(534.);
+                ui.set_height(if previewing { 582. } else { 534. });
                 ui.spacing_mut().item_spacing.y = 6.;
                 let back = ui
                     .horizontal(|ui| {
@@ -220,7 +220,11 @@ impl Panel {
                             } else {
                                 "Back to Review"
                             };
-                            button(ui, b, title, None) && !repeating(ui)
+                            let back = button(ui, b, title, None) && !repeating(ui);
+                            if let Some(Ok(page)) = &mut self.preview {
+                                page.text_size(ui);
+                            }
+                            back
                         })
                         .inner
                     })
@@ -232,7 +236,7 @@ impl Panel {
                         Err(reason) => {
                             ui.colored_label(GOLD, reason);
                         }
-                        Ok(model) => match (&self.preview, &self.flop, &self.result) {
+                        Ok(model) => match (&mut self.preview, &self.flop, &self.result) {
                             (Some(Ok(page)), Ok(flop), Some(Ok(price))) => {
                                 draft = page.show(ui, flop, self.seats, &model, &price.report, busy)
                             }

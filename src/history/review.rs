@@ -1,5 +1,6 @@
 //! Observations at the time of each choice. A decision contains neither
 //! showdown data nor a range or strategy for either player.
+pub(crate) mod fees;
 pub(crate) mod preflop;
 
 use super::{Frame, Hand, Kind, Player, Street};

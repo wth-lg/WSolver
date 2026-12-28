@@ -18,6 +18,7 @@ impl Draft {
         body: Rect,
         gap: f32,
         progress: Option<u32>,
+        retained: Option<&str>,
         error: &mut Option<String>,
     ) -> Command {
         let form = body.with_max_y(body.bottom() - gap - 68.);
@@ -47,19 +48,39 @@ impl Draft {
         ) {
             return Command::Back;
         }
-        let status = foot.shrink2(vec2(18., 12.)).with_max_x(foot.right() - 274.);
+        let status = foot.shrink2(vec2(18., 4.)).with_max_x(foot.right() - 274.);
+        if let Some(last) = retained {
+            label(ui, status.min + vec2(0., 50.), last, 13., MUTED);
+            readout(
+                ui,
+                status.with_min_y(status.top() + 40.),
+                "last result",
+                || last.to_owned(),
+            );
+        }
+        let status = status.with_max_y(status.top() + 40.);
         if let Some(rounds) = progress {
             let stage = if rounds == 0 {
-                "Preparing exact deals and checking limits…".to_owned()
+                "Preparing the game"
             } else {
-                format!("Training · {rounds} / {} rounds", self.rounds)
+                "Training"
             };
-            label(
+            let budget = format!("Round budget used   {rounds} / {}", self.rounds);
+            Spinner::new().color(MINT).paint_at(
                 ui,
-                status.left_center(),
-                format!("{stage}   ·   Cancel keeps your line."),
-                15.,
-                TEXT,
+                Rect::from_center_size(status.left_center() + vec2(10., 0.), vec2(20., 20.)),
+            );
+            let at = status.min + vec2(32., 10.);
+            heading(ui, at, stage, 15., MINT);
+            label(ui, at + vec2(186., 0.), &budget, 15., TEXT);
+            let note = "Fresh solve  ·  Cancel keeps your line. A new result replaces it.";
+            label(ui, at + vec2(0., 20.), note, 14., TEXT);
+            super::announce(ui, status, || format!("{stage}. {note}"));
+            readout(
+                ui,
+                status.with_min_x(at.x + 186.).with_max_y(at.y + 10.),
+                "round budget",
+                || budget.clone(),
             );
             return Command::Stay;
         }
@@ -80,7 +101,7 @@ impl Draft {
             Ok((spot, nodes)) => {
                 heading(
                     ui,
-                    status.min + vec2(0., 11.),
+                    status.min + vec2(0., 10.),
                     format!(
                         "{:?}   ·   {}   ·   {nodes} nodes   ·   {}",
                         spot.game.start,
@@ -90,17 +111,16 @@ impl Draft {
                     15.,
                     MINT,
                 );
-                label(
-                    ui,
-                    status.min + vec2(0., 34.),
-                    if spot.extended {
-                        "Fresh solve · Up to 500M work units · 15 s soft training limit · Cancel keeps your line."
-                    } else {
-                        "Fresh solve · Up to 200M work units · Cancel keeps your line."
-                    },
-                    14.,
-                    MUTED,
+                let limits = if spot.extended {
+                    "500M work cap · 15 s soft training limit"
+                } else {
+                    "200M work cap"
+                };
+                let note = format!(
+                    "Fresh solve · {limits} · Cancel keeps your line. A new result replaces it."
                 );
+                label(ui, status.min + vec2(0., 30.), &note, 14., TEXT);
+                readout(ui, status, "solve limits", || note.clone());
             }
             Err(msg) => paragraph(ui, status, msg, GOLD),
         }
