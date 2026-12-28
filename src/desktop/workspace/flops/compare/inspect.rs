@@ -1,5 +1,6 @@
 //! One physical board from the retained batch. Only a deliberate handoff starts Study.
-use super::{Data, Results, SEAT, percent, table};
+mod draft;
+use super::{Data, Line, Results, SEAT, percent, table};
 use crate::desktop::{
     model::{Setup, chips, display_chips, schedule_name},
     paint::*,
@@ -9,7 +10,7 @@ use eframe::egui::*;
 use std::ops::ControlFlow;
 use wsolver::{
     Stop,
-    navigation::{Action, Kind, Method, Tree},
+    navigation::{Action, Kind, Method},
     postflop::sharing::Mode,
     reports::flops::strategy::{Report, Row, Status},
 };
@@ -18,6 +19,7 @@ pub(super) struct Inspector {
     index: usize,
     pub(super) origin: Id,
     focus: bool,
+    draft: Option<draft::Draft>,
 }
 
 impl Inspector {
@@ -26,6 +28,7 @@ impl Inspector {
             index,
             origin,
             focus: true,
+            draft: None,
         }
     }
 
@@ -35,19 +38,31 @@ impl Inspector {
         data: &Data,
         results: &Results,
         decision: usize,
+        line: &Line,
         busy: bool,
     ) -> ControlFlow<Option<Setup>> {
         let batch = results.set.batch();
         let report = &batch.reports[decision];
         let row = &report.rows[self.index];
-        let cards = row.flop.cards;
         let frame = Frame::new().inner_margin(24).corner_radius(16).fill(PANEL);
         let modal = Modal::new(self.origin.with("inspect")).frame(frame);
+        let escape = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let setup = || {
+            let mut setup = data.setup.clone();
+            setup.board = row.flop.cards.map(card_name).join(" ");
+            setup.line = report.line.clone();
+            setup
+        };
         let modal = modal.show(ctx, |ui| {
             ui.set_width(728.);
             ui.spacing_mut().item_spacing = vec2(12., 10.);
-            let paid = self.context(ui, data, report);
+            let paid = self.context(ui, data, report, line);
             ui.separator();
+            if let Some(draft) = &mut self.draft {
+                return ui
+                    .push_id("copy", |ui| draft.show(ui, &data.tree, busy))
+                    .inner;
+            }
             strategy(ui, report, row, paid);
             weights(ui, report, row);
             ui.separator();
@@ -71,30 +86,40 @@ impl Inspector {
                 if back.clicked() {
                     ui.close();
                 }
-                can_open
-                    && ui
-                        .add_sized(
-                            [154., 38.],
-                            Button::new(RichText::new("Open in Study").color(INK)).fill(MINT),
-                        )
+                if can_open {
+                    if ui
+                        .add_sized([154., 38.], Button::new("Open in Study"))
                         .clicked()
+                    {
+                        return Some(setup());
+                    }
+                    let edit = Button::new(RichText::new("Edit & re-solve…").color(INK)).fill(MINT);
+                    if ui.add_sized([174., 38.], edit).clicked() {
+                        self.draft = Some(draft::Draft::new(setup()));
+                        ui.ctx().request_discard("Edit a flop copy");
+                    }
+                }
+                None
             })
             .inner
         });
-        if modal.inner {
-            let mut setup = data.setup.clone();
-            setup.board = cards.map(card_name).join(" ");
-            setup.line = report.line.clone();
-            return ControlFlow::Break(Some(setup));
-        }
-        if modal.should_close() {
+        if escape || modal.should_close() {
+            if self.draft.take().is_some() {
+                self.focus = true;
+                ctx.request_discard("Discard flop draft");
+                return ControlFlow::Continue(());
+            }
             return ControlFlow::Break(None);
+        }
+        if modal.inner.is_some() {
+            return ControlFlow::Break(modal.inner);
         }
         ControlFlow::Continue(())
     }
-    fn context(&self, ui: &mut Ui, data: &Data, report: &Report) -> f32 {
+
+    fn context(&self, ui: &mut Ui, data: &Data, report: &Report, line: &Line) -> f32 {
         let cards = report.rows[self.index].flop.cards;
-        let (paid, title) = history(&data.tree, &report.line);
+        let paid = line.paid;
         let player = report.player;
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(144., 62.), Sense::hover());
@@ -110,7 +135,7 @@ impl Inspector {
                         .strong()
                         .color(TEXT),
                 );
-                ui.label(RichText::new(title).color(MINT).size(16.));
+                ui.label(RichText::new(&line.exact).color(MINT).size(16.));
             });
         });
         let spot = data.tree.spot();
@@ -131,7 +156,7 @@ impl Inspector {
     }
 }
 
-fn move_name(mut a: Action, paid: f32) -> String {
+pub(super) fn move_name(mut a: Action, paid: f32) -> String {
     match a.kind {
         Kind::Raise => format!("Raise to {}", chips(a.amount)),
         Kind::Call => {
@@ -140,23 +165,6 @@ fn move_name(mut a: Action, paid: f32) -> String {
         }
         _ => action(&a, 0).0,
     }
-}
-
-// Only exact navigation keys reach this view. Each wager is a street total.
-fn history(tree: &Tree, line: &[String]) -> ([f32; 2], String) {
-    let mut paid = [0.; 2];
-    let mut steps = Vec::new();
-    for (i, key) in line.iter().enumerate() {
-        let node = tree.decision(&line[..i]).unwrap();
-        let a = node.choice(key).unwrap().action;
-        let p = node.player;
-        steps.push(format!("{} {}", SEAT[p], move_name(a, paid[p])));
-        paid[p] = a.amount;
-    }
-    if steps.is_empty() {
-        steps.push("Flop start".into());
-    }
-    (paid, steps.join("  ›  "))
 }
 
 fn strategy(ui: &mut Ui, report: &Report, row: &Row, paid: f32) {
@@ -175,7 +183,7 @@ fn strategy(ui: &mut Ui, report: &Report, row: &Row, paid: f32) {
         status => {
             let reason = table::missing(status, row.measurement.as_ref().map(|m| m.stopped));
             ui.label(
-                RichText::new(format!("{reason}  ·  No mix or EV for this decision."))
+                RichText::new(format!("{reason}  ·  Model actions only. No mix or EV."))
                     .color(GOLD)
                     .size(16.),
             );
@@ -253,12 +261,13 @@ fn measured(ui: &mut Ui, data: &Data, row: &Row, actual: Option<Method>) {
     let target = chips(data.tree.spot().target_exploitability);
     let status = if let Some(m) = &row.measurement {
         let stop = match m.stopped {
+            Stop::Target if matches!(row.status, Status::MissedTarget) => "Target missed",
             Stop::Target => "Target met",
             Stop::Iterations => "Iteration limit",
             Stop::Deadline => "Time limit",
         };
         format!(
-            "{stop}   ·   Gap {} of starting pot   ·   Target {target}%   ·   {} iterations",
+            "{stop}   ·   Gap {} of starting pot   ·   Target {target}%   ·   Iteration {}",
             table::gap(m.gap_pct),
             m.iterations
         )

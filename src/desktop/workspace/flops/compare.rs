@@ -148,6 +148,8 @@ impl Job {
 #[derive(Default, Clone)]
 struct Line {
     title: String,
+    exact: String,
+    paid: [f32; 2],
     actions: Vec<(String, Color32)>,
 }
 
@@ -183,24 +185,36 @@ impl View {
 
     pub fn new(tree: &Tree) -> Self {
         let mut lines = vec![Line::default(); tree.decisions().len()];
-        let mut paid = vec![[0.; 2]; lines.len()];
         lines[0].title = "Flop start".into();
+        lines[0].exact = lines[0].title.clone();
         for d in tree.decisions() {
             for c in &d.choices {
                 let mut a = c.action;
                 // Like Study, show the chips still owed on a call. Native amounts are street totals.
                 if a.kind == Kind::Call {
-                    a.amount -= paid[d.index][d.player];
+                    a.amount -= lines[d.index].paid[d.player];
                 }
                 let (name, color) = study_action(&a, c.column);
                 if let Next::Decision(next) = c.next {
-                    paid[next] = paid[d.index];
-                    paid[next][d.player] = a.amount;
-                    let step = format!("{} {name}", SEAT[d.player]);
-                    lines[next].title = if d.index == 0 {
-                        step
-                    } else {
-                        format!("{}  ›  {step}", lines[d.index].title)
+                    let previous = &lines[d.index];
+                    let step = |prefix: &str, label: &str| {
+                        let seat = SEAT[d.player];
+                        if d.index == 0 {
+                            format!("{seat} {label}")
+                        } else {
+                            format!("{prefix}  ›  {seat} {label}")
+                        }
+                    };
+                    let mut paid = previous.paid;
+                    paid[d.player] = c.action.amount;
+                    lines[next] = Line {
+                        paid,
+                        title: step(&previous.title, &name),
+                        exact: step(
+                            &previous.exact,
+                            &inspect::move_name(c.action, previous.paid[d.player]),
+                        ),
+                        actions: Vec::new(),
                     };
                 }
                 lines[d.index].actions.push((name, color));
@@ -309,9 +323,14 @@ pub(super) fn show(
     if let Some(inspector) = &mut v.inspector
         && let Some(Ok(results)) = &v.result
     {
-        if let std::ops::ControlFlow::Break(next) =
-            inspector.show(ui.ctx(), data, results, v.decision, busy)
-        {
+        if let std::ops::ControlFlow::Break(next) = inspector.show(
+            ui.ctx(),
+            data,
+            results,
+            v.decision,
+            &v.lines[v.decision],
+            busy,
+        ) {
             v.return_to = Some(inspector.origin);
             v.inspector = None;
             ui.ctx().request_discard("Return to selected flop");
@@ -440,7 +459,7 @@ pub(super) fn show(
         heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
     let note =
-        "Weight = chance × line reach. Inspect a flop without solving or leaving the report.";
+        "EV starts at the flop. Weight = chance × line reach. Inspect keeps Study unchanged.";
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
     if let Some(batch) = batch {
         let elapsed = batch.seconds;
