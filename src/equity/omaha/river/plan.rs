@@ -10,6 +10,7 @@ pub enum Traversal {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Plan {
+    pub board: [super::Card; 5],
     /// Board-compatible holdings, before removing cross-seat conflicts.
     pub hands: [usize; 2],
     pub candidates: u64,
@@ -85,6 +86,7 @@ impl Deal {
         // Drop the traversal before constructing public action rows.
         let estimated_bytes = common + (count * size_of::<Ranked>() + scratch).max(rows);
         Plan {
+            board: self.board,
             hands,
             candidates,
             sizes,

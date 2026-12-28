@@ -1,6 +1,7 @@
 pub(super) mod lesson;
 mod method;
 mod preflop;
+mod preview;
 mod progress;
 mod report;
 mod solve;
@@ -65,6 +66,7 @@ pub(super) struct Omaha {
     job: Option<Job<Game>>,
     run: progress::Run,
     settings: bool,
+    preview: Option<Result<preview::Preview, String>>,
     streets: streets::Panel,
 }
 
@@ -231,6 +233,7 @@ impl Omaha {
         panel(ui, form);
         let inner = form.shrink(14.);
         if let Some(state) = self.draft.edit(ui, inner) {
+            self.preview = None;
             if let Some(job) = &self.job {
                 job.cancel.store(true, Ordering::Relaxed);
             }
@@ -266,6 +269,18 @@ impl Omaha {
             MUTED,
         );
         let run = inner.with_min_y(inner.bottom() - 42.);
+        let issue = if matches!(self.screen, Screen::Edited | Screen::Error(_)) {
+            match self
+                .preview
+                .get_or_insert_with(|| preview::Preview::new(&self.draft))
+            {
+                Ok(p) if p.over_budget() => Some("Reduce rounds to solve"),
+                Err(_) => Some("Check setup to solve"),
+                _ => None,
+            }
+        } else {
+            None
+        };
         if let Some(job) = &self.job {
             if matches!(self.screen, Screen::Running) {
                 if button(ui, run, "Cancel solve", Some(CORAL)) {
@@ -282,6 +297,9 @@ impl Omaha {
                     MUTED,
                 );
             }
+        } else if let Some(hint) = issue {
+            ui.painter()
+                .text(run.center(), Align2::CENTER_CENTER, hint, bold(14.), GOLD);
         } else if matches!(self.screen, Screen::Example)
             || button(ui, run, "Solve river", Some(MINT))
         {
@@ -300,12 +318,26 @@ impl Omaha {
             }
             return;
         }
+        if matches!(self.screen, Screen::Edited)
+            && let Some(Ok(preview)) = &self.preview
+        {
+            if preview.show(ui, desk, &self.draft) {
+                self.draft.rounds = preview.allowed().to_string();
+                self.preview = None;
+                self.screen = Screen::Edited;
+                ui.ctx().request_discard("Fit Omaha budget");
+            }
+            return;
+        }
         let (title, description, color) = match &mut self.screen {
             Screen::Solved(report) => return report.show(ui, desk, gap),
             Screen::Edited => (
-                "Ready to study",
-                "Choose Solve river to compare checking and betting, then follow a bet to see the reply.",
-                TEXT,
+                "Check your setup",
+                self.preview
+                    .as_ref()
+                    .and_then(|x| x.as_ref().err())
+                    .map_or("Check each field.", String::as_str),
+                CORAL,
             ),
             Screen::Error(e) => ("Check your setup", e.as_str(), CORAL),
             Screen::Running | Screen::Example => return self.run.show(ui, desk, &self.draft),
