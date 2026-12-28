@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.33.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.32 or earlier,
+This guide covers **0.34.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.33 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -94,7 +94,21 @@ diamonds and green clubs this session.
 
 ![Catch a bluff on Home in the latest WSolver release](https://github.com/wth-lg/WSolver/releases/latest/download/Home.png)
 
+## After three folds
+
+Open **Tools → Table → [Button & blinds](docs/button-and-blinds.md)**.
+Choose **Big blind → Train all three seats**. You have ace-king facing
+a 2.5 bb open. You already posted 1 bb. Follow a raise to see how much
+the button must add. **Try 6 hands** lets you practice from all three seats.
+**Check strategy** measures how much each seat gained by changing strategy
+against the other two on fresh deals.
+
 ## Try another decision
+
+- [Test an extra size](docs/local-tools.md#test-an-extra-size) in Solver lab.
+  Is a new 13 bb bet worth more than a 12 bb bet if you can still bet 6?
+- [Compare blockers](docs/local-tools.md#compare-blockers) on a saved river.
+  Why does changing a diamond to a heart affect how often the other player bets?
 
 - In **Tools → Tournament ICM → [Preflop call](docs/local-tools.md#price-a-preflop-call)**,
   choose **Try 50% wins**. Why does moving chips between other players change the call?
@@ -185,7 +199,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.33.0, build 37).
+The script builds and verifies `target/WSolver.app` (0.34.0, build 38).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
