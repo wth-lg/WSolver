@@ -170,7 +170,13 @@ impl Tree {
         if board.len() != 5 {
             return Err("river response requires a starting river".into());
         }
-        let plan = Plan::from_board(&board, [&spot.oop_range, &spot.ip_range])?;
+        let local;
+        let plan = if let Some(profile) = prizes {
+            &profile.plan
+        } else {
+            local = Plan::from_board(&board, [&spot.oop_range, &spot.ip_range])?;
+            &local
+        };
         let ranges = plan.combos();
         let mut reach = ranges.map(|hands| {
             hands
@@ -187,7 +193,9 @@ impl Tree {
             let choice = parent.choice(key)?;
             let actor = parent.player;
             let report = &reports[parent.index];
-            validate(parent, report, ranges[actor])?;
+            if prizes.is_none() {
+                validate(parent, report, ranges[actor])?;
+            }
             for (weight, row) in reach[actor].iter_mut().zip(&report.combos) {
                 *weight = extend(*weight, row.strategy[choice.column])?;
             }
@@ -205,7 +213,7 @@ impl Tree {
             prizes,
             overlay,
             board: &board,
-            plan: &plan,
+            plan,
             cancel,
             masses: &mut masses,
         }

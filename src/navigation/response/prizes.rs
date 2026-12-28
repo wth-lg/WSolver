@@ -2,7 +2,7 @@
 //! keep their reported mixes in the profile. Each response changes only one
 //! player's remaining free choices. This does not train a prize strategy.
 
-use super::{AtomicBool, Mass, NodeReport, Solved, Tree, check, validate};
+use super::{AtomicBool, Mass, NodeReport, Plan, Solved, Tree, check, validate};
 use crate::{
     icm::postflop::{
         Limits, Table,
@@ -42,6 +42,7 @@ pub struct Profile<'a> {
     layout: &'a Layout,
     reports: &'a [NodeReport],
     cache: Cache<'a>,
+    pub(super) plan: Plan,
     unit: f64,
 }
 
@@ -50,6 +51,8 @@ impl<'a> Profile<'a> {
     /// and rake setting. Reports identify actions, hands, weights and mixes,
     /// but carry no board ID. Only the caller knows their source. Derived
     /// reaches and EVs are ignored, including on zero-frequency branches.
+    /// If Compact rescaled tiny weights internally, use [Layout::new] on
+    /// the original spot so the layout matches the reported weights.
     ///
     /// Limits govern the shared settlement cache. The river walk is bounded
     /// by 64 decisions, 11 levels and 1081 hands per seat, with one live
@@ -68,53 +71,7 @@ impl<'a> Profile<'a> {
         if layout.board().len() != 5 {
             return Err("Prize responses require a starting river.".into());
         }
-        let tree = layout.tree();
-        if reports.len() != tree.decisions().len() {
-            return Err("Supply all river decisions in layout order.".into());
-        }
-        for (d, report) in tree.decisions().iter().zip(reports) {
-            check(cancel)?;
-            if report.player != d.player
-                || report.line != d.line
-                || !report
-                    .actions
-                    .iter()
-                    .eq(d.choices.iter().map(|c| &c.action))
-                || report.combos.len() != layout.ranges()[d.player].len()
-                || report.combos.iter().any(|h| h.cards.len() != 4)
-            {
-                return Err(format!(
-                    "River report {} does not match this layout.",
-                    d.index
-                ));
-            }
-            let hands = layout.ranges()[d.player];
-            validate(d, report, hands)?;
-            // The last matching lock determines the whole mix, even off-path.
-            let mut checked = [false; COMBOS];
-            for rule in tree.spot().locks.iter().rev().filter(|l| l.line == d.line) {
-                let mut selected = [rule.hands.is_none(); COMBOS];
-                if let Some(text) = &rule.hands {
-                    for h in parse_range(text, layout.board())? {
-                        let [a, b] = h.cards;
-                        selected[combo_index(a, b)] = true;
-                    }
-                }
-                let total: f32 = rule.strategy.values().sum();
-                for (i, (h, row)) in hands.iter().zip(&report.combos).enumerate() {
-                    let [a, b] = h.cards;
-                    if selected[combo_index(a, b)] && !checked[i] {
-                        checked[i] = true;
-                        if d.choices.iter().any(|c| {
-                            row.strategy[c.column]
-                                != rule.strategy.get(&c.key).copied().unwrap_or(0.) / total
-                        }) {
-                            return Err(format!("River report {} violates a locked mix.", d.index));
-                        }
-                    }
-                }
-            }
-        }
+        validate_reports(layout, reports, cancel)?;
         // Scale before multiplying by reach or the walk's 2^900 joint scale.
         let pool: f64 = table.baseline().iter().map(|p| p.expected_prize).sum();
         let unit = if pool == 0. {
@@ -125,7 +82,11 @@ impl<'a> Profile<'a> {
         let cache = table
             .holdem_cache(layout, grid, rake, limits, cancel)?
             .ok_or("river response cancelled")?;
+        let spot = layout.tree().spot();
+        let plan = Plan::from_board(layout.board(), [&spot.oop_range, &spot.ip_range])?;
+        check(cancel)?;
         Ok(Self {
+            plan,
             layout,
             reports,
             cache,
@@ -133,8 +94,9 @@ impl<'a> Profile<'a> {
         })
     }
 
-    /// Inspect one decision, reusing settlements. The aggregate is conditional
-    /// on the public line. A hand needs compatible opponent reach only.
+    /// Reuse ranks and settlements for this decision index in the bound layout.
+    /// Aggregates condition on the public line. Individual hands need only
+    /// compatible opponent reach.
     pub fn response(&self, index: usize, cancel: &AtomicBool) -> Result<Response<'a>, String> {
         self.at(self.layout.tree(), self.reports, index, cancel)
     }
@@ -164,12 +126,12 @@ impl<'a> Profile<'a> {
             return Err("Expected a river decision.".into());
         };
         let child = actions[column].child;
-        let price = |order| {
+        let price = |order| -> Result<[f64; 2], String> {
             let seats = self
                 .cache
                 .get(child, order)
                 .ok_or("Missing river settlement.")?;
-            Ok::<_, String>([
+            Ok([
                 product(seats[0].change, 1. / self.unit)?,
                 product(seats[1].change, 1. / self.unit)?,
             ])
@@ -181,6 +143,65 @@ impl<'a> Profile<'a> {
             Pay([loss[1], tie[1], win[1]]),
         ])
     }
+}
+
+fn validate_reports(
+    layout: &Layout,
+    reports: &[NodeReport],
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let tree = layout.tree();
+    if reports.len() != tree.decisions().len() {
+        return Err("Supply all river decisions in layout order.".into());
+    }
+    for (d, report) in tree.decisions().iter().zip(reports) {
+        check(cancel)?;
+        if report.player != d.player
+            || report.line != d.line
+            || !report
+                .actions
+                .iter()
+                .eq(d.choices.iter().map(|c| &c.action))
+            || report.combos.len() != layout.ranges()[d.player].len()
+            || report.combos.iter().any(|h| h.cards.len() != 4)
+        {
+            return Err(format!(
+                "River report {} does not match this layout.",
+                d.index
+            ));
+        }
+        let hands = layout.ranges()[d.player];
+        validate(d, report, hands).map_err(|_| format!(
+            "Check report {} hand order, weights and mixes. Use the layout from the original spot.",
+            d.index
+        ))?;
+        // The last matching lock determines the whole mix, even off-path.
+        let mut checked = [false; COMBOS];
+        for rule in tree.spot().locks.iter().rev().filter(|l| l.line == d.line) {
+            let mut selected = [rule.hands.is_none(); COMBOS];
+            if let Some(text) = &rule.hands {
+                for h in parse_range(text, layout.board())? {
+                    let [a, b] = h.cards;
+                    selected[combo_index(a, b)] = true;
+                }
+            }
+            let total: f32 = rule.strategy.values().sum();
+            for (i, (h, row)) in hands.iter().zip(&report.combos).enumerate() {
+                let [a, b] = h.cards;
+                if selected[combo_index(a, b)] && !checked[i] {
+                    checked[i] = true;
+                    if d.choices.iter().any(|c| {
+                        row.strategy[c.column]
+                            != rule.strategy.get(&c.key).copied().unwrap_or(0.) / total
+                    }) {
+                        return Err(format!("River report {} violates a locked mix.", d.index));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -206,6 +227,20 @@ impl Solved {
     /// Navigation solves are unraked. This retains the reported policy and
     /// rebuilds only the betting template and its regular-prize settlements.
     /// See [Profile::new] for limits and [Values] for units.
+    ///
+    /// ```
+    /// use wsolver::{navigation::Tree, icm::postflop::{Table, holdem::{Grid, OddTick}}};
+    /// let game = Tree::new(wsolver::from_json(wsolver::DEMO.as_bytes())?)?.solve()?;
+    /// let table = Table::new(&[35, 40, 20], &[5, 5, 0], &[60., 40.])?;
+    /// let grid = Grid { ticks_per_bb: 1, odd_tick: OddTick::Oop };
+    /// let d = game.tree().decision(&["bet:10"])?;
+    /// let r = game.river_prize_response(d.index, &table, grid, Default::default(), &false.into())?;
+    /// let prices = r.actions(0).unwrap().prices.unwrap();
+    /// let call = prices[d.choice("call")?.column].profile;
+    /// let fold = prices[d.choice("fold")?.column].profile;
+    /// println!("Call minus fold against this betting range = {} prize units", call - fold);
+    /// # Ok::<(), String>(())
+    /// ```
     pub fn river_prize_response(
         &self,
         index: usize,

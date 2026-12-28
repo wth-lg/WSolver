@@ -74,7 +74,10 @@ impl Walk<'_> {
         let actor = d.player;
         let report = &self.reports[d.index];
         let hands = self.plan.combos()[actor];
-        validate(d, report, hands)?;
+        // Prize profiles checked the entire immutable report at binding time.
+        if self.prizes.is_none() {
+            validate(d, report, hands)?;
+        }
         // The report already carries the final mix for overlapping rules.
         // Coverage alone decides whether a deviation is permitted.
         let mut fixed = [false; COMBOS];
