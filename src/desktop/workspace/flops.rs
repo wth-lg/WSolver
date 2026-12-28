@@ -2,6 +2,7 @@
 mod compare;
 mod filters;
 mod list;
+mod saved;
 
 use crate::desktop::{
     model::{Limits, Setup, Storage, chips, menus::Menus, schedule_name},
@@ -18,7 +19,7 @@ use std::{
     thread,
     time::Duration,
 };
-use wsolver::reports::flops::{self, Catalog};
+use wsolver::reports::flops::{self, Catalog, strategy::Engine};
 
 const SAMPLE: [&str; 5] = ["2c3d4h", "2c9sTh", "2c3cAs", "4c6sTs", "2cKhAs"];
 
@@ -61,6 +62,17 @@ struct Data {
 }
 
 impl Data {
+    fn engine(&self) -> Engine {
+        let limits = self.setup.limits;
+        match limits.compact {
+            None => Engine::Native,
+            Some(c) => Engine::Compact {
+                method: c.schedule(),
+                sharing: limits.sharing(),
+            },
+        }
+    }
+
     fn load(study: Option<Setup>, cancel: &AtomicBool) -> Result<Self, String> {
         let copied = study.is_some();
         let mut setup = study.unwrap_or_else(example);
@@ -141,6 +153,7 @@ pub(super) struct Browser {
     filters: filters::Filters,
     list: list::List,
     comparison: Option<compare::View>,
+    dialog: Option<saved::Dialog>,
 }
 
 impl Browser {
@@ -213,15 +226,47 @@ impl Browser {
         study: &Setup,
         busy: bool,
     ) -> Option<Setup> {
+        if let Some(dialog) = &mut self.dialog {
+            if let Some(done) = dialog.show(ui.ctx()) {
+                match done {
+                    saved::Done::Close => {}
+                    saved::Done::Saved(name) => {
+                        if let Some(v) = &mut self.comparison {
+                            v.saved(name);
+                        }
+                    }
+                    saved::Done::Opened(opened) => {
+                        let (data, ids, view) = *opened;
+                        self.filters = Default::default();
+                        self.list.browse();
+                        self.list.selected = ids;
+                        self.result = Some(Ok(data));
+                        self.comparison = Some(view);
+                    }
+                }
+                self.dialog = None;
+                ui.ctx().request_discard("Close saved report dialog");
+                return None;
+            }
+            ui.disable();
+        }
         if self.comparison.is_some()
             && let Some(Ok(data)) = &self.result
         {
-            return compare::show(ui, r, data, &self.list.selected, busy, &mut self.comparison);
+            return compare::show(
+                ui,
+                r,
+                data,
+                &self.list.selected,
+                busy,
+                &mut self.comparison,
+                &mut self.dialog,
+            );
         }
         let x = r.left() + 10.;
         let y = r.top() + 30.;
         heading(ui, pos2(x, y), "Flop reports", 27., TEXT);
-        let help = "Pick flops to compare, or open one to replace Study and solve it.";
+        let help = "Compare picks or open a board to solve it in Study.";
         label(ui, pos2(x, y + 29.), help, 14., MUTED);
         let preset = rect(r.right() - 288., y - 10., 146., 38.);
         let copy = rect(r.right() - 132., y - 10., 122., 38.);
@@ -232,6 +277,18 @@ impl Browser {
             self.replace(Some(study));
         }
         self.poll(ui.ctx());
+        if self.job.is_none()
+            && button(
+                ui,
+                rect(r.right() - 570., y - 10., 142., 38.),
+                "Saved reports",
+                None,
+            )
+        {
+            self.dialog = Some(saved::Dialog::list(ui.ctx()));
+            ui.ctx().request_discard("Browse saved reports");
+            return None;
+        }
         let area = r.with_min_y(y + 50.);
         let data = match &mut self.result {
             Some(Ok(data)) => data,
@@ -273,6 +330,7 @@ impl Browser {
 fn details(ui: &Ui, area: Rect, data: &Data) {
     let s = &data.setup;
     let b = hit(ui, area, "flop details");
+    b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), "Details"));
     ui.painter().rect_filled(
         b.rect,
         6,

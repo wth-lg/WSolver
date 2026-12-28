@@ -3,7 +3,8 @@ mod groups;
 mod practice;
 mod table;
 
-use super::{Data, details, list::percent};
+use super::{Data, details, list::percent, saved::Dialog};
+use crate::desktop::store::reports::{Grouping, Header, INVALID};
 use crate::desktop::{model::Setup, paint::*};
 use chop_solver::cards::card_name;
 use eframe::egui::*;
@@ -19,7 +20,7 @@ use std::{
 };
 use wsolver::{
     navigation::{Kind, Next, Tree},
-    reports::flops::strategy::{Engine, drill},
+    reports::flops::strategy::{archive, drill},
 };
 
 const SEAT: [&str; 2] = ["OOP", "IP"];
@@ -35,7 +36,7 @@ pub(super) struct View {
 struct Job {
     current: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
-    rx: Receiver<Result<drill::Set, String>>,
+    rx: Receiver<Result<archive::Comparison, String>>,
 }
 
 impl Drop for Job {
@@ -47,14 +48,7 @@ impl Drop for Job {
 impl Job {
     fn start(ctx: &Context, data: &Data, picks: &[usize]) -> Result<Self, String> {
         let tree = data.tree.clone();
-        let limits = data.setup.limits;
-        let engine = match limits.compact {
-            None => Engine::Native,
-            Some(c) => Engine::Compact {
-                method: c.schedule(),
-                sharing: limits.sharing(),
-            },
-        };
+        let engine = data.engine();
         let boards: Vec<_> = picks
             .iter()
             .map(|&i| data.catalog.boards[i].cards)
@@ -70,12 +64,12 @@ impl Job {
         let ctx = ctx.clone();
         thread::Builder::new()
             .spawn(move || {
-                let answer = drill::compare_all(
+                let answer = archive::compare_all(
                     tree.spot(),
                     &boards,
                     engine,
                     SECONDS.into(),
-                    drill::MAX_BYTES,
+                    archive::Limits::default(),
                     &stop,
                     |step| {
                         current.store(step.completed + 1, Ordering::Relaxed);
@@ -95,7 +89,7 @@ impl Job {
         ctx: &Context,
         data: &Data,
         picks: &[usize],
-    ) -> Option<Result<drill::Set, String>> {
+    ) -> Option<Result<archive::Comparison, String>> {
         match self.rx.try_recv() {
             Ok(value) => return Some(value),
             Err(TryRecvError::Disconnected) => {
@@ -157,6 +151,34 @@ struct Line {
 
 // Display labels follow native node and column order. Only exact tree keys go to the solver.
 impl View {
+    pub(super) fn reopen(
+        tree: &Tree,
+        index: usize,
+        comparison: archive::Comparison,
+        name: String,
+        by: Grouping,
+        focus: Option<usize>,
+    ) -> Result<Self, String> {
+        let mut v = Self::new(tree);
+        let mut results = Results::new(comparison);
+        results.by = by;
+        results.regroup(index);
+        if focus.is_some_and(|i| i >= results.groups.len()) {
+            return Err(INVALID.into());
+        }
+        results.focus = focus;
+        results.marker = Some(format!("Reopened · {name}"));
+        v.decision = index;
+        v.result = Some(Ok(results));
+        Ok(v)
+    }
+
+    pub(super) fn saved(&mut self, name: String) {
+        if let Some(Ok(results)) = &mut self.result {
+            results.marker = Some(format!("Saved · {name}"));
+        }
+    }
+
     pub fn new(tree: &Tree) -> Self {
         let mut lines = vec![Line::default(); tree.decisions().len()];
         let mut paid = vec![[0.; 2]; lines.len()];
@@ -252,6 +274,7 @@ pub(super) fn show(
     picks: &[usize],
     busy: bool,
     view: &mut Option<View>,
+    dialog: &mut Option<Dialog>,
 ) -> Option<Setup> {
     let v = view.as_mut()?;
     // Do not draw or register report controls while a question is visible.
@@ -287,7 +310,11 @@ pub(super) fn show(
     } else {
         crate::desktop::model::chips(target)
     };
-    let source = if data.copied {
+    let finished = v.result.as_ref().and_then(|res| res.as_ref().ok());
+    let marker = finished.and_then(|s| s.marker.as_deref());
+    let source = if let Some(name) = marker {
+        name
+    } else if data.copied {
         "Study snapshot"
     } else {
         "Shove example"
@@ -298,10 +325,20 @@ pub(super) fn show(
         picks.len(),
         data.setup.limits.max_seconds
     );
-    label(ui, p + vec2(0., 29.), limits, 13., MUTED);
     let end = r.right() - 10.;
-    details(ui, rect(end - 362., p.y - 4., 72., 26.), data);
-    let edit = rect(end - 278., p.y - 10., 108., 38.);
+    let subtitle = rect(p.x, p.y + 18., end - p.x - 315., 22.);
+    table::fit(
+        ui,
+        subtitle,
+        &limits,
+        13.,
+        if marker.is_some() { MINT } else { MUTED },
+    );
+    readout(ui, subtitle, "report status", || limits.clone());
+    let complete = finished.is_some();
+    let start = if complete { end - 402. } else { end - 362. };
+    details(ui, rect(start, p.y - 4., 72., 26.), data);
+    let edit = rect(start + 80., p.y - 10., 94., 38.);
     if button(ui, edit, "Edit picks", None) {
         *view = None;
         ui.ctx().request_discard("Edit selected flops");
@@ -339,10 +376,19 @@ pub(super) fn show(
     let actor = ["Out of position", "In position"][node.player];
     let seat = pos2(top.right() - 185., q.y);
     heading(ui, seat, format!("{actor} to act"), 17., MINT);
-    let run = rect(end - 158., p.y - 10., 158., 38.);
+    let run = if complete {
+        rect(end - 220., p.y - 10., 92., 38.)
+    } else {
+        rect(end - 158., p.y - 10., 158., 38.)
+    };
+    let run_label = if complete {
+        "Run again"
+    } else {
+        "Run comparison"
+    };
     if busy {
-        label(ui, run.left_center(), "Study is busy", 15., GOLD);
-    } else if v.job.is_none() && button(ui, run, "Run comparison", Some(MINT)) {
+        label(ui, run.left_center(), "Study busy", 14., GOLD);
+    } else if v.job.is_none() && button(ui, run, run_label, (!complete).then_some(MINT)) {
         v.result = None;
         match Job::start(ui.ctx(), data, picks) {
             Ok(job) => v.job = Some(job),
@@ -377,7 +423,7 @@ pub(super) fn show(
         heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
     let note =
-        "Shares of all deals. Complete flops count by chance × line reach. EV starts at the flop.";
+        "EV starts at the flop. Weight = flop chance × line reach. Open solves again in Study.";
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
     if let Some(batch) = batch {
         let elapsed = batch.seconds;
@@ -403,6 +449,34 @@ pub(super) fn show(
         }
         Some(Ok(s)) => {
             s.tabs(ui, p + vec2(212., 0.), v.decision);
+            if button(
+                ui,
+                rect(end - 120., p.y - 10., 120., 38.),
+                "Save report…",
+                Some(MINT),
+            ) {
+                let mut setup = data.setup.clone();
+                setup.line = node.line.clone();
+                let header = Header {
+                    name: String::new(),
+                    setup,
+                    boards: s.set.batch().runs.iter().map(|b| b.cards).collect(),
+                    by: s.by,
+                    focus: s.focus,
+                };
+                *dialog = Some(Dialog::save(
+                    header,
+                    s.cache.clone(),
+                    s.set
+                        .batch()
+                        .runs
+                        .iter()
+                        .filter(|b| b.method.is_some())
+                        .count(),
+                ));
+                ui.ctx().request_discard("Name flop report");
+                return None;
+            }
             if button(
                 ui,
                 rect(top.right() - 148., q.y + 53., 132., 32.),
