@@ -243,7 +243,7 @@ impl Grader {
         .enumerate()
         {
             let y = y + 89. + i as f32 * 63.;
-            label(ui, pos2(x, y), title, 14., MUTED);
+            fit(ui, rect(x, y - 10., 95., 20.), title, 14., MUTED);
             let who = if d.hero == role {
                 format!("You · {}", seat.name)
             } else {
@@ -277,20 +277,22 @@ impl Grader {
             }
         } else if self.busy() {
             // Keep Tab beside the grade while its button is waiting for the worker.
-            ui.interact(
-                btn,
-                ui.make_persistent_id("Grade decision"),
-                Sense::focusable_noninteractive(),
-            );
+            let message = if self.retired || self.rehearsal.busy() || self.later.busy() {
+                "Finishing previous solve…"
+            } else {
+                "Solving on this Mac…"
+            };
+            let id = ui.make_persistent_id("Grade decision");
             ui.painter().rect_filled(btn, 8, WELL);
+            if ui.memory(|m| m.has_focus(id)) {
+                ui.interact(btn, id, Sense::focusable_noninteractive())
+                    .widget_info(|| WidgetInfo::labeled(Role::Label, false, message));
+                outline(ui, btn, 8, TEXT);
+            }
             ui.painter().text(
                 btn.center(),
                 Align2::CENTER_CENTER,
-                if self.retired || self.rehearsal.busy() || self.later.busy() {
-                    "Finishing previous solve…"
-                } else {
-                    "Solving on this Mac…"
-                },
+                message,
                 bold(14.),
                 MINT,
             );
@@ -347,7 +349,8 @@ impl Grader {
             }
             Some(Err(e)) => {
                 heading(ui, body.min + vec2(0., 11.), "Check ranges", 17., CORAL);
-                paragraph(ui, body.with_min_y(body.top() + 34.), e, MUTED);
+                paragraph(ui, body.with_min_y(body.top() + 34.), e.as_str(), MUTED);
+                readout(ui, body, "range error", || format!("Check ranges. {e}"));
             }
             None if self.demo && index == example().decision_index => {
                 let price = d.observed.to_call_bb;

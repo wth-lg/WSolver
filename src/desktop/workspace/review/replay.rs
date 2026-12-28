@@ -110,6 +110,10 @@ pub(super) fn show(
         let b = rect(left, y + 120., step - 5., h);
         if let Some(c) = c {
             card(ui, b, c);
+            readout(ui, b, ("replay card", i), || {
+                let owner = if i < 5 { "Board" } else { role };
+                format!("{owner} · {}", card_names(&[c]))
+            });
         } else {
             ui.painter().rect_filled(b, 7, WELL);
             outline(ui, b, 7, LINE);

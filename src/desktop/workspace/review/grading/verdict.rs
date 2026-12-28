@@ -15,7 +15,23 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
     if fresh {
         scroll = scroll.vertical_scroll_offset(0.);
     }
+    let focused = ["Grade decision", "Try this decision", "Compare later play"]
+        .iter()
+        .any(|key| {
+            let id = ui.make_persistent_id(key);
+            ui.memory(|m| m.has_focus(id) && m.allows_interaction(ui.layer_id()))
+        });
     scroll.show(&mut child, |ui| {
+        if focused {
+            for (key, step) in [(Key::PageDown, -1.), (Key::PageUp, 1.)] {
+                if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                    ui.scroll_with_delta_animation(
+                        vec2(0., step * r.height()),
+                        style::ScrollAnimation::none(),
+                    );
+                }
+            }
+        }
         ui.set_width(r.width() - 9.);
         ui.style_mut().override_font_id = Some(FontId::proportional(14.));
         match &result.grade {
@@ -23,21 +39,18 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
                 ui.label(RichText::new("No grade").font(bold(17.)).color(GOLD));
                 ui.colored_label(TEXT, reason);
             }
-            Grade::Graded { actions, observed_index, ev_loss_bb, .. } => {
+            Grade::Graded {
+                actions,
+                observed_index,
+                ev_loss_bb,
+                ..
+            } => {
                 let price = result.decision.observed.to_call_bb;
-                let observed = &actions[*observed_index];
-                let size = chips(observed.to_bb);
-                let title = match observed.kind {
-                    Kind::Fold => "You folded".into(),
-                    Kind::Check => "You checked".into(),
-                    Kind::Call => format!("You called {} bb", chips(price as f32)),
-                    Kind::Bet => format!("You bet {size} bb"),
-                    Kind::Raise => format!("You raised to {size} bb"),
-                    Kind::AllIn if result.decision.observed.all_in => format!("You went all-in to {size} bb"),
-                    Kind::AllIn if price > 0. => format!("You raised to {size} bb"),
-                    Kind::AllIn => format!("You bet {size} bb"),
-                };
-                ui.label(RichText::new(title).font(bold(18.)).color(TEXT));
+                ui.label(
+                    RichText::new(recorded(&result.decision.observed))
+                        .font(bold(18.))
+                        .color(TEXT),
+                );
                 let loss = if *ev_loss_bb > 0. && *ev_loss_bb < 0.001 {
                     "<0.001".to_owned()
                 } else {
@@ -46,34 +59,80 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
                 ui.horizontal_wrapped(|ui| {
                     ui.set_row_height(32.);
                     ui.label(RichText::new("Model EV loss").size(16.).color(TEXT));
-                    ui.label(RichText::new(format!("{loss} bb")).font(bold(26.)).color(TEXT));
+                    ui.label(
+                        RichText::new(format!("{loss} bb"))
+                            .font(bold(26.))
+                            .color(TEXT),
+                    );
                 });
                 ui.colored_label(TEXT, explanation(actions, price, *ev_loss_bb));
-                ui.colored_label(MUTED, "EV from street start, no rake. Later play counts. Rare lines can mislead.");
+                ui.colored_label(
+                    MUTED,
+                    "EV from street start includes later play. No rake. Rare lines can mislead.",
+                );
                 ui.add_space(4.);
                 moves(ui, actions, *observed_index, price);
             }
         }
-        ui.add_space(19.);
-        ui.colored_label(MUTED, format!("Exact sizes + half pot  ·  Raise cap {}", result.spot["raise_cap"]));
+        ui.add_space(12.);
+        ui.separator();
+        ui.colored_label(
+            MUTED,
+            format!(
+                "Exact sizes + half pot · No rake · Raise cap {}",
+                result.spot["raise_cap"]
+            ),
+        );
         if let Some(c) = &result.convergence {
             let stop = match c.stopped {
                 Stop::Target => "Target met",
                 Stop::Iterations => "Iteration limit",
                 Stop::Deadline => "Time limit",
             };
-            ui.colored_label(MUTED, format!("Native  ·  {stop}  ·  {} rounds  ·  No rake\nGap {:.3}%  ·  Target 0.1% of pot", c.iterations, c.exploitability_pct));
+            ui.colored_label(
+                MUTED,
+                format!("Native  ·  {stop}  ·  {} rounds", c.iterations),
+            );
+            ui.colored_label(
+                MUTED,
+                format!("Gap {:.3}%  ·  Target 0.1% of pot", c.exploitability_pct),
+            );
         }
         if matches!(result.grade, Grade::Graded { .. }) {
             ui.add_space(6.);
-            ui.colored_label(MUTED, "Compare later play shows your best follow-ups against a fixed opponent. Your grade and Session stay unchanged.");
+            ui.colored_label(
+                MUTED,
+                "Compare later play tests your best follow-ups against a fixed opponent.",
+            );
         }
+        ui.add_space(16.);
     });
+}
+
+fn recorded(a: &history::review::Observed) -> String {
+    match a.kind {
+        Kind::Fold => "You folded".into(),
+        Kind::Check => "You checked".into(),
+        Kind::Call => {
+            let tag = if a.all_in { " · all-in" } else { "" };
+            format!("You called {} bb{tag}", chips(a.amount_bb as f32))
+        }
+        Kind::Bet | Kind::Raise | Kind::AllIn => {
+            let verb = if a.all_in {
+                "went all-in to"
+            } else if a.to_call_bb > 0. {
+                "raised to"
+            } else {
+                "bet"
+            };
+            format!("You {verb} {} bb", chips(a.to_bb as f32))
+        }
+    }
 }
 
 fn explanation(actions: &[ActionValue], price: f64, loss: f32) -> String {
     if loss == 0. {
-        return "Your move matched the highest model EV.".into();
+        return "Your move matched the best average value.".into();
     }
     let best = actions
         .iter()
@@ -83,7 +142,7 @@ fn explanation(actions: &[ActionValue], price: f64, loss: f32) -> String {
         return "Several other moves tied for the highest EV.".into();
     }
     format!(
-        "{} had the highest model EV.",
+        "{} was best on average.",
         session::retry::action(best.kind, best.to_bb, price)
     )
 }
@@ -118,7 +177,7 @@ fn moves(ui: &mut Ui, actions: &[ActionValue], observed: usize, price: f64) {
             _ => GOLD,
         };
         let name = session::retry::action(a.kind, a.to_bb, price);
-        let played = if i == observed { "   Recorded" } else { "" };
+        let played = if i == observed { " · Recorded" } else { "" };
         let title = format!("{name}{played}");
         let text = ui.painter().layout(
             title.clone(),
