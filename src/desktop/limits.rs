@@ -25,14 +25,14 @@ pub(super) enum Report {
 
 type EstimateResult = Result<Report, String>;
 
-fn estimate(input: Setup, cancel: &AtomicBool) -> EstimateResult {
+fn estimate(input: Setup, previous: Option<usize>, cancel: &AtomicBool) -> EstimateResult {
     let tree = input.tree()?;
     if let Some(method) = input.limits.compact {
         tree.decision(&input.line)
             .map_err(|_| super::model::LINE_UNAVAILABLE)?;
         let plan =
             wsolver::postflop::Preflight::new(tree.spot().clone(), input.limits.sharing(), cancel)?;
-        let quote = compact::Quote::new(&plan, method)?;
+        let quote = compact::Quote::new(&plan, method, previous)?;
         Ok(Report::Compact(Box::new(quote)))
     } else {
         wsolver::estimate(tree.spot().clone()).map(Report::Native)
@@ -183,13 +183,14 @@ impl Panel {
                     return Change::None;
                 }
                 let mut input = setup.clone();
+                let previous = draft.threads;
                 draft.apply(&mut input, limits);
                 let cancel = Arc::new(AtomicBool::new(false));
                 let pending = Preview::Waiting(cancel.clone());
                 let ctx = ctx.clone();
                 let (tx, rx) = mpsc::sync_channel(1);
                 let worker = thread::Builder::new().spawn(move || {
-                    let result = estimate(input, &cancel);
+                    let result = estimate(input, previous, &cancel);
                     let _ = tx.send(result);
                     ctx.request_repaint();
                 });
@@ -302,7 +303,10 @@ impl Draft {
             heading(
                 ui,
                 pos2(x, y + 54.),
-                format!("{threads} threads selected for Apply or Start live"),
+                format!(
+                    "{} selected for Apply or Start live",
+                    compact::thread_count(threads)
+                ),
                 15.,
                 MINT,
             );

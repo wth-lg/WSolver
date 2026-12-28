@@ -81,6 +81,26 @@ impl Preflight {
         Ok(prepared)
     }
 
+    /// Largest physical river fanout × (cells per card + both range widths)
+    /// among turn lines. Counts all physical cards even when suits share work.
+    /// This is a workload proxy, in neither bytes nor seconds. Returns `None`
+    /// on other streets and for cached showdowns without a runout pool.
+    pub fn turn_peak_work(&self) -> Option<usize> {
+        if self.layout.board().len() != 4 || Showdown::applies(&self.layout) {
+            return None;
+        }
+        let [oop, ip] = self.layout.ranges();
+        let rows = oop.len() + ip.len();
+        self.layout
+            .nodes()
+            .iter()
+            .filter_map(|node| match node.kind {
+                NodeKind::Chance { fanout, stride, .. } => Some(fanout * (stride + rows)),
+                _ => None,
+            })
+            .max()
+    }
+
     /// Quote the configured thread count.
     pub fn estimate(&self, method: impl Into<Method>) -> Result<CompactEstimate, &'static str> {
         self.estimate_for(method, self.layout.tree().spot().threads)
