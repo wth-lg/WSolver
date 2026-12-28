@@ -18,7 +18,7 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.27.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.28.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -67,9 +67,15 @@ diamonds and green clubs this session.
 ## Try another decision
 
 - In **Tools → Preflop → [Heads-up charts](docs/local-tools.md#read-a-heads-up-chart)**,
-  compare a button limp with a raise at 12 bb. What can the big blind do next?
+  choose **12 bb → Limp → Check**. [Study a flop](docs/local-tools.md#study-a-flop-from-a-chart)
+  opens a separate game with both players’ weighted ranges.
+- In **Tools → Omaha → Explore streets**, choose [From blinds](docs/local-tools.md#play-omaha-from-the-blinds).
+  See how a raise and call make a 12-chip pot, then play to the river.
 - Drop [river.ohh](examples/river.ohh) into **Review**.
   [Grade the river raise](docs/local-tools.md#grade-an-open-hand-history) with aces.
+  Why did a winning hand show an estimated loss?
+- In a live **Compact solver → Stock** run, [Save progress](docs/local-tools.md#save-live-progress)
+  lets you continue training on this Mac with the same app build.
 - [Inspect a live strategy](docs/local-tools.md#inspect-a-live-strategy) from
   turn to river, [refine it](docs/local-tools.md#refine-a-live-solve) or
   [compare a call across cards](docs/local-tools.md#compare-one-decision-across-cards).
@@ -109,7 +115,8 @@ diamonds and green clubs this session.
   [Inspect a flop](docs/local-tools.md#inspect-one-flop) to see how much
   it counts or [suggest boards](docs/local-tools.md#suggest-boards).
   [Save report…](docs/local-tools.md#continue-a-saved-flop-report) keeps your work.
-  Reopen it in **Saved reports** to **Continue pending** or **Retry misses**.
+  Reopen it to **Continue pending**, **Retry misses** or
+  [compare two saved reports](docs/local-tools.md#compare-two-saved-flop-reports).
 - [Price a knockout](docs/local-tools.md#price-a-knockout) in
   **Tools → Tournament ICM → Bounties**. How much pays out right away?
 - In [Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees),
@@ -139,7 +146,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.27.0, build 31).
+The script builds and verifies `target/WSolver.app` (0.28.0, build 32).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

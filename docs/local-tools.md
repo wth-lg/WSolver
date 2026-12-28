@@ -730,6 +730,38 @@ keeps the lower measured gap. Both commands use the time left from
 the original 60 seconds. Each attempt trains from scratch.
 **Run again** starts a new comparison.
 
+### Compare two saved flop reports
+
+1. Run the [Shove example](#browse-flops) to the end. Choose **Next**
+   twice for **OOP All-in 10**, then **Save report…**. Name it `First`
+   and press **Return**.
+2. Save any Study work you want to keep. Choose **Edit picks → Open**
+   beside `2c 3d 4h`. This replaces Study. Choose **Show setup** if needed.
+   In **Out of position · first**, change `AsAd,KhKc:0.5` to `AsAd,KhKc` to
+   give kings full weight.
+3. Choose **Library → Flop reports → Copy Study → Compare → Run comparison**.
+   Keep the same picks. Choose **Next** twice and save as `Second`.
+4. Choose **Edit picks → Saved reports → Reopen** beside `First` (A).
+   Choose **Compare saved report → Compare** beside `Second` (B).
+   Read **Call 10**. Check both inputs under **Ranges & rules**.
+
+Compare the same decision with matching pot, stacks and betting rules
+through the river.
+Only shared flops that reach this decision and meet both gap targets
+count. Four qualify here. Select a row to check its reach, gap or exclusion.
+
+- **Reached deals** weights each flop by its chance times the chance of
+  seeing the shove there, separately in each report. Calls rise from
+  0.820% to 1.149%. The change of **+0.329 percentage points** combines
+  +0.503 from changes in play on each flop and −0.174 from a different
+  mix of flops facing the shove.
+- **Each board once** gives every qualifying flop equal weight. Calls
+  average about 50% because two flops see near-certain calls but almost
+  no shoves. **B − A** is +0.214 points here.
+
+Changes use unrounded rates. They measure frequency. A small shift can
+reflect solver noise, especially on rare lines. The gap covers the whole game.
+
 ### Inspect one flop
 
 1. In the [Shove example](#browse-flops) at **OOP All-in 10**, choose
@@ -957,14 +989,15 @@ again with the grade hidden.
 3. Under **River ranges**, enter `KK,JJ` for **OOP · first** and `AA,QQ`
    for **IP · second**. These are assumptions about the hands each player
    could hold at the start of the river. Choose **Grade decision**.
-4. Check **Target met**. Scroll down the analysis panel if needed.
-   From the start of the river, the no-rake model values calling at
-   +2.037 bb and the recorded raise at −1.039 bb. The difference is
-   **3.076 bb** of estimated loss.
-   Other ranges can give a different answer.
-5. Choose **Results** to see what happened in the hand. You collected
-   $2.45 after rake and put in $1.25, for a net gain of $1.20.
-   Choose **Close** to return.
+4. Read **You raised to 7.5 bb** (EV −1.039 bb) and **Best · Call 2.5 bb**
+   (EV +2.037 bb). **Model EV loss** is the difference, **3.076 bb**.
+   These averages count from the start of the river without rake.
+   Changing the ranges can change the answer. **Target met** shows a
+   gap of 0.094% of the starting pot across the game. Treat a missed
+   target as provisional.
+5. Choose **Results**. In the recorded hand you collected $2.45 after
+   rake and put in $1.25. You won **$1.20** even though calling earned
+   more on average in the model. Choose **Close** to return.
 
 Review reads Open Hand History (OHH) 1.4.9 for two-player USD no-limit
 Hold’em cash with full blinds, one board and one pot. Use a wrapped
@@ -1749,7 +1782,8 @@ actions replace the previous answer and end its current drill.
    **End live** to release training memory and keep this result.
    Use **Save spot → Include solved results → Save solution** to keep
    the measured answer. [Reopen](#reopen-a-saved-solution) lets you study
-   it again. Further training starts fresh.
+   it again. To keep training after quitting, [save live progress](#save-live-progress)
+   before choosing **End live**.
 
 The total includes completed rounds. Keep or raise the limit, leaving
 room for another round. Use a positive target below the measured gap
@@ -1770,6 +1804,36 @@ Study can show a result only if a full measurement is available.
 Live mode needs room for the trainer and a separate result. The app
 can use more than **Est. peak**. Editing the setup, solving a new
 street in Study, replacing Study or quitting releases the trainer.
+
+### Save live progress
+
+1. Try step 1 of [Refine a live solve](#refine-a-live-solve) with **Stock**.
+   At the round limit, choose **Refine live → Save progress → Save on this Mac**.
+   Wait for **Progress saved**. This keeps one private checkpoint with
+   the setup, learned strategy and time left. Save again to keep later
+   rounds. **Replace save** permanently replaces the previous one.
+2. After quitting, use the same app build on this Mac. Choose **Study →
+   Solve settings → Saved progress**. Check the board, ranges and round.
+   **File** is the saved size on disk. **Live estimate** is solver memory
+   for reopening. Our queens save used 692 bytes and estimated 0.025 MiB
+   of memory. For a rough disk estimate before saving, look at **Learned
+   tables** under **Estimate** and allow extra space for the setup.
+   A large flop can use over 1 GiB on disk. Allow room for both files
+   during replacement.
+3. **Back** keeps your work. **Replace Study** closes the current result
+   and discards unsaved edits before loading, even if you cancel the load.
+   The file stays in place. Loading uses some of the remaining time.
+   Choose **Refine live** to continue the queens example from round 1.
+   For a paused save, choose **Resume**.
+4. To free the slot, choose **Saved progress → Delete progress… →
+   Delete permanently**. This leaves Study and saved solutions alone.
+
+**Save progress** appears while paused or in **Refine live** at round 1
+or a multiple of 10, with time left. Start with **Compact solver → Stock →
+Start live** from a full street setup without locks or rake. A regular
+**Solve spot** has no live trainer. To share a result, [export a saved
+solution](#export-a-saved-solution-on-mac). The `.wsol` contains the
+report and setup. Training from it starts fresh.
 
 ### Inspect a live strategy
 
@@ -1999,6 +2063,33 @@ Choose **Bet 100 → Raise to 400**. Calling adds 300 chips, making a
 900-chip pot with 50 behind per player. Our run ended at 160 rounds
 with a **1.1423%** gap, above the 0.1% goal. Treat the mix as provisional.
 
+### Play Omaha from the blinds
+
+Choose **Tools → Omaha → Explore streets → From blinds**. This heads-up
+cash game uses chips and takes no rake. The big blind (BB) starts with
+66 and posts 2. The button (BTN) starts with 60 and posts 1.
+
+- **Raise to 6 · Call** starts with 3 in the pot. BTN adds 5 to make it
+  8. BB calls 4. The pot is 12, with 60 behind for BB and 54 for BTN.
+- **Limp · Check** costs BTN 1 and BB nothing more. The pot is 4,
+  with 64 and 58 behind. The minimum opening bet stays 2 chips on
+  either line unless the bettor has less left.
+
+Keep the raise and `Kc Td 7h`. You supply both ranges as they reach
+the flop. A hand ending in `:0.5` gets half weight. Changing the opening
+doesn’t estimate a preflop strategy or adjust those weights. All four
+pairs of hands fit here, each with 41 possible turns and 40 rivers.
+
+Choose **Solve game**. The default menu lets BB check or bet the pot
+on each street, up to all-in. BTN checks back or chooses between folding and calling.
+There are no raises. Our run met the 0.1% goal in 64 rounds with a
+gap of 0.0815% of the starting pot.
+
+Choose **Play from here**. Press **1** to check on each street, then use
+**←** and **→** to review your choices. Payments and net values start
+at the flop. If you check through and lose, your net here is zero.
+You already paid 6 chips preflop.
+
 ### Refine a wider Omaha turn
 
 1. In **Tools → Omaha → Explore streets**, choose **Edit game →
@@ -2105,6 +2196,32 @@ The strategy is an estimate. **Gap** averages how much
 each player could gain per deal by playing the best response to the
 other player’s fixed strategy. At 12 bb it reads **0.00006 bb** for the
 whole game. Individual actions on rare lines can be less reliable.
+
+At the end of a line, the last player’s grid stays visible and read-only.
+**Before** shows the price they faced. **Paid** shows what they added.
+The mix and EV describe that decision. **Back** and **Start** stay in
+place. Try **Start → All-in 12 → Fold**. The button wins 1 bb net after
+the unmatched chips come back. Choose **Back → Call** for a 24 bb pot
+with nothing left to bet. Both lines end here.
+
+### Study a flop from a chart
+
+1. At **12 bb**, choose **Limp → Check → Study a flop**. This option
+   needs a line the model reaches with both players still in and chips
+   behind. Keep `2c 7d 9h` or enter three different cards.
+2. Before seeing the flop, the model takes this line on **21.9840%**
+   of deals. Given these three cards it takes it on **22.1415%**.
+   Both ranges use the full chart, weighted by each player’s moves
+   and filtered for the board. Here each has 1,176 hands. There are
+   1,271,256 pairs that share no cards. BB acts first.
+3. **Cancel** returns to the chart. If the estimate fits and Study is
+   idle, **Replace Study** clears unsaved Study work and ends live
+   analysis. It opens an editable Compact Stock draft. Use **Edit weights**
+   to inspect each range. **Solve spot** starts a separate calculation.
+
+Either player can open for half the pot on the flop (1 bb here), capped
+at the remaining stack. No raises are allowed. Turn and river check
+through. The chart keeps its original prices assuming no bets after preflop.
 
 ## Play a preflop table
 
@@ -2769,7 +2886,7 @@ completed sequence of seat and action pairs, and three specific cards.
 Both players must still have chips to bet. It returns weighted hands
 for each seat after earlier moves and card removal. Use them in a
 separate Compact study. The [preflop chart](#read-a-heads-up-chart)
-keeps its checkdown prices. This handoff is available only through Rust.
+keeps its checkdown prices. On Mac, choose [Study a flop](#study-a-flop-from-a-chart).
 
 ### Settle a preflop table
 
@@ -3212,7 +3329,8 @@ Use a full street start without rake, locks or root values. Keep the
 original spot and requested sharing mode with the stream. The navigation
 API supports round one and multiples of ten via
 `CompactSession::write_checkpoint` and `Tree::restore_compact_session`.
-Use trusted local storage. The Mac app has no checkpoint import.
+Use trusted local storage. The Mac app [reopens its own save](#save-live-progress)
+and has no import command for Rust checkpoint files.
 
 The [desktop estimate](#estimate-compact-memory) uses
 `postflop::Preflight::new` to plan the layout before allocating training
