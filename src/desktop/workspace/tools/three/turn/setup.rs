@@ -1,4 +1,4 @@
-use super::{Draft, Run, Turn, focus, repeating, view::note, workers};
+use super::{Draft, Run, Turn, focus, repeating, view::note};
 use crate::desktop::paint::*;
 use chop_solver::cards::parse_board;
 use eframe::egui::*;
@@ -48,7 +48,7 @@ impl Turn {
             let Some((draft, settings, run)) = self.previous.take() else {
                 return true;
             };
-            self.preview = workers::Preview::default();
+            self.preview = Default::default();
             self.draft = draft;
             self.settings = settings;
             self.run = Some(run);
@@ -112,20 +112,27 @@ impl Turn {
             self.draft = example;
             self.error = None;
             self.preview.clear();
-            focus(ui, "Start training");
+            self.preview.focus_start = true;
             ui.ctx().request_discard("Load turn example");
             return false;
         }
-        let ready = matches!(self.preview.result, Some(Ok(_)));
-        if button(
-            ui,
-            r.with_min_y(r.bottom() - 42.),
-            "Start training",
-            ready.then_some(MINT),
-        ) && !repeating(ui)
-            && ready
+        let start = r.with_min_y(r.bottom() - 42.);
+        if !matches!(self.preview.result, Some(Ok(_))) {
+            let message = if self.preview.result.is_none() {
+                "Checking setup…"
+            } else {
+                "Check your inputs or load an example."
+            };
+            note(ui, start, message, MUTED);
+            return false;
+        }
+        if std::mem::take(&mut self.preview.focus_start) {
+            focus(ui, "Start training");
+        }
+        if button(ui, start, "Start training", Some(MINT))
+            && !repeating(ui)
+            && let Some(Ok(plan)) = self.preview.result.take()
         {
-            let plan = self.preview.result.take().unwrap().unwrap();
             self.previous = None;
             let settings = self.settings;
             self.progress.store(0, Ordering::Relaxed);
@@ -163,6 +170,8 @@ impl Turn {
         }
         let hint = if self.previous.is_some() {
             "Back to result restores the previous turn. Start training replaces it."
+        } else if cards.len() == 4 && matches!(self.preview.result, Some(Err(_))) {
+            "Check the message below. If you hit a limit, try fewer hands or rounds."
         } else if cards.len() == 4 {
             "Start training to follow this turn onto a river. Back to solver keeps the original report."
         } else {
@@ -180,14 +189,10 @@ impl Turn {
         let b = cost.shrink(16.);
         let line = b.with_max_y(b.top() + 39.);
         let (summary, color) = match &self.preview.result {
-            Some(Ok(plan)) => (
-                format!(
-                    "{}   ·   {:.2} MiB of 128 MiB   ·   {} work units",
-                    workers::count(plan.workers),
-                    plan.quote.bytes as f64 / 1048576.,
-                    plan.quote.work
-                ),
-                MINT,
+            Some(Ok(plan)) => (plan.summary(), MINT),
+            Some(Err(_)) if cards.len() == 5 => (
+                "Remove the river card to train from this board.".into(),
+                TEXT,
             ),
             Some(Err(e)) if e.len() <= 155 => (e.clone(), CORAL),
             Some(Err(_)) => (
@@ -200,7 +205,7 @@ impl Turn {
         note(
             ui,
             b.with_min_y(line.bottom()),
-            "Estimate includes training and the final measurement. Auto uses up to 4 workers when each seat has at least 4 hands. This setting only affects Train turn.",
+            "The estimate covers training and the final measurement. Auto uses up to 4 workers if every seat has at least 4 hands. Only Train turn uses this setting.",
             MUTED,
         );
         let info = rect(r.left(), r.top() + 249., r.width(), 69.);
@@ -210,7 +215,7 @@ impl Turn {
             note(
                 ui,
                 info,
-                "Fixed rounds do not guarantee equilibrium. All three seats contest the starting pot. No raises, rake or prior side pots. Use one or two opening sizes per street. Bets at 95% of the effective stack or more go all-in.",
+                "All three seats contest the starting pot. No raises, rake or prior side pots. Use one or two bet sizes per street. Bets at 95% of the effective stack or more go all-in. Fixed rounds don’t guarantee equilibrium.",
                 TEXT,
             );
         }
