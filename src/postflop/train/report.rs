@@ -87,6 +87,19 @@ impl Trainer {
         })
     }
 
+    /// [Self::run_guarded] with the opening-street reports of [Self::run_with_reports].
+    /// Skipped checks publish nothing. At a deadline both seats' reports,
+    /// root policy and progress come from the same last full check.
+    pub fn run_guarded_with_reports(
+        mut self,
+        method: impl Into<Method>,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<ReportedOutcome, String> {
+        self.guarded = true;
+        self.run_with_reports(method, cancel, notify)
+    }
+
     /// Like [Self::run_raked], including starting-street strategies and
     /// after-rake action EVs from the same completed measurement.
     /// Uses the same memory budget and reach limits as [Self::run_with_reports].
