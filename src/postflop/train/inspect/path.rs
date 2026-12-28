@@ -1,4 +1,4 @@
-pub(super) mod river;
+pub(super) mod price;
 
 use super::{Action, COLUMNS, Decision, Fixed, Hand, Next, NodeKind, Position, Trainer, update};
 use crate::{
@@ -141,6 +141,35 @@ impl<'a> Path<'a> {
     }
 
     pub(super) fn deal(&mut self, card: Card, check: &impl Fn() -> Result<()>) -> Result<()> {
+        if let NodeKind::Chance { child, .. } = self.node()
+            && self.all_in(*child)
+        {
+            return Err("the live hand ended with a called all-in");
+        }
+        self.advance_card(card)?;
+        let ranges = self.trainer.layout.ranges();
+        // Existence is enough here. Only the requested position
+        // needs a full sum over legal pairs.
+        let [oop, ip] = ranges;
+        for (hand, &own) in oop.iter().zip(&self.reach[0]) {
+            check()?;
+            if own > 0.
+                && ip
+                    .iter()
+                    .zip(&self.reach[1])
+                    .any(|(other, &w)| w > 0. && !hand.overlaps(other))
+            {
+                return Ok(());
+            }
+        }
+
+        Err("dealt card has no reached private deal")
+    }
+
+    // Pricing also visits runouts after a called shove or a pure action
+    // with zero observed reach. Only a user-selected deal needs the
+    // positive public reach check in deal().
+    fn advance_card(&mut self, card: Card) -> Result<()> {
         let NodeKind::Chance {
             child,
             stride,
@@ -150,9 +179,6 @@ impl<'a> Path<'a> {
         else {
             return Err("no card can be dealt at this point in the live line");
         };
-        if self.all_in(*child) {
-            return Err("the live hand ended with a called all-in");
-        }
         if card >= 52 || self.board.contains(&card) {
             return Err("invalid or repeated live card");
         }
@@ -187,23 +213,9 @@ impl<'a> Path<'a> {
                 }
             }
         }
-        // Existence is enough here. Only the requested position
-        // needs a full sum over legal pairs.
-        let [oop, ip] = ranges;
-        for (hand, &own) in oop.iter().zip(&self.reach[0]) {
-            check()?;
-            if own > 0.
-                && ip
-                    .iter()
-                    .zip(&self.reach[1])
-                    .any(|(other, &w)| w > 0. && !hand.overlaps(other))
-            {
-                return Ok(());
-            }
-        }
-
-        Err("dealt card has no reached private deal")
+        Ok(())
     }
+
     // A called shove skips future betting entirely. Check-through streets
     // still have real decisions, even when their strategy span is empty.
     fn all_in(&self, child: usize) -> bool {

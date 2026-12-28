@@ -159,18 +159,29 @@ impl Editor {
         ui.painter().rect_filled(r, 12, WELL);
         let x = r.left() + 16.;
         let y = r.top();
-        heading(ui, pos2(x, y + 28.), "Pinned rules", 18., TEXT);
+        let width = r.width() - 32.;
+        let scale = self.scale();
+        heading(ui, pos2(x, y + 28.), "Pinned rules", 18. * scale, TEXT);
         if pinned.is_empty() {
-            paragraph(
+            note(
                 ui,
-                rect(x, y + 62., 276., 110.),
-                "Choose a hand on the right and use it as a draft. Set its mix, then pin the rule here.",
+                rect(x, y + 62., width, 152.),
+                "Choose a hand on the right and select Use as draft. Set a mix and choose Pin rule to solve several rules together.",
+                15. * scale,
                 MUTED,
             );
             return None;
         }
-        let clear = button(ui, rect(x + 180., y + 11., 96., 34.), "Clear all", None);
-        let mut list = ui.new_child(UiBuilder::new().max_rect(rect(x, y + 60., 276., 302.)));
+        let clear = control(
+            ui,
+            rect(x + width - 108., y + 11., 108., 34.),
+            "Clear all",
+            None,
+            scale,
+        );
+        let mut list =
+            ui.new_child(UiBuilder::new().max_rect(rect(x, y + 60., width, r.height() - 202.)));
+        list.style_mut().override_font_id = Some(FontId::proportional(14. * scale));
         let mut remove = None;
         let scroll = ScrollArea::vertical()
             .id_salt(("pins", pinned.len()))
@@ -199,14 +210,15 @@ impl Editor {
             ui.ctx().request_discard("Update pins");
             return None;
         }
-        paragraph(
+        note(
             ui,
-            rect(x, y + 378., 276., 42.),
+            rect(x, r.bottom() - 132., width, 62.),
             if scroll.content_size.y > scroll.inner_rect.height() {
                 "Scroll to review all pinned rules. Amounts in bb. Draft excluded."
             } else {
                 "The solve uses only pinned rules. Bet and call amounts are in bb."
             },
+            14. * scale,
             MUTED,
         );
         let title = if pinned.len() == 1 {
@@ -214,7 +226,7 @@ impl Editor {
         } else {
             format!("Solve {} rules", pinned.len())
         };
-        self.solve_button(ui, rect(x, y + 430., 276., 44.), busy, &title)
+        self.solve_button(ui, rect(x, r.bottom() - 60., width, 44.), busy, &title)
             .then(|| pinned.iter().map(|rule| rule.lock(study)).collect())
     }
 }

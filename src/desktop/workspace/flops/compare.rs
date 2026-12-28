@@ -6,7 +6,10 @@ mod table;
 
 use super::{Data, details, list::percent, saved::Dialog};
 use crate::desktop::store::reports::{Grouping, Header, INVALID};
-use crate::desktop::{model::Setup, paint::*};
+use crate::desktop::{
+    model::{Setup, chips, display_chips},
+    paint::*,
+};
 use eframe::egui::*;
 use groups::Results;
 use std::{
@@ -19,7 +22,7 @@ use std::{
     time::Duration,
 };
 use wsolver::{
-    navigation::{Kind, Next, Tree},
+    navigation::{Action, Kind, Next, Tree},
     reports::flops::strategy::{archive, drill},
 };
 
@@ -148,9 +151,36 @@ impl Job {
 #[derive(Default, Clone)]
 struct Line {
     title: String,
-    exact: String,
     paid: [f32; 2],
-    actions: Vec<(String, Color32)>,
+    actor: String,
+    receipt: String,
+    actions: Vec<Move>,
+}
+
+#[derive(Clone)]
+struct Move {
+    name: String,
+    color: Color32,
+    payment: String,
+}
+
+// All native amounts include prior payments, even on a fold. Only smooth
+// arithmetic roundoff when subtracting, never an explicit opening size.
+fn payment(a: Action, paid: f32) -> String {
+    if paid == 0. {
+        chips(a.amount)
+    } else {
+        display_chips(a.amount - paid)
+    }
+}
+
+fn move_name(a: Action, paid: f32) -> String {
+    match a.kind {
+        Kind::Raise => format!("Raise to {}", chips(a.amount)),
+        Kind::AllIn if paid > 0. => format!("All-in to {}", chips(a.amount)),
+        Kind::Call => format!("Call {}", payment(a, paid)),
+        _ => action(&a, 0).0,
+    }
 }
 
 // Display labels follow native node and column order. Only exact tree keys go to the solver.
@@ -186,38 +216,49 @@ impl View {
     pub fn new(tree: &Tree) -> Self {
         let mut lines = vec![Line::default(); tree.decisions().len()];
         lines[0].title = "Flop start".into();
-        lines[0].exact = lines[0].title.clone();
+        let spot = tree.spot();
         for d in tree.decisions() {
+            let p = d.player;
+            let paid = lines[d.index].paid;
+            let seat = SEAT[p];
+            let position = ["Out of position", "In position"][p];
+            let pot = spot.pot + paid[0] + paid[1];
+            let call = d.choices.iter().find(|c| c.action.kind == Kind::Call);
+            let price = match call {
+                Some(c) => {
+                    let due = c.action.amount - paid[p];
+                    format!(
+                        "{} bb to call   ·   {} bb after calling",
+                        payment(c.action, paid[p]),
+                        display_chips(pot + due)
+                    )
+                }
+                None => "Free check".into(),
+            };
+            lines[d.index].actor = format!("{position} to act  ·  {seat}");
+            lines[d.index].receipt = format!(
+                "{seat} paid {} bb   ·   {} bb behind   ·   Pot {} bb   ·   {price}",
+                chips(paid[p]),
+                display_chips(spot.stack - paid[p]),
+                display_chips(pot)
+            );
             for c in &d.choices {
-                let mut a = c.action;
-                // Like Study, show the chips still owed on a call. Native amounts are street totals.
-                if a.kind == Kind::Call {
-                    a.amount -= lines[d.index].paid[d.player];
-                }
-                let (name, color) = study_action(&a, c.column);
+                let name = move_name(c.action, paid[p]);
                 if let Next::Decision(next) = c.next {
-                    let previous = &lines[d.index];
-                    let step = |prefix: &str, label: &str| {
-                        let seat = SEAT[d.player];
-                        if d.index == 0 {
-                            format!("{seat} {label}")
-                        } else {
-                            format!("{prefix}  ›  {seat} {label}")
-                        }
+                    let title = if d.index == 0 {
+                        format!("{seat} {name}")
+                    } else {
+                        format!("{}  ›  {seat} {name}", lines[d.index].title)
                     };
-                    let mut paid = previous.paid;
-                    paid[d.player] = c.action.amount;
-                    lines[next] = Line {
-                        paid,
-                        title: step(&previous.title, &name),
-                        exact: step(
-                            &previous.exact,
-                            &inspect::move_name(c.action, previous.paid[d.player]),
-                        ),
-                        actions: Vec::new(),
-                    };
+                    lines[next].title = title;
+                    lines[next].paid = paid;
+                    lines[next].paid[p] = c.action.amount;
                 }
-                lines[d.index].actions.push((name, color));
+                lines[d.index].actions.push(Move {
+                    name,
+                    color: action(&c.action, c.column).1,
+                    payment: format!("Pay {} bb now", payment(c.action, paid[p])),
+                });
             }
         }
         Self {
@@ -245,7 +286,10 @@ fn decision(ui: &Ui, r: Rect, v: &mut View) {
         WidgetInfo::labeled(
             Role::Button,
             b.enabled(),
-            format!("Decision · {}", v.lines[v.decision].title),
+            format!(
+                "Decision · {} · {}",
+                v.lines[v.decision].actor, v.lines[v.decision].title
+            ),
         )
     });
     ui.painter().rect_filled(r, 8, WELL);
@@ -310,6 +354,7 @@ pub(super) fn show(
             &data.method,
         ) {
             results.practice = None;
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Practice line")));
             ui.ctx().request_discard("Return to flop report");
         }
         return None;
@@ -411,9 +456,9 @@ pub(super) fn show(
         TEXT,
     );
     let node = &data.tree.decisions()[v.decision];
-    let actor = ["Out of position", "In position"][node.player];
-    let seat = pos2(top.right() - 185., q.y);
-    heading(ui, seat, format!("{actor} to act"), 17., MINT);
+    let actor = &v.lines[v.decision].actor;
+    let seat = pos2(top.right() - 209., q.y);
+    heading(ui, seat, actor, 14., MINT);
     let run = if complete {
         rect(end - 220., p.y - 10., 92., 38.)
     } else {
@@ -458,10 +503,13 @@ pub(super) fn show(
         let at = q + vec2((top.width() - 32.) * i as f32 / 3., 41.);
         label(ui, at, name, 14., MUTED);
         let text = value.map_or_else(|| "—".into(), percent);
-        heading(ui, at + vec2(128., 0.), text, 17., TEXT);
+        heading(ui, at + vec2(128., 0.), &text, 17., TEXT);
+        readout(ui, rect(at.x, at.y - 12., 292., 24.), name, || {
+            format!("{name}. {text} of all deals.")
+        });
     }
     let note = if complete {
-        "EV since flop start. Weight = chance × reach. Press I for rows, then Tab and Enter."
+        "Shares of all deals. Only complete flops add chance × reach.    I for rows, Tab, Enter."
     } else {
         "Run a comparison to inspect individual flops without changing Study."
     };
@@ -473,10 +521,16 @@ pub(super) fn show(
         } else {
             format!("{elapsed:.2} s")
         };
+        readout(
+            ui,
+            rect(q.x, q.y + 56., top.width() - 186., 26.),
+            "weight basis",
+            || format!("{note} Original solve time {time}"),
+        );
         right(
             ui,
             pos2(top.right() - 164., q.y + 69.),
-            format!("Elapsed  ·  {time}"),
+            format!("Original solve time  ·  {time}"),
             14.,
             MINT,
         );
