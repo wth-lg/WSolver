@@ -67,11 +67,7 @@ impl Draft {
         }
     }
 
-    pub fn solve(
-        self,
-        cancel: &AtomicBool,
-        record: impl FnMut(Progress) + Send,
-    ) -> Result<Game, String> {
+    pub fn request(&self) -> Result<Request<'_>, String> {
         let options = Options {
             threads: self
                 .threads
@@ -96,14 +92,39 @@ impl Draft {
             bets.push(pct);
         }
         let fractions: Vec<_> = bets.iter().map(|n| n / 100.).collect();
-        let spot = Spot {
-            board: &self.board,
-            ranges: self.ranges.each_ref().map(String::as_str),
+        if !(1..=64).contains(&options.threads) {
+            return Err("Choose 1 to 64 threads.".into());
+        }
+        if !(1..=100_000).contains(&options.max_iterations) {
+            return Err("Choose 1 to 100,000 rounds.".into());
+        }
+        if !(0.0..=100.).contains(&options.target_pct) {
+            return Err("Choose a target gap between 0 and 100% of the pot.".into());
+        }
+        Ok(Request {
+            draft: self,
+            options,
             pot,
             stack,
-            bet_fractions: &fractions,
-            ip_only: self.ip_only,
-        };
+            bets,
+            fractions,
+        })
+    }
+
+    pub fn solve(
+        self,
+        cancel: &AtomicBool,
+        record: impl FnMut(Progress) + Send,
+    ) -> Result<Game, String> {
+        let request = self.request()?;
+        let Request {
+            pot,
+            stack,
+            options,
+            ref bets,
+            ..
+        } = request;
+        let spot = request.spot();
         let start = Instant::now();
         let control = Control {
             schedule: self.schedule,
@@ -167,6 +188,28 @@ impl Draft {
             result,
             elapsed,
         })
+    }
+}
+
+pub(super) struct Request<'a> {
+    draft: &'a Draft,
+    pub options: Options,
+    pot: f64,
+    stack: f64,
+    bets: Vec<f64>,
+    fractions: Vec<f64>,
+}
+
+impl Request<'_> {
+    pub fn spot(&self) -> Spot<'_> {
+        Spot {
+            board: &self.draft.board,
+            ranges: self.draft.ranges.each_ref().map(String::as_str),
+            pot: self.pot,
+            stack: self.stack,
+            bet_fractions: &self.fractions,
+            ip_only: self.draft.ip_only,
+        }
     }
 }
 

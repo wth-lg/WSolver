@@ -199,15 +199,8 @@ fn prepare(spot: Spot<'_>) -> Result<Deal, String> {
         .map_err(|_| "expected five river board cards")?;
     let dead = mask(&board);
     let mut blocked = Vec::new();
-    let mut read = |text: &str| -> Result<Vec<Combo>, String> {
-        let mut hands = range::live(text, dead, &mut blocked)?;
-        if text.contains('*') {
-            hands.sort_unstable_by_key(|h| h.cards);
-        }
-        Ok(hands)
-    };
-    let left = read(a)?;
-    let right = read(b)?;
+    let left = range::live(a, dead, &mut blocked).map_err(|e| format!("OOP hands · {e}"))?;
+    let right = range::live(b, dead, &mut blocked).map_err(|e| format!("IP hands · {e}"))?;
     if left.is_empty() || right.is_empty() {
         return Err("no legal pair of hands on this board".into());
     }
@@ -339,7 +332,7 @@ pub fn solve_controlled(
     }
     let amounts = sizes(spot)?;
     let bets: Vec<_> = amounts.iter().map(|x| x / spot.pot).collect();
-    let deal = prepare(spot)?;
+    let mut deal = prepare(spot)?;
     let plan = deal.plan(bets.len(), spot.ip_only, options.max_iterations);
     if options.max_iterations > plan.max_iterations {
         return Err(format!(
@@ -352,6 +345,11 @@ pub fn solve_controlled(
     pool.install(|| {
         if cancelled() {
             return Ok(None);
+        }
+        for (text, side) in spot.ranges.into_iter().zip(&mut deal.hands) {
+            if text.contains('*') {
+                side.sort_unstable_by_key(|h| h.cards);
+            }
         }
         let mut ranked = ranks::both(&deal.board, deal.hands.each_ref().map(Vec::as_slice));
         if wide {
