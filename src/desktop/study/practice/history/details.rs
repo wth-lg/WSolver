@@ -71,6 +71,14 @@ fn units(amount: f32) -> &'static str {
 }
 
 impl Choice {
+    fn label(&self) -> String {
+        let mut name = move_label(&self.action, 0).0;
+        if !matches!(self.action.kind, Kind::Check | Kind::Fold) {
+            name.push_str(" bb");
+        }
+        name
+    }
+
     fn spoken_action(&self) -> String {
         let name = move_label(&self.action, 0).0;
         let unit = units(self.action.amount);
@@ -129,12 +137,25 @@ impl Snapshot {
             other => other.label(),
         };
         let y = r.top() + 12.;
-        heading(ui, pos2(r.left(), y), verdict, 18., color);
         let choice = &self.choices[self.chosen];
         let loss = bb(choice.loss.into());
-        announce(ui, r.with_max_y(y + 15.), "answer", || {
+        let locks = if self.locked { "  ·  With locks" } else { "" };
+        heading(
+            ui,
+            pos2(r.left(), y),
+            format!("You chose {}  ·  {verdict}{locks}", choice.label()),
+            18.,
+            color,
+        );
+        let reason = self.comparison(grade);
+        let text = ui
+            .painter()
+            .layout(reason.clone(), FontId::proportional(15.), TEXT, r.width());
+        let bottom = y + 17. + text.size().y;
+        ui.painter().galley(pos2(r.left(), y + 17.), text, TEXT);
+        announce(ui, r.with_max_y(bottom), "answer", || {
             format!(
-                "You chose {}. {verdict}. EV loss {loss} {}. Press R to review this answer.",
+                "You chose {}. {verdict}{locks}. Estimated EV loss {loss} {}. {reason} Press R to review this answer.",
                 choice.spoken_action(),
                 units(choice.loss)
             )
@@ -142,14 +163,19 @@ impl Snapshot {
         right(
             ui,
             pos2(r.right(), y),
-            format!("EV loss  {loss} bb"),
+            format!("Estimated EV loss  {loss} bb"),
             17.,
             TEXT,
         );
-        self.table(ui, r.with_min_y(y + 15.).with_max_y(r.bottom() - 44.), None);
+        self.table(
+            ui,
+            r.with_min_y(bottom + 6.).with_max_y(r.bottom() - 44.),
+            grade,
+            false,
+        );
         let reach = line_reach(self.line_probability).replace("   ", "\n");
         ui.painter().text(
-            pos2(r.left() + 188., r.bottom() - 18.),
+            pos2(r.left(), r.bottom() - 18.),
             Align2::LEFT_CENTER,
             &reach,
             fit(ui, &reach, 14., r.width() - 470.),
@@ -157,8 +183,7 @@ impl Snapshot {
         );
     }
 
-    fn table(&self, ui: &Ui, r: Rect, review: Option<Grade>) -> f32 {
-        let detailed = review.is_some();
+    fn table(&self, ui: &Ui, r: Rect, grade: Grade, detailed: bool) -> f32 {
         let start = r.left() + 12.;
         let end = r.right() - 12.;
         let ev = if detailed { end - 130. } else { end };
@@ -177,24 +202,16 @@ impl Snapshot {
             14.,
             MUTED,
         );
-        right(
-            ui,
-            pos2(ev, y),
-            if detailed { "Net EV · bb" } else { "EV · bb" },
-            14.,
-            MUTED,
-        );
+        right(ui, pos2(ev, y), "Net EV · bb", 14., MUTED);
         if detailed {
             right(ui, pos2(end, y), "Loss vs best · bb", 14., MUTED);
         }
         let tied = self.choices.iter().filter(|c| c.loss == 0.).count() > 1;
-        let best = match (review, tied) {
-            (Some(Grade::Missed), true) => "Tied highest estimate",
-            (Some(Grade::Missed), false) => "Highest estimate",
-            (Some(_), true) => "Tied best EV",
-            (Some(_), false) => "Best EV",
-            (None, true) => "Tied for highest EV",
-            (None, false) => "Highest measured EV",
+        let best = match (grade, tied) {
+            (Grade::Missed, true) => "Tied highest estimate",
+            (Grade::Missed, false) => "Highest estimate",
+            (_, true) => "Tied best EV",
+            (_, false) => "Best EV",
         };
         let top = r.top() + if detailed { 28. } else { 21. };
         let height = if detailed {
@@ -236,18 +253,16 @@ impl Snapshot {
             }
             let (name, color) = move_label(&c.action, i);
             let mut value = bb(c.ev.into());
-            if detailed {
-                // Keep different returns distinct even when both round to the same label.
-                if self
-                    .choices
-                    .iter()
-                    .any(|other| other.ev != c.ev && bb(other.ev.into()) == value)
-                {
-                    value = c.ev.to_string();
-                }
-                if c.ev > 0. {
-                    value.insert(0, '+');
-                }
+            // Keep different returns distinct even when both round to the same label.
+            if self
+                .choices
+                .iter()
+                .any(|other| other.ev != c.ev && bb(other.ev.into()) == value)
+            {
+                value = c.ev.to_string();
+            }
+            if c.ev > 0. {
+                value.insert(0, '+');
             }
             let frequency = if detailed {
                 grid::percent(c.frequency.into())

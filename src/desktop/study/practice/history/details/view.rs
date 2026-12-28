@@ -76,7 +76,7 @@ impl Snapshot {
                 if wide { width - 443. } else { width },
                 0.,
             );
-            let bottom = self.table(ui, table, Some(answer.grade));
+            let bottom = self.table(ui, table, answer.grade, true);
             let notes = if wide {
                 pos2(table.right() + 24., table.top())
             } else {
@@ -102,13 +102,9 @@ impl Snapshot {
             other => other.label(),
         };
         let choice = &self.choices[self.chosen];
-        let mut name = move_label(&choice.action, self.chosen).0;
-        if !matches!(choice.action.kind, Kind::Check | Kind::Fold) {
-            name.push_str(" bb");
-        }
         let loss = bb(choice.loss.into());
         for (i, (title, value, color)) in [
-            ("Your choice", name, TEXT),
+            ("Your choice", choice.label(), TEXT),
             ("Grade", verdict.to_owned(), ink),
             ("Estimated loss", format!("{loss} bb"), TEXT),
         ]

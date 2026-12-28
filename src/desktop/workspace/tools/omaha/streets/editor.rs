@@ -32,6 +32,15 @@ impl Draft {
         let mut form_ui = ui.new_child(UiBuilder::new().max_rect(form).id_salt("Omaha fields"));
         if progress.is_some() {
             form_ui.disable();
+        } else if let Some(opening) = self.opening {
+            ui.memory_mut(|m| {
+                if ["From blinds", "Edit game"]
+                    .iter()
+                    .any(|s| m.has_focus(ui.make_persistent_id(s)))
+                {
+                    m.request_focus(form_ui.make_persistent_id(opening.title()));
+                }
+            });
         }
         let mut changed = self.cards(&mut form_ui, left.shrink(18.));
         changed |= self.betting(&mut form_ui, right.shrink(18.));
@@ -99,18 +108,21 @@ impl Draft {
         match self.spot() {
             Ok((spot, _)) if submit => return Command::Solve(Box::new(spot)),
             Ok((spot, nodes)) => {
-                heading(
-                    ui,
-                    status.min + vec2(0., 10.),
-                    format!(
-                        "{:?}   ·   {}   ·   {nodes} nodes   ·   {}",
-                        spot.game.start,
-                        spot.lesson,
-                        spot.counts()
-                    ),
-                    15.,
-                    MINT,
+                let quote = format!(
+                    "{:?}   ·   {}   ·   {nodes} nodes   ·   {}",
+                    spot.game.start,
+                    spot.lesson,
+                    spot.counts()
                 );
+                heading(ui, status.min + vec2(0., 10.), &quote, 15., MINT);
+                if self.opening.is_some() {
+                    readout(
+                        ui,
+                        status.with_max_y(status.top() + 20.),
+                        "deal quote",
+                        || quote.clone(),
+                    );
+                }
                 let limits = if spot.extended {
                     "500M work cap · 15 s soft training limit"
                 } else {
@@ -122,16 +134,18 @@ impl Draft {
                 label(ui, status.min + vec2(0., 30.), &note, 14., TEXT);
                 readout(ui, status, "solve limits", || note.clone());
             }
-            Err(msg) => paragraph(ui, status, msg, GOLD),
+            Err(msg) => {
+                paragraph(ui, status, &msg, GOLD);
+                if self.opening.is_some() {
+                    super::announce(ui, status, || msg.clone());
+                }
+            }
         }
         Command::Stay
     }
 
-    fn cards(&mut self, ui: &mut Ui, r: Rect) -> bool {
-        let x = r.left();
-        let p = |y: f32| pos2(x, r.top() + y);
-        let w = r.width();
-        let extra = (r.height() - 436.).clamp(0., 300.);
+    fn examples(&mut self, ui: &mut Ui, r: Rect) -> bool {
+        let p = |y: f32| pos2(r.left(), r.top() + y);
         heading(ui, p(16.), "Edit game", 21., TEXT);
         let training = self.training;
         let mut changed = false;
@@ -163,37 +177,63 @@ impl Draft {
                 changed = true;
             }
         }
-        let y = r.top() + 80. + extra * 0.15;
-        label(ui, pos2(x, y), "Board  ·  3 to 5 cards", 14., TEXT);
+        changed
+    }
+
+    fn cards(&mut self, ui: &mut Ui, r: Rect) -> bool {
+        let x = r.left();
+        let w = r.width();
+        let extra = (r.height() - 436.).clamp(0., 300.);
+        let linked = self.opening.is_some();
+        let mut changed = if let Some(opening) = &mut self.opening {
+            opening.edit(ui, r)
+        } else {
+            self.examples(ui, r)
+        };
+        let y = r.top() + 153. + extra * 0.3;
+        let board_y = if linked {
+            y
+        } else {
+            r.top() + 80. + extra * 0.15
+        };
+        let board_label = if linked {
+            "Flop  ·  3 cards"
+        } else {
+            "Board  ·  3 to 5 cards"
+        };
+        label(ui, pos2(x, board_y), board_label, 14., TEXT);
         changed |= fields::input(
             ui,
-            rect(x, y + 14., w - 225., 34.),
+            rect(x, board_y + 14., w - 225., 34.),
             "board",
             &mut self.board,
             false,
         );
         if let Ok(board) = self.board() {
-            super::cards(ui, pos2(r.right() - 208., y), 36., &board, &[]);
+            super::cards(ui, pos2(r.right() - 208., board_y), 36., &board, &[]);
         }
-        let y = y + 73. + extra * 0.15;
-        let col = (w - 20.) / 3.;
-        let [a, b] = &mut self.stacks;
-        for (i, (title, value)) in [
-            ("Pot (chips)", &mut self.pot),
-            ("OOP stack", a),
-            ("IP stack", b),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = x + i as f32 * (col + 10.);
-            label(ui, pos2(x, y), title, 14., TEXT);
-            changed |= fields::input(ui, rect(x, y + 14., col, 34.), title, value, false);
-        }
-        for (i, name) in ["OOP  ·  Acts first", "IP  ·  Acts second"]
+        if !linked {
+            let col = (w - 20.) / 3.;
+            let [a, b] = &mut self.stacks;
+            for (i, (title, value)) in [
+                ("Pot (chips)", &mut self.pot),
+                ("OOP stack", a),
+                ("IP stack", b),
+            ]
             .into_iter()
             .enumerate()
-        {
+            {
+                let x = x + i as f32 * (col + 10.);
+                label(ui, pos2(x, y), title, 14., TEXT);
+                changed |= fields::input(ui, rect(x, y + 14., col, 34.), title, value, false);
+            }
+        }
+        let seats = if linked {
+            ["BB · OOP · Acts first", "BTN · IP · Acts second"]
+        } else {
+            ["OOP  ·  Acts first", "IP  ·  Acts second"]
+        };
+        for (i, name) in seats.into_iter().enumerate() {
             let height = 54. + extra * 0.23;
             let top = y + 68. + i as f32 * (height + 33.);
             label(ui, pos2(x, top), name, 14., TEXT);
@@ -219,7 +259,11 @@ impl Draft {
         paragraph(
             ui,
             r.with_min_y(y + 230. + extra * 0.46),
-            "Paste 1–64 hands per seat, like QhQdJh3s:0.5, AsAh8c7c. Use commas and scroll for longer lists. Weights must be above 0 and at most 1. The default is 1.",
+            if linked {
+                "Use weights for hands that reached this flop. Only postflop play is solved. Separate hands with commas. Add :0.5 for half weight or leave it off for full weight."
+            } else {
+                "Paste 1–64 hands per seat, like QhQdJh3s:0.5, AsAh8c7c. Use commas and scroll for longer lists. Weights must be above 0 and at most 1. The default is 1."
+            },
             MUTED,
         );
         changed
