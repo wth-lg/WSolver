@@ -1,10 +1,12 @@
-//! Build the HU20 v1 shelf offline, publishing only target-qualified, reopened results.
+//! Build cash studies offline, publishing only target-qualified, reopened results.
 //! Set WSOLVER_CASH_DIR to a fresh empty directory on the Mac, then run
 //! cargo test --offline --locked --release --bin wsolver -- --ignored --exact desktop::library::cash_build::generate --nocapture
 //! Select an index row by id and pass its <id>.json Setup and <id>.sol bytes to Setup::restore.
+//! For the 100 bb flops use desktop::library::cash_build::deep::generate instead.
 //! Later streets are separate solves conditioned on the listed parent actions.
 
 mod chart;
+mod deep;
 
 use super::Setup;
 use crate::desktop::model::Study;
@@ -27,14 +29,26 @@ fn publish_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[test]
 #[ignore = "offline Library build, requires WSOLVER_CASH_DIR and a dedicated solve budget"]
 fn generate() -> Result<(), Error> {
+    publish("hu20", hu20)
+}
+
+fn publish(name: &str, build: fn(&Path) -> Result<Value, Error>) -> Result<(), Error> {
     let dest = fs::canonicalize(env::var("WSOLVER_CASH_DIR")?)?;
     if fs::read_dir(&dest)?.next().is_some() {
         return Err("choose an empty output directory".into());
     }
     // Stage beside the destination. A failed solve leaves the empty directory usable.
-    let stage = dest.with_file_name(format!(".hu20-{}", std::process::id()));
+    let stage = dest.with_file_name(format!(".{name}-{}", std::process::id()));
     fs::create_dir(&stage)?;
     fs::set_permissions(&stage, fs::metadata(&dest)?.permissions())?;
+    let index = serde_json::to_vec_pretty(&build(&stage)?)?;
+    assert!(index.len() <= 256 << 10);
+    publish_file(&stage.join("index.json"), &index)?;
+    fs::rename(stage, dest)?;
+    Ok(())
+}
+
+fn hu20(stage: &Path) -> Result<Value, Error> {
     let (chart, openings) = chart::build()?;
     let chart = serde_json::to_vec(&chart)?;
     assert!(chart.len() <= SLOT);
@@ -47,7 +61,7 @@ fn generate() -> Result<(), Error> {
         source,
     } in openings
     {
-        let mut study = save(&stage, &mut rows, &id, &setup, source)?;
+        let mut study = save(stage, &mut rows, &id, &setup, source)?;
         let route: [(&[&str], &str); 2] = match id.as_str() {
             "raise-as7d2c" => [
                 (&["bet:2.5", "call"], "4h"),
@@ -62,19 +76,15 @@ fn generate() -> Result<(), Error> {
             setup = setup.next_street(&study, &line, parse_card(card)?)?;
             setup.threads = if study.board.len() == 3 { "4" } else { "1" }.into();
             id.push_str(&format!("-{}", card.to_lowercase()));
-            study = save(&stage, &mut rows, &id, &setup, source)?;
+            study = save(stage, &mut rows, &id, &setup, source)?;
         }
     }
     assert_eq!(rows.len(), 12);
-    let index = serde_json::to_vec_pretty(&json!({
+    Ok(json!({
         "version":1, "collection":"hu20", "wsolver":env!("CARGO_PKG_VERSION"),
         "chart_bytes":chart.len(), "units":"bb", "postflop_seats":["BB","BTN"],
         "method":"Compact Stock", "storage":"physical f32", "items":rows,
-    }))?;
-    assert!(index.len() <= 256 << 10);
-    publish_file(&stage.join("index.json"), &index)?;
-    fs::rename(stage, dest)?;
-    Ok(())
+    }))
 }
 
 fn save(
@@ -106,6 +116,9 @@ fn save(
     let open = start.elapsed();
     assert!(saved == *setup && study.reopened && study.entry == 0);
     assert!(study.solved.compact_snapshot()? == data);
+    assert!(
+        serde_json::to_vec(study.solved.solution())? == serde_json::to_vec(live.solved.solution())?
+    );
     let Method::Compact(info) = study.solved.method() else {
         unreachable!()
     };
