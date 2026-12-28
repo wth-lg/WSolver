@@ -1,6 +1,7 @@
 mod game;
 mod lesson;
 mod report;
+mod turn;
 mod worker;
 
 use crate::desktop::{fields, paint::*};
@@ -13,6 +14,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 #[derive(Default)]
 pub(super) struct Three {
     lesson: lesson::Lesson,
+    turn: Option<turn::Turn>,
     draft: Draft,
     screen: Screen,
     job: Option<Receiver<Result<Game, String>>>,
@@ -29,13 +31,15 @@ enum Screen {
 }
 
 impl Draft {
-    fn edit(&mut self, ui: &mut Ui, r: Rect) -> Result<bool, String> {
-        if button(
-            ui,
-            rect(r.right() - 92., r.top(), 92., 29.),
-            "Example",
-            None,
-        ) {
+    fn edit(&mut self, ui: &mut Ui, r: Rect, training: bool) -> Result<bool, String> {
+        if !training
+            && button(
+                ui,
+                rect(r.right() - 92., r.top(), 92., 29.),
+                "Example",
+                None,
+            )
+        {
             *self = Self::default();
             ui.ctx().request_discard("Restore three-player example");
             return Ok(true);
@@ -58,7 +62,11 @@ impl Draft {
         let mut y = r.top() + 53.;
         field(
             rect(x, y, r.width() - stack - 10., 30.),
-            "Board  ·  4 or 5 cards",
+            if training {
+                "Turn  ·  4 cards"
+            } else {
+                "Board  ·  4 or 5 cards"
+            },
             &mut self.board,
             false,
         );
@@ -87,7 +95,7 @@ impl Draft {
             y += 64. + 2. * extra;
         }
         let half = (r.width() - 10.) / 2.;
-        let turn = parse_board(&self.board).is_ok_and(|cards| cards.len() == 4);
+        let turn = training || parse_board(&self.board).is_ok_and(|cards| cards.len() == 4);
         if turn {
             field(
                 rect(x, y, half, 30.),
@@ -107,6 +115,9 @@ impl Draft {
             &mut self.river,
             false,
         );
+        if training {
+            return error.map_or(Ok(changed), Err);
+        }
         for ((a, left), (b, right)) in [
             (
                 ("Mean target (% pot)", &mut self.target),
@@ -172,6 +183,14 @@ impl Three {
             return;
         }
         let form = body.with_max_x(body.left() + (body.width() * 0.286).clamp(286., 352.));
+        if let Some(turn) = &mut self.turn {
+            if turn.show(ui, body, form, gap) {
+                self.turn = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(turn::TITLE)));
+                ui.ctx().request_discard("Return to three-way");
+            }
+            return;
+        }
         panel(ui, form);
         let inner = form.shrink(14.);
         if button(
@@ -184,7 +203,7 @@ impl Three {
             self.lesson.open(ui);
             return;
         }
-        match self.draft.edit(ui, inner) {
+        match self.draft.edit(ui, inner, false) {
             Err(e) => self.screen = Screen::Error(e),
             Ok(true) => self.screen = Screen::Edited,
             Ok(false) => {}
@@ -198,8 +217,23 @@ impl Three {
             };
             ui.painter()
                 .text(run.center(), Align2::CENTER_CENTER, text, bold(15.), MINT);
+        } else if button(
+            ui,
+            run.with_min_x(run.right() - 109.),
+            turn::TITLE,
+            Some(BLUE),
+        ) && !lesson::repeating(ui)
+        {
+            self.turn = Some(turn::Turn::new(self.draft.clone()));
+            ui.ctx().request_discard("Open turn training");
+            return;
         } else if matches!(self.screen, Screen::First)
-            || button(ui, run, "Solve three-way", Some(MINT))
+            || button(
+                ui,
+                run.with_max_x(run.right() - 117.),
+                "Solve three-way",
+                Some(MINT),
+            )
         {
             self.start(ui.ctx().clone());
             ui.ctx().request_discard("Start three-way solve");
