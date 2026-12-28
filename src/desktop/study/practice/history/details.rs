@@ -60,6 +60,16 @@ fn compact(method: &Method) -> Option<Compact> {
     })
 }
 
+impl Choice {
+    fn spoken_action(&self) -> String {
+        let mut name = move_label(&self.action, 0).0;
+        if self.action.amount > 0. {
+            name.push_str(" big blinds");
+        }
+        name
+    }
+}
+
 impl Snapshot {
     pub(super) fn new(study: &Study, index: usize, hand: &Hand, chosen: usize) -> Self {
         let node = &study.decisions[index];
@@ -108,7 +118,14 @@ impl Snapshot {
         };
         let y = r.top() + 12.;
         heading(ui, pos2(r.left(), y), verdict, 18., color);
-        let loss = bb(self.choices[self.chosen].loss.into());
+        let choice = &self.choices[self.chosen];
+        let loss = bb(choice.loss.into());
+        announce(ui, r.with_max_y(y + 15.), "answer", || {
+            format!(
+                "You chose {}. {verdict}. EV loss {loss} big blinds. Press R to review this answer.",
+                choice.spoken_action()
+            )
+        });
         right(
             ui,
             pos2(r.right(), y),
@@ -140,7 +157,11 @@ impl Snapshot {
             grade => grade.label(),
         };
         heading(ui, p + vec2(199., 17.), grade, 17., ink);
-        if control_button(ui, rect(r.right() - 158., p.y, 158., 35.), back, None) {
+        ui.ctx().accesskit_node_builder(ui.layer_id().id, |node| {
+            node.set_modal();
+            node.set_label("Answer details");
+        });
+        if button(ui, rect(r.right() - 158., p.y, 158., 35.), back, None) && !repeating(ui) {
             ui.close();
         }
 
@@ -155,6 +176,12 @@ impl Snapshot {
                 path.push_str(" bb");
             }
         }
+        readout(ui, r.with_max_y(p.y + 77.), "answer summary", || {
+            format!(
+                "{grade}. {path}. {}. Press Escape to return.",
+                line_reach(self.line_probability)
+            )
+        });
         let reach = ui.painter().text(
             pos2(r.right(), p.y + 55.),
             Align2::RIGHT_CENTER,
@@ -244,6 +271,12 @@ impl Snapshot {
             MUTED,
         );
         right(ui, pos2(r.right(), y), status, 14., color);
+        readout(ui, r.with_min_y(bottom), "answer context", || {
+            format!(
+                "{mix} EV is net from street start. Loss compares each move with the best EV. {method}. {locks}. {status}. {gap}. Target {}% pot.",
+                chips(self.target)
+            )
+        });
     }
 
     fn cards(&self, ui: &Ui, r: Rect, answer: &Answer, paid: [f32; 2]) {
@@ -292,6 +325,16 @@ impl Snapshot {
                 || "Free to check".to_owned(),
                 |c| format!("{} bb to call", display_chips(c.action.amount)),
             );
+        readout(ui, r, "answer cards", || {
+            format!(
+                "The board shows {}. You hold {}. {}. Pot {} big blinds. {} behind. {price}.",
+                card_names(&answer.board),
+                card_names(&answer.hand),
+                answer.position(),
+                display_chips(self.start_pot + paid[0] + paid[1]),
+                display_chips(self.stack - paid[usize::from(answer.ip)])
+            )
+        });
         ui.painter().text(
             r.right_center() - vec2(18., 0.),
             Align2::RIGHT_CENTER,
@@ -339,20 +382,33 @@ impl Snapshot {
                 outline(ui, row, radius, MINT);
                 label(ui, pos2(start + 118., y), "Your choice", 14., MINT);
             }
+            let best = if tied {
+                "Tied for highest EV"
+            } else {
+                "Highest measured EV"
+            };
             if c.loss == 0. {
-                label(
-                    ui,
-                    pos2(start + 216., y),
-                    if tied {
-                        "Tied for highest EV"
-                    } else {
-                        "Highest measured EV"
-                    },
-                    14.,
-                    TEXT,
-                );
+                label(ui, pos2(start + 216., y), best, 14., TEXT);
             }
             let (name, color) = move_label(&c.action, i);
+            readout(ui, row, ("feedback", i), || {
+                let mut text = format!(
+                    "{}. Hand mix {}. EV {} big blinds.",
+                    c.spoken_action(),
+                    reach(c.frequency),
+                    bb(c.ev.into())
+                );
+                if chosen {
+                    text.push_str(" Your choice.");
+                }
+                if c.loss == 0. {
+                    text.push_str(&format!(" {best}."));
+                }
+                if detailed {
+                    text.push_str(&format!(" Loss vs best {} big blinds.", bb(c.loss.into())));
+                }
+                text
+            });
             ui.painter().text(
                 pos2(start, y),
                 Align2::LEFT_CENTER,
