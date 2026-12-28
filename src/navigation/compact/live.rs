@@ -46,6 +46,10 @@ impl Tree {
             Default::default(),
             cancel,
         )?;
+        self.attach(session)
+    }
+
+    fn attach(self, session: Session) -> Result<CompactSession, String> {
         let live = CompactSession {
             owner: Arc::new(()),
             tree: self,
@@ -199,6 +203,16 @@ impl CompactSession {
             &mut self.regular,
             notify,
         )?;
+        self.publish(stop, progress, nodes, cancel)
+    }
+
+    fn publish(
+        &mut self,
+        stop: SessionStop,
+        progress: Progress,
+        nodes: Vec<super::NodeReport>,
+        cancel: &AtomicBool,
+    ) -> Result<CompactStep, String> {
         let SessionStop::Stopped(stopped) = stop else {
             return Ok(CompactStep::Paused(progress));
         };
