@@ -20,7 +20,10 @@ pub(super) fn show(ui: &Ui, area: Rect, page: Page, state: &State) {
         State::Editing => ("Setup changed", MUTED),
     };
     right(ui, area.right_center(), text, 14., color);
-    readout(ui, area, "solve status", || text.into());
+    readout(ui, area, "solve status", || match state {
+        State::Failed(_) => "Solve failed. Check setup.".into(),
+        _ => text.into(),
+    });
 }
 
 // Keep a stable focus target for one visit without retaining the solver.
@@ -48,12 +51,13 @@ fn control(ui: &Ui, area: Rect, page: Page, study: &Study) -> Response {
     hit(ui, area, key.with(first))
 }
 
-fn gap(value: f64) -> String {
+fn gap(value: f64, target: f32) -> String {
     if !value.is_finite() || value < 0. {
         "Gap unavailable".into()
     } else if value != 0. && !(0.0001..1000.).contains(&value) {
         format!("Gap {value:.2e}% pot")
-    } else if value > 0. && value < 0.001 {
+    } else if value > 0. && (value < 0.001 || (value - f64::from(target)).abs() < 0.0005) {
+        // Keep a close miss distinguishable from the target at normal display precision.
         format!("Gap {value:.6}% pot")
     } else {
         format!("Gap {:.3}% pot", value.abs())
@@ -75,7 +79,8 @@ pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study) {
     } else {
         ("Target missed", reason)
     };
-    let gap = gap(study.gap);
+    let goal = study.solved.tree().spot().target_exploitability;
+    let gap = gap(study.gap, goal);
     let b = control(ui, area, page, study);
     let p = ui.painter();
     if b.hovered() || b.has_focus() {
@@ -87,7 +92,7 @@ pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study) {
     let title = area.left_center() - vec2(0., 9.);
     let end = area.right_center() + vec2(0., 9.);
     p.circle_filled(title + vec2(11., 0.), 4., color);
-    right(ui, pos2(area.right() - 10., title.y), tag, 12., MUTED);
+    right(ui, pos2(area.right() - 7., title.y), tag, 12., MUTED);
     heading(ui, title + vec2(21., 0.), outcome, 13., color);
     label(ui, title + vec2(21., 18.), &gap, 13., TEXT);
     p.add(Shape::line(
@@ -102,10 +107,9 @@ pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study) {
         return;
     }
 
-    let goal = study.solved.tree().spot().target_exploitability;
     let target = if !goal.is_finite() || goal < 0. {
         "Target unavailable".into()
-    } else if goal != 0. && !(0.001..1000.).contains(&goal) {
+    } else if goal != 0. && !(0.0000001..1000.).contains(&goal) {
         format!("Target {goal:e}%")
     } else {
         format!("Target {goal}%")
@@ -117,7 +121,7 @@ pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study) {
         } else {
             format!("{outcome}. {reason}")
         };
-        let gap = gap.to_lowercase();
+        let gap = gap.to_lowercase().replace("% pot", "% of the starting pot");
         WidgetInfo::labeled(
             Role::Button,
             true,
@@ -177,7 +181,7 @@ fn details(ui: &mut Ui, study: &Study, method: &str, reason: &str, color: Color3
         "iterations"
     };
     let progress = format!("{} {unit}   ·   {progress}", study.iterations);
-    let note = "The gap averages both players’ possible gains across the game. One hand can still be far off.";
+    let note = "The gap averages gains from changing play across the game. It can hide errors on one hand.";
     heading(ui, pos(9.), method, 18., TEXT);
     right(ui, r.right_top() + vec2(0., 9.), reason, 14., color);
     let width = ui
