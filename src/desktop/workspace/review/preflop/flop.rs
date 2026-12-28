@@ -319,10 +319,9 @@ impl Preview {
             .or_else(|| self.widest(self.budget))
             .unwrap_or(0);
         // Keep the proposed settings and their consequences together, even with details open.
-        let footer = if self.large { 116. } else { 106. };
         let changed = ScrollArea::vertical()
             .id_salt("flop options")
-            .max_height(ui.available_height() - footer)
+            .max_height(ui.available_height() - 108.)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.context(ui, flop, seats, model, report, scale);
