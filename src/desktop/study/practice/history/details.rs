@@ -62,11 +62,12 @@ fn compact(method: &Method) -> Option<Compact> {
 
 impl Choice {
     fn spoken_action(&self) -> String {
-        let mut name = move_label(&self.action, 0).0;
-        if self.action.amount > 0. {
-            name.push_str(" big blinds");
+        let name = move_label(&self.action, 0).0;
+        match self.action.kind {
+            Kind::Check | Kind::Fold => name,
+            Kind::Call => format!("{name} more big blinds"),
+            Kind::Bet | Kind::Raise | Kind::AllIn => format!("{name} big blinds"),
         }
-        name
     }
 }
 
