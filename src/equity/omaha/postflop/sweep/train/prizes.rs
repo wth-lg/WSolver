@@ -103,9 +103,14 @@ impl PrizeEvaluator<'_> {
     /// The measured gains describe separate deviations in a general-sum game.
     /// Training does not guarantee convergence.
     ///
+    /// Measured changes and gains must fit in f64 payout units. Update rounds
+    /// keep the evaluator's internal scales until the average is measured.
+    /// See [crate::equity::omaha::postflop::Prepared::prizes] for a river example.
+    ///
     /// The callback runs synchronously on a private worker after each round
     /// (once at zero for a terminal start). Cancellation discards the run
-    /// and returns Ok(None). Use [Self::evaluate] to inspect another policy.
+    /// and returns Ok(None). If the callback exhausts the deadline, the
+    /// final measurement is in the solution without a second notification.
     pub fn train(
         &self,
         options: PrizeTrainOptions,

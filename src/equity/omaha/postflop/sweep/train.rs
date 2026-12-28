@@ -342,7 +342,7 @@ impl Prepared<'_> {
                 let mut measure = || -> Result<_, &'static str> {
                     sweep.freeze(self, &mut strategy, Profile::Average, cancel)?;
                     evaluations += 1;
-                    let seats = sweep.run(&strategy, None)?;
+                    let seats = sweep.measure(&strategy)?;
                     Ok((seats, (options.score)(self, seats)?))
                 };
                 let last = terminal || expired() || t == options.max_iterations;
