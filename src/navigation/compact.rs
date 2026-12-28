@@ -101,7 +101,18 @@ impl Tree {
             Mode::Physical => Trainer::new(spot.clone(), cancel),
             Mode::Suits => Trainer::with_suit_sharing(spot.clone(), cancel),
         }?;
-        let schedule = schedule.into();
+        self.run_compact(trainer, schedule.into(), sharing, cancel, notify, guarded)
+    }
+
+    pub(crate) fn run_compact(
+        self,
+        trainer: Trainer,
+        schedule: TrainingMethod,
+        sharing: Mode,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+        guarded: bool,
+    ) -> Result<Solved, String> {
         let storage = trainer.storage_mode();
         let payload_bytes = schedule.learned_bytes(trainer.payload_bytes())?;
         let result = if guarded {
