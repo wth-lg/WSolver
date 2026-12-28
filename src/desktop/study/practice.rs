@@ -139,7 +139,9 @@ impl Practice {
     }
 
     pub(super) fn focus_question(&self, ui: &Ui) {
-        if let Some(deal) = &self.deal {
+        if let Some(deal) = &self.deal
+            && deal.answer.is_none()
+        {
             let id = ui.make_persistent_id(choice_key(Some(deal.id), 0));
             ui.memory_mut(|m| m.request_focus(id));
         }
@@ -203,7 +205,12 @@ impl Practice {
         let inner = main.shrink(if compact { 18. } else { 24. });
         let r = Rect::from_center_size(inner.center(), inner.size().min(vec2(1080., 828.)));
         let y = r.top() + 14.;
-        let controls = r.with_min_y(r.bottom() - if compact { 200. } else { 222. });
+        let height = match (compact, node.actions.len()) {
+            (false, _) => 222.,
+            (true, 4..) => 212.,
+            _ => 200.,
+        };
+        let controls = r.with_min_y(r.bottom() - height);
         let felt = r.with_min_y(y + 40.).with_max_y(controls.top() - 12.);
         let rules = betting::rules(study, index);
         table::show(ui, felt, study, index, hand, &rules);
@@ -280,7 +287,7 @@ impl Practice {
                 ui.ctx().request_discard("Practice this range");
                 return;
             }
-            if button(ui, play, "Play hand", Some(MINT)) && !repeating(ui) {
+            if button(ui, play, "Play hand", None) && !repeating(ui) {
                 self.play = Some(play::Table::new(study, current));
                 ui.ctx().request_discard("Deal a new practice hand");
                 return;
@@ -344,12 +351,6 @@ impl Practice {
             readout(ui, felt, "answered hand", situation);
             answer.feedback(ui, controls);
             let next = rect(r.right() - 132., r.bottom() - 37., 132., 37.);
-            let review = rect(controls.left(), next.top(), 170., next.height());
-            if control_button(ui, review, REVIEW, None, deal.id) || key == Some(Key::R) {
-                *view = AnswerView::Review;
-                ui.ctx().request_discard("Review this answer");
-                return;
-            }
             let retry = if self.drill.is_some() {
                 (!deal.retry).then_some(deal.hand)
             } else {
@@ -357,14 +358,23 @@ impl Practice {
                     .filter(|&(line, _)| !one && line == index)
                     .map(|(_, hand)| hand)
             };
+            let retry_button = next.translate(vec2(-142., 0.));
+            let first = if retry.is_some() { retry_button } else { next };
+            let review = rect(first.left() - 180., next.top(), 170., next.height());
+            if control_button(ui, review, REVIEW, None, deal.id) || key == Some(Key::R) {
+                *view = AnswerView::Review;
+                ui.ctx().request_discard("Review this answer");
+                return;
+            }
             if let Some(hand) = retry {
                 let title = if hand == deal.hand {
                     "Retry hand"
                 } else {
                     "Retry miss"
                 };
-                if control_button(ui, next.translate(vec2(-142., 0.)), title, None, deal.id) {
+                if control_button(ui, retry_button, title, None, deal.id) {
                     self.retry(hand);
+                    self.focus_question(ui);
                     ui.ctx().request_discard("Retry practice hand");
                     return;
                 }
@@ -374,6 +384,7 @@ impl Practice {
                 || matches!(key, Some(Key::Enter | Key::Space))
             {
                 self.advance(study, current);
+                self.focus_question(ui);
                 ui.ctx().request_discard("Next practice hand");
             }
         } else {
@@ -418,6 +429,7 @@ impl Practice {
             deal.answer = Some((answer, AnswerView::Summary));
             let id = ui.make_persistent_id((deal.id, label_next));
             self.answer(index, grade);
+            ui.ctx().request_discard("Show practice answer");
             if key.is_some() || ui.ctx().egui_wants_keyboard_input() {
                 ui.memory_mut(|m| m.request_focus(id));
             }
