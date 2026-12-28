@@ -1,6 +1,7 @@
 //! A guided entrance to the six-handed late position preset.
 mod chart;
 mod check;
+mod drill;
 mod setup;
 mod spots;
 use spots::Spot;
@@ -27,7 +28,8 @@ const LINES: [&str; 3] = [
 struct Study {
     policy: Arc<Profile>,
     check: Screen<late::evaluate::Evaluation>,
-    prices: Prices,
+    prices: Arc<Prices>,
+    practice: Screen<drill::Round>,
     selected: usize,
     spots: Vec<Spot>,
     node: usize,
@@ -61,7 +63,8 @@ impl Study {
             node,
             policy: Arc::new(policy),
             check: Screen::First,
-            prices,
+            prices: Arc::new(prices),
+            practice: Screen::First,
             selected: 13,
         })
     }
@@ -75,6 +78,7 @@ impl Study {
 impl Drop for Study {
     fn drop(&mut self) {
         self.check.stop();
+        self.practice.stop();
     }
 }
 
@@ -85,6 +89,7 @@ enum Page {
     Setup,
     Overview,
     Check,
+    Drill,
 }
 
 fn can_focus(ui: &Ui) -> bool {
@@ -122,6 +127,16 @@ impl Lesson {
             return;
         }
         let ready = matches!(self.result, Screen::Ready(_));
+        if self.page == Page::Drill
+            && let Screen::Ready(study) = &mut self.result
+        {
+            if study.drill(ui, row, area, gap, &mut self.focus) {
+                self.page = Page::Chart;
+                self.focus = true;
+                ui.ctx().request_discard("Leave practice");
+            }
+            return;
+        }
         if self.page == Page::Check
             && let Screen::Ready(study) = &mut self.result
         {
@@ -251,6 +266,20 @@ impl Lesson {
                 study.start_check();
                 self.focus = true;
                 ui.ctx().request_discard("Check the strategy on new deals");
+            } else if button(
+                ui,
+                rect(area.right() - 136., area.top() + 24., 117., 42.),
+                match &study.practice {
+                    Screen::Ready(r) if r.drill.current().is_none() => "Drill results",
+                    Screen::Ready(_) => "Resume drill",
+                    _ => "Try 6 hands",
+                },
+                Some(MINT),
+            ) {
+                study.start_drill();
+                self.page = Page::Drill;
+                self.focus = true;
+                ui.ctx().request_discard("Start practice");
             } else if let Some(node) = next {
                 study.node = node;
                 self.focus = true;
