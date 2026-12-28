@@ -72,7 +72,7 @@ impl Table {
             pending: None,
             reveal: false,
         };
-        table.load(Source::Examples, EXAMPLES.to_owned(), false);
+        table.load(Source::Examples, vec![EXAMPLES.to_owned()], false);
         table
     }
 
@@ -158,8 +158,11 @@ impl Table {
         let offer = self.decision(ui, body, center, right);
         let graded = offer.is_some();
         let transfer = offer.and_then(|o| o.show(ui, right.shrink(16.), study_busy));
-        if let Some((source, text)) = imported.map(|s| (Source::Imported, s)).or(source) {
-            self.load(source, text, graded);
+        if let Some((source, files)) = imported
+            .map(|s| (Source::Imported, s))
+            .or_else(|| source.map(|(kind, text)| (kind, vec![text])))
+        {
+            self.load(source, files, graded);
             ui.ctx().request_discard("Review hand list changed");
         }
         transfer
@@ -421,7 +424,7 @@ impl Table {
         paragraph(
             ui,
             r.with_min_y(y + 83.),
-            "Drop PokerStars or PokerCraft text. USD cash only, up to 1 MiB.",
+            "Drop up to 6 files to import or add hands. USD cash, 1 MiB total.",
             MUTED,
         );
         next
