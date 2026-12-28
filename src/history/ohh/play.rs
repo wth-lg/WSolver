@@ -4,13 +4,14 @@ use super::{
 };
 use crate::history::{
     Awards, Disclosure, Hand, Parsed, Player, Showdown, Street,
-    betting::{Play, Raise, Source, Wager},
+    betting::{AllIns, Play, Raise, Source, Wager},
     settlement,
 };
 
 pub(super) fn hand<'a, const MAX: usize>(
     h: &Header<'a, MAX>,
     at: &mut Location<'a>,
+    all_ins: AllIns,
 ) -> Parsed<Hand> {
     if h.spec_version != "1.4.9" {
         return Err("expected OHH spec_version 1.4.9");
@@ -100,7 +101,7 @@ pub(super) fn hand<'a, const MAX: usize>(
         known: 0,
     };
     source.round(0, "Preflop", 0)?;
-    hand.play(&mut source)?;
+    hand.play_with(&mut source, all_ins)?;
     source.finish(&mut hand, h.pot)?;
     Ok(hand)
 }
