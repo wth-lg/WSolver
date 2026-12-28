@@ -27,6 +27,7 @@ pub const BUBBLE: &str = r#"{
 }"#;
 
 /// Parse and price one version 1 JSON object of at most 8 KiB. See [BUBBLE].
+/// Edit [Report::spot] and call [Spot::price] to replay a variation.
 pub fn price(text: &str) -> Result<Report, String> {
     if text.len() > 8192 || !text.trim_start().starts_with('{') {
         return Err("Paste one tournament JSON object of at most 8 KiB.".into());
@@ -59,7 +60,8 @@ pub struct Spot {
     pub outside: Vec<Seat>,
     /// Replacement stacks in outside order, with the same count and sum.
     pub alternate_outside: Option<Vec<u32>>,
-    /// Remaining places highest first in whole prize units. Omitted places pay zero.
+    /// Remaining prizes highest first, including any ties. Choose one whole
+    /// unit such as cents or tickets. Omitted trailing places pay zero.
     pub payouts: Vec<u32>,
     /// Outright win, tie and loss in basis points, totaling 10,000.
     pub win_bp: u16,
@@ -183,6 +185,11 @@ impl Spot {
                 if raises.len() == 2 {
                     return Err("This price supports at most two raises.".into());
                 }
+                if to <= self.blinds[1] {
+                    return Err(
+                        "Raise to a street total above the big blind, excluding the ante.".into(),
+                    );
+                }
                 raises.push(Menu {
                     to: vec![to],
                     all_in: false,
@@ -207,7 +214,17 @@ impl Spot {
             let seat = self.seat(&payment.seat)?;
             let next = node
                 .play(seat, payment.action)
-                .map_err(|why| format!("Check action {} for {}. {why}", i + 1, payment.seat))?;
+                .map_err(|_| match node.actor() {
+                    None => format!("Remove action {}. Betting already ended.", i + 1),
+                    Some(actor) if actor != seat => {
+                        format!("Action {} belongs to {}.", i + 1, self.table[actor].id)
+                    }
+                    _ => format!(
+                        "Action {} is illegal for {}. Check the move and street total.",
+                        i + 1,
+                        payment.seat
+                    ),
+                })?;
             let paid = next.bets()[seat] - node.bets()[seat];
             if payment.paid != paid {
                 return Err(format!(

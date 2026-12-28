@@ -4,6 +4,10 @@
 //! basis points (10,000 = 100%). No cards, ranges or future play are inferred.
 //! Other tables keep their chips. Regular prizes use exact small-field ICM.
 //!
+//! Supply 2–6 dealt seats and up to 10 players in total. At most two raises
+//! are supported. The hero must act last against one all-in and be eligible
+//! for the entire matched pot. Odd chips go clockwise left of the button.
+//!
 //! ```
 //! use wsolver::icm::call::{price, BUBBLE};
 //! let report = price(BUBBLE)?;
@@ -70,7 +74,8 @@ pub struct Comparison {
 /// Vary outright wins from zero to one minus the fixed tie probability.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Threshold {
-    /// Probabilities on [0, 1]. Equity counts half of ties even with odd chips.
+    /// `win` is the unconditional chance of winning outright. `equity` adds
+    /// half the tie probability. The actual split includes any odd chip.
     BreakEven { win: f64, equity: f64 },
     /// Every feasible win probability gives the same value as folding.
     Indifferent,
@@ -81,7 +86,8 @@ pub enum Threshold {
 }
 
 impl Spot {
-    /// Replay and validate again after any edit. Both choices must end betting.
+    /// Validate and replay the edited hand. Both choices must end betting.
+    /// Reject prize differences too small to distinguish at f64 precision.
     pub fn price(self) -> Result<Report, String> {
         let (game, hero) = self.game()?;
         let stacks: Vec<_> = self.outside.iter().map(|seat| seat.stack).collect();
@@ -159,13 +165,26 @@ impl Spot {
         let calls = [&win, &tie, &loss];
         let stack = fold.stacks[hero] as f64;
         let chips = self.compare(stack, calls.map(|s| s.stacks[hero] as f64 - stack));
-        // Field changes exclude the guaranteed last prize before subtraction.
-        let changes = calls.map(|s| s.changes[hero] - fold.changes[hero]);
-        let spread = field.payouts()[0] - field.payouts()[field.stacks().len() - 1];
-        if spread > 0. && changes[0] - changes[2] <= spread * 1e-12 {
-            return Err("The prize difference is too small to price reliably.".into());
-        }
-        let prizes = self.compare(fold.gross[hero], changes);
+        let payouts = field.payouts();
+        let floor = payouts[payouts.len() - 1];
+        let spread = payouts[0] - floor;
+        let prizes = if payouts[1] == floor && spread > 0. {
+            // Only first pays a premium. Scale once so chip ties stay ties.
+            let total: f64 = field.stacks().iter().copied().map(f64::from).sum();
+            let delta = chips.delta * (spread / total);
+            Comparison {
+                call: fold.gross[hero] + delta,
+                delta,
+                threshold: chips.threshold,
+            }
+        } else {
+            // Field changes exclude the guaranteed last prize before subtraction.
+            let changes = calls.map(|s| s.changes[hero] - fold.changes[hero]);
+            if spread > 0. && changes[0] - changes[2] <= spread * 1e-12 {
+                return Err("The prize difference is too small to price reliably.".into());
+            }
+            self.compare(fold.gross[hero], changes)
+        };
         Ok(Outcomes {
             fold,
             win,
@@ -188,7 +207,7 @@ impl Spot {
         } else if low == high {
             Threshold::Indifferent
         } else {
-            let win = -low / (10_000. * (won - lost));
+            let win = low.abs() / (10_000. * (won - lost));
             Threshold::BreakEven {
                 win,
                 equity: win + tie / 20_000.,
