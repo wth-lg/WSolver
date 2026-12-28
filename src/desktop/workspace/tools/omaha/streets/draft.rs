@@ -254,8 +254,9 @@ impl Draft {
                 "Custom game"
             },
             lesson: if both {
+                let unit = if pairs == 1 { "pair" } else { "pairs" };
                 format!(
-                    "{pairs} pairs × {} rivers = {worlds} deals",
+                    "{pairs} {unit} × {} rivers = {worlds} deals",
                     projection.runouts_per_pair
                 )
             } else if start == 1 {
@@ -272,7 +273,9 @@ impl Draft {
                 } else {
                     "No raises."
                 };
-                format!("Either seat can bet pot up to all-in. {raises}")
+                format!(
+                    "Either seat can bet pot, capped at all-in. {raises} All legal rivers included."
+                )
             } else if wide
                 && stacks == [pot; 2]
                 && self.sizes[1..].iter().all(|row| *row == ["0", "100", "0"])

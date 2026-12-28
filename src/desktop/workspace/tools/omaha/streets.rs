@@ -208,10 +208,11 @@ impl Panel {
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
         if let Some(draft) = &mut self.editor {
-            let progress = self
-                .job
-                .as_ref()
-                .map(|_| self.rounds.load(Ordering::Relaxed));
+            let progress = match self.state {
+                State::Running { .. } => Some(self.rounds.load(Ordering::Relaxed)),
+                State::Start { .. } => Some(0),
+                _ => None,
+            };
             match draft.edit(ui, body, gap, progress, &mut self.error) {
                 Command::Solve(spot) => self.request(*spot),
                 Command::Back => self.cancel(),
