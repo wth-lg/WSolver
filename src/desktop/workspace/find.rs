@@ -71,7 +71,13 @@ impl Workspace {
         response.on_hover_text("Find a task (Command K)");
     }
 
-    pub(super) fn find_task(&mut self, ui: &mut Ui, state: &mut State, busy: bool) {
+    pub(super) fn find_task(
+        &mut self,
+        ui: &mut Ui,
+        state: &mut State,
+        study: &super::super::model::Setup,
+        busy: bool,
+    ) {
         // Holding Return must neither launch a newly enabled result nor answer its first question.
         if self.find.is_some() {
             self.find_key = ui.input(|i| {
@@ -179,6 +185,10 @@ impl Workspace {
                         }
                     }
                     Destination::Lesson(topic) => self.home.launch = Some(topic),
+                    Destination::OmahaCall { practice } => self
+                        .equity
+                        .get_or_insert_with(|| equity::Calculator::new(study))
+                        .open_calls(practice),
                     Destination::Calculator(tool) => {
                         self.tools.get_or_insert_default().select(tool)
                     }

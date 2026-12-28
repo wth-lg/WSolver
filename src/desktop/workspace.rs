@@ -88,6 +88,7 @@ impl eframe::App for Desk {
         self.workspace.find_task(
             ui,
             &mut self.state,
+            &self.setup,
             self.report.is_some() || self.retiring.is_some(),
         );
         if matches!(self.workspace.page, Page::Study | Page::Practice)
