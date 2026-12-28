@@ -23,7 +23,7 @@ pub struct ReportedOutcome<P = Progress> {
 }
 
 pub(super) struct Reports {
-    completed: Vec<NodeReport>,
+    pub(super) completed: Vec<NodeReport>,
     pending: Vec<NodeReport>,
     mass: Vec<f32>,
 }
@@ -82,16 +82,24 @@ impl Trainer {
     ) -> Result<ReportedOutcome<RakedProgress>, String> {
         self.rake = rake;
         let method = method.into();
-        self.prepare_run(method, true, cancel)?;
-        let mut reports = Reports {
-            completed: self.snapshot(cancel)?,
-            pending: self.snapshot(cancel)?,
-            mass: vec![0.; self.initial[0].len().max(self.initial[1].len())],
-        };
+        let mut reports = self.prepare_reports(method, cancel)?;
         let outcome = self.run_inner(method, cancel, notify, Some(&mut reports))?;
         Ok(ReportedOutcome {
             outcome,
             nodes: reports.completed,
+        })
+    }
+
+    pub(super) fn prepare_reports(
+        &mut self,
+        method: Method,
+        cancel: &AtomicBool,
+    ) -> Result<Reports, String> {
+        self.prepare_run(method, true, cancel)?;
+        Ok(Reports {
+            completed: self.snapshot(cancel)?,
+            pending: self.snapshot(cancel)?,
+            mass: vec![0.; self.initial[0].len().max(self.initial[1].len())],
         })
     }
 

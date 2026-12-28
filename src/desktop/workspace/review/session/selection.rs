@@ -1,21 +1,30 @@
 //! A draft holds indices into this import. Only confirmation creates requests.
+mod picker;
 mod view;
 use super::*;
-use chop_solver::{
-    range::{Combo, parse_range},
-    tree::Kind,
+use chop_solver::range::{Combo, parse_range};
+use history::{
+    analysis::{WagerIssue, wager_issue},
+    review::{Position, Reason},
 };
-use history::review::Position;
 
 const STREETS: [Street; 3] = [Street::Flop, Street::Turn, Street::River];
 
 pub(super) struct Preview {
     street: usize,
-    ranges: [String; 2],
-    rows: [Vec<Row>; STREETS.len()],
-    error: Option<String>,
+    editor_street: usize,
+    drafts: [Draft; STREETS.len()],
+    picker: Option<picker::Picker>,
     reset_fields: bool,
     reset_scroll: bool,
+}
+
+#[derive(Default)]
+struct Draft {
+    ranges: [String; 2],
+    saved: Option<(String, models::Library)>,
+    rows: Vec<Row>,
+    error: Option<String>,
 }
 
 struct Row {
@@ -49,9 +58,9 @@ impl Preview {
                 .into_iter()
                 .position(|s| s as usize == cursor.street)
                 .unwrap_or(STREETS.len() - 1),
-            ranges: Default::default(),
-            rows: Default::default(),
-            error: None,
+            editor_street: cursor.street,
+            drafts: Default::default(),
+            picker: None,
             reset_fields: true,
             reset_scroll: true,
         };
@@ -59,14 +68,17 @@ impl Preview {
         draft
     }
 
+    pub(super) fn back(&mut self) -> bool {
+        self.picker.take().is_some()
+    }
+
     fn collect(&mut self, records: &[Record], filter: &filter::Filter, queue: &Queue) {
         self.reset_scroll = true;
         let street = STREETS[self.street];
-        let rows = &mut self.rows[self.street];
+        let rows = &mut self.drafts[self.street].rows;
         // The import and queue cannot change while this draft is open.
         // Reuse the checkboxes when returning to a street.
         if !rows.is_empty() {
-            self.validate(records);
             return;
         }
         for hit in &filter.hits {
@@ -82,7 +94,11 @@ impl Preview {
                 } else if queue.index(hand, i).is_some() {
                     Some("Already queued")
                 } else {
-                    wager_issue(d)
+                    wager_issue(d).map(|issue| match issue {
+                        WagerIssue::OverStack => "Over effective stack",
+                        WagerIssue::Precision => "Solver precision limit",
+                        WagerIssue::Raises => "Too many raises",
+                    })
                 };
                 rows.push(Row {
                     hand,
@@ -96,18 +112,22 @@ impl Preview {
                 let reason = match review {
                     None => "Replay error",
                     Some(_) if filter.repeated(hand) => "Duplicate hand",
-                    Some(r)
-                        if r.omissions
-                            .iter()
-                            .any(|o| o.reason == history::review::Reason::NoPostflop) =>
+                    Some(r) => match r
+                        .omissions
+                        .iter()
+                        .find(|o| o.street == street || o.reason == Reason::NoPostflop)
+                        .map(|o| o.reason)
                     {
-                        "Preflop only"
-                    }
-                    Some(r) if r.omissions.iter().any(|o| o.street == street) => {
-                        "Unsupported street"
-                    }
-                    Some(_) if filter.targets_action() => "No matching hero action",
-                    _ => "No hero choice here",
+                        Some(Reason::NoPostflop) => "Preflop only",
+                        Some(Reason::NoDealtHero) => "No dealt cards",
+                        Some(Reason::HeroFolded) => "Already folded",
+                        Some(Reason::MultiwayAtStreetStart) => "Multiway street",
+                        Some(Reason::MissingPrice) => "Missing price",
+                        Some(Reason::EffectiveAllIn) => "Unsupported all-in",
+                        Some(Reason::RaiseLimit) => "Too many raises",
+                        None if filter.targets_action() => "No matching hero action",
+                        None => "No hero choice here",
+                    },
                 };
                 rows.push(Row {
                     hand,
@@ -124,8 +144,9 @@ impl Preview {
     // Parse each shared range once per edit. Filtering dead cards here is equivalent
     // to passing the decision board to parse_range, which removes them after parsing.
     fn validate(&mut self, records: &[Record]) {
+        let draft = &mut self.drafts[self.street];
         let parse = |i: usize, name| {
-            parse_range(&self.ranges[i], &[])
+            parse_range(&draft.ranges[i], &[])
                 .ok()
                 .filter(|r| !r.is_empty())
                 .ok_or_else(|| {
@@ -133,37 +154,28 @@ impl Preview {
                 })
         };
         let ranges =
-            check_ranges(&self.ranges).and_then(|()| Ok([parse(0, "OOP")?, parse(1, "IP")?]));
-        for row in &mut self.rows[self.street] {
+            check_ranges(&draft.ranges).and_then(|()| Ok([parse(0, "OOP")?, parse(1, "IP")?]));
+        for row in &mut draft.rows {
             if let Some(i) = row.decision
                 && row.skip.is_none()
             {
                 let d = &records[row.hand].review.as_ref().unwrap().decisions[i];
-                row.range_issue = ranges.as_ref().ok().and_then(|r| range_issue(d, r));
+                row.range_issue = match &ranges {
+                    Ok(r) => range_issue(d, r),
+                    Err(_) => Some("Check ranges"),
+                };
             }
         }
-        self.error = ranges.err();
+        draft.error = ranges.err();
     }
 
     pub(super) fn requests(&self) -> impl Iterator<Item = Request> {
-        self.rows[self.street]
+        let draft = &self.drafts[self.street];
+        draft
+            .rows
             .iter()
-            .filter_map(|row| Some(request(row.hand, row.selected()?, &self.ranges)))
+            .filter_map(|row| Some(request(row.hand, row.selected()?, &draft.ranges)))
     }
-}
-
-fn wager_issue(d: &Decision) -> Option<&'static str> {
-    let mut wagers = 0;
-    for action in d.line.iter().chain([&d.observed]) {
-        if action.to_bb > d.stack_start_bb {
-            return Some("Over effective stack");
-        }
-        if matches!(action.kind, Kind::Bet | Kind::Raise | Kind::AllIn) {
-            wagers += 1;
-        }
-    }
-    // The analysis menu permits the opening bet and up to two raises.
-    (wagers > 3).then_some("Too many raises")
 }
 
 // analysis::grade checks the exact hero combo and a compatible opponent again at solve time.
@@ -172,7 +184,7 @@ fn range_issue(d: &Decision, ranges: &[Vec<Combo>; 2]) -> Option<&'static str> {
     let cards = d.hero_cards.each_ref().map(|s| parse_card(s).unwrap());
     let Some(hero) = ranges[seat]
         .iter()
-        .find(|h| cards.iter().all(|&c| h.holds(c)))
+        .find(|h| h.weight > 0. && cards.iter().all(|&c| h.holds(c)))
     else {
         return Some(["Outside OOP range", "Outside IP range"][seat]);
     };

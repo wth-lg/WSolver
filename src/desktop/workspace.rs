@@ -38,12 +38,14 @@ impl eframe::App for Desk {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.poll(ui.ctx());
         if let Some(view) = &mut self.workspace.solutions {
-            if let Some((setup, study)) = view.poll(ui.ctx()) {
+            if let Some((setup, study)) = view.poll(ui) {
                 self.parents.clear();
                 self.setup = setup;
                 self.state = State::Ready(Box::new(Session::new(study, None)));
                 self.workspace.solutions = None;
                 self.workspace.page = Page::Study;
+            } else if view.practice_study().is_some() {
+                self.workspace.page = Page::Practice;
             } else if view.busy() {
                 // Keep the current Study intact until the requested file validates.
                 ui.disable();
@@ -76,7 +78,13 @@ impl eframe::App for Desk {
                 }
                 open = lesson.map(|l| (l.setup(), Some(Focus::Lesson(l))));
             }
-            Page::Study | Page::Practice => self.spot_view(ui, body, gap),
+            Page::Study | Page::Practice => {
+                if let Some(view) = &mut self.workspace.solutions {
+                    view.show(ui, body, busy, &mut self.limits);
+                } else {
+                    self.spot_view(ui, body, gap);
+                }
+            }
             Page::Tools => {
                 self.workspace
                     .tools
@@ -177,8 +185,16 @@ impl Workspace {
         heading(ui, pos2(r.left() + 84., y + 13.), "Home", 12., color);
         p.vline(r.left() + 174., y - 12. ..=y + 12., Stroke::new(1., LINE));
         p.hline(r.x_range(), r.bottom() - 3., Stroke::new(1., LINE));
-        let playable = playable(state);
-        if self.page == Page::Practice && !matches!(state, State::Ready(s) if s.practicing()) {
+        let drilling = self
+            .solutions
+            .as_ref()
+            .and_then(|v| v.practice_study())
+            .is_some();
+        let playable = drilling || playable(state);
+        if self.page == Page::Practice
+            && !drilling
+            && !matches!(state, State::Ready(s) if s.practicing())
+        {
             self.page = Page::Study;
         }
         let pages = [
@@ -250,7 +266,20 @@ impl Workspace {
                 self.visit(page, state);
             }
         }
-        if self.page == Page::Review {
+        if let Some(view) = &mut self.solutions
+            && let Some(study) = view.practice_study()
+        {
+            study_status(ui, status_area, study);
+            if button(
+                ui,
+                rect(r.right() - 174., y - 18., 154., 36.),
+                "Back to solutions",
+                None,
+            ) {
+                view.back();
+                self.page = Page::Library;
+            }
+        } else if self.page == Page::Review {
             right(
                 ui,
                 pos2(r.right() - 166., y),
@@ -378,7 +407,10 @@ fn status(ui: &Ui, area: Rect, state: &State) {
         right(ui, area.right_center(), text, 14., color);
         return;
     };
-    let study = &s.study;
+    study_status(ui, area, &s.study);
+}
+
+fn study_status(ui: &Ui, area: Rect, study: &super::model::Study) {
     let (reason, col) = match study.stopped {
         Stop::Target => ("Target met", MINT),
         Stop::Iterations => ("Iteration limit", GOLD),
