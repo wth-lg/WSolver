@@ -18,7 +18,7 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.23.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.24.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -28,28 +28,25 @@ This guide covers 0.23.0. For earlier versions, use the guide in the ZIP.
 2. Choose **How to read Study → Solve in Study**. Facing **OOP Bet 10**,
    the model calls **49.9%** of the time with queens. That’s a play
    frequency. One in three is the chance of winning needed to break even.
-3. Try **What if? → Class → Fold only → Preview mix**. Now all six pairs
-   of queens fold in the draft. Under **Gain from adapting**, the bettor
-   can earn **+2.4998 bb** more per starting deal by changing when to bet.
-4. Choose **Show this line**. The bet already happened and the bettor
-   has no more moves. The gain is **zero**. Press **Esc** to return to
-   the original Study. [Explore the two views](docs/local-tools.md#preview-a-class).
+3. Choose **Home → Practice this Study**. Press **1** to fold or **2** to
+   call, then **R** to [review your answer](docs/local-tools.md#review-this-answer).
 
-In **Practice**, press **1** to fold or **2** to call, then **R** to
-[review your answer](docs/local-tools.md#review-this-answer). Or stay in
-Study to [choose exact suits and read the gap](docs/local-tools.md#choose-a-hand-and-read-the-gap).
+Back in Study, [choose exact suits and read the gap](docs/local-tools.md#choose-a-hand-and-read-the-gap).
+What if you always fold? Choose **What if? → Larger text** and
+[preview the bettor’s reply](docs/local-tools.md#preview-a-class).
 
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
 moves to Mac accessibility tools. Practice adds feedback after you answer.
 
-On a fresh launch, **Open example** shows a different solved river.
-Choose **Home** under the WSolver name for [New solve or Open saved work](docs/local-tools.md#local-tools).
+On **Home**, choose **Count outs** or **Draw two ways**, then **Start lesson**.
+On a fresh launch, **Open example** and **Practice example** use a different river.
+[New solve](docs/local-tools.md#local-tools) lets you set up a hand.
+Use **Continue draft** to return to an unsolved Study.
 
-To practice tomorrow, choose **Save spot** in Study. Name the decision and
-select **Include solved results → Save solution**. In **Library → Saved solutions**,
-choose **Pin for practice**. After restarting, **Home → Practice 5 questions**
-[draws fresh hands at that decision](docs/local-tools.md#drill-a-saved-decision).
+To keep a favorite, [save the solution](docs/local-tools.md#drill-a-saved-decision)
+and choose **Library → Saved solutions → Pin for practice**.
+Next time, choose **Home → Practice 5 questions**.
 
 For a shared `.wsol`, choose **Review file…** in **Saved solutions**.
 Check the file before choosing **Add to Library**. Use **Drill here** on
@@ -64,8 +61,9 @@ diamonds and green clubs this session.
 
 ## Try another decision
 
-- [Refine a live solve](docs/local-tools.md#refine-a-live-solve) without
-  starting over, or [compare a call across river cards](docs/local-tools.md#compare-one-decision-across-cards).
+- [Inspect a live strategy](docs/local-tools.md#inspect-a-live-strategy) from
+  turn to river, [refine it](docs/local-tools.md#refine-a-live-solve) or
+  [compare a call across cards](docs/local-tools.md#compare-one-decision-across-cards).
 - [Review a whole hand](docs/local-tools.md#review-a-whole-hand). Which cost
   more in the model, checking the turn or folding the river?
 - [Practice a Review decision](docs/local-tools.md#practice-a-review-decision),
@@ -126,7 +124,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.23.0, build 27).
+The script builds and verifies `target/WSolver.app` (0.24.0, build 28).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
