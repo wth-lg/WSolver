@@ -26,6 +26,14 @@ pub(super) fn setup(ui: &Ui, area: Rect, draft: &Draft, error: Option<&str>) -> 
     let at = |y| r.min + vec2(0., y);
     heading(ui, at(14.), "Train turn", 24., TEXT);
     let cards = parse_board(&draft.board).unwrap_or_default();
+    if cards.len() == 4 {
+        readout(
+            ui,
+            rect(r.left(), r.top() + 53., 222., 69.),
+            "turn cards",
+            || card_names(&cards),
+        );
+    }
     for (i, c) in cards.iter().take(4).enumerate() {
         card(
             ui,
@@ -36,7 +44,7 @@ pub(super) fn setup(ui: &Ui, area: Rect, draft: &Draft, error: Option<&str>) -> 
     let hint = if cards.len() == 4 {
         "Choose Start training to follow this turn onto a river."
     } else {
-        "Enter four cards in the turn field or load the example below."
+        "Use four cards. Remove any river from the field or load the example below."
     };
     note(
         ui,
@@ -138,7 +146,10 @@ pub(super) fn browse(
     panel(ui, left);
     let r = left.shrink(18.);
     let at = |y| r.min + vec2(0., y);
-    let reach = format!("From turn start   ·   {}", frequency(page.probability));
+    let reach = format!(
+        "Line from turn start   ·   {}%",
+        number(100. * page.probability)
+    );
     let pot = format!("Gross pot   {} bb", chips(page.pot));
     let board: Vec<_> = page.board.into_iter().chain(page.river).collect();
     for (i, &c) in board.iter().enumerate() {
@@ -210,7 +221,7 @@ pub(super) fn browse(
                 note(
                     ui,
                     r.with_min_y(r.bottom() - 36.),
-                    "Choose an action to follow the average strategy onto the river.",
+                    "Choose an action. The percentages show how often this seat plays each move on this line.",
                     MUTED,
                 );
             }
@@ -236,7 +247,11 @@ pub(super) fn browse(
                 } else {
                     "Add"
                 };
-                let cost = format!("{add}   {} bb", chips(c.cost));
+                let cost = if c.cost == 0. {
+                    "No cost".into()
+                } else {
+                    format!("{add}   {} bb", chips(c.cost))
+                };
                 let pct = c.frequency.map(frequency).unwrap_or_else(|| "—".into());
                 label(
                     ui,
@@ -300,17 +315,13 @@ pub(super) fn browse(
                 "Showdown"
             });
             let outcome = if live == 1 {
-                "The last seat wins the matched pot. Uncalled chips return separately."
+                "The remaining seat wins the matched pot. Any uncalled chips return separately."
             } else {
-                "The eligible hands share each pot according to showdown strength. This line follows ranges, so there is no single dealt winner."
+                "The best eligible hand wins each pot. Ties split it. This line follows ranges, so there is no single dealt winner."
             };
             note(ui, r.with_min_y(at(start + 54.).y), outcome, TEXT);
             if let Some((seat, amount)) = page.refund {
-                let text = format!(
-                    "{} bb returned to Seat {} uncalled",
-                    chips(amount),
-                    seat + 1
-                );
+                let text = format!("Seat {} gets {} bb back uncalled", seat + 1, chips(amount));
                 heading(ui, at(start + 142.), &text, 18., GOLD);
                 readout(ui, r.with_min_y(at(start + 128.).y), "refund", || {
                     text.clone()
@@ -319,7 +330,7 @@ pub(super) fn browse(
             note(
                 ui,
                 r.with_min_y(r.bottom() - 52.),
-                "Use Back to change the last action or Turn start to try another line with this same strategy.",
+                "Back changes the last step. Turn start lets you try another line with this same strategy.",
                 MUTED,
             );
         }
@@ -372,7 +383,7 @@ fn ledger(ui: &Ui, area: Rect, page: &Page) {
         note(
             ui,
             r.with_min_y(at(0., 0.66).y),
-            "Paid counts all chips added since the turn began. Pots settle after the last response.",
+            "Paid includes all chips added since the turn began. The gross pot includes any uncalled chips.",
             MUTED,
         );
         return;
@@ -386,7 +397,11 @@ fn ledger(ui: &Ui, area: Rect, page: &Page) {
         let y = 0.68 + i as f32 * 0.13;
         let name = if i == 0 { "Main pot" } else { "Side pot" };
         let amount = format!("{name}   {} bb", chips(layer.amount));
-        let owner = format!("Eligible   ·   {seats}");
+        let owner = if !seats.contains(',') {
+            format!("Seat {seats} wins")
+        } else {
+            format!("Eligible   ·   {seats}")
+        };
         heading(
             ui,
             at(0., y),

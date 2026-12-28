@@ -30,7 +30,7 @@ pub(super) struct Turn {
     stage: Option<u64>,
 }
 
-pub(super) enum Nav {
+enum Nav {
     Back(usize),
     Edit,
     Follow(wsolver::three::Step),
@@ -66,12 +66,16 @@ impl Turn {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, form: Rect, gap: f32) -> bool {
-        if let Some(result) = Worker::poll(&mut self.job) {
-            match result {
-                Ok(run) => self.run = Some(run),
-                Err(e) => self.error = Some(e),
+        if self.job.is_some() {
+            if let Some(result) = Worker::poll(&mut self.job) {
+                match result {
+                    Ok(run) => self.run = Some(run),
+                    Err(e) => self.error = Some(e),
+                }
             }
-            self.stage = None;
+            if self.job.is_none() {
+                self.stage = None;
+            }
         }
         let first = self.stage.is_none();
         let stage = *self
@@ -89,7 +93,9 @@ impl Turn {
         self.escaping &= enabled && ui.input(|i| i.key_down(Key::Escape));
         if let Some(job) = &self.job {
             let done = self.progress.load(Ordering::Relaxed);
-            let text = if self.reading {
+            let text = if self.error.is_some() {
+                "Stopping…".into()
+            } else if self.reading {
                 "Reading this line…".to_owned()
             } else if done == self.settings.rounds {
                 "Measuring seat gains…".into()
@@ -117,6 +123,7 @@ impl Turn {
             {
                 job.cancel();
                 self.stage = None;
+                self.error = Some("Stopped. Your inputs are still here.".into());
             }
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(24));
@@ -172,6 +179,7 @@ impl Turn {
             self.error = None;
             focus(ui, "Start training");
             ui.ctx().request_discard("Load short call");
+            return false;
         }
         let y = r.bottom() - 159.;
         let controls = |i: usize, n: usize, row: f32, name: &str, selected: bool| {
@@ -186,20 +194,11 @@ impl Turn {
             b.clicked() && !repeating(ui)
         };
         let mut changed = false;
-        for (i, n) in [1, 32, 128].into_iter().enumerate() {
-            if controls(
-                i,
-                3,
-                0.,
-                if n == 1 {
-                    "1 round"
-                } else if n == 32 {
-                    "32 rounds"
-                } else {
-                    "128 rounds"
-                },
-                self.settings.rounds == n,
-            ) {
+        for (i, (n, name)) in [(1, "1 round"), (32, "32 rounds"), (128, "128 rounds")]
+            .into_iter()
+            .enumerate()
+        {
+            if controls(i, 3, 0., name, self.settings.rounds == n) {
                 self.settings.rounds = n;
                 changed = true;
             }
