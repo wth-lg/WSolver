@@ -17,13 +17,14 @@ pub struct Change {
 }
 
 impl Change {
-    /// Candidate minus original against a player who can adapt. A positive
-    /// opponent delta means that opponent can earn more against the edit.
+    /// Candidate minus original when this seat adapts. A positive opponent
+    /// delta means that opponent can earn more against the edit.
     pub fn best_response_delta(self) -> f64 {
         self.candidate.best_response - self.original.best_response
     }
 
     /// Candidate minus original when both players follow their assigned mixes.
+    /// At the root prefer [Preview::root_profile_delta] for rare lines.
     pub fn profile_delta(self) -> f64 {
         self.candidate.profile - self.original.profile
     }
@@ -64,6 +65,7 @@ pub struct Preview {
     pub line: Option<[Change; 2]>,
     /// All opponent hands with positive compatible actor mass, in report order.
     pub opponent: Vec<Continuation>,
+    root_profile_delta: [f64; 2],
 }
 
 impl Preview {
@@ -76,12 +78,10 @@ impl Preview {
     }
 
     /// Whole-game profile changes in chips per starting deal. Weight the local
-    /// change before adding it to a large baseline to preserve rare effects.
+    /// change directly to avoid subtracting nearly equal root values.
     /// This scaling does not apply to an opponent free to change earlier play.
     pub fn root_profile_delta(&self) -> [f64; 2] {
-        self.line.map_or([0.; 2], |line| {
-            line.map(|c| c.profile_delta() * self.probability)
-        })
+        self.root_profile_delta
     }
 }
 
@@ -178,7 +178,7 @@ impl Solved {
         // Only the opponent rows are needed across the two line walks.
         let prior = std::mem::take(&mut before.hands[1 - player]);
         drop(before);
-        let after = self.evaluate_river(index, cancel, Some(&overlay))?;
+        let (after, mass) = self.evaluate_river(index, cancel, Some(&overlay))?;
         // The edit cannot affect either player's reach before this decision.
         let opponent = prior
             .iter()
@@ -201,12 +201,16 @@ impl Solved {
             })
         };
         let line = original.zip(after.aggregate).map(|(a, b)| pair(a, b));
+        let root_profile_delta = line.map_or([0.; 2], |here| {
+            here.map(|c| c.profile_delta() * mass.joint / mass.start)
+        });
         drop(after);
         let root = if index == 0 {
             line.ok_or("missing starting river mass")?
         } else {
             let root = |edit| {
                 self.evaluate_river(0, cancel, edit)?
+                    .0
                     .aggregate
                     .ok_or_else(|| "missing starting river mass".to_owned())
             };
@@ -219,6 +223,7 @@ impl Solved {
             root,
             line,
             opponent,
+            root_profile_delta,
         })
     }
 }

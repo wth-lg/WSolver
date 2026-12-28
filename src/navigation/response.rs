@@ -98,6 +98,13 @@ impl Response<'_> {
     }
 }
 
+// Keep the common scale until after weighting a chip change. Dividing first
+// can round away significant digits on a subnormal line.
+struct LineMass {
+    joint: f64,
+    start: f64,
+}
+
 impl Solved {
     /// Evaluate one decision on a complete starting river, without training.
     /// Earlier streets lack the policies after the deal. Run off the UI thread.
@@ -126,7 +133,7 @@ impl Solved {
         index: usize,
         cancel: &AtomicBool,
     ) -> Result<Response<'_>, String> {
-        self.evaluate_river(index, cancel, None)
+        Ok(self.evaluate_river(index, cancel, None)?.0)
     }
 
     fn evaluate_river(
@@ -134,7 +141,7 @@ impl Solved {
         index: usize,
         cancel: &AtomicBool,
         overlay: Option<&preview::Overlay<'_>>,
-    ) -> Result<Response<'_>, String> {
+    ) -> Result<(Response<'_>, LineMass), String> {
         check(cancel)?;
         let tree = self.tree();
         let decision = tree
@@ -230,15 +237,19 @@ impl Solved {
                 });
             }
         }
+        let mass = LineMass {
+            joint,
+            start: scale * root,
+        };
         if joint > 0. {
-            result.probability = joint / (scale * root);
+            result.probability = joint / mass.start;
             if !(result.probability > 0. && result.probability.is_finite()) {
                 return Err("invalid river line probability".into());
             }
             result.aggregate = Some([totals[0].conditional(joint)?, totals[1].conditional(joint)?]);
         }
         check(cancel)?;
-        Ok(result)
+        Ok((result, mass))
     }
 }
 
