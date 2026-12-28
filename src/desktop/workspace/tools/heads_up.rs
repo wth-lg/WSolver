@@ -50,6 +50,7 @@ impl Charts {
             let status = self
                 .library
                 .error
+                .as_deref()
                 .unwrap_or("Calculating all starting hands on this Mac…");
             label(ui, card.left_center() + vec2(24., 0.), status, 17., TEXT);
             readout(
