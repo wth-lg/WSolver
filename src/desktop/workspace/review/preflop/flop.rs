@@ -449,9 +449,6 @@ impl Preview {
         );
         ui.label("The preflop price assumes no later bets. Study deals every legal runout, even on streets that check through.");
         ui.label("Half-pot bets only. No raises. Bets reaching 95% of the stack go all-in. Fewer bets can change play.");
-        if !self.large {
-            ui.add_space(6.);
-        }
         let mut budget = self.budget;
         ui.columns(2, |columns| {
             for (i, (ui, b)) in columns.iter_mut().zip(BUDGETS).enumerate() {
