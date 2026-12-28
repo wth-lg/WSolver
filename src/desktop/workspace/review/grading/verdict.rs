@@ -131,7 +131,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
     });
     let max = output.content_size.y - output.inner_rect.height();
     if max > 0. {
-        let hint = if output.state.offset().y < max - 1. {
+        let hint = if output.state.clamped_offset().y < max - 1. {
             "Scroll for model details  ·  Page Down"
         } else {
             "Scroll to the top  ·  Page Up"
