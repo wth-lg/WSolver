@@ -182,6 +182,9 @@ impl Book {
         ui.ctx()
             .accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
         let close = modal.should_close();
+        if close && !busy && !live && self.drill.as_mut().is_some_and(|d| d.back_to_recap(ui)) {
+            return None;
+        }
         if close || busy || live {
             self.cancel();
             if practicing || comparing {
