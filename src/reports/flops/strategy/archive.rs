@@ -6,6 +6,9 @@
 //! and drill budgets, allow the cache payload, a single temporary WSOL snapshot
 //! and ordinary snapshot validation scratch. Restore borrows the cache bytes.
 
+mod checkpoint;
+pub(super) use checkpoint::Checkpoint;
+
 use super::{
     Card, Engine, Flop, Method, Mode, Progress, Request, Solved, Source, Spot, Status, Tree, drill,
 };
@@ -71,15 +74,7 @@ pub fn compare_all(
     proceed: impl FnMut(Progress) -> bool,
 ) -> Result<Comparison, String> {
     let drill_bytes = limits.drill_bytes.min(drill::MAX_BYTES);
-    let mut writer = Writer {
-        limit: limits.cache_bytes.min(MAX_BYTES),
-        data: Ok(Vec::new()),
-    };
-    writer.append(&[
-        MAGIC,
-        &max_seconds.to_le_bytes(),
-        &(drill_bytes as u32).to_le_bytes(),
-    ]);
+    let mut writer = Writer::start(max_seconds, limits);
     let set = drill::collect(template, drill_bytes, |store| {
         super::run(
             template,
@@ -125,7 +120,7 @@ pub fn restore(
 }
 
 // Native parse errors can include an entire input token.
-fn bounded_error(message: String) -> String {
+pub(super) fn bounded_error(message: String) -> String {
     if message.len() > MAX_ERROR {
         "Invalid comparison input. Check the board, ranges and decision keys.".into()
     } else {
@@ -190,6 +185,20 @@ pub(super) struct Writer {
 }
 
 impl Writer {
+    fn start(max_seconds: f64, limits: Limits) -> Self {
+        let drill_bytes = limits.drill_bytes.min(drill::MAX_BYTES);
+        let mut writer = Writer {
+            limit: limits.cache_bytes.min(MAX_BYTES),
+            data: Ok(Vec::new()),
+        };
+        writer.append(&[
+            MAGIC,
+            &max_seconds.to_le_bytes(),
+            &(drill_bytes as u32).to_le_bytes(),
+        ]);
+        writer
+    }
+
     fn append(&mut self, parts: &[&[u8]]) {
         let Ok(data) = &mut self.data else { return };
         let extra: usize = parts.iter().map(|s| s.len()).sum();

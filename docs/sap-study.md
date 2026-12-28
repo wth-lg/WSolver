@@ -4,7 +4,8 @@
 at the same gap target. On 24 new Hold’em spots, a one-third prediction took fewer
 rounds than PCFR+ on 23. It never beat Stock on rounds and tied once. Compact
 keeps its [nine methods](compact-experiment.md). The one-third rule runs only in
-the research companion.
+the research companion. The [adaptive trial](adaptive-study.md) measures
+the cost of adjusting a prediction as regrets change.
 
 ## What changed?
 

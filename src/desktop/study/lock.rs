@@ -59,7 +59,7 @@ struct Editor {
     node: usize,
     selected: usize,
     listing: bool,
-    focus_scope: bool,
+    initial_focus: Option<&'static str>,
     large: bool,
     scope: Scope,
     fields: Vec<String>,
@@ -118,6 +118,43 @@ fn draft(study: &Study, hand: &Hand) -> Vec<String> {
     }
 }
 
+fn preview_limit(study: &Study, pinned: &[Rule]) -> Option<&'static str> {
+    if study.board.len() != 5 {
+        Some("Preview needs a river study.")
+    } else if !pinned.is_empty() || !study.solved.tree().spot().locks.is_empty() {
+        Some("Preview needs a draft without pins or locks.")
+    } else {
+        None
+    }
+}
+
+fn worker_busy(ui: &Ui) -> bool {
+    ui.data(|data| {
+        data.get_temp::<Weak<()>>(slot())
+            .is_some_and(|job| job.strong_count() > 0)
+    })
+}
+
+impl Session {
+    pub(in crate::desktop) fn experiment_notice(&self, ui: &Ui) -> Option<(bool, &'static str)> {
+        if worker_busy(ui) {
+            return Some((false, "Wait for the previous What if? job to finish."));
+        }
+        preview_limit(&self.study, &self.experiment.pinned)?;
+        let hint = if self.study.board.len() != 5 {
+            "Set a lock here. Preview mix needs a river Study."
+        } else {
+            "Review locks here. Preview mix needs a draft without pins or locks."
+        };
+        Some((true, hint))
+    }
+
+    pub(in crate::desktop) fn open_experiment(&mut self) {
+        self.experiment
+            .open(&self.study, self.node, self.selected, "Larger text");
+    }
+}
+
 impl Lab {
     fn poll(&mut self) {
         // Keep the single job slot occupied even if the edit was abandoned.
@@ -135,9 +172,22 @@ impl Lab {
         }
     }
 
+    fn open(&mut self, study: &Study, node: usize, selected: usize, focus: &'static str) {
+        let hand = &study.decisions[node].hands[selected];
+        self.editor = Some(Editor {
+            node,
+            selected,
+            listing: false,
+            initial_focus: Some(focus),
+            large: false,
+            scope: Scope::Hand,
+            fields: draft(study, hand),
+            phase: Phase::Draft,
+            view: compare::Selection::new(study, node, hand),
+        });
+    }
+
     pub(super) fn show(&mut self, ui: &Ui, r: Rect, study: &Study, node: usize, selected: usize) {
-        let original = &study.decisions[node];
-        let hand = &original.hands[selected];
         let area = rect(r.right() - 94., r.top() - 2., 94., 32.);
         let open = button_response(ui, area, "What if?", None);
         open.widget_info(|| WidgetInfo::labeled(Role::Button, true, "What if?"));
@@ -146,17 +196,7 @@ impl Lab {
             self.returning = false;
         }
         if open.clicked() && self.editor.is_none() {
-            self.editor = Some(Editor {
-                node,
-                selected,
-                listing: false,
-                focus_scope: true,
-                large: false,
-                scope: Scope::Hand,
-                fields: draft(study, hand),
-                phase: Phase::Draft,
-                view: compare::Selection::new(study, node, hand),
-            });
+            self.open(study, node, selected, "Hand");
         }
         let was_previewing = self
             .editor
@@ -186,9 +226,10 @@ impl Lab {
                 let scale = editor.scale();
                 heading(ui, min + vec2(0., 18.), "What if?", 24. * scale, TEXT);
                 editor.tabs(ui, min, self.pinned.len());
-                if editor.focus_scope && !ui.is_sizing_pass() {
-                    editor.focus_scope = false;
-                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Hand")));
+                if !ui.is_sizing_pass()
+                    && let Some(target) = editor.initial_focus.take()
+                {
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
                 }
                 let subtitle = "Study stays unchanged. Pins apply only to this Study.";
                 label(ui, min + vec2(0., 55.), subtitle, 15. * scale, MUTED);
@@ -205,11 +246,7 @@ impl Lab {
                     (area.width() - 618.).min(420.),
                     area.height() - 78.,
                 );
-                let busy = self.job.is_some()
-                    || ui.data(|data| {
-                        data.get_temp::<Weak<()>>(slot())
-                            .is_some_and(|job| job.strong_count() > 0)
-                    });
+                let busy = self.job.is_some() || worker_busy(ui);
                 let run = if editor.listing {
                     editor
                         .list(ui, left, study, &mut self.pinned, busy)
@@ -735,14 +772,7 @@ impl Editor {
         }
         let preview = rect(x, status_y + 25., width, 42.);
         let run = rect(x, status_y + 78., width, 36.);
-        let unavailable = if study.board.len() != 5 {
-            Some("Preview needs a river study.")
-        } else if !pinned.is_empty() || !study.solved.tree().spot().locks.is_empty() {
-            Some("Preview needs a draft without pins or locks.")
-        } else {
-            None
-        };
-        if let Some(reason) = unavailable {
+        if let Some(reason) = preview_limit(study, pinned) {
             note(ui, preview, reason, 14. * scale, GOLD);
         } else if matches!(self.phase, Phase::Preview(_)) {
             if control(ui, preview, "Reset mix", None, scale) {

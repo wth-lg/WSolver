@@ -2,7 +2,7 @@ use super::*;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Default, PartialEq)]
-pub(super) enum Topic {
+pub(in super::super) enum Topic {
     #[default]
     River,
     Turn,
@@ -10,7 +10,7 @@ pub(super) enum Topic {
 }
 
 impl Topic {
-    fn lesson(self) -> &'static library::Lesson {
+    pub(in super::super) const fn lesson(self) -> &'static library::Lesson {
         library::HOME_LESSONS[self as usize]
     }
 
@@ -193,6 +193,10 @@ pub(super) fn choice(ui: &Ui, bounds: Rect, name: &str, accent: bool) -> bool {
 
 fn quiz(ui: &Ui, topic: Topic, start: bool, busy: bool) -> bool {
     let id = ui.make_persistent_id(("draw lesson", topic.lesson().title));
+    let restore = id.with("restore");
+    if ui.data_mut(|d| d.remove_temp::<()>(restore)).is_some() {
+        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Start lesson")));
+    }
     let mut answer = if start {
         None
     } else if let Some(saved) = ui.data(|d| d.get_temp::<Option<usize>>(id)) {
@@ -203,8 +207,12 @@ fn quiz(ui: &Ui, topic: Topic, start: bool, busy: bool) -> bool {
     let modal = Modal::new(id)
         .frame(Frame::new().fill(PANEL).inner_margin(26).corner_radius(16))
         .backdrop_color(Color32::from_black_alpha(190))
-        .show(ui.ctx(), |ui| question(ui, topic, &mut answer, busy));
+        .show(ui.ctx(), |ui| question(ui, topic, &mut answer, busy, start));
     let close = modal.should_close();
+    if close && !ui.input(|i| i.pointer.any_click()) {
+        ui.data_mut(|d| d.insert_temp(restore, ()));
+        ui.ctx().request_repaint();
+    }
     ui.data_mut(|d| {
         if close || modal.inner {
             d.remove::<Option<usize>>(id);
@@ -215,7 +223,13 @@ fn quiz(ui: &Ui, topic: Topic, start: bool, busy: bool) -> bool {
     modal.inner && !close
 }
 
-fn question(ui: &mut Ui, topic: Topic, answer: &mut Option<usize>, busy: bool) -> bool {
+fn question(
+    ui: &mut Ui,
+    topic: Topic,
+    answer: &mut Option<usize>,
+    busy: bool,
+    start: bool,
+) -> bool {
     let (prompt, hint, choices, correct, feedback) = match topic {
         Topic::Turn => (
             "Your nine-seven faces a pair of kings. The river is the last shared card. Count each card that wins you the hand as one out.",
@@ -266,6 +280,9 @@ fn question(ui: &mut Ui, topic: Topic, answer: &mut Option<usize>, busy: bool) -
         if choice(ui, bounds, title, *answer == Some(i)) {
             *answer = Some(i);
             ui.ctx().request_discard("Answer lesson");
+        }
+        if start && i == 0 && !ui.input(|i| i.pointer.any_click()) {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(title)));
         }
     }
     p.hline(r.x_range(), r.bottom() - 64., Stroke::new(1., LINE));

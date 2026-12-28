@@ -6,6 +6,7 @@ mod table;
 use super::*;
 use crate::desktop::model::Setup;
 use chop_solver::cards::card_name;
+pub(super) use lesson::Topic;
 use start::{Destination, Menu};
 
 #[derive(Default)]
@@ -14,7 +15,7 @@ pub(super) struct Home {
     pub(super) pin: Option<solutions::Shortcut>,
     menu: Option<Menu>,
     restore: Option<&'static str>,
-    launch: Option<lesson::Topic>,
+    pub(super) launch: Option<Topic>,
 }
 
 impl Desk {
