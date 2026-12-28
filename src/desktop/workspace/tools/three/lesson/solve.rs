@@ -85,7 +85,7 @@ impl Settings {
                 } else if kings.contains(&card) {
                     "In your hand"
                 } else {
-                    "Held by Seat 2"
+                    "Blocked by the other seats"
                 }));
                 continue;
             }
@@ -96,7 +96,7 @@ impl Settings {
                 book.rivers.push(Err("No shove with this river"));
                 continue;
             };
-            if !matches!(prices.actions.as_slice(),[a,b] if a.action.kind==Kind::Fold && b.action.kind==Kind::Call)
+            if !matches!(prices.actions.as_slice(), [a, b] if a.action.kind == Kind::Fold && b.action.kind == Kind::Call)
             {
                 return Err("Expected fold or call facing the shove.".into());
             }

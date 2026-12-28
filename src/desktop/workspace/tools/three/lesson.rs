@@ -79,22 +79,36 @@ impl Lesson {
         heading(ui, top.left_center() + vec2(162., 0.), TITLE, 19., TEXT);
         let previous = self.settings;
         let mut x = top.right() - 416.;
-        for (name, active, which) in [
-            ("Stock", !previous.plus, 0),
-            ("DCFR+", previous.plus, 1),
-            ("1 round", !previous.long, 2),
-            ("128 rounds", previous.long, 3),
+        let caption = if previous.long {
+            "Trained average"
+        } else {
+            "Uniform start"
+        };
+        right(
+            ui,
+            pos2(x - 20., top.center().y),
+            format!("{caption}  ·  1 worker"),
+            14.,
+            MUTED,
+        );
+        for (field, first, second) in [
+            (&mut self.settings.plus, "Stock", "DCFR+"),
+            (&mut self.settings.long, "1 round", "128 rounds"),
         ] {
-            if button(ui, rect(x, y, 94., 34.), name, active.then_some(MINT)) {
-                if which < 2 {
-                    self.settings.plus = which == 1;
-                } else {
-                    self.settings.long = which == 3;
+            for (value, name) in [(false, first), (true, second)] {
+                let selected = *field == value;
+                let b = button_response(ui, rect(x, y, 94., 34.), name, selected.then_some(MINT));
+                b.widget_info(|| WidgetInfo::selected(Role::Button, b.enabled(), selected, name));
+                if b.clicked() {
+                    *field = value;
                 }
+                x += 100.;
             }
-            x += if which == 1 { 112. } else { 100. };
+            x += 12.;
         }
         if self.settings != previous {
+            ui.ctx()
+                .request_discard("Update three-way training settings");
             self.clear();
             self.view = View::Decision;
         }

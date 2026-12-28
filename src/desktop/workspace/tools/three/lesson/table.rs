@@ -15,8 +15,8 @@ pub(super) fn summary(ui: &Ui, area: Rect, book: &Book, gap: f32) {
         (0., "Seat"),
         (0.16, "Hands"),
         (0.51, "Stack"),
-        (0.68, "Turn"),
-        (0.86, "River"),
+        (0.66, "Turn"),
+        (0.835, "River"),
     ] {
         label(ui, at(x, 0.2), title, 13., MUTED);
     }
@@ -26,7 +26,7 @@ pub(super) fn summary(ui: &Ui, area: Rect, book: &Book, gap: f32) {
         ["3", "KcKd", "16", "Call 6", "You"],
     ];
     for (i, row) in rows.iter().enumerate() {
-        for (x, cell) in [0., 0.16, 0.51, 0.68, 0.86].into_iter().zip(row) {
+        for (x, cell) in [0., 0.16, 0.51, 0.66, 0.835].into_iter().zip(row) {
             label(
                 ui,
                 at(x, 0.32 + 0.12 * i as f32),
@@ -98,7 +98,8 @@ pub(super) fn decision(ui: &Ui, r: Rect, book: &Book, river: Card, view: View) -
         focus(ui, ("river", river));
         return Some(View::Deck);
     }
-    let width = ((r.width() - 74.) / 7.).min(r.height() * 0.132);
+    let width = ((r.width() - 78.) / 7.).min(r.height() * 0.132);
+    let gap = ((r.width() - width * 7. - 30.) / 6.).min(13.);
     for (i, c) in book
         .kings
         .into_iter()
@@ -106,7 +107,7 @@ pub(super) fn decision(ui: &Ui, r: Rect, book: &Book, river: Card, view: View) -
         .chain([river])
         .enumerate()
     {
-        let x = r.left() + i as f32 * (width + 7.) + if i >= 2 { 30. } else { 0. };
+        let x = r.left() + i as f32 * (width + gap) + if i >= 2 { 30. } else { 0. };
         let face = rect(x, at(0., 0.115).y, width, width * 1.34);
         if i == 6 {
             outline(ui, face.expand(3.), 9, MINT);
@@ -145,8 +146,8 @@ pub(super) fn decision(ui: &Ui, r: Rect, book: &Book, river: Card, view: View) -
         )
     });
     label(ui, at(0., 0.61), "Your move", 14., MUTED);
-    right(ui, at(0.64, 0.61), "Kings play", 14., MUTED);
-    right(ui, at(1., 0.61), "Net EV (bb)", 14., MUTED);
+    right(ui, at(0.64, 0.61), "Play frequency", 14., MUTED);
+    right(ui, at(1., 0.61), "Turn-start EV (bb)", 14., MUTED);
     let mut next = None;
     for (i, price) in row.prices.actions.iter().enumerate() {
         let y = at(0., 0.695 + i as f32 * 0.105).y;
@@ -192,11 +193,14 @@ pub(super) fn decision(ui: &Ui, r: Rect, book: &Book, river: Card, view: View) -
         } else {
             format!("You contest {} bb against Seat 1.", book.called)
         };
-        let text = format!(
-            "{}   ·   {} bb net EV",
-            if i == 0 { "Folded" } else { "Called" },
-            number(row.prices.actions[i].net)
-        );
+        let difference = row.prices.actions[i].net - row.prices.actions[1 - i].net;
+        let (played, other) = if i == 0 {
+            ("Folded", "calling")
+        } else {
+            ("Called", "folding")
+        };
+        let sign = if difference > 0. { "+" } else { "" };
+        let text = format!("{played}   ·   {sign}{} bb vs {other}", number(difference));
         heading(ui, footer.min + vec2(0., 10.), &text, 16., MINT);
         label(ui, footer.min + vec2(0., 35.), &result, 15., TEXT);
         readout(ui, footer, "outcome", || format!("{text}. {result}"));
@@ -210,9 +214,10 @@ pub(super) fn decision(ui: &Ui, r: Rect, book: &Book, river: Card, view: View) -
             next = Some(View::Decision);
         }
     } else {
+        let needed = frequency(f64::from(row.call) / f64::from(book.called));
         let note = format!(
-            "EV counts the 6 bb you already paid on the turn. Fold and Seat 1 gets the unmatched {} bb back.",
-            book.returned
+            "Win the {} bb side pot {needed} of the time to cover a {} bb call.\nEV includes your 6 bb from the turn. Folding returns {} bb to Seat 1.",
+            book.called, row.call, book.returned
         );
         paragraph(ui, footer, &note, MUTED);
         readout(ui, footer, "note", || note.clone());
