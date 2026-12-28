@@ -18,19 +18,22 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.17.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.18.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
-1. On **Home**, choose **Start lesson → Price the call**. Calling costs
-   10 big blinds (bb) and makes a 30 bb pot. Choose **1 in 3**, the break-even
-   win rate.
-2. Choose **How to read Study → Solve in Study**. On the **Table**, you face
-   a 10 bb bet. The model calls about half the time. Look for **Call 10**.
-   Choose **Grid** to see the whole range.
-3. Choose **Practice → Call 10 → History → Details** to inspect the
-   answer. Choose **Back to history → Progress** to
-   [track your results](docs/local-tools.md#read-practice-progress).
+1. On **Home**, keep **Catch a bluff** and choose **Start lesson → Price the call**.
+   Calling costs 10 big blinds (bb) and makes a 30 bb pot. You need to win
+   10 ÷ 30 of the time. Choose **1 in 3**.
+2. Choose **How to read Study → Solve in Study**. Look for **Call 10**.
+   The model calls about half the time with queens. Compare that frequency
+   with the one-in-three chance of winning needed to break even.
+3. Try **Practice → Call 10 → History → Details** to compare calling and
+   folding. From **Back to history → Progress**, [track your results](docs/local-tools.md#read-practice-progress).
+
+On a fresh launch, **Open example** shows a different solved river.
+Choose **Home** under the WSolver name for [New solve or Open saved work](docs/local-tools.md#local-tools).
+**Browse drills** includes [five questions from a saved decision](docs/local-tools.md#drill-a-saved-decision).
 
 WSolver starts with **Classic** cards. Hearts and diamonds are red.
 Clubs and spades are black. Choose **Home → Four colors** for blue
@@ -40,6 +43,10 @@ diamonds and green clubs this session.
 
 ## Try another decision
 
+- [Combine hand histories](docs/local-tools.md#combine-hand-histories) and
+  [reuse a pair of ranges](docs/local-tools.md#reuse-review-ranges) in Review.
+- [Try the Blocker demo](docs/local-tools.md#compare-two-rivers). Why does
+  the chance of the ace of clubs change after a bet and a call?
 - Which turn bet can you drop? In **Tools → Solver lab → Compare sizes**,
   try [Simplify sizes](docs/local-tools.md#simplify-sizes) from both seats.
 - In **Tools → Push / fold → Bounties**, try the
@@ -76,7 +83,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.17.0, build 21).
+The script builds and verifies `target/WSolver.app` (0.18.0, build 22).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
