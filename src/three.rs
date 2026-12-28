@@ -31,6 +31,13 @@
 //! // A full response can also change earlier and later moves.
 //! let seats = profile.evaluate(&stop)?;
 //! assert!((seats.iter().map(|v| v.policy).sum::<f64>() - 12.).abs() < 1e-10);
+//! // A new game can also learn a profile for the same queries.
+//! use wsolver::postflop::update::Schedule;
+//! let game = Game::new(&spot, &stop)?;
+//! let quote = game.training_quote(128)?;
+//! let trained = game.train(128, Schedule::Stock, &stop, |_| {})?;
+//! let river = trained.profile.price(&line, kings.cards, &stop)?;
+//! assert!(river.is_some());
 //! # Ok::<(), String>(())
 //! ```
 

@@ -54,13 +54,16 @@ impl Game {
         Ok(TrainQuote { work, bytes })
     }
 
-    /// Start uniformly. In rounds t = 1..=rounds, seats 0, 1 and 2 each
+    /// Train for the explicit horizon, independent of the legacy solver's
+    /// iteration, time, thread and target settings. Start uniformly.
+    /// In rounds t = 1..=rounds, seats 0, 1 and 2 each
     /// play one frozen pass against the latest other seats. The schedule
     /// discounts the previous regrets and average sums once per round.
     ///
     /// Regret increments use both opponents' range and action weights
-    /// and physical chance. The average adds the policy played on this
-    /// pass times only the player's preceding action probabilities. A
+    /// and physical chance. Own prior weight is constant for the hand
+    /// and drops out of regret matching. The average adds the played policy
+    /// times only the player's preceding action probabilities. A
     /// zero own prefix contributes zero but still learns. Rows without
     /// positive regret or average mass use the uniform distribution.
     ///
@@ -86,6 +89,7 @@ impl Game {
         };
         let mut regret = zeros()?;
         let mut sum = zeros()?;
+        let mut line = Vec::with_capacity(16);
         for t in 1..=rounds {
             let (discount, average) = schedule.coefficients(t, rounds)?;
             for seat in 0..3 {
@@ -96,12 +100,12 @@ impl Game {
                     average,
                 };
                 workspace.seat(&profile, seat, cancel, Some(&mut update))?;
-                profile.install(&regret, Some(seat), cancel)?;
+                profile.install(&regret, Some(seat), &mut line, cancel)?;
             }
             progress(t);
             check(cancel)?;
         }
-        profile.install(&sum, None, cancel)?;
+        profile.install(&sum, None, &mut line, cancel)?;
         let values = workspace.measure(&profile, cancel)?;
         Ok(Trained {
             profile,
@@ -151,10 +155,11 @@ impl Profile {
         &mut self,
         source: &[f64],
         seat: Option<usize>,
+        line: &mut Vec<Step>,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         let g = &self.game;
-        g.visit(&g.tree, None, &mut Vec::new(), &mut |d, river, _| {
+        g.visit(&g.tree, None, line, &mut |d, river, _| {
             check(cancel)?;
             if seat.is_some_and(|s| s != d.seat) {
                 return Ok(());
@@ -162,7 +167,13 @@ impl Profile {
             let span = d.rows(g, river);
             let cols = d.actions.len();
             let rows = self.policy[span.clone()].chunks_exact_mut(cols);
-            for (row, weights) in rows.zip(source[span].chunks_exact(cols)) {
+            for ((row, weights), hand) in rows
+                .zip(source[span].chunks_exact(cols))
+                .zip(&g.hands[d.seat])
+            {
+                if river.is_some_and(|c| hand.holds(c)) {
+                    continue;
+                }
                 let total = weights.iter().map(|x| x.max(0.)).sum::<f64>();
                 if total == 0. {
                     row.fill(1. / cols as f64);
