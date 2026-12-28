@@ -169,11 +169,14 @@ impl Dialog {
             rect(x, y + 82., 370., 34.),
             TextEdit::singleline(&mut self.filter)
                 .hint_text("Filter live classes   ·   QQ or queens")
+                // Handle Return below. Repeats from opening the dialog must not blur the field.
+                .return_key(None)
                 .char_limit(32)
                 .desired_width(370.)
                 .margin(Margin::symmetric(10, 7)),
         );
         filter.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Filter live classes"));
+        let go = filter.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !repeating(ui);
         if self.focus_filter && !ui.is_sizing_pass() {
             filter.request_focus();
             self.focus_filter = false;
@@ -189,11 +192,7 @@ impl Dialog {
         readout(ui, r.with_min_y(r.bottom() - 32.), "shortcuts", || {
             keys.into()
         });
-        let go = filter.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !repeating(ui);
         if classes.is_empty() {
-            if go {
-                filter.request_focus();
-            }
             let msg = "No live classes match. Try a shorter filter.";
             label(ui, pos2(x, y + 151.), msg, 15., GOLD);
             readout(ui, rect(x, y + 134., 370., 34.), "empty", || msg.into());
