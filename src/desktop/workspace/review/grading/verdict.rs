@@ -3,30 +3,41 @@ use super::*;
 use history::analysis::ActionValue;
 
 pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
+    let view = r.with_max_y(r.bottom() - 18.);
     let mut child = ui.new_child(
         UiBuilder::new()
             .id_salt("review verdict")
-            .max_rect(r)
+            .max_rect(view)
             .layout(Layout::top_down(Align::Min)),
     );
-    child.shrink_clip_rect(r);
+    child.shrink_clip_rect(view);
     child.spacing_mut().scroll.dormant_handle_opacity = 0.65;
     let mut scroll = ScrollArea::vertical().auto_shrink([false, true]);
     if fresh {
         scroll = scroll.vertical_scroll_offset(0.);
     }
-    let focused = ["Grade decision", "Try this decision", "Compare later play"]
-        .iter()
-        .any(|key| {
-            let id = ui.make_persistent_id(key);
-            ui.memory(|m| m.has_focus(id) && m.allows_interaction(ui.layer_id()))
+    let focused = ui.is_enabled()
+        && !Popup::is_any_open(ui.ctx())
+        && ui.memory(|m| {
+            m.allows_interaction(ui.layer_id())
+                && m.focused().is_none_or(|id| {
+                    [
+                        "Grade decision",
+                        "Queue decision",
+                        "Update queue",
+                        "Try this decision",
+                        "Compare later play",
+                    ]
+                    .iter()
+                    .any(|key| ui.make_persistent_id(key) == id)
+                })
         });
-    scroll.show(&mut child, |ui| {
+    let output = scroll.show(&mut child, |ui| {
         if focused {
             for (key, step) in [(Key::PageDown, -1.), (Key::PageUp, 1.)] {
                 if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
                     ui.scroll_with_delta_animation(
-                        vec2(0., step * r.height()),
+                        vec2(0., step * view.height()),
                         style::ScrollAnimation::none(),
                     );
                 }
@@ -35,6 +46,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
         ui.set_width(r.width() - 9.);
         ui.style_mut().override_font_id = Some(FontId::proportional(14.));
         ui.spacing_mut().item_spacing.y = 2.;
+        let mut table_top = None;
         match &result.grade {
             Grade::NoGrade { reason } => {
                 ui.label(RichText::new("No grade").font(bold(17.)).color(GOLD));
@@ -93,46 +105,60 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
                         "The top two moves are within 0.01 bb. A tighter solve could change their order.",
                     );
                 }
+                table_top = Some(ui.next_widget_position().y);
                 moves(ui, actions, *observed_index, observed.to_call_bb);
-                ui.add_space(if r.width() < 320. { 16. } else { 6. });
-                ui.colored_label(
-                    TEXT,
-                    "EV estimates net value from street start, including later play. Winnings can differ. Rare lines are less reliable.",
-                );
+                ui.add_space(3.);
+                note(ui, TEXT, "EV is expected net gain from street start.");
+                note(ui, TEXT, "It includes later play. Winnings can differ.\nRare lines are less reliable.");
             }
         }
-        ui.separator();
         let spot = &result.spot;
-        ui.colored_label(
-            MUTED,
-            format!(
-                "Exact sizes + half pot · No rake · Raise cap {}",
-                spot["raise_cap"]
-            ),
-        );
+        let mut details = format!("Exact sizes + half pot · No rake · Raise cap {}", spot["raise_cap"]);
         if let Some(c) = &result.convergence {
-            ui.colored_label(
-                MUTED,
-                format!(
-                    "Native  ·  {} rounds  ·  Target {}% of pot",
-                    c.iterations, spot["target_exploitability"]
-                ),
-            );
-            ui.colored_label(
-                MUTED,
-                format!(
-                    "Limits  ·  {} rounds  ·  {} seconds",
-                    spot["max_iterations"], spot["max_seconds"]
-                ),
-            );
+            details.push_str(&format!(
+                "\nNative  ·  {} rounds  ·  Target {}% of pot\nLimits  ·  {} rounds  ·  {} seconds",
+                c.iterations, spot["target_exploitability"], spot["max_iterations"], spot["max_seconds"]
+            ));
         }
         if matches!(result.grade, Grade::Graded { .. }) {
-            ui.colored_label(
-                MUTED,
-                "Compare best replies against a fixed strategy.",
-            );
+            details.push_str("\nCompare best replies against a fixed strategy.");
+        }
+        note(ui, MUTED, &details);
+        if let Some(y) = table_top && ui.min_rect().height() > view.height() {
+            // Keep the column headings in view at the end of a short scroll.
+            ui.expand_to_include_y(y + view.height());
         }
     });
+    let max = output.content_size.y - output.inner_rect.height();
+    if max > 0. {
+        let hint = if output.state.clamped_offset().y < max - 1. {
+            "Scroll for model details  ·  Page Down"
+        } else {
+            "Scroll to the top  ·  Page Up"
+        };
+        let area = r.with_min_y(view.bottom());
+        label(ui, area.left_center(), hint, 13., MUTED);
+        readout(ui, area, "grade scroll", || hint.into());
+    }
+}
+
+// Keep each paragraph or action whole on the opening page, including wrapped labels.
+fn keep_together(ui: &mut Ui, height: f32) {
+    let left = ui.available_height();
+    if left > 0. && left < height {
+        ui.add_space(left);
+    }
+}
+
+fn note(ui: &mut Ui, color: Color32, text: &str) {
+    let galley = ui.painter().layout(
+        text.into(),
+        FontId::proportional(14.),
+        color,
+        ui.available_width(),
+    );
+    keep_together(ui, galley.size().y);
+    ui.label(galley);
 }
 
 fn status(ui: &mut Ui, result: &Analysis) {
@@ -184,7 +210,7 @@ fn price_row(ui: &mut Ui, title: &str, value: &str) {
             .painter()
             .layout(title.to_owned(), bold(16.), TEXT, width);
     }
-    let (_, row) = ui.allocate_space(vec2(w, name.size().y + 4.));
+    let (_, row) = ui.allocate_space(vec2(w, name.size().y + 2.));
     ui.painter().galley(row.min + vec2(0., 2.), name, TEXT);
     ui.painter()
         .galley(row.right_top() + vec2(-price.size().x, 3.), price, TEXT);
@@ -214,7 +240,7 @@ fn recorded(a: &history::review::Observed) -> String {
 
 fn moves(ui: &mut Ui, actions: &[ActionValue], observed: usize, price: f64) {
     let w = ui.available_width();
-    let (_, header) = ui.allocate_space(vec2(w, 20.));
+    let (_, header) = ui.allocate_space(vec2(w, 18.));
     let end = header.right() - 6.;
     let ev = |a: &ActionValue| action_ev(a.ev_bb, actions);
     let ev_width = actions
@@ -250,11 +276,13 @@ fn moves(ui: &mut Ui, actions: &[ActionValue], observed: usize, price: f64) {
             TEXT,
             freq - header.left() - 80.,
         );
-        let (_, row) = ui.allocate_space(vec2(w, text.size().y + 11.));
+        let height = text.size().y + 6.;
+        keep_together(ui, height);
+        let (_, row) = ui.allocate_space(vec2(w, height));
         if i == observed {
             ui.painter().rect_filled(row, 6, rgb(33, 46, 65));
         }
-        ui.painter().galley(row.min + vec2(6., 4.), text, TEXT);
+        ui.painter().galley(row.min + vec2(6., 2.), text, TEXT);
         let y = row.center().y - 1.;
         let pct = match a.probability {
             p if p > 0. && p < 0.0001 => "<0.01%".into(),

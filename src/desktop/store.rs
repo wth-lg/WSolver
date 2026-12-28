@@ -2,6 +2,11 @@
 //! lock a separate file so replacing the JSON never drops the shared lock.
 pub(super) mod plans;
 pub(super) mod reports;
+#[expect(
+    dead_code,
+    reason = "Personal drill storage precedes its desktop caller"
+)]
+pub mod sets;
 use super::model::Setup;
 use chop_solver::{
     cards::{card_name, parse_board},
