@@ -181,6 +181,17 @@ pub(super) fn show(
                 .or_else(|| start.map(|(_, _, stack)| bb(stack))),
         ),
     ];
+    let wager;
+    if frame.street != Street::Preflop
+        && let Some(a) = current.filter(|a| matches!(a.kind, Kind::Bet))
+    {
+        wager = if hand.hero == Some(a.seat) {
+            "Your bet".to_owned()
+        } else {
+            format!("Seat {} bet", a.seat)
+        };
+        stats[1] = (&wager, Some(bb(a.amount)));
+    }
     let returned = |a: &Action| {
         hand.players.len() > 2
             && matches!(a.kind, Kind::Return)
