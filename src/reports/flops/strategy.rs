@@ -1,17 +1,21 @@
-//! Independent flop solves for one decision. Board probabilities use the
+//! Compare one or all opening decisions with one solve per selected flop. Board probabilities use the
 //! original ranges. The summary conditions on coverage and reaching the line.
 
 use super::Flop;
 use crate::{
     Spot, Stop,
-    navigation::{Action, Decision, MAX_DECISIONS, Tree},
+    navigation::{Action, Decision, MAX_DECISIONS, Solved, Tree},
+    postflop::{sharing::Mode, update::Method},
 };
 use chop_solver::cards::{Card, card_name, parse_board};
-use std::{sync::atomic::AtomicBool, time::Instant};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
+};
 
 pub const MAX_BOARDS: usize = 32;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Strategy {
     /// Acting player's chips from the start of the street.
     pub ev: f64,
@@ -19,18 +23,18 @@ pub struct Strategy {
     pub frequencies: Vec<f64>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Status {
     Complete(Strategy),
     /// No private deal allows this flop.
     Blocked,
     /// The target was met but no legal deal reaches the decision.
     Unreached,
-    /// A live hand uses an action without a finite native value.
+    /// A live hand uses an action without a finite action value.
     MissingEv,
     /// See the row's stop reason and measured gap.
     MissedTarget,
-    /// The report ran out of time before starting this solve.
+    /// The clock ran out before a measurement was available.
     Expired,
     Cancelled,
     Failed(String),
@@ -118,8 +122,85 @@ pub fn compare(
     boards: &[[Card; 3]],
     line: &[&str],
     max_seconds: f64,
-    mut proceed: impl FnMut(Progress) -> bool,
+    proceed: impl FnMut(Progress) -> bool,
 ) -> Result<Report, String> {
+    let mut batch = run(
+        template,
+        boards,
+        Some(line),
+        Engine::Native,
+        max_seconds,
+        &AtomicBool::new(false),
+        proceed,
+    )?;
+    Ok(batch.reports.remove(0))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Engine {
+    Native,
+    /// Sharing applies within each board's solve, never across selected flops.
+    Compact {
+        method: Method,
+        sharing: Mode,
+    },
+}
+
+#[derive(Debug)]
+pub struct BoardRun {
+    pub cards: [Card; 3],
+    /// Actual method and storage, absent when no solution was returned.
+    pub method: Option<crate::navigation::Method>,
+    /// Wall time including setup and extracting all decision summaries.
+    pub seconds: f64,
+}
+
+#[derive(Debug)]
+pub struct Batch {
+    /// Root first, then children in template action order. Only summaries survive.
+    pub reports: Vec<Report>,
+    /// One entry per requested flop, aligned with the rows of every report.
+    pub runs: Vec<BoardRun>,
+    /// Total wall time, including the physical flop catalog.
+    pub seconds: f64,
+}
+
+impl Batch {
+    /// Look up a canonical action path without training again. Use `&[]` for the root.
+    pub fn report(&self, line: &[&str]) -> Option<&Report> {
+        self.reports.iter().find(|report| report.line == line)
+    }
+}
+
+/// Like [compare], but collect every legal flop decision from each frozen policy.
+/// Use the template's workers, target and memory limit. Compact requires f32
+/// without root_values. Suit storage may fall back to physical per board.
+///
+/// Return false from `proceed` to stop before a board. The flag also interrupts
+/// catalog preparation (an error since probabilities are unknown) and Compact
+/// training. Native finishes the current board. Once a solution is available,
+/// all its lines are extracted together, even if the clock expires. A measured
+/// deadline is [Status::MissedTarget] with [Stop::Deadline].
+pub fn compare_all(
+    template: &Spot,
+    boards: &[[Card; 3]],
+    engine: Engine,
+    max_seconds: f64,
+    cancel: &AtomicBool,
+    proceed: impl FnMut(Progress) -> bool,
+) -> Result<Batch, String> {
+    run(template, boards, None, engine, max_seconds, cancel, proceed)
+}
+
+fn run(
+    template: &Spot,
+    boards: &[[Card; 3]],
+    line: Option<&[&str]>,
+    engine: Engine,
+    max_seconds: f64,
+    cancel: &AtomicBool,
+    mut proceed: impl FnMut(Progress) -> bool,
+) -> Result<Batch, String> {
     let start = Instant::now();
     let remaining = || max_seconds - start.elapsed().as_secs_f64();
     if !(1..=MAX_BOARDS).contains(&boards.len()) {
@@ -134,17 +215,24 @@ pub fn compare(
         }
         selected.push(cards);
     }
-    validate(template, line, max_seconds)?;
+    validate(template, line.unwrap_or_default(), max_seconds)?;
     let tree = Tree::new(template.clone())?;
-    let decision = tree.decision(line)?;
+    let decisions = match line {
+        Some(keys) => std::slice::from_ref(tree.decision(keys)?),
+        None => tree.decisions(),
+    };
     let catalog = super::calculate(
         [&template.oop_range, &template.ip_range],
         template.threads,
-        &AtomicBool::new(false),
+        cancel,
     )?
     .ok_or("Flop count cancelled.")?;
 
-    let mut rows = Vec::with_capacity(boards.len());
+    let mut rows: Vec<_> = decisions
+        .iter()
+        .map(|_| Vec::with_capacity(boards.len()))
+        .collect();
+    let mut runs = Vec::with_capacity(boards.len());
     let mut cancelled = false;
     for cards in selected {
         let flop = catalog
@@ -152,47 +240,96 @@ pub fn compare(
             .iter()
             .find(|f| f.cards == cards)
             .ok_or("Unknown flop.")?;
+        cancelled |= cancel.load(Ordering::Relaxed);
         if !cancelled && remaining() > 0. {
             cancelled = !proceed(Progress {
-                completed: rows.len(),
+                completed: runs.len(),
                 total: boards.len(),
                 cards,
             });
         }
-        let mut row = Row {
-            flop: flop.clone(),
-            status: Status::Expired,
-            measurement: None,
-            line_probability: None,
-        };
-        if flop.mass == 0. {
-            row.status = Status::Blocked;
+        let board_start = Instant::now();
+        cancelled |= cancel.load(Ordering::Relaxed);
+        let solved = if flop.mass == 0. {
+            Err(Status::Blocked)
         } else if cancelled {
-            row.status = Status::Cancelled;
-        } else if remaining() > 0. {
-            row.status =
-                evaluate(template, decision, &mut row, remaining).unwrap_or_else(Status::Failed);
+            Err(Status::Cancelled)
+        } else if remaining() <= 0. {
+            Err(Status::Expired)
+        } else {
+            solve(template, cards, engine, cancel, remaining)
+        };
+        for (decision, column) in decisions.iter().zip(&mut rows) {
+            let mut row = Row {
+                flop: flop.clone(),
+                status: Status::Expired,
+                measurement: None,
+                line_probability: None,
+            };
+            row.status = match &solved {
+                Ok(policy) => evaluate(policy, decision, &mut row).unwrap_or_else(Status::Failed),
+                Err(status) => status.clone(),
+            };
+            column.push(row);
         }
-        rows.push(row);
+        runs.push(BoardRun {
+            cards,
+            method: solved.as_ref().ok().map(|s| *s.method()),
+            seconds: board_start.elapsed().as_secs_f64(),
+        });
     }
-    Ok(summarize(rows, decision))
+    let reports = rows
+        .into_iter()
+        .zip(decisions)
+        .map(|(rows, decision)| summarize(rows, decision))
+        .collect();
+    Ok(Batch {
+        reports,
+        runs,
+        seconds: start.elapsed().as_secs_f64(),
+    })
 }
 
-fn evaluate(
+fn solve(
     template: &Spot,
-    decision: &Decision,
-    row: &mut Row,
+    cards: [Card; 3],
+    engine: Engine,
+    cancel: &AtomicBool,
     remaining: impl Fn() -> f64,
-) -> Result<Status, String> {
+) -> Result<Solved, Status> {
     let mut spot = template.clone();
-    spot.board = row.flop.cards.map(card_name).concat();
+    spot.board = cards.map(card_name).concat();
     let limit = spot.max_seconds.unwrap_or(60.).min(remaining());
     if limit <= 0. {
-        return Ok(Status::Expired);
+        return Err(Status::Expired);
     }
     spot.max_seconds = Some(limit);
-    let tree =
-        Tree::new(spot).map_err(|e| format!("Native tree rejected a positive-mass flop: {e}"))?;
+    let tree = Tree::new(spot)
+        .map_err(|e| Status::Failed(format!("Native tree rejected a positive-mass flop: {e}")))?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Status::Cancelled);
+    }
+    if remaining() <= 0. {
+        return Err(Status::Expired);
+    }
+    match engine {
+        Engine::Native => tree.solve().map_err(Status::Failed),
+        Engine::Compact { method, sharing } => tree
+            .solve_compact(method, sharing, cancel, |_| {})
+            .map_err(|e| {
+                if cancel.load(Ordering::Relaxed) {
+                    Status::Cancelled
+                } else if e == "time limit reached before a complete measurement" {
+                    Status::Expired
+                } else {
+                    Status::Failed(e)
+                }
+            }),
+    }
+}
+
+fn evaluate(solved: &Solved, decision: &Decision, row: &mut Row) -> Result<Status, String> {
+    let tree = solved.tree();
     let node = tree.decision(&decision.line)?;
     fn column(c: &crate::navigation::Choice) -> (&str, Action) {
         (&c.key, c.action)
@@ -207,10 +344,6 @@ fn evaluate(
         return Err("Incompatible player or action columns.".into());
     }
     let index = node.index;
-    if remaining() <= 0. {
-        return Ok(Status::Expired);
-    }
-    let solved = tree.solve()?;
     let result = solved.solution();
     row.measurement = Some(Measurement {
         stopped: result.stopped,
@@ -224,7 +357,7 @@ fn evaluate(
     }
     row.line_probability = Some(p);
     if result.stopped != Stop::Target
-        || result.exploitability_pct > f64::from(template.target_exploitability)
+        || result.exploitability_pct > f64::from(tree.spot().target_exploitability)
     {
         return Ok(Status::MissedTarget);
     }
