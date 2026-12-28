@@ -80,7 +80,7 @@ impl Comparison {
             };
             cells[slot] = Some(row);
         }
-        navigate(ui, &cells, selected);
+        navigate(ui, &cells.map(|cell| cell.map(|row| row.card)), selected);
         let shift = |row: &Row| -> Option<f64> {
             Some(100. * (row.showdown.as_ref()?.equity[0] - report.equity.as_ref()?.mean[0]))
         };
@@ -96,32 +96,10 @@ impl Comparison {
             let tile = rect(x, y, 64., 41.);
             let Some(row) = cell else {
                 if sort == Sort::Deck {
-                    outline(ui, tile, 6, LINE);
-                    let c = 51 - (i % 13) * 4 - i / 13;
-                    ui.interact(tile, ui.make_persistent_id(("blocked", c)), Sense::hover())
-                        .on_hover_text(format!(
-                            "{} is on the board or blocked by the ranges.",
-                            card_name(c as Card)
-                        ));
-                    ui.painter()
-                        .text(tile.center(), Align2::CENTER_CENTER, "×", bold(16.), MUTED);
+                    blocked(ui, tile, i);
                 }
                 continue;
             };
-            // One Tab stop for the deck. Arrow keys move that stop with the selection.
-            let id = ui.make_persistent_id(("shift", row.card));
-            let sense = if *selected == Some(row.card) {
-                Sense::click()
-            } else {
-                Sense::CLICK
-            };
-            let pick = ui
-                .interact(tile, id, sense)
-                .on_hover_cursor(CursorIcon::PointingHand);
-            if pick.clicked() {
-                *selected = Some(row.card);
-            }
-            let active = *selected == Some(row.card);
             let pin = self.pinned == Some(row.card);
             let change = shift(row);
             let shade = change.map_or(WELL, |delta| {
@@ -132,37 +110,77 @@ impl Comparison {
                 };
                 rgb(37, 47, 64).lerp_to_gamma(end, (delta.abs() / peak) as f32)
             });
-            ui.painter().rect_filled(tile, 6, shade);
-            card(ui, rect(x + 4., y + 6., 21., 28.), row.card);
             let value = change.map_or_else(|| "—".into(), |d| signed(d, 1));
-            ui.painter().text(
-                pos2(x + 44., y + 20.),
-                Align2::CENTER_CENTER,
-                &value,
-                fit(ui, &value, 13., 37.),
-                TEXT,
-            );
-            if active || pin || pick.hovered() || pick.has_focus() {
-                let col = if active {
-                    TEXT
-                } else if pin {
-                    BLUE
-                } else {
-                    MUTED
-                };
-                outline(ui, tile.expand(2.), 8, col);
-                if active || pin {
-                    outline(ui, tile.expand(1.), 7, col);
-                }
-            }
-            let name = card_name(row.card);
-            pick.widget_info(|| WidgetInfo::selected(Role::Button, true, active, &name));
+            let pick = self::tile(ui, tile, row.card, selected, pin, shade, (&value, TEXT));
             pick.on_hover_ui_at_pointer(|ui| detail::tooltip(ui, row));
         }
     }
 }
 
-fn navigate(ui: &Ui, cells: &[Option<&Row>; 52], selected: &mut Option<Card>) {
+pub(in super::super) fn blocked(ui: &Ui, tile: Rect, i: usize) {
+    outline(ui, tile, 6, LINE);
+    let c = 51 - (i % 13) * 4 - i / 13;
+    ui.interact(tile, ui.make_persistent_id(("blocked", c)), Sense::hover())
+        .on_hover_text(format!(
+            "{} is on the board or blocked by the ranges.",
+            card_name(c as Card)
+        ));
+    ui.painter()
+        .text(tile.center(), Align2::CENTER_CENTER, "×", bold(16.), MUTED);
+}
+pub(in super::super) fn tile(
+    ui: &Ui,
+    tile: Rect,
+    c: Card,
+    selected: &mut Option<Card>,
+    pin: bool,
+    shade: Color32,
+    (value, ink): (&str, Color32),
+) -> Response {
+    // One Tab stop for the deck. Arrow keys move that stop with the selection.
+    let id = ui.make_persistent_id(("shift", c));
+    let sense = if *selected == Some(c) {
+        Sense::click()
+    } else {
+        Sense::CLICK
+    };
+    let pick = ui
+        .interact(tile, id, sense)
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if pick.clicked() {
+        *selected = Some(c);
+    }
+    let active = *selected == Some(c);
+    ui.painter().rect_filled(tile, 6, shade);
+    card(ui, rect(tile.left() + 4., tile.top() + 6., 21., 28.), c);
+
+    ui.painter().text(
+        tile.min + vec2(44., 20.),
+        Align2::CENTER_CENTER,
+        value,
+        fit(ui, value, 13., 37.),
+        ink,
+    );
+    if active || pin || pick.hovered() || pick.has_focus() {
+        let col = if active {
+            TEXT
+        } else if pin {
+            BLUE
+        } else {
+            MUTED
+        };
+        outline(ui, tile.expand(2.), 8, col);
+        if active || pin {
+            outline(ui, tile.expand(1.), 7, col);
+        }
+    }
+    let name = format!("{} {value}", card_name(c));
+    pick.widget_info(|| WidgetInfo::selected(Role::Button, true, active, &name));
+
+    pick
+}
+
+pub(in super::super) fn navigate(ui: &Ui, cells: &[Option<Card>; 52], selected: &mut Option<Card>) {
     let step = ui.input_mut(|i| {
         [
             (Key::ArrowRight, 1),
@@ -174,17 +192,14 @@ fn navigate(ui: &Ui, cells: &[Option<&Row>; 52], selected: &mut Option<Card>) {
         .find(|(key, _)| i.consume_key(Modifiers::NONE, *key))
     });
     let Some((_, step)) = step else { return };
-    let Some(index) = cells
-        .iter()
-        .position(|c| c.is_some_and(|r| Some(r.card) == *selected))
-    else {
+    let Some(index) = cells.iter().position(|c| c.is_some() && *c == *selected) else {
         return;
     };
     for n in 1..=52 {
         let next = (index as i32 + n * step).rem_euclid(52) as usize;
-        if let Some(row) = cells[next] {
-            *selected = Some(row.card);
-            let id = ui.make_persistent_id(("shift", row.card));
+        if let Some(card) = cells[next] {
+            *selected = Some(card);
+            let id = ui.make_persistent_id(("shift", card));
             ui.memory_mut(|m| {
                 m.move_focus(FocusDirection::None);
                 m.request_focus(id);

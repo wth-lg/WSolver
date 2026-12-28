@@ -12,7 +12,7 @@ use std::{
 };
 use wsolver::{
     Spot, Stop,
-    navigation::{Method, Next, Solved, Tree},
+    navigation::{CompactSession, Method, Next, Solved, Tree},
     postflop::{
         sharing::Mode,
         update::{Method as TrainingMethod, Predictive, Schedule},
@@ -262,7 +262,7 @@ impl Setup {
         self.limits.validate()?;
         let pot = number(&self.pot, "the pot")?;
         let stack = number(&self.stack, "the effective stack")?;
-        let target = number(&self.target, "the target gap")?;
+        let target = self.goal()?;
         let threads = self
             .threads
             .trim()
@@ -358,6 +358,21 @@ impl Setup {
         })
     }
 
+    pub(super) fn goal(&self) -> Result<f32, String> {
+        number(&self.target, "the target gap")
+    }
+
+    pub(super) fn live_session(&self, cancel: &AtomicBool) -> Result<CompactSession, String> {
+        let method = self
+            .limits
+            .compact
+            .ok_or("Choose Compact solver for live analysis.")?;
+        let tree = self.tree()?;
+        tree.decision(&self.line).map_err(|_| LINE_UNAVAILABLE)?;
+        tree.compact_session(method.schedule(), self.limits.sharing(), cancel)
+            .map_err(|error| compact_error(error, self.limits.max_memory_mb))
+    }
+
     pub fn solve(&self) -> Result<Study, String> {
         self.study(None)
     }
@@ -407,6 +422,27 @@ impl Setup {
                 )
                 .map_err(|error| compact_error(error, self.limits.max_memory_mb))?,
         };
+        Study::from_solved(solved, entry, board, snapshot.is_some())
+    }
+}
+
+impl Study {
+    pub(super) fn from_live(solved: Solved, line: &[String]) -> Result<Self, String> {
+        let entry = solved
+            .tree()
+            .decision(line)
+            .map_err(|_| LINE_UNAVAILABLE)?
+            .index;
+        let board = parse_board(&solved.tree().spot().board)?;
+        Self::from_solved(solved, entry, board, false)
+    }
+
+    fn from_solved(
+        solved: Solved,
+        entry: usize,
+        board: Vec<Card>,
+        reopened: bool,
+    ) -> Result<Self, String> {
         let result = solved.solution();
         let decisions = result
             .nodes
@@ -414,7 +450,7 @@ impl Setup {
             .map(|node| Decision::new(&solved, node))
             .collect::<Result<_, _>>()?;
         Ok(Study {
-            reopened: snapshot.is_some(),
+            reopened,
             entry,
             board,
             decisions,

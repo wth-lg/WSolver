@@ -1,5 +1,5 @@
 //! Each picker owns its result channel. Dismissing it cancels the next card.
-mod chart;
+pub(super) mod chart;
 use super::*;
 use std::sync::{
     Arc,
@@ -8,7 +8,7 @@ use std::sync::{
 };
 use wsolver::reports::{self, Budget, Options, Progress, Report, Row, Status};
 
-const REPORT_SECONDS: f64 = 15.;
+pub(super) const REPORT_SECONDS: f64 = 15.;
 const QUICK_ITERATIONS: u32 = 20;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -20,7 +20,7 @@ pub(super) enum Mode {
 
 // A card may finish after the cooperative deadline. Never raise Study's
 // memory, iteration or per-solve time limit for a report.
-fn budget(study: &Study) -> Budget<'static> {
+pub(super) fn budget(study: &Study) -> Budget<'static> {
     let spot = study.solved.tree().spot();
     Budget {
         max_iterations: spot.max_iterations.min(2000),
@@ -33,32 +33,141 @@ fn budget(study: &Study) -> Budget<'static> {
 
 pub(super) struct Explorer {
     mode: Mode,
-    state: State,
-    selected: Option<Card>,
+    state: State<Report>,
+    pub(super) selected: Option<Card>,
     sort: Sort,
     comparison: chart::Comparison,
 }
 
-enum State {
-    Running(Job),
-    Ready(Report),
+pub(super) enum State<T> {
+    Running(Job<T>),
+    Ready(T),
     Failed(String),
 }
 
-struct Job {
+pub(super) struct Job<T> {
     cancel: Arc<AtomicBool>,
-    updates: Receiver<Update>,
+    updates: Receiver<Update<T>>,
     progress: Option<Progress>,
 }
 
-enum Update {
+enum Update<T> {
     Card(Progress),
-    Done(Result<Report, String>),
+    Done(Result<T, String>),
 }
 
-impl Drop for Job {
+impl<T> Drop for Job<T> {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl<T: Send + 'static> State<T> {
+    pub(super) fn start(
+        ctx: &Context,
+        worker: &mut Option<JoinHandle<()>>,
+        limits: &mut crate::desktop::limits::Panel,
+        run: impl FnOnce(&AtomicBool, &mut dyn FnMut(Progress) -> bool) -> Result<T, String>
+        + Send
+        + 'static,
+    ) -> Self {
+        let ctx = ctx.clone();
+        let estimate = limits.take_job();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stopped = cancel.clone();
+        let (tx, updates) = mpsc::channel();
+        let task = std::thread::Builder::new().spawn(move || {
+            if let Some(job) = estimate {
+                let _ = job.recv();
+            }
+            // At most one progress event per legal card and one final report.
+            let result = run(&stopped, &mut |p| {
+                !stopped.load(Ordering::Relaxed) && tx.send(Update::Card(p)).is_ok()
+            });
+            let _ = tx.send(Update::Done(result));
+            ctx.request_repaint();
+        });
+        match task {
+            Ok(handle) => {
+                *worker = Some(handle);
+                State::Running(Job {
+                    cancel,
+                    updates,
+                    progress: None,
+                })
+            }
+            Err(e) => State::Failed(format!("Could not start the report. {e}")),
+        }
+    }
+
+    pub(super) fn poll(&mut self) -> bool {
+        let State::Running(job) = self else {
+            return false;
+        };
+        let result = loop {
+            match job.updates.try_recv() {
+                Ok(Update::Card(p)) => job.progress = Some(p),
+                Ok(Update::Done(result)) => break result,
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => {
+                    break Err("Report worker stopped unexpectedly.".into());
+                }
+            }
+        };
+        *self = match result {
+            Ok(report) => State::Ready(report),
+            Err(e) => State::Failed(e),
+        };
+        true
+    }
+}
+impl<T> Job<T> {
+    pub(super) fn show(&self, ui: &Ui, r: Rect) -> Option<Action> {
+        let x = r.left();
+        let footer = |offset, w| rect(r.right() - offset, r.bottom() - 38., w, 38.);
+        let (status, fraction) =
+            self.progress
+                .map_or(("Preparing legal cards…".into(), 0.), |p| {
+                    (
+                        format!(
+                            "{} of {} complete    ·    Calculating {}",
+                            p.completed,
+                            p.total,
+                            card_name(p.card)
+                        ),
+                        p.completed as f32 / p.total as f32,
+                    )
+                });
+        let center = r.center();
+        heading(ui, center - vec2(200., 40.), status, 18., TEXT);
+        let track = rect(center.x - 200., center.y - 8., 400., 8.);
+        ui.painter().rect_filled(track, 4, LINE);
+        ui.painter()
+            .rect_filled(track.with_max_x(track.left() + 400. * fraction), 4, MINT);
+        label(
+            ui,
+            center + vec2(-200., 28.),
+            "Stop to keep the cards already measured.",
+            14.,
+            MUTED,
+        );
+        label(
+            ui,
+            center + vec2(-200., 52.),
+            "Back to Study cancels and discards this report.",
+            14.,
+            MUTED,
+        );
+        if self.cancel.load(Ordering::Relaxed) {
+            label(ui, pos2(x, r.bottom() - 19.), "Stopping report…", 14., GOLD);
+        } else if button(ui, footer(305., 145.), "Stop report", None) {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+        if button(ui, footer(150., 150.), "Back to Study", None) {
+            return Some(Action::Cancel);
+        }
+
+        None
     }
 }
 
@@ -82,33 +191,9 @@ impl Explorer {
         };
         let parent = study.solved.clone();
         let line = picker.line.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let stopped = cancel.clone();
-        let (tx, updates) = mpsc::channel();
-        let ctx = ctx.clone();
-        let estimate = limits.take_job();
-        let task = std::thread::Builder::new().spawn(move || {
-            if let Some(job) = estimate {
-                let _ = job.recv();
-            }
-            // At most one progress event per legal card and one final report.
-            let result = reports::runouts(&parent, &line, options, |p| {
-                !stopped.load(Ordering::Relaxed) && tx.send(Update::Card(p)).is_ok()
-            });
-            let _ = tx.send(Update::Done(result));
-            ctx.request_repaint();
+        let state = State::start(ctx, worker, limits, move |_, proceed| {
+            reports::runouts(&parent, &line, options, proceed)
         });
-        let state = match task {
-            Ok(handle) => {
-                *worker = Some(handle);
-                State::Running(Job {
-                    cancel,
-                    updates,
-                    progress: None,
-                })
-            }
-            Err(e) => State::Failed(format!("Could not start the report. {e}")),
-        };
         let prior = picker.explorer.as_ref();
         Self {
             state,
@@ -119,37 +204,6 @@ impl Explorer {
         }
     }
 
-    fn poll(&mut self) -> bool {
-        let State::Running(job) = &mut self.state else {
-            return false;
-        };
-        let result = loop {
-            match job.updates.try_recv() {
-                Ok(Update::Card(p)) => job.progress = Some(p),
-                Ok(Update::Done(result)) => break result,
-                Err(TryRecvError::Empty) => return false,
-                Err(TryRecvError::Disconnected) => {
-                    break Err("Report worker stopped unexpectedly.".into());
-                }
-            }
-        };
-        self.state = match result {
-            Ok(mut report) => {
-                self.sort.apply(&mut report.rows);
-                if !report
-                    .rows
-                    .iter()
-                    .any(|row| Some(row.card) == self.selected)
-                {
-                    self.selected = report.rows.first().map(|row| row.card);
-                }
-                State::Ready(report)
-            }
-            Err(e) => State::Failed(e),
-        };
-        true
-    }
-
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
@@ -158,7 +212,7 @@ impl Explorer {
         trail: &str,
         amounts: &str,
     ) -> Option<Action> {
-        let arrived = self.poll();
+        let arrived = self.state.poll();
         let x = r.left();
         let y = r.top();
         let title = if study.board.len() == 3 {
@@ -186,14 +240,27 @@ impl Explorer {
             Mode::Strategy => "Fresh solves",
             Mode::Equity => "Showdown equity",
         };
-        heading(ui, pos2(x + 340., y + 15.), label_mode, 15., MINT);
+        if matches!(self.state, State::Ready(_)) && self.comparison.open {
+            if button(
+                ui,
+                rect(x + 336., y - 1., 143., 32.),
+                "Decision report",
+                None,
+            ) {
+                return Some(Action::Decision);
+            }
+        } else {
+            heading(ui, pos2(x + 340., y + 15.), label_mode, 15., MINT);
+        }
         right(
             ui,
             pos2(r.right(), y + 48.),
             if self.comparison.open && self.mode == Mode::Equity {
                 "Parent target met · Equity assumes no further bets."
+            } else if self.comparison.open && self.mode == Mode::Quick {
+                "Quick pass · Native root solves · Parent target met"
             } else if self.comparison.open {
-                "Parent target met · Fresh root solves may change play."
+                "Fresh solves · Native roots · Parent target met"
             } else if self.mode == Mode::Equity {
                 "Range weights and blockers change each card’s chance."
             } else {
@@ -209,61 +276,22 @@ impl Explorer {
             .hline(r.x_range(), y + 69., Stroke::new(1., LINE));
         let footer = |offset, w| rect(r.right() - offset, r.bottom() - 38., w, 38.);
         match &mut self.state {
-            State::Running(job) => {
-                let (status, fraction) =
-                    job.progress
-                        .map_or(("Preparing legal cards…".into(), 0.), |p| {
-                            (
-                                format!(
-                                    "{} of {} complete    ·    Calculating {}",
-                                    p.completed,
-                                    p.total,
-                                    card_name(p.card)
-                                ),
-                                p.completed as f32 / p.total as f32,
-                            )
-                        });
-                let center = r.center();
-                heading(ui, center - vec2(200., 40.), status, 18., TEXT);
-                let track = rect(center.x - 200., center.y - 8., 400., 8.);
-                ui.painter().rect_filled(track, 4, LINE);
-                ui.painter()
-                    .rect_filled(track.with_max_x(track.left() + 400. * fraction), 4, MINT);
-                label(
-                    ui,
-                    center + vec2(-200., 28.),
-                    "Stop to keep results once the current card finishes.",
-                    14.,
-                    MUTED,
-                );
-                label(
-                    ui,
-                    center + vec2(-200., 52.),
-                    "Back to Study cancels and discards this report.",
-                    14.,
-                    MUTED,
-                );
-                if job.cancel.load(Ordering::Relaxed) {
-                    label(
-                        ui,
-                        pos2(x, r.bottom() - 19.),
-                        "Stopping after this card…",
-                        14.,
-                        GOLD,
-                    );
-                } else if button(ui, footer(305., 145.), "Stop report", None) {
-                    job.cancel.store(true, Ordering::Relaxed);
-                }
-                if button(ui, footer(150., 150.), "Back to Study", None) {
-                    return Some(Action::Cancel);
-                }
-                return None;
-            }
+            State::Running(job) => return job.show(ui, r),
             State::Failed(message) => {
                 heading(ui, pos2(x, y + 118.), "Report unavailable", 20., CORAL);
                 paragraph(ui, r.with_min_y(y + 148.), message, TEXT);
             }
             State::Ready(report) => {
+                if arrived {
+                    self.sort.apply(&mut report.rows);
+                    if !report
+                        .rows
+                        .iter()
+                        .any(|row| Some(row.card) == self.selected)
+                    {
+                        self.selected = report.rows.first().map(|row| row.card);
+                    }
+                }
                 let toggle = if self.comparison.open {
                     "Table"
                 } else {

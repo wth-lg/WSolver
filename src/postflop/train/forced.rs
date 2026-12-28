@@ -57,22 +57,31 @@ pub(super) fn settlement(nodes: &[Node], mut id: usize) -> Option<[f32; 2]> {
 }
 
 impl Showdown {
-    pub(super) fn build(
-        layout: &Layout,
-        check: impl Fn() -> Result<(), &'static str>,
-    ) -> Result<Option<Self>, &'static str> {
+    pub(super) fn applies(layout: &Layout) -> bool {
         let board = layout.board();
         let [oop, ip] = layout.ranges();
         if board.len() == 5 || oop.len() * ip.len() > PAIRS || oop.len() + ip.len() > HANDS {
-            return Ok(None);
+            return false;
         }
         for (id, node) in layout.nodes().iter().enumerate() {
             if matches!(node.kind, NodeKind::Chance { .. })
                 && settlement(layout.nodes(), id).is_none()
             {
-                return Ok(None);
+                return false;
             }
         }
+        true
+    }
+
+    pub(super) fn build(
+        layout: &Layout,
+        check: impl Fn() -> Result<(), &'static str>,
+    ) -> Result<Option<Self>, &'static str> {
+        if !Self::applies(layout) {
+            return Ok(None);
+        }
+        let board = layout.board();
+        let [oop, ip] = layout.ranges();
         let mut shares = [0; PAIRS];
         for (row, a) in shares.chunks_mut(ip.len()).zip(oop) {
             for (score, b) in row.iter_mut().zip(ip) {

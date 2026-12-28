@@ -12,7 +12,10 @@ pub mod update;
 pub use crate::river::RakedProgress;
 pub use chop_solver::tree::{Action, Street};
 pub use layout::Layout;
-pub use train::{Measurement, Outcome, Progress, ReportedOutcome, Session, SessionStop, Trainer};
+pub use train::{
+    ChanceWork, CompactEstimate, Measurement, Outcome, Preflight, Progress, ReportedOutcome,
+    Session, SessionStop, Trainer,
+};
 
 /// An action in native column order and its child in [Layout::nodes].
 #[derive(Debug, Clone, Copy)]
