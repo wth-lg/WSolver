@@ -356,6 +356,10 @@ impl Study {
         };
     }
 
+    pub(super) fn at_start(&self) -> bool {
+        self.line.is_empty()
+    }
+
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, preset: Option<usize>) {
         let left = body.with_max_x(body.left() + body.width() * 0.462);
         let right_panel = body.with_min_x(left.right() + gap);
