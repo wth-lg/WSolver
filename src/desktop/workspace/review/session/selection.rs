@@ -8,7 +8,7 @@ use history::{
     review::{Position, Reason},
 };
 
-const STREETS: [Street; 3] = [Street::Flop, Street::Turn, Street::River];
+pub(super) const STREETS: [Street; 3] = [Street::Flop, Street::Turn, Street::River];
 
 pub(super) struct Preview {
     street: usize,
@@ -89,17 +89,7 @@ impl Preview {
                 if d.street != street || (filter.targets_action() && Cursor::at(d) != hit.cursor) {
                     continue;
                 }
-                let skip = if filter.repeated(hand) {
-                    Some("Duplicate hand")
-                } else if queue.index(hand, i).is_some() {
-                    Some("Already queued")
-                } else {
-                    wager_issue(d).map(|issue| match issue {
-                        WagerIssue::OverStack => "Over effective stack",
-                        WagerIssue::Precision => "Solver precision limit",
-                        WagerIssue::Raises => "Too many raises",
-                    })
-                };
+                let skip = exclusion(filter, queue, hand, i, d);
                 rows.push(Row {
                     hand,
                     decision: Some(i),
@@ -118,13 +108,7 @@ impl Preview {
                         .find(|o| o.street == street || o.reason == Reason::NoPostflop)
                         .map(|o| o.reason)
                     {
-                        Some(Reason::NoPostflop) => "Preflop only",
-                        Some(Reason::NoDealtHero) => "No dealt cards",
-                        Some(Reason::HeroFolded) => "Already folded",
-                        Some(Reason::MultiwayAtStreetStart) => "Multiway street",
-                        Some(Reason::MissingPrice) => "Missing price",
-                        Some(Reason::EffectiveAllIn) => "Unsupported all-in",
-                        Some(Reason::RaiseLimit) => "Too many raises",
+                        Some(reason) => omission(reason),
                         None if filter.targets_action() => "No matching hero action",
                         None => "No hero choice here",
                     },
@@ -145,16 +129,7 @@ impl Preview {
     // to passing the decision board to parse_range, which removes them after parsing.
     fn validate(&mut self, records: &[Record]) {
         let draft = &mut self.drafts[self.street];
-        let parse = |i: usize, name| {
-            parse_range(&draft.ranges[i], &[])
-                .ok()
-                .filter(|r| !r.is_empty())
-                .ok_or_else(|| {
-                    format!("Check the {name} range. Try AA,AK,88 with positive weights.")
-                })
-        };
-        let ranges =
-            check_ranges(&draft.ranges).and_then(|()| Ok([parse(0, "OOP")?, parse(1, "IP")?]));
+        let ranges = parse(&draft.ranges);
         for row in &mut draft.rows {
             if let Some(i) = row.decision
                 && row.skip.is_none()
@@ -179,7 +154,7 @@ impl Preview {
 }
 
 // analysis::grade checks the exact hero combo and a compatible opponent again at solve time.
-fn range_issue(d: &Decision, ranges: &[Vec<Combo>; 2]) -> Option<&'static str> {
+pub(super) fn range_issue(d: &Decision, ranges: &[Vec<Combo>; 2]) -> Option<&'static str> {
     let seat = usize::from(d.hero == Position::Ip);
     let cards = d.hero_cards.each_ref().map(|s| parse_card(s).unwrap());
     let Some(hero) = ranges[seat]
@@ -194,4 +169,48 @@ fn range_issue(d: &Decision, ranges: &[Vec<Combo>; 2]) -> Option<&'static str> {
             && d.board.iter().all(|c| !h.holds(parse_card(c).unwrap()))
     });
     (!live).then_some("No legal opponent")
+}
+
+pub(super) fn exclusion(
+    filter: &filter::Filter,
+    queue: &Queue,
+    hand: usize,
+    i: usize,
+    d: &Decision,
+) -> Option<&'static str> {
+    if filter.repeated(hand) {
+        Some("Duplicate hand")
+    } else if queue.index(hand, i).is_some() {
+        Some("Already queued")
+    } else {
+        wager_issue(d).map(|issue| match issue {
+            WagerIssue::OverStack => "Over effective stack",
+            WagerIssue::Precision => "Solver precision limit",
+            WagerIssue::Raises => "Too many raises",
+        })
+    }
+}
+
+pub(super) fn omission(reason: Reason) -> &'static str {
+    match reason {
+        Reason::NoPostflop => "Preflop only",
+        Reason::NoDealtHero => "No dealt cards",
+        Reason::HeroFolded => "Already folded",
+        Reason::MultiwayAtStreetStart => "Multiway street",
+        Reason::MissingPrice => "Missing price",
+        Reason::EffectiveAllIn => "Unsupported all-in",
+        Reason::RaiseLimit => "Too many raises",
+    }
+}
+
+pub(super) fn parse(ranges: &[String; 2]) -> Result<[Vec<Combo>; 2], String> {
+    check_ranges(ranges)?;
+    let parse = |i: usize, name| {
+        parse_range(&ranges[i], &[])
+            .ok()
+            .filter(|r| !r.is_empty())
+            .ok_or_else(|| format!("Check {name} syntax and positive weights."))
+    };
+
+    Ok([parse(0, "OOP")?, parse(1, "IP")?])
 }

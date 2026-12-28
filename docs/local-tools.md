@@ -26,6 +26,24 @@ green clubs. Each launch starts in Classic.
 [Blocker demo](#compare-two-rivers) · [Simplify sizes](#simplify-sizes) · [KO example](#call-with-ace-king) ·
 [Try Omaha](#try-omaha) · [Save Practice history](#save-practice-history)
 
+## Take the lesson by keyboard
+
+On **Home**, keep **Catch a bluff**. You hold `Qd Qc` on `Kc Td 7h 4s 2c`.
+Home keeps the opponent’s cards face down. In the lesson they could
+have three kings or be bluffing.
+
+1. Tab to **Start lesson** and press **Return**. Press **Return** again
+   on **Price the call**. The opponent bets 10 bb into 10 bb.
+2. A call costs 10 bb and makes a 30 bb pot. From **1 in 4**, press
+   **Tab** once and **Space** to choose **1 in 3**. Read the feedback.
+3. Press **Return** on **How to read Study**, then on **Solve in Study**.
+   This replaces your current setup. To leave the dialog instead,
+   press **Esc** to return to **Start lesson**.
+
+The dialog gives macOS accessibility tools the step, visible cards,
+amounts and focused controls. Feedback appears after you choose an answer.
+Other screens have less coverage.
+
 ## Find a task
 
 Click **Find** on Home or Tools, type `solver lab` and click **Solver lab**.
@@ -49,10 +67,22 @@ the preflop actions and ranges as given.
 
 ## Switch between Table and Grid
 
-Guided lessons open in **Table**. In **Catch a bluff**, the pot holds
-20 bb after the bet. You have 30 bb behind and need 10 bb to call.
-Use **Next** or **Previous** to see another live hand. Watch **Hand detail**
-change with your cards.
+Guided lessons open in **Table**. In **Catch a bluff**, **Pot now** shows
+20 bb. You have 30 bb behind. Matching the bet costs 10 bb, so **After a
+call** shows 30 bb. You break even with 33.3% of that pot, counting your
+share of splits. **Frequency** shows how often the model plays a move
+with your hand.
+
+When betting can continue, the price alone won’t tell you whether to call.
+Try **Library → Play a draw → Table → Bet 7.92 bb**. Calling makes a
+27.84 bb pot, but either player could still bet on the river.
+
+Use **Next** or **Previous** (**Prev** in a narrow window) to see
+another live hand. Watch **Hand detail** change with your cards.
+
+In a narrow Study window the solved hand gets the full width.
+Choose **Show setup** to see the board, ranges and sizes.
+**Hide setup** gives the space back without changing your hand or line.
 
 Choose **Grid** to browse the whole range. Switch back to **Table** to
 follow the selected hand on the same line without solving again.
@@ -61,7 +91,8 @@ Ordinary solves and reopened solutions start in **Grid**.
 ## Walk the betting tree
 
 1. Open **Study** on a fresh launch. The default river is `Qs 9h 4d 2c 7s`
-   with 12 bb in the pot. If you changed the setup, **Example** restores it.
+   with 12 bb in the pot. To restore it, choose **Show setup** if needed,
+   then **Example**.
 2. Choose **Tree → Check → Bet 6 bb**. Read **Reach** on the right.
    About **29.37%** of legal deals follow this line from the river start
    under the solved strategies. The pot now holds 18 bb.
@@ -247,6 +278,20 @@ compared with the best action in that model. The recap counts first
 attempts only. **History** includes retries. If the solve missed its
 target, answers stay ungraded.
 
+### Review this answer
+
+After the [queens lesson](#take-the-lesson-by-keyboard), choose
+**Practice → Call 10 → Review this answer** or press **R** after answering.
+Compare **Your choice** with **Highest measured EV**. In this solve,
+the model folds queens 50.1% of the time. Calling earns just 0.000555 bb
+more on average. Both moves are within 0.01 bb of the best, so both
+earn **Close**.
+
+**Back to answer** or **Esc** returns without adding an attempt. To look
+again later, choose **History → Details**. **Back to history** leads to
+[Progress](#read-practice-progress) and [Costs](#find-costly-decisions).
+[Retry](#retry-a-practice-mistake) needs the original solve and line.
+
 ### Drill a saved decision
 
 1. Follow the [queens lesson](../README.md#mac-quick-start) through
@@ -292,8 +337,9 @@ answers separately. [Saving answers](#save-practice-history) is optional.
 Why can a frequent call cost more than folding? Try this editable river
 with the default **Native** solver and **Target gap (%)** of `0.1`.
 
-1. In **Study**, enter `Kc Td 7h 4s 2c`, **Pot (bb)** `10` and
-   **Effective stack (bb)** `40`. Set **Out of position** to
+1. In **Study**, choose **Show setup** if needed. Enter `Kc Td 7h 4s 2c`,
+   **Pot (bb) at start** `10` and **Effective stack (bb)** `40`.
+   Set **Out of position** to
    `AhAd,KhKs,QcQd,3d3s:0.5,6c6s` and **In position** to `QhQs`.
 2. Open **Advanced sizes**. Enter `33,50,100` under **Bets** for both
    players. Set **Raise cap per street** to **1**. Give each player
@@ -531,7 +577,8 @@ boards. Picks stay in memory. You can also [run the comparison in Rust](#count-f
 What changes when one player holds an ace the other player needs?
 
 1. Choose **Home → Open example** on a fresh launch. If you’ve already
-   opened Study, choose **Resume Study → Example**. Keep the 12 bb pot, 36 bb
+   opened Study, choose **Resume Study**, **Show setup** if needed,
+   then **Example**. Keep the 12 bb pot, 36 bb
    stack, bets of 50% and 100% of the pot, and 0.1% target gap.
 2. Set the board to `Qs 9h 4d 2c 6s`. Under **Out of position** (OOP),
    enter `AsAd,KhKc:0.5`. Under **In position** (IP), enter `AsAh,TsTd:0.5`.
@@ -554,8 +601,8 @@ deals account for card removal and both players’ actions.
 ## Deal a river in Study
 
 1. Open **Library → Play a draw**. On `Qh 9h 4d 2c`, the first player
-   (out of position, OOP) has already checked. Choose **Check** above the
-   grid to check back as the second player (in position, IP).
+   (out of position, OOP) has already checked. Choose **Deal river · 12 bb**
+   under **Check** to check back as the second player (in position, IP).
 2. Pick the ace of spades (`As`). The preview shows a 12 bb pot, 36 bb
    behind, 53 combinations for OOP and 67 for IP. The ranges reflect how
    often each hand checked. The new card removes hands containing it.
@@ -595,7 +642,7 @@ open **Library → Push or check**, check twice and choose
 1. In **Library → Play a draw**, choose **Deal river** under **Check**,
    then **Decision report → Bet 6**. Both players checked the turn.
    Compare replies to a 6 bb river bet into 12.
-2. Choose **Exact hand**, enter `JhTh` and select **Compare all cards**.
+2. Choose **Exact hand**, enter `ThJh` and select **Compare all cards**.
    Select **Call 6**, then the ace of spades. In our run all 48 fresh
    Native solves met the 0.1% target. This hand called **2.0%** on `As`
    versus **33.7%** across rivers, weighted by how often this hand
@@ -605,11 +652,16 @@ open **Library → Push or check**, check twice and choose
    this hand’s share after the bet (0.0002811%). Only about **0.0000021%**
    of deals reach all three together. The target covers each river game
    as a whole. It gives no accuracy guarantee for such a rare call.
+4. Choose **Solve at decision**. Study solves the river afresh with
+   both remaining ranges (53 OOP and 67 IP combinations), then follows
+   **OOP Bet 6**. In **Hand detail**, look for **JTs** with both hearts.
+   The exact hand sets the highlight without narrowing either range.
+5. Choose **Back to turn** to return to the report. **Choose As → Solve river**
+   runs the same setup from **River start**, before the bet.
 
-Only cards at target contribute to the mix. Check the coverage.
-**Choose As → Solve river** opens a fresh game at **River start** with
-both full remaining ranges (53 OOP and 67 IP combinations). The
-hand and bet filtered the report only.
+Only cards at target contribute to the mix. **Solve at decision** needs
+a completed card and a turn solve at target. Study uses your selected
+solver, so its results can differ from the report.
 
 ## Count a draw once
 
@@ -792,6 +844,26 @@ or clear History.
 this window. **Clear history → Clear answers** also clears the list and
 stops saving. Session totals stay the same.
 
+## Review a whole hand
+
+1. In a fresh **Review**, select **#103** in **Examples**. With an empty
+   queue, choose **Session → Whole hand → Use example**. The preflop
+   raise stays ungraded. Five decisions are ready.
+2. Read the ranges from left to right, out of position then in position.
+   The flop and turn each start with `88` against `KJs`. The river starts
+   with `88,77,66,55` against `Q8s,KJs,AJs`. Each street has its own
+   assumptions. Editing the flop leaves the turn and river alone.
+3. Choose **Add to queue → Grade session**. Look for **5 of 5 graded**.
+   Of **11.774 bb** in model EV loss, **2.590 bb** comes from checking
+   the turn and **9.184 bb** from folding to the 9 bb river bet.
+
+Each grade uses recorded sizes and half pot, includes later play in
+that street’s model and excludes rake.
+Rare lines can give unreliable estimates even when the solve meets its
+target. For the [recorded result](#read-recorded-results), choose
+**Close → Reveal result**. You lost $4.50 (9 bb). The hand history lists
+$0.45 in rake for the pot.
+
 ## Review a session
 
 In **Review**, use **Examples** if you have replaced the sample hands.
@@ -953,9 +1025,10 @@ Leave a field blank to check only. Study itself and the `solve` and
 
 ## Save a decision facing a raise
 
-1. Open **Library → Catch a bluff**. Change **Pot (bb)** to `27` and
-   choose **Advanced sizes**. Enter `9bb` in **OOP → Bets** and `40%`
-   in **IP → Raises**. Leave the raise cap at 1 and both all-ins off.
+1. Open **Library → Catch a bluff**. Choose **Show setup** if needed.
+   Change **Pot (bb) at start** to `27` and choose **Advanced sizes**.
+   Enter `9bb` in **OOP → Bets** and `40%` in **IP → Raises**. Leave
+   the raise cap at 1 and both all-ins off.
 2. Choose **Apply → Solve spot → Bet 9 bb → Raise to 27 bb**. Matching
    the bet would make the pot 45 bb. The raise adds 40% of 45, or 18 bb,
    to the 9 bb match. OOP now faces **Call 18 bb** into a 63 bb pot.
@@ -1009,10 +1082,11 @@ to free a slot.
 
 ## Set up a different spot
 
-Click the board or **Pick cards**. Choose **Clear**, then pick `Ah 7h 2s`
-in order for a flop. Add `4d` for the turn or let WSolver draw from the
-unused cards. Click a card on the board to remove it. You can also type
-the board directly into the setup panel.
+In Study, choose **Show setup** if needed. Click the board or **Pick cards**.
+Choose **Clear**, then pick `Ah 7h 2s` in order for a flop. Add `4d` for
+the turn or let WSolver draw from the unused cards. Click a card on the
+board to remove it. You can also type the board directly into the setup
+panel.
 
 Choose **Paint range** beside either seat. Start with an example or paste
 comma-separated hands into **Range text**. Pick a percentage and drag over
@@ -1068,6 +1142,11 @@ to run the new method.
   Changing the round limit affects even the first rounds.
 - **CFR+** and **DCFR+** reset negative accumulated regrets to zero.
   DCFR+ also discounts past regrets and favors recent play more heavily.
+
+Why start with Stock? In the [SAP study](sap-study.md), a one-third
+prediction took fewer rounds than PCFR+ on 23 of 24 new spots. It tied
+Stock once and took more rounds on the rest. The trial is research only.
+[Download the study data and replay guide](https://github.com/wth-lg/WSolver/releases/download/v0.20.0/WSolver-SAP-study.zip).
 
 In **Solve settings → Compact solver**, find **Local predictors**.
 Choose **Half → Apply → Solve spot**.
@@ -1325,6 +1404,43 @@ strategy for the allowed actions. With three or more seats, gains are
 diagnostics without a general convergence guarantee. See the
 [table limits](#settle-a-preflop-table) before widening ranges.
 
+## Compare several flops
+
+Choose **Tools → Table → Several flops**. Only the listed flops shape
+play from the blinds. At showdown the model averages every legal turn
+and river without further bets.
+
+1. In the two-player chip game choose **Raise to 4 → Call 2**. The three
+   flops are still equally likely. Choose **7c6d2h → Check → Check**.
+   Seat 1 ends down **0.096 chips** on average on this line.
+2. Choose **Edit game → Three · Prize ICM → Solve game**. Each seat
+   starts with 14 chips. Only these three players compete for prizes
+   of 60, 40 and 0. Choose **Call 2** and inspect **KsKc** in the small
+   blind. Compare how often kings and `7c2d` fold.
+3. Choose **Fold → Check**. For `KcTh8h`, compare **Before play**
+   (20.00%) with **After actions** (33.33%). Inspecting kings leaves
+   the odds alone. Following the fold changes which hands are likely.
+4. Choose **KcTh8h → Bet 2 → Call 2**. Seat 1 gains **4.066 chips**
+   and **6.072 expected prize units** from before the blinds. The
+   independent chip model (ICM) prices each outcome before averaging.
+   **Try chips → Solve game** trains for chips and reopens this line.
+
+Why 20%? The small blind starts with two equally weighted hands. Both
+fit `2c3d4h` at weight 1, but only `7c2d` fits `KcTh8h` at weight 0.5.
+That gives the king-high flop 0.5 ÷ (2 + 0.5). Folded cards still block
+flops, but kings almost never fold here. With mostly `7c2d` left, the
+chance approaches 0.5 ÷ (1 + 0.5).
+
+All three solves showed **Round limit** above the 0.001 mean gain target.
+The first reached 4,096 rounds (0.00129 chips). The three-seat runs
+reached 256 rounds (0.03659 prize units and 0.01535 chips). Gain measures
+what one player could add against fixed opponents. Check each seat.
+A low mean cannot establish a three-player equilibrium.
+
+**Edit game** allows 2–3 seats, 1–3 weighted flops, one preflop raise,
+one flop bet and 1–4,096 rounds. The 32,768-deal limit counts turns
+and rivers before removing card conflicts.
+
 ## Play all streets
 
 In **Tools → Table → All streets**, choose 2–6 seats for **Chips** or
@@ -1481,6 +1597,28 @@ and faces an 8-chip call into 13.
 The independent chip model assumes equal skill at one table. Try another
 payout in **Edit setup**. List prizes highest first. Unpaid places default
 to zero.
+
+## Compare a Hold’em river call
+
+Open **Tools → Tournament ICM → Hold’em**. For each example, Compact
+Stock trains separately for chips and for expected prizes. Two players
+act and a third still has chips. The prizes are 60, 40 and 0.
+
+1. In **1   Fixed bet**, keep **OOP** for the extra tick (0.25 bb) on
+   an ICM split. Chip EV splits ties evenly. Your check with queens
+   and your opponent’s 5.25 bb bet into 5.25 bb are fixed.
+   Compared with folding, calling gains **1.050 bb** in chips but costs
+   **1.820 prize units**. Losing to kings leaves you with fewer chips
+   than the inactive player. Both solves met their targets in 40 rounds.
+2. Choose **2   Both adjust**. Neither player has a fixed move. With
+   **Threes**, compare the bluff rate for chips (50.00%) and prizes
+   (62.51%). Select **Queens** to see how often they call a pot-sized bet
+   for chips (50.01%) and prizes (44.91%). Both runs hit the 20,000-round
+   limit above target. Treat these mixes as provisional.
+
+**Back to ICM** returns to the calculator. These examples have their
+own stacks and payouts. For custom games, see the
+[Hold’em prize APIs](#price-holdem-for-prizes).
 
 ## Price a knockout
 
@@ -1889,7 +2027,8 @@ same turn in all five scenarios, so they share one decision row. Each of
 the three rivers gets its own row. The plan caches payouts by terminal
 node and finish order.
 
-In Rust, `Plan::solve_grouped` and `Plan::solve_prizes_grouped` combine
+[Several flops](#compare-several-flops) uses `Plan::solve_grouped` and
+`Plan::solve_prizes_grouped`. These Rust methods combine
 deals with the same private hands, public cards through the last decision
 and finish order. They keep the original rows and price only the supplied
 deals. Rounding can change close choices.
@@ -2155,6 +2294,19 @@ respect the suit swap before you reuse a value.
 turn cards leaves 23 representatives for 49 cards. This example inspects the
 layout alone. Use `shared_solve` above for a training run.
 
+### Restrict a betting menu
+
+For heads-up Hold’em in Rust only, use `navigation::Tree::removal` with
+the starting-street line, acting seat and exact bet or raise key.
+Pass removals from the same tree to `Tree::restrict`. Each applies to
+every hand at that decision. Remove a shove explicitly. Checks, folds,
+calls and later street menus stay intact. Start without locks.
+
+Use `Restricted::estimate_compact` to check memory with reports, then
+`Restricted::solve_compact` to train both seats from the street start.
+The result stays in memory. Gains cover only the remaining actions.
+Solve the original game separately to compare the two menus.
+
 ### Continue a Compact solve
 
 For the desktop exercise, see [Refine a live solve](#refine-a-live-solve).
@@ -2260,10 +2412,26 @@ each active player’s best response in prize units. For a custom tournament,
 Use `replay` to follow public actions without retraining. The desktop
 [Prize example](#call-for-chips-or-prizes) uses a fixed tournament.
 
-For heads-up Hold’em without rake, `icm::postflop::Table::holdem_cache`
-checks a betting tree against the funded pot, stacks and chip units.
-It prices folds, wins, losses and ties in tournament prizes. It does
-not train a Hold’em strategy.
+### Price Hold’em for prizes
+
+The [Mac examples](#compare-a-holdem-river-call) use preset rivers.
+In Rust, supply your own unraked heads-up Hold’em game and regular prizes.
+`icm::postflop::Table::holdem_cache` checks the pot and stacks against
+the funded table and prices folds, wins, losses and ties. Specify ticks
+per bb and who gets an odd tick on a split.
+
+- `navigation::Solved::river_prize_response` is available only in Rust.
+  It keeps the chip strategies from a starting river (Native or Compact,
+  including reopened results).
+  It prices that play and each seat’s best permitted response to the
+  fixed opponent, one seat at a time.
+- `postflop::prizes::solve` trains new Compact strategies for prizes
+  from a flop, turn or river. Turn off `root_values`. Set a mean gain
+  target in prize units instead of a percentage of the pot.
+
+Net values measure expected prize changes from before funding the pot.
+Only two seats act. Other stacks can gain or lose prize equity, so the
+two changes need not balance.
 
 ### Study an Omaha river or tournament payouts
 
