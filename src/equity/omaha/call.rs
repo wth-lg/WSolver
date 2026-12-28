@@ -34,6 +34,11 @@ impl Price {
         })
     }
 
+    /// The amount the caller needs to put in.
+    pub fn bet(self) -> f64 {
+        self.bet
+    }
+
     pub fn break_even(self) -> f64 {
         self.bet / self.pot_if_called
     }

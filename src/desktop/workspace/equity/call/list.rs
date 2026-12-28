@@ -102,8 +102,8 @@ impl Report {
                     );
                 }
                 let (share, gain, color) = if let Some(o) = row.outcome {
-                    let v = p.value(o);
-                    let near = v.abs() <= 1e-12 * p.pot_if_called();
+                    let v = call_gain(p, o);
+                    let near = v == 0.;
                     let s = if near {
                         "Even".into()
                     } else if v.abs() >= 10000. || v.abs() < 0.005 {
@@ -112,7 +112,7 @@ impl Report {
                         format!("{v:+.2}")
                     };
                     (
-                        format!("{:.1}%", o.equity() * 100.),
+                        percent(o.equity()),
                         s,
                         if near {
                             GOLD
@@ -125,7 +125,8 @@ impl Report {
                 } else {
                     (String::new(), "Blocked".into(), MUTED)
                 };
-                right(ui, org + vec2(center, 0.), &share, 13., TEXT);
+                let size = if share.len() > 7 { 11. } else { 13. };
+                right(ui, org + vec2(center, 0.), &share, size, TEXT);
                 right(ui, org + vec2(width - 4., 0.), &gain, 13., color);
                 b.widget_info(|| {
                     WidgetInfo::selected(

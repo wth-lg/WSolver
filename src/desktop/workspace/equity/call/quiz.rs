@@ -129,7 +129,6 @@ impl Quiz {
     fn play(&mut self, ui: &Ui, r: Rect, price: Price, chart: &Chart) -> bool {
         let row = &chart.rows[self.order[self.turn]];
         let outcome = row.outcome.unwrap();
-        let betting = price.pot_if_called() * price.break_even();
         let (x, y, w) = (r.left(), r.top(), r.width());
         let title = format!(
             "Call practice  ·  {} of {}",
@@ -155,7 +154,7 @@ impl Quiz {
         let at = y + r.height() * 0.44;
         let text = format!(
             "Call {} to contest {} chips?",
-            amount(betting),
+            amount(price.bet()),
             amount(price.pot_if_called())
         );
         heading(ui, pos2(x, at), &text, 23., TEXT);
@@ -168,8 +167,8 @@ impl Quiz {
                 card_names(&row.hand.cards)
             )
         });
-        let v = price.value(outcome);
-        let even = v.abs() <= 1e-12 * price.pot_if_called();
+        let v = call_gain(price, outcome);
+        let even = v == 0.;
         let slot = |j: usize| {
             rect(
                 x + j as f32 * (w + 12.) / 2.,
@@ -214,9 +213,9 @@ impl Quiz {
             self.turn + 1
         );
         let explain = format!(
-            "{reason} Your share is {:.2}%. You need {:.2}%.",
-            outcome.equity() * 100.,
-            price.break_even() * 100.
+            "{reason} Your share is {}. You need {}.",
+            percent(outcome.equity()),
+            percent(price.break_even())
         );
         let area = r.with_min_y(at + 102.);
         heading(ui, area.min, &score, 20., if good { MINT } else { GOLD });

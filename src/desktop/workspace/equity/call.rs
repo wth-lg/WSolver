@@ -7,6 +7,27 @@ mod result;
 use super::*;
 use omaha::call::{self as engine, Chart, Price};
 
+// A caller who always loses gives up the whole bet, even when it is
+// tiny compared to the pot. Scale tolerance to the amount at risk.
+fn call_gain(price: Price, o: wsolver::equity::Outcome) -> f64 {
+    let gain = price.value(o);
+    if gain.abs() <= price.bet() * 1e-12 {
+        0.
+    } else {
+        gain
+    }
+}
+
+fn percent(fraction: f64) -> String {
+    if fraction > 0. && fraction < 0.0001 {
+        format!("{:.1e}%", 100. * fraction)
+    } else if fraction > 0.9999 && fraction < 1. {
+        ">99.99%".into()
+    } else {
+        format!("{:.2}%", 100. * fraction)
+    }
+}
+
 pub(super) struct Report {
     chart: Chart,
     selected: usize,
