@@ -35,6 +35,7 @@ pub(super) struct Table {
     flops: Option<Box<streets::Panel>>,
     cash: Option<Box<streets::Panel>>,
     folded: Option<Screen<folded::Lesson>>,
+    refocus_folded: bool,
     mode: Mode,
     editing: bool,
 }
@@ -193,7 +194,7 @@ impl Table {
             if folded::show(ui, row, area, gap, screen) {
                 screen.stop();
                 self.folded = None;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(folded::OPEN)));
+                self.refocus_folded = true;
                 ui.ctx().request_discard("Return to Table");
             }
             return;
@@ -333,6 +334,11 @@ impl Table {
         } else {
             return;
         };
+        // egui clears focus on each Escape repeat.
+        if self.refocus_folded && !ui.input(|i| i.key_down(Key::Escape)) {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(folded::OPEN)));
+            self.refocus_folded = false;
+        }
         if button(
             ui,
             rect(x, area.top() + 16., 146., 32.),
