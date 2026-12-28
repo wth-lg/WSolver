@@ -91,7 +91,7 @@ pub(super) fn workspace(combos: [usize; 3]) -> usize {
         + max * size_of::<Hand>()
 }
 
-fn product(a: f64, b: f64) -> Result<f64, String> {
+pub(super) fn product(a: f64, b: f64) -> Result<f64, String> {
     let w = a * b;
     if w == 0. && a != 0. && b != 0. {
         return Err("positive reach underflow".into());
@@ -99,7 +99,7 @@ fn product(a: f64, b: f64) -> Result<f64, String> {
     Ok(w)
 }
 
-fn probability(mass: f64, total: f64) -> Result<f64, String> {
+pub(super) fn probability(mass: f64, total: f64) -> Result<f64, String> {
     let p = mass / total;
     if p == 0. && mass > 0. {
         return Err("positive probability underflow".into());
@@ -166,20 +166,25 @@ impl Game {
     }
 }
 
+pub(super) struct Cursor<'a> {
+    pub node: &'a Branch,
+    pub reach: [Vec<f64>; 3],
+    pub river: Option<Card>,
+    before: [f32; 3],
+    street: [f32; 3],
+    folded: [bool; 3],
+}
+
 impl Profile {
-    fn rows(&self, d: &Decision, river: Option<Card>) -> std::slice::ChunksExact<'_, f64> {
+    pub(super) fn rows(
+        &self,
+        d: &Decision,
+        river: Option<Card>,
+    ) -> std::slice::ChunksExact<'_, f64> {
         self.policy[d.rows(&self.game, river)].chunks_exact(d.actions.len())
     }
 
-    /// Follow the exact public actions. Zero probability preserves legal
-    /// continuations and policies, with no conditional river distribution.
-    /// Arithmetic uses f64. A positive product or probability that rounds
-    /// to zero returns an explicit underflow error.
-    pub fn inspect<'a>(
-        &'a self,
-        line: &'a [Step],
-        cancel: &AtomicBool,
-    ) -> Result<State<'a>, String> {
+    pub(super) fn follow(&self, line: &[Step], cancel: &AtomicBool) -> Result<Cursor<'_>, String> {
         check(cancel)?;
         let g = &self.game;
         let mut reach = g.weights();
@@ -222,11 +227,39 @@ impl Profile {
                     street = [0.; 3];
                     node = next;
                 }
-                (Branch::End(_), _) => return Err("line continues past the end".into()),
+                (Branch::End { .. }, _) => return Err("line continues past the end".into()),
                 (Branch::River(_), _) => return Err("expected the river card".into()),
                 _ => return Err("expected a betting action".into()),
             }
         }
+        Ok(Cursor {
+            node,
+            reach,
+            river,
+            before,
+            street,
+            folded,
+        })
+    }
+
+    /// Follow the exact public actions. Zero probability preserves legal
+    /// continuations and policies, with no conditional river distribution.
+    /// Arithmetic uses f64. A positive product or probability that rounds
+    /// to zero returns an explicit underflow error.
+    pub fn inspect<'a>(
+        &'a self,
+        line: &'a [Step],
+        cancel: &AtomicBool,
+    ) -> Result<State<'a>, String> {
+        let g = &self.game;
+        let Cursor {
+            node,
+            reach,
+            river,
+            before,
+            street,
+            folded,
+        } = self.follow(line, cancel)?;
         let paid = [0, 1, 2].map(|i| before[i] + street[i]);
         let remaining = [0, 1, 2].map(|i| g.stacks[i] - paid[i]);
         let pot = g.pot + before.iter().sum::<f32>() + street.iter().sum::<f32>();
@@ -238,7 +271,8 @@ impl Profile {
             weights = Vec::new();
             None
         };
-        let mut rivers = (river.is_none() && !matches!(node, Branch::End(_))).then_some([0.; 52]);
+        let mut rivers =
+            (river.is_none() && !matches!(node, Branch::End { .. })).then_some([0.; 52]);
         let mass = g.support(&reach, actor, rivers.as_mut(), cancel)?;
         if mass == 0. {
             rivers = None;
@@ -256,7 +290,7 @@ impl Profile {
                 g.prior
             },
         )?;
-        let layers = if let Branch::End(pots) = node {
+        let layers = if let Branch::End { pots, .. } = node {
             pots.clone()
         } else {
             layers(g.pot, paid, folded)
@@ -286,7 +320,7 @@ impl Profile {
                 }
             }
             Branch::River(_) => Next::River,
-            Branch::End(_) => Next::End,
+            Branch::End { .. } => Next::End,
         };
         Ok(State {
             line,
