@@ -1,4 +1,5 @@
 mod cash;
+mod heads_up;
 mod lab;
 mod omaha;
 mod preflop;
@@ -15,6 +16,7 @@ pub(super) enum Tool {
     #[default]
     Tournament,
     Preflop,
+    HeadsUp,
     Shove,
     Table,
     Cash,
@@ -31,6 +33,7 @@ pub(super) struct Tools {
     active: Tool,
     tournament: tournament::Tournament,
     preflop: preflop::Preflop,
+    heads_up: heads_up::Charts,
     shove: shove::PushFold,
     table: table::Table,
     cash: cash::Cash,
@@ -41,7 +44,13 @@ pub(super) struct Tools {
 
 impl Tools {
     pub(super) fn select(&mut self, tool: Tool) {
+        if self.active == Tool::HeadsUp && tool != self.active {
+            self.heads_up.leave();
+        }
         self.active = tool;
+        if tool == Tool::HeadsUp {
+            self.heads_up.focus = true;
+        }
         if tool == Tool::OmahaLesson {
             self.omaha.lesson.focus_prompt = true;
         } else if tool == Tool::OmahaPreflop {
@@ -71,6 +80,7 @@ impl Tools {
             );
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool
+                || (tool == Tool::Preflop && self.active == Tool::HeadsUp)
                 || (tool == Tool::Omaha
                     && matches!(
                         self.active,
@@ -92,7 +102,33 @@ impl Tools {
         }
         let description = match self.active {
             Tool::Tournament => self.tournament.modes(ui, strip.with_min_x(x + gap)),
-            Tool::Preflop => "HU chip EV in bb. No limps, flats, postflop or ICM.",
+            Tool::Preflop | Tool::HeadsUp => {
+                if let Some(mode) = modes(
+                    ui,
+                    strip.with_min_x(x + gap),
+                    self.active,
+                    "Preflop mode",
+                    &[
+                        (
+                            Tool::Preflop,
+                            "Raise or shove",
+                            0.46,
+                            "Heads-up chip EV in big blinds. No limps, flats, postflop or ICM.",
+                        ),
+                        (
+                            Tool::HeadsUp,
+                            "Heads-up charts",
+                            0.54,
+                            "Explore every starting hand with limps, raises and all-ins.",
+                        ),
+                    ],
+                ) {
+                    self.select(mode);
+                    ui.ctx().request_discard("Switch preflop mode");
+                    return;
+                }
+                ""
+            }
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
             Tool::Table => self.table.caption(),
             Tool::Omaha | Tool::OmahaRiver | Tool::OmahaLesson | Tool::OmahaPreflop => {
@@ -126,6 +162,7 @@ impl Tools {
         let body = body.with_min_y(strip.bottom() + gap);
         match self.active {
             Tool::Tournament => self.tournament.show(ui, body, gap, study),
+            Tool::HeadsUp => self.heads_up.show(ui, body, gap),
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
             Tool::Table => self.table.show(ui, body, gap),
@@ -143,13 +180,7 @@ impl Tools {
 
 // Keep the same targets and focus IDs when the window changes size.
 fn omaha_mode(ui: &Ui, area: Rect, current: Tool) -> Option<Tool> {
-    let group = area.with_max_x(area.left() + area.width().min(436.));
-    let p = ui.painter();
-    p.rect_filled(group, 10, PANEL);
-    outline(ui, group, 10, rgb(66, 82, 102));
-    let width = group.width() - 12.;
-    let mut left = area.left();
-    for (mode, name, share, hint) in [
+    let items = [
         (
             Tool::Omaha,
             "Explore streets",
@@ -174,14 +205,31 @@ fn omaha_mode(ui: &Ui, area: Rect, current: Tool) -> Option<Tool> {
             0.18,
             "Face a shove on the button with four cards.",
         ),
-    ] {
+    ];
+    modes(ui, area, current, "Omaha mode", &items)
+}
+
+fn modes(
+    ui: &Ui,
+    area: Rect,
+    current: Tool,
+    family: &str,
+    items: &[(Tool, &str, f32, &str)],
+) -> Option<Tool> {
+    let group = area.with_max_x(area.left() + area.width().min(436.));
+    let p = ui.painter();
+    p.rect_filled(group, 10, PANEL);
+    outline(ui, group, 10, rgb(66, 82, 102));
+    let width = group.width() - 4. * (items.len() - 1) as f32;
+    let mut left = area.left();
+    for &(mode, name, share, hint) in items {
         let r = rect(left, area.top(), width * share, area.height());
         let selected = mode == current;
-        let b = hit(ui, r, ("Omaha mode", name));
-        let color = nav_tab(ui, &b, &format!("Omaha mode, {name}"), selected);
+        let b = hit(ui, r, (family, name));
+        let color = nav_tab(ui, &b, &format!("{family}, {name}"), selected);
         ui.ctx()
             .accesskit_node_builder(b.id, |n| n.set_description(hint));
-        if mode != Tool::Omaha {
+        if mode != items[0].0 {
             p.vline(
                 left - 2.,
                 r.center().y - 8. ..=r.center().y + 8.,
