@@ -228,8 +228,11 @@ impl Practice {
                     }
                     return;
                 }
-                // The modal owns focus until its layer has closed.
-                AnswerView::Return if ui.memory(|m| m.allows_interaction(ui.layer_id())) => {
+                // egui clears focus on each Escape repeat, even after the modal closes.
+                AnswerView::Return
+                    if !ui.input(|i| i.key_down(Key::Escape))
+                        && ui.memory(|m| m.allows_interaction(ui.layer_id())) =>
+                {
                     ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(REVIEW)));
                     *view = AnswerView::Summary;
                 }
