@@ -1,6 +1,6 @@
 //! Session coverage starts with the replay, including choices outside the heads-up model.
 //! Requests and their optional report must belong to this same immutable import.
-use super::{Record, Report, Request, Status, Street, originals};
+use super::{Record, Report, Request, Status, Street, duplicates};
 use crate::history::{
     Hand, Kind, Outcome,
     analysis::{WagerIssue, wager_issue},
@@ -108,9 +108,9 @@ impl Patterns {
     }
 
     pub fn collect(records: &[Record], requests: &[Request], report: Option<&Report>) -> Self {
-        let (first, repeats) = originals(records);
+        let repeated = duplicates(records);
         let mut out = Self {
-            repeats,
+            repeats: repeated.len(),
             ..Self::default()
         };
         let mut queued = HashMap::new();
@@ -122,16 +122,14 @@ impl Patterns {
         let mut prefixes = HashMap::new();
         let mut groups = HashMap::new();
         for (index, record) in records.iter().enumerate() {
+            if repeated.contains_key(&index) {
+                continue;
+            }
             let (Outcome::Replayed { hand }, Some(review)) = (&record.outcome, &record.review)
             else {
                 out.errors += 1;
                 continue;
             };
-            if let Some(id) = &record.id
-                && first[id.trim_start_matches('0')] != index
-            {
-                continue;
-            }
             let Some(hero) = hand.hero else {
                 out.unknown_hero += 1;
                 continue;

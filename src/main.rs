@@ -32,9 +32,9 @@ Try wsolver session examples/replay.txt examples/session.json for a ranked, no-r
 Session accepts 1-32 requests, up to 8 threads per solve and max_seconds up to 120 (default 30).
 Keep the requests for the ranges. Only the first replayable copy and first request per choice count.
 Use zero-based hand_index and decision_index from replay, with explicit street-start ranges.
-For Open Hand History use replay FILE.ohh (1.4.9 USD NL Holdem cash, two players,
+Replay, analyze and session accept FILE.ohh (Open Hand History 1.4.9 USD NL Holdem cash, two players,
 full blinds, one board and one pot). Separate wrapped hands with a blank line.
-OHH raises are debits. OHH files are for replay only.
+OHH raises are debits. Network, site and exact game number identify each hand.
 Replay accepts a subset of English USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
 Headers start with 'PokerStars Hand #' or, for PokerCraft, 'Poker Hand #HD' or 'Poker Hand #RC'.
 PokerCraft allows rake. Jackpot, Bingo, Fortune and Tax must be absent or zero.
@@ -84,10 +84,12 @@ fn is_ohh(path: &str) -> bool {
 }
 
 fn read_history(path: &str) -> Result<Vec<history::Record>, String> {
-    if is_ohh(path) {
-        return Err("Open Hand History files are supported only by replay".into());
-    }
-    Ok(history::replay(&history_text(path)?))
+    let text = history_text(path)?;
+    Ok(if is_ohh(path) {
+        history::ohh::records(&text)
+    } else {
+        history::replay(&text)
+    })
 }
 
 fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {

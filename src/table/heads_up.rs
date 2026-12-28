@@ -7,7 +7,10 @@
 //! For a known flop or suit-specific play, return to the physical combos.
 
 mod evaluate;
-pub use evaluate::{Evaluation, MAX_NODES, Policy, Prepared};
+pub use evaluate::{
+    ActionValue, Chart, Evaluation, MAX_NODES, Options, Policy, Prepared, Reach, ReachedClass,
+    Report,
+};
 
 use chop_solver::{
     cards::{rank, suit},
