@@ -120,6 +120,24 @@ impl Draft {
         }
     }
 
+    pub const SIX: usize = 4;
+
+    pub fn six() -> Self {
+        Self {
+            preset: Some(Self::SIX),
+            seats: vec![
+                Player {
+                    stack: "200".into(),
+                    range: "*".into(),
+                };
+                6
+            ],
+            button: "4".into(),
+            raises: "5".into(),
+            ..Self::preset(0)
+        }
+    }
+
     pub fn wide() -> Self {
         Self {
             seats: [11, 16, 21]
@@ -328,7 +346,7 @@ impl Draft {
                 ui,
                 a.with_min_y(a.bottom() - 47.),
                 if sampled {
-                    "Stacks include posts. Use classes like 66+, suited hands like KTs or weighted combos like AcAh:0.5."
+                    "Stacks include posts. Use * for all hands, 66+ for pairs, KTs for suited cards or AcAh:0.5 for half weight."
                 } else {
                     "Stacks include blinds and ante. Start with one distinct hand per seat, like AcAh against KcKs. Add weights with AcAh,7c2d:0.5."
                 },

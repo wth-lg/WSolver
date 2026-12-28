@@ -1,12 +1,12 @@
 //! Edit picks drops the whole batch. Changing decisions only changes the view.
 mod groups;
+mod inspect;
 mod practice;
 mod table;
 
 use super::{Data, details, list::percent, saved::Dialog};
 use crate::desktop::store::reports::{Grouping, Header, INVALID};
 use crate::desktop::{model::Setup, paint::*};
-use chop_solver::cards::card_name;
 use eframe::egui::*;
 use groups::Results;
 use std::{
@@ -31,6 +31,8 @@ pub(super) struct View {
     decision: usize,
     job: Option<Job>,
     result: Option<Result<Results, String>>,
+    inspector: Option<inspect::Inspector>,
+    return_to: Option<Id>,
 }
 
 struct Job {
@@ -146,6 +148,8 @@ impl Job {
 #[derive(Default, Clone)]
 struct Line {
     title: String,
+    exact: String,
+    paid: [f32; 2],
     actions: Vec<(String, Color32)>,
 }
 
@@ -181,24 +185,36 @@ impl View {
 
     pub fn new(tree: &Tree) -> Self {
         let mut lines = vec![Line::default(); tree.decisions().len()];
-        let mut paid = vec![[0.; 2]; lines.len()];
         lines[0].title = "Flop start".into();
+        lines[0].exact = lines[0].title.clone();
         for d in tree.decisions() {
             for c in &d.choices {
                 let mut a = c.action;
                 // Like Study, show the chips still owed on a call. Native amounts are street totals.
                 if a.kind == Kind::Call {
-                    a.amount -= paid[d.index][d.player];
+                    a.amount -= lines[d.index].paid[d.player];
                 }
                 let (name, color) = study_action(&a, c.column);
                 if let Next::Decision(next) = c.next {
-                    paid[next] = paid[d.index];
-                    paid[next][d.player] = a.amount;
-                    let step = format!("{} {name}", SEAT[d.player]);
-                    lines[next].title = if d.index == 0 {
-                        step
-                    } else {
-                        format!("{}  ›  {step}", lines[d.index].title)
+                    let previous = &lines[d.index];
+                    let step = |prefix: &str, label: &str| {
+                        let seat = SEAT[d.player];
+                        if d.index == 0 {
+                            format!("{seat} {label}")
+                        } else {
+                            format!("{prefix}  ›  {seat} {label}")
+                        }
+                    };
+                    let mut paid = previous.paid;
+                    paid[d.player] = c.action.amount;
+                    lines[next] = Line {
+                        paid,
+                        title: step(&previous.title, &name),
+                        exact: step(
+                            &previous.exact,
+                            &inspect::move_name(c.action, previous.paid[d.player]),
+                        ),
+                        actions: Vec::new(),
                     };
                 }
                 lines[d.index].actions.push((name, color));
@@ -209,8 +225,18 @@ impl View {
             decision: 0,
             job: None,
             result: None,
+            inspector: None,
+            return_to: None,
         }
     }
+}
+
+fn shortcut(ui: &Ui, key: Key) -> bool {
+    ui.is_enabled()
+        && !ui.ctx().text_edit_focused()
+        && !Popup::is_any_open(ui.ctx())
+        && ui.memory(|m| m.top_modal_layer().is_none())
+        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key))
 }
 
 fn decision(ui: &Ui, r: Rect, v: &mut View) {
@@ -243,19 +269,13 @@ fn decision(ui: &Ui, r: Rect, v: &mut View) {
             }
         });
     });
-    let shortcut = |key| {
-        ui.is_enabled()
-            && !ui.ctx().text_edit_focused()
-            && !Popup::is_any_open(ui.ctx())
-            && ui.memory(|m| m.top_modal_layer().is_none())
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key))
-    };
+
     let n = v.lines.len();
     let x = r.right() + 8.;
-    if button(ui, rect(x, r.top(), 68., 36.), "Prev", None) || shortcut(Key::ArrowLeft) {
+    if button(ui, rect(x, r.top(), 68., 36.), "Prev", None) || shortcut(ui, Key::ArrowLeft) {
         v.decision = (v.decision + n - 1) % n;
     }
-    if button(ui, rect(x + 76., r.top(), 68., 36.), "Next", None) || shortcut(Key::ArrowRight) {
+    if button(ui, rect(x + 76., r.top(), 68., 36.), "Next", None) || shortcut(ui, Key::ArrowRight) {
         v.decision = (v.decision + 1) % n;
     }
     let line = r.shrink2(vec2(12., 0.)).with_max_x(r.right() - 32.);
@@ -301,6 +321,24 @@ pub(super) fn show(
         } else {
             ui.disable();
         }
+    }
+    if let Some(inspector) = &mut v.inspector
+        && let Some(Ok(results)) = &v.result
+    {
+        if let std::ops::ControlFlow::Break(next) = inspector.show(
+            ui.ctx(),
+            data,
+            results,
+            v.decision,
+            &v.lines[v.decision],
+            busy,
+        ) {
+            v.return_to = Some(inspector.origin);
+            v.inspector = None;
+            ui.ctx().request_discard("Return to selected flop");
+            return next;
+        }
+        ui.disable();
     }
     let p = r.min + vec2(10., 30.);
     heading(ui, p, "Compare flops", 27., TEXT);
@@ -422,8 +460,11 @@ pub(super) fn show(
         let text = value.map_or_else(|| "—".into(), percent);
         heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
-    let note =
-        "EV starts at the flop. Weight = chance × line reach. Open replaces Study and solves.";
+    let note = if complete {
+        "EV since flop start. Weight = chance × reach. Press I for rows, then Tab and Enter."
+    } else {
+        "Run a comparison to inspect individual flops without changing Study."
+    };
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
     if let Some(batch) = batch {
         let elapsed = batch.seconds;
@@ -490,9 +531,9 @@ pub(super) fn show(
         }
         None => {}
     }
-    let cards = table::show(ui, body, data, picks, v, busy)?;
-    let mut setup = data.setup.clone();
-    setup.board = cards.map(card_name).join(" ");
-    setup.line = node.line.clone();
-    Some(setup)
+    if let Some(inspector) = table::show(ui, body, data, picks, v) {
+        v.inspector = Some(inspector);
+        ui.ctx().request_discard("Inspect selected flop");
+    }
+    None
 }

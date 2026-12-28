@@ -1,5 +1,6 @@
 //! Chip strategies from fresh chance batches. Keep the native report and its tree together.
 mod boards;
+mod chart;
 mod evaluation;
 mod view;
 
@@ -49,6 +50,7 @@ pub(super) struct Wide {
     draft: Draft,
     budget: Budget,
     screen: Screen<Profile>,
+    chart: Option<chart::Panel>,
     editing: bool,
 }
 
@@ -77,18 +79,20 @@ impl Drop for Wide {
 
 impl Wide {
     fn example(preset: usize, editing: bool) -> Self {
-        let (draft, batches) = match preset {
-            Draft::BLOCKERS => (Draft::blockers(), "2"),
-            1 => (Draft::wide(), "100"),
-            _ => (Draft::preset(0), "1000"),
+        let (draft, batches, size) = match preset {
+            Draft::BLOCKERS => (Draft::blockers(), "2", "512"),
+            Draft::SIX => (Draft::six(), "12", "32768"),
+            1 => (Draft::wide(), "100", "512"),
+            _ => (Draft::preset(0), "1000", "512"),
         };
         Self {
             draft,
             budget: Budget {
                 batches: batches.into(),
-                size: "512".into(),
+                size: size.into(),
                 seed: "42".into(),
             },
+            chart: None,
             screen: if editing {
                 Screen::Edited
             } else {
@@ -111,8 +115,13 @@ impl Wide {
         Screen::launch(move |cancel| {
             let game = draft.game()?;
             let tree = Tree::new(&game, 4096)?;
-            let report =
-                sampled::solve(&tree, &draft.ranges(), options, cancel)?.ok_or("Stopped")?;
+            let mut ranges = draft.ranges();
+            for range in &mut ranges {
+                if range.trim() == "*" {
+                    *range = "22+,32+,42+,52+,62+,72+,82+,92+,T2+,J2+,Q2+,K2+,A2+";
+                }
+            }
+            let report = sampled::solve(&tree, &ranges, options, cancel)?.ok_or("Stopped")?;
             let demo = draft.preset == Some(Draft::BLOCKERS);
             let line = if demo {
                 let line = vec![(0, Action::Call), (1, Action::Fold), (2, Action::Check)];
@@ -151,6 +160,14 @@ impl Wide {
         ) {
             return false;
         }
+        if let Screen::Ready(profile) = &self.screen
+            && let Some(chart) = &mut self.chart
+        {
+            if chart.show(ui, profile, row, area, gap) {
+                self.chart = None;
+            }
+            return false;
+        }
         if let Screen::Ready(profile) = &mut self.screen
             && profile.boards.open
         {
@@ -169,19 +186,18 @@ impl Wide {
             return true;
         }
         for (preset, dx, name) in [
-            (1, 150., "Three seats"),
-            (0, 282., "Heads-up"),
-            (Draft::BLOCKERS, 414., "Blocker demo"),
+            (1, 138., "Three seats"),
+            (0, 258., "Heads-up"),
+            (Draft::BLOCKERS, 378., "Blocker demo"),
+            (Draft::SIX, 498., "Six seats"),
         ] {
             let active = self.draft.preset == Some(preset);
-            if button(ui, tile(dx, 124.), name, active.then_some(BLUE)) {
+            if button(ui, tile(dx, 112.), name, active.then_some(BLUE)) {
                 *self = Self::example(preset, self.editing);
                 ui.ctx().request_discard("Load sampled example");
                 return false;
             }
         }
-        let note = "Sampled · Check-down";
-        label(ui, pos2(row.left() + 554., row.center().y), note, 15., TEXT);
         let end = row.with_min_x(row.right() - 124.);
         if self.editing {
             if matches!(self.screen, Screen::Ready(_)) && button(ui, end, "Back to study", None) {
@@ -206,8 +222,17 @@ impl Wide {
                 ui.ctx().request_discard("Train sample");
             }
         } else if let Screen::Ready(profile) = &mut self.screen {
+            let current = profile.tree.replay(&profile.line).unwrap();
+            let chart = tile(row.width() - 380., 116.);
+            if current.actor().is_some()
+                && (button(ui, chart, "Chart", Some(MINT)) || chart::key(ui, Key::C))
+            {
+                self.chart = Some(chart::Panel::new(profile, current.index()));
+                ui.ctx().request_discard("Measure this hand chart");
+                return false;
+            }
             let check = end.translate(vec2(-132., 0.));
-            if button(ui, check, "Evaluate", Some(MINT)) {
+            if button(ui, check, "Evaluate", None) {
                 profile.open_evaluation();
                 ui.ctx().request_discard("Evaluate sampled strategies");
                 return false;
