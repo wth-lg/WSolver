@@ -160,7 +160,17 @@ pub fn button(ui: &Ui, r: Rect, s: &str, accent: Option<Color32>) -> bool {
 }
 
 pub(super) fn button_response(ui: &Ui, r: Rect, s: &str, accent: Option<Color32>) -> Response {
-    let response = hit(ui, r, s);
+    keyed_button(ui, r, s, accent, s)
+}
+
+pub(super) fn keyed_button(
+    ui: &Ui,
+    r: Rect,
+    s: &str,
+    accent: Option<Color32>,
+    key: impl std::hash::Hash + std::fmt::Debug,
+) -> Response {
+    let response = hit(ui, r, key);
     let hot = response.hovered() || response.has_focus();
     let fill = accent.unwrap_or(rgb(34, 44, 60));
     let hovered = if response.is_pointer_button_down_on() {

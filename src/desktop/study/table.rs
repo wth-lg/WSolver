@@ -90,6 +90,31 @@ pub(super) fn controls(
     );
 }
 
+// Only the public line and the player's own cards belong in an unanswered question.
+pub(super) fn situation(board: &[Card], node: &Decision, cards: &[Card]) -> String {
+    let street = ["Flop", "Turn", "River"][board.len() - 3];
+    let mut line = format!("{street}. Amounts in big blinds.");
+    for (_, step) in &node.path {
+        line.push_str(&format!(" {step}."));
+    }
+    let price = node
+        .actions
+        .iter()
+        .find(|a| a.kind == Kind::Call)
+        .map_or_else(
+            || "Free to check".to_owned(),
+            |a| format!("{} big blinds to call", display_chips(a.amount)),
+        );
+    format!(
+        "{line} The board shows {}. You hold {}. {}. Pot now {} big blinds. {} behind. {price}.",
+        card_names(board),
+        card_names(cards),
+        node.position,
+        display_chips(node.pot),
+        display_chips(node.behind)
+    )
+}
+
 pub(super) fn draw(ui: &Ui, r: Rect, session: &Session) {
     let study = &session.study;
     let node = session.current();
@@ -132,6 +157,10 @@ pub(super) fn draw(ui: &Ui, r: Rect, session: &Session) {
     }
     let price = center - vec2(0., 70. * scale);
     let mut title = format!("Pot now {} bb", display_chips(node.pot));
+    let hand = &node.hands[session.selected];
+    readout(ui, table, "study cards", || {
+        situation(&study.board, node, &hand.cards)
+    });
     if let Some(call) = explain::call_price(study, session.node) {
         let total = display_chips(node.pot + call.cost);
         title.push_str(&format!("  ·  After a call {total} bb"));
@@ -150,6 +179,12 @@ pub(super) fn draw(ui: &Ui, r: Rect, session: &Session) {
             fit(ui, &cue, 14., w - 46.),
             MINT,
         );
+        readout(
+            ui,
+            Rect::from_center_size(price, vec2(w, 56.)),
+            "call price",
+            || format!("After a call {total} big blinds. {cue}"),
+        );
         pot(ui, price - vec2(0., 10.), title, w);
     } else {
         pot(ui, price, title, w);
@@ -162,6 +197,22 @@ pub(super) fn draw(ui: &Ui, r: Rect, session: &Session) {
         FontId::proportional(14.),
         TEXT,
     );
+    readout(ui, table, "hand strategy", || {
+        let mut summary = String::new();
+        if !practice::on_target(study) {
+            summary.push_str("Target missed. Provisional values. ");
+        }
+        summary.push_str("How often the solver plays each move with this hand.");
+        for (i, &f) in hand.frequency.iter().enumerate() {
+            let name = path::action_label(node, i).0;
+            summary.push_str(&format!(
+                " {name}, {}. EV {} big blinds.",
+                reach(f),
+                ev_text(hand.ev[i])
+            ));
+        }
+        summary
+    });
     let names = ["Out of position", "In position"];
     seat(
         ui,
