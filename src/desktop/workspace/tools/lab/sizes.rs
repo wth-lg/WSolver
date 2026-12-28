@@ -1,3 +1,4 @@
+mod add;
 mod simplify;
 mod table;
 
@@ -14,7 +15,15 @@ const FIELD: &str = "Opening percentages";
 const LOSS: &str = "Maximum loss";
 const TIME: &str = "Total seconds";
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Task {
+    Compare,
+    Simplify,
+    Add,
+}
+
 pub(super) enum Output {
+    Addition(add::Report),
     Comparison(Report<Method>),
     Advice(Simplification<Method>),
 }
@@ -22,7 +31,8 @@ pub(super) enum Output {
 pub(super) struct Comparison {
     seat: Seat,
     input: String,
-    pub simplify: bool,
+    pub task: Task,
+    extra: add::Inputs,
     loss: String,
     seconds: String,
     page: usize,
@@ -36,7 +46,8 @@ impl Default for Comparison {
         Self {
             seat: Seat::Oop,
             input: SAMPLE.into(),
-            simplify: false,
+            task: Task::Compare,
+            extra: add::Inputs::default(),
             loss: "0.1".into(),
             seconds: Options::default().max_seconds.to_string(),
             page: 0,
@@ -71,7 +82,10 @@ impl Comparison {
             sharing: if share { Mode::Suits } else { Mode::Physical },
             max_seconds: Options::default().max_seconds,
         };
-        if self.simplify {
+        if self.task == Task::Add {
+            return self.extra.run(ctx, spot, self.seat, options);
+        }
+        if self.task == Task::Simplify {
             let loss = self
                 .loss
                 .trim()
@@ -121,8 +135,12 @@ impl Lab {
         }
         let ui = &mut form;
         let mut changed = false;
-        for (simple, x, title) in [(false, 0., "Compare sizes"), (true, 146., "Simplify sizes")] {
-            let active = self.sizes.simplify == simple;
+        for (task, x, title) in [
+            (Task::Compare, 0., "Compare sizes"),
+            (Task::Simplify, 146., "Simplify sizes"),
+            (Task::Add, 292., "Test an extra size"),
+        ] {
+            let active = self.sizes.task == task;
             if button(
                 ui,
                 rect(p.x + x, p.y - 3., 140., 32.),
@@ -130,11 +148,10 @@ impl Lab {
                 active.then_some(BLUE),
             ) && !active
             {
-                self.sizes.simplify = simple;
+                self.sizes.task = task;
                 changed = true;
             }
         }
-        let simple = self.sizes.simplify;
         label(ui, p + vec2(0., 46.), "Opening seat", 14., MUTED);
         let y = p.y + 60.;
         for (seat, name, x, w) in [
@@ -151,10 +168,13 @@ impl Lab {
             && ui.memory(|m| {
                 [FIELD, LOSS, TIME]
                     .iter()
+                    .chain(add::FIELDS.iter())
                     .any(|name| m.has_focus(ui.make_persistent_id(*name)))
             })
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-        if simple {
+        if self.sizes.task == Task::Add {
+            changed |= self.extra_controls(ui, r);
+        } else if self.sizes.task == Task::Simplify {
             changed |= self.simplify_controls(ui, r);
         } else {
             let total = Options::default().max_seconds;
@@ -200,6 +220,9 @@ impl Lab {
                 &mut self.sizes.input,
                 &mut self.sizes.loss,
                 &mut self.sizes.seconds,
+                &mut self.sizes.extra.a,
+                &mut self.sizes.extra.b,
+                &mut self.sizes.extra.floor,
             ] {
                 if field.len() > 128 {
                     field.clear();
@@ -247,10 +270,12 @@ impl Lab {
             let offset = checks.len().saturating_sub(9);
             for (i, check) in checks.iter().enumerate().skip(offset) {
                 let y = r.top() + 82. + (i - offset) as f32 * 30.;
-                let request = if self.sizes.simplify {
+                let request = if self.sizes.task == Task::Simplify {
                     simplify::title(i)
                 } else if i == 0 {
                     "Current".into()
+                } else if self.sizes.task == Task::Add {
+                    if i == 1 { "Bet A" } else { "Bet B" }.into()
                 } else {
                     format!("Request {i}")
                 };
@@ -282,6 +307,7 @@ impl Lab {
             }
         } else if let Some(report) = &self.sizes.report {
             let selected = match report {
+                Output::Addition(report) => add::show(ui, r, report),
                 Output::Comparison(report) => table::show(ui, r, report),
                 Output::Advice(report) => simplify::show(ui, r, report, &mut self.sizes.page),
             };
@@ -295,6 +321,10 @@ impl Lab {
                 }
                 if use_row {
                     let (source, spot) = match report {
+                        Output::Addition(report) => (
+                            ["OOP extra bet", "IP extra bet"][report.seat as usize],
+                            &report.rows[i].spot,
+                        ),
                         Output::Comparison(report) => (
                             ["OOP size test", "IP size test"][report.seat as usize],
                             &report.rows[i].spot,
@@ -330,10 +360,10 @@ impl Lab {
                     "Choose View on a measured row to see the exact bets and load them for a fresh single solve. Study stays unchanged.",
                 ),
             ];
-            let guide = if self.sizes.simplify {
-                simplify::GUIDE
-            } else {
-                steps
+            let guide = match self.sizes.task {
+                Task::Add => add::GUIDE,
+                Task::Simplify => simplify::GUIDE,
+                Task::Compare => steps,
             };
             for (i, (title, body)) in guide.into_iter().enumerate() {
                 let y = r.top() + 20. + i as f32 * r.height() / 3.;

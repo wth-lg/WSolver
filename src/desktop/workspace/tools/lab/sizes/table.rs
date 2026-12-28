@@ -36,7 +36,7 @@ fn choices(actions: &[Action], rows: &[Row], amount: fn(f32) -> String) -> Strin
         .join(" · ")
 }
 
-fn failure(issue: &Issue) -> &str {
+pub(super) fn failure(issue: &Issue) -> &str {
     match issue {
         Issue::Budget => "Total time limit reached",
         Issue::Cancelled => "Cancelled",
@@ -248,6 +248,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, report: &Report<Method>) -> Option<usiz
 
 fn explain(ui: &mut Ui, output: &Output, i: usize) {
     let (current, actions, result, reference, root_mix, seat, method) = match output {
+        Output::Addition(report) => return add::explain(ui, report, i),
         Output::Comparison(report) => {
             let row = &report.rows[i];
             if let Some(j) = row.same_as {
@@ -289,7 +290,7 @@ fn explain(ui: &mut Ui, output: &Output, i: usize) {
     };
     let rows = match output {
         Output::Comparison(report) => report.rows.as_slice(),
-        Output::Advice(_) => &[],
+        Output::Advice(_) | Output::Addition(_) => &[],
     };
     let oop_rows = if seat == Seat::Oop { rows } else { &[] };
     if i != 0 && !current.is_empty() {
@@ -380,6 +381,7 @@ fn explain(ui: &mut Ui, output: &Output, i: usize) {
 
 pub(super) fn details(ctx: &Context, report: &Output, i: usize) -> (bool, bool) {
     let (seat, title, measured) = match report {
+        Output::Addition(r) => (r.seat, add::title(&r.rows[i]), add::can_use(r, i)),
         Output::Comparison(r) => (r.seat, request(&r.rows[i]), r.rows[i].result.is_ok()),
         Output::Advice(r) => (r.seat, simplify::title(i), r.rows[i].result.is_ok()),
     };
