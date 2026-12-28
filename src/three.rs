@@ -22,10 +22,20 @@
 //! assert_eq!(river.cost(1), Some(10.));
 //! let kings = river.hand([parse_card("Kc")?, parse_card("Kd")?]).unwrap();
 //! assert_eq!(kings.policy, [0.5, 0.5]);
+//! // Change just this move. All subsequent play stays fixed.
+//! let prices = profile.price(&line, kings.cards, &stop)?.unwrap();
+//! assert_eq!(prices.actions[0].net, -6.); // fold
+//! assert_eq!(prices.actions[1].net, -3.); // call
+//! assert_eq!(prices.policy, -4.5);
+//! assert_eq!(prices.best - prices.actions[0].net, 3.);
+//! // A full response can also change earlier and later moves.
+//! let seats = profile.evaluate(&stop)?;
+//! assert!((seats.iter().map(|v| v.policy).sum::<f64>() - 12.).abs() < 1e-10);
 //! # Ok::<(), String>(())
 //! ```
 
 mod inspect;
+mod value;
 
 use crate::ThreeSpot;
 use chop_solver::{
@@ -41,6 +51,7 @@ pub use chop_solver::{
     tree::{Action, Kind},
 };
 pub use inspect::{Hand, Next, State};
+pub use value::{Price, Prices, ValueQuote, Values};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
@@ -79,6 +90,7 @@ pub struct Game {
     stacks: [f32; 3],
     hands: [Vec<Combo>; 3],
     tree: Branch,
+    cap: usize,
     prior: f64,
     quote: Quote,
 }
@@ -93,7 +105,7 @@ pub struct Profile {
 enum Branch {
     Decision(Decision),
     River(Box<Branch>),
-    End(Vec<Layer>),
+    End { pots: Vec<Layer>, put: [f32; 3] },
 }
 
 struct Decision {
@@ -139,9 +151,9 @@ impl Branch {
                 quote.game_bytes += size_of::<Branch>();
                 Self::River(Box::new(Self::index(*next, 48, quote)))
             }
-            Node::End { pots, .. } => {
+            Node::End { pots, put, .. } => {
                 quote.game_bytes += pots.capacity() * size_of::<Layer>();
-                Self::End(pots)
+                Self::End { pots, put }
             }
         }
     }
@@ -221,6 +233,7 @@ impl Game {
             hands,
             tree,
             quote,
+            cap,
             prior: 0.,
         };
         game.prior = game.support(&game.weights(), None, None, cancel)?;
@@ -305,7 +318,7 @@ impl Game {
                     }
                 }
             }
-            Branch::End(_) => {}
+            Branch::End { .. } => {}
         }
         Ok(())
     }
