@@ -44,14 +44,11 @@ impl Editor {
                 let y = r.bottom() - 38.;
                 ui.painter()
                     .hline(r.x_range(), y - 17., Stroke::new(1., LINE));
-                if !matches!(self, Self::Weights(_))
-                    && button(ui, rect(r.left(), y, 105., 38.), "Clear", None)
-                {
-                    match self {
-                        Self::Board(cards) => cards.clear(),
-                        Self::Range(range) => range.clear(),
-                        Self::Weights(_) => unreachable!(),
-                    }
+                let clear = || button(ui, rect(r.left(), y, 105., 38.), "Clear", None);
+                match self {
+                    Self::Board(cards) if clear() => cards.clear(),
+                    Self::Range(range) if clear() => range.clear(),
+                    _ => {}
                 }
                 if button(ui, rect(r.right() - 234., y, 104., 38.), "Cancel", None) {
                     return true;

@@ -5,16 +5,14 @@ use chop_solver::{
 };
 
 pub struct Weights {
-    launch: Id,
     seat: Seat,
     draft: Setup,
     feedback: Option<Result<String, String>>,
 }
 
 impl Weights {
-    pub fn new(seat: Seat, setup: &Setup, launch: Id) -> Self {
+    pub fn new(seat: Seat, setup: &Setup) -> Self {
         Self {
-            launch,
             seat,
             draft: setup.clone(),
             feedback: None,
@@ -22,14 +20,14 @@ impl Weights {
     }
 
     pub fn close(&self, ctx: &Context) {
-        ctx.data_mut(|d| d.insert_temp(Id::unique("weights opener"), Some(self.launch)));
+        ctx.data_mut(|d| d.insert_temp(Id::unique(("weights opener", self.seat.label())), ()));
         ctx.request_repaint();
     }
 
-    pub fn restore_focus(ui: &Ui) {
+    pub fn restore_focus(ui: &Ui, name: &str, id: Id) {
+        let pending = Id::unique(("weights opener", name));
         if ui.memory(|m| m.allows_interaction(ui.layer_id()))
-            && let Some(Some(id)) =
-                ui.data_mut(|d| d.remove_temp::<Option<Id>>(Id::unique("weights opener")))
+            && ui.data_mut(|d| d.remove_temp::<()>(pending).is_some())
         {
             ui.memory_mut(|m| m.request_focus(id));
         }
@@ -61,7 +59,7 @@ impl Weights {
         label(
             ui,
             pos2(x, y + 52.),
-            "Separate hands with commas. Use weights from 0 to 1. For example, AhKh:0.5 gives that hand half weight.",
+            "Separate hands with commas. Weights run from 0 to 1. For example, AhKh:0.5 gives that hand half weight.",
             14.,
             MUTED,
         );
@@ -97,13 +95,7 @@ impl Weights {
     fn validate(&mut self, board: Option<&[Card]>) -> Result<String, String> {
         self.draft.check_size()?;
         let text = self.seat.text(&mut self.draft);
-        let hands = parse_range(text, &[]).map_err(|error| {
-            if error.len() <= 120 {
-                error
-            } else {
-                "Check the range. Separate hands with commas and use weights from 0 to 1.".into()
-            }
-        })?;
+        let hands = parse_range(text, &[]).map_err(|error| problem(text, error))?;
         if hands.is_empty() {
             return Err("Enter at least one hand with a positive weight.".into());
         }
@@ -129,10 +121,26 @@ impl Weights {
     }
 }
 
+fn problem(text: &str, error: String) -> String {
+    if text.len() > INLINE_BYTES {
+        return "Invalid range above 32 KiB. Copy it, correct the hands and weights, then clear and paste again.".into();
+    }
+    let entry = text
+        .split(',')
+        .position(|item| parse_range(item, &[]).is_err())
+        .map_or_else(|| "Range".to_owned(), |i| format!("Entry {}", i + 1));
+    if error.len() <= 100 {
+        format!("{entry}  ·  {error}")
+    } else {
+        format!("{entry}  ·  Separate hands with commas and use weights from 0 to 1.")
+    }
+}
+
 // Space the columns in the galley so selection, copy and undo use the original bytes.
 pub(super) fn layout(ui: &Ui, text: &str, font: &FontId, width: f32) -> text::LayoutJob {
     let advance = ui.fonts_mut(|f| f.glyph_width(font, '0'));
     let columns = (width / advance).floor() as usize;
+    // Leave room for an exact hand, its decimal, a comma and a gap.
     let stride = columns / (columns / 21).max(1);
     let mut job = text::LayoutJob::default();
     job.wrap.max_width = width;
@@ -149,7 +157,15 @@ pub(super) fn layout(ui: &Ui, text: &str, font: &FontId, width: f32) -> text::La
         } else {
             used += gap;
         }
-        job.append(token, gap as f32 * advance, format.clone());
+        let space = gap as f32 * advance;
+        if let Some(colon) = token.find(':') {
+            format.color = MINT;
+            job.append(&token[..colon], space, format.clone());
+            format.color = TEXT;
+            job.append(&token[colon..], 0., format.clone());
+        } else {
+            job.append(token, space, format.clone());
+        }
         used += len;
         gap = stride.saturating_sub(len).max(1);
         if token.ends_with('\n') {
