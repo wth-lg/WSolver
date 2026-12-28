@@ -49,8 +49,9 @@ pub(super) fn browse(
     };
     let rounds = run.trained.rounds;
     let summary = format!(
-        "{name}   ·   {rounds} {}   ·   1 worker   ·   Measured average",
-        if rounds == 1 { "round" } else { "rounds" }
+        "{name}   ·   {rounds} {}   ·   {}   ·   Measured average",
+        if rounds == 1 { "round" } else { "rounds" },
+        super::workers::count(run.workers)
     );
     right(ui, top.right_center() - vec2(16., 0.), &summary, 15., MINT);
     readout(ui, top, "method", || summary.clone());
@@ -72,7 +73,8 @@ pub(super) fn browse(
     let area = body.with_min_y(top.bottom() + gap);
     let left = area.with_max_x(area.left() + area.width() * 0.57);
     let side = area.with_min_x(left.right() + gap);
-    let split = side.top() + side.height() * 0.52;
+    // Leave room for four hands without scrolling at the minimum window height.
+    let split = side.top() + side.height() * if run.selected.is_some() { 0.46 } else { 0.52 };
     let page = run.page();
     ledger(ui, side.with_max_y(split), page, run.selected.is_some());
     let lower = side.with_min_y(split + gap);

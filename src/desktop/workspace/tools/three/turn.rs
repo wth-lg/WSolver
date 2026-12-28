@@ -3,6 +3,7 @@ mod data;
 mod hand;
 mod setup;
 mod view;
+mod workers;
 use super::{Draft, lesson::repeating, worker::Worker};
 use crate::desktop::paint::*;
 use data::Run;
@@ -18,6 +19,7 @@ pub(super) const TITLE: &str = "Train turn";
 struct Settings {
     rounds: u32,
     plus: bool,
+    single: bool,
 }
 
 pub(super) struct Turn {
@@ -25,7 +27,9 @@ pub(super) struct Turn {
     settings: Settings,
     job: Option<Worker<Reply>>,
     progress: Arc<AtomicU32>,
-    reading: bool,
+    preview: workers::Preview,
+    training: Option<usize>,
+    previous: Option<(Draft, Settings, Run)>,
     run: Option<Run>,
     error: Option<String>,
     escaping: bool,
@@ -52,10 +56,13 @@ impl Turn {
             settings: Settings {
                 rounds: 32,
                 plus: false,
+                single: false,
             },
             job: None,
             progress: Arc::default(),
-            reading: false,
+            preview: workers::Preview::default(),
+            training: None,
+            previous: None,
             run: None,
             error: None,
             escaping: false,
@@ -108,15 +115,18 @@ impl Turn {
                 "Stopping…".into()
             } else if self.run.is_some() {
                 "Pricing this hand…".into()
-            } else if self.reading {
-                "Reading this line…".to_owned()
-            } else if done == self.settings.rounds {
-                "Measuring seat gains…".into()
+            } else if let Some(n) = self.training {
+                let count = workers::count(n);
+                if done == self.settings.rounds {
+                    format!("Measuring seat gains…   ·   {count}")
+                } else {
+                    format!(
+                        "Training   ·   {done} of {} rounds   ·   {count}",
+                        self.settings.rounds
+                    )
+                }
             } else {
-                format!(
-                    "Training   ·   {done} of {} rounds   ·   1 worker",
-                    self.settings.rounds
-                )
+                "Reading this line…".to_owned()
             };
             panel(ui, body);
             let at = body.center() - vec2(0., 25.);
@@ -185,11 +195,14 @@ impl Turn {
                             });
                         }
                     }
-                    Nav::Edit => self.run = None,
+                    Nav::Edit => {
+                        self.previous =
+                            Some((self.draft.clone(), self.settings, self.run.take().unwrap()));
+                    }
                     Nav::Back(len) => run.back(len),
                     Nav::Follow(step) => {
                         let run = self.run.take().unwrap();
-                        self.reading = true;
+                        self.training = None;
                         self.launch(move |stop| run.follow(step, stop).map(Reply::Run));
                     }
                 }

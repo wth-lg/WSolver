@@ -18,19 +18,33 @@ struct Pair {
 
 macro_rules! asset {
     ($name:expr) => {
-        include_bytes!(concat!("../../../assets/cash/hu20-v1/", $name))
+        asset!("hu20-v1", $name)
+    };
+    ($dir:literal, $name:expr) => {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/cash/",
+            $dir,
+            "/",
+            $name
+        ))
     };
 }
 
 macro_rules! pair {
     ($id:literal) => {
+        pair!("hu20-v1", $id)
+    };
+    ($dir:literal, $id:literal) => {
         Pair {
             id: $id,
-            setup: asset!(concat!($id, ".json")),
-            snapshot: asset!(concat!($id, ".sol")),
+            setup: asset!($dir, concat!($id, ".json")),
+            snapshot: asset!($dir, concat!($id, ".sol")),
         }
     };
 }
+
+mod deep;
 
 static FILES: [Pair; 12] = [
     pair!("raise-as7d2c"),
@@ -60,7 +74,7 @@ struct Index {
 }
 
 #[derive(Deserialize)]
-struct Item {
+struct Item<S = Source> {
     id: String,
     board: String,
     pot: f32,
@@ -71,7 +85,7 @@ struct Item {
     setup_bytes: usize,
     snapshot_bytes: usize,
     estimated_bytes: usize,
-    source: Source,
+    source: S,
 }
 
 #[derive(Deserialize)]
@@ -107,14 +121,7 @@ impl Index {
             return Err(INVALID);
         }
         for (item, file) in index.items.iter().zip(&FILES) {
-            if item.id != file.id
-                || !item.matches_board()
-                || item.setup_bytes != file.setup.len()
-                || item.snapshot_bytes != file.snapshot.len()
-                || item.stop != "target"
-                || !(0.0..=0.1).contains(&item.gap_pct)
-                || !(1..=500).contains(&item.rounds)
-            {
+            if !item.matches_board() || !item.matches(file) {
                 return Err(INVALID);
             }
         }
@@ -122,12 +129,28 @@ impl Index {
     }
 
     fn open(&self, selected: usize) -> Result<(Setup, Study), &'static str> {
-        let item = self.items.get(selected).ok_or(INVALID)?;
-        let pair = &FILES[selected];
+        self.items
+            .get(selected)
+            .ok_or(INVALID)?
+            .open(&FILES[selected])
+    }
+}
+
+impl<S> Item<S> {
+    fn matches(&self, file: &Pair) -> bool {
+        self.id == file.id
+            && self.setup_bytes == file.setup.len()
+            && self.snapshot_bytes == file.snapshot.len()
+            && self.stop == "target"
+            && (0.0..=0.1).contains(&self.gap_pct)
+            && (1..=500).contains(&self.rounds)
+    }
+
+    fn open(&self, pair: &Pair) -> Result<(Setup, Study), &'static str> {
         let setup: Setup = serde_json::from_slice(pair.setup).map_err(|_| INVALID)?;
-        if setup.board != item.board
-            || setup.pot != item.pot.to_string()
-            || setup.stack != item.stack.to_string()
+        if setup.board != self.board
+            || setup.pot != self.pot.to_string()
+            || setup.stack != self.stack.to_string()
             || setup.limits.compact != Some(Compact::Stock)
             || setup.limits.isomorphism
             || setup.target != "0.1"
@@ -140,10 +163,10 @@ impl Index {
             return Err(INVALID);
         };
         if study.stopped != Stop::Target
-            || study.iterations != item.rounds
+            || study.iterations != self.rounds
             || study.gap > 0.1
-            || (study.gap - item.gap_pct).abs() > f64::EPSILON
-            || info.estimated_bytes != item.estimated_bytes
+            || (study.gap - self.gap_pct).abs() > f64::EPSILON
+            || info.estimated_bytes != self.estimated_bytes
             || study
                 .decisions
                 .iter()

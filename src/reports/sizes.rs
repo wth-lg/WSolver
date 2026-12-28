@@ -2,6 +2,7 @@
 //! All values are chips from the start of the spot, even for IP, whose
 //! opening decision comes after a check. Both players adapt in each game.
 
+pub mod add;
 mod line;
 mod simplify;
 pub use line::{LineMeasurement, LineReport, LineRow, PricedChoice, simplify_at};
@@ -160,7 +161,7 @@ fn openings(tree: &Tree, seat: Seat) -> Result<Vec<Action>, String> {
     Ok(node.choices.iter().map(|c| c.action).collect())
 }
 
-fn clear_openings(spot: &mut Spot, street: Street, seat: Seat) -> Result<&mut Menu, String> {
+fn opening_menu(spot: &mut Spot, street: Street, seat: Seat) -> Result<&mut Menu, String> {
     let (oop, ip) = match street {
         Street::Flop => (spot.flop.as_mut(), &mut spot.flop_ip),
         Street::Turn => (spot.turn.as_mut(), &mut spot.turn_ip),
@@ -169,14 +170,18 @@ fn clear_openings(spot: &mut Spot, street: Street, seat: Seat) -> Result<&mut Me
     let oop = oop.ok_or("Missing starting menu.")?;
     // Freeze the inherited IP menu before mutating either player's openings.
     let ip = ip.get_or_insert_with(|| oop.clone());
-    let menu = match seat {
+    Ok(match seat {
         Seat::Oop => oop,
         Seat::Ip => ip,
-    };
+    })
+}
+
+fn clear_openings(spot: &mut Spot, street: Street, seat: Seat) -> Result<&mut Menu, String> {
+    spot.lines.clear();
+    let menu = opening_menu(spot, street, seat)?;
     menu.bet.clear();
     menu.bet_chips.clear();
     menu.bet_geometric = false;
-    spot.lines.clear();
     Ok(menu)
 }
 
