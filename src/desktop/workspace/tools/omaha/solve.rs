@@ -1,4 +1,4 @@
-use chop_solver::cards::{Card, card_name, parse_board};
+use chop_solver::cards::{Card, card_name};
 use std::time::{Duration, Instant};
 use wsolver::equity::omaha::{
     self, Combo, Selection,
@@ -95,21 +95,20 @@ impl Draft {
         let start = Instant::now();
         let mut result = river::solve(spot, options)?;
         let elapsed = start.elapsed();
-        let board = parse_board(&self.board)?;
-        let mut blocked = Vec::new();
+        let board = result.board.to_vec();
+        let blocked = result
+            .blocked
+            .iter()
+            .map(|h| h.cards.map(card_name).concat())
+            .collect();
         let mut hands = [Vec::new(), Vec::new()];
-        for (list, range) in hands.iter_mut().zip(spot.ranges) {
-            for combo in omaha::parse_range(range)? {
-                let name = combo.cards.map(card_name).concat();
-                if combo.cards.iter().any(|c| board.contains(c)) {
-                    blocked.push(name);
-                } else {
-                    list.push(Hand {
-                        combo,
-                        name,
-                        best: omaha::best_five(&board, combo.cards)?,
-                    });
-                }
+        for (list, range) in hands.iter_mut().zip(&result.hands) {
+            for &combo in range {
+                list.push(Hand {
+                    combo,
+                    name: combo.cards.map(card_name).concat(),
+                    best: omaha::best_five(&board, combo.cards)?,
+                });
             }
         }
         let overlaps = hands[0].len() * hands[1].len() - result.matchups;

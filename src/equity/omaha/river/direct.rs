@@ -1,5 +1,6 @@
 //! Small games can store the compatible opponents of each holding.
-use super::{Combo, Hand, Values};
+use super::{Hand, Values};
+use crate::equity::omaha::sweep::Ranked;
 use rayon::prelude::*;
 
 struct Pair {
@@ -16,23 +17,23 @@ pub(super) struct Direct {
 impl Direct {
     pub(super) fn new(
         hands: &mut [Vec<Hand>; 2],
-        [left, right]: [&[(Combo, u64, u32)]; 2],
+        [left, right]: [Vec<Ranked>; 2],
     ) -> Result<Self, String> {
         let mut pairs = hands
             .each_ref()
             .map(|side| (0..side.len()).map(|_| Vec::new()).collect::<Vec<_>>());
         let mut total = 0.;
         let mut count = 0;
-        for (i, &(a, ma, ra)) in left.iter().enumerate() {
-            for (j, &(b, mb, rb)) in right.iter().enumerate() {
-                if ma & mb != 0 {
+        for (i, a) in left.iter().enumerate() {
+            for (j, b) in right.iter().enumerate() {
+                if a.held & b.held != 0 {
                     continue;
                 }
-                let mass = a.weight * b.weight;
+                let mass = a.hand.weight * b.hand.weight;
                 if !mass.is_normal() {
                     return Err("combined hand weight too small".into());
                 }
-                let sign = ra.cmp(&rb) as i8;
+                let sign = a.rank.cmp(&b.rank) as i8;
                 pairs[0][i].push(Pair {
                     index: j as u16,
                     sign,

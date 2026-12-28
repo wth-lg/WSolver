@@ -1,7 +1,7 @@
 //! On one river the best score for each hole pair is independent of the
 //! two unplayed cards. Share the 1,081 live pairs across both players.
 
-use super::{five, mask};
+use super::{Combo, five, mask, select, sweep::Ranked};
 use chop_solver::{
     cards::Card,
     equity::{COMBOS, combo_cards, combo_index},
@@ -46,4 +46,23 @@ impl RiverRanks {
             .max(pair(b, d))
             .max(pair(c, d))
     }
+}
+
+/// Rank board-compatible holdings without changing their order. Small
+/// ranges use the direct evaluator to avoid building the pair table.
+pub(super) fn both(board: &[Card; 5], [left, right]: [&[Combo]; 2]) -> [Vec<Ranked>; 2] {
+    let table = (left.len() + right.len() >= 384).then(|| RiverRanks::new(board));
+    [left, right].map(|hands| {
+        hands
+            .par_iter()
+            .map(|&hand| Ranked {
+                held: mask(&hand.cards),
+                rank: match &table {
+                    Some(t) => t.score(hand.cards),
+                    None => select(board, hand.cards).0,
+                },
+                hand,
+            })
+            .collect()
+    })
 }
