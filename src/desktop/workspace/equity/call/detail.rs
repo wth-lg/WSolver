@@ -20,8 +20,8 @@ pub(super) fn show(ui: &mut Ui, r: Rect, detail: &Detail, row: &engine::Row, pri
     let count = format!("{blocked} of {total} {noun} blocked");
     label(ui, pos2(x, y + 8.), &count, 16., GOLD);
     let reason = if let Some(o) = row.outcome {
-        let gain = price.value(o);
-        let even = gain.abs() <= price.pot_if_called() * 1e-12;
+        let gain = call_gain(price, o);
+        let even = gain == 0.;
         let delta = if even {
             "Break-even".into()
         } else {
@@ -45,10 +45,10 @@ pub(super) fn show(ui: &mut Ui, r: Rect, detail: &Detail, row: &engine::Row, pri
             },
         );
         let note = format!(
-            "{:.2}% of {} chips on average, less the {} call. Only hands clear of your cards count.",
-            o.equity() * 100.,
+            "{} of {} chips on average, less the {} call. Only hands clear of your cards count.",
+            percent(o.equity()),
             result::amount(price.pot_if_called()),
-            result::amount(price.pot_if_called() * price.break_even())
+            result::amount(price.bet())
         );
         paragraph(ui, left.with_min_y(y + 65.), &note, TEXT);
         format!("{delta}. {note}")

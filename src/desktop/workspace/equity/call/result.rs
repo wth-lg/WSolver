@@ -129,8 +129,8 @@ impl Report {
             readout(ui, b, "blocked", || note.into());
             return;
         };
-        let gain = price.value(o);
-        let near = gain.abs() <= 1e-12 * price.pot_if_called();
+        let gain = call_gain(price, o);
+        let near = gain == 0.;
         let (text, tone) = if near {
             ("Break-even".to_owned(), GOLD)
         } else {
@@ -145,21 +145,26 @@ impl Report {
         };
         let shares = [
             ("Call vs fold", text, tone),
-            ("Your share", format!("{:.2}%", o.equity() * 100.), TEXT),
-            (
-                "You need",
-                format!("{:.2}%", price.break_even() * 100.),
-                GOLD,
-            ),
+            ("Your share", percent(o.equity()), TEXT),
+            ("You need", percent(price.break_even()), GOLD),
         ];
-        for ((name, value, color), offset) in shares.iter().zip([0., 0.42, 0.74]) {
+        for ((name, value, color), (offset, end)) in
+            shares.iter().zip([(0., 0.42), (0.42, 0.74), (0.74, 1.)])
+        {
             let x = b.left() + b.width() * offset;
             label(ui, pos2(x, b.top() + 8.), name, 15., MUTED);
+            let size = (b.width() * 0.052).clamp(18., 29.);
+            let width = ui
+                .painter()
+                .layout_no_wrap(value.clone(), bold(size), *color)
+                .size()
+                .x;
+            let available = b.width() * (end - offset) - 10.;
             heading(
                 ui,
                 pos2(x, b.top() + 46.),
                 value,
-                (b.width() * 0.052).clamp(18., if value.len() > 15 { 22. } else { 29. }),
+                size * (available / width).min(1.),
                 *color,
             );
         }
@@ -187,7 +192,7 @@ impl Report {
             let w = b.width() * fraction as f32;
             ui.painter().rect_filled(rect(x, y, w, 12.), 0, color);
             x += w;
-            let s = format!("{label_}  {:.2}%", 100. * fraction);
+            let s = format!("{label_}  {}", percent(fraction));
             label(
                 ui,
                 pos2(b.left() + b.width() * i as f32 / 3., y + 41.),
@@ -199,7 +204,7 @@ impl Report {
         }
         let note = format!(
             "Call {} to contest {} chips. A tie returns half the pot. Folding costs nothing more.",
-            amount(price.pot_if_called() * price.break_even()),
+            amount(price.bet()),
             amount(price.pot_if_called())
         );
         paragraph(ui, b.with_min_y(y + 81.), &note, TEXT);
