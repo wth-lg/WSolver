@@ -16,7 +16,10 @@ use draft::{Draft, STREETS};
 use editor::Command;
 use eframe::egui::*;
 use spots::{PRIZE_TARGET, Solved, Spot};
-use std::sync::atomic::Ordering;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering},
+};
 use tournament::Tournament;
 use view::Policy;
 use wsolver::{
@@ -27,6 +30,7 @@ use wsolver::{
 pub(super) struct Panel {
     spot: Spot,
     job: Option<Job<Solved>>,
+    rounds: Arc<AtomicU32>,
     state: State,
     solved: Option<Box<(Spot, Solved)>>,
     editor: Option<Box<Draft>>,
@@ -52,6 +56,7 @@ impl Default for Panel {
             editor: None,
             error: None,
             job: None,
+            rounds: Default::default(),
             view: Default::default(),
             start_page: 0,
             explain: false,
@@ -179,16 +184,19 @@ impl Panel {
             && self.job.is_none()
         {
             let spot = self.spot.clone();
-            self.state = match Job::spawn(ui.ctx().clone(), move |cancel| spot.solve(cancel)) {
-                Ok(job) => {
-                    self.job = Some(job);
-                    State::Running { keep_line }
-                }
-                Err(e) => {
-                    self.error = Some(e);
-                    State::Idle
-                }
-            };
+            self.rounds.store(0, Ordering::Relaxed);
+            let rounds = self.rounds.clone();
+            self.state =
+                match Job::spawn(ui.ctx().clone(), move |cancel| spot.solve(cancel, &rounds)) {
+                    Ok(job) => {
+                        self.job = Some(job);
+                        State::Running { keep_line }
+                    }
+                    Err(e) => {
+                        self.error = Some(e);
+                        State::Idle
+                    }
+                };
         }
     }
 
@@ -200,7 +208,11 @@ impl Panel {
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
         if let Some(draft) = &mut self.editor {
-            match draft.edit(ui, body, gap, self.job.is_some(), &mut self.error) {
+            let progress = self
+                .job
+                .as_ref()
+                .map(|_| self.rounds.load(Ordering::Relaxed));
+            match draft.edit(ui, body, gap, progress, &mut self.error) {
                 Command::Solve(spot) => self.request(*spot),
                 Command::Back => self.cancel(),
                 Command::Stay => return,
