@@ -4,7 +4,12 @@ impl Report {
     pub(super) fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32, price: Price) {
         let top = r.with_max_y(r.top() + (r.height() * 0.35).min(252.));
         let mut body = r.with_min_y(top.bottom() + gap);
-        let total = if self.chart.rows.len() > 1 {
+        let total = if self.detail.is_some() {
+            self.list
+                .hits
+                .as_ref()
+                .map_or(self.chart.rows.len(), Vec::len)
+        } else if self.chart.rows.len() > 1 {
             let width = (r.width() * 0.38).clamp(292., 366.);
             let table = body.with_min_x(body.right() - width);
             body.max.x = table.left() - gap;
@@ -32,6 +37,22 @@ impl Report {
                 "Search only your own four cards. A card on the board cannot be in your hand. Clear the search to see the full list.",
                 MUTED,
             );
+            return;
+        }
+        let title = if self.detail.is_some() {
+            "Back to price"
+        } else {
+            "Why this price?"
+        };
+        if button(ui, rect(x + 196., y - 3., 127., 32.), title, None) {
+            self.detail = if self.detail.is_some() {
+                self.list.reveal = true;
+                None
+            } else {
+                let i = self.list.row(self.selected);
+                self.chart.detail(i).map(|d| (i, d))
+            };
+            ui.ctx().request_discard("Switch call explanation");
             return;
         }
         let before = self.selected;
@@ -64,7 +85,8 @@ impl Report {
             self.list.reveal = true;
             ui.ctx().request_discard("Scroll to current hand");
         }
-        let row = &self.chart.rows[self.list.row(self.selected)];
+        let index = self.list.row(self.selected);
+        let row = &self.chart.rows[index];
         let board = self.chart.board;
         let cards = row.hand.cards;
         let step = ((a.width() - 40.) / 9.).min((a.height() - 70.) * 0.73);
@@ -86,6 +108,13 @@ impl Report {
             )
         });
 
+        if self.detail.as_ref().is_some_and(|(i, _)| *i != index) {
+            self.detail = self.chart.detail(index).map(|d| (index, d));
+        }
+        if let Some((_, explain)) = &self.detail {
+            detail::show(ui, body, explain, row, price);
+            return;
+        }
         let b = body.shrink(if body.width() < 510. { 16. } else { 24. });
         let Some(o) = row.outcome else {
             heading(
@@ -185,7 +214,7 @@ impl Report {
     }
 }
 
-fn amount(v: f64) -> String {
+pub(super) fn amount(v: f64) -> String {
     if !(0.005..1e7).contains(&v) {
         format!("{v:.2e}")
     } else {

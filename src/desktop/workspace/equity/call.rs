@@ -1,4 +1,5 @@
 //! Equity owns the job and range edits. Only the price can change in-place.
+mod detail;
 mod list;
 mod result;
 
@@ -8,6 +9,7 @@ use omaha::call::{self as engine, Chart, Price};
 pub(super) struct Report {
     chart: Chart,
     selected: usize,
+    detail: Option<(usize, engine::Detail)>,
     list: list::List,
 }
 
@@ -15,7 +17,7 @@ pub(super) fn example() -> Setup {
     Setup {
         board: "2c 7d 9h Js Qs".into(),
         pot: "100".into(),
-        oop: "Tc8cAcAd".into(),
+        oop: "Tc8cAcAd, Tc8cQhQd".into(),
         ip: "QhQd2h3d:0.5, Td8d3h4h:0.25, KsTs5d6d, 8c3s4s5s:0.75, TcAcQhQd:0.125, Tc8cAdKh, AdTc8cAc:0.5".into(),
         ..Setup::default()
     }
@@ -30,6 +32,7 @@ pub(super) fn calculate(
         Some(chart) => Answer::Call(Report {
             chart,
             selected: 0,
+            detail: None,
             list: list::List {
                 reveal: true,
                 ..Default::default()

@@ -519,7 +519,7 @@ fn combo_table<T>(
     });
 }
 
-fn best(ui: &Ui, r: Rect, choice: omaha::Selection, row: &Row<omaha::Combo>) {
+pub(super) fn best_cards(ui: &Ui, r: Rect, choice: omaha::Selection) -> f32 {
     use omaha::Category::*;
     let name = match choice.category {
         HighCard => "High card",
@@ -558,6 +558,12 @@ fn best(ui: &Ui, r: Rect, choice: omaha::Selection, row: &Row<omaha::Combo>) {
     }
     let middle = y + 97. + 1.35 * w;
     heading(ui, pos2(x, middle), name, 22., TEXT);
+    middle
+}
+
+fn best(ui: &Ui, r: Rect, choice: omaha::Selection, row: &Row<omaha::Combo>) {
+    let middle = best_cards(ui, r, choice);
+    let x = r.left();
     paragraph(
         ui,
         rect(x, middle + 23., r.width(), 64.),
