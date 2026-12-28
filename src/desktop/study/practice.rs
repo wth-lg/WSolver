@@ -36,6 +36,8 @@ enum AnswerView {
 }
 
 struct Deal {
+    // Repeated cards are still a new question. Never reuse a previous deal's click targets.
+    id: u64,
     hand: usize,
     answer: Option<(history::Answer, AnswerView)>,
     retry: bool,
@@ -44,6 +46,7 @@ struct Deal {
 impl Deal {
     fn new(hand: usize) -> Self {
         Self {
+            id: RandomState::new().hash_one(()),
             hand,
             answer: None,
             retry: false,
@@ -201,6 +204,7 @@ impl Practice {
                 ..Self::default()
             };
             self.next(&study.decisions[current]);
+            ui.ctx().request_discard("Reset practice");
             return;
         }
         ui.painter()
@@ -223,6 +227,8 @@ impl Practice {
         if let Some((answer, view)) = &mut deal.answer {
             match view {
                 AnswerView::Review => {
+                    ui.ctx()
+                        .accesskit_node_builder(ui.unique_id(), |n| n.set_hidden());
                     if answer.review(ui) {
                         *view = AnswerView::Return;
                     }
@@ -233,7 +239,7 @@ impl Practice {
                     if !ui.input(|i| i.key_down(Key::Escape))
                         && ui.memory(|m| m.allows_interaction(ui.layer_id())) =>
                 {
-                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(REVIEW)));
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id((deal.id, REVIEW))));
                     *view = AnswerView::Summary;
                 }
                 _ => {}
@@ -241,8 +247,9 @@ impl Practice {
             answer.feedback(ui, controls);
             let next = rect(r.right() - 132., r.bottom() - 37., 132., 37.);
             let review = rect(controls.left(), next.top(), 170., next.height());
-            if control_button(ui, review, REVIEW, None) || key == Some(Key::R) {
+            if control_button(ui, review, REVIEW, None, deal.id) || key == Some(Key::R) {
                 *view = AnswerView::Review;
+                ui.ctx().request_discard("Review this answer");
                 return;
             }
             let retry = if self.drill.is_some() {
@@ -258,26 +265,28 @@ impl Practice {
                 } else {
                     "Retry miss"
                 };
-                if control_button(ui, next.translate(vec2(-142., 0.)), title, None) {
+                if control_button(ui, next.translate(vec2(-142., 0.)), title, None, deal.id) {
                     self.retry(hand);
+                    ui.ctx().request_discard("Retry practice hand");
                     return;
                 }
             }
 
-            if control_button(ui, next, label_next, Some(MINT))
+            if control_button(ui, next, label_next, Some(MINT), deal.id)
                 || matches!(key, Some(Key::Enter | Key::Space))
             {
                 self.advance(study, current);
+                ui.ctx().request_discard("Next practice hand");
             }
-        } else if let Some(choice) = choices(ui, controls, node, key, graded) {
+        } else if let Some(choice) = choices(ui, controls, node, key, graded, deal.id) {
             let grade = Grade::new(hand, choice, graded);
             let answer = self
                 .history
                 .record(journal, study, index, hand, choice, grade);
             deal.answer = Some((answer, AnswerView::Summary));
+            let id = ui.make_persistent_id((deal.id, label_next));
             self.answer(index, grade);
             if key.is_some() || ui.ctx().egui_wants_keyboard_input() {
-                let id = ui.make_persistent_id(label_next);
                 ui.memory_mut(|m| m.request_focus(id));
             }
         }
@@ -309,6 +318,7 @@ fn choices(
     node: &Decision,
     shortcut: Option<Key>,
     graded: bool,
+    deal: u64,
 ) -> Option<usize> {
     let start = pos2(r.left(), r.top() + 12.);
     let end = pos2(r.right(), start.y);
@@ -323,7 +333,13 @@ fn choices(
         14.,
         MUTED,
     );
-    let picked = action_buttons(ui, tiles, node.actions.iter().copied(), shortcut);
+    let picked = action_tiles(
+        ui,
+        tiles,
+        node.actions.iter().copied(),
+        shortcut,
+        Some(deal),
+    );
 
     let (note, col) = if !graded && node.missing_ev > 0. {
         (
@@ -362,13 +378,23 @@ fn action_buttons(
     actions: impl ExactSizeIterator<Item = wsolver::navigation::Action>,
     shortcut: Option<Key>,
 ) -> Option<usize> {
+    action_tiles(ui, tiles, actions, shortcut, None)
+}
+
+fn action_tiles(
+    ui: &Ui,
+    tiles: Rect,
+    actions: impl ExactSizeIterator<Item = wsolver::navigation::Action>,
+    shortcut: Option<Key>,
+    deal: Option<u64>,
+) -> Option<usize> {
     let count = actions.len();
     let mut picked = None;
     let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
     for (i, a) in actions.enumerate() {
         let (name, color) = move_label(&a, i);
         let tile = tile(tiles, i, count);
-        let b = hit(ui, tile, ("practice choice", i));
+        let b = hit(ui, tile, ("practice choice", deal, i));
         b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
         let hot = b.hovered() || b.has_focus();
         let p = ui.painter();
@@ -429,17 +455,12 @@ fn action_buttons(
 
 const REVIEW: &str = "Review this answer";
 
-fn control_button(ui: &Ui, r: Rect, text: &str, accent: Option<Color32>) -> bool {
-    let clicked = button(ui, r, text, accent);
-    let id = ui.make_persistent_id(text);
-    if let Some(response) = ui.ctx().read_response(id) {
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
-        if response.has_focus() {
-            outline(ui, r.expand(2.), 10, TEXT);
-        }
-        if text == REVIEW {
-            response.on_hover_text("Press R to review this hand. Escape returns to your answer.");
-        }
+fn control_button(ui: &Ui, r: Rect, text: &str, accent: Option<Color32>, deal: u64) -> bool {
+    let response = keyed_button(ui, r, text, accent, (deal, text));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
+    let clicked = response.clicked();
+    if text == REVIEW {
+        response.on_hover_text("Press R to review this hand. Escape returns to your answer.");
     }
     clicked && !repeating(ui)
 }

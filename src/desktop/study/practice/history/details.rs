@@ -140,7 +140,11 @@ impl Snapshot {
             grade => grade.label(),
         };
         heading(ui, p + vec2(199., 17.), grade, 17., ink);
-        if control_button(ui, rect(r.right() - 158., p.y, 158., 35.), back, None) {
+        ui.ctx().accesskit_node_builder(ui.layer_id().id, |node| {
+            node.set_modal();
+            node.set_label("Answer details");
+        });
+        if button(ui, rect(r.right() - 158., p.y, 158., 35.), back, None) && !repeating(ui) {
             ui.close();
         }
 
