@@ -27,19 +27,48 @@ fn glass(ui: &Ui, pos: Pos2, color: Color32) {
 impl Workspace {
     pub(super) fn find_button(&mut self, ui: &Ui, r: Rect) {
         let response = hit(ui, r, "find");
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Find a task, Command K"));
-        let hot = response.hovered() || response.has_focus();
+        let enabled =
+            response.enabled() && response.sense.senses_click() && !Popup::is_any_open(ui.ctx());
+        response
+            .widget_info(|| WidgetInfo::labeled(Role::Button, enabled, "Find a task, Command K"));
+        let hot = enabled && (response.hovered() || response.has_focus());
         ui.painter().rect_filled(r, 9, PANEL);
         outline(ui, r, 9, if hot { MINT } else { LINE });
         let p = r.left_center();
-        glass(ui, p + vec2(19., 0.), MINT);
-        heading(ui, p + vec2(36., 0.), "Find", 15., TEXT);
-        right(ui, r.right_center() - vec2(12., 0.), "Cmd+K", 13., MUTED);
+        glass(ui, p + vec2(19., 0.), if enabled { MINT } else { MUTED });
+        heading(
+            ui,
+            p + vec2(36., 0.),
+            "Find",
+            15.,
+            if enabled { TEXT } else { MUTED },
+        );
+        if r.width() >= 138. {
+            right(ui, r.right_center() - vec2(12., 0.), "Cmd+K", 13., MUTED);
+        }
+        if !enabled {
+            let hint =
+                if ui.memory(|m| m.top_modal_layer().is_some()) || Popup::is_any_open(ui.ctx()) {
+                    "Close the open panel to use Find."
+                } else {
+                    "Wait for Library to finish loading to use Find."
+                };
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_disabled();
+                node.set_description(hint);
+            });
+            response.on_disabled_hover_text(hint).on_hover_text(hint);
+            return;
+        }
+        if response.has_focus() {
+            outline(ui, r.expand(2.), 10, TEXT);
+        }
         if response.clicked() {
             self.find_opener = Some(response.id);
             self.find = Some(Find::new());
             ui.ctx().request_repaint();
         }
+        response.on_hover_text("Find a task (Command K)");
     }
 
     pub(super) fn find_task(&mut self, ui: &mut Ui, state: &mut State, busy: bool) {
@@ -53,8 +82,19 @@ impl Workspace {
         }
         if let Some(key) = self.find_key {
             ui.input_mut(|input| {
-                input.events.retain(|event| {
-                    !matches!(event, Event::Key { key: held, repeat: true, .. } if *held == key)
+                // A repeated Space also sends text to the newly focused query.
+                let mut space = false;
+                input.events.retain(|event| match event {
+                    Event::Key {
+                        key: held,
+                        repeat: true,
+                        ..
+                    } if *held == key => {
+                        space = key == Key::Space;
+                        false
+                    }
+                    Event::Text(s) if space && s == " " => false,
+                    _ => true,
                 });
                 if !input.key_down(key) {
                     self.find_key = None;

@@ -193,7 +193,7 @@ impl View {
         }
         let b = button_response(
             ui,
-            area.shrink2(vec2(0., 5.)).with_min_x(area.right() - 106.),
+            area.shrink2(vec2(0., 4.)).with_min_x(area.right() - 76.),
             "Drill info",
             None,
         );
