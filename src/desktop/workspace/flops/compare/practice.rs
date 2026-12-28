@@ -1,8 +1,9 @@
 //! One transient set on the comparison's selected line. Only Next changes the draws.
 mod play;
 
-use super::{Line, SEAT, drill, percent, table};
+use super::{Line, SEAT, drill, groups::Group, percent, table};
 use crate::desktop::paint::*;
+use chop_solver::cards::Card;
 use drill::Unavailable;
 use eframe::egui::*;
 use std::hash::{BuildHasher, RandomState};
@@ -18,7 +19,16 @@ enum Stage {
     Summary,
 }
 
+// Freeze the highlighted physical picks, including omitted boards for coverage.
+// The group is opt-in each time Practice line opens, even on a restored report.
+struct Focus {
+    label: String,
+    boards: Vec<[Card; 3]>,
+    only: bool,
+}
+
 pub(super) struct Session {
+    group: Option<Focus>,
     stage: Stage,
     size: usize,
     answered: usize,
@@ -48,8 +58,13 @@ pub(super) fn repeating(ui: &Ui) -> bool {
 }
 
 impl Session {
-    pub fn new(ui: &Ui) -> Self {
+    pub fn new(ui: &Ui, group: Option<&Group>, report: &Report) -> Self {
         Self {
+            group: group.map(|g| Focus {
+                label: format!("{} only", g.title),
+                boards: g.rows.iter().map(|&i| report.rows[i].flop.cards).collect(),
+                only: false,
+            }),
             stage: Stage::Preview,
             size: 0,
             answered: 0,
@@ -110,17 +125,42 @@ impl Session {
         let back = rect(bar.left(), bar.center().y - 18., 147., 36.);
         label(ui, back.right_center() + vec2(10., 0.), "Esc", 14., MUTED);
         let p = bar.left_center() + vec2(220., 0.);
-        heading(ui, p, "Flop report  ›  Practice line", 21., TEXT);
+        let selected = self.group.as_ref().filter(|g| g.only);
+        if let Some(group) = selected {
+            let title = format!("Practice line   ·   {}", group.label);
+            let bounds = rect(p.x, p.y - 18., 286., 36.);
+            table::fit(ui, bounds, &title, 18., TEXT);
+            readout(ui, bounds, "scope", || title.clone());
+        } else {
+            heading(ui, p, "Flop report  ›  Practice line", 21., TEXT);
+        }
         if (button(ui, back, "Back to report", None) && ready) || key(Key::Escape) {
             return false;
         }
         let body = r.with_min_y(r.top() + 62.);
         let report = &set.batch().reports[index];
         let keys: Vec<_> = report.line.iter().map(String::as_str).collect();
-        let source = set.line(&keys);
+        let source = set.line(&keys).and_then(|line| match selected {
+            Some(group) => line.retain_boards(|f| group.boards.contains(&f.cards)),
+            None => Ok(line),
+        });
         match self.stage {
             Stage::Preview => {
-                if let Some(n) = preview(ui, body, line, report, source, first)
+                let area = sheet(ui, body, line, method);
+                if let Some(group) = &mut self.group {
+                    if group.choose(ui, area, first, ready) {
+                        return true;
+                    }
+                } else {
+                    let hint =
+                        "To practice a group, choose Suits, Pairing or High card, then View.";
+                    let row = area
+                        .with_min_y(area.top() + 65.)
+                        .with_max_y(area.top() + 105.);
+                    label(ui, row.left_center(), hint, 16., MUTED);
+                    readout(ui, row, "hint", || hint.into());
+                }
+                if let Some(n) = preview(ui, area, report, self.group.as_ref(), source, first)
                     && ready
                 {
                     self.size = n;
@@ -177,7 +217,7 @@ impl Session {
                 }
             }
             Stage::Summary => {
-                let area = sheet(ui, body, line);
+                let area = sheet(ui, body, line, method);
                 let total = format!("{} deals complete", self.answered);
                 let cost = format!("{} bb total EV cost", bb(self.cost));
                 let average = format!("{} bb per deal", bb(self.cost / self.answered as f64));
@@ -217,31 +257,76 @@ fn primary(ui: &Ui, p: Pos2, title: &str, focus: bool) -> bool {
     b.clicked()
 }
 
-fn sheet(ui: &Ui, r: Rect, line: &Line) -> Rect {
+fn sheet(ui: &Ui, r: Rect, line: &Line, method: &str) -> Rect {
     let card = Rect::from_center_size(r.center(), vec2(780., 424.));
     panel(ui, card);
     let area = card.shrink(32.);
     let title = format!("{}    ·    {}", line.actor, line.title);
     let header = area.with_max_y(area.top() + 38.);
-    table::fit(ui, header, &title, 19., MINT);
-    readout(ui, header, "line", || title.clone());
+    table::fit(
+        ui,
+        header.with_max_x(header.right() - 160.),
+        &title,
+        19.,
+        MINT,
+    );
+    ui.painter().text(
+        header.right_center(),
+        Align2::RIGHT_CENTER,
+        method,
+        bold(15.),
+        MUTED,
+    );
+    readout(ui, header, "line", || format!("{title}. {method}"));
     ui.painter()
         .hline(area.x_range(), area.top() + 53., Stroke::new(1., LINE));
     area
 }
 
+impl Focus {
+    fn choose(&mut self, ui: &Ui, area: Rect, first: bool, ready: bool) -> bool {
+        for (only, title) in [(false, "All eligible flops"), (true, self.label.as_str())] {
+            let x = area.left() + if only { 190. } else { 0. };
+            let tab = hit(ui, rect(x, area.top() + 65., 180., 42.), title);
+            let active = self.only == only;
+            let color = nav_tab(ui, &tab, title, active);
+            ui.painter().text(
+                tab.rect.center(),
+                Align2::CENTER_CENTER,
+                title,
+                bold(16.),
+                color,
+            );
+            if first && active {
+                tab.request_focus();
+            }
+            if ready && !active && tab.clicked() {
+                self.only = only;
+                ui.ctx().request_discard("Change practice boards");
+                return true;
+            }
+        }
+        false
+    }
+}
+
 fn preview(
     ui: &Ui,
-    r: Rect,
-    line: &Line,
+    area: Rect,
     report: &Report,
+    group: Option<&Focus>,
     source: Result<drill::Line<'_>, Unavailable>,
     first: bool,
 ) -> Option<usize> {
-    let area = sheet(ui, r, line);
+    let selected = group.filter(|g| g.only);
     let at = |y| area.min + vec2(0., y);
     let mut omitted = [0; 6];
+    let mut count = 0;
     for row in &report.rows {
+        if selected.is_some_and(|g| !g.boards.contains(&row.flop.cards)) {
+            continue;
+        }
+        count += 1;
         let i = match row.status {
             Status::Complete(_) => continue,
             Status::Blocked => 0,
@@ -268,7 +353,7 @@ fn preview(
         .collect::<Vec<_>>()
         .join("  ·  ");
     let exclusions = if why.is_empty() {
-        "All selected boards reached this decision and met the target.".into()
+        "All boards in this set reached the decision and met the target.".into()
     } else {
         format!("Excluded   {why}")
     };
@@ -277,6 +362,9 @@ fn preview(
         Err(e) => {
             let reason = match e {
                 Unavailable::Forced => "There’s only one legal move. Choose a different decision.",
+                Unavailable::NoCompleteBoards if selected.is_some() && report.mean.is_some() => {
+                    "No eligible flops in this group. Choose All eligible flops or try another line."
+                }
                 Unavailable::NoCompleteBoards => {
                     "No complete boards here. Check the rows or try another decision."
                 }
@@ -288,17 +376,24 @@ fn preview(
                 }
                 _ => "This decision is unavailable. Try another line.",
             };
-            heading(ui, at(100.), "No practice on this line", 24., GOLD);
-            label(ui, at(153.), reason, 17., TEXT);
-            label(ui, at(199.), &exclusions, 15., MUTED);
-            readout(ui, area, "reason", || format!("{reason} {exclusions}"));
+            let title = if e == Unavailable::NoCompleteBoards {
+                format!("Eligible boards   ·   0 of {count}")
+            } else {
+                "No practice on this line".into()
+            };
+            heading(ui, at(155.), &title, 24., GOLD);
+            label(ui, at(195.), &exclusions, 15., MUTED);
+            label(ui, at(245.), reason, 17., TEXT);
+            readout(ui, area, "reason", || {
+                format!("{title}. {exclusions}. {reason}")
+            });
             return None;
         }
     };
     let count = format!(
-        "{} of {} boards   ·   {} board–hand pair{}",
+        "{} of {count} board{}   ·   {} board–hand pair{}",
         support.boards,
-        report.rows.len(),
+        if count == 1 { "" } else { "s" },
         support.hands,
         if support.hands == 1 { "" } else { "s" }
     );
@@ -306,24 +401,24 @@ fn preview(
         "Reached weight   ·   {} of all deals",
         percent(support.reached_mass)
     );
-    let how = "Each board’s share of draws is its chance × reach divided by reached weight.";
+    let how =
+        "A flop’s share of draws is its chance × line reach divided by this set’s reached weight.";
     let hands = "Both ranges, earlier moves and blocked cards determine the hand you see.";
-    let note =
-        "Groups don’t limit draws. Deals can repeat. This set stays out of Practice history.";
-    heading(ui, at(90.), &count, 24., TEXT);
-    label(ui, at(125.), &exclusions, 15., MUTED);
-    heading(ui, at(246.), &weight, 17., MINT);
-    label(ui, at(280.), how, 16., TEXT);
-    label(ui, at(308.), hands, 16., TEXT);
-    label(ui, at(342.), note, 15., MUTED);
+    let note = "Deals can repeat. This set stays out of Practice history.";
+    heading(ui, at(137.), &count, 24., TEXT);
+    label(ui, at(167.), &exclusions, 15., MUTED);
+    heading(ui, at(205.), &weight, 17., MINT);
+    label(ui, at(232.), how, 16., TEXT);
+    label(ui, at(256.), hands, 16., TEXT);
+    label(ui, at(349.), note, 15., MUTED);
     readout(ui, area, "pool", || {
         format!("{count}. {exclusions}. {weight}. {how} {hands} {note}")
     });
-    if primary(ui, at(158.), "5 deals", first) {
+    if primary(ui, at(286.), "5 deals", first && group.is_none()) {
         Some(5)
     } else if button(
         ui,
-        rect(area.left() + 178., at(158.).y, 164., 44.),
+        rect(area.left() + 178., at(286.).y, 164., 44.),
         "10 deals",
         None,
     ) {
