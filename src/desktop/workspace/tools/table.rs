@@ -1,4 +1,5 @@
 mod folded;
+mod late;
 mod play;
 mod prizes;
 mod sampled;
@@ -30,6 +31,7 @@ pub(super) struct Table {
     draft: Draft,
     payouts: Payouts,
     screen: Screen<Study>,
+    late: late::Lesson,
     wide: sampled::Wide,
     explorer: streets::Panel,
     flops: Option<Box<streets::Panel>>,
@@ -74,6 +76,15 @@ impl Drop for Table {
 }
 
 impl Table {
+    pub(super) fn focus_late(&mut self) {
+        self.late.focus = true;
+    }
+
+    pub(super) fn show_late(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        let mut view = ui.new_child(UiBuilder::new().id_salt("button and blinds").max_rect(body));
+        self.late.show(&mut view, body, gap);
+    }
+
     pub(super) fn caption(&self) -> &'static str {
         if self.folded.is_some() {
             "Six-seat lesson   ·   No rake"

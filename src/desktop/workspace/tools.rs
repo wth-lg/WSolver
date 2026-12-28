@@ -19,6 +19,7 @@ pub(super) enum Tool {
     HeadsUp,
     Shove,
     Table,
+    Late,
     Cash,
     Three,
     Omaha,
@@ -53,6 +54,9 @@ impl Tools {
         self.active = tool;
         if tool == Tool::HeadsUp {
             self.heads_up.focus = true;
+        }
+        if tool == Tool::Late {
+            self.table.focus_late();
         }
         if tool == Tool::OmahaLesson {
             self.omaha.lesson.focus_prompt = true;
@@ -90,6 +94,7 @@ impl Tools {
             );
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool
+                || (tool == Tool::Table && self.active == Tool::Late)
                 || (tool == Tool::Preflop && self.active == Tool::HeadsUp)
                 || (tool == Tool::Omaha
                     && matches!(
@@ -148,7 +153,24 @@ impl Tools {
                 ""
             }
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
-            Tool::Table => self.table.caption(),
+            Tool::Table | Tool::Late => {
+                let late = self.active == Tool::Late;
+                let r = strip.with_min_x(x + gap);
+                let (caption, title, next) = if late {
+                    ("100 bb each   ·   No rake", "Back to Table", Tool::Table)
+                } else {
+                    (self.table.caption(), "Button & blinds", Tool::Late)
+                };
+                let open = r.with_min_x(r.right() - 146.);
+                if button(ui, open, title, (!late).then_some(MINT)) {
+                    self.select(next);
+                    ui.ctx().request_discard("Changed table study");
+                    return None;
+                }
+                let font = if r.width() < 364. { 13. } else { 15. };
+                label(ui, r.left_center(), caption, font, MUTED);
+                ""
+            }
             Tool::Omaha | Tool::OmahaRiver | Tool::OmahaLesson | Tool::OmahaPreflop => {
                 if let Some(mode) = omaha_mode(ui, strip.with_min_x(x + gap), self.active) {
                     self.select(mode);
@@ -183,6 +205,7 @@ impl Tools {
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
             Tool::Table => self.table.show(ui, body, gap, None),
+            Tool::Late => self.table.show_late(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),
             Tool::Omaha | Tool::OmahaRiver => {
