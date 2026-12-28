@@ -28,7 +28,9 @@ Under **Deck this session**, **Classic** uses red hearts and diamonds
 and black clubs and spades. Choose **Four colors** for blue diamonds and
 green clubs. Each launch starts in Classic.
 
-[Combine histories](#combine-hand-histories) · [Review ranges](#reuse-review-ranges) ·
+[Heads-up charts](#read-a-heads-up-chart) · [Omaha preflop](#face-an-omaha-shove) ·
+[Open Hand History](#grade-an-open-hand-history) · [Combine histories](#combine-hand-histories) ·
+[Review ranges](#reuse-review-ranges) ·
 [Blocker demo](#compare-two-rivers) · [Simplify sizes](#simplify-sizes) · [KO example](#call-with-ace-king) ·
 [Try Omaha](#try-omaha) · [Save Practice history](#save-practice-history)
 
@@ -426,8 +428,16 @@ answer still hidden. To pause after answering, choose **Review this answer →
 Pause to Home**. Your answer and score stay in this window. **End drill**
 or closing the window clears your place. The pin stays on this Mac.
 
+On **Home**, choose **Set goal** on the pin. Enter a goal such as
+`River calls`, optionally choose **Tomorrow** or enter a local date
+(`YYYY-MM-DD`), then choose **Save goal on Mac**. You can practice anytime.
+Completing the drill leaves the date alone. **Edit goal → Clear date →
+Save goal on Mac** keeps the label. **Edit goal → Forget goal** restores
+the plain pin that older builds can read. Do this before switching back.
+
 **Unpin** removes the shortcut. Use **Replace pin** on another local
-solution to switch. If the file changed or disappeared, choose a new pin.
+solution to switch. Both actions clear the goal. If the file changed or
+disappeared, choose a new pin.
 **Home → Browse drills → Saved solution drills** also opens the list.
 Choose **Drill here** to practice or **Reopen** to load a local solve
 into Study.
@@ -755,16 +765,23 @@ selected line. **Esc** returns from inspection to the report.
    and shows the average. **Finish** or **Esc** returns to the report.
    The drill uses stored action values and leaves Practice history unchanged.
 
-Four boards met the target, giving six board–hand pairs. The fifth
-board is blocked. **Reached weight** counts the share of all deals that
+For **All eligible flops**, four boards met the target, giving six
+board–hand pairs. The fifth board is blocked.
+**Reached weight** counts the share of all deals that
 reach this shove on the qualifying boards, **0.0035017%**. The drill
-draws only from that pool. Groups leave it unchanged. Deals can repeat.
+draws only from that pool. Deals can repeat.
 
 - **Board** is the flop’s share of draws. Divide its chance times its
   line reach by the reached weight. For `2c 3d 4h` that’s **66.87%**.
 - **Board + hand** is the chance of drawing that flop with those tens,
   **66.28%**. Both ranges, earlier moves and card removal count.
 - **Mix** is how often the model takes each action with those cards.
+
+To focus on flops with three different suits, return to the same shove.
+Choose **Suits → View** beside **Rainbow**, then **Practice line**.
+The default still includes all eligible flops. Choose **Rainbow only**
+before **5 deals**. Two of the three rainbow boards qualify, giving
+four board–hand pairs. The draw percentages now use only those pairs.
 
 ### Suggest boards
 
@@ -928,6 +945,48 @@ At decision 5 of 5, keep the sample ranges and choose **Grade decision**.
 The hand’s recorded loss was $4.50. **Try this decision** lets you choose
 again with the grade hidden.
 
+## Grade an Open Hand History
+
+1. In a fresh **Review**, drop [river.ohh](../examples/river.ohh) from
+   the examples folder. Or copy the file’s text and choose **Import hands →
+   Open Hand History → Paste → Load hands**. In **Preview hands**, check
+   for one new hand and choose **Open hands**.
+2. Choose **River**. In this fictional hand you hold `As Ad` in position.
+   Moss bet $0.25 into $1.00. The pot is now 12.5 bb and calling costs
+   2.5 bb. You raised to 7.5 bb. What might calling have earned?
+3. Under **River ranges**, enter `KK,JJ` for **OOP · first** and `AA,QQ`
+   for **IP · second**. These are assumptions about the hands each player
+   could hold at the start of the river. Choose **Grade decision**.
+4. Check **Target met**. Scroll down the analysis panel if needed.
+   From the start of the river, the no-rake model values calling at
+   +2.037 bb and the recorded raise at −1.039 bb. The difference is
+   **3.076 bb** of estimated loss.
+   Other ranges can give a different answer.
+5. Choose **Results** to see what happened in the hand. You collected
+   $2.45 after rake and put in $1.25, for a net gain of $1.20.
+   Choose **Close** to return.
+
+Review reads Open Hand History (OHH) 1.4.9 for two-player USD no-limit
+Hold’em cash with full blinds, one board and one pot. Use a wrapped
+`{"ohh": …}` object per hand with a blank line between hands, up to
+1,024 records per file. The OHH `Raise` amount records the extra chips
+paid on that move. Here the button posts $0.05 and adds $0.25 to reach
+$0.30 preflop. Antes, extra drops and cashouts are unsupported.
+
+Hover over a row for the full network, site and game number. Together
+they identify a hand. Case and leading zeros count. Drop the file again
+to see a repeat. A changed export with the same identity is a conflict,
+even if only metadata changed. WSolver ignores formatting whitespace
+outside JSON strings. Only the first valid copy can play. A rejected
+hand leaves its identity available for a later valid copy.
+
+Choose **Keep current list** to cancel. To return after quitting, choose
+**Saved copies**, name the view and choose **Save copy**. Reopen it with
+**Review → Saved copies → Open → Open copy** in this version. The
+[unencrypted local copy](#save-a-week-in-review) includes the full list
+and your notes. Grades and queues stay in memory. Older builds may
+reject OHH copies.
+
 ## Combine hand histories
 
 1. In a fresh **Review**, drop [replay.txt](../examples/replay.txt) from
@@ -940,13 +999,16 @@ again with the grade hidden.
    choose **Saved copies**, name it `Two rooms` and choose **Save copy**.
    After restarting, use **Review → Saved copies → Open → Open copy**.
 
-You can also use **Import hands**, paste complete hands and choose
-**Load hands**. Each file must contain [complete histories](#replay-a-history-and-review-a-choice).
-Drop up to six files totaling at most 1 MiB, including rejects and repeats.
-The combined list must also fit in 1 MiB.
+For pasted English histories, choose **Import hands → English text**,
+paste [complete hands](#replay-a-history-and-review-a-choice) and choose
+**Load hands**. Keep English and OHH in separate lists. Use the `.ohh`
+extension for OHH drops. Drop up to six regular UTF-8 files together.
+Each paste, drop and combined list must fit in 1 MiB. All input bytes
+count toward the import limit, including rejected hands and repeats.
 
 When you add hands, the first playable hand per ID wins, starting with
-your list. Numeric IDs ignore leading zeros. PokerCraft prefixes count.
+your list. In English histories, numeric IDs ignore leading zeros.
+PokerCraft prefixes count.
 A matching ID with the same text is a repeat. Different text is a conflict.
 
 **Replace… → Replace list** clears the old list, unsaved marks, grades and
@@ -973,8 +1035,8 @@ inspection. Bundled examples stay separate.
    beside `January week`, then **Open copy**. You return to the same step
    with your filters, note and tag. **Clear** shows all three hands.
 
-Review uses the first date printed by the site without converting time
-zones. A blank end covers seven calendar days. An explicit end includes
+Review uses the first date printed in an English header or the UTC date
+in OHH. A blank end covers seven calendar days. An explicit end includes
 that day. A date range hides undated hands. **All dates** includes them.
 
 Each copy keeps the entire original text of the list, including
@@ -1540,6 +1602,12 @@ the turn or let WSolver draw from the unused cards. Click a card on the
 board to remove it. You can also type the board directly into the setup
 panel.
 
+For a long range, choose **Edit weights** for that seat to edit the
+text. Click outside the field to return to the summary. Each distinct
+hand with positive weight counts once before board cards are removed.
+For text over 32 KiB, use **Copy** before **Clear** to keep the original
+on your clipboard while you enter a shorter range.
+
 Choose **Paint range** beside either seat. Start with an example or paste
 comma-separated hands into **Range text**. Pick a percentage and drag over
 the grid. Use **Erase** or drag with the right mouse button to remove hands.
@@ -1787,6 +1855,25 @@ All three players contest the starting pot. There are no prior side pots,
 raises or rake. On a four-card board, the action buttons follow the turn.
 The values include future rivers.
 
+## Face an Omaha shove
+
+1. Open **Tools → Omaha → Preflop**. You hold `Ac 7d 9h Js` on the
+   button. You raised to 6 chips and the big blind shoved to 16.
+   Calling adds 10 to the 22 already in the pot. You need **10 ÷ 32 =
+   31.25%** equity to break even without rake.
+2. Keep **Mix A**. Press **2** to call. With equal starting weights,
+   `As Ah Ks Kh` shoves 100% of the time and `Kd Kc Qd Jc` shoves 12.5%.
+   So you face the first hand eight times as often. Your ace of clubs
+   rules out the third hand. Your equity is **25.726739%**. Calling
+   costs **1.767443 chips** on average compared with folding.
+3. Choose **Try mix B** and press **2** again. Reversing the assumed
+   shove rates raises your equity to **32.719239%**. Calling now earns
+   **0.470157 chips** more than folding.
+
+**Call vs. fold** is your expected share of 32 chips minus the 10 you pay now.
+WSolver counts all 1,086,008 boards for each possible matchup and splits
+ties equally. The shove rates are assumptions you can switch.
+
 ## Try Omaha
 
 In **Tools → Omaha**, choose **Try Omaha** to build a hand,
@@ -1973,6 +2060,51 @@ the 95% sampling bound of **±0.43 percentage points** applies to one
 seat’s equity at a time. If the attempt limit stops a run early, check
 the accepted count and the wider bound. For narrow ranges, choose
 **Exact → AA vs KK vs QQ** to count every legal board.
+
+## Read a heads-up chart
+
+1. Choose **Tools → Preflop → Heads-up charts → 12 bb**. Both players
+   start with 12 big blinds. The button posts 0.5 bb and acts first.
+   The big blind posts 1 bb. There’s no ante or rake.
+2. Select **AA**. Read the **Limp** row. The button adds 0.5 bb to
+   match the blind. The chart limps over 99.99% of the time with aces
+   and 40.56% across all starting hands. Folding adds nothing. Its
+   **Net EV** is −0.5000 bb because the small blind is already in.
+3. Follow **Limp**. Now **Big blind to act** means the grid shows the
+   other player’s hands. Pick **AKs**. **Raise to 2.5** adds 1.5 bb
+   and has a net EV of +1.0033 bb here. The chart uses that raise
+   7.83% of the time across the range and less than 0.01% with AKs.
+   Choose **Check** to see the 2 bb pot with 11 bb left per player.
+   **Back** undoes a move. **Start** returns to the blinds.
+
+Click a square or use the arrow keys. Pairs run down the diagonal.
+The **s** in AKs means suited and **o** means offsuit. Wider bands mean
+more frequent moves. Match the colors to the key under the grid.
+
+- **Line** counts the share of all deals reaching this point. After the
+  limp, **AKs · 0.31% of range** means suited ace-king makes up 0.31% of
+  the big blind’s hands here. Selecting a square leaves both ranges
+  intact when you follow an action.
+- **Range** shows how often the whole range reaching this decision
+  takes each action. The column named for your class gives its own mix.
+- **Pay** is the extra amount now. **Net EV** is the selected class’s
+  average gain or loss from before posting blinds if it takes that move
+  and both players follow the chart afterward.
+
+Changing stacks starts a new line. Try these two button decisions.
+
+| Stack and class | Follow these actions | Compare Pay and Net EV in bb |
+| --- | --- | --- |
+| **8 bb**, **AKs** | **Raise to 2.5 → Raise to 7.5** | Call adds 5 for +2.2429. All-in adds 5.5 for +2.3924. Fewer than 0.01% of deals reach this line. |
+| **20 bb**, **72o** | **Limp → Raise to 2.5** | Call adds 1.5 for −1.1208. Raising to 7.5 adds 6.5 for −1.9325. |
+
+All starting card combinations have equal weight. Betting ends preflop,
+even with chips left. Every possible board counts at showdown. The chart
+uses **256 fixed rounds** of Stock training. The runouts are exact.
+The strategy is an estimate. **Gap** averages how much
+each player could gain per deal by playing the best response to the
+other player’s fixed strategy. At 12 bb it reads **0.00006 bb** for the
+whole game. Individual actions on rare lines can be less reliable.
 
 ## Play a preflop table
 
@@ -2404,7 +2536,7 @@ handles 2–10 players.
   copies the Hold’em board and starting ranges before any actions.
   In **Omaha 4** → **Example**, each high hand uses exactly two hole cards
   and three board cards. All Equity modes split ties and ignore betting.
-- **Tools** → **Preflop** → **Load example** → **Solve preflop** starts
+- **Tools → Preflop → Raise or shove → Load example → Solve preflop** starts
   with kings and 20 bb. Choose **Respond** to see who shoves over a raise
   to 2.5 bb, then **Face shove** to compare calling 17.5 bb with folding.
   This two-player model ends before the flop.
@@ -2427,13 +2559,17 @@ solver=./WSolver.app/Contents/MacOS/wsolver
 "$solver" replay examples/replay.txt
 "$solver" replay examples/pokercraft.txt
 "$solver" replay examples/all-in.txt
+"$solver" replay examples/river.ohh
 "$solver" analyze examples/replay.txt examples/analyze.json
 "$solver" session examples/replay.txt examples/session.json
 ```
 
 From a source checkout, run `cargo build --release --locked` and use
 `solver=./target/release/wsolver` instead. A single `-` can replace one
-input path to read from standard input.
+input path to read from standard input. For **replay**, **analyze** and
+**session**, use a file ending in `.ohh` (any case) for
+[Open Hand History](#grade-an-open-hand-history). Standard input uses
+the English history reader.
 
 **Replay** accepts a subset of English PokerStars and PokerCraft USD
 no-limit Hold’em cash histories (UTF-8, up to 1 MiB, one board). Include the
@@ -2625,6 +2761,15 @@ The default compares `AsAh` with `KdKc`. The second command gives two
 ranges and a thread count. Three legal matchups remain after card removal.
 Each lookup covers all 1,712,304 boards for that matchup. Zero new
 evaluations means the exact counts came from the local table.
+
+### Project a preflop line onto a flop
+
+In Rust, `table::heads_up::Prepared::flop` takes a frozen policy, a
+completed sequence of seat and action pairs, and three specific cards.
+Both players must still have chips to bet. It returns weighted hands
+for each seat after earlier moves and card removal. Use them in a
+separate Compact study. The [preflop chart](#read-a-heads-up-chart)
+keeps its checkdown prices. This handoff is available only through Rust.
 
 ### Settle a preflop table
 
@@ -3059,7 +3204,15 @@ Call `advance` with an absolute round limit and target. Return
 Read `latest()`, then call `advance` again to continue with the same
 training state. HS-15 and HS-30 require the original round limit. A hard
 cancel or deadline closes the session. [Saved solutions](#reopen-a-saved-solution)
-contain reports only. This API doesn’t resume training from a file.
+contain reports only.
+
+For private checkpoints in Rust, `postflop::Session::write_checkpoint`
+and `read_checkpoint` preserve an open Stock trainer on the same build.
+Use a full street start without rake, locks or root values. Keep the
+original spot and requested sharing mode with the stream. The navigation
+API supports round one and multiples of ten via
+`CompactSession::write_checkpoint` and `Tree::restore_compact_session`.
+Use trusted local storage. The Mac app has no checkpoint import.
 
 The [desktop estimate](#estimate-compact-memory) uses
 `postflop::Preflight::new` to plan the layout before allocating training
