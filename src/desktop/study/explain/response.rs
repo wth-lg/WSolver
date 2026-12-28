@@ -70,7 +70,7 @@ impl Job<Report> {
         label(
             ui,
             p + vec2(0., 49.),
-            "Only one player changes at a time. Neither player sees the other’s cards.",
+            "Only one player adapts at a time. Neither sees the other’s cards. Gains are averages against this strategy.",
             15.,
             MUTED,
         );
@@ -126,7 +126,40 @@ impl Job<Report> {
         text(85., &provenance, if met { TEXT } else { GOLD });
         text(111., &line_reach(report.probability), MUTED);
         report.summary(ui, p + vec2(0., 140.), node);
-        report.table(ui, p + vec2(0., 260.), node, hand);
+        let path = if node.path.is_empty() {
+            "First to act".to_owned()
+        } else {
+            node.path
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect::<Vec<_>>()
+                .join("  ·  ")
+        };
+        ui.painter().text(
+            p + vec2(0., 270.),
+            Align2::LEFT_CENTER,
+            &path,
+            fit(ui, &path, 15., 504.),
+            TEXT,
+        );
+        // The fold amount retains the actor's exact river commitment.
+        let paid = node
+            .actions
+            .iter()
+            .find(|a| a.kind == Kind::Fold)
+            .map_or(0., |a| a.amount);
+        right(
+            ui,
+            p + vec2(846., 270.),
+            format!(
+                "Pot now {} bb   ·   You paid {} bb",
+                display_chips(node.pot),
+                display_chips(paid)
+            ),
+            15.,
+            MUTED,
+        );
+        report.table(ui, p + vec2(0., 292.), node, hand);
         false
     }
 }
@@ -174,7 +207,7 @@ impl Report {
         heading(
             ui,
             p + vec2(476., 23.),
-            "Extra gain across all hands here",
+            "Average gain by seat at this decision",
             17.,
             TEXT,
         );
@@ -193,8 +226,8 @@ impl Report {
 
     fn table(&self, ui: &Ui, p: Pos2, node: &Decision, hand: &Hand) {
         ui.painter()
-            .rect_filled(rect(p.x, p.y, 846., 214.), 12, WELL);
-        label(ui, p + vec2(16., 22.), "Action now", 14., MUTED);
+            .rect_filled(rect(p.x, p.y, 846., 184.), 12, WELL);
+        label(ui, p + vec2(16., 22.), "Action now (bb)", 14., MUTED);
         for (x, title) in [
             (338., "Hand mix"),
             (496., "Usual EV"),
@@ -210,7 +243,7 @@ impl Report {
         ] {
             right(ui, p + vec2(x, 22.), title, 14., MUTED);
         }
-        let height = (166. / self.prices.len() as f32).min(48.);
+        let height = (140. / self.prices.len() as f32).min(62.);
         for (i, price) in self.prices.iter().enumerate() {
             let y = 40. + height * (i as f32 + 0.5);
             ui.painter().hline(
@@ -218,7 +251,11 @@ impl Report {
                 p.y + y - height / 2.,
                 Stroke::new(1., LINE),
             );
-            let (name, col) = action(&node.actions[i], i);
+            let a = &node.actions[i];
+            let (mut name, col) = action(a, i);
+            if a.kind == Kind::Raise {
+                name = format!("Raise to {}", display_chips(a.amount));
+            }
             label(ui, p + vec2(16., y), name, 16., col);
             right(
                 ui,
@@ -230,34 +267,34 @@ impl Report {
             right(ui, p + vec2(496., y), delta(price.profile), 16., TEXT);
             right(ui, p + vec2(655., y), delta(price.best_response), 16., TEXT);
             let cost = self.hand.best_response - price.best_response;
-            let (value, color) = if self.locked {
-                ("Fixed mix".into(), GOLD)
-            } else if cost == 0. {
-                ("0".into(), MINT)
+            let end = p + vec2(828., y);
+            if self.locked {
+                right(ui, end, "Fixed mix", 16., GOLD);
             } else {
-                (gain(cost), TEXT)
-            };
-            right(ui, p + vec2(828., y), value, 16., color);
+                let color = if cost == 0. { MINT } else { TEXT };
+                right(ui, end, gain(cost).trim_start_matches('+'), 16., color);
+            }
         }
+        let play = if node.actions.len() == 1 {
+            "Checking is the only move here. Any gain would come from a decision after the check."
+        } else if node.actions.len() == 2 && node.actions.iter().any(|a| a.kind == Kind::Call) {
+            "Folding and calling both end the hand. Usual EV and Best later match because no decisions remain."
+        } else {
+            "Usual EV follows the solve after that move. Best later adapts at every remaining decision you face."
+        };
         let note = if self.locked {
             "Your mix is locked. The rows show hypothetical choices. Your best response must keep that mix."
         } else {
-            "Cost vs best is what you give up by choosing that move now, even if you play your best afterward."
+            "Cost vs best is how much you give up by choosing that move, even with the best follow-up."
         };
         label(
             ui,
-            p + vec2(0., 240.),
-            "All values are in bb. Zero EV means breaking even from the river start, including chips already paid.",
+            p + vec2(0., 208.),
+            "EV is net in bb from the river start. Zero breaks even. Extra gain is best response minus usual EV.",
             15.,
             TEXT,
         );
-        label(
-            ui,
-            p + vec2(0., 266.),
-            "After each move, Usual EV follows the solve. Best later adapts at every remaining decision you face.",
-            15.,
-            MUTED,
-        );
-        label(ui, p + vec2(0., 292.), note, 15., MUTED);
+        label(ui, p + vec2(0., 234.), play, 15., MUTED);
+        label(ui, p + vec2(0., 260.), note, 15., MUTED);
     }
 }
