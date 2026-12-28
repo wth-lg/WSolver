@@ -8,7 +8,7 @@ use std::{fs::OpenOptions, io::Read, path::Path};
 use wsolver::MAX_INPUT_BYTES;
 
 const FILES: usize = 6;
-pub(super) const OHH_RULES: &str = "OHH 1.4.9 · USD no-limit Hold’em cash. 2–10 dealt seats, occupied button, full blinds, one board and one pot. All-ins require two dealt seats. Leave a blank line between hands.";
+pub(super) const OHH_RULES: &str = "OHH 1.4.9 · USD no-limit Hold’em cash. 2–10 seats, occupied button, full blinds, one board and pot. At larger tables, all-ins require two players with chips left and equal contributions at street start. Separate hands with a blank line.";
 
 #[derive(Default)]
 pub(super) struct Draft {
@@ -80,12 +80,12 @@ impl Table {
         let multiple = files.len() > 1;
         let imported = self.source.imported() && source.imported();
         let (preview, list) = if imported || multiple || source == Source::Ohh {
-            // Replaying an older prefix with the table reader can move notes to another hand.
+            // Replaying an older prefix with new rules can move notes to another hand.
             let separate = if imported && self.source != source {
                 Some("English and OHH hands need separate lists. Replace this list or keep it.")
-            } else if imported && self.legacy_ohh {
+            } else if imported && self.ohh_reader != OhhReader::V3 {
                 Some(
-                    "This older OHH list only reads two-seat hands. You can keep it or replace it with the incoming list. Saved copies stay on this Mac.",
+                    "This copy uses older OHH rules. To protect your notes, keep this list or replace it with a separate list. Saved copies stay on this Mac.",
                 )
             } else {
                 None

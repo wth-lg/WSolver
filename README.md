@@ -19,9 +19,9 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 before confirming. Details let you [retry eligible river mistakes](docs/local-tools.md#retry-saved)
 after reopening. Range scores stay in memory.
 
-This guide covers 0.30.0. Each ZIP includes its own guide. If you saved
-[live progress](docs/local-tools.md#save-live-progress) in 0.29, keep that
-app in a separate folder before updating. Resuming requires the same build.
+This guide covers 0.31.0. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.30 or earlier,
+keep the original app in a separate folder. Only the same build can resume it.
 
 ## Mac quick start
 
@@ -53,11 +53,16 @@ Use **Continue draft** to return to an unsolved Study.
 
 ## Face a flop bet
 
-On **Home** or in **Library**, choose **Ready cash → Raised pot**.
-Choose [Practice facing a bet](docs/local-tools.md#practice-facing-a-bet).
-You’re on the button. Call 2.5 bb into 7.5 bb or fold? Press **1** to
-fold or **2** to call, then choose **Next flop**. After four flops,
-choose **See recap**. Your Study stays intact.
+1. From **Home** or **Library**, choose **Ready cash → Raised pot →
+   [Practice facing a bet](docs/local-tools.md#practice-facing-a-bet)**.
+   You’re on the button. Call 2.5 bb into 7.5 bb or fold?
+2. Press **1** to fold or **2** to call. Choose **Next flop**. After four
+   choices, select **See recap → Study this answer** beside any hand.
+   Compare your first move with the other move. **Back to recap** or
+   **Esc** returns to that row. Your Study stays intact.
+3. Choose **Back to Ready cash → Limped pot → After the turn →
+   [Compare two river hands](docs/local-tools.md#compare-two-river-hands)**.
+   Answer both before checking how one suit changes the call.
 
 Want to choose the cards? In **Ready cash**, [Study another flop](docs/local-tools.md#study-another-flop)
 pairs one of five preflop lines with your flop. Check the preview before
@@ -99,8 +104,11 @@ diamonds and green clubs this session.
   Why did a winning hand show an estimated loss?
 - In a live **Compact solver → Stock** run, [Save progress](docs/local-tools.md#save-live-progress)
   lets you continue training on this Mac with the same app build.
-- [Inspect a live strategy](docs/local-tools.md#inspect-a-live-strategy) from
-  turn to river and [compare two rivers for one hand](docs/local-tools.md#compare-two-live-rivers).
+- In [Inspect live strategy](docs/local-tools.md#inspect-a-live-strategy),
+  use [Line report](docs/local-tools.md#line-report) to compare play on
+  up to four cards or [price two rivers](docs/local-tools.md#compare-two-live-rivers).
+- For a large **Stock** flop, [check the memory estimate](docs/local-tools.md#review-a-wide-flop)
+  before approving a one-time solve on Mac.
 - [Review a whole hand](docs/local-tools.md#review-a-whole-hand). Preflop,
   **Paid now** shows the cash added on one move. **Results** shows the
   hand’s net outcome. **Grade decision** estimates the cost of a postflop
@@ -160,7 +168,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.30.0, build 34).
+The script builds and verifies `target/WSolver.app` (0.31.0, build 35).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

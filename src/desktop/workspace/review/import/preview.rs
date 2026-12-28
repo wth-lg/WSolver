@@ -14,7 +14,8 @@ impl Preview {
             &self.files[..]
         };
         let w = 592.;
-        let (_, r) = ui.allocate_space(vec2(w, 296. + 30. * files.len() as f32));
+        let extra = if self.source == Source::Ohh { 24. } else { 0. };
+        let (_, r) = ui.allocate_space(vec2(w, 296. + extra + 30. * files.len() as f32));
         let p = r.min;
         heading(ui, p + vec2(0., 14.), "Preview hands", 23., TEXT);
         right(
@@ -76,14 +77,14 @@ impl Preview {
                 );
             }
         }
-        let note = r.bottom() - 170.;
+        let note = r.bottom() - 170. - extra;
         paragraph(
             ui,
             r.with_min_y(note),
             if let Some(rejection) = &self.rejection {
                 rejection
             } else if self.source == Source::Ohh {
-                "2–10 seats, occupied button, full blinds, one board and pot. All-ins need two dealt seats.\nRepeats match the first valid hand per network, site and game ID. Conflicts differ."
+                "2–10 seats, occupied button, full blinds, one board and pot. At larger tables, all-ins need two players with chips left and equal contributions at street start.\nRepeats match the first valid hand per network, site and game ID. Conflicts differ."
             } else if matches!(self.add, Some(Ok(_))) {
                 "Add keeps the first playable hand per ID, starting with your list. Repeats match its text. Conflicts have the same ID but different text."
             } else {
@@ -103,16 +104,16 @@ impl Preview {
                 GOLD,
             ),
             None if self.source == Source::Ohh && self.files.len() == 1 => (
-                "All rows stay in order. To grade a postflop choice, pick a street that started heads-up and enter both ranges. Grades assume no rake.",
+                "Enter both ranges to grade a heads-up postflop decision without rake. All-in grades require two dealt seats.",
                 MINT,
             ),
             None => ("Only new hands will open. Examples stay separate.", MINT),
         };
-        paragraph(ui, r.with_min_y(note + 47.), message, color);
+        paragraph(ui, r.with_min_y(note + 47. + extra), message, color);
         if refused {
             label(
                 ui,
-                pos2(p.x, note + 102.),
+                pos2(p.x, note + 102. + extra),
                 "Extra drop ignored. Finish here before importing again.",
                 14.,
                 GOLD,
