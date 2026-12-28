@@ -235,7 +235,10 @@ impl<'a> Prepared<'a> {
     }
 }
 
+mod train;
 mod walk;
+
+pub use train::{Options, Report};
 
 #[test]
 fn response_can_shove_even_when_the_button_always_folds() {
