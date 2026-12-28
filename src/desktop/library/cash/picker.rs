@@ -1,5 +1,5 @@
 use super::{
-    Index, Item, Setup, Study, flop, parse_board,
+    Index, Item, Setup, Study, deep, flop, parse_board,
     practice::{self, Drill},
     river,
 };
@@ -15,6 +15,8 @@ use std::{
     time::Duration,
 };
 
+const HEADS_UP: &str = "20 bb · Heads-up";
+const SIX_MAX: &str = "100 bb · Six-handed";
 const SIZE: usize = 6;
 const POTS: [&str; 2] = ["Raised pot", "Limped pot"];
 const ROWS: [(usize, &str); SIZE] = [
@@ -25,6 +27,13 @@ const ROWS: [(usize, &str); SIZE] = [
     (1, "After the flop"),
     (2, "After the turn"),
 ];
+
+const FLOPS: [(usize, &str); 3] = [(0, "Ace high"), (1, "Connected"), (2, "Paired")];
+
+fn heads_up() -> Result<&'static Index, &'static str> {
+    static INDEX: OnceLock<Result<Index, &'static str>> = OnceLock::new();
+    INDEX.get_or_init(Index::read).as_ref().map_err(|&e| e)
+}
 
 const PRACTICE: &str = "Practice facing a bet";
 
@@ -53,6 +62,8 @@ struct Job {
 pub(in crate::desktop) struct Book {
     visible: bool,
     selected: usize,
+    six_max: bool,
+    deep_row: usize,
     focus_entry: bool,
     error: Option<String>,
     job: Option<Job>,
@@ -88,9 +99,20 @@ impl Book {
         if std::mem::take(&mut self.focus_entry) {
             entry.request_focus();
         }
-        if entry
-            .on_hover_text("Browse solved studies, choose your own flop or practice facing a bet.")
-            .clicked()
+        let entry = entry.on_hover_text("Explore 20 bb heads-up and 100 bb six-handed starts.");
+        if entry.clicked()
+            && !entry.ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        Event::Key {
+                            pressed: true,
+                            repeat: true,
+                            ..
+                        }
+                    )
+                })
+            })
         {
             self.visible = true;
         }
@@ -112,8 +134,6 @@ impl Book {
             }
             return None;
         }
-        static INDEX: OnceLock<Result<Index, &'static str>> = OnceLock::new();
-        let index = INDEX.get_or_init(Index::read);
         let entering = ui.memory(|m| m.top_modal_layer().is_none());
         let pending = self
             .job
@@ -136,9 +156,7 @@ impl Book {
                     practice::show(ui, r, POTS[self.selected / SIZE], self.drill.as_mut());
                     return;
                 }
-                if let Some(picker) = &mut self.picker
-                    && let Ok(index) = index
-                {
+                if let Some(picker) = &mut self.picker {
                     let old = picker.request;
                     accept = picker.show(ui, r, self.error.as_deref());
                     if old != picker.request {
@@ -152,31 +170,44 @@ impl Book {
                         && picker.preview.is_none()
                         && let Some(request) = picker.request
                     {
-                        self.start(ui, index, Task::Quote(request));
+                        self.start(ui, Task::Quote(request));
                     }
                     return;
                 }
                 heading(ui, r.left_top() + vec2(0., 18.), Self::ENTRY, 26., TEXT);
-                label(
+                for (i, title) in [HEADS_UP, SIX_MAX].into_iter().enumerate() {
+                    let active = self.six_max == (i == 1);
+                    let tab = rect(r.left() + 168. + 184. * i as f32, r.top(), 175., 36.);
+                    let response = keyed_button(ui, tab, title, active.then_some(BLUE), title);
+                    response.widget_info(|| {
+                        WidgetInfo::selected(Role::RadioButton, true, active, title)
+                    });
+                    if active && entering && !ui.input(|i| i.pointer.any_click()) {
+                        response.request_focus();
+                    }
+                    if !active && response.clicked() && !practice::repeating(ui) {
+                        self.six_max = i == 1;
+                        self.changed(ui);
+                        return;
+                    }
+                }
+                let info = "Blinds 0.5 / 1 bb   ·   No rake";
+                label(ui, r.min + vec2(557., 18.), info, 15., MUTED);
+                readout(
                     ui,
-                    r.left_top() + vec2(172., 18.),
-                    "Heads-up Hold’em   ·   20 bb each   ·   Blinds 0.5 / 1   ·   No rake",
-                    15.,
-                    MUTED,
+                    rect(r.left() + 551., r.top(), 230., 36.),
+                    "cash blinds",
+                    || info.into(),
                 );
-                if button(ui, rect(r.right() - 90., r.top(), 90., 36.), "Cancel", None) {
+                if button(ui, rect(r.right() - 90., r.top(), 90., 36.), "Cancel", None)
+                    && !practice::repeating(ui)
+                {
                     ui.close();
                 }
-                match index {
-                    Ok(index) => {
-                        self.content(ui, r, index, busy, live);
-                        if entering && !ui.input(|i| i.pointer.any_click()) {
-                            ui.memory_mut(|m| {
-                                m.request_focus(ui.make_persistent_id(POTS[self.selected / SIZE]))
-                            });
-                        }
-                    }
-                    Err(message) => paragraph(ui, r.with_min_y(r.top() + 70.), message, CORAL),
+                if let Err(message) = self.content(ui, r, busy, live) {
+                    let area = r.with_min_y(r.top() + 70.);
+                    paragraph(ui, area, message, CORAL);
+                    readout(ui, area, "cash error", || message.into());
                 }
             });
         ui.ctx()
@@ -252,24 +283,33 @@ impl Book {
         }
     }
 
-    fn start(&mut self, ui: &Ui, index: &'static Index, task: Task) {
+    fn changed(&mut self, ui: &Ui) {
+        self.cancel();
+        self.error = None;
+        ui.ctx().request_discard("Select a cash study");
+    }
+
+    fn start(&mut self, ui: &Ui, task: Task) {
         let selected = self.selected;
+        let deep_row = self.six_max.then_some(self.deep_row);
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         self.error = None;
         match thread::Builder::new().spawn(move || match task {
-            Task::Compare => river::load(index, selected, &flag).map(Loaded::Compare),
-            Task::Quote(request) => request.prepare(index, &flag).map(Loaded::Quote),
+            Task::Compare => river::load(heads_up()?, selected, &flag).map(Loaded::Compare),
+            Task::Quote(request) => request.prepare(heads_up()?, &flag).map(Loaded::Quote),
             Task::Practice => {
                 let base = selected / SIZE * SIZE;
                 let boards = std::array::from_fn(|i| base + ROWS[i].0);
                 let seed = RandomState::new().hash_one(());
-                practice::deal(index, boards, seed, &flag).map(Loaded::Play)
+                practice::deal(heads_up()?, boards, seed, &flag).map(Loaded::Play)
             }
-            Task::Open => index
-                .open(selected)
-                .map(|s| Loaded::Open(Box::new(s)))
-                .map_err(String::from),
+            Task::Open => match deep_row {
+                Some(row) => deep::Index::get()?.open(row),
+                None => heads_up()?.open(selected),
+            }
+            .map(|s| Loaded::Open(Box::new(s)))
+            .map_err(String::from),
         }) {
             Ok(worker) => {
                 self.job = Some(Job {
@@ -283,34 +323,50 @@ impl Book {
         ui.ctx().request_repaint();
     }
 
-    fn content(&mut self, ui: &mut Ui, r: Rect, index: &'static Index, busy: bool, live: bool) {
-        let p = r.min;
-        let area = |x, y, w, h| Rect::from_min_size(p + vec2(x, y), vec2(w, h));
-        let previous = self.selected;
-        let loading = self.job.is_some();
-        for (i, title) in POTS.iter().enumerate() {
-            let active = self.selected / SIZE == i;
+    fn select<S>(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        items: &[Item<S>],
+        pots: [&'static str; 2],
+        rows: &[(usize, &str)],
+    ) -> bool {
+        let area = |x, y, w, h| Rect::from_min_size(r.min + vec2(x, y), vec2(w, h));
+        let selected = if self.six_max {
+            &mut self.deep_row
+        } else {
+            &mut self.selected
+        };
+        let previous = *selected;
+        let size = rows.len();
+
+        for (i, title) in pots.iter().enumerate() {
+            let active = *selected / size == i;
             let tab = area(i as f32 * 189., 60., 180., 38.);
             let response = keyed_button(ui, tab, title, active.then_some(MINT), *title);
-            response
-                .widget_info(|| WidgetInfo::selected(Role::RadioButton, !loading, active, *title));
-            if !loading && response.clicked() {
-                self.selected = i * SIZE + self.selected % SIZE;
+            response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, active, *title));
+            if response.clicked() && !practice::repeating(ui) {
+                *selected = i * size + *selected % size;
             }
         }
-        for (i, (offset, title)) in ROWS.iter().enumerate() {
-            let row = self.selected / SIZE * SIZE + offset;
+        for (i, (offset, title)) in rows.iter().enumerate() {
+            let row = *selected / size * size + offset;
             let r = area(0., 110. + i as f32 * 59., 369., 52.);
-            let cards = parse_board(&index.items[row].board).expect("checked cash board");
+            let cards = parse_board(&items[row].board).expect("checked cash board");
             let street = ["Flop", "Turn", "River"][cards.len() - 3];
-            let active = self.selected == row;
-            let response = hit(ui, r, ("cash board", i));
+            let texture = if self.six_max {
+                ["Rainbow", "Two hearts", "Two clubs"][i]
+            } else {
+                street
+            };
+            let active = *selected == row;
+            let response = hit(ui, r, ("cash board", self.six_max, i));
             response.widget_info(|| {
                 WidgetInfo::selected(
                     Role::RadioButton,
-                    !loading,
+                    true,
                     active,
-                    format!("{street} · {title} · {}", card_names(&cards)),
+                    format!("{title} · {texture} · {}", card_names(&cards)),
                 )
             });
             ui.painter()
@@ -335,27 +391,64 @@ impl Book {
                     *c,
                 );
             }
-            heading(ui, r.left_center() + vec2(185., 0.), title, 15., TEXT);
+            heading(
+                ui,
+                r.left_center() + vec2(if self.six_max { 120. } else { 185. }, 0.),
+                title,
+                15.,
+                TEXT,
+            );
             right(
                 ui,
                 r.right_center() - vec2(13., 0.),
-                street,
+                texture,
                 13.,
                 if active { MINT } else { MUTED },
             );
-            if !loading && response.clicked() {
-                self.selected = row;
+            if response.clicked() && !practice::repeating(ui) {
+                *selected = row;
             }
         }
-        if previous != self.selected {
-            self.error = None;
-            ui.ctx().request_discard("Select a cash study");
+
+        if previous != *selected {
+            self.changed(ui);
+            return true;
         }
-        let item = &index.items[self.selected];
-        details(ui, area(402., 60., 488., 400.), item);
+        false
+    }
+
+    fn content(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        busy: bool,
+        live: bool,
+    ) -> Result<(), &'static str> {
+        let p = r.min;
+        let area = |x, y, w, h| Rect::from_min_size(p + vec2(x, y), vec2(w, h));
+        let loading = self.job.is_some();
+        let detail = area(402., 60., 488., 400.);
         ui.painter()
             .hline(r.x_range(), p.y + 475., Stroke::new(1., LINE));
-        if !(live || busy || loading) {
+        let hu = if self.six_max {
+            let index = deep::Index::get()?;
+            if self.select(ui, r, &index.items, ["BB vs BTN", "SB vs BTN"], &FLOPS) {
+                return Ok(());
+            }
+            deep_details(ui, r, detail, &index.items[self.deep_row]);
+            None
+        } else {
+            let index = heads_up()?;
+            if self.select(ui, r, &index.items, POTS, &ROWS) {
+                return Ok(());
+            }
+            let item = &index.items[self.selected];
+            details(ui, detail, item);
+            Some(item)
+        };
+        if let Some(item) = hu
+            && !(live || busy || loading)
+        {
             let start = button_response(ui, area(0., 486., 208., 42.), PRACTICE, Some(GOLD));
             start.widget_info(|| WidgetInfo::labeled(Role::Button, true, PRACTICE));
             let focus = self.focus_practice.take();
@@ -366,8 +459,8 @@ impl Book {
                 if focus == Some(river::ENTRY) {
                     compare.request_focus();
                 } else if compare.clicked() && !practice::repeating(ui) {
-                    self.start(ui, index, Task::Compare);
-                    return;
+                    self.start(ui, Task::Compare);
+                    return Ok(());
                 }
                 ("Four flops", 160.)
             } else {
@@ -381,7 +474,7 @@ impl Book {
                 self.picker = Some(flop::Picker::new());
                 self.error = None;
                 ui.ctx().request_discard("Choose a cash flop");
-                return;
+                return Ok(());
             }
             label(ui, p + vec2(230., 507.), hint, 16., TEXT);
             readout(ui, area(228., 486., width, 42.), "practice scope", || {
@@ -390,8 +483,8 @@ impl Book {
             if focus == Some(PRACTICE) {
                 start.request_focus();
             } else if start.clicked() && !practice::repeating(ui) {
-                self.start(ui, index, Task::Practice);
-                return;
+                self.start(ui, Task::Practice);
+                return Ok(());
             }
         }
         let note = if live {
@@ -416,13 +509,15 @@ impl Book {
         });
         if !(live || busy || loading || self.error.is_some())
             && button(ui, area(688., 550., 202., 46.), "Open in Study", Some(MINT))
+            && !practice::repeating(ui)
         {
-            self.start(ui, index, Task::Open);
+            self.start(ui, Task::Open);
         }
+        Ok(())
     }
 }
 
-fn details(ui: &Ui, r: Rect, item: &Item) {
+fn summary<S>(ui: &Ui, r: Rect, item: &Item<S>) -> String {
     let p = r.min;
     let at = |y| p + vec2(0., y);
     let cards = parse_board(&item.board).expect("checked cash board");
@@ -435,6 +530,14 @@ fn details(ui: &Ui, r: Rect, item: &Item) {
     right(ui, r.right_top() + vec2(0., 48.), &rounds, 14., MUTED);
     let chips = format!("Pot {} bb    ·    {} bb behind each", item.pot, item.stack);
     heading(ui, at(104.), &chips, 21., TEXT);
+    format!("{chips}. {gap}. {rounds}.")
+}
+
+fn details(ui: &Ui, r: Rect, item: &Item) {
+    let p = r.min;
+    let at = |y| p + vec2(0., y);
+    let cards = parse_board(&item.board).expect("checked cash board");
+    let summary = summary(ui, r, item);
     let seats = "Big blind acts first. The button plays in position.";
     label(ui, at(132.), seats, 15., MUTED);
     let raised = item.id.starts_with("raise-");
@@ -478,6 +581,65 @@ fn details(ui: &Ui, r: Rect, item: &Item) {
     let note = "The preflop chart assumes both players check to showdown. Each board was solved separately with the hands that reached it. Opening the result runs no new solve.";
     paragraph(ui, r.with_min_y(p.y + 343.), note, MUTED);
     readout(ui, r, "ready cash details", || {
-        format!("{chips}. {seats} {line} {bets} {gap}. {rounds}. {note}")
+        format!("{summary} {seats} {line} {bets} {note}")
     });
+}
+
+fn deep_details(ui: &Ui, r: Rect, detail: Rect, item: &Item<deep::Line>) {
+    let info = Rect::from_min_size(r.min + vec2(0., 301.), vec2(369., 153.));
+    panel(ui, info);
+    heading(ui, info.min + vec2(15., 26.), "Assumed ranges", 17., GOLD);
+    let assumptions = "Six players start with 100 bb each. Only the blind and button see this flop. Their starting hands use supplied weights. No preflop strategy was solved.";
+    paragraph(
+        ui,
+        info.shrink(15.).with_min_y(info.top() + 47.),
+        assumptions,
+        TEXT,
+    );
+    readout(ui, info, "assumed ranges", || {
+        format!("Assumed ranges. {assumptions}")
+    });
+
+    let summary = summary(ui, detail, item);
+    let at = |y| detail.min + vec2(0., y);
+    let line = &item.source;
+    let seats = if line.postflop_seats[0] == "BB" {
+        "Big blind (BB) acts first. Button (BTN) acts second."
+    } else {
+        "Small blind (SB) acts first. Button (BTN) acts second."
+    };
+    label(ui, at(132.), seats, 15., MUTED);
+    heading(ui, at(175.), "Before the flop", 16., TEXT);
+    label(ui, at(204.), &line.line, 15., TEXT);
+    let matched = format!(
+        "{} bb each + {} bb from the folded blind",
+        line.matched_per_seat, line.dead_blind
+    );
+    label(ui, at(232.), &matched, 15., MUTED);
+    heading(ui, at(277.), "Bet sizes", 16., TEXT);
+    let bets = format!(
+        "Flop  {} bb (50%)    ·    Turn  50%    ·    River  75% of pot",
+        item.pot / 2.
+    );
+    label(ui, at(305.), &bets, 15., TEXT);
+    let rules = "No raises. Bets at 95% of the stack or more go all-in.";
+    label(ui, at(332.), rules, 15., MUTED);
+    let scope = "Turn and river bets affect EV. Only flop decisions are saved.";
+    label(ui, at(379.), scope, 15., MUTED);
+    readout(ui, detail, "ready cash details", || {
+        format!(
+            "{summary} {seats} Before the flop. {}. {matched}. {bets}. {rules} {scope}",
+            line.line
+        )
+    });
+
+    let next = "Open in Study loads the saved result. Choose Practice this decision to try a hand with prices hidden.";
+    heading(ui, r.min + vec2(0., 508.), "Try a hand", 16., MINT);
+    label(ui, r.min + vec2(130., 508.), next, 15., TEXT);
+    readout(
+        ui,
+        r.with_min_y(r.top() + 480.).with_max_y(r.top() + 535.),
+        "cash next",
+        || next.into(),
+    );
 }
