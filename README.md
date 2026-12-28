@@ -52,6 +52,10 @@ Try `*` on both sides to compare every hand on that board. You can also
 [export the chart](docs/omaha-calls.md#export-from-the-app) using the
 installed app.
 
+What changes if both players decide when to bet? Choose
+**Tools → Omaha → Quick river → All hands**. [Follow the same straight](docs/omaha-river.md)
+through a pot-sized bet, then compare seven methods on your Mac.
+
 ## Keep a river hand
 
 1. On your first visit to **Home**, choose **Open example**. In **Study**, select
