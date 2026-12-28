@@ -3,6 +3,7 @@
 //! for later betting rounds. Supply ranks from a runout to settle without rake.
 
 pub mod deals;
+pub mod heads_up;
 pub mod sampled;
 mod settlement;
 pub mod streets;
