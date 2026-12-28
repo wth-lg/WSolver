@@ -1,11 +1,12 @@
 use super::{
-    Awards, Disclosure, Hand, Outcome, Parsed, Player, Record, Showdown, Street, pokercraft,
+    Awards, Disclosure, Hand, Outcome, Parsed, Player, Record, Showdown, Street, acr, pokercraft,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Site {
     Stars,
     PokerCraft,
+    Acr,
 }
 
 pub(super) struct Lines<'a> {
@@ -29,9 +30,12 @@ impl<'a> Lines<'a> {
 
 pub(super) fn record(block: &[(usize, &str)], awards: Awards) -> Record {
     let (line, first) = block.first().copied().unwrap_or((1, ""));
-    let (site, text) = match first.strip_prefix("Poker Hand #") {
-        Some(s) => (Site::PokerCraft, Some(s)),
-        None => (Site::Stars, first.strip_prefix("PokerStars Hand #")),
+    let (site, text, separator) = if let Some(s) = first.strip_prefix("Hand #") {
+        (Site::Acr, Some(s), " - ")
+    } else if let Some(s) = first.strip_prefix("Poker Hand #") {
+        (Site::PokerCraft, Some(s), ": ")
+    } else {
+        (Site::Stars, first.strip_prefix("PokerStars Hand #"), ": ")
     };
     let mut lines = Lines {
         site,
@@ -40,8 +44,9 @@ pub(super) fn record(block: &[(usize, &str)], awards: Awards) -> Record {
         known: Vec::new(),
     };
     let header = text
-        .and_then(|s| s.split_once(": "))
+        .and_then(|s| s.split_once(separator))
         .filter(|(id, _)| match site {
+            Site::Acr => id.len() <= 20 && digits(id) && !id.trim_start_matches('0').is_empty(),
             Site::Stars => digits(id),
             Site::PokerCraft => id
                 .strip_prefix("HD")
@@ -50,6 +55,8 @@ pub(super) fn record(block: &[(usize, &str)], awards: Awards) -> Record {
         });
     let result = header
         .ok_or(match site {
+            Site::Acr => "expected an ACR cash hand number and game",
+            _ if first.starts_with("Game Hand #") => "ACR tournament hands are unsupported",
             Site::Stars => "expected PokerStars Hand #...",
             Site::PokerCraft => "expected a PokerCraft HD or RC cash hand number",
         })
@@ -62,9 +69,21 @@ pub(super) fn record(block: &[(usize, &str)], awards: Awards) -> Record {
         });
     Record {
         line,
-        id: header.map(|(id, _)| id.to_owned()),
+        id: header.map(|(id, _)| {
+            if site == Site::Acr {
+                format!("ACR{id}")
+            } else {
+                id.to_owned()
+            }
+        }),
         ohh: None,
-        played: header.and_then(|(_, game)| super::Played::header(game)),
+        played: header.and_then(|(_, game)| {
+            if site == Site::Acr {
+                acr::timestamp(game)
+            } else {
+                super::Played::header(game)
+            }
+        }),
         review: result.as_ref().ok().map(super::review::Review::from_hand),
         outcome: match result {
             Ok(hand) => Outcome::Replayed { hand },
@@ -99,7 +118,7 @@ pub(super) fn cents(value: &str) -> Parsed<i64> {
         .ok_or("amount too large")
 }
 
-fn seat_line(line: &str) -> Parsed<(u8, &str)> {
+pub(super) fn seat_line(line: &str) -> Parsed<(u8, &str)> {
     let (seat, text) = line
         .strip_prefix("Seat ")
         .and_then(|s| s.split_once(": "))
@@ -110,6 +129,7 @@ fn seat_line(line: &str) -> Parsed<(u8, &str)> {
 impl Hand {
     fn start(game: &str, lines: &mut Lines<'_>) -> Parsed<Self> {
         let stakes = match lines.site {
+            Site::Acr => acr::stakes(game)?,
             Site::PokerCraft => pokercraft::stakes(game)?,
             Site::Stars => game
                 .strip_prefix("Hold'em No Limit (")
@@ -122,16 +142,22 @@ impl Hand {
         if small_blind == 0 || small_blind >= big_blind {
             return Err("invalid stakes");
         }
-        let (table, info) = lines
-            .next()?
-            .strip_prefix("Table '")
-            .and_then(|s| s.rsplit_once("' "))
-            .ok_or("expected table")?;
+        let line = lines.next()?;
+        let (table, info) = if lines.site == Site::Acr {
+            acr::table(line)?
+        } else {
+            line.strip_prefix("Table '")
+                .and_then(|s| s.rsplit_once("' "))
+                .ok_or("expected table")?
+        };
         let (capacity, button) = info
             .strip_suffix(" is the button")
             .and_then(|s| s.split_once("-max Seat #"))
             .ok_or("expected button")?;
         let capacity: u8 = capacity.parse().map_err(|_| "invalid table size")?;
+        if lines.site == Site::Acr && capacity > 9 {
+            return Err("expected an ACR cash table of up to nine seats");
+        }
         let button = button.parse().map_err(|_| "invalid button")?;
         if !(2..=10).contains(&capacity) || table.is_empty() {
             return Err("unsupported table");
@@ -140,7 +166,11 @@ impl Hand {
         while lines.peek().starts_with("Seat ") {
             let (seat, text) = seat_line(lines.next()?)?;
             let (name, stack) = text
-                .strip_suffix(" in chips)")
+                .strip_suffix(if lines.site == Site::Acr {
+                    ")"
+                } else {
+                    " in chips)"
+                })
                 .and_then(|s| s.rsplit_once(" ("))
                 .ok_or("invalid seat or unsupported player status")?;
             if !(1..=capacity).contains(&seat)
@@ -245,8 +275,12 @@ impl Hand {
             .filter(|p| p.folded_on.is_none())
             .count()
             > 1;
-        let collected = self.awards(lines, showdown)?;
-        self.summary(lines, collected)?;
+        if lines.site == Site::Acr {
+            acr::settle(self, lines)?;
+        } else {
+            let collected = self.awards(lines, showdown)?;
+            self.summary(lines, collected)?;
+        }
         if showdown {
             self.showdown = super::settlement::showdown(self, awards)?;
         }
@@ -316,6 +350,7 @@ impl Hand {
             .and_then(|s| s.split_once(" | Rake "))
             .ok_or("expected total pot and rake")?;
         self.rake = match lines.site {
+            Site::Acr => return Err("expected an ACR summary"),
             Site::Stars => cents(rake)?,
             Site::PokerCraft => pokercraft::rake(rake)?,
         };

@@ -178,10 +178,8 @@ pub(super) struct Filter {
 
 // English duplicate search also includes rejected rows with a readable header.
 fn identity(r: &Record) -> Option<history::Identity<'_>> {
-    r.identity().or_else(|| {
-        r.id.as_deref()
-            .map(|id| history::Identity::English(id.trim_start_matches('0')))
-    })
+    r.identity()
+        .or_else(|| r.id.as_deref().map(history::text_identity))
 }
 
 impl Filter {

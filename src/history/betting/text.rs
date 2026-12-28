@@ -1,4 +1,4 @@
-//! PokerStars and PokerCraft spell each raise as an increment and a street total.
+//! ACR raises give a debit and a total. Stars and PokerCraft give a raise-by and a total.
 use super::super::{
     parse::{Lines, Site, cents},
     pokercraft,
@@ -9,10 +9,17 @@ fn amount(s: &str) -> Parsed<u32> {
     u32::try_from(cents(s)?).map_err(|_| "amount too large")
 }
 
-fn raise(s: &str, paid: i64) -> Parsed<Raise> {
+fn raise(s: &str, paid: i64, site: Site) -> Parsed<Raise> {
     let (by, to) = s.split_once(" to ").ok_or("expected raise to")?;
     let by = amount(by)?;
     let debit = u32::try_from(cents(to)? - paid).map_err(|_| "invalid raise size")?;
+    if site == Site::Acr {
+        // ACR prints the new money paid, including any call due.
+        if by != debit {
+            return Err("ACR raise payment disagrees with the street total");
+        }
+        return Ok(Raise { debit, by: None });
+    }
     Ok(Raise {
         debit,
         by: Some(by),
@@ -21,18 +28,21 @@ fn raise(s: &str, paid: i64) -> Parsed<Raise> {
 
 impl Source for Lines<'_> {
     fn wager(&mut self, actor: &Player, paid: i64) -> Parsed<Play> {
+        let acr = self.site == Site::Acr;
         let action = self
             .next()?
             .strip_prefix(&actor.name)
-            .and_then(|s| s.strip_prefix(": "))
+            .and_then(|s| s.strip_prefix(if acr { " " } else { ": " }))
             .ok_or("expected action from next seat")?;
         let (action, all_in) = match action.strip_suffix(" and is all-in") {
             Some(text) => (text, Some(true)),
             None => (action, None),
         };
-        let wager = if let Some(s) = action.strip_prefix("posts small blind ") {
+        let blind = if acr { "posts the " } else { "posts " };
+        let post = action.strip_prefix(blind);
+        let wager = if let Some(s) = post.and_then(|s| s.strip_prefix("small blind ")) {
             Wager::SmallBlind(amount(s))
-        } else if let Some(s) = action.strip_prefix("posts big blind ") {
+        } else if let Some(s) = post.and_then(|s| s.strip_prefix("big blind ")) {
             Wager::BigBlind(amount(s))
         } else {
             match action.split_once(' ') {
@@ -40,7 +50,7 @@ impl Source for Lines<'_> {
                 None if action == "checks" => Wager::Check,
                 Some(("calls", s)) => Wager::Call(amount(s)),
                 Some(("bets", s)) => Wager::Bet(amount(s)),
-                Some(("raises", s)) => Wager::Raise(raise(s, paid)),
+                Some(("raises", s)) => Wager::Raise(raise(s, paid, self.site)),
                 _ => Wager::Unsupported,
             }
         };
@@ -59,6 +69,9 @@ impl Source for Lines<'_> {
             return pokercraft::deals(self, players);
         }
         let Some(deal) = self.peek().strip_prefix("Dealt to ") else {
+            if self.site == Site::Acr {
+                return Err("expected ACR hero cards");
+            }
             return Ok(None);
         };
         self.next()?;
@@ -72,6 +85,9 @@ impl Source for Lines<'_> {
     }
 
     fn board(&mut self, street: Street, board: &mut Vec<String>) -> Parsed<()> {
+        if self.site == Site::Acr {
+            return Err("expected an ACR preflop fold-out");
+        }
         self.deal(street, board)
     }
 
@@ -97,7 +113,7 @@ impl Source for Lines<'_> {
 
     fn showdown(&mut self) -> Parsed<()> {
         let showdown = match self.site {
-            Site::Stars => "*** SHOW DOWN ***",
+            Site::Stars | Site::Acr => "*** SHOW DOWN ***",
             Site::PokerCraft => "*** SHOWDOWN ***",
         };
         if self.next()? != showdown {
