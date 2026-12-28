@@ -244,15 +244,7 @@ impl Hand {
         let collected = self.awards(lines, showdown)?;
         self.summary(lines, collected)?;
         if showdown {
-            self.showdown = if self
-                .players
-                .iter()
-                .any(|p| p.folded_on.is_none() && p.disclosure != Disclosure::Shown)
-            {
-                Showdown::Incomplete
-            } else {
-                Showdown::AllShown
-            };
+            self.showdown = super::settlement::showdown(self)?;
         }
         self.hero_net = self
             .players

@@ -8,6 +8,7 @@ pub use date::{Date, Played};
 mod parse;
 mod pokercraft;
 pub mod review;
+mod settlement;
 
 use serde::Serialize;
 
@@ -167,6 +168,14 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = include_str!("../examples/replay.txt");
+
+    #[test]
+    fn rejects_a_balanced_pot_paid_to_the_weaker_shown_hand() {
+        let input = include_str!("../examples/all-in.txt");
+        let wrong = input.replace("Hero collected $19", "Ash collected $19");
+        assert!(matches!(replay(input)[0].outcome, Outcome::Replayed { .. }));
+        assert!(matches!(replay(&wrong)[0].outcome, Outcome::Error { .. }));
+    }
 
     #[test]
     fn short_call_returns_only_the_excess_and_closes_betting() {
