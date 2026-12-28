@@ -5,6 +5,7 @@ use super::{Page, Tool, home::Topic};
 pub(super) enum Destination {
     Tab(Page),
     Lesson(Topic),
+    Personal,
     WhatIf,
     Flops,
     Saved,
@@ -16,6 +17,7 @@ impl Destination {
         match self {
             Self::Tab(page) => page,
             Self::Lesson(_) => Page::Home,
+            Self::Personal => Page::Practice,
             Self::WhatIf => Page::Study,
             Self::Flops | Self::Saved => Page::Library,
             Self::Calculator(_) => Page::Tools,
@@ -65,6 +67,12 @@ pub(super) const TASKS: &[Task] = &[
         "Practice",
         "Try a decision from Study or choose Play hand.",
         "trainer train training quiz drills play hand retry history",
+    ),
+    task(
+        Destination::Personal,
+        "Personal drills",
+        "Resume river questions you kept from Study on this Mac.",
+        "saved hands retry misses private practice sets custom training",
     ),
     task(
         Tab(Page::Review),
