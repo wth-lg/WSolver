@@ -15,6 +15,28 @@ const BLOCK: usize = 4096;
 const INVALID: &str = "invalid Compact Stock checkpoint";
 
 impl Session {
+    fn checkpoint_state(&self) -> Result<(u64, Measurement<'_>), String> {
+        let t = &self.trainer;
+        if self.closed || t.rake.enabled() || !t.layout.locks.is_empty() || !t.prices.is_empty() {
+            return Err("requires an open, unlocked, unraked Compact Stock session".into());
+        }
+        let m = self.latest().ok_or("measure a round before saving")?;
+        let source = self
+            .stock_source
+            .ok_or("checkpoints require Stock at a full street start without root values")?;
+        let round = m.progress.iterations;
+        if !boundary(round, self.run.cap) || reason(self.run, m.progress) != m.stopped {
+            return Err(INVALID.into());
+        }
+        Ok((source, m))
+    }
+
+    pub(crate) fn navigation_checkpoint(&self) -> Result<Measurement<'_>, String> {
+        let (_, measurement) = self.checkpoint_state()?;
+        require_scheduled(measurement.progress.iterations)?;
+        Ok(measurement)
+    }
+
     /// Stream the two learned f32 arrays at an open, unraked, unlocked Stock
     /// measurement (round one, any multiple of ten or the current cap). Requires
     /// a full street start without root values. A disabled fee restores as zero.
@@ -49,18 +71,10 @@ impl Session {
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         check_cancel(cancel)?;
+        let (source, measurement) = self.checkpoint_state()?;
         let t = &self.trainer;
-        let (stopped, p) = self.last.ok_or("measure a round before saving")?;
-        if self.closed || t.rake.enabled() || !t.layout.locks.is_empty() || !t.prices.is_empty() {
-            return Err("requires an open, unlocked, unraked Compact Stock session".into());
-        }
-        let source = self
-            .stock_source
-            .ok_or("checkpoints require Stock at a full street start without root values")?;
+        let p = measurement.progress;
         let round = p.iterations;
-        if !boundary(round, self.run.cap) || reason(self.run, p) != stopped {
-            return Err(INVALID.into());
-        }
         let header = [
             VERSION,
             identity::geometry(source, self.requested, &t.layout, t.sharing.as_ref())?,
@@ -115,8 +129,27 @@ impl Session {
     pub fn read_checkpoint(
         spot: Spot,
         requested: Mode,
+        reader: impl Read,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        Self::read_for(spot, requested, reader, cancel, false)
+    }
+
+    pub(crate) fn read_navigation_checkpoint(
+        spot: Spot,
+        requested: Mode,
+        reader: impl Read,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        Self::read_for(spot, requested, reader, cancel, true)
+    }
+
+    fn read_for(
+        spot: Spot,
+        requested: Mode,
         mut reader: impl Read,
         cancel: &AtomicBool,
+        navigation: bool,
     ) -> Result<Self, String> {
         let began = Instant::now();
         check_cancel(cancel)?;
@@ -157,12 +190,21 @@ impl Session {
         {
             return Err(INVALID.into());
         }
+        if navigation {
+            require_scheduled(round)?;
+        }
         check_cancel(cancel)?;
         let source = source(&spot, run.method)
             .ok_or("checkpoint requires an unlocked full street start without root values")?;
         let start = began.checked_sub(active).ok_or(INVALID)?;
         let (plan, clock) = Trainer::prepare_at(spot, cancel, requested, Cuts::NONE, start)?;
         let quote = plan.estimate(Schedule::Stock)?;
+        if navigation && !quote.fits_live() {
+            return Err(format!(
+                "live Compact training with a navigator needs {} bytes, above max_memory_mb",
+                quote.live_bytes
+            ));
+        }
         if !quote.fits_with_reports()
             || payload != quote.payload_bytes as u64
             || geometry
@@ -230,7 +272,16 @@ fn reason(run: Run, p: RakedProgress) -> SessionStop {
 }
 
 fn boundary(round: u32, cap: u32) -> bool {
-    (1..=cap).contains(&round) && (round == 1 || round.is_multiple_of(10) || round == cap)
+    (1..=cap).contains(&round) && (scheduled(round) || round == cap)
+}
+
+fn require_scheduled(round: u32) -> Result<(), String> {
+    if !scheduled(round) {
+        return Err(format!(
+            "Round {round} cannot restart a navigator. Use round 1 or a multiple of 10."
+        ));
+    }
+    Ok(())
 }
 
 // Each opponent combo has reach at most one. Each round adds at most

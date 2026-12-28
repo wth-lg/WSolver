@@ -599,7 +599,11 @@ pub(super) fn show(
                 "Practice line",
                 Some(MINT),
             ) {
-                s.practice = Some(practice::Session::new(ui));
+                s.practice = Some(practice::Session::new(
+                    ui,
+                    s.focus.map(|i| &s.groups[i]),
+                    &s.set.batch().reports[v.decision],
+                ));
                 ui.ctx().request_discard("Preview flop practice");
                 return None;
             }
