@@ -11,6 +11,7 @@ use crate::desktop::{
     paint::*,
 };
 use eframe::egui::*;
+use sizes::Task;
 use solve::{Draft, Job, Reply, Report, Trace};
 use std::time::Duration;
 use wsolver::{
@@ -140,7 +141,7 @@ impl Lab {
                 job.stop();
             }
         } else {
-            let sizes = if self.sizes.simplify && self.sizes.original.is_some() {
+            let sizes = if self.sizes.task != Task::Compare && self.sizes.original.is_some() {
                 "Restore"
             } else {
                 "Compare sizes"
@@ -148,7 +149,10 @@ impl Lab {
             let (start, switch, next) = match self.view {
                 View::Single => ("Run solver", sizes, View::Sizes),
                 View::Methods => ("Run both", sizes, View::Sizes),
-                View::Sizes if self.sizes.simplify => {
+                View::Sizes if self.sizes.task == Task::Add => {
+                    ("Run test", "Single solve", View::Single)
+                }
+                View::Sizes if self.sizes.task == Task::Simplify => {
                     ("Run simplification", "Single solve", View::Single)
                 }
                 View::Sizes => ("Run comparison", "Single solve", View::Single),
@@ -261,7 +265,7 @@ impl Lab {
             self.draft
                 .settings(ui, r, &mut self.methods, &mut self.share, pair);
         if changed {
-            if self.sizes.simplify {
+            if self.sizes.task != Task::Compare {
                 self.sizes.invalidate();
                 self.clear_result();
             } else {
