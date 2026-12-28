@@ -12,6 +12,8 @@ highest-value action changes, [check a rare river in Study](compare-cfr.md#check
 A [60-spot follow-up](sap-study.md) tests how much weight to give a prediction
 and compares it with Stock and DCFR+. The [adaptive study](adaptive-study.md)
 asks whether changing that weight as the solver learns saves time.
+[Compare Stock and DCFR+ on twelve Ready cash games](cash-methods.md)
+to see how the board and the pot changed which method finished sooner.
 
 ## What a small gap tells you
 
