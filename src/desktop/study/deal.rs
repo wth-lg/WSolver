@@ -1,4 +1,5 @@
 //! Choose a public card against both ranges. The selected Study hand is only an example.
+mod decision;
 mod explorer;
 mod results;
 use super::*;
@@ -16,12 +17,16 @@ pub(super) struct Picker {
     child: Option<Setup>,
     note: String,
     explorer: Option<Explorer>,
+    decision: Option<Box<decision::View>>,
 }
 
 enum Action {
     Cancel,
     Solve,
     Explore(Mode),
+    Decision,
+    Compare(Vec<String>, Option<[Card; 2]>),
+    CloseDecision,
     Deck(Option<Card>),
 }
 
@@ -44,11 +49,18 @@ impl Session {
                     .stroke(Stroke::new(1., LINE)),
             )
             .show(ctx, |ui| {
+                if let Some(view) = &mut picker.decision {
+                    let (_, r) = ui.allocate_space(vec2(916., 566.));
+                    return view.show(ui, r, &self.study, &picker.trail, &picker.amounts, worker.is_none());
+                }
                 if self.study.stopped != Stop::Target {
                     let (_, r) = ui.allocate_space(vec2(480., 154.));
                     heading(ui, r.left_top() + vec2(0., 14.), "Provisional ranges", 22., GOLD);
                     paragraph(ui, r.with_min_y(r.top() + 44.),
-                        "This solve missed its target. Increase the time or iteration limit in Solve settings and solve again before dealing another card.", TEXT);
+                        "This solve missed its target. You can compare decisions using these estimates. Solve to target before dealing in Study.", TEXT);
+                    if worker.is_none() && button(ui, rect(r.left(),r.bottom()-38.,160.,38.), "Decision report", None) {
+                        return Some(Action::Decision);
+                    }
                     let back = rect(r.right() - 146., r.bottom() - 38., 146., 38.);
                     return button(ui, back, "Back to Study", None).then_some(Action::Cancel);
                 }
@@ -60,6 +72,9 @@ impl Session {
                 if worker.is_none() {
                     if button(ui, rect(r.left(), r.bottom()-38., 145., 38.), "Explore cards", None) {
                         return Some(Action::Explore(Mode::Equity));
+                    }
+                    if button(ui, rect(r.left()+155., r.bottom()-38., 158., 38.), "Decision report", None) {
+                        return Some(Action::Decision);
                     }
                 } else {
                     label(ui, r.left_bottom()-vec2(0.,19.), "Stopping report…", 14., MUTED);
@@ -88,7 +103,41 @@ impl Session {
                 ctx.request_discard("Opened card report");
                 None
             }
+            Action::Decision => {
+                picker.decision = Some(Box::new(decision::View::new(&self.study, picker)));
+                ctx.request_discard("Pick a decision");
+                None
+            }
+            Action::CloseDecision => {
+                picker.decision = None;
+                ctx.request_discard("Return from decision comparison");
+                None
+            }
+            Action::Compare(path, hand) => {
+                let study = &self.study;
+                let parent = study.solved.clone();
+                let line = picker.line.clone();
+                let options = wsolver::reports::Options {
+                    threads: parent.tree().spot().threads,
+                    max_seconds: explorer::REPORT_SECONDS,
+                    strategy: Some(explorer::budget(study)),
+                };
+                picker.decision.as_mut()?.report = Some(explorer::State::start(
+                    ctx,
+                    worker,
+                    limits,
+                    move |cancel, proceed| {
+                        let path: Vec<_> = path.iter().map(String::as_str).collect();
+                        wsolver::reports::decisions::compare(
+                            &parent, &line, &path, hand, options, cancel, proceed,
+                        )
+                    },
+                ));
+                ctx.request_discard("Run decision report");
+                None
+            }
             Action::Deck(card) => {
+                picker.decision = None;
                 picker.explorer = None;
                 if let Some(card) = card {
                     picker.select(card, setup, &self.study);
@@ -125,6 +174,7 @@ impl Picker {
             ),
             selected: None,
             explorer: None,
+            decision: None,
             child: None,
             note: "Choose a card. The hand in Study is only an example.".into(),
         }

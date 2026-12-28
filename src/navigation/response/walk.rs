@@ -9,6 +9,7 @@ struct Frame {
 
 pub(super) struct Walk<'a> {
     pub solved: &'a Solved,
+    pub overlay: Option<&'a preview::Overlay<'a>>,
     pub board: &'a [Card],
     pub plan: &'a Plan,
     pub cancel: &'a AtomicBool,
@@ -88,6 +89,12 @@ impl Walk<'_> {
             }
         }
         let selected = d.index == result.decision.index;
+        // Use the same policy for opponent reach and the actor's profile EV.
+        let edit = self.overlay.filter(|edit| edit.index == d.index);
+        let strategy = |i: usize| {
+            edit.and_then(|e| e.rows[i])
+                .unwrap_or(&report.combos[i].strategy)
+        };
         for seat in &mut *out {
             seat.fill(Values::default());
         }
@@ -95,8 +102,8 @@ impl Walk<'_> {
             check(self.cancel)?;
             let k = choice.column;
             let scaled = &mut frame.scaled[..hands.len()];
-            for ((dst, &w), row) in scaled.iter_mut().zip(reach[actor]).zip(&report.combos) {
-                *dst = extend(w, row.strategy[k])?;
+            for (i, (dst, &w)) in scaled.iter_mut().zip(reach[actor]).enumerate() {
+                *dst = extend(w, strategy(i)[k])?;
             }
             let mut branch = reach;
             branch[actor] = scaled;
@@ -131,7 +138,7 @@ impl Walk<'_> {
                     result.locked[i] = locked;
                     result.prices[i * d.choices.len() + k] = value;
                 }
-                let p = f64::from(report.combos[i].strategy[k]);
+                let p = f64::from(strategy(i)[k]);
                 sum.profile += p * value.profile;
                 if locked {
                     sum.best_response += p * value.best_response;
