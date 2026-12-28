@@ -1,3 +1,5 @@
+mod later;
+
 use super::*;
 use chop_solver::tree::Kind;
 use history::{
@@ -17,6 +19,7 @@ pub(super) struct Grader {
     pub(super) ranges: [String; 2],
     pub(super) rehearsal: rehearsal::Rehearsal,
     result: Option<Reply>,
+    later: later::Comparison,
     retry: Option<session::retry::Single>,
     chooser: Option<models::Chooser>,
     job: Option<Receiver<Reply>>,
@@ -29,13 +32,20 @@ pub(super) struct Grader {
 impl Grader {
     pub fn invalidate(&mut self) {
         self.rehearsal.close();
+        self.later.close();
         self.result = None;
         self.retired = true;
         self.retry = None;
         self.chooser = None;
     }
 
-    pub fn retry(&mut self, ctx: &Context, records: &[Record], selected: usize) -> bool {
+    pub fn overlay(&mut self, ctx: &Context, records: &[Record], selected: usize) -> bool {
+        self.later.poll();
+        if let Some(Ok((grade, _))) = &self.result
+            && self.later.show(ctx, grade)
+        {
+            return true;
+        }
         let (Some(retry), Some(Ok((result, _)))) = (&mut self.retry, &self.result) else {
             return false;
         };
@@ -75,7 +85,7 @@ impl Grader {
     }
 
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.rehearsal.busy()
+        self.job.is_some() || self.rehearsal.busy() || self.later.busy()
     }
 
     pub fn poll(&mut self) {
@@ -273,7 +283,7 @@ impl Grader {
             ui.painter().text(
                 btn.center(),
                 Align2::CENTER_CENTER,
-                if self.retired || self.rehearsal.busy() {
+                if self.retired || self.rehearsal.busy() || self.later.busy() {
                     "Finishing previous solve…"
                 } else {
                     "Solving on this Mac…"
@@ -306,7 +316,7 @@ impl Grader {
         let body = r.with_min_y(y + 308.);
         match &mut self.result {
             Some(Ok((result, offer))) => {
-                if report(ui, body, result) && !repeating(ui) {
+                if report(ui, body, result, &mut self.later, queue.busy()) && !repeating(ui) {
                     self.retry = Some(session::retry::Single::default());
                     ui.ctx().request_discard("Hide the recorded decision");
                 }
@@ -412,13 +422,19 @@ pub(super) fn range_input(
     }
 }
 
-fn report(ui: &mut Ui, r: Rect, result: &Analysis) -> bool {
+fn report(
+    ui: &mut Ui,
+    r: Rect,
+    result: &Analysis,
+    later: &mut later::Comparison,
+    queued_job: bool,
+) -> bool {
     let x = r.left();
     let y = r.top();
     let w = r.width();
     label(
         ui,
-        pos2(x, r.bottom() - 54.),
+        pos2(x, r.bottom() - 48.),
         "EV from street start  ·  Exact sizes + half pot",
         13.,
         MUTED,
@@ -431,9 +447,9 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) -> bool {
         };
         label(
             ui,
-            pos2(x, r.bottom() - 32.),
+            pos2(x, r.bottom() - 29.),
             format!(
-                "{stop}  ·  Gap {:.3}%  ·  {} iterations",
+                "Native · {stop} · Gap {:.3}% · {} rounds",
                 c.exploitability_pct, c.iterations
             ),
             13.,
@@ -480,11 +496,17 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) -> bool {
                 22.,
                 if *ev_loss_bb > 0.001 { GOLD } else { MINT },
             );
-            label(ui, pos2(x, y + 40.), "Action", 13., MUTED);
-            right(ui, pos2(r.right() - 88., y + 40.), "Frequency", 13., MUTED);
-            right(ui, pos2(r.right(), y + 40.), "EV · bb", 13., MUTED);
-            let list = r.with_min_y(y + 50.).with_max_y(r.bottom() - 116.);
-            let step = (list.height() / actions.len() as f32).clamp(24., 32.);
+            paragraph(
+                ui,
+                rect(x, y + 27., w, 36.),
+                "Loss includes later play. On rare lines it can mislead. Compare your best follow-ups.",
+                MUTED,
+            );
+            label(ui, pos2(x, y + 70.), "Action", 13., MUTED);
+            right(ui, pos2(r.right() - 88., y + 70.), "Frequency", 13., MUTED);
+            right(ui, pos2(r.right(), y + 70.), "EV · bb", 13., MUTED);
+            let list = r.with_min_y(y + 80.).with_max_y(r.bottom() - 102.);
+            let step = (list.height() / actions.len() as f32).clamp(20., 32.);
             let mut child = ui.new_child(UiBuilder::new().id_salt("grade mix").max_rect(list));
             child.shrink_clip_rect(list);
             ScrollArea::vertical().show(&mut child, |ui| {
@@ -529,17 +551,37 @@ fn report(ui: &mut Ui, r: Rect, result: &Analysis) -> bool {
                 }
             });
             let end = (list.top() + actions.len() as f32 * step).min(list.bottom());
-            let retry = rect(x, end + 7., w, 38.);
-            if r.bottom() - retry.bottom() >= 150. {
+            let buttons = rect(x, end + 6., w, 35.);
+            let split = buttons.center().x - 7.;
+            let retry = button(
+                ui,
+                buttons.with_max_x(split - 4.),
+                "Try this decision",
+                Some(MINT),
+            );
+            if !queued_job
+                && ui.input(|i| i.raw.dropped_files.is_empty())
+                && !later.busy()
+                && button(
+                    ui,
+                    buttons.with_min_x(split + 4.),
+                    "Compare later play",
+                    Some(BLUE),
+                )
+                && !repeating(ui)
+            {
+                later.start(ui.ctx(), result, *observed_index);
+            }
+            if r.bottom() - buttons.bottom() >= 150. {
                 paragraph(
                     ui,
-                    r.with_min_y(retry.bottom() + 16.)
-                        .with_max_y(r.bottom() - 65.),
-                    "EV loss compares the recorded choice with the best action for these cards in this model. Cash results and Session scores stay separate.",
+                    r.with_min_y(buttons.bottom() + 16.)
+                        .with_max_y(r.bottom() - 62.),
+                    "Compare the same moves with your best later choices against a fixed opponent. Your grade and Session stay unchanged.",
                     MUTED,
                 );
             }
-            button(ui, retry, "Try this decision", Some(MINT))
+            retry
         }
     }
 }

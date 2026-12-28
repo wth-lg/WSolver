@@ -7,11 +7,45 @@ use wsolver::postflop::{ChanceWork, CompactEstimate, Preflight, sharing::Mode};
 pub struct Quote {
     current: CompactEstimate,
     alternative: Option<CompactEstimate>,
+    trial: bool,
+    // Restore returns to the draft being quoted. Undo returns to Spot setup.
+    previous: Option<usize>,
+}
+
+pub(super) fn thread_count(n: usize) -> String {
+    if n == 1 {
+        "1 thread".into()
+    } else {
+        format!("{n} threads")
+    }
+}
+
+// Local M3 Max experiment on 24 Stock turns with suit sharing requested.
+// The trainer kept physical storage where the board or ranges required it.
+fn turn_trial(plan: &Preflight, q: &CompactEstimate, method: Compact) -> Option<usize> {
+    if method != Compact::Stock || q.requested != Mode::Suits || !matches!(q.threads, 8 | 16) {
+        return None;
+    }
+    let n = match plan.turn_peak_work()? {
+        0..3000 => 1,
+        3000..6000 => 2,
+        6000..44000 => 4,
+        44000..90000 => 6,
+        90000..150000 => 8,
+        _ => return None,
+    };
+    (n < q.threads).then_some(n)
 }
 
 impl Quote {
-    pub(super) fn new(plan: &Preflight, method: Compact) -> Result<Self, String> {
+    pub(super) fn new(
+        plan: &Preflight,
+        method: Compact,
+        previous: Option<usize>,
+    ) -> Result<Self, String> {
         let current = plan.estimate(method.schedule())?;
+        let trial_threads = turn_trial(plan, &current, method);
+        let mut trial_quote = None;
         let mut alternative = None;
         if let ChanceWork::Runouts {
             branches,
@@ -26,6 +60,9 @@ impl Quote {
             for n in [32, 16, 8, 4, 2] {
                 if n < current.threads && n <= max {
                     let candidate = plan.estimate_for(current.method, n)?;
+                    if trial_threads == Some(n) {
+                        trial_quote = Some(candidate);
+                    }
                     if let ChanceWork::Runouts { parallel, .. } = candidate.chance
                         && parallel > best
                     {
@@ -35,9 +72,21 @@ impl Quote {
                 }
             }
         }
+        // Only fall back to the local experiment if no smaller pool improved splitting.
+        let trial = alternative.is_none() && trial_threads.is_some();
+        if alternative.is_none()
+            && let Some(n) = trial_threads
+        {
+            alternative = Some(match trial_quote {
+                Some(quote) => quote,
+                None => plan.estimate_for(current.method, n)?,
+            });
+        }
         Ok(Self {
             current,
             alternative,
+            trial,
+            previous,
         })
     }
 }
@@ -126,11 +175,7 @@ impl Quote {
             .alternative
             .filter(|_| selected)
             .unwrap_or(self.current);
-        let count = if q.threads == 1 {
-            "1 thread".to_owned()
-        } else {
-            format!("{} threads", q.threads)
-        };
+        let count = thread_count(q.threads);
         let storage = match (q.requested, q.storage) {
             (_, Mode::Suits) => "Equivalent suits shared",
             (Mode::Physical, _) => "Suits kept separate by choice",
@@ -177,10 +222,11 @@ impl Quote {
             } = candidate.chance
             {
                 let n = candidate.threads;
+                let count = thread_count(n);
                 heading(
                     ui,
                     at(16., 365.),
-                    format!("{n} threads split {parallel} of {branches} lines"),
+                    format!("{count}  ·  {parallel} of {branches} lines split"),
                     16.,
                     TEXT,
                 );
@@ -188,17 +234,16 @@ impl Quote {
                     ui,
                     at(16., 397.),
                     format!(
-                        "Solve spot {}   ·   Start live {}",
-                        memory(candidate.with_reports_bytes as f64 / 1048576.),
-                        memory(candidate.live_bytes as f64 / 1048576.)
+                        "Solve spot {} bytes   ·   Start live {} bytes",
+                        candidate.with_reports_bytes, candidate.live_bytes
                     ),
                     14.,
                     MUTED,
                 );
                 let title = if selected {
-                    format!("Restore {n} threads")
+                    format!("Restore {count}")
                 } else {
-                    format!("Use {n} threads")
+                    format!("Use {count}")
                 };
                 if button(
                     ui,
@@ -206,7 +251,7 @@ impl Quote {
                     &title,
                     None,
                 ) {
-                    *threads = (!selected).then_some(n);
+                    *threads = if selected { self.previous } else { Some(n) };
                     ui.ctx().request_discard("Updated draft threads");
                 }
             }
@@ -235,7 +280,9 @@ impl Quote {
         paragraph(
             ui,
             rect(r.left(), r.top() + 444., 720., 45.),
-            if matches!(q.chance, ChanceWork::Runouts { .. }) {
+            if self.trial {
+                "Local M3 Max test  ·  With the same split count, fewer threads can spend less time coordinating.\nSome runs were slower. The app can use more memory than this solver budget."
+            } else if matches!(q.chance, ChanceWork::Runouts { .. }) {
                 "The app can use more memory than this solver budget. More splits may help or hurt speed."
             } else {
                 "The app can use more memory than this solver budget. What if? locks can change the estimate."
@@ -246,7 +293,10 @@ impl Quote {
             heading(
                 ui,
                 at(0., 498.),
-                format!("Draft updated  ·  Apply or Start live will use {n} threads."),
+                format!(
+                    "Draft updated  ·  Apply or Start live will use {}.",
+                    thread_count(*n)
+                ),
                 15.,
                 MINT,
             );
