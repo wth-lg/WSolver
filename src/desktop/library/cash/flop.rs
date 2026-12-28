@@ -2,7 +2,7 @@
 mod view;
 pub(super) use view::{ENTRY, Picker};
 
-use super::{INVALID, Index, Setup, Study};
+use super::{Index, Setup, Study};
 use crate::desktop::model::{Compact, Limits, chips, menus::Menus};
 use chop_solver::cards::{Card, card_name};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,13 +71,15 @@ impl Request {
                 && item.source.node == Some(flop.node)
                 && item.board == setup.board
         });
+        const UNVERIFIED: &str =
+            "Couldn’t verify this result. Your Study is unchanged. Choose another line or flop.";
         let ready = if let Some((i, _)) = matches.next() {
             if matches.next().is_some() {
-                return Err(INVALID.into());
+                return Err(UNVERIFIED.into());
             }
-            let (stored, study) = index.open(i)?;
+            let (stored, study) = index.open(i).map_err(|_| UNVERIFIED)?;
             if stored != setup {
-                return Err(INVALID.into());
+                return Err(UNVERIFIED.into());
             }
             Some(study)
         } else {

@@ -255,7 +255,7 @@ impl Book {
                     worker,
                 })
             }
-            Err(_) => self.error = Some("Couldn’t start loading. Cancel and try again.".into()),
+            Err(_) => self.error = Some("Couldn’t start loading. Go back and try again.".into()),
         }
         ui.ctx().request_repaint();
     }

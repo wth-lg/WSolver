@@ -4,6 +4,7 @@ use chop_solver::cards::{Card, card_name, parse_board};
 use eframe::egui::*;
 
 pub(in super::super) const ENTRY: &str = "Study another flop";
+const PICK: &str = "Pick cards";
 const FIELD: &str = "Flop cards";
 
 pub(in super::super) struct Picker {
@@ -117,12 +118,10 @@ impl Picker {
         changed |= fields::input(ui, area(0., 363., 198., 40.), FIELD, &mut self.board, false);
         ui.ctx()
             .accesskit_node_builder(id, |n| n.set_label("Flop cards, for example Qc 8h 3s"));
-        if button(
-            ui,
-            area(210., 363., 118., 40.),
-            if self.deck { "Done" } else { "Pick cards" },
-            None,
-        ) {
+        let toggle = if self.deck { "Done" } else { PICK };
+        let pick = keyed_button(ui, area(210., 363., 118., 40.), toggle, None, PICK);
+        pick.widget_info(|| WidgetInfo::labeled(Role::Button, true, toggle));
+        if pick.clicked() {
             self.deck = !self.deck;
             self.confirm = false;
         }
@@ -283,7 +282,7 @@ fn deck(ui: &Ui, r: Rect, cards: &mut Vec<Card>) -> bool {
             } else {
                 cards.push(c);
                 if cards.len() == 3 {
-                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Done")));
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(PICK)));
                 }
             }
             return true;
