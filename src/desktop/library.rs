@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod cash_build;
 pub(super) mod first;
 mod matchups;
 mod sets;
