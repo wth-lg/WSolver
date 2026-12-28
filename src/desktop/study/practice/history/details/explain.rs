@@ -1,7 +1,7 @@
 use super::*;
 
 impl Snapshot {
-    fn comparison(&self, grade: Grade) -> String {
+    pub(super) fn comparison(&self, grade: Grade) -> String {
         if grade == Grade::Missed {
             return "The solve stopped short of its target. These values can change, so this answer has no score.".into();
         }
