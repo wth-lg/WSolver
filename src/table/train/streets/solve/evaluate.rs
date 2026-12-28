@@ -112,3 +112,83 @@ fn write_row(
     }
     Ok(())
 }
+
+#[test]
+fn responding_can_reach_a_flop_the_profile_skips() -> Result<(), String> {
+    use crate::table::{
+        Action::*,
+        Game, Menu,
+        deals::streets::exact,
+        streets::{Postflop, Tree},
+    };
+    use chop_solver::{cards::parse_card, equity::combo_index};
+
+    let cancel = AtomicBool::new(false);
+    let game = Game {
+        stacks: vec![8; 2],
+        button: 0,
+        small_blind: 1,
+        big_blind: 2,
+        ante: 0,
+        raises: vec![],
+        allow_limps: true,
+    };
+    let post = Postflop {
+        flop: vec![Menu {
+            to: vec![2],
+            all_in: false,
+        }],
+        ..Default::default()
+    };
+    let tree = Tree::new(&game, &post, 32)?;
+    let boards = [
+        ("2c7d9hJc3s", 2.),
+        ("2c7d9hQcKh", 1.),
+        ("2c7d9hAsKs", 1.),
+        ("Ac4h6s2dJh", 1.),
+        ("Ac4h6s9dQh", 1.),
+    ];
+    let deals = exact(&["AsAd,KcKd", "AsQc,9s9d"], &boards, 1, &cancel)?.unwrap();
+    let plan = Plan::new(&tree, &deals, 1, 8, &cancel)?.unwrap();
+
+    let aces = combo_index(parse_card("As")?, parse_card("Ad")?) as u16;
+    let nines = combo_index(parse_card("9s")?, parse_card("9d")?) as u16;
+    let result = plan
+        .evaluate(1, 8, &cancel, |node, row| {
+            // The button folds aces, limps kings and always checks or folds on the flop.
+            // The big blind bets or folds nines and checks or calls with AQ.
+            node.choices().map(move |(a, _)| {
+                let play = match (node.board_len(), node.actor(), row.key.combo) {
+                    (0, Some(0), c) if c == aces => a == Fold,
+                    (0, Some(0), _) => a == Call,
+                    (_, Some(0), _) => matches!(a, Check | Fold),
+                    (3, _, c) if c == nines => matches!(a, RaiseTo(2) | Fold),
+                    _ => matches!(a, Check | Call),
+                };
+                (a, f64::from(play))
+            })
+        })?
+        .unwrap();
+
+    // Ten compatible worlds, total weight 13. One response per visible flop.
+    let check = |v: f64, ticks: f64| assert!((v - ticks / 13.).abs() < 1e-10);
+    for (seat, (ev, best, gain)) in result.seats.iter().zip([(-14., 6., 20.), (14., 22., 8.)]) {
+        check(seat.ev, ev);
+        check(seat.best_response_ev, best);
+        check(seat.gain, gain);
+    }
+    check(result.mean_gain, 14.);
+    let facing = tree.replay(&[(0, Call), (1, Check), (1, RaiseTo(2))])?;
+    let ace = parse_card("Ac")?;
+    let row = plan
+        .rows(facing.index())
+        .unwrap()
+        .find(|r| r.key.combo == aces && r.key.board().contains(&ace))
+        .unwrap();
+    let hand = result.row(row.index).unwrap();
+    assert_eq!(hand.own_reach, 0.);
+    check(hand.counterfactual_reach, 1.);
+    assert_eq!(hand.action_ev.unwrap(), [-2., 4.]);
+    assert_eq!(hand.best_response, Some(1));
+    Ok(())
+}
