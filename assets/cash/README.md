@@ -1,4 +1,12 @@
-# HU20 v1 · Heads-up cash at 20 bb
+# Ready cash
+
+The gallery includes 12 heads-up studies at 20 bb and
+[six flops at 100 bb](sixmax100-v1/README.md) where one blind and the
+button reach the flop from a six-handed table. The deeper games use
+assumed ranges and retain flop decisions only. Each collection has
+its own index and checksums.
+
+## HU20 v1 · Heads-up cash at 20 bb
 
 [The index](hu20-v1/index.json) pairs each study’s `<id>.json` setup with its
 `<id>.sol` report. Keep the board and both weighted range strings byte for

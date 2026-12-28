@@ -14,6 +14,8 @@ and compares it with Stock and DCFR+. The [adaptive study](adaptive-study.md)
 asks whether changing that weight as the solver learns saves time.
 [Compare Stock and DCFR+ on twelve Ready cash games](cash-methods.md)
 to see how the board and the pot changed which method finished sooner.
+For changes that keep Stock's learning rules, see [CPU timings for heads-up
+showdowns and three-player turns](speed.md).
 
 ## Why Compact still has nine methods
 
