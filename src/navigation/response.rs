@@ -99,6 +99,8 @@ impl Response<'_> {
 impl Solved {
     /// Evaluate one decision on a complete starting river, without training.
     /// Earlier streets lack the policies after the deal. Run off the UI thread.
+    /// Each response uses only the player’s own cards and public actions.
+    /// The opponent plays the reported f32 mixes, including off the line.
     /// The walk visits every continuation, including zero-frequency actions,
     /// with scratch proportional to the two ranges times the betting depth.
     /// Cancellation, invalid indices and unrepresentable reach return an error.
@@ -109,6 +111,8 @@ impl Solved {
     /// let solved = Tree::new(from_json(DEMO.as_bytes())?)?.solve()?;
     /// let at = solved.tree().decision(&["bet:10"])?;
     /// let r = solved.river_response(at.index, &false.into())?;
+    /// let prices = r.actions(0).unwrap().prices.unwrap();
+    /// assert_eq!(prices[at.choice("fold")?.column].profile, 0.0);
     /// if let Some([_, ip]) = r.aggregate {
     ///     println!("IP can gain {} chips here", ip.gain());
     /// }
@@ -173,6 +177,12 @@ impl Solved {
             masses: &mut masses,
         }
         .evaluate(paid, reach.each_ref().map(Vec::as_slice), &mut result)?;
+        // Keep conditional EVs accurate even when the public probability is
+        // subnormal. A deal has at most 12 f32 factors (two weights, check,
+        // bet and eight raises), each >= 2^-149 when positive. Scaling by
+        // 2^900 keeps their products normal, with ample room for chip sums
+        // over fewer than 2^22 pairs. Unscale at the final division.
+        let scale = 2.0_f64.powi(900);
         let mut totals = [Values::default(); 2];
         let mut joint = 0.;
         for seat in 0..2 {
@@ -184,14 +194,12 @@ impl Solved {
                 let opponent_mass = live(m);
                 let value = values[seat][i];
                 let conditional = if opponent_mass > 0. {
+                    let weight = own * scale;
                     if seat == 0 {
-                        if own > 0. && own * opponent_mass == 0. {
-                            return Err("river deal mass underflow".into());
-                        }
-                        joint += own * opponent_mass;
+                        joint += weight * opponent_mass;
                     }
-                    totals[seat].profile += own * value.profile;
-                    totals[seat].best_response += own * value.best_response;
+                    totals[seat].profile += weight * value.profile;
+                    totals[seat].best_response += weight * value.best_response;
                     if seat == decision.player {
                         let width = decision.choices.len();
                         for price in &mut result.prices[i * width..(i + 1) * width] {
@@ -211,7 +219,7 @@ impl Solved {
             }
         }
         if joint > 0. {
-            result.probability = joint / root;
+            result.probability = joint / (scale * root);
             if !(result.probability > 0. && result.probability.is_finite()) {
                 return Err("invalid river line probability".into());
             }
