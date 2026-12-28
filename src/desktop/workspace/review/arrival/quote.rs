@@ -21,10 +21,13 @@ pub(super) fn prepare(
     for (side, text) in ["OOP", "IP"].into_iter().zip(&ranges) {
         let mut seen = HashSet::new();
         for item in text.split(',') {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
             let hand = item.split_once(':').map_or(item, |(h, _)| h).trim();
             if hand.is_empty() {
                 return Err(format!(
-                    "Enter a hand for {side} between each pair of commas."
+                    "Enter {side} hands separated by commas. Leave no entry empty."
                 ));
             }
             for combo in parse_range(hand, &[]).map_err(|e| format!("{side} range: {e}"))? {

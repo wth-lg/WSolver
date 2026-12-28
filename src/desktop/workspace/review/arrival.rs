@@ -7,6 +7,9 @@ use history::review::flop::{Receipt, Start};
 use price::Job;
 use quote::Preview;
 
+// One extra character makes an oversized paste fail visibly instead of quoting a prefix.
+const RANGE_LIMIT: usize = 32 * 1024;
+
 enum Check<T> {
     Running(Job<T>),
     Done(Result<T, String>),
@@ -72,18 +75,24 @@ impl Panel {
             .backdrop_color(BG)
             .show(ctx, |ui| {
                 ui.set_width(792.);
-                ui.set_height(490.);
+                ui.set_height(520.);
                 ui.spacing_mut().item_spacing.y = 8.;
+                let back_label = if self.ledger {
+                    "Back to ranges"
+                } else {
+                    "Back to Review"
+                };
                 let back = ui
                     .horizontal(|ui| {
                         ui.label(RichText::new("Study flop ranges").font(bold(22.)));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            control(ui, "Back to Review", None)
+                            control(ui, back_label, None)
                         })
                         .inner
                     })
                     .inner;
                 ScrollArea::vertical()
+                    .id_salt(self.ledger)
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.start.poll() {
                         None => {
@@ -102,7 +111,7 @@ impl Panel {
                     });
                 back
             });
-        if modal.inner || modal.should_close() {
+        if modal.inner || (!modal.backdrop_response.clicked() && modal.should_close()) {
             if self.ledger {
                 self.ledger = false;
                 ctx.request_discard("Return to flop ranges");
@@ -123,7 +132,7 @@ impl Panel {
                 }
             }
             ui.add_space(10.);
-            ui.vertical(|ui| {
+            ui.allocate_ui_with_layout(vec2(440., 55.), Layout::top_down(Align::Min), |ui| {
                 ui.label(
                     RichText::new(format!(
                         "Pot {} bb    ·    Shorter stack {} bb",
@@ -135,59 +144,83 @@ impl Panel {
                 ui.colored_label(
                     MUTED,
                     format!(
-                        "{} in the pot includes {} from folded seats.  1 bb = {}",
+                        "{} total includes {} from folded seats.  1 bb = {}",
                         cash(r.pot),
                         cash(dead),
                         cash(r.big_blind)
                     ),
                 );
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if control(
-                    ui,
-                    if self.ledger {
-                        "Back to ranges"
-                    } else {
-                        "Preflop ledger"
-                    },
-                    None,
-                ) {
-                    self.ledger = !self.ledger;
-                    ui.ctx().request_discard("Toggle payment details");
-                }
-            });
+            if !self.ledger {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if control(ui, "Preflop ledger", None) {
+                        self.ledger = true;
+                        ui.ctx().request_discard("Show preflop ledger");
+                    }
+                });
+            }
         });
         ui.separator();
         if self.ledger {
-            ui.label(
-                "Recorded actions in order   ·   USD   ·   Raises show the total on this street",
-            );
-            for a in &r.actions {
-                ui.label(format!(
-                    "{}     {}     ·     Pot {}",
-                    seat(r, a.seat),
-                    recorded(a),
-                    cash(a.pot_after)
-                ));
+            for (key, dy) in [(Key::PageDown, -300.), (Key::PageUp, 300.)] {
+                if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                    ui.scroll_with_delta(vec2(0., dy));
+                }
             }
+            Grid::new("payments")
+                .min_row_height(16.)
+                .spacing([46., 2.])
+                .show(ui, |ui| {
+                    for label in ["Seat", "Preflop action", "Paid now", "Pot after"] {
+                        ui.strong(label);
+                    }
+                    ui.end_row();
+                    for a in &r.actions {
+                        ui.label(a.seat.to_string());
+                        ui.label(recorded(a));
+                        ui.label(cash(a.amount));
+                        ui.label(cash(a.pot_after));
+                        ui.end_row();
+                    }
+                });
             ui.separator();
-            for p in &r.seats {
-                ui.label(format!(
-                    "{}    ·    Started {}    ·    Paid {}    ·    Left {}    {}",
-                    seat(r, p.seat),
-                    cash(p.stack),
-                    cash(p.paid),
-                    cash(p.behind()),
-                    if p.folded { "Folded" } else { "" }
-                ));
-            }
+            Grid::new("balances")
+                .min_row_height(16.)
+                .spacing([46., 2.])
+                .show(ui, |ui| {
+                    for label in ["Position", "Start", "Paid", "Behind", "At flop"] {
+                        ui.strong(label);
+                    }
+                    ui.end_row();
+                    for p in &r.seats {
+                        ui.label(seat(r, p.seat));
+                        ui.label(cash(p.stack));
+                        ui.label(cash(p.paid));
+                        ui.label(cash(p.behind()));
+                        ui.colored_label(
+                            if p.folded { MUTED } else { MINT },
+                            if p.folded {
+                                "Folded"
+                            } else if *p == r.oop {
+                                "Acts first"
+                            } else {
+                                "Acts second"
+                            },
+                        );
+                        ui.end_row();
+                    }
+                });
         }
     }
 
     fn form(&mut self, ui: &mut Ui, start: Arc<Start>, busy: bool) -> Option<Setup> {
         let r = start.receipt();
         ui.label(RichText::new("Which hands do you think reached this flop?").font(bold(17.)));
-        ui.colored_label(MUTED,"Supply both ranges yourself. We use no hole cards, later actions or reads on folded hands. This won’t grade the hand.");
+        ui.colored_label(MUTED, "Enter your own estimates. Study ignores recorded hole cards, folded cards and later play. No hand is graded.");
+        ui.add_space(3.);
+        // Keep the activation key out of the newly focused range.
+        let focus = !ui.input(|i| i.key_down(Key::Enter) || i.key_down(Key::Space))
+            && std::mem::take(&mut self.focus);
         ui.columns(2, |cols| {
             for (i, (role, p)) in [("OOP · acts first", r.oop), ("IP · acts second", r.ip)]
                 .into_iter()
@@ -201,7 +234,7 @@ impl Panel {
                     format!("Paid {}    ·    {} behind", cash(p.paid), cash(p.behind())),
                 );
                 let id = ui.make_persistent_id(("arrival range", i));
-                if self.focus {
+                if focus {
                     TextEdit::store_state(ui.ctx(), id, Default::default());
                 }
                 let field = ui.add(
@@ -210,12 +243,12 @@ impl Panel {
                         .desired_width(f32::INFINITY)
                         .font(FontId::proportional(16.))
                         .margin(Margin::symmetric(9, 8))
-                        .char_limit(32769)
+                        .char_limit(RANGE_LIMIT + 1)
                         .hint_text("Enter hands and weights"),
                 );
                 ui.ctx()
                     .accesskit_node_builder(field.id, |n| n.set_label(format!("{name} range")));
-                if self.focus && i == 0 {
+                if focus && i == 0 {
                     field.request_focus();
                 }
                 if field.changed() {
@@ -223,20 +256,25 @@ impl Panel {
                 }
             }
         });
-        self.focus = false;
         ui.horizontal(|ui| {
-            ui.colored_label(MUTED, "Separate hands with commas. In AA,AKs:0.5 each suited AK has half the weight of each AA.");
-            if self.ranges.iter().all(String::is_empty) && control(ui,"Try an example",None) {
-                self.ranges = ["AcAd".into(),"QcQd".into()];
+            let tip = "In AA,AKs:0.5 each suited AK has half the weight of each AA. Use weights from 0 to 1.";
+            ui.colored_label(MUTED, tip);
+            if self.ranges.iter().all(String::is_empty) && control(ui, "Try an example", None) {
+                // The three board cards can block at most three of these five pairs.
+                let examples = ["AcAd", "QcQd", "KcKd", "JcJd", "TcTd"].into_iter()
+                    .filter(|pair| !r.board.iter().any(|card| pair.contains(card)));
+                for (field, pair) in self.ranges.iter_mut().zip(examples) {
+                    *field = pair.into();
+                }
                 self.focus = true;
                 self.preview = None;
                 ui.ctx().request_discard("Use illustrative ranges");
             }
         });
         ui.separator();
-        ui.label("Either player can bet half pot on the flop. At 95% of the stack it becomes all-in. No raises or rake.");
-        ui.colored_label(MUTED,"Turn and river check through. Study multiplies your weights for hands that can be dealt together.");
-        if self.ranges.iter().any(|s| s.len() > 32768) {
+        ui.label("Either seat can bet half pot. Bets at 95% of the shorter stack or more go all-in. No raises or rake.");
+        ui.colored_label(MUTED, "Turn and river check through. Study multiplies the weights of hands that share no cards with each other or the flop.");
+        if self.ranges.iter().any(|s| s.len() > RANGE_LIMIT) {
             ui.colored_label(
                 GOLD,
                 "A range is too long. Clear it and paste up to 32 KiB.",
@@ -295,19 +333,34 @@ fn control(ui: &mut Ui, title: &str, color: Option<Color32>) -> bool {
 
 fn confirm(ui: &mut Ui, p: &Preview, revision: u64, busy: bool) -> Option<Setup> {
     let [first, second] = p.blocked;
+    ui.add_space(4.);
     ui.label(format!(
-        "{} compatible hand pairs    ·    Flop blocks {first} OOP and {second} IP combinations",
+        "Compatible hand pairs   {}     ·     Hands blocked by the flop   {first} OOP, {second} IP",
         p.pairs
     ));
-    ui.colored_label(MINT, format!("{} bb    ·    Compact Stock    ·    1 worker    ·    10 s    ·    {:.2} of 128 MiB with reports", p.opening, p.bytes as f64 / 1048576.));
+    let limits = &p.setup.limits;
+    let summary = format!(
+        "{} bb   ·   Compact Stock   ·   {} worker   ·   {} s   ·   Est. {:.2} of {} MiB with reports",
+        p.opening,
+        p.setup.threads,
+        limits.max_seconds,
+        p.bytes as f64 / 1048576.,
+        limits.max_memory_mb
+    );
+    ui.colored_label(MINT, RichText::new(&summary).font(bold(16.)));
     if busy {
         ui.label("Wait for Study to finish before replacing it.");
         return None;
     }
     ui.horizontal(|ui| {
-        ui.label(
-            "Replacing clears unsaved Study work and ends live analysis. You choose when to solve.",
-        );
+        let warning = "Replacing clears unsaved Study work and ends live analysis.";
+        ui.allocate_ui_with_layout(vec2(595., 40.), Layout::top_down(Align::Min), |ui| {
+            ui.label(warning);
+            ui.colored_label(
+                MUTED,
+                "Edit the draft in Study. Only Solve spot starts a solve.",
+            );
+        });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (_, b) = ui.allocate_space(vec2(154., 38.));
             let replace = keyed_button(
@@ -318,6 +371,9 @@ fn confirm(ui: &mut Ui, p: &Preview, revision: u64, busy: bool) -> Option<Setup>
                 ("replace ranges", revision),
             );
             replace.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Replace Study"));
+            ui.ctx().accesskit_node_builder(replace.id, |n| {
+                n.set_description(format!("{summary}. {warning} No solve starts."))
+            });
             (replace.clicked() && !repeating(ui)).then(|| p.setup.clone())
         })
         .inner

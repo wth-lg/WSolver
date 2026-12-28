@@ -97,7 +97,7 @@ pub(super) fn receipt(
         let help = if duplicate {
             "Duplicate hand ID. To use the preflop model, import one copy of a hand dealt to two players."
         } else if hand.players.len() != 2 {
-            "The preflop model needs two starting seats. Use Study flop ranges above the board to enter your own."
+            "The preflop model needs two starting seats. Study flop ranges uses your estimates."
         } else if hand.hero.is_none() {
             "No hole cards dealt to you in this record."
         } else if hand.hero != Some(a.seat) || a.to_call.is_none() {
