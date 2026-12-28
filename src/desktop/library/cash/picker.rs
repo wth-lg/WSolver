@@ -1,6 +1,7 @@
 use super::{
     Index, Item, Setup, Study, flop, parse_board,
     practice::{self, Drill},
+    river,
 };
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -30,17 +31,20 @@ const PRACTICE: &str = "Practice facing a bet";
 enum Loaded {
     Open(Box<(Setup, Study)>),
     Play(Drill),
+    Compare(river::Lesson),
     Quote(Box<flop::Preview>),
 }
 
+#[derive(Clone, Copy)]
 enum Task {
     Practice,
+    Compare,
     Open,
     Quote(flop::Request),
 }
 
 struct Job {
-    practice: bool,
+    task: Task,
     cancel: Arc<AtomicBool>,
     worker: thread::JoinHandle<Result<Loaded, String>>,
 }
@@ -53,7 +57,8 @@ pub(in crate::desktop) struct Book {
     error: Option<String>,
     job: Option<Job>,
     drill: Option<Drill>,
-    focus_practice: bool,
+    lesson: Option<river::Lesson>,
+    focus_practice: Option<&'static str>,
     picker: Option<flop::Picker>,
     focus_picker: bool,
 }
@@ -110,17 +115,23 @@ impl Book {
         static INDEX: OnceLock<Result<Index, &'static str>> = OnceLock::new();
         let index = INDEX.get_or_init(Index::read);
         let entering = ui.memory(|m| m.top_modal_layer().is_none());
-        let practicing = self.drill.is_some()
-            || self
-                .job
-                .as_ref()
-                .is_some_and(|j| j.practice && !j.cancel.load(Ordering::Relaxed));
+        let pending = self
+            .job
+            .as_ref()
+            .filter(|j| !j.cancel.load(Ordering::Relaxed))
+            .map(|j| j.task);
+        let practicing = self.drill.is_some() || matches!(pending, Some(Task::Practice));
+        let comparing = self.lesson.is_some() || matches!(pending, Some(Task::Compare));
         let mut accept = false;
         let modal = Modal::new(ui.make_persistent_id("cash picker"))
             .frame(Frame::new().fill(PANEL).inner_margin(26).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(190))
             .show(ui.ctx(), |ui| {
                 let (_, r) = ui.allocate_space(vec2(890., 596.));
+                if comparing {
+                    river::show(ui, r, self.lesson.as_mut());
+                    return;
+                }
                 if practicing {
                     practice::show(ui, r, POTS[self.selected / SIZE], self.drill.as_mut());
                     return;
@@ -173,9 +184,10 @@ impl Book {
         let close = modal.should_close();
         if close || busy || live {
             self.cancel();
-            if practicing {
+            if practicing || comparing {
                 self.drill = None;
-                self.focus_practice = true;
+                self.lesson = None;
+                self.focus_practice = Some(if comparing { river::ENTRY } else { PRACTICE });
                 ui.ctx().request_repaint();
             } else if self.picker.take().is_some() {
                 self.error = None;
@@ -217,25 +229,33 @@ impl Book {
                 }
                 None
             }
+            Ok(Loaded::Compare(lesson)) => {
+                self.lesson = Some(lesson);
+                None
+            }
             Ok(Loaded::Play(drill)) => {
                 self.drill = Some(drill);
                 None
             }
             Err(message) => {
                 self.error = Some(message);
-                self.focus_practice = practicing;
+                self.focus_practice = match job.task {
+                    Task::Practice => Some(PRACTICE),
+                    Task::Compare => Some(river::ENTRY),
+                    _ => None,
+                };
                 None
             }
         }
     }
 
     fn start(&mut self, ui: &Ui, index: &'static Index, task: Task) {
-        let practice = matches!(task, Task::Practice);
         let selected = self.selected;
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         self.error = None;
         match thread::Builder::new().spawn(move || match task {
+            Task::Compare => river::load(index, selected, &flag).map(Loaded::Compare),
             Task::Quote(request) => request.prepare(index, &flag).map(Loaded::Quote),
             Task::Practice => {
                 let base = selected / SIZE * SIZE;
@@ -250,7 +270,7 @@ impl Book {
         }) {
             Ok(worker) => {
                 self.job = Some(Job {
-                    practice,
+                    task,
                     cancel,
                     worker,
                 })
@@ -335,7 +355,21 @@ impl Book {
         if !(live || busy || loading) {
             let start = button_response(ui, area(0., 486., 208., 42.), PRACTICE, Some(GOLD));
             start.widget_info(|| WidgetInfo::labeled(Role::Button, true, PRACTICE));
-            let hint = "Try four flops without changing your Study.";
+            let focus = self.focus_practice.take();
+            let (hint, width) = if item.id == river::ITEM {
+                let compare =
+                    button_response(ui, area(402., 486., 268., 42.), river::ENTRY, Some(MINT));
+                compare.widget_info(|| WidgetInfo::labeled(Role::Button, true, river::ENTRY));
+                if focus == Some(river::ENTRY) {
+                    compare.request_focus();
+                } else if compare.clicked() && !practice::repeating(ui) {
+                    self.start(ui, index, Task::Compare);
+                    return;
+                }
+                ("Four flops", 160.)
+            } else {
+                ("Try four flops without changing your Study.", 440.)
+            };
             let pick = button_response(ui, area(688., 486., 202., 42.), flop::ENTRY, Some(BLUE));
             pick.widget_info(|| WidgetInfo::labeled(Role::Button, true, flop::ENTRY));
             if std::mem::take(&mut self.focus_picker) {
@@ -347,10 +381,10 @@ impl Book {
                 return;
             }
             label(ui, p + vec2(230., 507.), hint, 16., TEXT);
-            readout(ui, area(228., 486., 440., 42.), "practice scope", || {
+            readout(ui, area(228., 486., width, 42.), "practice scope", || {
                 hint.into()
             });
-            if std::mem::take(&mut self.focus_practice) {
+            if focus == Some(PRACTICE) {
                 start.request_focus();
             } else if start.clicked() && !practice::repeating(ui) {
                 self.start(ui, index, Task::Practice);
