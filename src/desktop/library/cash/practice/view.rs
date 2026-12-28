@@ -1,3 +1,5 @@
+mod answer;
+
 use super::Question;
 use crate::desktop::paint::*;
 use chop_solver::cards::Card;
@@ -11,7 +13,8 @@ const BACK: &str = "Back to Ready cash";
 enum Page {
     Ask(usize),
     Reveal(usize, usize),
-    Recap,
+    Recap(Option<usize>),
+    Answer(usize),
 }
 
 pub struct Drill {
@@ -29,6 +32,15 @@ impl Drill {
             page: Page::Ask(0),
             opened: None,
         }
+    }
+
+    // Escape, the backdrop and the detail button all go up one level.
+    pub fn back_to_recap(&mut self, ui: &Ui) -> bool {
+        let Page::Answer(i) = self.page else {
+            return false;
+        };
+        self.go(ui, Page::Recap(Some(i)));
+        true
     }
 
     fn go(&mut self, ui: &Ui, page: Page) {
@@ -71,8 +83,13 @@ pub fn show(ui: &mut Ui, r: Rect, family: &str, drill: Option<&mut Drill>) {
     readout(ui, r.with_max_y(p.y + 40.), "family", || {
         format!("Facing a bet. {info}")
     });
-    let back = button_response(ui, rect(r.right() - 182., p.y, 182., 40.), BACK, None);
-    back.widget_info(|| WidgetInfo::labeled(Role::Button, true, BACK));
+    let title = if matches!(drill.as_deref().map(|d| d.page), Some(Page::Answer(_))) {
+        "Back to recap"
+    } else {
+        BACK
+    };
+    let back = button_response(ui, rect(r.right() - 182., p.y, 182., 40.), title, None);
+    back.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
     let repeat = repeating(ui);
     if back.clicked() && !repeat {
         ui.close();
@@ -84,18 +101,28 @@ pub fn show(ui: &mut Ui, r: Rect, family: &str, drill: Option<&mut Drill>) {
         readout(ui, r, "checking", || msg.into());
         return;
     };
-    let focus = d.opened.is_none();
-    let step = *d
-        .opened
-        .get_or_insert_with(|| ui.ctx().cumulative_frame_nr());
+    let frame = ui.ctx().cumulative_frame_nr();
+    let step = *d.opened.get_or_insert(frame);
+    let focus = step == frame;
     let active = !focus && !repeat;
     let i = match d.page {
         Page::Ask(i) | Page::Reveal(i, _) => i,
-        Page::Recap => {
-            if let Some(i) = recap(ui, r, d, focus, &back)
+        Page::Answer(i) => {
+            if focus {
+                back.request_focus();
+            }
+            answer::show(ui, r, i, &d.hands[i], d.first[i]);
+            return;
+        }
+        Page::Recap(selected) => {
+            // A held Escape must not close the drill on the next frame.
+            let held_escape = selected.is_some()
+                && repeat
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            if let Some(page) = recap(ui, r, d, focus || held_escape, selected, &back)
                 && active
             {
-                d.go(ui, Page::Ask(i));
+                d.go(ui, page);
             }
             return;
         }
@@ -119,7 +146,14 @@ pub fn show(ui: &mut Ui, r: Rect, family: &str, drill: Option<&mut Drill>) {
             next.request_focus();
         }
         if active && next.clicked() {
-            d.go(ui, if done { Page::Recap } else { Page::Ask(i + 1) });
+            d.go(
+                ui,
+                if done {
+                    Page::Recap(None)
+                } else {
+                    Page::Ask(i + 1)
+                },
+            );
         }
         return;
     }
@@ -157,17 +191,21 @@ pub fn show(ui: &mut Ui, r: Rect, family: &str, drill: Option<&mut Drill>) {
     }
 }
 
+fn preflop(q: &Question) -> &'static str {
+    if q.item.id.starts_with("raise-") {
+        "You raised to 2.5 bb. Big blind called"
+    } else {
+        "You limped. Big blind checked"
+    }
+}
+
 fn felt(ui: &Ui, r: Rect, i: usize, q: &Question) {
     let p = r.min;
     let bet = q.item.pot / 2.;
-    let line = if q.item.id.starts_with("raise-") {
-        "You raised to 2.5 bb. Big blind called."
-    } else {
-        "You limped. Big blind checked."
-    };
+    let line = preflop(q);
     let progress = format!("Flop {} of 4", i + 1);
     heading(ui, p + vec2(0., 82.), &progress, 20., MINT);
-    let caption = format!("{line} Big blind bets half pot.");
+    let caption = format!("{line}. Big blind bets half pot.");
     label(ui, p + vec2(154., 82.), &caption, 17., TEXT);
     let felt = rect(p.x, p.y + 113., r.width(), 210.);
     ui.painter().rect_filled(felt, 14, rgb(18, 48, 52));
@@ -214,6 +252,14 @@ fn amount(v: f32) -> String {
     }
 }
 
+fn frequency(f: f64) -> String {
+    match f {
+        f if f > 0. && f < 0.001 => "<0.1%".into(),
+        f if f < 1. && f > 0.999 => ">99.9%".into(),
+        f => format!("{:.1}%", f * 100.),
+    }
+}
+
 fn feedback(ui: &Ui, r: Rect, q: &Question, choice: usize) {
     let p = r.min;
     let h = &q.hand;
@@ -243,11 +289,7 @@ fn feedback(ui: &Ui, r: Rect, q: &Question, choice: usize) {
     );
     let mut lines = vec![summary];
     for (a, name) in MOVES.iter().enumerate() {
-        let freq = match h.frequency[a] {
-            f if f > 0. && f < 0.001 => "<0.1%".into(),
-            f if f < 1. && f > 0.999 => ">99.9%".into(),
-            f => format!("{:.1}%", f * 100.),
-        };
+        let freq = frequency(h.frequency[a].into());
         let text = format!(
             "{name}   ·   {freq} of plays   ·   EV {} bb",
             amount(h.ev[a])
@@ -277,7 +319,14 @@ fn feedback(ui: &Ui, r: Rect, q: &Question, choice: usize) {
     });
 }
 
-fn recap(ui: &Ui, r: Rect, d: &Drill, mut focus: bool, back: &Response) -> Option<usize> {
+fn recap(
+    ui: &Ui,
+    r: Rect,
+    d: &Drill,
+    mut focus: bool,
+    selected: Option<usize>,
+    back: &Response,
+) -> Option<Page> {
     let p = r.min;
     let mean = d
         .hands
@@ -293,9 +342,9 @@ fn recap(ui: &Ui, r: Rect, d: &Drill, mut focus: bool, back: &Response) -> Optio
     heading(ui, p + vec2(0., 90.), &title, 22., MINT);
     for (x, name) in [
         (18., "Flop"),
-        (212., "Your hand"),
-        (373., "Your move"),
-        (524., "EV loss"),
+        (183., "Your hand"),
+        (301., "Your move"),
+        (418., "EV loss"),
     ] {
         heading(ui, p + vec2(x, 152.), name, 15., MUTED);
     }
@@ -320,18 +369,18 @@ fn recap(ui: &Ui, r: Rect, d: &Drill, mut focus: bool, back: &Response) -> Optio
         let row = rect(p.x, p.y + 176. + i as f32 * 86., r.width(), 78.);
         ui.painter().rect_filled(row, 9, WELL);
         cards(ui, row.min + vec2(18., 10.), &q.board, 42.);
-        cards(ui, row.min + vec2(212., 10.), &q.hand.cards, 42.);
+        cards(ui, row.min + vec2(183., 10.), &q.hand.cards, 42.);
         let loss = q.hand.loss(a);
         let value = format!("{} bb", amount(loss));
-        heading(ui, row.left_center() + vec2(373., 0.), MOVES[a], 17., TEXT);
+        heading(ui, row.left_center() + vec2(301., 0.), MOVES[a], 17., TEXT);
         heading(
             ui,
-            row.left_center() + vec2(524., 0.),
+            row.left_center() + vec2(418., 0.),
             &value,
             17.,
             if loss > CLOSE { GOLD } else { MINT },
         );
-        readout(ui, row, ("first", i), || {
+        readout(ui, row.with_max_x(row.left() + 542.), ("first", i), || {
             format!(
                 "Board {}. Your hand {}. {}. Loss {value}.",
                 card_names(&q.board),
@@ -339,21 +388,46 @@ fn recap(ui: &Ui, r: Rect, d: &Drill, mut focus: bool, back: &Response) -> Optio
                 MOVES[a]
             )
         });
+        let study = keyed_button(
+            ui,
+            rect(row.left() + 548., row.top() + 17., 173., 44.),
+            "Study this answer",
+            None,
+            ("study answer", d.opened, i),
+        );
+        study.widget_info(|| {
+            WidgetInfo::labeled(
+                Role::Button,
+                true,
+                format!(
+                    "Study this answer, hand {}. {}",
+                    i + 1,
+                    card_names(&q.hand.cards)
+                ),
+            )
+        });
+        if focus && selected == Some(i) {
+            study.request_focus();
+            focus = false;
+        }
+        if study.clicked() {
+            return Some(Page::Answer(i));
+        }
         if loss > CLOSE {
             let title = format!("Retry hand {}", i + 1);
             let b = button_response(
                 ui,
-                rect(row.right() - 170., row.top() + 17., 147., 44.),
+                rect(row.right() - 154., row.top() + 17., 136., 44.),
                 &title,
                 None,
             );
             b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
-            if focus {
+            if focus && selected.is_none() {
                 b.request_focus();
                 focus = false;
             }
             if b.clicked() {
-                return Some(i);
+                return Some(Page::Ask(i));
             }
         }
     }
