@@ -108,8 +108,8 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
                 table_top = Some(ui.next_widget_position().y);
                 moves(ui, actions, *observed_index, observed.to_call_bb);
                 ui.add_space(3.);
-                note(ui, TEXT, "EV includes later play. Winnings can differ.");
-                note(ui, TEXT, "EV is your expected gain from street start. Rare lines are less reliable.");
+                note(ui, TEXT, "EV is expected net gain from street start.");
+                note(ui, TEXT, "It includes later play. Winnings can differ.\nRare lines are less reliable.");
             }
         }
         let spot = &result.spot;
@@ -123,7 +123,6 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
         if matches!(result.grade, Grade::Graded { .. }) {
             details.push_str("\nCompare best replies against a fixed strategy.");
         }
-        ui.separator();
         note(ui, MUTED, &details);
         if let Some(y) = table_top && ui.min_rect().height() > view.height() {
             // Keep the column headings in view at the end of a short scroll.
