@@ -1,0 +1,266 @@
+//! Unilateral responses to one reported heads-up river strategy.
+
+use super::{Decision, Next, Solved};
+use crate::equity::river::{Mass, Plan};
+use chop_solver::{
+    cards::{Card, parse_board, parse_card},
+    equity::{COMBOS, combo_index},
+    range::{Combo, parse_range},
+    solve::NodeReport,
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+mod walk;
+
+/// Net chips from the start of the spot. The opponent keeps the reported strategy.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Values {
+    /// Both players continue with their reported mixes.
+    pub profile: f64,
+    /// This seat optimizes its remaining choices, respecting its locks.
+    pub best_response: f64,
+}
+
+impl Values {
+    /// Extra chips from adapting alone. Subject to floating-point rounding.
+    pub fn gain(self) -> f64 {
+        self.best_response - self.profile
+    }
+
+    fn conditional(self, mass: f64) -> Result<Self, String> {
+        let profile = self.profile / mass;
+        let best_response = self.best_response / mass;
+        if !profile.is_finite() || !best_response.is_finite() {
+            return Err("non-finite river response".into());
+        }
+        Ok(Self {
+            profile,
+            best_response,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct Hand {
+    /// Board-filtered starting combo with the original input weight.
+    pub combo: Combo,
+    /// Input weight times this seat's own action frequencies before the decision.
+    pub reach: f64,
+    /// Sum of the opposing reaches compatible with these two cards. Multiply
+    /// by `reach` for joint mass, or by an EV for the opponent-weighted payoff.
+    pub opponent_mass: f64,
+    /// Conditional on this hand, even at zero own reach. Absent only when
+    /// no compatible opponent reaches the decision.
+    pub values: Option<Values>,
+}
+
+/// The actor's choices in [Decision::choices] column order.
+#[derive(Debug)]
+pub struct Actions<'a> {
+    pub strategy: &'a [f32],
+    /// If true the entire mix is required. Individual prices are diagnostic.
+    pub locked: bool,
+    /// Commit to each action, then play the profile or optimize later choices.
+    /// Includes unplayed actions. Absent without compatible opposing reach.
+    pub prices: Option<&'a [Values]>,
+}
+
+#[derive(Debug)]
+pub struct Response<'a> {
+    pub decision: &'a Decision,
+    /// Probability of this line given a legal starting deal.
+    pub probability: f64,
+    /// Conditional EVs for OOP and IP, absent on a zero-probability line.
+    /// Each best response is a separate experiment against the original opponent.
+    pub aggregate: Option<[Values; 2]>,
+    /// OOP and IP, each in the same combo order as its reports.
+    pub hands: [Vec<Hand>; 2],
+    report: &'a NodeReport,
+    locked: Vec<bool>,
+    prices: Vec<Values>,
+}
+
+impl Response<'_> {
+    /// Look up a row in `hands[decision.player]`. Unknown rows return None.
+    pub fn actions(&self, row: usize) -> Option<Actions<'_>> {
+        let strategy = &self.report.combos.get(row)?.strategy;
+        let width = strategy.len();
+        Some(Actions {
+            strategy,
+            locked: self.locked[row],
+            prices: self.hands[self.report.player]
+                .get(row)?
+                .values
+                .map(|_| &self.prices[row * width..(row + 1) * width]),
+        })
+    }
+}
+
+impl Solved {
+    /// Evaluate one decision on a complete starting river, without training.
+    /// Earlier streets lack the policies after the deal. Run off the UI thread.
+    /// The walk visits every continuation, including zero-frequency actions,
+    /// with scratch proportional to the two ranges times the betting depth.
+    /// Cancellation, invalid indices and unrepresentable reach return an error.
+    ///
+    /// ```
+    /// # fn example() -> Result<(), String> {
+    /// use wsolver::{DEMO, from_json, navigation::Tree};
+    /// let solved = Tree::new(from_json(DEMO.as_bytes())?)?.solve()?;
+    /// let at = solved.tree().decision(&["bet:10"])?;
+    /// let r = solved.river_response(at.index, &false.into())?;
+    /// if let Some([_, ip]) = r.aggregate {
+    ///     println!("IP can gain {} chips here", ip.gain());
+    /// }
+    /// # Ok(()) }
+    /// # example().unwrap();
+    /// ```
+    pub fn river_response(
+        &self,
+        index: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Response<'_>, String> {
+        check(cancel)?;
+        let tree = self.tree();
+        let decision = tree
+            .decisions()
+            .get(index)
+            .ok_or("unknown decision index")?;
+        let spot = tree.spot();
+        let board = parse_board(&spot.board)?;
+        if board.len() != 5 {
+            return Err("river response requires a starting river".into());
+        }
+        tree.check_actions(self.solution())?;
+        let plan = Plan::from_board(&board, [&spot.oop_range, &spot.ip_range])?;
+        let ranges = plan.combos();
+        let mut reach = ranges.map(|hands| {
+            hands
+                .iter()
+                .map(|h| f64::from(h.weight))
+                .collect::<Vec<_>>()
+        });
+        let mut masses = vec![Mass::default(); ranges[0].len().max(ranges[1].len())];
+        plan.profile_masses(0, &reach[1], &mut masses[..ranges[0].len()]);
+        let root: f64 = reach[0].iter().zip(&masses).map(|(w, m)| w * live(m)).sum();
+        let mut paid = [0.; 2];
+        for (depth, key) in decision.line.iter().enumerate() {
+            let parent = tree.decision(&decision.line[..depth])?;
+            let choice = parent.choice(key)?;
+            let actor = parent.player;
+            let report = &self.solution().nodes[parent.index];
+            validate(parent, report, ranges[actor])?;
+            for (weight, row) in reach[actor].iter_mut().zip(&report.combos) {
+                *weight = extend(*weight, row.strategy[choice.column])?;
+            }
+            paid[actor] = f64::from(choice.action.amount);
+        }
+
+        let mut result = Response {
+            decision,
+            probability: 0.,
+            aggregate: None,
+            hands: [Vec::new(), Vec::new()],
+            report: &self.solution().nodes[index],
+            locked: vec![false; ranges[decision.player].len()],
+            prices: vec![Values::default(); ranges[decision.player].len() * decision.choices.len()],
+        };
+        let values = walk::Walk {
+            solved: self,
+            board: &board,
+            plan: &plan,
+            cancel,
+            masses: &mut masses,
+        }
+        .evaluate(paid, reach.each_ref().map(Vec::as_slice), &mut result)?;
+        let mut totals = [Values::default(); 2];
+        let mut joint = 0.;
+        for seat in 0..2 {
+            let mass = &mut masses[..ranges[seat].len()];
+            plan.profile_masses(seat, &reach[1 - seat], mass);
+            result.hands[seat].reserve(mass.len());
+            for (i, m) in mass.iter().enumerate() {
+                let own = reach[seat][i];
+                let opponent_mass = live(m);
+                let value = values[seat][i];
+                let conditional = if opponent_mass > 0. {
+                    if seat == 0 {
+                        if own > 0. && own * opponent_mass == 0. {
+                            return Err("river deal mass underflow".into());
+                        }
+                        joint += own * opponent_mass;
+                    }
+                    totals[seat].profile += own * value.profile;
+                    totals[seat].best_response += own * value.best_response;
+                    if seat == decision.player {
+                        let width = decision.choices.len();
+                        for price in &mut result.prices[i * width..(i + 1) * width] {
+                            *price = price.conditional(opponent_mass)?;
+                        }
+                    }
+                    Some(value.conditional(opponent_mass)?)
+                } else {
+                    None
+                };
+                result.hands[seat].push(Hand {
+                    combo: ranges[seat][i],
+                    reach: own,
+                    opponent_mass,
+                    values: conditional,
+                });
+            }
+        }
+        if joint > 0. {
+            result.probability = joint / root;
+            if !(result.probability > 0. && result.probability.is_finite()) {
+                return Err("invalid river line probability".into());
+            }
+            result.aggregate = Some([totals[0].conditional(joint)?, totals[1].conditional(joint)?]);
+        }
+        check(cancel)?;
+        Ok(result)
+    }
+}
+
+fn live(m: &Mass) -> f64 {
+    m.win + m.tie + m.loss
+}
+
+fn check(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("river response cancelled".into());
+    }
+    Ok(())
+}
+
+fn extend(weight: f64, p: f32) -> Result<f64, String> {
+    let next = weight * f64::from(p);
+    if weight > 0. && p > 0. && next == 0. {
+        return Err("river reach underflow".into());
+    }
+    Ok(next)
+}
+
+fn validate(d: &Decision, r: &NodeReport, hands: &[Combo]) -> Result<(), String> {
+    let width = d.choices.len();
+    if r.combos.len() != hands.len()
+        || d.choices
+            .iter()
+            .enumerate()
+            .any(|(i, c)| c.column != i || !c.action.amount.is_finite())
+    {
+        return Err("invalid river action or hand count".into());
+    }
+    for (row, h) in r.combos.iter().zip(hands) {
+        let (a, b) = row.cards.split_at_checked(2).ok_or("invalid river hand")?;
+        if h.cards != [parse_card(a)?, parse_card(b)?]
+            || row.weight != h.weight
+            || row.strategy.len() != width
+            || row.strategy.iter().any(|p| !(0.0..=1.).contains(p))
+            || (row.strategy.iter().sum::<f32>() - 1.).abs() > 2. * width as f32 * f32::EPSILON
+        {
+            return Err("invalid river strategy or hand order".into());
+        }
+    }
+    Ok(())
+}
