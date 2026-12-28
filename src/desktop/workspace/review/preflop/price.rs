@@ -61,21 +61,22 @@ fn sample(model: &Model, [a, b]: [u8; 2], ranges: &[String; 2], stop: &AtomicBoo
     });
     let combo = combo_index(a, b) as u16;
     let actor = model.tree.node(model.node).unwrap().actor().unwrap();
-    if !Sampler::new(&ranges, 42, 0)?.ranges()[actor]
-        .iter()
-        .any(|&(id, _)| id == combo)
-    {
-        return Err("Include your exact two cards in your starting range.".into());
-    }
     let options = sampled::Options {
+        seed: 42,
         batches: 64,
         batch_size: 8192,
         ..Default::default()
     };
+    let sampler = Sampler::new(&ranges, options.seed, options.start).map_err(
+        |_| "Check both ranges. Use * or hands such as JJ,AKs, up to 16 KiB per player.",
+    )?;
+    if !sampler.ranges()[actor].iter().any(|&(id, _)| id == combo) {
+        return Err("Include your exact two cards in your starting range.".into());
+    }
     let report = sampled::solve(&model.tree, &ranges, options, stop)?.ok_or("Cancelled")?;
     // No other evaluations on this profile. The chart starts where training stops.
     let fresh = chart::Options {
-        proposals: 524_288,
+        proposals: options.batches * options.batch_size as u32,
         ..Default::default()
     };
     let chart = report
@@ -109,8 +110,13 @@ pub(super) fn support<'a>(ui: &mut Ui, row: &'a Row) -> Option<&'a Conditional> 
         return None;
     };
     let reach = 100. * row.weight / f64::from(row.dealt);
-    ui.label(format!("Fresh deals with your cards    ·    Dealt {}    ·    Positive reach {}    ·    Line {:.4}%    ·    Effective {:.1} after weighting",
-        row.dealt, row.reached, reach, v.effective_samples));
+    let chance = if reach < 0.0001 {
+        format!("{reach:.2e}")
+    } else {
+        format!("{reach:.4}")
+    };
+    ui.label(format!("Fresh deals with your cards    ·    Dealt {}    ·    Positive reach {}    ·    Line {chance}%    ·    Effective {:.1} after weighting",
+        row.dealt, row.reached, v.effective_samples));
     ui.colored_label(
         MUTED,
         format!(

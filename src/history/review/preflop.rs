@@ -7,6 +7,7 @@ pub(crate) struct Model {
     pub tree: Tree,
     pub node: usize,
     pub recorded: Action,
+    pub to_call: u32,
 }
 
 fn ticks(amount: i64) -> Result<u32, &'static str> {
@@ -56,7 +57,9 @@ impl Model {
         for depth in 0..3 {
             let target = targets.next().transpose()?.or_else(|| {
                 if depth < 2 {
-                    previous.checked_mul(3)
+                    previous
+                        .checked_mul(3)
+                        .filter(|&size| i64::from(size) <= first.stack.max(second.stack))
                 } else {
                     None
                 }
@@ -111,6 +114,7 @@ impl Model {
                     game,
                     node: node.index(),
                     recorded: action,
+                    to_call: price,
                     tree,
                 });
             }

@@ -2,7 +2,7 @@
 mod price;
 
 use super::*;
-use history::{Kind, review::preflop::Model};
+use history::review::preflop::Model;
 use wsolver::table::Action;
 use wsolver::table::sampled::chart::{Conditional, Estimate, Row};
 
@@ -11,16 +11,7 @@ fn cash(cents: i64) -> String {
 }
 
 fn recorded(a: &history::Action) -> String {
-    match a.kind {
-        Kind::SmallBlind => "Small blind".into(),
-        Kind::BigBlind => "Big blind".into(),
-        Kind::Bet => "Bet".into(),
-        Kind::Raise { to } => format!("Raise to {}", cash(to)),
-        Kind::Call => "Call".into(),
-        Kind::Check => "Check".into(),
-        Kind::Fold => "Fold".into(),
-        Kind::Return => "Uncalled return".into(),
-    }
+    replay::describe_in(a, cash)
 }
 
 pub(super) fn receipt(
@@ -67,9 +58,7 @@ pub(super) fn receipt(
             let mine = Some(p.seat) == hand.hero;
             let name = if mine { "You" } else { &p.name };
             let post = actions[..index.min(2)].iter().find(|b| b.seat == p.seat);
-            let blind = post.map_or(String::new(), |b| {
-                format!("  ·  {} {}", recorded(b), cash(b.amount))
-            });
+            let blind = post.map_or(String::new(), |b| format!("  ·  {}", recorded(b)));
             ui.add_space(8.);
             ui.add(
                 Label::new(
@@ -84,7 +73,8 @@ pub(super) fn receipt(
             ui.colored_label(
                 MUTED,
                 format!(
-                    "Paid {}    ·    {} behind",
+                    "Start {}   ·   Paid {}   ·   {} behind",
+                    cash(p.stack),
                     cash(paid),
                     cash(p.stack - paid)
                 ),
@@ -98,9 +88,8 @@ pub(super) fn receipt(
         } else {
             format!("Seat {}", a.seat)
         };
-        let all_in = if a.all_in { "  ·  All-in" } else { "" };
         ui.label(
-            RichText::new(format!("{who}    ·    {}{all_in}", recorded(a)))
+            RichText::new(format!("{who}    ·    {}", recorded(a)))
                 .font(bold(17.))
                 .color(MINT),
         );
@@ -164,13 +153,16 @@ pub(super) struct Panel {
 
 impl Panel {
     fn new(hand: &Hand, index: usize, cards: [u8; 2]) -> Self {
-        let line = hand.streets[0].actions[2..index]
-            .iter()
+        let model = Model::new(hand, index).map(Arc::new);
+        let line = model
+            .as_ref()
+            .into_iter()
+            .flat_map(|_| &hand.streets[0].actions[2..index])
             .map(|a| format!("Seat {} {}", a.seat, recorded(a)))
             .collect::<Vec<_>>()
             .join("   /   ");
         Self {
-            model: Model::new(hand, index).map(Arc::new),
+            model,
             cards,
             seats: [hand.players[0].seat, hand.players[1].seat],
             line,
@@ -192,11 +184,12 @@ impl Panel {
             .backdrop_color(BG)
             .show(ctx, |ui| {
                 ui.set_width(840.);
-                ui.set_height(570.);
+                ui.set_height(534.);
                 ui.spacing_mut().item_spacing.y = 6.;
                 let back = ui
                     .horizontal(|ui| {
                         ui.label(RichText::new("Preflop model").font(bold(22.)));
+                        ui.add_space(12.);
                         ui.colored_label(MINT, format!("You hold {}", card_names(&self.cards)));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let (_, b) = ui.allocate_space(vec2(150., 34.));
@@ -237,6 +230,17 @@ impl Panel {
                 &self.line
             }
         ));
+        let paid = current.bets();
+        ui.label(
+            RichText::new(format!(
+                "Pot {}     ·     To call {}     ·     You have {} behind",
+                cash(i64::from(paid[0]) + i64::from(paid[1])),
+                cash(model.to_call.into()),
+                cash((g.stacks[actor] - paid[actor]).into())
+            ))
+            .font(bold(16.))
+            .color(MINT),
+        );
         let targets = g
             .raises
             .iter()
@@ -247,9 +251,9 @@ impl Panel {
             .collect::<Vec<_>>()
             .join("   /   ");
         ui.label(format!(
-            "Limps allowed. Up to three raises to {targets}. All-ins included where legal."
+            "Limps allowed. Up to three raises. Targets in order   ·   {targets}   ·   Only legal sizes and shoves apply."
         ));
-        ui.colored_label(MUTED, "We keep your line through this action. Missing first or second raises use 3× the previous price. We sample other cards and check down after preflop. No rake or later history.");
+        ui.colored_label(MUTED, "We keep raises through this action. Missing first or second raises use 3× the prior price. We sample unseen cards and check down after preflop. No rake or later history.");
         ui.separator();
         ui.strong(
             "Starting ranges    ·    * means all hands    ·    Try JJ+,AKs or specific cards",
@@ -290,7 +294,7 @@ impl Panel {
             ui.colored_label(MINT, "Sampling hands and boards on this Mac…");
         } else if self.result.as_ref().is_none_or(Result::is_err) {
             ui.horizontal(|ui| {
-                let (_, b) = ui.allocate_space(vec2(166.,38.));
+                let (_, b) = ui.allocate_space(vec2(166., 38.));
                 if button(ui, b, "Price decision", Some(MINT)) && !repeating(ui) {
                     let ctx = ui.ctx().clone();
                     match price::Job::start(ctx, model.clone(), self.cards, self.ranges.clone()) {
@@ -315,7 +319,7 @@ fn choices(ui: &mut Ui, model: &Model, values: Option<&Conditional>) {
     let bb = f64::from(model.game.big_blind);
     Grid::new("preflop choices")
         .striped(true)
-        .spacing([30., 6.])
+        .spacing([20., 6.])
         .show(ui, |ui| {
             ui.strong("Choice");
             ui.strong("Pay now");
@@ -332,9 +336,14 @@ fn choices(ui: &mut Ui, model: &Model, values: Option<&Conditional>) {
                 } else {
                     ""
                 };
+                let all_in = if child.bets()[actor] == model.game.stacks[actor] {
+                    " · All-in"
+                } else {
+                    ""
+                };
                 ui.colored_label(
                     if i == recorded { MINT } else { TEXT },
-                    format!("{}{played}", name(action)),
+                    format!("{}{all_in}{played}", name(action)),
                 );
                 ui.label(cash(pay.into()));
                 if let Some(v) = values {
@@ -366,8 +375,22 @@ fn choices(ui: &mut Ui, model: &Model, values: Option<&Conditional>) {
             ),
         );
     }
+    if model.recorded == Action::Call {
+        let total = current.bets()[actor] + model.to_call;
+        let excess = current.bets()[1 - actor] - total;
+        if excess > 0 {
+            ui.colored_label(
+                MUTED,
+                format!(
+                    "Short call. {} goes back to the opponent. Pot {}.",
+                    cash(excess.into()),
+                    cash(2 * i64::from(total))
+                ),
+            );
+        }
+    }
     if values.is_some() {
-        ui.colored_label(MUTED, "Sampled net EV starts before the blinds. A positive difference beats your recorded choice on the same deals. One standard error (SE) covers sampling only. Training and model error can be larger. No grade.");
+        ui.colored_label(MUTED, "Sampled net EV starts before the blinds. Each difference compares that choice with yours on the same deals. One standard error (SE) covers sampling only. Training and model error can be larger. No grade.");
     }
 }
 
