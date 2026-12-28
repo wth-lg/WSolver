@@ -1,7 +1,7 @@
 use super::{CompactInfo, Mode, Progress, Solved, TrainingMethod, Tree};
 use crate::postflop::{
     Session, SessionStop,
-    inspect::{Limits, Position, Revision, Step},
+    inspect::{Limits, Position, Revision, RiverLimits, RiverPrices, Step},
 };
 use std::{
     ops::ControlFlow,
@@ -89,6 +89,32 @@ impl CompactSession {
         limits: Limits,
         cancel: &AtomicBool,
     ) -> Result<Position, &'static str> {
+        self.measured(revision)?.inspect(line, limits, cancel)
+    }
+
+    /// Price every pure action for one physical hand at a river decision.
+    /// Supply the exact [Self::inspect] line, acting seat (OOP 0, IP 1) and
+    /// two distinct cards in either order. Earlier streets and terminals
+    /// cannot be priced. Only live, unraked chip averages are supported.
+    ///
+    /// Run on a worker. This shares the revision rules of [Self::inspect]
+    /// and never advances the session or charges training time. Invalidate
+    /// replies on session, revision, path or hand changes. Cancelling a
+    /// query leaves the average available for another read.
+    pub fn price_river(
+        &self,
+        revision: &Revision,
+        line: &[Step],
+        player: usize,
+        cards: [chop_solver::cards::Card; 2],
+        limits: RiverLimits,
+        cancel: &AtomicBool,
+    ) -> Result<RiverPrices, &'static str> {
+        self.measured(revision)?
+            .price_river(line, player, cards, limits, cancel)
+    }
+
+    fn measured(&self, revision: &Revision) -> Result<&super::Trainer, &'static str> {
         let (trainer, round) = self
             .session
             .live_average()
@@ -96,7 +122,7 @@ impl CompactSession {
         if !Arc::ptr_eq(&self.owner, &revision.owner) || round != revision.iterations() {
             return Err("stale live revision");
         }
-        trainer.inspect(line, limits, cancel)
+        Ok(trainer)
     }
 
     /// Peak including the trainer and one owned set of report rows. Like

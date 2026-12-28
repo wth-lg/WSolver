@@ -4,6 +4,7 @@
 //! path change or session replacement. Reopened reports have no live average.
 
 mod path;
+pub use path::river::{RiverAction, RiverLimits, RiverPrices, RiverValues};
 
 use super::{Fixed, NodeKind, Trainer, update};
 use crate::postflop::{Action, Street};
@@ -143,35 +144,33 @@ pub struct Hand {
 // the query independently and check each decision before allocating.
 const COLUMNS: usize = 16;
 
-impl Trainer {
-    pub(crate) fn inspect(
-        &self,
-        line: &[Step],
-        limits: Limits,
-        cancel: &AtomicBool,
-    ) -> Result<Position, &'static str> {
+impl Limits {
+    fn guard(self, cancel: &AtomicBool) -> impl Fn() -> Result<(), &'static str> {
         let start = Instant::now();
-        let check = || {
+        move || {
             if cancel.load(Ordering::Relaxed) {
                 Err("live inspection cancelled")
-            } else if start.elapsed() >= limits.max_time {
+            } else if start.elapsed() >= self.max_time {
                 Err("live inspection time limit reached")
             } else {
                 Ok(())
             }
-        };
+        }
+    }
+}
+
+impl Trainer {
+    fn replay(
+        &self,
+        line: &[Step],
+        bytes: usize,
+        limits: Limits,
+        check: &impl Fn() -> Result<(), &'static str>,
+    ) -> Result<Path<'_>, &'static str> {
         check()?;
         if line.len() > 48 {
             return Err("live path exceeds 48 steps");
         }
-        // At most 1,176 hands per seat. Charge both reach precisions, one
-        // policy block and the hand-major output, including all choices.
-        let [a, b] = self.layout.ranges().map(<[_]>::len);
-        let bytes = 5 * size_of::<Card>()
-            + (a + b) * (size_of::<f64>() + size_of::<f32>())
-            + a.max(b) * (size_of::<Hand>() + 2 * COLUMNS * size_of::<f32>())
-            + COLUMNS * size_of::<Action>()
-            + 52 * size_of::<(Card, f64)>();
         if bytes > limits.max_bytes {
             return Err("live inspection exceeds the query byte limit");
         }
@@ -180,9 +179,28 @@ impl Trainer {
             check()?;
             match step {
                 Step::Act { player, action } => path.act(player, action)?,
-                Step::Deal(card) => path.deal(card, &check)?,
+                Step::Deal(card) => path.deal(card, check)?,
             }
         }
+        Ok(path)
+    }
+
+    pub(crate) fn inspect(
+        &self,
+        line: &[Step],
+        limits: Limits,
+        cancel: &AtomicBool,
+    ) -> Result<Position, &'static str> {
+        let check = limits.guard(cancel);
+        // At most 1,176 hands per seat. Charge both reach precisions, one
+        // policy block and the hand-major output, including all choices.
+        let [a, b] = self.layout.ranges().map(<[_]>::len);
+        let bytes = 5 * size_of::<Card>()
+            + (a + b) * (size_of::<f64>() + size_of::<f32>())
+            + a.max(b) * (size_of::<Hand>() + 2 * COLUMNS * size_of::<f32>())
+            + COLUMNS * size_of::<Action>()
+            + 52 * size_of::<(Card, f64)>();
+        let path = self.replay(line, bytes, limits, &check)?;
         let result = path.position(&check)?;
         check()?;
         Ok(result)
