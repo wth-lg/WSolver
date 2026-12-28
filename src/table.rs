@@ -2,6 +2,7 @@
 //! use the same integer tick. [Tree] ends betting preflop. Use [streets::Tree]
 //! for later betting rounds. Supply ranks from a runout to settle without rake.
 
+pub mod cash;
 pub mod deals;
 pub mod heads_up;
 pub mod sampled;

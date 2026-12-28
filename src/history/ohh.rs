@@ -1,9 +1,9 @@
 //! OHH 1.4.9 USD NL Holdem cash with full blinds, one board and one gross pot.
-//! Only the hero may have a private deal. All-ins require two dealt players.
+//! Only the hero may have a private deal. The reader selects the all-in rules.
 mod play;
 mod wire;
 
-use super::{Date, Outcome, Parsed, Played, Record as Row, review::Review};
+use super::{Date, Outcome, Parsed, Played, Record as Row, betting::AllIns, review::Review};
 use serde::{Deserialize, Serialize};
 use wire::{Envelope, Header, Raw};
 
@@ -93,7 +93,7 @@ fn error(line: usize, line_number: usize, message: &'static str) -> Row {
 
 /// Preserve the replay JSON contract. Rejected records expose only diagnostics.
 pub fn replay(input: &str) -> Vec<Record> {
-    table_records(input)
+    heads_up_finish_records(input)
         .into_iter()
         .map(|row| {
             let (origin, start_date_utc) = row
@@ -114,17 +114,22 @@ pub fn replay(input: &str) -> Vec<Record> {
 
 /// Desktop OHH v1 copies depend on which rows qualified before deduplication.
 pub fn records(input: &str) -> Vec<Row> {
-    parse::<2>(input)
+    parse::<2>(input, AllIns::TwoDealt)
 }
 
-/// Replay two to ten dealt seats with an occupied button.
+/// Desktop OHH v2 copies allow larger tables but require two dealt seats for all-ins.
 pub fn table_records(input: &str) -> Vec<Row> {
-    parse::<10>(input)
+    parse::<10>(input, AllIns::TwoDealt)
+}
+
+/// Allow a single-pot all-in after a larger table starts a street heads-up.
+pub fn heads_up_finish_records(input: &str) -> Vec<Row> {
+    parse::<10>(input, AllIns::HeadsUpStreet)
 }
 
 /// Up to 1 MiB and 1,024 blank-line-separated records. Keep the first
 /// reconciled copy of each origin. Reject later copies in their own slots.
-fn parse<const MAX: usize>(input: &str) -> Vec<Row> {
+fn parse<const MAX: usize>(input: &str, all_ins: AllIns) -> Vec<Row> {
     if input.len() > wsolver::MAX_INPUT_BYTES {
         return vec![error(1, 1, "history exceeds 1 MiB")];
     }
@@ -138,7 +143,7 @@ fn parse<const MAX: usize>(input: &str) -> Vec<Row> {
             if let Some((at, number, end)) = start
                 && offset >= end
             {
-                records.push(record::<MAX>(&text[at..offset], number, bom + at));
+                records.push(record::<MAX>(&text[at..offset], number, bom + at, all_ins));
                 start = None;
             }
         } else if start.is_none() {
@@ -180,7 +185,7 @@ fn parse<const MAX: usize>(input: &str) -> Vec<Row> {
     records
 }
 
-fn record<const MAX: usize>(text: &str, line: usize, offset: usize) -> Row {
+fn record<const MAX: usize>(text: &str, line: usize, offset: usize, all_ins: AllIns) -> Row {
     let mut at = Location {
         text,
         first: line,
@@ -203,7 +208,7 @@ fn record<const MAX: usize>(text: &str, line: usize, offset: usize) -> Row {
         }
         let day =
             utc(&header.start_date_utc).ok_or("expected a valid UTC timestamp ending in Z")?;
-        let hand = play::hand(&header, &mut at)?;
+        let hand = play::hand(&header, &mut at, all_ins)?;
         let origin = Origin {
             network_name: header.network_name,
             site_name: header.site_name,
