@@ -7,7 +7,8 @@ pub struct TrainQuote {
     /// Candidate deal visits plus policy scans and rank preparation.
     pub work: u64,
     /// Game, current policy, regrets, sums, path, scratch and report.
-    /// Excludes allocator overhead, ranker temporaries and call frames.
+    /// Includes worker stacks. Excludes allocator and pool overhead,
+    /// ranker temporaries and caller frames.
     pub bytes: usize,
 }
 
@@ -20,14 +21,42 @@ pub struct Trained {
     pub values: [Values; 3],
 }
 
+// Policy rows stay decision-major. Each learned plane groups the same
+// cells by seat and private hand, including both blocked river slots.
+impl Branch {
+    fn index_hands(&mut self, boards: usize, widths: &mut [usize; 3]) {
+        match self {
+            Self::Decision(d) => {
+                // Each width is bounded by the admitted policy's cell count.
+                d.column = widths[d.seat] as u32;
+                widths[d.seat] += boards * d.actions.len();
+                for child in &mut d.children {
+                    child.index_hands(boards, widths);
+                }
+            }
+            Self::River(next) => next.index_hands(48, widths),
+            Self::End { .. } => {}
+        }
+    }
+}
+
 impl Game {
     /// At most 10,000 rounds and 512 million work units, within the
     /// original memory cap and the single-evaluation limit.
     pub fn training_quote(&self, rounds: u32) -> Result<TrainQuote, String> {
+        self.training_quote_with_workers(rounds, 1)
+    }
+
+    /// Quote training and final measurement with one to four workers.
+    pub fn training_quote_with_workers(
+        &self,
+        rounds: u32,
+        workers: usize,
+    ) -> Result<TrainQuote, String> {
         if !(1..=10_000).contains(&rounds) {
             return Err("use 1 to 10000 three-seat rounds".into());
         }
-        let pass = self.plan(&self.tree, None)?.quote;
+        let pass = self.plan(&self.tree, None, workers)?.quote;
         let q = self.quote;
         // One expanded traversal per round and one measurement. Charge
         // a full policy scan per seat, plus initialization and extraction.
@@ -74,12 +103,35 @@ impl Game {
         rounds: u32,
         schedule: Schedule,
         cancel: &AtomicBool,
+        progress: impl FnMut(u32),
+    ) -> Result<Trained, String> {
+        self.train_with_workers(rounds, schedule, 1, cancel, progress)
+    }
+
+    /// As [Self::train], with one to four private-hand workers. A local
+    /// pool serves every seat and the final measurement. Progress runs
+    /// on the caller after all three seats have installed their updates.
+    pub fn train_with_workers(
+        mut self,
+        rounds: u32,
+        schedule: Schedule,
+        workers: usize,
+        cancel: &AtomicBool,
         mut progress: impl FnMut(u32),
     ) -> Result<Trained, String> {
         check(cancel)?;
-        self.training_quote(rounds)?;
+        self.training_quote_with_workers(rounds, workers)?;
+        let mut widths = [0; 3];
+        self.tree.index_hands(1, &mut widths);
+        let mut base = 0;
+        let spans = [0, 1, 2].map(|s| {
+            let start = base;
+            base += widths[s] * self.hands[s].len();
+            start..base
+        });
+        debug_assert_eq!(base, self.quote.policy_bytes / size_of::<f64>());
         let mut profile = self.profile(cancel, |_, p| p.fill(1. / p.len() as f64))?;
-        let mut workspace = Workspace::new(&profile.game, cancel)?;
+        let mut workspace = Workspace::new(&profile.game, workers, cancel)?;
         let zeros = || {
             let mut v = Vec::new();
             v.try_reserve_exact(profile.policy.len())
@@ -93,19 +145,20 @@ impl Game {
         for t in 1..=rounds {
             let (discount, average) = schedule.coefficients(t, rounds)?;
             for seat in 0..3 {
-                let mut update = Update {
-                    regret: &mut regret,
-                    sum: &mut sum,
+                let update = Update {
+                    width: widths[seat],
+                    regret: &mut regret[spans[seat].clone()],
+                    sum: &mut sum[spans[seat].clone()],
                     discount,
                     average,
                 };
-                workspace.seat(&profile, seat, cancel, Some(&mut update))?;
-                profile.install(&regret, Some(seat), &mut line, cancel)?;
+                workspace.seat(&profile, seat, cancel, Some(update))?;
+                profile.install(&regret, &spans, Some(seat), &mut line, cancel)?;
             }
             progress(t);
             check(cancel)?;
         }
-        profile.install(&sum, None, &mut line, cancel)?;
+        profile.install(&sum, &spans, None, &mut line, cancel)?;
         let values = workspace.measure(&profile, cancel)?;
         Ok(Trained {
             profile,
@@ -117,13 +170,27 @@ impl Game {
 }
 
 pub(super) struct Update<'a> {
+    width: usize,
     regret: &'a mut [f64],
     sum: &'a mut [f64],
     discount: Regret<f64>,
     average: f64,
 }
 
-impl Update<'_> {
+impl<'a> Update<'a> {
+    // Give the next contiguous batch exclusive access to both planes.
+    pub(super) fn take(&mut self, hands: usize) -> Self {
+        let cells = hands * self.width;
+        let (regret, tail) = std::mem::take(&mut self.regret).split_at_mut(cells);
+        self.regret = tail;
+        let (sum, tail) = std::mem::take(&mut self.sum).split_at_mut(cells);
+        self.sum = tail;
+        Self {
+            regret,
+            sum,
+            ..*self
+        }
+    }
     // Each public history appears exactly once for this traversing hand.
     pub(super) fn record(
         &mut self,
@@ -154,6 +221,7 @@ impl Profile {
     fn install(
         &mut self,
         source: &[f64],
+        spans: &[std::ops::Range<usize>; 3],
         seat: Option<usize>,
         line: &mut Vec<Step>,
         cancel: &AtomicBool,
@@ -166,14 +234,15 @@ impl Profile {
             }
             let span = d.rows(g, river);
             let cols = d.actions.len();
-            let rows = self.policy[span.clone()].chunks_exact_mut(cols);
-            for ((row, weights), hand) in rows
-                .zip(source[span].chunks_exact(cols))
-                .zip(&g.hands[d.seat])
-            {
+            let rows = self.policy[span].chunks_exact_mut(cols);
+            let plane = &source[spans[d.seat].clone()];
+            let width = plane.len() / g.hands[d.seat].len();
+            let column = d.column as usize + d.board_column(g, river);
+            for ((row, cells), hand) in rows.zip(plane.chunks_exact(width)).zip(&g.hands[d.seat]) {
                 if river.is_some_and(|c| hand.holds(c)) {
                     continue;
                 }
+                let weights = &cells[column..column + cols];
                 let total = weights.iter().map(|x| x.max(0.)).sum::<f64>();
                 if total == 0. {
                     row.fill(1. / cols as f64);
