@@ -1,7 +1,8 @@
 use super::{
     Clock, Payoff, Rake, Tables, Trainer,
+    continuation::Probe,
     forced::settlement,
-    report::{Capture, Reports},
+    report::{self, Output},
 };
 use crate::{
     equity::{
@@ -106,6 +107,32 @@ impl Cells<'_> {
     }
 }
 
+enum Capture<'a> {
+    Street(report::Capture<'a>),
+    Profile(&'a mut Probe, &'a super::Layout, f64),
+    Best(&'a mut Probe),
+}
+
+impl Capture<'_> {
+    fn record(
+        &mut self,
+        id: usize,
+        reach: [&[f32]; 2],
+        policy: &[f32],
+        values: &[f32],
+        board: &super::Board,
+    ) -> Result<(), &'static str> {
+        match self {
+            Self::Street(c) => c.record(id, reach, policy, values, board),
+            Self::Profile(p, layout, mass) if p.node == id => {
+                p.profile(layout, *mass, reach, policy, values)
+            }
+            Self::Best(p) if p.node == id => p.best(values),
+            _ => Ok(()),
+        }
+    }
+}
+
 struct Walk<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> {
     threads: usize,
     hero: usize,
@@ -129,7 +156,7 @@ impl Trainer {
         hero: usize,
         pass: Pass,
         cancel: &AtomicBool,
-        reports: Option<&mut Reports>,
+        reports: Option<&mut Output<'_>>,
     ) -> Result<(f64, f64), &'static str> {
         // Specialize once per pass. Keep cursor lookups and terminal
         // pricing out of the ordinary physical traversal.
@@ -154,7 +181,7 @@ impl Trainer {
         hero: usize,
         pass: Pass,
         cancel: &AtomicBool,
-        reports: Option<&mut Reports>,
+        reports: Option<&mut Output<'_>>,
     ) -> Result<(f64, f64), &'static str> {
         let mut walk = Walk::<SHARED, CASH, PRIZE> {
             threads: self.layout.tree().spot().threads,
@@ -170,11 +197,20 @@ impl Trainer {
             clock: &self.clock,
             cancel,
             visits: 0,
-            capture: reports.map(|reports| Capture {
-                reports,
-                ids: self.layout.starting_nodes(),
-                initial: &self.initial,
-            }),
+            capture: match (reports, pass) {
+                (Some(Output::Street(reports)), Pass::Profile) => {
+                    Some(Capture::Street(report::Capture {
+                        reports,
+                        ids: self.layout.starting_nodes(),
+                        initial: &self.initial,
+                    }))
+                }
+                (Some(Output::Hand(p)), Pass::Profile) if p.player == hero => {
+                    Some(Capture::Profile(p, &self.layout, self.mass))
+                }
+                (Some(Output::Hand(p)), Pass::Best) if p.player == hero => Some(Capture::Best(p)),
+                _ => None,
+            },
         };
         let reach = self.initial.each_ref().map(Vec::as_slice);
         let (out, work) = self.scratch.split_at_mut(reach[hero].len());
@@ -402,6 +438,12 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> Walk<'a, SHARE
                     gain +=
                         self.visit(action.child, board, next, cells, &mut values[span], scratch)?;
                 }
+                // Keep the columns before either the profile mix or the best-response max.
+                if board == Runouts::ROOT
+                    && let Some(c) = &mut self.capture
+                {
+                    c.record(id, reach, policy, values, self.runouts.board(board))?;
+                }
                 match self.pass {
                     Pass::Train(d) => {
                         d.update(own.regret, own.sum, reach[hero], policy, values, out)
@@ -413,14 +455,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> Walk<'a, SHARE
                         values,
                         out,
                     ),
-                    Pass::Profile => {
-                        if board == Runouts::ROOT
-                            && let Some(c) = &mut self.capture
-                        {
-                            c.record(id, reach, policy, values, self.runouts.board(board))?;
-                        }
-                        update::mix(policy, values, out)
-                    }
+                    Pass::Profile => update::mix(policy, values, out),
                     Pass::Best => {
                         out.fill(f32::NEG_INFINITY);
                         for q in values.chunks_exact(n) {

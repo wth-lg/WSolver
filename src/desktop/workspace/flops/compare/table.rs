@@ -7,6 +7,8 @@ use chop_solver::cards::Card;
 use eframe::egui::*;
 use wsolver::{
     Stop,
+    navigation::Method,
+    postflop::sharing::Mode,
     reports::flops::strategy::{Status, Strategy},
 };
 
@@ -43,10 +45,16 @@ fn gap(p: f64) -> String {
 fn missing(status: &Status, stop: Option<Stop>) -> &str {
     match status {
         Status::Blocked => "Blocked by the ranges",
-        Status::Expired => "Report time ran out",
-        Status::Cancelled => "Stopped before this flop",
+        Status::Expired => "Time ran out before measurement",
+        Status::Cancelled => "Comparison stopped",
         Status::Unreached => "Decision never reached",
         Status::MissingEv => "Missing action EV",
+        Status::Failed(reason) if reason.ends_with("bytes, above max_memory_mb") => {
+            "Memory limit. Trim ranges or increase memory in Study, then copy again."
+        }
+        Status::Failed(reason) if reason.contains("MiB budget or node limit") => {
+            "Tree too large. Reduce sizes or ranges in Study, then copy again."
+        }
         Status::Failed(reason) => reason,
         Status::MissedTarget => match stop {
             Some(Stop::Iterations) => "Iteration limit · provisional reach",
@@ -62,12 +70,13 @@ pub(super) fn show(
     r: Rect,
     data: &Data,
     picks: &[usize],
-    decision: &super::Line,
-    results: Option<&mut super::Results>,
+    view: &mut super::View,
     busy: bool,
 ) -> Option<[Card; 3]> {
+    let decision = &view.lines[view.decision];
+    let results = view.result.as_mut().and_then(|s| s.as_mut().ok());
     let state = results.as_deref();
-    let report = state.map(|s| &s.report);
+    let report = state.map(|s| &s.batch.reports[view.decision]);
     let mut focus = state.and_then(|s| s.focus);
     let detail = state.and_then(|s| s.focus.map(|i| &s.groups[i]));
     let grouped = state.filter(|s| !s.groups.is_empty() && detail.is_none());
@@ -174,9 +183,9 @@ pub(super) fn show(
             heading(ui, pos2(start, mid.y), no_mix, 15., GOLD);
         }
     } else {
-        let hint = "Choose a decision, then run the comparison.";
+        let hint = "Run once to compare every decision.";
         heading(ui, mid, hint, 16., MINT);
-        let stop = "Stop after any flop. Open solves the chosen line again in Study.";
+        let stop = "Use Next or ← → to switch. Open solves this line again in Study.";
         label(ui, mid + vec2(390., 0.), stop, 14., TEXT);
     }
     let list = area.with_min_y(total.bottom() + 5.);
@@ -207,10 +216,10 @@ pub(super) fn show(
                     ui.painter().rect_filled(tile, 8, WELL);
                 }
                 let launch = rect(area.right() - 86., y - 16., 74., 32.);
-                if let Some(s) = grouped {
+                if let Some((s, report)) = grouped.zip(report) {
                     let g = &s.groups[i];
                     let line = ui.new_child(UiBuilder::new().id_salt(&g.title).max_rect(tile));
-                    g.labels(ui, pos2(p.x + 6., y), reach, quality, &s.report);
+                    g.labels(ui, pos2(p.x + 6., y), reach, quality, report);
                     if let Some(mean) = &g.mean {
                         mix(ui, y, mean);
                     } else {
@@ -243,7 +252,19 @@ pub(super) fn show(
                     } else {
                         GOLD
                     };
-                    label(ui, pos2(quality, y), gap(m.gap_pct), 14., color);
+                    if let Some(Method::Compact(info)) =
+                        state.and_then(|s| s.batch.runs[index].method)
+                    {
+                        let storage = if info.storage == Mode::Suits {
+                            "Shared suits"
+                        } else {
+                            "No sharing"
+                        };
+                        label(ui, pos2(quality, y - 9.), gap(m.gap_pct), 14., color);
+                        label(ui, pos2(quality, y + 10.), storage, 12., MUTED);
+                    } else {
+                        label(ui, pos2(quality, y), gap(m.gap_pct), 14., color);
+                    }
                     if !busy && button(&line, launch, "Open", None) {
                         open = Some(flop.cards);
                     }
@@ -254,6 +275,12 @@ pub(super) fn show(
                         let text = missing(other, row.measurement.as_ref().map(|m| m.stopped));
                         let cell = rect(start, y - 14., area.right() - start - 97., 28.);
                         fit(&line, cell, text, 14., GOLD);
+                        if let Status::Failed(reason) = other
+                            && reason != text
+                        {
+                            line.interact(cell, line.make_persistent_id("budget"), Sense::hover())
+                                .on_hover_text(reason);
+                        }
                     }
                 }
             }

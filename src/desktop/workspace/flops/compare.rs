@@ -1,4 +1,4 @@
-//! A comparison owns the current decision until Edit picks returns to the catalog.
+//! Edit picks drops the whole batch. Changing decisions only changes the view.
 mod groups;
 mod table;
 
@@ -18,7 +18,7 @@ use std::{
 };
 use wsolver::{
     navigation::{Kind, Next, Tree},
-    reports::flops::strategy::{self, Report},
+    reports::flops::strategy::{self, Batch, Engine},
 };
 
 const SEAT: [&str; 2] = ["OOP", "IP"];
@@ -34,7 +34,7 @@ pub(super) struct View {
 struct Job {
     current: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
-    rx: Receiver<Result<Report, String>>,
+    rx: Receiver<Result<Batch, String>>,
 }
 
 impl Drop for Job {
@@ -44,8 +44,16 @@ impl Drop for Job {
 }
 
 impl Job {
-    fn start(ctx: &Context, data: &Data, picks: &[usize], decision: usize) -> Result<Self, String> {
+    fn start(ctx: &Context, data: &Data, picks: &[usize]) -> Result<Self, String> {
         let tree = data.tree.clone();
+        let limits = data.setup.limits;
+        let engine = match limits.compact {
+            None => Engine::Native,
+            Some(c) => Engine::Compact {
+                method: c.schedule(),
+                sharing: limits.sharing(),
+            },
+        };
         let boards: Vec<_> = picks
             .iter()
             .map(|&i| data.catalog.boards[i].cards)
@@ -61,20 +69,18 @@ impl Job {
         let ctx = ctx.clone();
         thread::Builder::new()
             .spawn(move || {
-                let line: Vec<_> = tree.decisions()[decision]
-                    .line
-                    .iter()
-                    .map(String::as_str)
-                    .collect();
-                let answer =
-                    strategy::compare(tree.spot(), &boards, &line, SECONDS.into(), |step| {
-                        if stop.load(Ordering::Relaxed) {
-                            return false;
-                        }
+                let answer = strategy::compare_all(
+                    tree.spot(),
+                    &boards,
+                    engine,
+                    SECONDS.into(),
+                    &stop,
+                    |step| {
                         current.store(step.completed + 1, Ordering::Relaxed);
                         ctx.request_repaint();
                         true
-                    });
+                    },
+                );
                 let _ = tx.send(answer);
                 ctx.request_repaint();
             })
@@ -82,7 +88,7 @@ impl Job {
         Ok(job)
     }
 
-    fn poll(&self, ctx: &Context, data: &Data, picks: &[usize]) -> Option<Result<Report, String>> {
+    fn poll(&self, ctx: &Context, data: &Data, picks: &[usize]) -> Option<Result<Batch, String>> {
         match self.rx.try_recv() {
             Ok(value) => return Some(value),
             Err(TryRecvError::Disconnected) => {
@@ -115,12 +121,19 @@ impl Job {
                 let done = n.saturating_sub(1) as f32 / total as f32;
                 ui.painter()
                     .rect_filled(bar.with_max_x(bar.left() + bar.width() * done), 3, MINT);
-                let hint = "Stopping lets the current solve finish first.";
+                let (hint, stop_label) = if data.setup.limits.compact.is_some() {
+                    ("Stop now to keep only finished flops.", "Stop comparison")
+                } else {
+                    (
+                        "Stopping lets the current solve finish first.",
+                        "Stop after board",
+                    )
+                };
                 label(ui, r.min + vec2(0., 90.), hint, 14., MUTED);
                 let stop = rect(r.left(), r.bottom() - 36., 170., 36.);
                 if self.stop.load(Ordering::Relaxed) {
                     heading(ui, r.min + vec2(0., 134.), "Stopping…", 16., GOLD);
-                } else if button(ui, stop, "Stop after board", None) {
+                } else if button(ui, stop, stop_label, None) {
                     self.stop.store(true, Ordering::Relaxed);
                 }
             });
@@ -148,7 +161,7 @@ impl View {
                 if a.kind == Kind::Call {
                     a.amount -= paid[d.index][d.player];
                 }
-                let (name, color) = action(&a, c.column);
+                let (name, color) = study_action(&a, c.column);
                 if let Next::Decision(next) = c.next {
                     paid[next] = paid[d.index];
                     paid[next][d.player] = a.amount;
@@ -173,6 +186,13 @@ impl View {
 
 fn decision(ui: &Ui, r: Rect, v: &mut View) {
     let b = hit(ui, r, "comparison line");
+    b.widget_info(|| {
+        WidgetInfo::labeled(
+            Role::Button,
+            b.enabled(),
+            format!("Decision · {}", v.lines[v.decision].title),
+        )
+    });
     ui.painter().rect_filled(r, 8, WELL);
     let hot = b.hovered() || b.has_focus();
     outline(ui, r, 8, if hot { MINT } else { LINE });
@@ -188,15 +208,27 @@ fn decision(ui: &Ui, r: Rect, v: &mut View) {
                     .wrap()
                     .min_size(vec2(r.width(), 34.));
                 if ui.add(option).clicked() {
-                    if !selected {
-                        v.decision = i;
-                        v.result = None;
-                    }
+                    v.decision = i;
                     ui.close();
                 }
             }
         });
     });
+    let shortcut = |key| {
+        ui.is_enabled()
+            && !ui.ctx().text_edit_focused()
+            && !Popup::is_any_open(ui.ctx())
+            && ui.memory(|m| m.top_modal_layer().is_none())
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key))
+    };
+    let n = v.lines.len();
+    let x = r.right() + 8.;
+    if button(ui, rect(x, r.top(), 68., 36.), "Prev", None) || shortcut(Key::ArrowLeft) {
+        v.decision = (v.decision + n - 1) % n;
+    }
+    if button(ui, rect(x + 76., r.top(), 68., 36.), "Next", None) || shortcut(Key::ArrowRight) {
+        v.decision = (v.decision + 1) % n;
+    }
     let line = r.shrink2(vec2(12., 0.)).with_max_x(r.right() - 32.);
     table::fit(ui, line, &v.lines[v.decision].title, 16., TEXT);
     let p = r.right_center() - vec2(18., 0.);
@@ -237,11 +269,12 @@ pub(super) fn show(
         "Shove example"
     };
     let limits = format!(
-        "{source}   ·   {} selected   ·   Target {target}% pot   ·   {} s per flop   ·   {SECONDS} s total",
+        "{source}   ·   {}   ·   {} selected   ·   Target {target}% pot   ·   {} s/flop   ·   {SECONDS} s total",
+        data.method,
         picks.len(),
         data.setup.limits.max_seconds
     );
-    label(ui, p + vec2(0., 29.), limits, 14., MUTED);
+    label(ui, p + vec2(0., 29.), limits, 13., MUTED);
     let end = r.right() - 10.;
     details(ui, rect(end - 362., p.y - 4., 72., 26.), data);
     let edit = rect(end - 278., p.y - 10., 108., 38.);
@@ -261,9 +294,23 @@ pub(super) fn show(
     let top = rect(r.left(), p.y + 50., r.width(), 120.);
     panel(ui, top);
     let q = top.min + vec2(16., 29.);
-    heading(ui, q, "Decision", 15., MUTED);
-    let selector = rect(q.x + 80., q.y - 18., top.width() - 314., 36.);
+    let previous = v.decision;
+    let selector = rect(q.x + 80., q.y - 18., top.width() - 466., 36.);
     decision(ui, selector, v);
+    if previous != v.decision {
+        if let Some(Ok(s)) = &mut v.result {
+            s.regroup(v.decision);
+        }
+        ui.ctx().request_discard("Switch flop decision");
+    }
+    heading(ui, q - vec2(0., 9.), "Decision", 15., MUTED);
+    label(
+        ui,
+        q + vec2(0., 10.),
+        format!("{} of {}", v.decision + 1, v.lines.len()),
+        13.,
+        TEXT,
+    );
     let node = &data.tree.decisions()[v.decision];
     let actor = ["Out of position", "In position"][node.player];
     let seat = pos2(top.right() - 185., q.y);
@@ -273,17 +320,18 @@ pub(super) fn show(
         label(ui, run.left_center(), "Study is busy", 15., GOLD);
     } else if v.job.is_none() && button(ui, run, "Run comparison", Some(MINT)) {
         v.result = None;
-        match Job::start(ui.ctx(), data, picks, v.decision) {
+        match Job::start(ui.ctx(), data, picks) {
             Ok(job) => v.job = Some(job),
             Err(e) => v.result = Some(Err(e)),
         }
         ui.ctx().request_discard("Start comparison");
     }
-    let report = v
+    let batch = v
         .result
         .as_ref()
         .and_then(|res| res.as_ref().ok())
-        .map(|s| &s.report);
+        .map(|s| &s.batch);
+    let report = batch.map(|s| &s.reports[v.decision]);
     let selected = report.map_or_else(
         || {
             picks
@@ -304,22 +352,36 @@ pub(super) fn show(
         let text = value.map_or_else(|| "—".into(), percent);
         heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
-    let note = "Weight = flop chance × reach at this decision. Only complete flops count toward the mix and EV from flop start.";
+    let note = "Chances are shares of all deals. Weight each complete flop by chance × decision reach. EV starts at the flop.";
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
+    if let Some(batch) = batch {
+        let elapsed = batch.seconds;
+        let time = if elapsed < 1. {
+            format!("{:.1} ms", elapsed * 1000.)
+        } else {
+            format!("{elapsed:.2} s")
+        };
+        right(
+            ui,
+            pos2(top.right() - 16., q.y + 69.),
+            format!("Elapsed  ·  {time}"),
+            14.,
+            MINT,
+        );
+    }
     let body = r.with_min_y(top.bottom() + 12.);
-    let results = match &mut v.result {
+    match &mut v.result {
         Some(Err(error)) => {
             panel(ui, body);
             paragraph(ui, body.shrink(22.), error, CORAL);
             return None;
         }
         Some(Ok(s)) => {
-            s.tabs(ui, p + vec2(212., 0.));
-            Some(s)
+            s.tabs(ui, p + vec2(212., 0.), v.decision);
         }
-        None => None,
-    };
-    let cards = table::show(ui, body, data, picks, &v.lines[v.decision], results, busy)?;
+        None => {}
+    }
+    let cards = table::show(ui, body, data, picks, v, busy)?;
     let mut setup = data.setup.clone();
     setup.board = cards.map(card_name).join(" ");
     setup.line = node.line.clone();
