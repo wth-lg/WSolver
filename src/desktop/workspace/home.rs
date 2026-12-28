@@ -26,44 +26,43 @@ impl Desk {
     ) -> Option<&'static library::Lesson> {
         let size = (body.size() - Vec2::splat(2. * gap)).min(vec2(1360., 820.));
         let r = Rect::from_center_size(body.center(), size);
-        let links = r.with_min_y(r.bottom() - (size.y * 0.25).clamp(156., 198.));
-        let top = r.with_max_y(links.top() - (size.y * 0.09).max(54.));
-        let side = top.with_min_x(top.right() - top.width() * 0.33);
-        let study = side.with_min_y(side.bottom() - (side.height() * 0.38).min(192.));
+        let links = r.with_min_y(r.bottom() - (size.y * 0.24).clamp(148., 182.));
+        let top = r.with_max_y(links.top() - 38. - 2. * gap);
+        let side = top.with_min_x(top.right() - top.width() * 0.34);
+        let card = side.with_max_y(side.top() + (side.height() * 0.45).min(208.));
         let busy = matches!(self.state, State::Running { .. });
         let home = &mut self.workspace.home;
         let pin = home
             .pin
             .get_or_insert_with(|| solutions::Shortcut::new(ui.ctx()));
-        let mut tiles = links;
-        let mut choose = false;
-        if pin.visible() {
-            let card = links.with_max_x(links.left() + (links.width() * 0.34).min(420.));
-            tiles = links.with_min_x(card.right() + gap);
-            choose = pin.show(ui, card, busy || self.report.is_some(), &mut self.limits);
-        }
+        let pinned = pin.visible();
+        let choose = pinned && pin.show(ui, card, busy || self.report.is_some(), &mut self.limits);
         let solve = lesson::show(
             ui,
             top.with_max_x(side.left() - gap),
             busy,
             home.launch.take(),
+            !pin.available(),
         );
-        let start = start::links(ui, side.with_max_y(study.top() - gap));
+        let study = if pinned {
+            links.with_max_x(links.left() + side.width())
+        } else {
+            card
+        };
         let resume = current(ui, study, &self.setup, &self.state, home.opened);
-        let explore = shortcuts(
-            ui,
-            links,
-            tiles,
-            &self.state,
-            self.workspace.review.is_some(),
-            home.opened,
-        );
+        let start = start::links(ui, side.with_min_y(card.bottom() + gap));
+        let tiles = if pinned {
+            links.with_min_x(study.right() + gap)
+        } else {
+            links
+        };
+        let explore = shortcuts(ui, links, tiles, self.workspace.review.is_some());
         if choose {
             self.workspace.visit(Page::Library, &mut self.state);
             self.workspace.browsing = false;
             self.workspace.solutions = Some(solutions::View::new(ui.ctx()));
             ui.ctx().request_discard("Choose a saved decision");
-        } else if let Some(page) = explore.or(resume.then_some(Page::Study)) {
+        } else if let Some(page) = explore.or(resume) {
             self.workspace.visit(page, &mut self.state);
             if page == Page::Library {
                 self.workspace.browsing = false;
@@ -100,90 +99,124 @@ impl Desk {
     }
 }
 
-fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State, opened: bool) -> bool {
+fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State, opened: bool) -> Option<Page> {
+    use crate::desktop::model::display_chips;
+    use chop_solver::tree::Kind;
+
     panel(ui, r);
-    let inner = r.shrink((r.height() * 0.13).min(24.));
-    let (title, status, color) = match state {
-        State::Ready(session) => {
-            let title = if session.study.reopened {
-                "Reopened study"
-            } else if opened {
-                "Current study"
-            } else {
-                "Example study"
-            };
-            if session.study.stopped == Stop::Target {
-                (title, "Target met", MINT)
-            } else {
-                (title, "Target missed", GOLD)
-            }
-        }
-        State::Running { input, .. } if **input != *setup => ("Study draft", "Edits pending", GOLD),
-        State::Running { .. } => (
-            if opened {
-                "Current study"
-            } else {
-                "Example study"
-            },
-            "Solving…",
-            MINT,
-        ),
-        State::Editing => ("Study draft", "Unsolved", GOLD),
-        State::Failed(_) => ("Study draft", "Solve failed", CORAL),
-    };
-    let y = inner.top() + 10.;
-    heading(ui, pos2(inner.left(), y), title, 18., TEXT);
-    right(ui, pos2(inner.right(), y), status, 14., color);
-    let action = inner.with_min_y(inner.bottom() - (inner.height() * 0.39).min(44.));
-    let description = if !opened {
-        "See a strategy for a different river.".to_owned()
-    } else if let State::Ready(session) = state {
-        format!(
-            "{}   ·   {} to act",
-            session
-                .study
-                .board
-                .iter()
-                .copied()
-                .map(card_name)
-                .collect::<Vec<_>>()
-                .join(" "),
-            session.current().position
-        )
+    let inner = r.shrink(17.);
+    let active = opened || matches!(state, State::Ready(s) if s.study.reopened);
+    let title = if active {
+        "Current Study"
     } else {
-        match setup.cards() {
-            Ok(cards) => cards
-                .into_iter()
-                .map(card_name)
-                .collect::<Vec<_>>()
-                .join(" "),
-            Err(_) => "Check the board in Study.".to_owned(),
-        }
+        "River example"
     };
-    label(
-        ui,
-        pos2(inner.left(), (y + 10. + action.top()) * 0.5),
-        description,
-        14.,
-        MUTED,
-    );
-    let name = if opened {
+    let open = if active {
         "Resume Study"
     } else {
         "Open example"
     };
-    lesson::choice(ui, action, name, false)
+    let (title, status, color, open) = match state {
+        State::Ready(s) => {
+            let title = if s.study.reopened {
+                "Reopened Study"
+            } else {
+                title
+            };
+            if s.current().hands.is_empty() {
+                (title, "No live hands", GOLD, open)
+            } else if on_target(s) {
+                (title, "Target met", MINT, open)
+            } else {
+                (title, "Ungraded", GOLD, open)
+            }
+        }
+        State::Running { input, .. } if **input != *setup => {
+            ("Study draft", "Edits pending", GOLD, "Continue draft")
+        }
+        State::Running { .. } => (title, "Solving…", MINT, open),
+        State::Editing => ("Study draft", "Unsolved", GOLD, "Continue draft"),
+        State::Failed(_) => ("Study draft", "Solve failed", CORAL, "Check setup"),
+    };
+    let cards = |board: &[chop_solver::cards::Card]| {
+        board
+            .iter()
+            .copied()
+            .map(card_name)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let (line, detail) = if let State::Ready(s) = state {
+        let d = s.current();
+        let price = d.actions.iter().find(|a| a.kind == Kind::Call).map_or_else(
+            || "No bet yet".to_owned(),
+            |a| format!("{} bb to call", display_chips(a.amount)),
+        );
+        let hint = if d.hands.is_empty() {
+            "Choose a reached decision in Study.".to_owned()
+        } else if !on_target(s) {
+            "Target missed. Practice has no grade.".to_owned()
+        } else {
+            format!("Pot {} bb   ·   {price}", display_chips(d.pot))
+        };
+        (
+            format!("{}   ·   {} to act", cards(&s.study.board), d.position),
+            hint,
+        )
+    } else {
+        let hint = match state {
+            State::Editing => "Solve in Study to practice.",
+            State::Failed(_) => "Open Study to review the error.",
+            _ => "Practice unlocks after a solve.",
+        };
+        (
+            setup
+                .cards()
+                .map_or_else(|_| "Check the board in Study.".into(), |b| cards(&b)),
+            hint.into(),
+        )
+    };
+    let actions = inner.with_min_y(inner.bottom() - (r.height() * 0.247).clamp(36., 44.));
+    let y = inner.top() + 10.;
+    heading(ui, pos2(inner.left(), y), title, 18., TEXT);
+    right(ui, pos2(inner.right(), y), status, 14., color);
+    let mid = (y + actions.top()) * 0.5 + 4.;
+    label(ui, pos2(inner.left(), mid - 11.), &line, 14., TEXT);
+    label(ui, pos2(inner.left(), mid + 11.), &detail, 14., MUTED);
+    readout(ui, inner.with_max_y(actions.top()), "Study summary", || {
+        format!("{title}. {status}. {line}. {detail}")
+    });
+    let practice = playable(state);
+    let read = if practice {
+        actions.with_max_x(actions.left() + actions.width() * 0.43)
+    } else {
+        actions
+    };
+    if button(ui, read, open, None) {
+        return Some(Page::Study);
+    }
+    if practice {
+        let name = if active {
+            "Practice this Study"
+        } else {
+            "Practice example"
+        };
+        let b = button_response(ui, actions.with_min_x(read.right() + 8.), name, None);
+        let hint = "Draw a fresh hand at this decision. Hands can repeat.";
+        b.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}. {hint}")));
+        if b.on_hover_text(hint).clicked() {
+            return Some(Page::Practice);
+        }
+    }
+    None
 }
 
-fn shortcuts(
-    ui: &Ui,
-    r: Rect,
-    tiles: Rect,
-    state: &State,
-    resume_review: bool,
-    opened: bool,
-) -> Option<Page> {
-    let practice = playable(state);
+fn on_target(s: &Session) -> bool {
+    s.study.stopped == Stop::Target
+        && s.study.gap <= f64::from(s.study.solved.tree().spot().target_exploitability)
+}
+
+fn shortcuts(ui: &Ui, r: Rect, tiles: Rect, resume_review: bool) -> Option<Page> {
     let pinned = tiles != r;
     let p = ui.painter();
     let y = r.top() - 24.;
@@ -202,26 +235,6 @@ fn shortcuts(
         }
     }
     let links = [
-        (
-            Page::Practice,
-            if pinned {
-                "Study practice"
-            } else {
-                "Practice a hand"
-            },
-            if !practice {
-                "Solve a spot to try a decision here."
-            } else if matches!(state, State::Ready(s) if s.study.stopped != Stop::Target) {
-                "Try this provisional result without a grade."
-            } else {
-                if opened {
-                    "Try a decision from your study."
-                } else {
-                    "Try a decision from the river example."
-                }
-            },
-            MINT,
-        ),
         (
             Page::Library,
             "Open Library",
@@ -270,41 +283,32 @@ fn shortcuts(
             );
         }
         let inner = tile.shrink(pad);
-        let enabled = page != Page::Practice || practice;
-        let link = enabled.then(|| hit(ui, tile, ("home", page)));
-        if let Some(b) = &link {
-            b.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-            if b.hovered() || b.has_focus() {
-                p.rect_filled(tile.shrink(3.), 12, PANEL.lerp_to_gamma(accent, 0.08));
-            }
-            if b.has_focus() {
-                outline(ui, tile.shrink(3.), 12, TEXT);
-            }
-            p.arrow(
-                inner.right_top() + vec2(-19., 18.),
-                vec2(17., 0.),
-                Stroke::new(1.6, MUTED),
-            );
+        let b = hit(ui, tile, ("home", page));
+        b.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}. {hint}")));
+        if b.hovered() || b.has_focus() {
+            p.rect_filled(tile.shrink(3.), 12, PANEL.lerp_to_gamma(accent, 0.08));
         }
-        let color = if enabled { accent } else { MUTED };
+        if b.has_focus() {
+            outline(ui, tile.shrink(3.), 12, TEXT);
+        }
+        p.arrow(
+            inner.right_top() + vec2(-19., 18.),
+            vec2(17., 0.),
+            Stroke::new(1.6, MUTED),
+        );
+        let color = accent;
         let badge = Rect::from_min_size(inner.min, Vec2::splat(36.));
         p.rect_filled(badge, 10, PANEL.lerp_to_gamma(color, 0.12));
         icon(p, badge.center(), page, color);
         let title = inner.top() + inner.height() * 0.5;
-        heading(
-            ui,
-            pos2(inner.left(), title),
-            name,
-            17.,
-            if enabled { TEXT } else { MUTED },
-        );
+        heading(ui, pos2(inner.left(), title), name, 17., TEXT);
         paragraph(
             ui,
             tile.shrink2(vec2(pad, 4.)).with_min_y(title + 17.),
             hint,
             MUTED,
         );
-        if link.is_some_and(|b| b.clicked()) {
+        if b.clicked() {
             return Some(page);
         }
     }

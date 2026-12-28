@@ -29,6 +29,10 @@ impl Shortcut {
         self.pin != Pin::Empty
     }
 
+    pub fn available(&self) -> bool {
+        self.error.is_none() && self.entry.as_ref().is_some_and(|e| e.preview.is_some())
+    }
+
     pub fn poll(&mut self, ui: &mut Ui) -> Option<View> {
         let Some(result) = self.job.as_ref()?.poll(ui.ctx()) else {
             if self.visible() {
@@ -72,7 +76,7 @@ impl Shortcut {
         limits: &mut limits::Panel,
     ) -> bool {
         panel(ui, area);
-        let r = area.shrink(16.);
+        let r = area.shrink(14.);
         let p = r.left_top();
         let preview = self
             .entry
@@ -96,9 +100,24 @@ impl Shortcut {
                 body.with_max_y(body.top() + 26.),
                 RichText::new(&s.name).font(bold(19.)).color(TEXT),
             );
+            let board = s
+                .cards
+                .iter()
+                .copied()
+                .map(chop_solver::cards::card_name)
+                .collect::<Vec<_>>()
+                .join(" ");
+            label(ui, pos2(p.x, body.top() + 36.), &board, 14., TEXT);
+            readout(
+                ui,
+                body.with_min_y(body.top() + 26.)
+                    .with_max_y(body.top() + 46.),
+                "saved board",
+                || card_names(&s.cards),
+            );
             row_label(
                 ui,
-                body.with_min_y(body.top() + 26.),
+                body.with_min_y(body.top() + 46.),
                 RichText::new(&s.decision).size(14.).color(MUTED),
             );
         } else {

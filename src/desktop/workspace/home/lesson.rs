@@ -39,6 +39,7 @@ pub(super) fn show(
     r: Rect,
     busy: bool,
     launch: Option<Topic>,
+    primary: bool,
 ) -> Option<&'static library::Lesson> {
     let p = ui.painter();
     p.rect_filled(r, 18, rgb(19, 38, 46));
@@ -103,7 +104,7 @@ pub(super) fn show(
             )
         });
     }
-    let start = start_button(ui, rect(x, y + height - 44., 170., 44.)) || launch.is_some();
+    let start = start_button(ui, rect(x, y + height - 44., 170., 44.), primary) || launch.is_some();
     let solve = match topic {
         Topic::River => library::first::walkthrough(ui, start, busy, "Start lesson"),
         Topic::Turn | Topic::Flop => quiz(ui, topic, start, busy),
@@ -150,20 +151,21 @@ fn select(ui: &Ui, tabs: Rect) -> Topic {
     selected
 }
 
-fn start_button(ui: &Ui, cta: Rect) -> bool {
+fn start_button(ui: &Ui, cta: Rect, primary: bool) -> bool {
     let p = ui.painter();
-    let action = control(ui, cta, "Start lesson", true);
+    let action = control(ui, cta, "Start lesson", primary);
+    let ink = if primary { INK } else { TEXT };
     heading(
         ui,
         cta.left_center() + vec2(20., 0.),
         "Start lesson",
         16.,
-        INK,
+        ink,
     );
     p.arrow(
         cta.right_center() - vec2(40., 0.),
         vec2(19., 0.),
-        Stroke::new(2., INK),
+        Stroke::new(2., ink),
     );
     action
 }
