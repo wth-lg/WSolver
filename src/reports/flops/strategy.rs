@@ -3,6 +3,7 @@
 
 pub mod archive;
 pub mod drill;
+pub mod resume;
 
 use super::Flop;
 use crate::{
@@ -157,7 +158,7 @@ pub struct BoardRun {
     pub cards: [Card; 3],
     /// Actual method and storage, absent when no solution was returned.
     pub method: Option<crate::navigation::Method>,
-    /// Wall time including setup and extracting all decision summaries.
+    /// Wall time for the retained attempt. One-shot comparisons also include projection.
     pub seconds: f64,
 }
 
@@ -167,7 +168,7 @@ pub struct Batch {
     pub reports: Vec<Report>,
     /// One entry per requested flop, aligned with the rows of every report.
     pub runs: Vec<BoardRun>,
-    /// Total wall time, including the physical flop catalog.
+    /// Total comparison time. For checkpoints see [resume::Session::run].
     pub seconds: f64,
 }
 
@@ -217,17 +218,7 @@ enum Source<'a> {
     Cached(archive::Reader<'a>),
 }
 
-fn run(
-    template: &Spot,
-    boards: &[[Card; 3]],
-    request: Request<'_>,
-    mut source: Source<'_>,
-    max_seconds: f64,
-    cancel: &AtomicBool,
-    mut proceed: impl FnMut(Progress) -> bool,
-) -> Result<Batch, String> {
-    let start = Instant::now();
-    let remaining = || max_seconds - start.elapsed().as_secs_f64();
+fn selection(boards: &[[Card; 3]]) -> Result<Vec<[Card; 3]>, String> {
     if !(1..=MAX_BOARDS).contains(&boards.len()) {
         return Err(format!("Choose 1 to {MAX_BOARDS} physical flops."));
     }
@@ -240,6 +231,21 @@ fn run(
         }
         selected.push(cards);
     }
+    Ok(selected)
+}
+
+fn run(
+    template: &Spot,
+    boards: &[[Card; 3]],
+    request: Request<'_>,
+    mut source: Source<'_>,
+    max_seconds: f64,
+    cancel: &AtomicBool,
+    mut proceed: impl FnMut(Progress) -> bool,
+) -> Result<Batch, String> {
+    let start = Instant::now();
+    let remaining = || max_seconds - start.elapsed().as_secs_f64();
+    let selected = selection(boards)?;
     let (line, mut practice) = match request {
         Request::One(keys) => (Some(keys), None),
         Request::All => (None, None),
