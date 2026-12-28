@@ -2,6 +2,9 @@
 //! heuristics. They do not provide confidence intervals after selection,
 //! bounds on training error, or claims about other betting trees.
 
+mod round;
+pub use round::{Answer, Drill, Prompt};
+
 use super::chart::{Chart, Prices};
 use crate::table::Action;
 

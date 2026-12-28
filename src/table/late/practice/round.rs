@@ -1,0 +1,199 @@
+//! Short, deliberately varied study rounds. The distribution of questions
+//! is different from the frequency of these hands at the poker table.
+
+use super::{Exercise, Prices};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+const LENGTH: usize = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Prompt {
+    pub node: usize,
+    pub actor: usize,
+    pub class: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Answer {
+    pub exercise: Exercise,
+    /// Column chosen in the original chart's action order.
+    pub picked: usize,
+}
+
+impl Answer {
+    pub fn matched(self) -> bool {
+        self.picked == self.exercise.column
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Item {
+    exercise: Exercise,
+    columns: usize,
+}
+
+pub struct Drill {
+    bank: Vec<Item>,
+    recent: Vec<usize>,
+    round: Vec<Item>,
+    cursor: usize,
+    answers: Vec<Answer>,
+}
+
+impl Prices {
+    /// Build a six-hand round from [Prices::practice]. A shuffle key
+    /// reproduces the same questions within a build, independent of workers.
+    pub fn drill(&self, confirmation: &Self, key: u64) -> Result<Drill, &'static str> {
+        let bank = self
+            .practice(confirmation)?
+            .into_iter()
+            .map(|exercise| Item {
+                columns: self.chart(exercise.node).unwrap().actions.len(),
+                exercise,
+            })
+            .collect();
+        let mut drill = Drill {
+            bank,
+            recent: vec![],
+            round: vec![],
+            cursor: 0,
+            answers: Vec::with_capacity(LENGTH),
+        };
+        drill.deal(key)?;
+        Ok(drill)
+    }
+}
+
+impl Drill {
+    /// Number of questions, including those already answered. A retry
+    /// includes only the mistakes from the just-completed attempt.
+    pub fn count(&self) -> usize {
+        self.round.len()
+    }
+    pub fn pool_size(&self) -> usize {
+        self.bank.len()
+    }
+    /// Zero-based question position. Equal to [Self::count] at the end.
+    pub fn position(&self) -> usize {
+        self.cursor
+    }
+    pub fn current(&self) -> Option<Prompt> {
+        let e = self.round.get(self.cursor)?.exercise;
+        Some(Prompt {
+            node: e.node,
+            actor: e.actor,
+            class: e.class,
+        })
+    }
+    /// Contains the current question only after an accepted answer.
+    pub fn answers(&self) -> &[Answer] {
+        &self.answers
+    }
+    pub fn feedback(&self) -> Option<Answer> {
+        self.answers.get(self.cursor).copied()
+    }
+    pub fn score(&self) -> usize {
+        self.answers.iter().filter(|x| x.matched()).count()
+    }
+
+    /// Commit once. Invalid columns, double submissions and late
+    /// submissions do not affect progress.
+    pub fn answer(&mut self, picked: usize) -> bool {
+        let Some(item) = self.round.get(self.cursor) else {
+            return false;
+        };
+        if picked >= item.columns || self.feedback().is_some() {
+            return false;
+        }
+        self.answers.push(Answer {
+            exercise: item.exercise,
+            picked,
+        });
+        true
+    }
+
+    pub fn advance(&mut self) -> bool {
+        if self.feedback().is_none() {
+            return false;
+        }
+        self.cursor += 1;
+        true
+    }
+
+    pub fn retry_misses(&mut self) -> bool {
+        if self.current().is_some() || self.score() == self.count() {
+            return false;
+        }
+        self.round = self
+            .round
+            .iter()
+            .zip(&self.answers)
+            .filter_map(|(&item, a)| (!a.matched()).then_some(item))
+            .collect();
+        self.cursor = 0;
+        self.answers.clear();
+        true
+    }
+
+    /// Start a fresh six, avoiding all six previous classes even after
+    /// retrying a smaller set. An unsuccessful request leaves the round intact.
+    pub fn deal(&mut self, key: u64) -> Result<(), &'static str> {
+        if self.current().is_some() {
+            return Err("Finish the current round first.");
+        }
+        let mut pool = self
+            .bank
+            .iter()
+            .filter(|x| !self.recent.contains(&x.exercise.class))
+            .copied()
+            .collect::<Vec<_>>();
+        // Bound work even on tiny or skewed practice pools. Order candidates
+        // by the shuffle key, then enforce four different lines, three types
+        // of move, and exactly two questions for each of the three seats.
+        for attempt in 0..16 {
+            pool.sort_by_cached_key(|x| {
+                let mut h = DefaultHasher::new();
+                (key, attempt, x.exercise.node, x.exercise.class).hash(&mut h);
+                h.finish()
+            });
+            let mut chosen = Vec::<Item>::with_capacity(LENGTH);
+            let mut lines = Vec::new();
+            let mut moves = Vec::new();
+            for &item in &pool {
+                let e = item.exercise;
+                if chosen.iter().any(|x| x.exercise.class == e.class)
+                    || chosen
+                        .iter()
+                        .filter(|x| x.exercise.actor == e.actor)
+                        .count()
+                        >= 2
+                    || chosen
+                        .iter()
+                        .filter(|x| x.exercise.action == e.action)
+                        .count()
+                        >= 3
+                {
+                    continue;
+                }
+                chosen.push(item);
+                if !lines.contains(&e.node) {
+                    lines.push(e.node);
+                }
+                if !moves.contains(&e.action) {
+                    moves.push(e.action);
+                }
+                if chosen.len() == LENGTH {
+                    break;
+                }
+            }
+            if chosen.len() == LENGTH && lines.len() >= 4 && moves.len() >= 3 {
+                self.recent = chosen.iter().map(|x| x.exercise.class).collect();
+                self.round = chosen;
+                self.answers.clear();
+                self.cursor = 0;
+                return Ok(());
+            }
+        }
+        Err("Too few distinct hands for a varied round. Keep exploring the charts.")
+    }
+}
