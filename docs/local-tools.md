@@ -16,8 +16,9 @@ In **Count outs**, choose **4 outs**. Any six wins on the river.
   leaves Study alone. **Edit in Study** replaces the current spot and any
   unsaved edits. Return via **Home → Continue draft** to
   [set the board, ranges and sizes](#set-up-a-different-spot) and **Solve spot**.
-- **Guides & spots → Saved spots** lists [setups](#save-a-decision-facing-a-raise)
-  that run a new solve when opened. **Saved solutions** lets you
+- **Guides & spots → Saved spots** lists [setups](#save-a-decision-facing-a-raise).
+  Opening one starts a fresh solve under ordinary limits. To reuse just
+  the sizes, [save a betting plan](#save-a-betting-plan). **Saved solutions** lets you
   [reopen a result](#reopen-a-saved-solution) without solving.
 - **Browse drills → Practice a decision → Drill** lets you
   [start a set](#practice-a-decision). For a favorite, choose **Pin for practice**
@@ -48,10 +49,15 @@ have three kings or be bluffing.
    on **Price the call**. The opponent bets 10 bb into 10 bb.
 2. A call costs 10 bb and makes a 30 bb pot. From **1 in 4**, press
    **Tab** once and **Space** to choose **1 in 3**. Read the feedback.
-3. Press **Return** on **How to read Study**, then on **Solve in Study**.
-   This replaces your current setup. To leave the dialog instead,
-   press **Esc** to return to **Start lesson**.
-4. Once Study opens, Tab to **Practice** and press **Return**. Choose
+3. Press **Return** on **Try a new bet**. Choose **Fold** or **Call 20 bb**.
+   With one bluff per two bets for value, you win a third of the time.
+   You need 20 ÷ 50 = 40%. Calling loses 3.33 bb on average. Press
+   **Return** on **Finish lesson** to leave without solving.
+4. To continue from the answer, Tab to **How to read Study** and press
+   **Return**, then **Return** on **Solve in Study**. Focus starts on
+   **Cancel**. Tab to **Replace Study** and press **Return** to solve
+   the original 10 bb bet. This discards unsaved edits and ends live training.
+5. Once Study opens, Tab to **Practice** and press **Return**. Choose
    **1** for Fold or **2** for Call 10. Press **R** for **Answer details**.
    **Esc** returns focus to **Review this answer**. Tab to **Next hand**
    and press **Space**, or Tab to **Study** and press **Return**.
@@ -224,7 +230,7 @@ Ordinary solves and reopened solutions start in **Grid**.
 
 ### Choose a hand and read the gap
 
-After **Solve in Study** in the [queens lesson](#take-the-lesson-by-keyboard),
+After **Replace Study** in the [queens lesson](#take-the-lesson-by-keyboard),
 you’re in position facing **OOP Bet 10**.
 
 1. Click **Target met** or Tab to **Solve details** and press **Return**.
@@ -315,7 +321,7 @@ no more betting. When bets remain, use action EV to compare choices.
 
 ### Preview a class
 
-Follow [Catch a bluff](../README.md#mac-quick-start) through **Solve in Study**.
+Follow [Catch a bluff](../README.md#mac-quick-start) through **Replace Study**.
 Stay at **OOP Bet 10**. Choose **What if?**. For bigger controls in this
 exercise, choose **Larger text**. **Normal text** restores the original size.
 Choose **Class → Fold only → Preview mix**. All six pairs of queens now
@@ -352,7 +358,7 @@ A different setup or changed live hands can prevent reopening.
 
 ### Try a different move
 
-1. Follow [Catch a bluff](../README.md#mac-quick-start) through **Solve in
+1. Follow [Catch a bluff](../README.md#mac-quick-start) through **Replace
    Study**. Keep the queen of diamonds and queen of clubs (`QdQc`). Choose
    **Explain hand → Best response**. Look at **Usual EV** and **Best later**.
    Both assume the move in that row. The second lets you change later
@@ -533,7 +539,7 @@ Use [Retry](#retry-a-practice-mistake) on this decision or
 ### Drill a saved decision
 
 1. Follow the [queens lesson](../README.md#mac-quick-start) through
-   **Solve in Study**. On **OOP Bet 10**, choose **Save spot**.
+   **Replace Study**. On **OOP Bet 10**, choose **Save spot**.
    Name it `Queens river`, tick
    **Include solved results** and choose **Save solution**.
 2. In **Library → Saved solutions**, choose **Pin for practice** beside
@@ -1175,15 +1181,24 @@ file. A `Raise` amount is the extra payment. Here the button posts $0.05
 and adds $0.25 to reach $0.30. Antes, extra drops, cashouts, short
 blind posts and side pots are unsupported.
 
-- Mac Review accepts all-ins only when **two players were dealt in**.
-  Folding down to two players doesn’t qualify. Heads-up, posting a
-  full blind may use that player’s last chips.
+- With two players dealt in, a full blind can use a player’s last chips.
+  At a larger table, an all-in needs a street that **began** with just
+  two players left, both with chips and equal contributions so far.
+  A third player folding on that street comes too late.
 - To **Grade decision**, pick a postflop street that **started** with
   just you and one opponent. If the third player folds on the flop,
   try the turn. You need your dealt cards and must supply both ranges
   as of the street’s start. Review never infers them. In hands dealt
   to more than two players, grading stops at a wager that reaches or
   exceeds the smaller starting stack for that street.
+
+For example, six players were dealt in at $0.50/$1 and two reach the
+river with $14 in the pot. One bets $10 and the other calls with their
+last $3. Choose **River** and use **Step forward** to follow the money.
+The pot reaches 27 bb. **Returned +7 bb** leaves $20 before rake.
+This finish is replay only. You can still grade an eligible earlier
+decision. For a short call that creates a side pot, try
+[Train turn](#train-a-three-way-turn).
 
 Hover over a row for the full network, site and game number. Together
 they identify a hand. Case and leading zeros count. Drop the file again
@@ -1198,13 +1213,13 @@ Choose **Keep current list** to cancel. To return after quitting, choose
 [unencrypted local copy](#save-a-week-in-review) includes the full list
 and your notes. Grades and queues stay in memory.
 
-Older copies marked **OHH · 2 seats only** keep the original reader even
-after edits and saving again. This keeps notes and selection on the
-same hands when an earlier record with the same ID would now qualify.
-You can’t append a fresh import to that list. To use the new rules,
-save any edits first, import the original file and choose **Replace… →
-Replace list** or **Keep current list** to cancel. Saved copies stay on
-this Mac. Older builds may reject newer copies.
+**OHH · 2 seats only** copies accept only heads-up hands. **OHH · older
+rules** copies allow larger tables but require two dealt players for
+all-ins. Editing and saving again keeps those rules so a newly eligible
+hand with the same ID can’t take another hand’s notes or bookmark.
+You can’t append a new import to either list. Save your edits, import
+the original file and choose **Replace… → Replace list** to use today’s
+rules, or **Keep current list** to cancel. Older builds may reject newer copies.
 
 ## Combine hand histories
 
@@ -1330,7 +1345,8 @@ untrained play. **Back to Review** leaves Study unchanged.
 
 ### Study this flop
 
-After [pricing the queens call](#price-a-preflop-decision), choose
+Start with a hand dealt heads-up. After
+[pricing the queens call](#price-a-preflop-decision), choose
 **Study this flop**. On `Qs 7h 3s` the pot is $0.60 (6 bb) with 97 bb
 effective. With `*` on each side, 1,176 hands per player remain after
 card removal. You act first as the big blind. The model estimates that
@@ -1894,9 +1910,51 @@ all-in over equal pot fractions. For raises, `3` or `3x` triples the
 opponent’s total, `27bb` sets your total and `40%` uses the pot after calling.
 Sizes reaching the threshold (95% of chips behind by default) become all-ins.
 Study and Practice allow **up to five actions per decision**. For example,
-enter `25,50,75,100` under **Bets** with **All-in** off for four bets
+enter `25,50,75,100` under **Bets** with **Add shove off** for four bets
 plus a check. Facing a bet, fold and call leave room for three raise
 sizes. An extra all-in uses one of the available choices.
+
+### Save a betting plan
+
+Try a raise before you solve. In **Study**, choose **Show setup** if
+needed. Enter `Qs 9h 4d`, a 12 bb pot, 36 bb behind,
+`AsAd` out of position (OOP) and `KcKd` in
+position (IP). Open **Advanced sizes**. Set the raise cap to 1, conversion
+to 95% and **Add shove off** for both seats on every street.
+
+| Street | OOP bets | IP bets | IP raises |
+| --- | --- | --- | --- |
+| Flop | 50% | 4bb | 50% |
+| Turn | blank | 12.5% | blank |
+| River | 10% | blank | blank |
+
+1. Clear the fields marked blank and all OOP raises. Choose **Betting plans**,
+   name it `Flop pressure` and choose **Save plan → Back to sizes**.
+2. Choose **Preview line → Bet to 6 → Raise to 18**. The raise adds
+   half the 24 bb pot after matching. **Call to 18** costs just 12 more
+   because you already paid 6. Follow the call and **Check**. IP can bet
+   6 into 48. These are legal amounts. A solve tells you how often play
+   reaches the line. Press **Esc** and **Cancel** to leave the setup alone.
+3. Add `2c` to the board. Open **Advanced sizes → Betting plans**, select
+   `Flop pressure` and check the highlighted streets, cap and conversion.
+   **Use plan** fills the draft. Preview **Check** again. IP can now bet
+   1.5 into the starting pot of 12. Only **Apply** changes Study. Changed
+   rules reset the line, clear the current result and end live training.
+
+The saved plan keeps its original flop rules. A river-only plan can’t
+fill a missing turn. Leaving both bet lists blank with shoves off
+sets a street to check through. Save up to 16 plans on this Mac.
+Use a new name for a variation. **Delete…** asks you to confirm the name.
+
+**Betting plans** keeps just the rules. To reuse cards, pot, stacks,
+ranges and solver settings too, [save the setup](#save-a-decision-facing-a-raise).
+Opening a saved setup as a template starts a fresh solve and replaces Study.
+
+**Preview line** uses Standard · f32. Reduced · i16 shows opening amounts
+only. **Add shove** adds a choice. Conversion can turn an existing bet
+into a shove even with that option off. For example, start the flop
+above with 24.25 bb behind. After the same raise and call, 6.25 remains.
+The turn bet of 6 becomes 6.25 at 95% and stays 6 at 100%.
 
 ## Choose a Study solver
 
@@ -1995,16 +2053,29 @@ Choose **Restore 8 threads** or **Back to settings → Undo threads** to
 undo the change. **Esc** discards the whole draft. To use four threads,
 choose **Apply → Solve spot** or **Start live**.
 
+On a Mac with at least 16 available workers, some large **Keep separate**
+Stock flops offer **Use 16 threads** from 8. Both thread counts must
+fit the current budget for solving and live training. Compare the
+estimates before applying. More threads use more CPU and memory.
+
 ### Review a wide flop
 
-For an unlocked cash flop on Mac, open **Study → Solve settings →
-Compact solver → Stock → Keep separate → Estimate**. Use at most 16
-threads. If the physical `f32` estimate **including reports** exceeds
-2,048 MiB but fits 6,144 MiB, choose **Review wide solve**. Above that,
-remove sizes or narrow the ranges. A smaller job uses ordinary limits.
+To check a large flop without starting it, open **Study** and show the
+setup. Try `2c 7d 9h`, pot `5`, stack `97.5`, 16 threads and a 0.1% target.
+For both seats use **Paint range → All hands → Apply**. In **Advanced sizes**,
+set **Bets** to `33,75` for both players on all three streets. Clear raises,
+set the cap to 0, leave **Add shove off** and conversion at 95%, then **Apply**.
 
-1. Check your ranges in Study. Review the board, stacks, sizes, target
-   and iteration limit. **Back to estimate** leaves the result alone.
+Choose **Solve settings → Compact solver → Stock → Keep separate →
+Estimate**. The example needs 7,452 MiB for training and **7,454 MiB**
+including reports. You can stop here. **Review wide solve** is for an
+unlocked physical `f32` cash flop with up to 16 threads when the estimate
+with reports exceeds 2,048 MiB and fits **8,192 MiB**. Above that, remove
+sizes or narrow the ranges. Smaller jobs use ordinary limits.
+
+1. Check your ranges in Study. Choose **Review wide solve** and verify
+   the board, stacks, sizes, target and iteration limit.
+   **Back to estimate** leaves the result alone.
 2. **Run wide once** grants the rounded-up MiB estimate for up to
    240 seconds. Starting replaces the result and ends its drill even
    if you cancel. Ordinary limits stay unchanged. Leave room for the
@@ -2072,8 +2143,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.30 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.31 elsewhere and use the original app to
+resume 0.31 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.32 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2158,6 +2229,12 @@ both checks. Choose **Line report → 9h → Show report**. Switch from
 **Range** to **This hand** for `Kh Qd`. **Change cards** keeps the
 current card and lets you pick up to three others. **Back to line**
 restores the hand and prices.
+
+For the whole grid, choose **All 49 turns** or **All 48 rivers**, or
+press **A**. A river grid keeps the turn fixed. Press **H** to switch
+between **Range** and **This hand**, and **M** to cycle moves. **High**
+and **Low** pick the highest and lowest measured rates for that move.
+Select a dash to see why a rate is missing.
 
 Use an unlocked live Compact cash game without rake. Deal a turn or
 river and stop at a decision. Only the last card changes. The report
@@ -2264,6 +2341,40 @@ start, calling averages −3 bb and folding −6 bb. Choose **Change river**
 and pick `Qh`. That card rules out Seat 1’s `Qh Qd`, so calling now
 earns 10 bb. **Back to solver** returns to your editable game. The
 [Rust API](#price-and-train-three-seat-turns) supports other strategies.
+
+### Train a three-way turn
+
+1. Choose **Tools → Three-way → Train turn → Load turn example**.
+   Keep **Stock** and **32 rounds**, then **Start training**. On
+   `Qs 8s 4d 2c`, the pot holds 10 bb. Seats 1, 2 and 3 have 11, 2 and
+   11 bb left. The example allows bets and calls without raises or rake.
+2. Choose **Bet 5 → Call 2 → Call 5**. Seat 2 is all-in. All three
+   players can win the main pot of 16 bb. Only seats 1 and 3 can win
+   the extra 6 bb in the side pot.
+3. Pick the jack of spades, then **Bet 6 → Hand detail**. Seat 3 has
+   `AdAc`. Folding costs the 5 bb already paid. Calling wins the 18 bb
+   side pot after paying 11 bb in total. The two net values are **−5 bb**
+   and **+7 bb**. Seat 2 wins the main pot with a set or a flush.
+4. Choose **Fold**. Of the 28 bb shown in **Gross pot**, seat 1 gets
+   6 bb back uncalled. The matched pots stay at 16 and 6. Choose
+   **Back → Call 6** to see the side pot grow to 18.
+5. Try **Turn start → Bet 5 → Fold → Call 5**. Pick the same jack and
+   choose **Bet 6 → Hand detail**. Seat 2 folded, so the aces can win
+   all 32 bb. Calling now earns **+21 bb** after payments.
+
+**Hand detail** compares moves for one hand with later play held fixed.
+Net EV counts payments and uncalled refunds from the turn start.
+Choosing a move follows the whole range. Check **Line from turn start**
+to see how rarely the strategy takes this path.
+
+**Gain (bb)** asks how much a seat could improve by changing its entire
+strategy against the other two fixed strategies. Check all three gains.
+This fixed-round exercise gives no guarantee of equilibrium. For a
+single-pot refund in a recorded hand, see [Review](#grade-an-open-hand-history).
+
+To try your own ranges, choose **Edit turn**. Use one or two bet sizes
+per street. All three seats must start eligible for the whole pot.
+**Back to solver** keeps your original report.
 
 ## Face an Omaha shove
 
@@ -2657,6 +2768,20 @@ strategy for the allowed actions. With three or more seats, gains are
 diagnostics without a general convergence guarantee. See the
 [table limits](#settle-a-preflop-table) before widening ranges.
 
+### Folded cards
+
+At the start of **Tools → Table**, choose **Folded cards**. From a
+later decision, choose **Edit setup** first. You have `Qc Qd` on
+`As 9h 7h`. The button bets 3 bb into 5.5 bb. Choose **Call** or
+**Fold** twice to see both answers.
+
+The first player folded before the flop. When they fold `Kc Jc` more
+often, the missing king of clubs makes the button’s top pair less likely.
+Calling beats folding by **4.287 bb**. When they fold `Kd Jd` more often,
+the jack of diamonds blocks a draw instead. Calling costs **0.375 bb**
+relative to folding. The example fixes the ranges and actions and checks
+down after a call. **Back to Table** restores your setup.
+
 ## Compare several flops
 
 Choose **Tools → Table → Several flops**. Only the listed flops shape
@@ -2955,7 +3080,7 @@ the [Hold’em prize APIs](#price-holdem-for-prizes).
 
 ### Fund a Study spot
 
-1. In [Catch a bluff](#take-the-lesson-by-keyboard), choose **Solve in Study**.
+1. In [Catch a bluff](#take-the-lesson-by-keyboard), choose **Solve in Study → Replace Study**.
    Open **Tools → Tournament ICM → Hold’em → From Study**.
    Keep the **Catch a bluff ledger**. At one tick per bb, **Pre-hand stacks**
    `35,40,20` and **Paid into pot** `5,5,0` fund 10 bb. OOP and IP have
@@ -3109,20 +3234,12 @@ errors. Hand amounts are in cents. The `review` decisions use big blinds
 (bb). In [the all-in sample](../examples/all-in.txt), hand 202
 returns $5 to Ash, shown as a payment of `-500`. Side pots are unsupported.
 
-For OHH, all three commands accept 2–10 dealt players under the
-[table and blind rules](#grade-an-open-hand-history). All-ins in
-**session**, Mac Review and English histories require two dealt players.
-OHH **replay** and **analyze** also accept a single-pot all-in after a
-larger table starts a street with just two players left, both with
-chips and equal prior contributions. A fold on that street comes too
-late. A short call must use the caller’s last chips. WSolver returns
-the unmatched amount and deals any remaining cards without betting.
-
-For example, a six-player OHH hand reaches the river heads-up with equal
-contributions. One player bets $10 and the other calls all-in for $3.
-Replay returns $7 to the bettor. **Analyze** can still grade eligible
-earlier choices. The all-in gets no grade and **session** rejects
-the hand.
+For OHH, **replay**, **analyze** and **session** accept 2–10 dealt players
+under the same [single-pot rules as a fresh Mac import](#grade-an-open-hand-history).
+A short call must use the caller’s last chips. Replay returns any excess
+and runs out the board. In a hand dealt to more than two players, select
+an eligible earlier decision for analysis. The all-in finish has no grade.
+English histories still require two dealt players for all-ins.
 
 When all remaining players show their cards, WSolver checks the single
 pot against the final board. Replay rejects an award to a weaker hand.

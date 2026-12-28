@@ -22,6 +22,13 @@ const PREP_WORK: u64 = 10_000_000;
 const TRAIN_WORK: u64 = 200_000_000;
 const TURN_WORK: u64 = 500_000_000;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    Demo,
+    Aces,
+    Editor,
+}
+
 #[derive(Clone)]
 pub(super) struct Spot {
     pub opening: Option<super::blinds::Opening>,
@@ -35,7 +42,7 @@ pub(super) struct Spot {
     pub rounds: u32,
     pub target: f64,
     pub threads: usize,
-    pub custom: bool,
+    pub origin: Origin,
     pub extended: bool,
     pub tournament: Option<Tournament>,
     pub blocked: [Vec<bool>; 2],
@@ -105,7 +112,7 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 opening: None,
-                custom: false,
+                origin: Origin::Demo,
                 extended: false,
                 tournament: None,
                 blocked: Default::default(),
@@ -127,7 +134,7 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 opening: None,
-                custom: false,
+                origin: Origin::Demo,
                 extended: false,
                 tournament: None,
                 blocked: Default::default(),
@@ -148,12 +155,29 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 opening: None,
-                custom: false,
+                origin: Origin::Demo,
                 extended: false,
                 tournament: None,
                 blocked: Default::default(),
             },
         }
+    }
+
+    pub fn aces() -> Self {
+        let mut spot = Self::new(Street::River);
+        spot.origin = Origin::Aces;
+        spot.title = "Ace blockers";
+        spot.lesson = "Check, bet 50, then compare calls.".into();
+        spot.game.pot = 100;
+        spot.game.stacks = [300; 2];
+        spot.game.river = round(0, 50, 0);
+        spot.board = "Ks8s4s2d7c".into();
+        spot.hands = ["AsQhKd9c,AhQhKd9c", "AsQsQd6d,JsTsJd6c:0.1,QcJh6h3d:0.1"].map(String::from);
+        spot.blocked = [vec![false; 2], vec![false; 3]];
+        spot.sizes = "Only IP can bet half the pot. No raises.".into();
+        spot.rounds = 256;
+        spot.threads = 1;
+        spot
     }
 
     pub fn tournament(example: Tournament) -> Self {

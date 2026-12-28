@@ -15,6 +15,19 @@ asks whether changing that weight as the solver learns saves time.
 [Compare Stock and DCFR+ on twelve Ready cash games](cash-methods.md)
 to see how the board and the pot changed which method finished sooner.
 
+## Why Compact still has nine methods
+
+Try **Stock** and **DCFR+** in [Compare methods](local-tools.md#compare-training-methods).
+Keep the same ranges, sizes, workers and gap target. Count missed deadlines
+too. DCFR+ beat Stock on six of eight flops by median time ratio, yet
+ran out of time once on a dry ace-high board.
+
+[Two CPU experiments](cfr-screen.md) tested possible additions. Keeping more
+negative regret after round 50 beat Stock on four of those eight flops.
+Linear CFR reached the target on all four deals in its own test. On the
+two flops it needed 270 rounds each, against Stock’s 120 and 150.
+Both variants stayed experimental.
+
 ## What a small gap tells you
 
 [Andrew Kuznetsov's poker-ai.org article](https://poker-ai.org/how-cfr-shapes-the-future-of-online-poker-ai/)
