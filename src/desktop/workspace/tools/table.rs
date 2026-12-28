@@ -1,3 +1,4 @@
+mod folded;
 mod play;
 mod prizes;
 mod sampled;
@@ -33,6 +34,7 @@ pub(super) struct Table {
     explorer: streets::Panel,
     flops: Option<Box<streets::Panel>>,
     cash: Option<Box<streets::Panel>>,
+    folded: Option<Screen<folded::Lesson>>,
     mode: Mode,
     editing: bool,
 }
@@ -60,6 +62,9 @@ enum Screen<T> {
 impl Drop for Table {
     fn drop(&mut self) {
         self.screen.stop();
+        if let Some(screen) = &self.folded {
+            screen.stop();
+        }
         self.explorer.stop();
         for panel in self.flops.iter().chain(&self.cash) {
             panel.stop();
@@ -69,7 +74,11 @@ impl Drop for Table {
 
 impl Table {
     pub(super) fn caption(&self) -> &'static str {
-        if self.mode == Mode::Cash && self.cash.as_ref().is_some_and(|p| p.challenge.is_some()) {
+        if self.folded.is_some() {
+            "Six-seat lesson   ·   No rake"
+        } else if self.mode == Mode::Cash
+            && self.cash.as_ref().is_some_and(|p| p.challenge.is_some())
+        {
             "Full deck   ·   No rake"
         } else if matches!(self.mode, Mode::Streets | Mode::Flops | Mode::Cash) {
             "Selected boards   ·   No rake"
@@ -178,6 +187,17 @@ impl Table {
         let area = body.with_min_y(row.bottom() + gap);
         let end = row.with_min_x(row.right() - 124.);
 
+        if visit.is_none()
+            && let Some(screen) = &mut self.folded
+        {
+            if folded::show(ui, row, area, gap, screen) {
+                screen.stop();
+                self.folded = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(folded::OPEN)));
+                ui.ctx().request_discard("Return to Table");
+            }
+            return;
+        }
         if visit.is_some() || matches!(self.mode, Mode::Streets | Mode::Flops | Mode::Cash) {
             let panel = if visit.is_some() || self.mode == Mode::Cash {
                 self.cash
@@ -303,6 +323,24 @@ impl Table {
                 ui.ctx().request_discard("Edit table");
             }
             study.show(ui, area, gap, self.draft.preset);
+        }
+
+        // Use the space reserved for Back and Start only at the root.
+        let x = if self.editing {
+            area.left() + 104.
+        } else if matches!(&self.screen, Screen::Ready(study) if study.at_start()) {
+            area.right() - 168.
+        } else {
+            return;
+        };
+        if button(
+            ui,
+            rect(x, area.top() + 16., 146., 32.),
+            folded::OPEN,
+            Some(BLUE),
+        ) {
+            self.folded = Some(Screen::launch(folded::load));
+            ui.ctx().request_discard("Open folded cards");
         }
     }
 }
