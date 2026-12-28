@@ -11,6 +11,7 @@ use start::{Destination, Menu};
 #[derive(Default)]
 pub(super) struct Home {
     pub(super) opened: bool,
+    pub(super) pin: Option<solutions::Shortcut>,
     menu: Option<Menu>,
     restore: Option<&'static str>,
     launch: Option<lesson::Topic>,
@@ -19,7 +20,7 @@ pub(super) struct Home {
 impl Desk {
     pub(super) fn home(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         body: Rect,
         gap: f32,
     ) -> Option<&'static library::Lesson> {
@@ -31,6 +32,16 @@ impl Desk {
         let study = side.with_min_y(side.bottom() - (side.height() * 0.38).min(192.));
         let busy = matches!(self.state, State::Running { .. });
         let home = &mut self.workspace.home;
+        let pin = home
+            .pin
+            .get_or_insert_with(|| solutions::Shortcut::new(ui.ctx()));
+        let mut tiles = links;
+        let mut choose = false;
+        if pin.visible() {
+            let card = links.with_max_x(links.left() + (links.width() * 0.34).min(420.));
+            tiles = links.with_min_x(card.right() + gap);
+            choose = pin.show(ui, card, busy || self.report.is_some(), &mut self.limits);
+        }
         let solve = lesson::show(
             ui,
             top.with_max_x(side.left() - gap),
@@ -42,11 +53,17 @@ impl Desk {
         let explore = shortcuts(
             ui,
             links,
+            tiles,
             &self.state,
             self.workspace.review.is_some(),
             home.opened,
         );
-        if let Some(page) = explore.or(resume.then_some(Page::Study)) {
+        if choose {
+            self.workspace.visit(Page::Library, &mut self.state);
+            self.workspace.browsing = false;
+            self.workspace.solutions = Some(solutions::View::new(ui.ctx()));
+            ui.ctx().request_discard("Choose a saved decision");
+        } else if let Some(page) = explore.or(resume.then_some(Page::Study)) {
             self.workspace.visit(page, &mut self.state);
             if page == Page::Library {
                 self.workspace.browsing = false;
@@ -158,8 +175,16 @@ fn current(ui: &Ui, r: Rect, setup: &Setup, state: &State, opened: bool) -> bool
     lesson::choice(ui, action, name, false)
 }
 
-fn shortcuts(ui: &Ui, r: Rect, state: &State, resume_review: bool, opened: bool) -> Option<Page> {
+fn shortcuts(
+    ui: &Ui,
+    r: Rect,
+    tiles: Rect,
+    state: &State,
+    resume_review: bool,
+    opened: bool,
+) -> Option<Page> {
     let practice = playable(state);
+    let pinned = tiles != r;
     let p = ui.painter();
     let y = r.top() - 24.;
     heading(ui, pos2(r.left(), y), "Explore", 19., TEXT);
@@ -179,7 +204,11 @@ fn shortcuts(ui: &Ui, r: Rect, state: &State, resume_review: bool, opened: bool)
     let links = [
         (
             Page::Practice,
-            "Practice a hand",
+            if pinned {
+                "Study practice"
+            } else {
+                "Practice a hand"
+            },
             if !practice {
                 "Solve a spot to try a decision here."
             } else if matches!(state, State::Ready(s) if s.study.stopped != Stop::Target) {
@@ -222,10 +251,16 @@ fn shortcuts(ui: &Ui, r: Rect, state: &State, resume_review: bool, opened: bool)
             rgb(185, 158, 250),
         ),
     ];
-    let width = r.width() / links.len() as f32;
+    // Library remains available from the header and Open saved work.
+    let r = tiles;
+    let width = r.width() / (links.len() - usize::from(pinned)) as f32;
     let pad = (width * 0.095).min(26.);
     panel(ui, r);
-    for (i, (page, name, hint, accent)) in links.into_iter().enumerate() {
+    for (i, (page, name, hint, accent)) in links
+        .into_iter()
+        .filter(|link| !pinned || link.0 != Page::Library)
+        .enumerate()
+    {
         let tile = rect(r.left() + width * i as f32, r.top(), width, r.height());
         if i > 0 {
             p.vline(

@@ -42,6 +42,12 @@ impl eframe::App for Desk {
         if self.live_view(ui) {
             return;
         }
+        if self.workspace.page == Page::Home
+            && let Some(pin) = &mut self.workspace.home.pin
+            && let Some(drill) = pin.poll(ui)
+        {
+            self.workspace.solutions = Some(drill);
+        }
         if let Some(view) = &mut self.workspace.solutions {
             if let Some((setup, study)) = view.poll(ui) {
                 self.release_live();
@@ -165,6 +171,9 @@ fn playable(state: &State) -> bool {
 
 impl Workspace {
     fn visit(&mut self, page: Page, state: &mut State) {
+        if page == Page::Home {
+            self.home.pin = None;
+        }
         self.page = page;
         self.solutions = None;
         if page == Page::Library {
@@ -285,13 +294,7 @@ impl Workspace {
             && let Some(study) = view.practice_study()
         {
             status::solved(ui, status_area, self.page, study);
-            if button(
-                ui,
-                rect(r.right() - 174., y - 18., 154., 36.),
-                "Back to solutions",
-                None,
-            ) {
-                view.back();
+            if view.back(ui, rect(r.right() - 174., y - 18., 154., 36.)) {
                 self.page = Page::Library;
             }
         } else if self.page == Page::Review {
