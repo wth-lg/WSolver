@@ -114,6 +114,15 @@ impl Session {
         self.trainer.estimated_bytes
     }
 
+    // A deadline can publish the previous scheduled report while the sums
+    // already contain part of a later update. Only open sessions are aligned.
+    pub(crate) fn live_average(&self) -> Option<(&Trainer, u32)> {
+        if self.closed || self.trainer.rake.enabled() {
+            return None;
+        }
+        Some((&self.trainer, self.last?.1.iterations))
+    }
+
     pub(crate) fn discard(&mut self) {
         self.closed = true;
         self.last = None;
