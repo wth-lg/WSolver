@@ -119,6 +119,31 @@ pub fn restore(
     .map_err(bounded_error)
 }
 
+// Read the entire archive (including the trailer) but project just this decision.
+// No practice collector or live source is constructed on this path.
+pub(super) fn project(
+    template: &Spot,
+    boards: &[[Card; 3]],
+    engine: Engine,
+    bytes: &[u8],
+    line: &[&str],
+    cancel: &AtomicBool,
+) -> Result<super::Batch, String> {
+    check_cancel(cancel)?;
+    let (reader, _) = Reader::open(bytes, engine)?;
+    let budget = reader.budget;
+    super::run(
+        template,
+        boards,
+        Request::One(line),
+        Source::Cached(reader),
+        budget,
+        cancel,
+        |_| false,
+    )
+    .map_err(bounded_error)
+}
+
 // Native parse errors can include an entire input token.
 pub(super) fn bounded_error(message: String) -> String {
     if message.len() > MAX_ERROR {
