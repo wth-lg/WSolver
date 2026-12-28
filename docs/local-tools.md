@@ -367,8 +367,13 @@ again later, choose **History → Details**. **Back to history** leads to
    provisional answers with no grade or cost added to your score.
 4. To keep answers, choose **Free play → History → Save on Mac →
    Enable saving** for summaries or [save details](#save-practice-history).
-   Press **Esc** to close History. Choosing **Study** ends this practice
-   session and returns to your unchanged work.
+   Press **Esc** to close History. Leaving Practice ends free play.
+
+Try switching tabs before answering the third question. Choose
+**Home → Resume question 3 of 5**. You get the same cards with the
+answer still hidden. To pause after answering, choose **Review this answer →
+Pause to Home**. Your answer and score stay in this window. **End drill**
+or closing the window clears your place. The pin stays on this Mac.
 
 **Unpin** removes the shortcut. Use **Replace pin** on another local
 solution to switch. If the file changed or disappeared, choose a new pin.
@@ -640,6 +645,29 @@ In the board list, **Open** replaces Study and solves that flop.
 and uses your flop setup, including Compact method and suit preference.
 Check **Details** for the request and each Compact row for **Shared suits**
 or **No sharing**. Sharing requires symmetry on that board.
+
+### Continue a saved flop report
+
+1. In **Library → Flop reports**, keep the **Shove example** and
+   choose **Compare → Run comparison**.
+   Click **Stop after board** while Native solves the first flop.
+   Choose **Next** twice to reach **OOP All-in 10**, then **Save report…**.
+   Give it a name and press **Return**. The private copy on this Mac
+   includes your ranges, results and current view.
+2. After restarting, choose **Library → Flop reports → Saved reports →
+   Reopen**. In our run, one board met the target, one was blocked and
+   three were pending. **Continue pending** runs only unstarted or
+   interrupted boards. Each finished board updates this copy.
+   **Pause after board** lets the current solve finish. **Cancel** can
+   interrupt Compact and waits for Native to finish the current board.
+3. Reopen and continue again. With four boards at target, try
+   [Practice line](#practice-a-flop-line). Only boards that met the target
+   contribute to the weighted mix and drill. Each drill draws fresh deals.
+
+**Retry misses** tries each missed target or error once per click and
+keeps the lower measured gap. Both commands use the time left from
+the original 60 seconds. Each attempt trains from scratch.
+**Run again** starts a new comparison.
 
 ### Inspect one flop
 
@@ -945,6 +973,94 @@ requires the line to occur in training, at least 30 training samples
 with opponent reach, 30 effective fresh deals and no reliance on
 untrained play. **Back to Review** leaves Study unchanged.
 
+### Study this flop
+
+1. After pricing the [queens call](#price-a-preflop-decision), choose
+   **Study this flop**. On `Qs 7h 3s` the pot is $0.60 (6 bb) with
+   97 bb effective. Each player has 1,176 possible hands
+   after removing the flop cards. Open **How we weight the hands**.
+   WSolver multiplies each starting weight by that player’s estimated
+   move frequencies along the full recorded preflop line. It scales
+   each side’s largest weight to 1 and pairs hands without reusing cards.
+2. Compare betting menus. All three keep both ranges and deal
+   every legal turn and river. Here **All streets** allows bets on all
+   three streets and needs 1,556.3 MiB including reports, above the
+   128 MiB limit. **Flop and turn** needs 36.8 MiB and checks through
+   the river. **Flop only** needs 26.2 MiB and checks through both later
+   streets. Removing bets can change the best flop move.
+3. Choose **Flop only → Replace Study**. This ends live analysis and
+   clears unsaved Study work. **Solve spot** runs Compact Stock without
+   rake. Players can check or bet half pot, with no raises. A bet reaching
+   95% of the stack goes all-in. The limits are 500 rounds and 10 seconds.
+   If the gap misses the 0.1% target, treat the result as provisional.
+
+The whole line must fit the preflop menu and reach a recorded flop
+without a fold or all-in. If a later size is missing, try pricing
+a later decision. The model needs training support and at least one
+compatible pair with positive weight. Rare lines can be uncertain even
+when the draft fits. **Back to price** leaves Study untouched. If you
+save the spot, include the betting streets in its name.
+
+## Compare a river call after rake
+
+In **Review → Import hands**, paste this fictional PokerStars hand and choose
+**Load hands → River → Compare river price**.
+
+<details>
+<summary>Copy the queens hand</summary>
+
+```text
+PokerStars Hand #7001: Hold'em No Limit ($0.50/$1 USD) - 2026/01/01 13:00:00 ET
+Table 'River' 2-max Seat #2 is the button
+Seat 1: Ash ($15 in chips)
+Seat 2: Hero ($15 in chips)
+Hero: posts small blind $0.50
+Ash: posts big blind $1
+*** HOLE CARDS ***
+Dealt to Hero [Qc Qd]
+Hero: raises $4 to $5
+Ash: calls $4
+*** FLOP *** [Ah Kd 7c]
+Ash: checks
+Hero: checks
+*** TURN *** [Ah Kd 7c] [2s]
+Ash: checks
+Hero: checks
+*** RIVER *** [Ah Kd 7c 2s] [3h]
+Ash: bets $10 and is all-in
+Hero: calls $10 and is all-in
+*** SHOW DOWN ***
+Ash: shows [Tc Td] (a pair of Tens)
+Hero: shows [Qc Qd] (a pair of Queens)
+Hero collected $29 from pot
+*** SUMMARY ***
+Total pot $30 | Rake $1
+Board [Ah Kd 7c 2s 3h]
+```
+
+</details>
+
+1. With `Qc Qd` on `Ah Kd 7c 2s 3h`, you face a $10 all-in into $20.
+   Enter `KcKs:0.66,TcTd:0.34` for the opponent, `5` for **Rake rate (%)**
+   and `1.00` for **Cap (USD)**. Choose **Compare prices**.
+2. You beat only the tens, worth 34% of this range. Folding is worth $0
+   from here. Without rake the call earns 34% × $30 − $10 = **+$0.20**.
+   The $1 cap leaves $29 to win, so the call earns **−$0.14**.
+3. Press **Esc**, then **Reveal result** to see the recorded $29 collection
+   and $1 rake. The comparison uses your range and fee rule. It ignores
+   the showdown and actual settlement and leaves your grades unchanged.
+
+Use a USD cash hand with exactly two players dealt in, known blinds,
+your hole cards and no extra fees. The bets must add up to the pot.
+Choose your final river call or fold when you can’t raise. Weight the
+opponent’s hands at this bet. Your cards and the board rule out conflicts.
+
+Enter a rate from 0 to 100% with up to two decimal places. WSolver
+refunds unmatched chips first, takes the percentage of the contested pot
+including the call, rounds to the nearest cent (half to even) and caps
+the fee once. No flop means no rake. Ties split the net pot with any odd
+cent going to the big blind.
+
 ## Practice a Review decision
 
 1. Open **Review** on the bundled hand **#103**, decision **5 of 5**.
@@ -1091,6 +1207,23 @@ start of that street and choose **Queue decision**. Add up to 32 choices.
 **Grade session** starts the solves. Cancellation takes effect between
 choices. Editing the queue clears the breakdown. Grade again after a
 change. With no grades there is no total.
+
+### Decision patterns
+
+1. Choose **Review → Session → Load sample queue → Grade session**, then
+   **Breakdown → Decision patterns**. We saw eight opportunities and
+   three graded decisions from two hands. **Most frequent** counts
+   known postflop choices across all loaded hands, even outside your
+   filters and queue. A pattern matches the betting line since the flop,
+   position, big blind and call price in dollars.
+2. Choose **Total loss → Details** for **River · OOP · $4.50 to call**.
+   The fold in #103 cost **9.184 bb** in this model. Use **Inspect**
+   to see the ranges or **Retry graded** to play the choice again.
+
+**Total loss**, **Mean per grade** and **Largest loss** use only grades
+that met the target. A dash means no grade. Check coverage before
+drawing conclusions. The losses depend on your ranges and modeled
+later play. [Results](#read-recorded-results) shows actual cash results.
 
 ### Reuse Review ranges
 
@@ -1353,7 +1486,16 @@ iterations and 15 seconds.
 
 Under **Compact solver → Training schedule**, choose one method per solve.
 **Apply** keeps your line and clears the old result. Choose **Solve spot**
-to run the new method.
+for regular checks. **Run guarded** applies the settings and starts one
+solve with the same [memory budget](#estimate-compact-memory). Both
+seats train every round. Some checks end early if one seat’s gain alone
+rules out the target. Only full checks appear, so a time limit can leave
+you with an older complete report.
+
+In either run, **Last full check** shows the measured round and gap.
+The gap is a share of the starting pot. Time includes setup.
+**Cancel solve** or **Esc** discards the run. Wait for it to stop before
+starting another. To pause and continue, choose **Start live**.
 
 - **Stock** is the Compact default. It uses DCFR with the current round
   number for compatibility with Chop (α = 1.5, β = 0, γ = 3).
@@ -1468,24 +1610,28 @@ street in Study, replacing Study or quitting releases the trainer.
    You start on the current Study line. Inspection keeps the same strategy
    and leaves your Study and training clock alone.
 2. On `Ks 8s 5d 2c`, the first player holds `Kh Qd`. Choose **Show turn EV**.
-   In our Stock run at round 20, **EV · Mix** showed **8.766 bb** for
-   **Check** and **11.727 bb** for **All-in to 6**. You pay nothing to
-   check and give up **2.961 bb** in expected value.
+   Under **Follow measured play**, our Stock run at round 20 gave
+   **8.766 bb** for **Check** and **11.727 bb** for **All-in to 6**.
+   Checking costs **2.961 bb** in expected value. Switch to
+   **Improve my later moves** or compare both plans side by side in
+   a wider window. Checking now earns **10.029 bb**, a loss of **1.699 bb**.
 3. Choose **Check → Check**. Under **Deal river**, pick `Kc`, the king of
-   clubs. **Show river EV** now gives checking **12.012 bb** under Mix.
+   clubs. **Show river EV** now gives checking **12.012 bb** under
+   **Follow measured play**.
    Try **Undo move** or **Backspace** to compare another card. **Esc**
    returns to Study.
 
-**Average** shows how often this exact hand plays each move. Selecting
-a hand leaves both ranges in play. The card grid uses both ranges after
-the actions so far and skips impossible deals. In this example `Kc` has
-a 2.27% chance and `9h` only 1.12% because the opponent can hold it.
+**This hand’s mix** shows how often the model plays each move with these cards.
+Selecting a hand leaves both ranges in play. The card grid uses both
+ranges after the actions so far and skips impossible deals. In this
+example `Kc` has a 2.27% chance and `9h` only 1.12% because the opponent
+can hold it.
 
-- **Mix** follows the live average after the move in that row.
-  **Best** lets you optimize your own later unlocked choices against
-  the same opponent strategy. Turn values include every compatible
-  river. You can adapt to the river once it appears.
-- **Pay now** is the extra cost. Both EVs are net big blinds since the
+- **Follow measured play** uses the live average after the move in
+  that row. **Improve my later moves** picks your best later unlocked
+  actions against the same opponent strategy. Turn values include every
+  compatible river. You can adapt once the river appears.
+- **Add now (bb)** is the extra cost. Both EVs are net big blinds since the
   solve began, including **Paid total** and the new payment. For a raise,
   subtract what you’ve paid **This street** from the raise total.
 - **Loss** compares each move with the highest EV in its own column.
@@ -1542,8 +1688,12 @@ The values include future rivers.
 
 ## Try Omaha
 
-Open **Tools → Omaha → Try Omaha**. On the first hand, select `Js` and
-the four board spades, then **Check my five**. Only three board cards
+In **Tools → Omaha**, choose **Try Omaha** to build a hand,
+[Quick river](#price-an-omaha-bluff) to try a bet without raises or
+[Explore streets](#explore-omaha-streets) to edit a game and train.
+
+In **Try Omaha**, select `Js` and the four board spades, then
+**Check my five**. Only three board cards
 can play. You must use exactly two of your cards, and only one is a spade.
 
 Choose **Clear cards**. Pick `Ah Ac` and `As Ks Qs`, then **Check my five**.
@@ -1570,10 +1720,11 @@ river games without raises or rake.
 
 ## Call for chips or prizes
 
-In **Tools → Omaha → Prize example**, keep **40%**. Two players each
-started with 40 chips and paid 10. A third sits out with 20. The prizes
-are 60, 40 and 0. The independent chip model (ICM) values the final stacks
-after each outcome, assuming equal skill and no bounties.
+In **Tools → Omaha → Explore streets → Prize example**, keep **40%**.
+Two players started with 40 chips each and paid 10. A third sits out
+with 20. The prizes are 60, 40 and 0. The independent chip model (ICM)
+values the final stacks after each outcome, assuming equal skill and
+no bounties.
 
 1. Read **Why prizes?** Your three aces beat the eights but lose to a
    flush. If both hands always bet, 40% of bets are bluffs. Calling
@@ -1593,7 +1744,7 @@ betting frequencies. The regular Omaha editor uses chips.
 
 ### Practice an Omaha decision
 
-1. In **Tools → Omaha → Prize example**, keep **40%**. Choose
+1. In **Tools → Omaha → Explore streets → Prize example**, keep **40%**. Choose
    **Check → Bet 20 → Practice this decision**. Press **2** for **Call 20**.
    The prize change is −8.02222 against −5.66667 for Fold, a loss of
    2.35556 prize units using unrounded values.
@@ -1611,15 +1762,17 @@ Hold’em History.
 
 ## Explore Omaha streets
 
-Open **Tools → Omaha** for heads-up pot-limit Omaha high without rake.
-From the lesson or Quick river, choose **Explore streets**. **Net EV**
-counts chips from the start of the example.
+Open **Tools → Omaha → Explore streets** for heads-up pot-limit Omaha
+high without rake. **Net EV** counts chips from the start of the example.
+After a custom solve the preset buttons say **Flop demo**, **Turn demo**
+and **River demo**.
 
 - On **Turn**, choose **Check → Bet 100 → Call 100**. The 44 possible
   rivers reflect both ranges after that line. Pick `2c`, then **Back**
   and `Qc`. You make three queens. The river also rules out the bluff
   containing `Qc`, leaving the opponent with three kings.
-- On **River**, choose **Check → Bet 10 → Raise to 50 → Call 22**.
+- On **River**, choose **Check → Bet 10**. Press **3** to raise all-in
+  to 50, then **2** to call all-in for 22.
   The shorter stack runs out. The raiser gets 18 unmatched chips back,
   leaving 84 in the pot.
 - On **Flop**, click the hand with aces on `2c 3d 4h`. Checking earns
@@ -1630,16 +1783,26 @@ To try a smaller bet, choose **Turn → Edit game**. In the **Turn** row
 change **IP bet** to `50`. Choose **Solve game → Check**. The second
 player can now bet 50 chips into 100.
 
+To face a pot-sized raise, choose **Explore streets → Edit game →
+Turn & river → One pot raise**. Raise the work cap to **500M** and
+choose **Solve game**. Either player can bet the pot up to all-in.
+This preset allows one raise on the turn and none on the river.
+Choose **Bet 100 → Raise to 400**. Calling adds 300 chips, making a
+900-chip pot with 50 behind per player. Our run ended at 160 rounds
+with a **1.1423%** gap, above the 0.1% goal. Treat the mix as provisional.
+
 ### Refine a wider Omaha turn
 
-1. Choose **Tools → Omaha → Edit game → Wider turn → Solve game**.
+1. In **Tools → Omaha → Explore streets**, choose **Edit game →
+   Wider turn → Solve game**.
    Each seat has 64 weighted hands. Card removal leaves 2,856 of 4,096 pairs.
    Each pair has 40 legal rivers. OOP must check. IP can check or bet
    all 100 chips. Neither street allows raises in this example.
 2. With **Stock** and **Simultaneous**, 64 rounds gave a provisional
-   gap of **0.4460%**. Choose **Refine to 160… → Solve game**. This
-   starts fresh with a larger budget. Our run met the 0.1% goal at
-   round 128 with **0.0883%**. The gap averages both players’ gains
+   gap of **0.4460%**. Choose **Fresh 160-round solve… → Solve game**.
+   Training starts over. Cancel to keep the old line or let the new
+   result replace it. Our run met the 0.1% goal at round 128 with
+   **0.0883%**. The gap averages both players’ gains
    from best responses across the whole game as a share of the starting
    pot. A particular hand can lose more.
 3. Press **1** to check and **2** to bet 100. Choose **Practice this

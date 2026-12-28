@@ -44,10 +44,10 @@ pub(super) fn show(
     let p = ui.painter();
     p.rect_filled(r, 18, rgb(18, 35, 44));
     outline(ui, r, 18, rgb(40, 78, 84));
-    let pad = (r.width() * 0.04).min(36.);
+    let pad = (r.width() * 0.043).min(36.);
     let x = r.left() + pad;
-    let tabs = rect(x + 142., r.top() + 18., r.width() - 2. * pad - 142., 40.);
-    heading(ui, pos2(x, tabs.center().y), "Guided lessons", 17., TEXT);
+    let tabs = rect(x + 148., r.top() + 18., r.width() - 2. * pad - 148., 42.);
+    heading(ui, pos2(x, tabs.center().y), "Guided lessons", 18., TEXT);
     if let Some(topic) = launch {
         ui.data_mut(|d| d.insert_temp(ui.make_persistent_id("home lesson"), topic));
     }
@@ -56,24 +56,24 @@ pub(super) fn show(
     });
     let topic = select(ui, tabs);
     let area = r
-        .with_min_y(tabs.bottom() + 12.)
+        .with_min_y(tabs.bottom() + 16.)
         .with_max_y(r.bottom() - 20.);
     let art = area
-        .with_min_x(r.center().x - 6.)
-        .with_max_x(r.right() - 18.);
+        .with_min_x(r.center().x + 2.)
+        .with_max_x(r.right() - 20.);
     table::draw(ui, art, topic.table());
 
     let (step, hand) = match topic {
         Topic::River => (
-            "RIVER    /    3 STEPS",
-            "You hold two queens. Calling costs 10 big blinds (bb). The pot holds 20 bb including the bet.",
+            "River   ·   3 steps",
+            "You have two queens. Your opponent’s bet brings the pot to 20 big blinds (bb). It costs 10 bb to call.",
         ),
         Topic::Turn => (
-            "TURN    /    1 QUESTION",
+            "Turn   ·   1 question",
             "You hold nine-seven. Your opponent has a pair of kings and bets their last 6 big blinds (bb).",
         ),
         Topic::Flop => (
-            "FLOP    /    1 QUESTION",
+            "Flop   ·   1 question",
             "You hold queen-jack of hearts. Your opponent has three nines and bets their last 12 big blinds (bb).",
         ),
     };
@@ -81,21 +81,19 @@ pub(super) fn show(
     let wide = width >= 330. && area.height() >= 320.;
     let title = p.layout(
         topic.question().into(),
-        bold(if wide { 32. } else { 27. }),
+        bold(if wide { 34. } else { 28. }),
         TEXT,
         width,
     );
     let body = rgb(198, 215, 222);
-    let copy = p.layout(
-        hand.into(),
-        FontId::proportional(if wide { 18. } else { 16. }),
-        body,
-        width,
-    );
-    let height = area.height().min(328.) - 14.;
+    let font = if wide { 19. } else { 16. };
+    let mut copy = text::LayoutJob::simple(hand.into(), FontId::proportional(font), body, width);
+    copy.sections[0].format.line_height = Some(font * 1.35);
+    let copy = p.layout_job(copy);
+    let height = area.height().min(332.) - 10.;
     let space = (height - 18. - title.size().y - copy.size().y - 46.) / 3.;
     let y = area.center().y - height * 0.5;
-    heading(ui, pos2(x, y + 9.), step, 14., MINT);
+    heading(ui, pos2(x, y + 9.), step, 16., MINT);
     let top = y + 18. + space * 0.95;
     p.galley(pos2(x, top + title.size().y + space * 0.85), copy, body);
     p.galley(pos2(x, top), title, TEXT);
@@ -105,7 +103,11 @@ pub(super) fn show(
         "preview prompt",
         || format!("{step}. {} {hand}", topic.question()),
     );
-    let start = start_button(ui, rect(x, y + height - 46., 190., 46.), primary) || launch.is_some();
+    let start = start_button(
+        ui,
+        rect(x, y + height - 46., if primary { 210. } else { 180. }, 46.),
+        primary,
+    ) || launch.is_some();
     let solve = match topic {
         Topic::River => library::first::walkthrough(ui, start, busy, "Start lesson"),
         Topic::Turn | Topic::Flop => quiz(ui, topic, start, busy),
@@ -124,8 +126,8 @@ fn select(ui: &Ui, tabs: Rect) -> Topic {
         let bounds = rect(
             tabs.left() + 3. + topic as usize as f32 * w,
             tabs.top() + 3.,
-            w,
-            34.,
+            w - 1.,
+            36.,
         );
         if option(ui, bounds, name, selected == topic) {
             selected = topic;
@@ -159,13 +161,14 @@ fn control(ui: &Ui, bounds: Rect, name: &str, accent: bool) -> bool {
     let b = hit(ui, bounds, name);
     b.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let fill = if accent { MINT } else { rgb(34, 44, 60) };
-    let hot = b.hovered() || b.has_focus();
     let p = ui.painter();
     p.rect_filled(
         bounds,
         9,
-        if hot {
-            fill.lerp_to_gamma(TEXT, 0.14)
+        if b.is_pointer_button_down_on() {
+            fill.gamma_multiply(0.85)
+        } else if b.hovered() {
+            fill.lerp_to_gamma(TEXT, 0.10)
         } else {
             fill
         },
