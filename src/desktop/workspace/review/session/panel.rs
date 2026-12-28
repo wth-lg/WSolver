@@ -263,7 +263,8 @@ impl Queue {
             rect(r.right() - 303., y + 34., 122., 36.),
             "Reset queue",
             None,
-        ) {
+        ) && !repeating(ui)
+        {
             self.reset();
             self.open = true;
         } else if busy || self.busy() {
@@ -279,7 +280,8 @@ impl Queue {
             rect(r.right() - 168., y + 34., 168., 36.),
             "Grade session",
             Some(MINT),
-        ) {
+        ) && !repeating(ui)
+        {
             self.start(ui.ctx(), records.clone());
         }
     }

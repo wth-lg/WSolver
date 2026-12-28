@@ -240,7 +240,7 @@ impl Chooser {
     }
 }
 
-fn list(
+pub(super) fn list(
     ui: &mut Ui,
     p: Pos2,
     rows: &[Pair],
@@ -349,6 +349,12 @@ fn preview(ui: &mut Ui, p: Pos2, d: &Decision, pair: Option<&Pair>, ranges: &[St
             parse_card(c).unwrap(),
         );
     }
+    range_text(ui, p, name, oop, ip);
+}
+
+pub(super) fn range_text(ui: &mut Ui, p: Pos2, name: &str, oop: &str, ip: &str) {
+    let at = |x, y| p + vec2(x, y);
+    let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
     for (i, (title, text)) in [("OOP · acts first", oop), ("IP · acts second", ip)]
         .into_iter()
         .enumerate()
@@ -371,7 +377,7 @@ fn preview(ui: &mut Ui, p: Pos2, d: &Decision, pair: Option<&Pair>, ranges: &[St
                 } else if text.len() > disk::SIDE {
                     "Too long to save. Shorten this range in Review."
                 } else {
-                    text.as_str()
+                    text
                 };
                 ui.add(Label::new(RichText::new(value).size(15.).color(TEXT)).wrap());
             });

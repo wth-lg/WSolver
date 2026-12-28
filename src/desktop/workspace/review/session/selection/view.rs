@@ -11,6 +11,18 @@ impl Preview {
     ) -> Option<bool> {
         let (_, r) = ui.allocate_space(vec2(800., 540.));
         let p = r.min;
+        if let Some(picker) = &mut self.picker {
+            let draft = &mut self.drafts[self.street];
+            if let Some((row, snapshot)) = picker.show(ui, p, STREETS[self.street], &draft.ranges) {
+                draft.ranges = [row.oop, row.ip];
+                draft.saved = Some((row.name, snapshot));
+                self.picker = None;
+                self.reset_fields = true;
+                self.validate(records);
+                ui.ctx().request_discard("Check the saved ranges");
+            }
+            return None;
+        }
         let at = |x, y| p + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
         heading(ui, at(0., 17.), "Add matches", 23., TEXT);
@@ -33,24 +45,43 @@ impl Preview {
                 &format!("{street:?}"),
                 (i == self.street).then_some(MINT),
             ) && self.street != i
+                && !repeating(ui)
             {
                 self.street = i;
+                self.reset_fields = true;
                 self.collect(records, filter, queue);
             }
         }
         heading(ui, at(0., 61.), "Street-start ranges", 17., TEXT);
-        label(
-            ui,
-            at(170., 61.),
-            "Your assumptions for every selected decision. Include your cards.",
-            14.,
-            MUTED,
-        );
+        let draft = &mut self.drafts[self.street];
+        if let Some((name, _)) = &draft.saved {
+            fit(
+                ui,
+                area(175., 46., 340., 30.),
+                &format!("Saved · {name}"),
+                15.,
+                MINT,
+            );
+        } else {
+            label(
+                ui,
+                at(175., 61.),
+                "Draft  ·  Include your cards on the correct side.",
+                14.,
+                MUTED,
+            );
+        }
+        if button(ui, area(526., 46., 136., 30.), "Saved ranges", None) {
+            self.picker = Some(picker::Picker::new());
+            ui.ctx().request_discard("Browse saved ranges");
+            return None;
+        }
         let mut changed = false;
-        if editor.iter().any(|s| !s.is_empty())
+        if self.editor_street == STREETS[self.street] as usize
+            && editor.iter().any(|s| !s.is_empty())
             && button(ui, area(674., 46., 126., 30.), "Copy editor", None)
         {
-            self.ranges.clone_from(editor);
+            draft.ranges.clone_from(editor);
             self.reset_fields = true;
             changed = true;
         }
@@ -62,11 +93,16 @@ impl Preview {
             let x = i as f32 * 408.;
             label(ui, at(x, 94.), name, 14., MUTED);
             let id = ui.make_persistent_id(("shared range", i));
-            changed |=
-                grading::range_input(ui, area(x, 109., 392., 35.), id, reset, &mut self.ranges[i])
-                    != Ok(false);
+            changed |= grading::range_input(
+                ui,
+                area(x, 109., 392., 35.),
+                id,
+                reset,
+                &mut draft.ranges[i],
+            ) != Ok(false);
         }
         if changed {
+            draft.saved = None;
             self.validate(records);
         }
         let scope = if filter.targets_action() {
@@ -75,7 +111,7 @@ impl Preview {
             "All your heads-up decisions on this street"
         };
         heading(ui, at(0., 174.), scope, 15., TEXT);
-        let rows = &mut self.rows[self.street];
+        let rows = &mut self.drafts[self.street].rows;
         if rows.len() > 4 {
             right(
                 ui,
@@ -132,18 +168,22 @@ impl Preview {
         self.footer(ui, p, queue)
     }
 
-    fn footer(&self, ui: &Ui, p: Pos2, queue: &Queue) -> Option<bool> {
+    fn footer(&mut self, ui: &Ui, p: Pos2, queue: &Queue) -> Option<bool> {
         let at = |x, y| p + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
-        let rows = &self.rows[self.street];
+        let draft = &mut self.drafts[self.street];
+        let rows = &draft.rows;
         let count = rows.iter().filter(|row| row.selected().is_some()).count();
         let skipped = rows.iter().filter(|row| row.reason().is_some()).count();
-        let excluded = rows.len() - skipped - count;
+        let eligible = rows.len() - skipped;
+        let excluded = eligible - count;
         let left = CAPACITY - queue.requests.len();
         heading(
             ui,
             at(0., 462.),
-            format!("{count} selected   ·   {excluded} excluded   ·   {skipped} skipped"),
+            format!(
+                "{eligible} eligible   ·   {count} selected   ·   {excluded} excluded   ·   {skipped} skipped"
+            ),
             16.,
             TEXT,
         );
@@ -156,12 +196,14 @@ impl Preview {
         );
         let error = if left == 0 {
             Some("Session full. Remove a decision before adding another.")
+        } else if let Some(error) = draft.error.as_deref() {
+            Some(error)
         } else if count > left {
             Some("Too many selected. Deselect some or narrow your Review filter.")
         } else if count == 0 {
             Some("Select a decision or change the street, filters or ranges.")
         } else {
-            self.error.as_deref()
+            None
         };
         let note = if queue.report.is_some() {
             "Adding clears the grades. Grade session again after adding."
@@ -180,7 +222,18 @@ impl Preview {
         }
         let add = area(648., 497., 152., 38.);
         if error.is_none() {
-            if button(ui, add, "Add selected", Some(MINT)) {
+            if button(ui, add, "Add selected", Some(MINT)) && !repeating(ui) {
+                if let Some((_, library)) = &draft.saved
+                    && library.current().is_err()
+                {
+                    draft.saved = None;
+                    draft.error = Some(
+                        "Saved ranges changed on disk or can’t be read. Choose a pair again."
+                            .into(),
+                    );
+                    ui.ctx().request_repaint();
+                    return None;
+                }
                 return Some(true);
             }
         } else {

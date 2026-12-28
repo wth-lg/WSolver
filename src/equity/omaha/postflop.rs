@@ -4,6 +4,7 @@
 //! [Prepared] borrows both. A strategy is a flat slice in [Row::cells] order.
 //! Use only the acting hand and visible board in [Row::key] to choose play.
 //! The hidden worlds in a row contribute together to a single response.
+//! For regular tournament payouts, bind a pot ledger with [Prepared::prizes].
 
 mod index;
 pub mod navigation;
@@ -18,6 +19,7 @@ use chop_solver::cards::Card;
 use std::{ops::Range, sync::atomic::AtomicBool};
 
 pub use index::{Estimate, Limits, estimate};
+pub use sweep::prizes::{PrizeEstimate, PrizeEvaluator, PrizeHand, PrizeReport, PrizeValue};
 pub use sweep::{Hand, Report, Value};
 
 /// Keep the declared start with the tree. The first betting node alone
