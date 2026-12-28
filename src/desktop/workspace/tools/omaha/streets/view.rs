@@ -13,6 +13,7 @@ use wsolver::{
     pot_limit::Action,
 };
 
+pub(super) const LAUNCH: &str = "Practice this decision";
 pub(super) const SEAT: [&str; 2] = ["OOP", "IP"];
 
 #[derive(Clone, Copy)]
@@ -167,6 +168,7 @@ impl View {
             Err(e) => {
                 heading(ui, top.min + vec2(18., 30.), "Unavailable line", 20., GOLD);
                 paragraph(ui, top.shrink(18.).with_min_y(top.top() + 56.), e, TEXT);
+                readout(ui, top, "unsupported", || format!("Unavailable line. {e}"));
                 return;
             }
         };
@@ -309,19 +311,15 @@ impl View {
         );
         let launch = rect(r.right() - 355., y, 167., 32.);
         if actions.len() > 1 {
-            if button(ui, launch, "Practice this decision", Some(MINT)) {
+            if button(ui, launch, LAUNCH, Some(MINT)) {
                 self.practice = Practice::start(ui, &self.line, seat, actions, hands, pos);
                 ui.ctx().request_discard("Practice Omaha decision");
                 return None;
             }
         } else {
-            label(
-                ui,
-                launch.left_center(),
-                "Practice needs a choice",
-                13.,
-                MUTED,
-            );
+            let hint = "Practice needs a choice";
+            label(ui, launch.left_center(), hint, 13., MUTED);
+            readout(ui, launch, "forced", || hint.into());
         }
         let wide = hands.len() > 2;
         let first = if wide {

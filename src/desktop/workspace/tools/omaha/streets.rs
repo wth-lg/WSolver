@@ -214,6 +214,7 @@ impl Panel {
             let policy = game.policy(self.view.chips);
             if !practice.show(ui, body, gap, policy, source) {
                 self.view.practice = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(view::LAUNCH)));
                 ui.ctx().request_discard("Return to Omaha explorer");
             }
             return;

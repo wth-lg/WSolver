@@ -7,7 +7,10 @@ use super::{
 use chop_solver::cards::Card;
 use std::hash::{BuildHasher, RandomState};
 use wsolver::{
-    equity::omaha::postflop::navigation::{Holding, Position, Step},
+    equity::omaha::{
+        Selection, best_five,
+        postflop::navigation::{Holding, Position, Step},
+    },
     pot_limit::Action,
 };
 
@@ -18,6 +21,11 @@ struct Row {
     ev: Option<Vec<f64>>,
 }
 
+struct Answer {
+    picked: usize,
+    five: Option<Selection>,
+}
+
 // Keep only the actor's rows at this decision. Redrawing never traverses the runouts.
 pub(super) struct Practice {
     board: Vec<Card>,
@@ -25,11 +33,12 @@ pub(super) struct Practice {
     seat: usize,
     behind: [u32; 2],
     pot: u32,
+    reach: f64,
     price: String,
     moves: Vec<String>,
     rows: Vec<Row>,
     hand: usize,
-    picked: Option<usize>,
+    answer: Option<Answer>,
     changed: u64,
     last_frame: u64,
 }
@@ -50,7 +59,7 @@ fn price<N>(seat: usize, actions: &[(Action, f64)], pos: &Position<'_, N>) -> St
         Action::Call(n) => Some(n),
         _ => None,
     }) else {
-        return "No bet to match. You can check for free.".into();
+        return "No bet to match. You can check for free".into();
     };
     let refund = pos.bets[1 - seat] - pos.bets[seat] - cost;
     let pot = pos.pot + cost - refund;
@@ -63,10 +72,13 @@ fn price<N>(seat: usize, actions: &[(Action, f64)], pos: &Position<'_, N>) -> St
         Action::RaiseTo(n) => Some(n),
         _ => None,
     }) {
-        format!(
-            "Call {cost} more  ·  Raise to {total} means {} more chips",
-            total - pos.bets[seat]
-        )
+        let extra = total - pos.bets[seat];
+        let kind = if extra - cost == pot {
+            "Pot raise"
+        } else {
+            "Raise"
+        };
+        format!("Call {cost} more  ·  {kind} to {total} total ({extra} now)")
     } else {
         format!("Call {cost} more  ·  {pot} chips in the pot after calling")
     }
@@ -95,7 +107,7 @@ impl Practice {
                     .map(<[f64]>::to_vec),
             })
             .collect();
-        if rows.is_empty() {
+        if rows.is_empty() || pos.reach <= 0. {
             return None;
         }
         let mut game = Box::new(Self {
@@ -104,6 +116,7 @@ impl Practice {
             seat,
             behind: pos.behind,
             pot: pos.pot,
+            reach: pos.reach,
             price: price(seat, actions, pos),
             moves: actions
                 .iter()
@@ -111,7 +124,7 @@ impl Practice {
                 .collect(),
             rows,
             hand: 0,
-            picked: None,
+            answer: None,
             changed: 0,
             last_frame: ui.ctx().cumulative_frame_nr(),
         });
@@ -122,7 +135,7 @@ impl Practice {
     fn draw(&mut self, ui: &Ui) {
         let bits = RandomState::new().hash_one(()) >> 11;
         self.hand = sample(&self.rows, bits as f64 / (1_u64 << 53) as f64);
-        self.picked = None;
+        self.answer = None;
         self.changed = ui.ctx().cumulative_frame_nr();
     }
 
@@ -154,7 +167,7 @@ impl Practice {
         self.context(ui, left.shrink(20.), row, prizes);
         let r = right_pane.shrink(20.);
         let at = |y| r.min + vec2(0., y);
-        let title = if self.picked.is_some() {
+        let title = if self.answer.is_some() {
             "Compare moves"
         } else {
             "Your move"
@@ -162,11 +175,13 @@ impl Practice {
         heading(ui, at(17.), title, 23., TEXT);
         let back = rect(r.right() - 151., r.top(), 151., 34.);
         right(ui, back.left_center() - vec2(10., 0.), "Esc", 14., MUTED);
+        // Held Enter/Space can activate egui's newly focused button on the next frame.
         let repeated = ui.input(|i| {
             i.events.iter().any(|e| {
                 matches!(
                     e,
                     Event::Key {
+                        key: Key::Enter | Key::Space,
                         repeat: true,
                         pressed: true,
                         ..
@@ -188,8 +203,8 @@ impl Practice {
         readout(ui, r.with_max_y(at(106.).y), "prompt", || {
             format!("{title}. {}. {info}", self.price)
         });
-        if let Some(picked) = self.picked {
-            self.feedback(ui, r, row, picked, &policy.measure(source), prizes);
+        if let Some(answer) = &self.answer {
+            self.feedback(ui, r, row, answer.picked, &policy.measure(source), prizes);
             let again = button_response(
                 ui,
                 rect(r.right() - 153., r.bottom() - 40., 153., 40.),
@@ -205,11 +220,24 @@ impl Practice {
                 ui.ctx().request_discard("Draw another Omaha hand");
             }
         } else {
-            let stride = ((r.height() - 204.) / self.moves.len() as f32).min(92.);
+            // Keep every choice below the launch button, even on a double click.
+            let top = (r.height() * 0.37).min(220.);
+            let stride = ((r.height() - top - 56.) / self.moves.len() as f32).min(102.);
+            let guide = format!(
+                "Click or press 1–{} to choose. Practice stays out of History.",
+                self.moves.len()
+            );
+            label(ui, at(138.), &guide, 14., TEXT);
+            readout(
+                ui,
+                rect(r.left(), at(121.).y, r.width(), 34.),
+                "keys",
+                || guide.clone(),
+            );
             for (i, name) in self.moves.iter().enumerate() {
                 let b = rect(
                     r.left() + 36.,
-                    at(130. + i as f32 * stride).y,
+                    at(top + i as f32 * stride).y,
                     r.width() - 36.,
                     stride - 12.,
                 );
@@ -224,18 +252,18 @@ impl Practice {
                 if ready
                     && (response.clicked() || shortcut(ui, [Key::Num1, Key::Num2, Key::Num3][i]))
                 {
-                    self.picked = Some(i);
+                    self.answer = Some(Answer {
+                        picked: i,
+                        five: best_five(&self.board, row.cards).ok(),
+                    });
                     self.changed = frame;
                     ui.ctx().request_discard("Review Omaha choice");
                     break;
                 }
             }
-            let guide = format!(
-                "Click or press 1–{} to choose. Practice stays out of History.",
-                self.moves.len()
-            );
-            label(ui, r.left_bottom() - vec2(0., 20.), &guide, 14., MUTED);
-            readout(ui, r.with_min_y(r.bottom() - 40.), "keys", || guide.clone());
+            let draw = "Hands are drawn by how often they reach this decision.";
+            label(ui, r.left_bottom() - vec2(0., 20.), draw, 14., MUTED);
+            readout(ui, r.with_min_y(r.bottom() - 40.), "draw", || draw.into());
         }
         true
     }
@@ -261,21 +289,23 @@ impl Practice {
             15.,
             TEXT,
         );
-        let width = ((r.height() - 307.) / 2.72)
+        let width = ((r.height() - 327.) / 2.72)
             .min((r.width() - 28.) / 5.)
             .min(96.);
         let stride = width * 1.36 + 53.;
-        for (i, (title, hand)) in [
-            ("Board".to_owned(), self.board.as_slice()),
-            (format!("Your hand   ·   {who}"), row.cards.as_slice()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let pos = at(61. + i as f32 * stride);
-            label(ui, pos, &title, 15., MUTED);
-            cards(ui, pos + vec2(0., 17.), width, hand, &[]);
-        }
+        let five = self.answer.as_ref().and_then(|a| a.five.as_ref());
+        let strip = |y, title: &str, hand: &[Card], used: &[Card]| {
+            label(ui, at(y), title, 15., MUTED);
+            cards(ui, at(y + 17.), width, hand, used);
+        };
+        strip(61., "Board", &self.board, five.map_or(&[], |f| &f.board));
+        let title = format!("Your hand   ·   {who}");
+        strip(
+            61. + stride,
+            &title,
+            &row.cards,
+            five.map_or(&[], |f| &f.hole),
+        );
         let y = at(50. + 2. * stride).y;
         let names = ["Pot", "OOP behind", "IP behind"];
         let amounts = [self.pot, self.behind[0], self.behind[1]];
@@ -301,11 +331,18 @@ impl Practice {
             line,
             TEXT,
         );
-        let rule = "Use exactly 2 of your cards and 3 from the board.";
+        let rule = if five.is_some() {
+            "Best five now  ·  2 from your hand, 3 from the board"
+        } else {
+            "Use exactly 2 of your cards and 3 from the board."
+        };
         label(ui, r.left_bottom() - vec2(0., 17.), rule, 15., MINT);
         readout(ui, r, "context", || {
+            let selection = five.map_or_else(String::new, |f| {
+                format!("{} with {}.", card_names(&f.hole), card_names(&f.board))
+            });
             format!(
-                "Omaha practice. {street}. {mode}. Board: {}. Your hand, {who}: {}. Pot {} chips. OOP has {} left, IP has {} left. {line}. {rule}",
+                "Omaha practice. {street}. {mode}. Board: {}. Your hand, {who}: {}. Pot {} chips. OOP has {} left, IP has {} left. {line}. {rule} {selection}",
                 card_names(&self.board),
                 card_names(&row.cards),
                 self.pot,
@@ -324,16 +361,17 @@ impl Practice {
         stats: &Measurement,
         prizes: bool,
     ) {
-        let best = row
+        let top = row
             .ev
             .as_ref()
-            .map(|v| v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+            .and_then(|values| values.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)));
+        let best = top.map(|(_, &value)| value);
         let unit = if prizes { "prize units" } else { "chips" };
         let at = |y| r.min + vec2(0., y);
         let col = |k: f32, y: f32| pos2(r.left() + r.width() * k, r.top() + y);
         let ev_label = if prizes { "Prize change" } else { "Net chips" };
         label(ui, at(135.), "Action", 14., MUTED);
-        for (x, s) in [(0.54, "Hand mix"), (0.77, ev_label), (0.98, "Loss")] {
+        for (x, s) in [(0.54, "Hand mix"), (0.77, ev_label), (0.98, "EV loss")] {
             right(ui, col(x, 135.), s, 14., MUTED);
         }
         let step = ((r.height() - 345.) / 3.).min(73.);
@@ -347,16 +385,16 @@ impl Practice {
             );
             let value = row.ev.as_ref().map(|v| v[i]);
             let high = best.is_some() && value == best;
-            let mut tags = Vec::new();
+            let tags = match (i == picked, high) {
+                (true, true) => "Your choice  ·  Highest EV",
+                (true, false) => "Your choice",
+                (false, true) => "Highest EV",
+                _ => "",
+            };
             if i == picked {
-                tags.push("Your choice");
                 ui.painter().rect_filled(area, 8, rgb(23, 57, 61));
                 outline(ui, area, 8, MINT);
             }
-            if high {
-                tags.push("Highest EV");
-            }
-            let tags = tags.join("  ·  ");
             let mix = pct(row.mix[i]);
             let ev = value.map_or_else(|| "—".into(), |v| decimal(v, 5));
             let loss = best
@@ -369,7 +407,9 @@ impl Practice {
                 15.,
                 TEXT,
             );
-            label(ui, at(y + 11.), &tags, 13., MINT);
+            if !tags.is_empty() {
+                label(ui, at(y + 11.), tags, 13., MINT);
+            }
             right(ui, col(0.54, y), &mix, 15., TEXT);
             right(ui, col(0.77, y), &ev, 15., TEXT);
             right(ui, col(0.98, y), &loss, 15., if high { MINT } else { TEXT });
@@ -377,35 +417,55 @@ impl Practice {
                 format!("{name}. {tags}. Hand mix {mix}. {ev_label} {ev}. Loss {loss} {unit}.")
             });
         }
-        let message = match (&row.ev, best) {
-            (Some(v), Some(b)) if v[picked] == b => {
-                "Your move has the highest measured EV for these cards.".into()
+        let message = match (&row.ev, top) {
+            (Some(v), Some((_, &b))) if v[picked] == b => {
+                format!(
+                    "{} has the highest EV here for this hand.",
+                    self.moves[picked]
+                )
             }
-            (Some(v), Some(b)) => format!(
-                "Your move trails the highest EV by {} {unit}.",
-                decimal(b - v[picked], 5)
-            ),
+            (Some(v), Some((top, &b))) => {
+                format!(
+                    "{} is ahead of your move by {} {unit}.",
+                    self.moves[top],
+                    decimal(b - v[picked], 5)
+                )
+            }
             _ => "Action values unavailable. No loss comparison.".into(),
         };
         let basis = if prizes {
-            "Prize changes start before paying into the pot."
+            "ICM estimates prize units gained or lost since the hand began."
         } else {
-            "Net chips include bets since the start of this game."
+            "Net chips include earlier bets and the model’s later play."
         };
         let y = 164. + self.moves.len() as f32 * step;
         heading(ui, at(y + 13.), &message, 15., TEXT);
         label(ui, at(y + 37.), basis, 14., MUTED);
         let y = r.bottom() - 112.;
-        let status = format!("{}  ·  {} rounds", stats.status, stats.rounds);
+        let status = format!(
+            "Whole game  ·  {}  ·  {} rounds",
+            stats.status, stats.rounds
+        );
         heading(ui, pos2(r.left(), y), &status, 14., stats.color);
         label(ui, pos2(r.left(), y + 23.), &stats.score, 14., MUTED);
+        let shares = format!(
+            "Line reach {}  ·  This hand’s share here {}",
+            pct(self.reach),
+            pct(row.share)
+        );
+        label(ui, pos2(r.left(), y + 46.), &shares, 14., MUTED);
         let hint = "N  ·  Same decision, new draw";
         label(ui, r.left_bottom() - vec2(0., 20.), hint, 14., MUTED);
         readout(
             ui,
             r.with_min_y(at(154. + self.moves.len() as f32 * step).y),
             "result",
-            || format!("{message} {basis} {status}. {}. {hint}", stats.score),
+            || {
+                format!(
+                    "{message} {basis} {status}. {}. {shares}. {hint}",
+                    stats.score
+                )
+            },
         );
     }
 }
