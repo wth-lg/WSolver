@@ -42,20 +42,30 @@ pub fn compare_all(
     cancel: &AtomicBool,
     proceed: impl FnMut(Progress) -> bool,
 ) -> Result<Set, String> {
+    collect(template, max_bytes, |store| {
+        super::run(
+            template,
+            boards,
+            Request::Practice(store),
+            super::Source::Live(engine, None),
+            max_seconds,
+            cancel,
+            proceed,
+        )
+    })
+}
+
+pub(super) fn collect(
+    template: &Spot,
+    max_bytes: usize,
+    run: impl FnOnce(&mut Collector) -> Result<Batch, String>,
+) -> Result<Set, String> {
     let mut store = Collector {
         limit: max_bytes.min(MAX_BYTES),
         bytes: 0,
         lines: Vec::new(),
     };
-    let batch = super::run(
-        template,
-        boards,
-        Request::Practice(&mut store),
-        engine,
-        max_seconds,
-        cancel,
-        proceed,
-    )?;
+    let batch = run(&mut store)?;
     Ok(Set {
         batch,
         store,
