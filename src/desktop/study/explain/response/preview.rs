@@ -30,6 +30,7 @@ impl View {
     }
 
     pub(super) fn show(&mut self, ui: &Ui, p: Pos2, study: &Study, index: usize, hand: &Hand) {
+        let node = &study.decisions[index];
         let previous = (self.selected, self.halfway);
         if check::control(ui, rect(p.x + 626., p.y, 104., 36.), "Reset", None) {
             *self = Self::default();
@@ -40,45 +41,19 @@ impl View {
             ui.painter()
                 .rect_filled(rect(corner.x, corner.y, width, 294.), 12, WELL);
         }
-        self.controls(ui, left, &study.decisions[index], hand);
+        self.controls(ui, left, node, hand);
         if previous != (self.selected, self.halfway) {
             // A different receiver per selection prevents late answers from replacing the new one.
             self.job = None;
-            let strategy: Vec<_> = hand
-                .frequency
-                .iter()
-                .enumerate()
-                .map(|(i, &f)| self.frequency(i, f))
-                .collect();
-            if strategy != hand.frequency {
-                let solved = study.solved.clone();
-                let cards = hand.cards;
-                self.job = Some(Job::launch(ui.ctx(), move |stop| {
-                    let decision = &solved.tree().decisions()[index];
-                    let edit = Replacement {
-                        cards,
-                        strategy: &strategy,
-                    };
-                    let result = solved.preview_river(decision, &[edit], stop)?;
-                    let line = result
-                        .line
-                        .ok_or("No compatible deals reach this decision.")?;
-                    Ok(Impact {
-                        here: line[result.player],
-                        per_deal: result.root[result.player].profile_delta(),
-                        opponent: result.root[1 - result.player],
-                        largest: result
-                            .largest_increase()
-                            .map(|h| (h.cards, h.delta(), h.reach == 0.)),
-                    })
-                }));
-            }
+            self.job = self.start(ui.ctx(), study, index, hand);
             ui.ctx().request_discard("Changed river preview");
         }
         if let Some(job) = &mut self.job {
             job.poll(ui.ctx());
             match &job.answer {
-                Some(Ok(result)) => result.show(ui, right_panel, p + vec2(0., 474.)),
+                Some(Ok(result)) => {
+                    result.show(ui, right_panel, p + vec2(0., 474.), node.path.is_empty())
+                }
                 Some(Err(error)) => paragraph(
                     ui,
                     rect(right_panel.x + 18., right_panel.y + 20., 450., 150.),
@@ -95,44 +70,29 @@ impl View {
             }
         } else {
             let prompt = if self.selected.is_some() {
-                "This is already how you play this hand."
+                "The selected mix is already in use."
             } else {
                 "Choose a move to preview its effect."
             };
-            heading(ui, right_panel + vec2(18., 28.), prompt, 18., TEXT);
-            label(
+            let x = right_panel.x + 18.;
+            heading(ui, pos2(x, right_panel.y + 28.), prompt, 18., TEXT);
+            paragraph(
                 ui,
-                right_panel + vec2(18., 69.),
-                "Your range includes all your hands at this decision.",
-                15.,
-                MUTED,
-            );
-            label(
-                ui,
-                right_panel + vec2(18., 95.),
-                "Only the cards shown above get a different mix.",
-                15.,
+                rect(x, right_panel.y + 57., 435., 80.),
+                "Your range includes all your hands at this decision. Only the hand shown above gets a different mix.",
                 MUTED,
             );
             heading(
                 ui,
-                right_panel + vec2(18., 157.),
+                pos2(x, right_panel.y + 157.),
                 "Could they gain by adjusting?",
                 18.,
                 TEXT,
             );
-            label(
+            paragraph(
                 ui,
-                right_panel + vec2(18., 198.),
-                "A move can earn more against their current play and",
-                15.,
-                MUTED,
-            );
-            label(
-                ui,
-                right_panel + vec2(18., 224.),
-                "still give them a better reply from the river start.",
-                15.,
+                rect(x, right_panel.y + 186., 435., 80.),
+                "A move can earn more against their current play and still give them a better reply from the river start.",
                 MUTED,
             );
         }
@@ -143,6 +103,45 @@ impl View {
             14.,
             MUTED,
         );
+    }
+
+    fn start(
+        &self,
+        ctx: &Context,
+        study: &Study,
+        index: usize,
+        hand: &Hand,
+    ) -> Option<Job<Impact>> {
+        let strategy: Vec<_> = hand
+            .frequency
+            .iter()
+            .enumerate()
+            .map(|(i, &f)| self.frequency(i, f))
+            .collect();
+        if strategy == hand.frequency {
+            return None;
+        }
+        let solved = study.solved.clone();
+        let cards = hand.cards;
+        Some(Job::launch(ctx, move |stop| {
+            let decision = &solved.tree().decisions()[index];
+            let edit = Replacement {
+                cards,
+                strategy: &strategy,
+            };
+            let result = solved.preview_river(decision, &[edit], stop)?;
+            let line = result
+                .line
+                .ok_or("No compatible deals reach this decision.")?;
+            Ok(Impact {
+                here: line[result.player],
+                per_deal: result.root[result.player].profile_delta(),
+                opponent: result.root[1 - result.player],
+                largest: result
+                    .largest_increase()
+                    .map(|h| (h.cards, h.delta(), h.reach == 0.)),
+            })
+        }))
     }
 
     fn controls(&mut self, ui: &Ui, p: Pos2, node: &Decision, hand: &Hand) {
@@ -207,7 +206,8 @@ fn change(x: f64) -> String {
 }
 
 impl Impact {
-    fn show(&self, ui: &Ui, p: Pos2, lower: Pos2) {
+    fn show(&self, ui: &Ui, p: Pos2, lower: Pos2, root: bool) {
+        let note = |y, s: &str| label(ui, p + vec2(18., y), s, 15., MUTED);
         let row = |y, name: &str, x: f64| {
             label(ui, p + vec2(18., y), name, 16., TEXT);
             let s = format!("{} bb", change(x));
@@ -227,24 +227,22 @@ impl Impact {
             MINT,
         );
         row(56., "Change here", self.here.profile_delta());
-        label(
-            ui,
-            p + vec2(18., 81.),
-            format!(
+        note(
+            81.,
+            &format!(
                 "Range EV here   {}  to  {} bb",
                 delta(self.here.original.profile),
                 delta(self.here.candidate.profile)
             ),
-            15.,
-            MUTED,
         );
         row(111., "Change per starting deal", self.per_deal);
-        label(
-            ui,
-            p + vec2(18., 135.),
-            "Weighted by how often this line occurs.",
-            15.,
-            MUTED,
+        note(
+            135.,
+            if root {
+                "Every deal starts here, so both changes match."
+            } else {
+                "Weighted by how often this line occurs."
+            },
         );
         ui.painter()
             .hline(p.x + 18. ..=p.x + 474., p.y + 159., Stroke::new(1., LINE));
@@ -260,29 +258,38 @@ impl Impact {
             "Change in their best EV per deal",
             self.opponent.best_response_delta(),
         );
-        label(
-            ui,
-            p + vec2(18., 240.),
-            format!(
+        note(
+            240.,
+            &format!(
                 "Their best EV   {}  to  {} bb",
                 delta(self.opponent.original.best_response),
                 delta(self.opponent.candidate.best_response)
             ),
-            15.,
-            MUTED,
         );
-        label(
-            ui,
-            p + vec2(18., 268.),
-            "They can also change their earlier moves.",
-            15.,
-            MUTED,
+        note(
+            268.,
+            if root {
+                "They can adjust every reply to your range."
+            } else {
+                "They can also change how often they reach this line."
+            },
         );
         let Some((cards, amount, unplayed)) = self.largest else {
             return;
         };
         ui.painter()
             .rect_filled(rect(lower.x, lower.y, 846., 62.), 12, WELL);
+        if amount == 0. {
+            label(
+                ui,
+                lower + vec2(16., 31.),
+                "Highest EV change for any opposing hand here",
+                16.,
+                TEXT,
+            );
+            right(ui, lower + vec2(828., 31.), "0 bb", 17., TEXT);
+            return;
+        }
         for (i, c) in cards.into_iter().enumerate() {
             card(
                 ui,
@@ -291,15 +298,15 @@ impl Impact {
             );
         }
         let title = if amount < 0. {
-            "All opposing hands lose EV here. Smallest loss"
+            "Smallest drop in EV among opposing hands here"
         } else {
             "Largest gain for one opposing hand here"
         };
         heading(ui, lower + vec2(94., 19.), title, 16., TEXT);
         let detail = if unplayed {
-            "This hand skips this line in the solve, but could reach it by changing earlier play."
+            "This possible hand skips the line in the solve. Its value assumes it got here."
         } else {
-            "We compare all possible opposing hands here, even those that usually skip this line."
+            "For this possible hand, we compare their best EV here before and after your change."
         };
         label(ui, lower + vec2(94., 43.), detail, 14., MUTED);
         right(

@@ -77,12 +77,15 @@ impl View {
         let (title, hint) = if self.preview.is_some() {
             (
                 "What if I change this hand?",
-                "Only these two cards change how you play. Back or Esc returns to Best response. Study stays unchanged.",
+                format!(
+                    "This hand is {} of your range here. Back or Esc returns to Best response. Study stays unchanged.",
+                    percent(hand.deal_share)
+                ),
             )
         } else {
             (
                 "What if my opponent never adjusts?",
-                "Only one player adapts at a time. Neither sees the other’s cards. Gains are averages against this strategy.",
+                "Only one player adapts at a time. Neither sees the other’s cards. Gains are averages against this strategy.".to_owned(),
             )
         };
         heading(ui, p + vec2(0., 17.), title, 24., TEXT);
