@@ -4,6 +4,7 @@ use crate::desktop::model::receive;
 use std::sync::atomic::AtomicBool;
 
 const HEADER_LIMIT: usize = 64 << 10;
+const RESELECT: &str = "The file changed during review. Select it again.";
 const PICK: &str = "Choose one regular .wsol file on this Mac. Links aren’t supported.";
 const INVALID: &str = "Choose an unmodified .wsol export from this version of WSolver.";
 
@@ -44,8 +45,9 @@ pub(in crate::desktop::solutions) fn open(
                 .into(),
         );
     }
-    let bytes = read_regular(path, &before).map_err(|_| PICK)?;
-    let after = path.symlink_metadata().map_err(|_| PICK)?;
+    let bytes =
+        read_regular(path, &before).map_err(|e| if e == CHANGED { RESELECT } else { PICK })?;
+    let after = path.symlink_metadata().map_err(|_| RESELECT)?;
     #[cfg(unix)]
     let changed = (
         before.dev(),
@@ -63,7 +65,7 @@ pub(in crate::desktop::solutions) fn open(
         || after.len() != bytes.len() as u64
         || before.modified().ok() != after.modified().ok()
     {
-        return Err("The file changed during review. Select it again.".into());
+        return Err(RESELECT.into());
     }
     verify(bytes, cancel).map_err(String::from)
 }
@@ -82,33 +84,37 @@ fn verify(mut bytes: Vec<u8>, cancel: &AtomicBool) -> Result<Box<Document>, &'st
     if serde_json::to_vec(&saved).map_err(|_| INVALID)? != bytes[32..32 + header] {
         return Err(INVALID);
     }
-    if !valid_export_name(&saved.name)
-        || !saved
-            .name
-            .bytes()
-            .all(|b| b.is_ascii_graphic() || b == b' ')
-    {
+    let plain = |text: &str| text.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
+    if !valid_export_name(&saved.name) || !plain(&saved.name) {
         return Err("Ask for a new export with a simple name using printable ASCII characters.");
     }
     let setup = &saved.setup;
-    if !bytes[32..32 + header].is_ascii()
-        || [&setup.oop, &setup.ip].iter().any(|range| {
-            range.split(',').count() > 2048
-                || range
-                    .split(',')
-                    .any(|s| s.trim().is_empty() || s.len() > 64)
-        })
-        || [
-            &setup.board,
-            &setup.pot,
-            &setup.stack,
-            &setup.bets,
-            &setup.target,
-            &setup.threads,
-        ]
-        .iter()
-        .any(|s| s.len() > 64)
-        || setup.menus.as_ref().is_some_and(|m| m.bytes() > 1024)
+    let valid_range = |s: &str| {
+        plain(s)
+            && s.split(',').count() <= 2048
+            && s.split(',')
+                .all(|token| !token.trim().is_empty() && token.len() <= 64)
+    };
+    let fields = [
+        &setup.board,
+        &setup.pot,
+        &setup.stack,
+        &setup.bets,
+        &setup.target,
+        &setup.threads,
+    ];
+    let valid_menus = setup.menus.as_ref().is_none_or(|m| {
+        m.bytes() <= 1024
+            && m.streets
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|s| plain(&s.bets) && plain(&s.raises))
+    });
+    if !valid_range(&setup.oop)
+        || !valid_range(&setup.ip)
+        || !valid_menus
+        || fields.iter().any(|s| s.len() > 64 || !plain(s))
     {
         return Err("Ask for a shorter setup with plain card and range text.");
     }

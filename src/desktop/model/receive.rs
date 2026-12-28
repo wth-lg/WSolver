@@ -78,20 +78,36 @@ pub(in crate::desktop) fn check(
     if s.exploitability_pct > 100. * (pot + 2. * stack + slack) / pot || s.seconds > 3600. {
         return Err(INVALID);
     }
+    // Native measures at 10, 20, then adaptive intervals of at least
+    // ten rounds, unless the iteration or time budget intervenes.
+    if native
+        && s.iterations < 30
+        && !s.iterations.is_multiple_of(10)
+        && s.iterations != spot.max_iterations
+        && s.seconds < f64::from(setup.limits.max_seconds)
+    {
+        return Err(INVALID);
+    }
     // Native v1's local reader checks finite EVs, but accepts either
     // presence tag. Reconstruct its blocker threshold, even off path.
-    for node in &s.nodes {
+    for (decision, node) in solved.tree().decisions().iter().zip(&s.nodes) {
         checkpoint()?;
         if native {
             check_support(&solved, node, layout.ranges())?;
         }
         for row in &node.combos {
-            for (a, ev) in node.actions.iter().zip(&row.ev) {
+            for (choice, ev) in decision.choices.iter().zip(&row.ev) {
                 if let Some(value) = ev {
                     let v = f64::from(*value);
-                    if !(-stack - slack..=pot + stack + slack).contains(&v)
-                        || (a.kind == Kind::Fold && (v + f64::from(a.amount)).abs() > slack)
-                    {
+                    // Terminal values depend on chips committed, including earlier bets.
+                    let paid = f64::from(choice.action.amount);
+                    let (low, high) = match choice.next {
+                        Next::Fold => (-paid, -paid),
+                        Next::Showdown => (-paid, pot + paid),
+                        _ => (-stack, pot + stack),
+                    };
+                    let tolerance = 0.0001 * (pot - low);
+                    if !(low - tolerance..=high + tolerance).contains(&v) {
                         return Err(INVALID);
                     }
                 }

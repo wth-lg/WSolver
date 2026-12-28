@@ -32,6 +32,7 @@ impl Review {
         ctx: &Context,
         limits: &mut limits::Panel,
     ) -> Option<Result<(), String>> {
+        let starting = matches!(self, Self::Choosing(_));
         if let Self::Choosing(picker) = self {
             let path = match picker.poll(ctx)? {
                 Ok(Some(path)) => path,
@@ -69,7 +70,11 @@ impl Review {
                 } else {
                     ui.label("Checking the setup and saved results…");
                     let (_, row) = ui.allocate_space(vec2(560., 40.));
-                    button(ui, row.with_max_x(row.left() + 108.), "Cancel", None)
+                    let cancel = button(ui, row.with_max_x(row.left() + 108.), "Cancel", None);
+                    if starting {
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Cancel")));
+                    }
+                    cancel && !repeating(ui)
                 }
             });
         let close = modal.inner || modal.should_close();
@@ -162,14 +167,22 @@ fn contents(ui: &mut Ui, file: &Document) {
 
 #[cfg(target_os = "macos")]
 fn panel() -> Result<objc2::rc::Retained<objc2_app_kit::NSOpenPanel>, String> {
-    use objc2_foundation::NSString;
+    use objc2_foundation::{NSArray, NSString};
     let main = objc2::MainThreadMarker::new().ok_or("Open the file panel from Library.")?;
     let p = objc2_app_kit::NSOpenPanel::openPanel(main);
     p.setTitle(Some(&NSString::from_str("Review solution file")));
     p.setPrompt(Some(&NSString::from_str("Review")));
     p.setMessage(Some(&NSString::from_str(
-        "Choose one local .wsol export. Nothing will be added to Library.",
+        "Choose a local .wsol export. Review supports up to 64 KiB of setup, 8 MiB of results and 8 Native threads. Nothing is added to Library.",
     )));
+    #[expect(
+        deprecated,
+        reason = "UTType requires an extra binding. The reader also checks the extension."
+    )]
+    p.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str(
+        "wsol",
+    )])));
+    p.setAllowsOtherFileTypes(false);
     p.setCanChooseFiles(true);
     p.setCanChooseDirectories(false);
     p.setAllowsMultipleSelection(false);
