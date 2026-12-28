@@ -109,7 +109,7 @@ pub(super) fn show(
         primary,
     ) || launch.is_some();
     let solve = match topic {
-        Topic::River => library::first::walkthrough(ui, start, busy, "Start lesson"),
+        Topic::River => library::first::home(ui, start, busy),
         Topic::Turn | Topic::Flop => quiz(ui, topic, start, busy),
     };
     solve.then(|| topic.lesson())

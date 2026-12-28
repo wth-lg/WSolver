@@ -1,6 +1,7 @@
 //! Observations at the time of each choice. A decision contains neither
 //! showdown data nor a range or strategy for either player.
 pub(crate) mod fees;
+pub mod flop;
 pub(crate) mod preflop;
 
 use super::{Frame, Hand, Kind, Player, Street};
@@ -218,6 +219,22 @@ impl Prefix {
     }
 }
 
+fn street_order(hand: &Hand) -> Vec<(&Player, i64)> {
+    let mut seats: Vec<_> = hand.players.iter().map(|p| (p, p.stack)).collect();
+    seats.sort_by_key(|(p, _)| (p.seat <= hand.button, p.seat));
+    seats
+}
+
+impl Frame {
+    fn paid(&self, seat: u8) -> i64 {
+        self.actions
+            .iter()
+            .filter(|a| a.seat == seat)
+            .map(|a| a.amount)
+            .sum()
+    }
+}
+
 impl Review {
     pub(super) fn from_hand(hand: &Hand) -> Self {
         let mut review = Self::default();
@@ -229,8 +246,7 @@ impl Review {
             return review;
         }
         // Keep folded money in the pot, but remove folded seats from the next street.
-        let mut live: Vec<_> = hand.players.iter().map(|p| (p, p.stack)).collect();
-        live.sort_by_key(|(p, _)| (p.seat <= hand.button, p.seat));
+        let mut live = street_order(hand);
         for frame in &hand.streets {
             if frame.street != Street::Preflop
                 && let Err(reason) = review.street(hand, frame, &live)
@@ -241,12 +257,7 @@ impl Review {
                 });
             }
             for (p, stack) in &mut live {
-                *stack -= frame
-                    .actions
-                    .iter()
-                    .filter(|a| a.seat == p.seat)
-                    .map(|a| a.amount)
-                    .sum::<i64>();
+                *stack -= frame.paid(p.seat);
             }
             live.retain(|(p, _)| p.folded_on != Some(frame.street));
         }

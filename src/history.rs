@@ -133,7 +133,7 @@ pub enum Street {
     River,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Frame {
     pub street: Street,
     pub board: Vec<String>,
@@ -142,7 +142,7 @@ pub struct Frame {
     pub pot_end: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Action {
     pub seat: u8,
     pub kind: Kind,
@@ -157,7 +157,7 @@ pub struct Action {
     pub pot_after: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Kind {
     SmallBlind,
