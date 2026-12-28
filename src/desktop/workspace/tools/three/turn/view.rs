@@ -49,8 +49,9 @@ pub(super) fn browse(
     };
     let rounds = run.trained.rounds;
     let summary = format!(
-        "{name}   ·   {rounds} {}   ·   1 worker   ·   Measured average",
-        if rounds == 1 { "round" } else { "rounds" }
+        "{name}   ·   {rounds} {}   ·   {}   ·   Measured average",
+        if rounds == 1 { "round" } else { "rounds" },
+        super::workers::count(run.workers)
     );
     right(ui, top.right_center() - vec2(16., 0.), &summary, 15., MINT);
     readout(ui, top, "method", || summary.clone());

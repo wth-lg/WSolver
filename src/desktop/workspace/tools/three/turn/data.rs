@@ -1,11 +1,12 @@
 //! Keep public decisions and the acting seat’s hand prices with their exact prefixes.
-use super::{Draft, Settings};
+use super::{Settings, workers::Plan};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use wsolver::{postflop::update::Schedule, three::*};
 
 pub(super) struct Run {
     pub trained: Arc<Trained>,
+    pub workers: usize,
     pub selected: Option<usize>,
     pub line: Vec<Step>,
     // The path bounds the cache. Leaving a branch drops its prices.
@@ -47,27 +48,27 @@ pub(super) struct Choice {
 
 impl Run {
     pub fn train(
-        draft: Draft,
+        plan: Plan,
         settings: Settings,
         stop: &AtomicBool,
         progress: &AtomicU32,
     ) -> Result<Self, String> {
-        let (mut spot, _) = draft.setup()?;
-        spot.threads = 1;
-        let game = Game::new(&spot, stop)?;
         let n = settings.rounds;
-        game.training_quote(n)?;
+        let workers = plan.workers;
         let schedule = if settings.plus {
             Schedule::DcfrPlus
         } else {
             Schedule::Stock
         };
-        let trained = game.train(n, schedule, stop, |done| {
-            progress.store(done, Ordering::Relaxed)
-        })?;
+        let trained = plan
+            .game
+            .train_with_workers(n, schedule, workers, stop, |done| {
+                progress.store(done, Ordering::Relaxed)
+            })?;
         let root = Page::read(&trained.profile, &[], stop)?;
         Ok(Self {
             trained: Arc::new(trained),
+            workers,
             selected: None,
             line: Vec::new(),
             pages: vec![root],
