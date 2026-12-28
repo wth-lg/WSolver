@@ -1,9 +1,16 @@
 //! Read-only response to the displayed river strategy.
+mod preview;
 use super::*;
 use crate::desktop::model::schedule_name;
 use wsolver::navigation::{Method, Solved, response::Values};
 
-pub(super) struct Report {
+pub(super) struct View {
+    index: usize,
+    job: Job<Report>,
+    preview: Option<preview::View>,
+}
+
+struct Report {
     probability: f64,
     seats: [Values; 2],
     hand: Values,
@@ -11,7 +18,7 @@ pub(super) struct Report {
     locked: bool,
 }
 
-pub(super) fn calculate(
+fn calculate(
     solved: &Solved,
     index: usize,
     cards: [Card; 2],
@@ -40,18 +47,25 @@ pub(super) fn calculate(
     })
 }
 
-impl Job<Report> {
-    pub(super) fn show(
-        &mut self,
-        ui: &Ui,
-        r: Rect,
-        study: &Study,
-        node: &Decision,
-        hand: &Hand,
-    ) -> bool {
-        self.poll(ui.ctx());
+impl View {
+    pub(super) fn start(ctx: &Context, study: &Study, index: usize, cards: [Card; 2]) -> Self {
+        let solved = study.solved.clone();
+        Self {
+            index,
+            job: Job::launch(ctx, move |stop| calculate(&solved, index, cards, stop)),
+            preview: None,
+        }
+    }
+
+    pub(super) fn close_preview(&mut self) -> bool {
+        self.preview.take().is_some()
+    }
+
+    pub(super) fn show(&mut self, ui: &Ui, r: Rect, study: &Study, hand: &Hand) -> bool {
+        let node = &study.decisions[self.index];
+        self.job.poll(ui.ctx());
         let p = r.min;
-        let busy = self.answer.is_none();
+        let busy = self.job.answer.is_none();
         if check::control(
             ui,
             rect(r.right() - 104., p.y, 104., 36.),
@@ -60,21 +74,20 @@ impl Job<Report> {
         ) {
             return true;
         }
-        heading(
-            ui,
-            p + vec2(0., 17.),
-            "What if my opponent never adjusts?",
-            24.,
-            TEXT,
-        );
-        label(
-            ui,
-            p + vec2(0., 49.),
-            "Only one player adapts at a time. Neither sees the other’s cards. Gains are averages against this strategy.",
-            15.,
-            MUTED,
-        );
-        let report = match &self.answer {
+        let (title, hint) = if self.preview.is_some() {
+            (
+                "What if I change this hand?",
+                "Only these two cards change how you play. Back or Esc returns to Best response. Study stays unchanged.",
+            )
+        } else {
+            (
+                "What if my opponent never adjusts?",
+                "Only one player adapts at a time. Neither sees the other’s cards. Gains are averages against this strategy.",
+            )
+        };
+        heading(ui, p + vec2(0., 17.), title, 24., TEXT);
+        label(ui, p + vec2(0., 49.), hint, 15., MUTED);
+        let report = match &self.job.answer {
             Some(Ok(report)) => report,
             other => {
                 label(
@@ -125,7 +138,7 @@ impl Job<Report> {
         };
         text(85., &provenance, if met { TEXT } else { GOLD });
         text(111., &line_reach(report.probability), MUTED);
-        report.summary(ui, p + vec2(0., 140.), node);
+        let path_y = if self.preview.is_some() { 146. } else { 270. };
         let path = if node.path.is_empty() {
             "First to act".to_owned()
         } else {
@@ -136,7 +149,7 @@ impl Job<Report> {
                 .join("  ·  ")
         };
         ui.painter().text(
-            p + vec2(0., 270.),
+            p + vec2(0., path_y),
             Align2::LEFT_CENTER,
             &path,
             fit(ui, &path, 15., 504.),
@@ -150,7 +163,7 @@ impl Job<Report> {
             .map_or(0., |a| a.amount);
         right(
             ui,
-            p + vec2(846., 270.),
+            p + vec2(846., path_y),
             format!(
                 "Pot now {} bb   ·   You paid {} bb",
                 display_chips(node.pot),
@@ -159,9 +172,35 @@ impl Job<Report> {
             15.,
             MUTED,
         );
-        report.table(ui, p + vec2(0., 292.), node, hand);
+        if let Some(preview) = &mut self.preview {
+            preview.show(ui, p, study, self.index, hand);
+        } else {
+            if !report.locked
+                && node.actions.len() > 1
+                && check::control(
+                    ui,
+                    rect(p.x + 558., p.y, 172., 36.),
+                    "Preview a change",
+                    Some(MINT),
+                )
+            {
+                self.preview = Some(preview::View::default());
+                ui.ctx().request_discard("Preview a river change");
+            }
+            report.summary(ui, p + vec2(0., 140.), node);
+            report.table(ui, p + vec2(0., 292.), node, hand);
+        }
         false
     }
+}
+
+fn choice(node: &Decision, i: usize) -> (String, Color32) {
+    let a = &node.actions[i];
+    let (mut name, col) = action(a, i);
+    if a.kind == Kind::Raise {
+        name = format!("Raise to {}", display_chips(a.amount));
+    }
+    (name, col)
 }
 
 // Mixes are stored in f32. Never present a tiny negative residual as a cost.
@@ -251,11 +290,7 @@ impl Report {
                 p.y + y - height / 2.,
                 Stroke::new(1., LINE),
             );
-            let a = &node.actions[i];
-            let (mut name, col) = action(a, i);
-            if a.kind == Kind::Raise {
-                name = format!("Raise to {}", display_chips(a.amount));
-            }
+            let (name, col) = choice(node, i);
             label(ui, p + vec2(16., y), name, 16., col);
             right(
                 ui,
