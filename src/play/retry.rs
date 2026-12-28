@@ -122,6 +122,17 @@ struct Record {
     source: Source,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Deal {
+    actor: Seat,
+    hand: [Card; 2],
+    board: [Card; 5],
+    start_pot: f32,
+    stack: f32,
+    line: Vec<Step>,
+}
+
 /// Only public action history and the acting hand. Seat order is OOP, IP.
 #[derive(Debug, PartialEq)]
 pub struct Question {
@@ -234,7 +245,7 @@ impl Retry {
     /// An alternative answer never overwrites the first saved miss.
     pub fn score(&self, column: usize) -> Result<Feedback<'_>, &'static str> {
         let d = &self.record.decision;
-        let selected = d.grade(column)?;
+        let selected = grade(&d.prices, column)?;
         let origin = match &self.record.source {
             Source::Practice {
                 method,
@@ -250,7 +261,7 @@ impl Retry {
         };
         Ok(Feedback {
             original_column: d.original,
-            original: d.grade(d.original)?,
+            original: grade(&d.prices, d.original)?,
             selected,
             prices: &d.prices,
             gap_pct: d.gap_pct,
@@ -262,15 +273,7 @@ impl Retry {
     /// Compare the spot independently of the answer or source. Board order
     /// matters. Either ordering of the same two private cards is equivalent.
     pub fn compare(&self, other: &Self) -> Comparison {
-        let a = self.question();
-        let b = other.question();
-        if a.actor != b.actor
-            || a.board != b.board
-            || a.line != b.line
-            || a.start_pot != b.start_pot
-            || a.stack != b.stack
-            || !(a.hand == b.hand || a.hand == [b.hand[1], b.hand[0]])
-        {
+        if !self.question.same_spot(&other.question) {
             Comparison::Different
         } else if self.record.decision.prices == other.record.decision.prices {
             Comparison::Duplicate
@@ -280,18 +283,23 @@ impl Retry {
     }
 }
 
-impl Decision {
-    fn grade(&self, column: usize) -> Result<Grade, &'static str> {
-        let chosen_ev = self
-            .prices
-            .get(column)
-            .ok_or("Choose a displayed action.")?
-            .ev;
-        let best_ev = self.prices.iter().map(|p| p.ev).fold(chosen_ev, f32::max);
-        Ok(Grade {
-            chosen_ev,
-            best_ev,
-            loss: best_ev - chosen_ev,
-        })
+impl Question {
+    fn same_spot(&self, other: &Self) -> bool {
+        self.actor == other.actor
+            && self.board == other.board
+            && self.line == other.line
+            && self.start_pot == other.start_pot
+            && self.stack == other.stack
+            && (self.hand == other.hand || self.hand == [other.hand[1], other.hand[0]])
     }
+}
+
+fn grade(prices: &[Price], column: usize) -> Result<Grade, &'static str> {
+    let chosen_ev = prices.get(column).ok_or("Choose a displayed action.")?.ev;
+    let best_ev = prices.iter().map(|p| p.ev).fold(chosen_ev, f32::max);
+    Ok(Grade {
+        chosen_ev,
+        best_ev,
+        loss: best_ev - chosen_ev,
+    })
 }

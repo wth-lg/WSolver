@@ -6,7 +6,18 @@ const SAME: f32 = 0.001;
 impl Retry {
     pub(super) fn admit(record: Record) -> Result<Self, &'static str> {
         let d = &record.decision;
-        d.check()?;
+        if d.locked {
+            return Err("Practice requires a strategy without locks.");
+        }
+        if d.rake_bb != 0. {
+            return Err("Practice requires an unraked game.");
+        }
+        if d.stopped != Stop::Target {
+            return Err("The solve must meet its measured accuracy target.");
+        }
+        if d.original >= d.prices.len() {
+            return Err("Keep two to five priced actions and the original column.");
+        }
         let (start_pot, stack, line) = match &record.source {
             Source::Practice {
                 start_pot,
@@ -15,27 +26,68 @@ impl Retry {
                 line_probability,
                 ..
             } => {
-                if !(*line_probability > 0. && *line_probability <= 1.)
-                    || line.is_empty() && *line_probability != 1.
-                {
-                    return Err("Invalid or unreached Practice line.");
-                }
-                if line.len() > 4 {
-                    return Err("The saved line exceeds two raises.");
-                }
+                practice_line(line, *line_probability)?;
                 (*start_pot, *stack, line.clone())
             }
             Source::Review(review) => review.project(d)?,
         };
+        let deal = Deal {
+            actor: d.actor,
+            hand: d.hand,
+            board: d.board,
+            start_pot,
+            stack,
+            line,
+        };
+        let question = deal.question(&d.prices, d.gap_pct, d.target_pct)?;
+        if grade(&d.prices, d.original)?.loss <= 0.01 {
+            return Err("The original choice is within 0.01 bb of the best EV.");
+        }
+        Ok(Self { record, question })
+    }
+}
+
+pub(super) fn practice_line(line: &[Step], probability: f64) -> Result<(), &'static str> {
+    if !(probability > 0. && probability <= 1.) || line.is_empty() && probability != 1. {
+        return Err("Invalid or unreached Practice line.");
+    }
+    if line.len() > 4 {
+        return Err("The saved line exceeds two raises.");
+    }
+    Ok(())
+}
+
+impl Deal {
+    pub(super) fn question(
+        &self,
+        prices: &[Price],
+        gap_pct: f64,
+        target_pct: f64,
+    ) -> Result<Question, &'static str> {
+        // Review checks the requested f64 threshold as well as Native's f32 target.
+        let target = target_pct as f32;
+        if !target.is_finite() || !(0.0..=target_pct.min(f64::from(target))).contains(&gap_pct) {
+            return Err("The solve must meet its measured accuracy target.");
+        }
+        if !(2..=5).contains(&prices.len()) {
+            return Err("Keep two to five priced actions.");
+        }
+        let mut seen = [false; 52];
+        for c in self.board.into_iter().chain(self.hand) {
+            if c >= 52 || std::mem::replace(&mut seen[c as usize], true) {
+                return Err("Use seven distinct cards from one deck.");
+            }
+        }
+        let (start_pot, stack) = (self.start_pot, self.stack);
         if !(start_pot > 0. && start_pot <= 1e7 && stack > SAME && stack <= 1e7) {
             return Err("Invalid starting pot or effective stack.");
         }
-        if d.gap_pct > 100. * (1. + 2. * f64::from(stack) / f64::from(start_pot)) * (1. + 1e-5) {
+        if gap_pct > 100. * (1. + 2. * f64::from(stack) / f64::from(start_pot)) * (1. + 1e-5) {
             return Err("The measured gap exceeds the game's payoff range.");
         }
         let mut paid = [0.; 2];
         let mut raises = 0;
-        for (i, step) in line.iter().enumerate() {
+        for (i, step) in self.line.iter().enumerate() {
             let p = i % 2;
             if step.actor as usize != p {
                 return Err("The public actions must alternate from OOP.");
@@ -50,63 +102,33 @@ impl Retry {
             }
             paid[p] = step.action.amount;
         }
-        let p = d.actor as usize;
-        if p != line.len() % 2 {
+        let p = self.actor as usize;
+        if p != self.line.len() % 2 {
             return Err("The wrong seat is acting.");
         }
-        let choices = d.menu(start_pot, stack, paid, raises)?;
-        let question = Question {
-            actor: d.actor,
-            hand: d.hand,
-            board: d.board,
+        let choices = self.menu(prices, paid, raises)?;
+        Ok(Question {
+            actor: self.actor,
+            hand: self.hand,
+            board: self.board,
             start_pot,
             stack,
-            line,
+            line: self.line.clone(),
             pot: start_pot + paid[0] + paid[1],
             behind: paid.map(|v| stack - v),
             paid,
             price: paid[1 - p] - paid[p],
             choices,
-        };
-        Ok(Self { record, question })
-    }
-}
-
-impl Decision {
-    fn check(&self) -> Result<(), &'static str> {
-        if self.locked {
-            return Err("Practice requires a strategy without locks.");
-        }
-        if self.rake_bb != 0. {
-            return Err("Practice requires an unraked game.");
-        }
-        // Review checks the requested f64 threshold as well as Native's f32 target.
-        let target = self.target_pct as f32;
-        if self.stopped != Stop::Target
-            || !target.is_finite()
-            || !(0.0..=self.target_pct.min(f64::from(target))).contains(&self.gap_pct)
-        {
-            return Err("The solve must meet its measured accuracy target.");
-        }
-        if !(2..=5).contains(&self.prices.len()) || self.original >= self.prices.len() {
-            return Err("Keep two to five priced actions and the original column.");
-        }
-        let mut seen = [false; 52];
-        for c in self.board.into_iter().chain(self.hand) {
-            if c >= 52 || std::mem::replace(&mut seen[c as usize], true) {
-                return Err("Use seven distinct cards from one deck.");
-            }
-        }
-        Ok(())
+        })
     }
 
     fn menu(
         &self,
-        start_pot: f32,
-        stack: f32,
+        prices: &[Price],
         paid: [f32; 2],
         raises: usize,
     ) -> Result<Vec<Action>, &'static str> {
+        let (start_pot, stack) = (self.start_pot, self.stack);
         let p = self.actor as usize;
         let own = paid[p];
         let other = paid[1 - p];
@@ -115,8 +137,8 @@ impl Decision {
             return Err("The model cannot reproduce the exact call total.");
         }
         let mut sum = 0.;
-        let mut choices: Vec<Action> = Vec::with_capacity(self.prices.len());
-        for (i, c) in self.prices.iter().enumerate() {
+        let mut choices: Vec<Action> = Vec::with_capacity(prices.len());
+        for (i, c) in prices.iter().enumerate() {
             let a = c.action;
             match (price > 0., i) {
                 (false, 0) if a.kind == Kind::Check && a.amount == 0. => (),
@@ -152,9 +174,6 @@ impl Decision {
         }
         if (sum - 1.).abs() > 2. * choices.len() as f32 * f32::EPSILON {
             return Err("The hand mix must cover the complete menu.");
-        }
-        if self.grade(self.original)?.loss <= 0.01 {
-            return Err("The original choice is within 0.01 bb of the best EV.");
         }
         Ok(choices)
     }
