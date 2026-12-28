@@ -1,4 +1,5 @@
 //! A private draft for one replay step. The quote has no grade or Study handoff.
+mod lesson;
 use super::*;
 use history::review::fees::{Quote, RANGE_LIMIT, River};
 
@@ -8,7 +9,8 @@ pub(super) struct Panel {
     input: [String; 3],
     result: Option<Result<Quote, &'static str>>,
     focus: bool,
-    entry: Id,
+    entry: Option<Id>,
+    lesson: Option<lesson::Lesson>,
 }
 
 fn cash(cents: i64) -> String {
@@ -47,17 +49,22 @@ pub(super) fn entry(ui: &mut Ui, r: Rect, hand: &Hand, index: usize) -> Option<P
     }
     (response.clicked() && !repeating(ui)).then(|| Panel {
         river: spot,
-        stakes: format!(
-            "USD   ·   {} / {}   ·   {} dealt, 2 on river",
-            cash(hand.small_blind),
-            cash(hand.big_blind),
-            hand.players.len()
-        ),
+        stakes: stakes(hand),
         input: Default::default(),
         result: None,
         focus: true,
-        entry: response.id,
+        entry: Some(response.id),
+        lesson: None,
     })
+}
+
+fn stakes(hand: &Hand) -> String {
+    format!(
+        "USD   ·   {} / {}   ·   {} dealt, 2 on river",
+        cash(hand.small_blind),
+        cash(hand.big_blind),
+        hand.players.len()
+    )
 }
 
 impl Panel {
@@ -68,13 +75,28 @@ impl Panel {
             .backdrop_color(BG)
             .show(ctx, |ui| self.content(ui));
         if modal.inner || modal.should_close() {
-            ctx.data_mut(|d| d.insert_temp(self.entry, ()));
+            if let Some(entry) = self.entry {
+                ctx.data_mut(|d| d.insert_temp(entry, ()));
+            }
             return true;
         }
         false
     }
 
     fn content(&mut self, ui: &mut Ui) -> bool {
+        if let (Some(question), Ok(river), Some(Ok(quote))) =
+            (&mut self.lesson, &self.river, &self.result)
+        {
+            match question.show(ui, river, quote) {
+                lesson::Step::Edit => {
+                    self.lesson = None;
+                    ui.ctx().request_discard("Edit this example");
+                }
+                lesson::Step::Close => return true,
+                lesson::Step::Stay => {}
+            }
+            return false;
+        }
         let (_, r) = ui.allocate_space(vec2(760., if self.river.is_ok() { 548. } else { 138. }));
         let at = |x, y, w, h| Rect::from_min_size(r.min + vec2(x, y), vec2(w, h));
         let line = |ui: &mut Ui, y, text: &str| fit(ui, at(0., y, 760., 22.), text, 14., MUTED);

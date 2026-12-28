@@ -231,6 +231,10 @@ impl Table {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let imported = self.import(ui, bar);
+        // Import may have opened the sample over the current hand.
+        if self.fees.is_some() {
+            return None;
+        }
         self.session(ui, bar);
         if self.draft.is_some() {
             self.filter.dismiss();

@@ -284,15 +284,31 @@ impl Table {
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
             .backdrop_color(Color32::from_black_alpha(185))
             .show(ui.ctx(), |ui| draft.show(ui));
-        if modal.inner.is_some() || modal.should_close() {
-            let draft = self.draft.take().unwrap();
-            if modal.inner == Some(true) {
-                let source = if draft.ohh {
-                    Source::Ohh
-                } else {
-                    Source::Imported
-                };
-                return Some((source, vec![draft.text]));
+        let choice = if modal.should_close() {
+            Some(Import::Close)
+        } else {
+            modal.inner
+        };
+        if let Some(choice) = choice {
+            match choice {
+                Import::Example => match fees::Panel::example() {
+                    Ok(panel) => {
+                        self.draft = None;
+                        self.fees = Some(panel);
+                        ui.ctx().request_discard("Try a fictional ACR hand");
+                    }
+                    Err(error) => draft.error = Some(error.into()),
+                },
+                Import::Load => {
+                    let draft = self.draft.take().unwrap();
+                    let source = if draft.ohh {
+                        Source::Ohh
+                    } else {
+                        Source::Imported
+                    };
+                    return Some((source, vec![draft.text]));
+                }
+                Import::Close => self.draft = None,
             }
         }
         None
@@ -358,8 +374,14 @@ impl Pending {
     }
 }
 
+enum Import {
+    Close,
+    Load,
+    Example,
+}
+
 impl Draft {
-    fn show(&mut self, ui: &mut Ui) -> Option<bool> {
+    fn show(&mut self, ui: &mut Ui) -> Option<Import> {
         let (_, r) = ui.allocate_space(vec2(556., 418.));
         let p = r.min;
         heading(ui, p + vec2(0., 13.), "Import hands", 23., TEXT);
@@ -452,13 +474,25 @@ impl Draft {
         };
         paragraph(ui, note, hint, color);
         readout(ui, note, "import note", || hint.into());
+        if !self.ohh
+            && empty
+            && button(
+                ui,
+                rect(p.x, r.bottom() - 38., 184., 38.),
+                "Try an ACR hand",
+                None,
+            )
+            && !repeating(ui)
+        {
+            return Some(Import::Example);
+        }
         if button(
             ui,
             rect(r.right() - 244., r.bottom() - 38., 100., 38.),
             "Cancel",
             None,
         ) {
-            return Some(false);
+            return Some(Import::Close);
         }
         if button(
             ui,
@@ -477,7 +511,7 @@ impl Draft {
             {
                 self.error = Some("Choose Open Hand History for pasted OHH data.".into());
             } else {
-                return Some(true);
+                return Some(Import::Load);
             }
         }
         None
