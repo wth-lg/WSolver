@@ -22,6 +22,10 @@ use crate::Stop;
 pub use crate::postflop::update::Schedule;
 use chop_solver::cards::{Card, parse_board};
 use rayon::prelude::*;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 use train::{Choice, Discount};
 
 #[derive(Clone, Copy, Debug)]
@@ -53,6 +57,26 @@ impl Default for Options {
             target_pct: 0.01,
         }
     }
+}
+
+/// Optional controls for one river calculation. Cancellation discards
+/// progress. A time limit instead returns a measured average strategy.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Control<'a> {
+    /// None keeps the original [solve] update.
+    pub schedule: Option<Schedule>,
+    /// Soft budget including preparation. Finish at least one round.
+    pub time_limit: Option<Duration>,
+    /// Set once to discard an obsolete request.
+    pub cancel: Option<&'a AtomicBool>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    /// Fully completed pairs of alternating seat updates.
+    pub iterations: u32,
+    /// Only present on rounds where both best responses were measured.
+    pub exploitability_pct: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -323,6 +347,29 @@ pub fn solve_with_schedule(
 }
 
 fn run(spot: Spot<'_>, options: Options, schedule: Option<Schedule>) -> Result<Solution, String> {
+    let control = Control {
+        schedule,
+        ..Control::default()
+    };
+    solve_controlled(spot, options, control, |_| {})?.ok_or_else(|| "River solve cancelled".into())
+}
+
+/// Report one update per completed round in the solver's private pool.
+/// Return None when cancelled. A soft deadline triggers an immediate gap
+/// check. The target and round limit take precedence over the deadline.
+pub fn solve_controlled(
+    spot: Spot<'_>,
+    options: Options,
+    control: Control<'_>,
+    mut report: impl FnMut(Progress) + Send,
+) -> Result<Option<Solution>, String> {
+    let start = Instant::now();
+    let never = AtomicBool::new(false);
+    let cancel = control.cancel.unwrap_or(&never);
+    let cancelled = || cancel.load(Ordering::Relaxed);
+    if cancelled() {
+        return Ok(None);
+    }
     if !(1..=100_000).contains(&options.max_iterations)
         || !(0.0..=100.).contains(&options.target_pct)
     {
@@ -338,8 +385,11 @@ fn run(spot: Spot<'_>, options: Options, schedule: Option<Schedule>) -> Result<S
     pool.install(|| {
         let mut iterations = 0;
         loop {
+            if cancelled() {
+                return Ok(None);
+            }
             iterations += 1;
-            let discount = Discount::at(iterations, options.max_iterations, schedule)?;
+            let discount = Discount::at(iterations, options.max_iterations, control.schedule)?;
             let [oop, ip] = &mut hands;
             let advance = |side: &mut [Hand], opponents: &[Hand], first: bool| {
                 let update = |h: &mut Hand| h.update(opponents, &bets, first, discount);
@@ -350,8 +400,22 @@ fn run(spot: Spot<'_>, options: Options, schedule: Option<Schedule>) -> Result<S
                 }
             };
             advance(oop, ip, true);
+            if cancelled() {
+                return Ok(None);
+            }
             advance(ip, oop, false);
-            if !iterations.is_multiple_of(CHECK_EVERY) && iterations != options.max_iterations {
+            if cancelled() {
+                return Ok(None);
+            }
+            let expired = control.time_limit.is_some_and(|d| start.elapsed() >= d);
+            if !expired
+                && !iterations.is_multiple_of(CHECK_EVERY)
+                && iterations != options.max_iterations
+            {
+                report(Progress {
+                    iterations,
+                    exploitability_pct: None,
+                });
                 continue;
             }
             let mut ev = [0.; 2];
@@ -365,14 +429,23 @@ fn run(spot: Spot<'_>, options: Options, schedule: Option<Schedule>) -> Result<S
             }
             let gain_pct = [0, 1].map(|i| (best[i] - ev[i]).max(0.) * 100.);
             let exploitability_pct = (gain_pct[0] + gain_pct[1]) / 2.;
+            report(Progress {
+                iterations,
+                exploitability_pct: Some(exploitability_pct),
+            });
+            if cancelled() {
+                return Ok(None);
+            }
             let stopped = if exploitability_pct <= options.target_pct {
                 Stop::Target
             } else if iterations == options.max_iterations {
                 Stop::Iterations
+            } else if expired {
+                Stop::Deadline
             } else {
                 continue;
             };
-            return Ok(Solution {
+            let solution = Solution {
                 nodes: nodes(&hands, &values, &amounts, spot.pot),
                 iterations,
                 stopped,
@@ -381,7 +454,8 @@ fn run(spot: Spot<'_>, options: Options, schedule: Option<Schedule>) -> Result<S
                 gain_pct,
                 ev: ev.map(|x| x * spot.pot),
                 best_response_ev: best.map(|x| x * spot.pot),
-            });
+            };
+            return Ok((!cancelled()).then_some(solution));
         }
     })
 }
