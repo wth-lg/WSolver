@@ -18,7 +18,7 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.18.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.19.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
@@ -28,6 +28,8 @@ This guide covers 0.18.0. For earlier versions, use the guide in the ZIP.
 2. Choose **How to read Study → Solve in Study**. Look for **Call 10**.
    The model calls about half the time with queens. Compare that frequency
    with the one-in-three chance of winning needed to break even.
+   To see why always calling can backfire, [preview a change](docs/local-tools.md#try-a-different-move)
+   before Practice.
 3. Try **Practice → Call 10 → History → Details** to compare calling and
    folding. From **Back to history → Progress**, [track your results](docs/local-tools.md#read-practice-progress).
 
@@ -43,6 +45,8 @@ diamonds and green clubs this session.
 
 ## Try another decision
 
+- [Refine a live solve](docs/local-tools.md#refine-a-live-solve) without
+  starting over, or [compare a call across river cards](docs/local-tools.md#compare-one-decision-across-cards).
 - [Combine hand histories](docs/local-tools.md#combine-hand-histories) and
   [reuse a pair of ranges](docs/local-tools.md#reuse-review-ranges) in Review.
 - [Try the Blocker demo](docs/local-tools.md#compare-two-rivers). Why does
@@ -53,7 +57,8 @@ diamonds and green clubs this session.
   [KO example](docs/local-tools.md#call-with-ace-king). Does ace-king call
   against queens?
 - In **Tools → Omaha**, choose [Try Omaha](docs/local-tools.md#try-omaha).
-  Can you make a flush with four spades on the board?
+  Can you make a flush with four spades on the board? Then [compare chips
+  and prizes](docs/local-tools.md#call-for-chips-or-prizes) on a tournament river.
 - [Walk the betting tree](docs/local-tools.md#walk-the-betting-tree) and
   [copy each player’s range](docs/local-tools.md#copy-ranges) after a bet.
 - [Review a rare decision](docs/local-tools.md#review-a-rare-decision)
@@ -83,7 +88,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.18.0, build 22).
+The script builds and verifies `target/WSolver.app` (0.19.0, build 23).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
