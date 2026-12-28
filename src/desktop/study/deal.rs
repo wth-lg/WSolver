@@ -1,5 +1,6 @@
 //! Choose a public card against both ranges. The selected Study hand is only an example.
 mod decision;
+mod engine;
 mod explorer;
 mod results;
 use super::*;
@@ -14,11 +15,14 @@ pub(super) struct Picker {
     trail: String,
     amounts: String,
     selected: Option<Card>,
+    check: Option<engine::Check>,
     child: Option<Setup>,
     note: String,
     explorer: Option<Explorer>,
     decision: Option<Box<decision::View>>,
 }
+
+const NO_HANDS: &str = "no compatible hands reach this line and card";
 
 enum Action {
     Cancel,
@@ -40,6 +44,7 @@ impl Session {
         limits: &mut crate::desktop::limits::Panel,
     ) -> Option<(Setup, Option<Focus>)> {
         let picker = self.picker.as_mut()?;
+        picker.poll_river(ctx, worker, limits, setup.limits.max_memory_mb);
         let modal = Modal::new(Id::unique("deal next card"))
             .backdrop_color(Color32::from_black_alpha(184))
             .frame(
@@ -69,7 +74,7 @@ impl Session {
                     let (_, r) = ui.allocate_space(vec2(916., 566.));
                     return view.show(ui, r, &self.study, &picker.trail, &picker.amounts);
                 }
-                let (_, r) = ui.allocate_space(vec2(720., 492.));
+                let (_, r) = ui.allocate_space(vec2(720., 520.));
                 if worker.is_none() {
                     if button(ui, rect(r.left(), r.bottom()-38., 145., 38.), "Explore cards", None) {
                         return Some(Action::Explore(Mode::Equity));
@@ -77,7 +82,7 @@ impl Session {
                     if button(ui, rect(r.left()+155., r.bottom()-38., 158., 38.), "Decision report", None) {
                         return Some(Action::Decision);
                     }
-                } else {
+                } else if picker.check.is_none() {
                     label(ui, r.left_bottom()-vec2(0.,19.), "Stopping report…", 14., MUTED);
                 }
                 picker.draw(ui, r, setup, &self.study)
@@ -179,6 +184,7 @@ impl Picker {
             selected: None,
             explorer: None,
             decision: None,
+            check: None,
             child: None,
             note: "Choose a card. The hand in Study is only an example.".into(),
         }
@@ -186,6 +192,8 @@ impl Picker {
 
     fn select(&mut self, card: Card, setup: &Setup, study: &Study) {
         self.selected = Some(card);
+        // Replacing the request cancels it and drops the old receiver.
+        self.check = None;
         let name = card_name(card);
         // Materialize the exact ranges once per selection, never on a repaint.
         self.child = match setup.next_street(study, &self.line, card) {
@@ -195,13 +203,36 @@ impl Picker {
                     child.oop.split(',').count(),
                     child.ip.split(',').count()
                 );
-                Some(child)
+                if study.board.len() == 4 && child.limits.compact.is_some() {
+                    self.check = Some(engine::Check::Queued(child));
+                    None
+                } else {
+                    Some(child)
+                }
             }
             Err(error) => {
-                self.note = format!("Cannot deal {name} — {error}. Try a different card or line.");
+                self.note = if error == NO_HANDS {
+                    format!(
+                        "No compatible hands reach {name} on this line. Try another card or line."
+                    )
+                } else {
+                    format!("Cannot deal {name} — {error}")
+                };
                 None
             }
         };
+    }
+
+    fn ink(&self) -> Color32 {
+        if self.check.is_some() {
+            GOLD
+        } else if self.child.is_some() {
+            MINT
+        } else if self.selected.is_some() {
+            CORAL
+        } else {
+            MUTED
+        }
     }
 
     fn draw(&mut self, ui: &mut Ui, r: Rect, setup: &Setup, study: &Study) -> Option<Action> {
@@ -268,26 +299,31 @@ impl Picker {
                 });
                 if pick.clicked() {
                     self.select(c, setup, study);
+                    ui.ctx().request_discard("Selected next card");
                 }
                 if self.selected == Some(c) {
-                    let ink = if self.child.is_some() { MINT } else { CORAL };
-                    outline(ui, tile.expand(2.), 9, ink);
-                    outline(ui, tile.shrink(1.), 6, ink);
+                    outline(ui, tile.expand(2.), 9, self.ink());
+                    outline(ui, tile.shrink(1.), 6, self.ink());
                 } else if pick.hovered() || pick.has_focus() {
                     outline(ui, tile.expand(2.), 9, MUTED);
                 }
             }
         }
-        let valid = self.child.is_some();
-        let ink = if valid {
-            MINT
-        } else if self.selected.is_some() {
-            CORAL
+        let native = setup.limits.compact.is_some()
+            && self
+                .child
+                .as_ref()
+                .is_some_and(|child| child.limits.compact.is_none());
+        let info = rect(x, y + 422., r.width(), 54.);
+        let note = if self.check.is_some() {
+            "Checking river solve limits…"
         } else {
-            MUTED
+            &self.note
         };
-        paragraph(ui, rect(x, y + 422., r.width(), 44.), &self.note, ink);
-        let solve = rect(r.right() - 142., r.bottom() - 38., 142., 38.);
+        paragraph(ui, info, note, if native { GOLD } else { self.ink() });
+        readout(ui, info, "deal selection", || note.to_owned());
+        let width = if native { 172. } else { 142. };
+        let solve = rect(r.right() - width, r.bottom() - 38., width, 38.);
         if button(
             ui,
             rect(solve.left() - 116., solve.top(), 104., 38.),
@@ -296,8 +332,14 @@ impl Picker {
         ) {
             return Some(Action::Cancel);
         }
-        let title = if turn { "Solve turn" } else { "Solve river" };
-        if valid {
+        let title = if native {
+            "Solve with Native"
+        } else if turn {
+            "Solve turn"
+        } else {
+            "Solve river"
+        };
+        if self.child.is_some() {
             if button(ui, solve, title, Some(MINT)) {
                 return Some(Action::Solve);
             }
