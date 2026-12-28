@@ -1,11 +1,5 @@
 //! Price the same public decision on every physical river in one job.
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread::{self, JoinHandle},
-};
+use std::sync::atomic::AtomicBool;
 use wsolver::{ThreeSpot, postflop::update::Schedule, three::*};
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -32,7 +26,7 @@ pub(super) struct River {
 }
 
 impl Settings {
-    fn solve(self, stop: &AtomicBool) -> Result<Book, String> {
+    pub(super) fn solve(self, stop: &AtomicBool) -> Result<Book, String> {
         let spot: ThreeSpot = wsolver::from_json(
             br#"{
             "board":"As 7d 5c 2h", "ranges":["JsJh,QhQd","AhAd","KcKd"],
@@ -125,48 +119,5 @@ impl Settings {
             }));
         }
         Ok(book)
-    }
-}
-
-pub(super) struct Worker {
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<Result<Book, String>>>,
-}
-
-impl Worker {
-    pub fn start(settings: Settings) -> Result<Self, String> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = stop.clone();
-        let thread = thread::Builder::new()
-            .name("three-seat river".into())
-            .spawn(move || settings.solve(&flag))
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
-            stop,
-            thread: Some(thread),
-        })
-    }
-
-    pub fn cancel(&self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-
-    pub fn poll(slot: &mut Option<Self>) -> Option<Result<Book, String>> {
-        if !slot.as_ref()?.thread.as_ref()?.is_finished() {
-            return None;
-        }
-        let mut job = slot.take()?;
-        let result = job
-            .thread
-            .take()?
-            .join()
-            .unwrap_or_else(|_| Err("The lesson worker stopped.".into()));
-        (!job.stop.load(Ordering::Relaxed)).then_some(result)
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.cancel();
     }
 }
