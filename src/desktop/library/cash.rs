@@ -1,4 +1,5 @@
 mod picker;
+mod practice;
 pub(in crate::desktop) use picker::Book;
 
 use super::Setup;
