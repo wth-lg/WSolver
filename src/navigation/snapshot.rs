@@ -20,7 +20,21 @@ const FORMAT: u16 = 1;
 // chop-solver 0.7.0. Bump on changes to solver semantics, report order or units.
 const MODEL: u16 = 1;
 
-fn checksum(data: &[u8]) -> u64 {
+/// Bind a comparison even when no board produced a snapshot. Tree::new
+/// expands the original line selection, so bind its ordered indices too.
+pub(crate) fn comparison_identity(spot: &crate::Spot, tree: &Tree) -> Result<Vec<u8>, String> {
+    let mut bytes = identity::spot(spot)?;
+    for line in &spot.lines {
+        bytes.push(tree.decision(line)?.index as u8);
+    }
+    bytes.push(tree.decisions().len() as u8);
+    for node in tree.decisions() {
+        bytes.extend(identity::decision(node, 0));
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn checksum(data: &[u8]) -> u64 {
     data.iter().fold(0xcbf29ce484222325, |hash, &byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     })

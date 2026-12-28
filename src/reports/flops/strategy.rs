@@ -1,6 +1,7 @@
 //! Compare one or all opening decisions with one solve per selected flop. Board probabilities use the
 //! original ranges. The summary conditions on coverage and reaching the line.
 
+pub mod archive;
 pub mod drill;
 
 use super::Flop;
@@ -133,7 +134,7 @@ pub fn compare(
         template,
         boards,
         Request::One(line),
-        Engine::Native,
+        Source::Live(Engine::Native, None),
         max_seconds,
         &AtomicBool::new(false),
         proceed,
@@ -198,7 +199,7 @@ pub fn compare_all(
         template,
         boards,
         Request::All,
-        engine,
+        Source::Live(engine, None),
         max_seconds,
         cancel,
         proceed,
@@ -211,11 +212,16 @@ enum Request<'a> {
     Practice(&'a mut drill::Collector),
 }
 
+enum Source<'a> {
+    Live(Engine, Option<&'a mut archive::Writer>),
+    Cached(archive::Reader<'a>),
+}
+
 fn run(
     template: &Spot,
     boards: &[[Card; 3]],
     request: Request<'_>,
-    engine: Engine,
+    mut source: Source<'_>,
     max_seconds: f64,
     cancel: &AtomicBool,
     mut proceed: impl FnMut(Progress) -> bool,
@@ -241,6 +247,11 @@ fn run(
     };
     validate(template, line.unwrap_or_default(), max_seconds)?;
     let tree = Tree::new(template.clone())?;
+    match &mut source {
+        Source::Live(engine, Some(writer)) => writer.bind(template, &tree, &selected, *engine),
+        Source::Cached(reader) => reader.bind(template, &tree, &selected)?,
+        Source::Live(_, None) => {}
+    }
     let decisions = match line {
         Some(keys) => std::slice::from_ref(tree.decision(keys)?),
         None => tree.decisions(),
@@ -268,7 +279,7 @@ fn run(
             .find(|f| f.cards == cards)
             .ok_or("Unknown flop.")?;
         cancelled |= cancel.load(Ordering::Relaxed);
-        if !cancelled && remaining() > 0. {
+        if matches!(source, Source::Live(..)) && !cancelled && remaining() > 0. {
             cancelled = !proceed(Progress {
                 completed: runs.len(),
                 total: boards.len(),
@@ -277,16 +288,29 @@ fn run(
         }
         let board_start = Instant::now();
         cancelled |= cancel.load(Ordering::Relaxed);
-        let solved = if flop.mass == 0. {
-            Err(Status::Blocked)
-        } else if cancelled {
-            Err(Status::Cancelled)
-        } else if remaining() <= 0. {
-            Err(Status::Expired)
-        } else {
-            solve(template, cards, engine, cancel, remaining)
+        let (solved, recorded) = match &mut source {
+            Source::Cached(reader) => {
+                archive::check_cancel(cancel)?;
+                let (result, seconds) = reader.board(template, flop)?;
+                (result, Some(seconds))
+            }
+            Source::Live(engine, _) => {
+                let solved = if flop.mass == 0. {
+                    Err(Status::Blocked)
+                } else if cancelled {
+                    Err(Status::Cancelled)
+                } else if remaining() <= 0. {
+                    Err(Status::Expired)
+                } else {
+                    solve(template, cards, *engine, cancel, remaining)
+                };
+                (solved, None)
+            }
         };
         for (i, (decision, column)) in decisions.iter().zip(&mut rows).enumerate() {
+            if matches!(source, Source::Cached(_)) {
+                archive::check_cancel(cancel)?;
+            }
             let mut row = Row {
                 flop: flop.clone(),
                 status: Status::Expired,
@@ -304,10 +328,14 @@ fn run(
             };
             column.push(row);
         }
+        let seconds = recorded.unwrap_or_else(|| board_start.elapsed().as_secs_f64());
+        if let Source::Live(_, Some(writer)) = &mut source {
+            writer.board(&solved, seconds);
+        }
         runs.push(BoardRun {
             cards,
             method: solved.as_ref().ok().map(|s| *s.method()),
-            seconds: board_start.elapsed().as_secs_f64(),
+            seconds,
         });
     }
     let reports = rows
@@ -318,8 +346,27 @@ fn run(
     Ok(Batch {
         reports,
         runs,
-        seconds: start.elapsed().as_secs_f64(),
+        seconds: match source {
+            Source::Cached(reader) => reader.finish(cancel)?,
+            Source::Live(..) => start.elapsed().as_secs_f64(),
+        },
     })
+}
+
+fn board_tree(
+    template: &Spot,
+    cards: [Card; 3],
+    remaining: impl Fn() -> f64,
+) -> Result<Tree, Status> {
+    let mut spot = template.clone();
+    spot.board = cards.map(card_name).concat();
+    let limit = spot.max_seconds.unwrap_or(60.).min(remaining());
+    if limit <= 0. {
+        return Err(Status::Expired);
+    }
+    spot.max_seconds = Some(limit);
+    Tree::new(spot)
+        .map_err(|e| Status::Failed(format!("Native tree rejected a positive-mass flop: {e}")))
 }
 
 fn solve(
@@ -329,15 +376,7 @@ fn solve(
     cancel: &AtomicBool,
     remaining: impl Fn() -> f64,
 ) -> Result<Solved, Status> {
-    let mut spot = template.clone();
-    spot.board = cards.map(card_name).concat();
-    let limit = spot.max_seconds.unwrap_or(60.).min(remaining());
-    if limit <= 0. {
-        return Err(Status::Expired);
-    }
-    spot.max_seconds = Some(limit);
-    let tree = Tree::new(spot)
-        .map_err(|e| Status::Failed(format!("Native tree rejected a positive-mass flop: {e}")))?;
+    let tree = board_tree(template, cards, &remaining)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(Status::Cancelled);
     }

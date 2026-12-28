@@ -1,6 +1,9 @@
 //! Fixed slots in the private Solutions directory. A file holds a version,
 //! checksum, creation time, length-prefixed Saved JSON and a solver snapshot.
 //! The listing previews the setup. Reopening checks the report against it.
+#[cfg(target_os = "macos")]
+mod publish;
+
 use super::super::{
     model::{Setup, Study, chips, display_chips, menus::STREETS, schedule_name},
     store::{self, Saved},
@@ -167,9 +170,14 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "macos")]
-    options.custom_flags(0x0100 | 0x0004); // O_NOFOLLOW | O_NONBLOCK (Darwin)
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     let file = options.open(path).map_err(|_| ACCESS)?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
+    let opened = file.metadata().map_err(|_| ACCESS)?;
+    #[cfg(unix)]
+    if opened.nlink() != 1 || opened.ino() != meta.ino() || opened.dev() != meta.dev() {
+        return Err(CHANGED.into());
+    }
+    if !opened.is_file() || opened.len() != meta.len() {
         return Err(ACCESS.into());
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
@@ -265,24 +273,36 @@ pub(super) fn delete(entry: &Entry) -> Result<Vec<Entry>, String> {
     Ok(scan(&dir))
 }
 
+fn stamp() -> u128 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
+fn encode(saved: &Saved, snapshot: &[u8], stamp: u128) -> Result<Vec<u8>, String> {
+    let json = serde_json::to_vec(saved).map_err(|_| INVALID)?;
+    if json.len() > HEADER {
+        return Err("The solution setup exceeds 2 MiB. Shorten the input text.".into());
+    }
+    let mut bytes = Vec::with_capacity(32 + json.len() + snapshot.len());
+    bytes.extend(MAGIC);
+    bytes.extend([0; 8]);
+    bytes.extend(stamp.to_le_bytes());
+    bytes.extend((json.len() as u32).to_le_bytes());
+    bytes.extend(json);
+    bytes.extend(snapshot);
+    let sum = checksum(&bytes[12..]);
+    bytes[4..12].copy_from_slice(&sum.to_le_bytes());
+    Ok(bytes)
+}
+
 pub(super) fn save(saved: Saved, solved: &Solved) -> Result<(), String> {
     if !store::valid_name(&saved.name) {
         return Err("Enter a name of up to 64 characters.".into());
     }
     saved.setup.check_size()?;
-    let json = serde_json::to_vec(&saved).map_err(|_| INVALID)?;
-    if json.len() > HEADER {
-        return Err("The solution setup exceeds 2 MiB. Shorten the input text.".into());
-    }
-    let snapshot = saved.setup.snapshot(solved)?;
-    let stamp = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let mut body = stamp.to_le_bytes().to_vec();
-    body.extend((json.len() as u32).to_le_bytes());
-    body.extend(json);
-    body.extend(snapshot);
+    let bytes = encode(&saved, &saved.setup.snapshot(solved)?, stamp())?;
     let dir = folder(true)?;
     let _lock = lock(&dir)?;
     let entries = scan(&dir);
@@ -297,18 +317,115 @@ pub(super) fn save(saved: Saved, solved: &Solved) -> Result<(), String> {
     let slot = (1..=SLOTS)
         .find(|i| !entries.iter().any(|e| e.slot == *i))
         .ok_or("Saved solutions are full. Delete a solution first.")?;
-    let temp = dir.join(format!(".{stamp}.tmp"));
-    let mut file = store::private_file()
-        .create_new(true)
-        .open(&temp)
-        .map_err(|_| ACCESS)?;
-    // Link a complete file without ever replacing an occupied slot.
-    let result = file
-        .write_all(MAGIC)
-        .and_then(|()| file.write_all(&checksum(&body).to_le_bytes()))
-        .and_then(|()| file.write_all(&body))
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::hard_link(&temp, path(&dir, slot)));
-    let _ = fs::remove_file(temp);
-    result.map_err(|_| ACCESS.into())
+    #[cfg(target_os = "macos")]
+    return publish::publish(&path(&dir, slot), &bytes, None);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let temp = dir.join(format!(".{}.tmp", stamp()));
+        let mut file = store::private_file()
+            .create_new(true)
+            .open(&temp)
+            .map_err(|_| ACCESS)?;
+        let result = file
+            .write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .and_then(|()| fs::hard_link(&temp, path(&dir, slot)));
+        let _ = fs::remove_file(temp);
+        result.map_err(|_| ACCESS.into())
+    }
+}
+
+/// Hold exactly one bounded file through the review, never the restored Study.
+pub(super) struct Prepared {
+    entry: Entry,
+    original: Vec<u8>,
+    pub summary: String,
+}
+
+pub(super) fn prepare(entry: Entry) -> Result<Prepared, String> {
+    let original = current(&folder(false)?, &entry)?;
+    let (saved, snapshot) = decode(&original)?;
+    // Advanced menus bypass the simple bet field. Do not carry arbitrary text in it.
+    if saved.setup.menus.is_some()
+        && !saved.setup.bets.is_empty()
+        && saved.setup.bets.split(',').any(|s| number(s).is_none())
+    {
+        return Err(INVALID.into());
+    }
+    let study = saved.setup.restore(snapshot).map_err(|_| INVALID)?;
+    let canonical = match saved.setup.limits.compact {
+        None => study.solved.snapshot(),
+        Some(_) => study.solved.compact_snapshot(),
+    }
+    .map_err(|_| INVALID)?;
+    if canonical != snapshot {
+        return Err(INVALID.into());
+    }
+    let status = match study.stopped {
+        wsolver::Stop::Target => "Target met",
+        wsolver::Stop::Iterations => "Provisional · Round limit",
+        wsolver::Stop::Deadline => "Provisional · Time limit",
+    };
+    let gap = if study.gap > 0. && study.gap < 0.001 {
+        "<0.001".to_string()
+    } else {
+        format!("{:.3}", study.gap)
+    };
+    let summary = format!(
+        "{status}   ·   Round {}   ·   Gap {gap}% of pot",
+        study.iterations
+    );
+    let prepared = Prepared {
+        entry,
+        original,
+        summary,
+    };
+    prepared.check()?;
+    Ok(prepared)
+}
+
+impl Prepared {
+    fn check(&self) -> Result<(), String> {
+        if current(&folder(false)?, &self.entry)? != self.original {
+            return Err(CHANGED.into());
+        }
+        Ok(())
+    }
+
+    pub fn preview(&self) -> &Preview {
+        self.entry
+            .preview
+            .as_ref()
+            .expect("only readable solutions can be selected")
+    }
+
+    pub fn slot(&self) -> usize {
+        self.entry.slot
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn export(self, _: String, _: PathBuf) -> Result<(), String> {
+        Err("Export is available on macOS.".into())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn export(self, name: String, destination: PathBuf) -> Result<(), String> {
+        if !valid_export_name(&name)
+            || !destination.is_absolute()
+            || destination
+                .extension()
+                .is_none_or(|s| !s.eq_ignore_ascii_case("wsol"))
+        {
+            return Err("Choose a new filename ending in .wsol.".into());
+        }
+        let (mut saved, snapshot) = decode(&self.original)?;
+        saved.name = name;
+        let bytes = encode(&saved, snapshot, 0)?;
+        let library = lock(&folder(false)?)?;
+        publish::publish(&destination, &bytes, Some((&library, &self)))
+    }
+}
+
+pub(super) fn valid_export_name(name: &str) -> bool {
+    store::valid_name(name) && !name.starts_with('.') && !name.contains(['/', ':', '\\'])
 }
