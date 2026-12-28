@@ -7,7 +7,7 @@ pub(super) mod portable;
 mod publish;
 
 use super::super::{
-    model::{Setup, Study, chips, display_chips, menus::STREETS, schedule_name},
+    model::{Setup, Study, chips, display_chips, menus::STREETS, receive, schedule_name},
     store::{self, Saved},
 };
 use chop_solver::cards::{Card, card_name};
@@ -382,6 +382,7 @@ pub(super) struct Prepared {
 pub(super) fn prepare(entry: Entry) -> Result<Prepared, String> {
     let original = current(&folder(false)?, &entry)?;
     let (saved, snapshot) = decode(&original)?;
+    receive::check_budget(&saved.setup.limits)?;
     // Advanced menus bypass the simple bet field. Do not carry arbitrary text in it.
     if saved.setup.menus.is_some()
         && !saved.setup.bets.is_empty()

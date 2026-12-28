@@ -75,21 +75,21 @@ impl View {
     }
 
     pub fn restore(
-        self,
+        &self,
         records: &[Record],
         marks: annotations::Book,
     ) -> Option<(Filter, Option<Hit>)> {
-        let dates = match self.dates {
+        let dates = match &self.dates {
             Some([a, b]) => Some(Span {
-                start: Date::parse(&a)?,
-                end: Date::parse(&b)?,
+                start: Date::parse(a)?,
+                end: Date::parse(b)?,
             }),
             None => None,
         };
         let mut filter = Filter {
-            query: self.query,
+            query: self.query.clone(),
             labels: self.criteria.labels(),
-            criteria: self.criteria,
+            criteria: self.criteria.clone(),
             dates,
             marks,
             reset_editor: true,
@@ -99,7 +99,7 @@ impl View {
         if self.matched != filter.hits.len() {
             return None;
         }
-        let Some(saved) = self.selected else {
+        let Some(saved) = &self.selected else {
             return Some((filter, None));
         };
         let record = records.get(saved.index)?;

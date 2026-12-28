@@ -26,7 +26,7 @@ pub(super) enum Report {
 type EstimateResult = Result<Report, String>;
 
 fn estimate(input: Setup, previous: Option<usize>, cancel: &AtomicBool) -> EstimateResult {
-    let tree = input.tree()?;
+    let tree = input.study_tree()?;
     if let Some(method) = input.limits.compact {
         tree.decision(&input.line)
             .map_err(|_| super::model::LINE_UNAVAILABLE)?;
@@ -290,16 +290,14 @@ impl Draft {
         ) {
             *self = Limits::default().into();
         }
-        let mut changed = choices(
+        let switched = choices(
             ui,
             rect(x + 205., y, 296., 32.),
             &mut self.compact,
             &[(false, "Native"), (true, "Compact solver")],
         );
+        let mut changed = switched;
         let compact = self.compact;
-        if !compact {
-            self.threads = None;
-        }
         if let Some(threads) = self.threads {
             heading(
                 ui,
@@ -331,10 +329,12 @@ impl Draft {
                 MUTED,
             );
         }
+        let ceiling = Limits::memory_ceiling(compact);
+        let memory = format!("Memory  ·  1–{ceiling} MiB");
         for (i, (title, value)) in [
             ("Iterations  ·  1–100,000", &mut self.iterations),
             ("Time  ·  1–60 seconds", &mut self.seconds),
-            ("Memory  ·  1–1,536 MiB", &mut self.memory),
+            (memory.as_str(), &mut self.memory),
         ]
         .into_iter()
         .enumerate()
@@ -346,18 +346,34 @@ impl Draft {
                 value,
                 false,
             );
+            if value.len() <= fields::INLINE_BYTES {
+                ui.ctx()
+                    .accesskit_node_builder(ui.make_persistent_id(title), |node| {
+                        node.set_label(title);
+                    });
+            }
         }
-        label(
-            ui,
-            pos2(x, y + 152.),
-            if compact {
-                "Time includes setup. The gap measures the average strategy at the last completed check."
-            } else {
-                "Time is checked after each iteration. Estimates, setup and reporting can add time."
-            },
-            14.,
-            MUTED,
-        );
+        let expanded = self.memory.len() <= fields::INLINE_BYTES
+            && self
+                .memory
+                .trim()
+                .parse::<u32>()
+                .is_ok_and(|m| m > Limits::STANDARD_MIB);
+        if switched && !compact && expanded {
+            let id = ui.make_persistent_id(memory.as_str());
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let note = if compact && expanded {
+            "Time includes setup. The app, allocator and system can need more than the solver budget."
+        } else if compact {
+            "Time includes setup. The gap measures the average strategy at the last completed check."
+        } else {
+            "Time is checked after each iteration. Estimates, setup and reporting can add time."
+        };
+        label(ui, pos2(x, y + 152.), note, 14., MUTED);
+        readout(ui, rect(x, y + 140., r.width(), 24.), "budget note", || {
+            note.into()
+        });
 
         let col = x + 370.;
         heading(
@@ -541,6 +557,14 @@ impl Draft {
                 },
                 bold(14.),
                 MUTED,
+            );
+        }
+        if let Err(error) = limits {
+            readout(
+                ui,
+                inner.with_max_x(calculate.left() - 12.),
+                "limit error",
+                || error.clone(),
             );
         }
         if self.compact {

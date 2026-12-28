@@ -84,7 +84,6 @@ pub fn schedule_name(schedule: impl Into<TrainingMethod>) -> &'static str {
     }
 }
 
-/// Study accepts whole seconds and keeps its original memory ceiling.
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
@@ -102,7 +101,7 @@ impl Default for Limits {
         Self {
             max_iterations: 2000,
             max_seconds: 15,
-            max_memory_mb: 1536,
+            max_memory_mb: Self::STANDARD_MIB,
             storage: Storage::F32,
             isomorphism: true,
             compact: None,
@@ -111,6 +110,17 @@ impl Default for Limits {
 }
 
 impl Limits {
+    pub(super) const STANDARD_MIB: u32 = 1536;
+    pub(super) const COMPACT_MIB: u32 = 2048;
+
+    pub(super) fn memory_ceiling(compact: bool) -> u32 {
+        if compact {
+            Self::COMPACT_MIB
+        } else {
+            Self::STANDARD_MIB
+        }
+    }
+
     pub(super) fn sharing(&self) -> Mode {
         if self.isomorphism {
             Mode::Suits
@@ -133,8 +143,16 @@ impl Limits {
         if !(1..=60).contains(&self.max_seconds) {
             return Err("Enter 1 to 60 whole seconds.".into());
         }
-        if !(1..=1536).contains(&self.max_memory_mb) {
-            return Err("Enter 1 to 1,536 MiB as a whole number.".into());
+        let ceiling = Self::memory_ceiling(self.compact.is_some());
+        if !(1..=ceiling).contains(&self.max_memory_mb) {
+            let solver = if self.compact.is_some() {
+                "Compact"
+            } else {
+                "Native"
+            };
+            return Err(format!(
+                "{solver} memory must be a whole number from 1 to {ceiling} MiB."
+            ));
         }
         Ok(())
     }
@@ -316,7 +334,18 @@ impl Setup {
         Ok(())
     }
 
+    // Copies in other tools and shared files keep the original ceiling.
     pub fn tree(&self) -> Result<Tree, String> {
+        if self.limits.max_memory_mb > Limits::STANDARD_MIB {
+            return Err(format!(
+                "Only Compact Study supports more than {} MiB. Lower Memory in Solve settings first.",
+                Limits::STANDARD_MIB
+            ));
+        }
+        self.study_tree()
+    }
+
+    pub(super) fn study_tree(&self) -> Result<Tree, String> {
         self.check_size()?;
         let board = self.cards()?;
         let tree = Tree::new(self.spot(board.len())?).map_err(range_error)?;
@@ -334,7 +363,7 @@ impl Setup {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        self.tree().map(drop)
+        self.study_tree().map(drop)
     }
 
     /// Only the new street's inputs go into Library. Keep the exact weighted
@@ -369,7 +398,7 @@ impl Setup {
             .limits
             .compact
             .ok_or("Choose Compact solver for live analysis.")?;
-        let tree = self.tree()?;
+        let tree = self.study_tree()?;
         tree.decision(&self.line).map_err(|_| LINE_UNAVAILABLE)?;
         tree.compact_session(method.schedule(), self.limits.sharing(), cancel)
             .map_err(|error| compact_error(error, self.limits.max_memory_mb))
@@ -411,7 +440,7 @@ impl Setup {
     // also exists in a different solve. The readers never train.
     pub(super) fn snapshot(&self, solved: &Solved) -> Result<Vec<u8>, String> {
         const MISMATCH: &str = "These results do not match the setup. Solve this spot again.";
-        let tree = self.tree()?;
+        let tree = self.study_tree()?;
         tree.decision(&self.line).map_err(|_| LINE_UNAVAILABLE)?;
         let bytes = match (self.limits.compact, solved.method()) {
             (None, Method::Native) => solved.snapshot()?,
@@ -438,7 +467,7 @@ impl Setup {
         reopened: bool,
         solve: impl FnOnce(Tree) -> Result<Solved, String>,
     ) -> Result<Study, String> {
-        let tree = self.tree()?;
+        let tree = self.study_tree()?;
         let board = self.cards()?;
         let entry = tree
             .decision(&self.line)
@@ -807,6 +836,21 @@ mod tests {
             assert_eq!(json!(method), key);
         }
         assert!(serde_json::from_value::<Compact>(json!("unknown")).is_err());
+    }
+
+    #[test]
+    fn only_local_compact_study_accepts_two_gib() {
+        let mut setup = super::super::library::CATCH.setup();
+        setup.limits.max_memory_mb = 2048;
+        assert!(setup.validate().is_err());
+        setup.limits.compact = Some(Compact::Stock);
+        let solved = setup.solve().unwrap().solved;
+        let saved = setup.snapshot(&solved).unwrap();
+        let reopened = setup.restore(&saved).unwrap();
+        assert_eq!(reopened.solved.tree().spot().max_memory_mb, 2048);
+        assert!(setup.tree().is_err());
+        setup.limits.max_memory_mb = 2049;
+        assert!(setup.validate().is_err());
     }
 
     #[test]

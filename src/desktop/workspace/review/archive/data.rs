@@ -1,5 +1,6 @@
 //! Keep the full source so clearing filters and duplicate ownership survive a restart.
-use super::super::{Source, Table, annotations::*, filter, history};
+use super::super::{Record, Source, Table, annotations::*, filter, history};
+use super::recovery::Recovery;
 use crate::desktop::store;
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +12,7 @@ pub(super) const INVALID: &str = "Damaged or incompatible copy. Your open list i
 pub(super) struct Snapshot {
     pub name: String,
     pub count: usize,
-    source: String,
+    pub(super) source: String,
     tags: Vec<(String, String)>,
     marks: Vec<Row>,
     // Earlier copies contain only the source, tags and notes.
@@ -99,16 +100,33 @@ impl Snapshot {
         (self.name, detail)
     }
 
-    pub fn restore(self, table: &mut Table) -> Result<(), &'static str> {
+    pub fn restore(self, table: &mut Table) -> Result<Option<Box<Recovery>>, &'static str> {
         let records = history::replay(&self.source);
+        let Ok((filter, selected)) = self.validate(&records) else {
+            return Recovery::prepare(&self, records).map(Some);
+        };
+        table.install(Source::Imported, self.source, records, filter);
+        if let Some(hit) = selected {
+            table.select(hit);
+        }
+        Ok(None)
+    }
+
+    pub(super) fn validate(
+        &self,
+        records: &[Record],
+    ) -> Result<(filter::Filter, Option<filter::Hit>), &'static str> {
         if records.len() != self.count {
             return Err(INVALID);
         }
         let mut book = Book::default();
         let mut choices = presets();
-        for (name, color) in self.tags {
+        for (name, color) in &self.tags {
             let &(color, _) = COLORS.iter().find(|(_, c)| *c == color).ok_or(INVALID)?;
-            let tag = Tag { name, color };
+            let tag = Tag {
+                name: name.clone(),
+                color,
+            };
             let key = tag.name.to_lowercase();
             if !valid(&tag.name, NAME) || book.tags.iter().any(|t| t.name.to_lowercase() == key) {
                 return Err(INVALID);
@@ -126,7 +144,7 @@ impl Snapshot {
             return Err(INVALID);
         }
         let mut used = [false; TAG_LIMIT];
-        for row in self.marks {
+        for row in &self.marks {
             let record = records.get(row.index).ok_or(INVALID)?;
             if record.review.is_none()
                 || row.line != record.line
@@ -139,7 +157,7 @@ impl Snapshot {
                 return Err(INVALID);
             }
             let mut tags = vec![];
-            for i in row.tags {
+            for &i in &row.tags {
                 let tag = book.tags.get(i).ok_or(INVALID)?;
                 if tags.contains(tag) {
                     return Err(INVALID);
@@ -152,7 +170,7 @@ impl Snapshot {
                 .insert(
                     row.index,
                     Mark {
-                        note: row.note,
+                        note: row.note.clone(),
                         tags,
                     },
                 )
@@ -164,17 +182,12 @@ impl Snapshot {
         if used[..book.tags.len()].contains(&false) {
             return Err(INVALID);
         }
-        let (filter, selected) = if let Some(view) = self.view {
-            view.restore(&records, book).ok_or(INVALID)?
+        if let Some(view) = &self.view {
+            view.restore(records, book).ok_or(INVALID)
         } else {
-            let mut filter = filter::Filter::load(&records);
+            let mut filter = filter::Filter::load(records);
             filter.marks = book;
-            (filter, None)
-        };
-        table.install(Source::Imported, self.source, records, filter);
-        if let Some(hit) = selected {
-            table.select(hit);
+            Ok((filter, None))
         }
-        Ok(())
     }
 }
