@@ -17,6 +17,7 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
+pub(super) use streets::ChartVisit;
 
 struct Job<T> {
     cancel: Arc<AtomicBool>,
@@ -164,14 +165,19 @@ impl<T: Send + 'static> Screen<T> {
 }
 
 impl Table {
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
-        let ui = &mut ui.new_child(UiBuilder::new().id_salt("preflop table").max_rect(body));
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, visit: Option<&mut ChartVisit>) {
+        let id = if visit.is_some() {
+            "chart lesson"
+        } else {
+            "preflop table"
+        };
+        let ui = &mut ui.new_child(UiBuilder::new().id_salt(id).max_rect(body));
         let row = body.with_max_y(body.top() + 34.);
         let area = body.with_min_y(row.bottom() + gap);
         let end = row.with_min_x(row.right() - 124.);
 
-        if matches!(self.mode, Mode::Streets | Mode::Flops | Mode::Cash) {
-            let panel = if self.mode == Mode::Cash {
+        if visit.is_some() || matches!(self.mode, Mode::Streets | Mode::Flops | Mode::Cash) {
+            let panel = if visit.is_some() || self.mode == Mode::Cash {
                 self.cash
                     .get_or_insert_with(|| Box::new(streets::Panel::cash()))
                     .as_mut()
@@ -182,7 +188,7 @@ impl Table {
             } else {
                 &mut self.explorer
             };
-            if panel.streets(ui, row, area, gap) {
+            if panel.streets(ui, row, area, gap, visit) {
                 self.mode = Mode::Preflop;
                 ui.ctx().request_discard("Return to preflop");
             }

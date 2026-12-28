@@ -37,19 +37,39 @@ impl Preview {
             14.,
             MUTED,
         );
-        for (i, street) in STREETS.into_iter().enumerate() {
-            let b = area(500. + i as f32 * 102., 0., 96., 34.);
-            if button(
+        if filter.street() == Some(Street::Preflop) {
+            label(
                 ui,
-                b,
-                &format!("{street:?}"),
-                (i == self.street).then_some(MINT),
-            ) && self.street != i
-                && !repeating(ui)
-            {
-                self.street = i;
-                self.reset_fields = true;
-                self.collect(records, filter, queue);
+                at(0., 96.),
+                "Grading starts on the flop. Change the preflop filter in Review to add choices.",
+                16.,
+                TEXT,
+            );
+            return button(ui, area(648., 497., 152., 38.), "Back", None).then_some(false);
+        }
+        if let Some(street) = filter.street() {
+            right(
+                ui,
+                at(800., 18.),
+                format!("Review filter  ·  {street:?} only"),
+                15.,
+                MINT,
+            );
+        } else {
+            for (i, street) in STREETS.into_iter().enumerate() {
+                let b = area(500. + i as f32 * 102., 0., 96., 34.);
+                if button(
+                    ui,
+                    b,
+                    &format!("{street:?}"),
+                    (i == self.street).then_some(MINT),
+                ) && self.street != i
+                    && !repeating(ui)
+                {
+                    self.street = i;
+                    self.reset_fields = true;
+                    self.collect(records, filter, queue);
+                }
             }
         }
         heading(ui, at(0., 61.), "Street-start ranges", 17., TEXT);
@@ -106,9 +126,9 @@ impl Preview {
             self.validate(records);
         }
         let scope = if filter.targets_action() {
-            "Your action at the first filter match per hand"
+            "Every matching hero action on this street"
         } else {
-            "All your heads-up decisions on this street"
+            "All your decisions on this street"
         };
         heading(ui, at(0., 174.), scope, 15., TEXT);
         let rows = &mut self.drafts[self.street].rows;
@@ -161,7 +181,7 @@ impl Preview {
                 for i in range {
                     let (_, tile) = ui.allocate_space(vec2(list.width() - 14., 56.));
                     let row = &mut rows[i];
-                    row.draw(ui, tile, &records[row.hand]);
+                    row.draw(ui, tile, &records[row.hand], STREETS[self.street]);
                 }
             });
         }
@@ -251,7 +271,7 @@ impl Preview {
 }
 
 impl Row {
-    fn draw(&mut self, ui: &mut Ui, tile: Rect, record: &Record) {
+    fn draw(&mut self, ui: &mut Ui, tile: Rect, record: &Record, street: Street) {
         let at = |x, y| tile.min + vec2(x, y);
         let id = hand_id(record);
         let selected = self.selected().is_some();
@@ -297,7 +317,10 @@ impl Row {
         label(
             ui,
             at(46., 39.),
-            format!("Record {}", self.hand + 1),
+            match self.step {
+                Some(action) => format!("Record {} · Step {}", self.hand + 1, action + 1),
+                None => format!("Record {}", self.hand + 1),
+            },
             13.,
             MUTED,
         );
@@ -329,6 +352,15 @@ impl Row {
                     parse_card(s).unwrap(),
                 );
             }
+        } else if let (Some(action), Outcome::Replayed { hand }) = (self.step, &record.outcome) {
+            let a = &hand.streets[street as usize].actions[action];
+            fit(
+                ui,
+                rect(tile.left() + 206., tile.top() + 5., 365., 46.),
+                &replay::describe(a, hand.big_blind),
+                15.,
+                TEXT,
+            );
         }
     }
 }

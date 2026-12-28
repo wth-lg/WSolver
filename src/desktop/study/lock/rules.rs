@@ -146,7 +146,7 @@ impl Rule {
             .join("   ·   ");
         ui.colored_label(MINT, mix);
         if let Some(Phase::Ready(locked)) = phase {
-            let combos = &locked.solution().nodes[self.node].combos;
+            let combos = &locked.solved.solution().nodes[self.node].combos;
             let missing = self
                 .rows
                 .iter()
@@ -178,7 +178,7 @@ impl Editor {
         study: &Study,
         pinned: &mut Vec<Rule>,
         busy: bool,
-    ) -> Option<Vec<Lock>> {
+    ) -> Option<Vec<(Lock, Scope)>> {
         ui.painter().rect_filled(r, 12, WELL);
         let x = r.left() + 16.;
         let y = r.top();
@@ -273,6 +273,11 @@ impl Editor {
             format!("Solve {} rules", pinned.len())
         };
         self.solve_button(ui, rect(x, r.bottom() - 60., width, 44.), busy, &title)
-            .then(|| pinned.iter().map(|rule| rule.lock(study)).collect())
+            .then(|| {
+                pinned
+                    .iter()
+                    .map(|rule| (rule.lock(study), rule.scope))
+                    .collect()
+            })
     }
 }
