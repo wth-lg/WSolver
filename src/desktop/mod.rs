@@ -173,14 +173,11 @@ impl Desk {
         };
     }
 
-    fn controls(&mut self, ui: &mut Ui, r: Rect) {
-        panel(ui, r);
-        let body = r.shrink(18.);
+    fn controls(&mut self, ui: &mut Ui, body: Rect, focused: bool) {
         let x = body.left();
         let top = body.top();
         let w = body.width();
 
-        heading(ui, pos2(x, top + 13.), "Spot setup", 20., TEXT);
         let busy = matches!(self.state, State::Running { .. });
         if let Some((_, previous)) = self.parents.last() {
             let title = if previous.study.board.len() == 3 {
@@ -188,7 +185,11 @@ impl Desk {
             } else {
                 "Back to turn"
             };
-            let back = rect(body.right() - 114., top - 2., 114., 30.);
+            let back = if focused {
+                rect(x + 271., body.bottom() - 27., 114., 29.)
+            } else {
+                rect(body.right() - 114., top - 2., 114., 30.)
+            };
             if busy {
                 right(ui, back.right_center(), "Solving…", 14., MUTED);
             } else if button(ui, back, title, None) {
@@ -198,7 +199,8 @@ impl Desk {
                 ui.ctx().request_discard("Restored previous street");
                 return;
             }
-        } else if !busy
+        } else if !focused
+            && !busy
             && self.setup != self.example
             && button(
                 ui,
@@ -242,6 +244,19 @@ impl Desk {
                 return;
             }
         };
+        if focused {
+            let action = rect(x, top + 31., 108., 28.);
+            if limits_changed {
+                self.state = State::Editing;
+                self.release_live();
+                ui.ctx().request_discard("Show edited settings");
+            } else if let Some(live) = &mut self.live {
+                refine(ui, action, live, &self.setup, draining);
+            } else if button(ui, action, "Solve settings", None) {
+                self.limits.open(self.setup.limits);
+            }
+            return;
+        }
         let range_summary = if !self.parents.is_empty() {
             Some("Reached range")
         } else if matches!(&self.state, State::Ready(s) if s.study.reopened) {
@@ -332,12 +347,7 @@ impl Desk {
                 MINT,
             );
         } else if let Some(live) = &mut self.live {
-            if draining {
-                right(ui, solve.right_center(), "Finishing job…", 14., MUTED);
-            } else if button(ui, solve, "Refine live", Some(MINT)) {
-                live.refine(&self.setup);
-                ui.ctx().request_discard("Review live limits");
-            }
+            refine(ui, solve, live, &self.setup, draining);
         } else if button(
             ui,
             solve,
@@ -358,8 +368,33 @@ impl Desk {
     fn spot_view(&mut self, ui: &mut Ui, content: Rect, gap: f32) {
         let width = ((content.width() + gap * 2.) * 0.238).clamp(266., 326.);
         let left = content.with_max_x(content.left() + width);
-        let main = content.with_min_x(left.right() + gap);
-        self.controls(ui, left);
+        let session = match &mut self.state {
+            State::Ready(session) if !session.practicing() => {
+                // Pin the editor if a resize would hide it under an open draft.
+                if (self.editor.is_some() || self.sizing.is_some()) && session.focused(ui) {
+                    session.setup_open = Some(true);
+                }
+                Some(session)
+            }
+            _ => None,
+        };
+        let focused = session.as_ref().is_some_and(|s| s.focused(ui));
+        let (main, body) = if focused {
+            let (grid, _) = study::space::panes(content, gap, true);
+            panel(ui, grid);
+            (content, study::space::inner(grid, gap, true))
+        } else {
+            panel(ui, left);
+            (content.with_min_x(left.right() + gap), left.shrink(18.))
+        };
+        if let Some(session) = session {
+            if session.disclosure(ui, body) {
+                return;
+            }
+        } else {
+            heading(ui, body.left_top() + vec2(0., 13.), "Spot setup", 20., TEXT);
+        }
+        self.controls(ui, body, focused);
         let (title, body, color) = match &mut self.state {
             State::Ready(session) => {
                 session.show(ui, main, gap, self.report.is_some());
@@ -437,6 +472,15 @@ impl Desk {
             tip,
             MUTED,
         );
+    }
+}
+
+fn refine(ui: &Ui, area: Rect, live: &mut live::Analysis, setup: &Setup, draining: bool) {
+    if draining {
+        right(ui, area.right_center(), "Finishing job…", 14., MUTED);
+    } else if button(ui, area, "Refine live", Some(MINT)) {
+        live.refine(setup);
+        ui.ctx().request_discard("Review live limits");
     }
 }
 
