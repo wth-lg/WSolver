@@ -11,6 +11,9 @@ In **Count outs**, choose **4 outs**. Any six wins on the river.
   or open [18 solved examples](#ready-cash).
 - To play the exact river hand again, choose **Study → Keep hand**.
   Return through [Find → Personal drills](#personal-drills).
+- Try [two Omaha calls with the same straight](omaha-calls.md) from
+  **Find → Practice Omaha calls**. Enter your own bet and weighted hands
+  in **Equity → Omaha 4 → Price a call**.
 - On a fresh launch, **Another hand in Study** offers **Open example**
   and **Practice example** for a different river. Once you open it,
   **Current Study** offers **Resume Study** and **Practice this Study**.
@@ -2251,8 +2254,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.34 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.35 elsewhere and use the original app to
+resume 0.35 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.36 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2639,6 +2642,10 @@ Choose **Bet 100 → Raise to 400**. Calling adds 300 chips, making a
 with a **1.1423%** gap, above the 0.1% goal. Treat the mix as provisional.
 
 ### Compare Omaha river calls
+
+For a fixed bet against a range you supply, open the
+[river call chart](omaha-calls.md). To compare two decisions from
+a trained game, follow the steps below.
 
 Open **Tools → Omaha → Explore streets**. When the demo finishes, choose
 **Ace blockers**. On `Ks 8s 4s 2d 7c`, you checked and your opponent bet

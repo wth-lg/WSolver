@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.35.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.34 or earlier,
+This guide covers **0.36.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.35 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -39,6 +39,18 @@ Under **Another hand in Study**, **Open example** and **Practice example**
 use a different river.
 [New solve](docs/local-tools.md#local-tools) lets you set up a hand.
 Use **Continue draft** to return to an unsolved Study.
+
+## Call or fold with a straight?
+
+Press **Command K** and select **Practice Omaha calls**. The first two
+hands make the same straight. Press **1** to fold or **2** to call.
+Choose **Next question** after the first hand and **Explain hand** after
+the second. Look for a set of queens that only one of your hands rules out.
+
+In **Find → Price an Omaha call**, [change the price or the betting hands](docs/omaha-calls.md).
+Try `*` on both sides to compare every hand on that board. You can also
+[export the chart](docs/omaha-calls.md#export-from-the-app) using the
+installed app.
 
 ## Keep a river hand
 
@@ -204,7 +216,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.35.0, build 39).
+The script builds and verifies `target/WSolver.app` (0.36.0, build 40).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

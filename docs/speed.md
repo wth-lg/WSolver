@@ -13,6 +13,10 @@ remains the default.
 For [Button & blinds](#button-and-blinds-training), the same four workers
 now train a profile in about 0.4 seconds on this machine.
 
+For a [four-card Omaha river call](#four-card-omaha-call-charts), a
+change of bet reuses the hands. With both ranges full, a scan at the
+new price takes about 0.14 ms for all callers once the chart is ready.
+
 ## Heads-up showdowns
 
 **A** was Stock at `b1394d38255b`. **B** added the prototype to that revision.
@@ -216,3 +220,65 @@ batch and 194.7 → 175.8 MiB at 65,536. All four runs showed zero
 swaps. The CSV byte columns estimate trainer buffers and stacks,
 excluding runtime and allocator overhead. Use the measured sizes
 only as a guide for similar machines.
+
+## Four-card Omaha call charts
+
+Changing the price is cheaper than changing the ranges. For two complete
+ranges on the test Mac, rebuilding the chart took **21.9 ms** with two
+workers. Repricing all 178,365 possible callers on the existing chart
+took **0.14 ms**. A single call value needs just the share and price.
+These are [fixed-bet comparisons](omaha-calls.md). Training a betting
+strategy takes additional work.
+
+| Hands per seat | 1 worker, build (ms) | 2 workers, build (ms) | 2 workers, price scan (µs) |
+| ---: | ---: | ---: | ---: |
+| 64 | 0.066 | 0.068 | 0.08 |
+| 512 | 0.226 | 0.227 | 0.46 |
+| 1,024 | 0.402 | 0.380 | 0.88 |
+| 4,096 | 1.595 | 1.400 | 4.00 |
+| 178,365 | 31.671 | 21.919 | 143.63 |
+
+Use an optimized build on the source checkout to repeat the measurements.
+
+```sh
+cargo build --locked --release --example omaha_calls
+target/release/examples/omaha_calls
+/usr/bin/time -l target/release/examples/omaha_calls 2c7d9hJsQs all 2
+```
+
+The [Rust example](../examples/omaha_calls.rs) writes nanoseconds. Change
+`all` to a number from 64 through 4096 for two explicit, partly overlapping
+ranges with weights from 0.1 to 0.9. Each row gives the median of nine
+builds and the median of nine scans. The table takes the median of those
+rows across three fresh processes and three boards, `2c7d9hJsQs`,
+`Kh2sAs6cKc` and `9s8s7s6s5s`, on a 64 GiB M3 Max. Each build includes
+range parsing or expansion, worker creation, hand scores, card removal and
+sorting. The scan sums one price per live caller in one thread, only to
+time that work. The timers exclude generating inputs, drawing frames
+and writing the results. A separate full-range run of the last command
+peaked at 40,599,552 resident bytes.
+
+### Why the range size matters
+
+The small chart checks hands directly. A full chart would have to visit
+over 31 billion candidate pairs that way. Instead, sort hands by strength.
+At each rank, count the opponent weight in weaker, tied and stronger
+hands. Subtract the hands that share any of the caller’s four cards.
+Correct for hands counted more than once using pairs, triples and the
+identical four-card holding. Subtracting within groups of similar powers
+of two in integer arithmetic protects small weights from cancellation.
+Frequencies spread over many groups cost more passes.
+
+During development, six alternating runs of each approach on the three
+boards above gave **1.799 ms** for the direct comparison at 1,024 hands
+per side and **0.365 ms** after the change, both with two workers. At 64
+hands, the one-worker medians were 63.0 and 63.7 µs. The direct path stays
+available for small or narrow inputs. Checks against more than 90 million
+individual pairs included all overlap counts and a single legal opponent
+with weight as small as the smallest positive binary64 value.
+
+The complete ranges represent **22,012,024,650** ordered deals. The
+command-line exports with one and four workers matched byte for byte.
+The full JSON takes about 37 MB. One four-worker command including
+serialization to `/dev/null` took 0.07 seconds wall time and peaked
+at 44,859,392 resident bytes. Timing a real file also includes storage.
