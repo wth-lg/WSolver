@@ -48,6 +48,7 @@ impl Tools {
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
         let strip = body.with_max_y(body.top() + 26. + gap);
+        let compact = strip.width() < 1120.;
         let mut x = strip.left();
         for (tool, name, text_width) in [
             (Tool::Tournament, "Tournament ICM", 120.),
@@ -62,14 +63,17 @@ impl Tools {
             let tab = rect(
                 x,
                 strip.top(),
-                text_width + if strip.width() < 1120. { 10. } else { 16. },
+                text_width + if compact { 4. } else { 16. },
                 strip.height(),
             );
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool
                 || (tool == Tool::Omaha
                     && matches!(self.active, Tool::OmahaRiver | Tool::OmahaLesson));
-            response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
+            response
+                .widget_info(|| WidgetInfo::selected(Role::Tab, response.enabled(), active, name));
+            ui.ctx()
+                .accesskit_node_builder(response.id, |n| n.set_selected(active));
             if response.clicked() && !active {
                 self.select(tool);
                 ui.ctx().request_discard("Switch tools");
@@ -83,10 +87,10 @@ impl Tools {
                 tab.center(),
                 Align2::CENTER_CENTER,
                 name,
-                bold(if strip.width() < 1120. { 14. } else { 15. }),
+                bold(if compact { 14. } else { 15. }),
                 if active { MINT } else { TEXT },
             );
-            x = tab.right() + 6.;
+            x = tab.right() + if compact { 4. } else { 6. };
         }
         let description = match self.active {
             Tool::Tournament => self.tournament.modes(ui, strip.with_min_x(x + gap)),
@@ -94,23 +98,10 @@ impl Tools {
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
             Tool::Table => self.table.caption(),
             Tool::Omaha | Tool::OmahaRiver | Tool::OmahaLesson => {
-                // Keep the two other destinations in the space beside the tool tabs.
-                let mut left = x + gap;
-                for (tool, name, width) in [
-                    (Tool::Omaha, "Explore streets", 125.),
-                    (Tool::OmahaLesson, "Try Omaha", 102.),
-                    (Tool::OmahaRiver, "Quick river", 102.),
-                ] {
-                    if self.active == tool {
-                        continue;
-                    }
-                    let r = rect(left, strip.top(), width, strip.height());
-                    if omaha::lesson::action(ui, r, name, tool == Tool::OmahaLesson) {
-                        self.select(tool);
-                        ui.ctx().request_discard("Switch Omaha mode");
-                        return;
-                    }
-                    left += width + 8.;
+                if let Some(mode) = omaha_mode(ui, strip.with_min_x(x + gap), self.active) {
+                    self.select(mode);
+                    ui.ctx().request_discard("Switch Omaha mode");
+                    return;
                 }
                 ""
             }
@@ -149,4 +140,59 @@ impl Tools {
             Tool::Lab => self.lab.get_or_insert_default().show(ui, body, study),
         }
     }
+}
+
+// Keep the same three targets and focus IDs when the window changes size.
+fn omaha_mode(ui: &Ui, area: Rect, current: Tool) -> Option<Tool> {
+    let width = (area.width().min(350.) - 30. - 8.) / 3.;
+    let mut left = area.left();
+    for (mode, name, extra, hint) in [
+        (
+            Tool::Omaha,
+            "Explore streets",
+            30.,
+            "Play through a solved hand in chips or tournament prizes.",
+        ),
+        (
+            Tool::OmahaLesson,
+            "Try Omaha",
+            0.,
+            "Learn to use two hole cards and three board cards.",
+        ),
+        (
+            Tool::OmahaRiver,
+            "Quick river",
+            0.,
+            "Compare bets on a single Omaha river.",
+        ),
+    ] {
+        let r = rect(left, area.top(), width + extra, area.height());
+        let selected = mode == current;
+        let b = keyed_button(ui, r, name, None, ("Omaha mode", name));
+        b.widget_info(|| {
+            WidgetInfo::selected(
+                Role::Tab,
+                b.enabled(),
+                selected,
+                format!("Omaha mode, {name}"),
+            )
+        });
+        ui.ctx().accesskit_node_builder(b.id, |n| {
+            n.set_selected(selected);
+            n.set_description(hint);
+        });
+        if selected {
+            ui.painter().rect_filled(
+                r.shrink2(vec2(10., 0.)).with_min_y(r.bottom() - 4.),
+                2,
+                BLUE,
+            );
+        }
+        if b.clicked() && !selected {
+            return Some(mode);
+        }
+        b.on_hover_text(hint);
+        left = r.right() + 4.;
+    }
+    None
 }
