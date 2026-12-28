@@ -554,7 +554,7 @@ fn form(
     changed |= field(
         ui,
         rect(x, y, half, field_h),
-        "Street start pot (bb)",
+        "Pot (bb) at start",
         &mut s.pot,
         false,
     );
