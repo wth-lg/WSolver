@@ -1,4 +1,6 @@
 mod live;
+#[cfg(target_os = "macos")]
+pub mod local;
 pub use live::{CompactSession, CompactStep};
 
 use super::{Solved, Tree, card_name, parse_board, parse_range};
