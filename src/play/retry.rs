@@ -1,7 +1,9 @@
-//! One priced heads-up river mistake, detached from its solver and history.
-//! Give the blind renderer only [Retry::question]. Keep the record and its
+//! A priced heads-up river decision, detached from its solver and history.
+//! Give the blind renderer only [Question]. Keep the record and its
 //! encoded bytes private. All chip amounts and net EVs are in big blinds.
 mod codec;
+pub mod drill;
+pub use drill::Drill;
 mod validate;
 
 use super::Grade;
@@ -164,6 +166,7 @@ pub enum Comparison {
     Different,
     Duplicate,
     /// Same prompt with a different menu, order, frequency or EV.
+    /// [Drill::compare] also checks the retained model and quality.
     ChangedPrices,
 }
 
