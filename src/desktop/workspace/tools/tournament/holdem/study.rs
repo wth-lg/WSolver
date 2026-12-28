@@ -373,7 +373,7 @@ impl Custom {
             paragraph(
                 ui,
                 note,
-                "Try Home → Catch a bluff → Solve in Study. Then use Copy Study and the Catch a bluff ledger here.",
+                "Start Catch a bluff on Home and choose Solve in Study. Then use Copy Study and the example ledger here.",
                 MUTED,
             );
         } else {
@@ -401,15 +401,15 @@ fn preview_setup(ui: &mut Ui, r: Rect, s: &Setup) {
         s.pot.trim(),
         s.stack.trim()
     );
-    paragraph(ui, rect(x, y + 124., r.width(), 40.), terms, TEXT);
+    paragraph(ui, rect(x, y + 113., r.width(), 37.), terms, TEXT);
     let line = if s.line.is_empty() {
         "Street start".to_owned()
     } else {
         s.line.join(" / ")
     };
-    let details = r.with_min_y(y + 165.).with_max_y(r.bottom() - 172.);
+    let details = r.with_min_y(y + 150.).with_max_y(r.bottom() - 161.);
     let mut child = ui.new_child(UiBuilder::new().id_salt("prize copy").max_rect(details));
-    child.spacing_mut().item_spacing.y = 8.;
+    child.spacing_mut().item_spacing.y = 4.;
     ScrollArea::vertical().show(&mut child, |ui| {
         let bets = if s.menus.is_some() {
             "Advanced sizes · review in Study"
