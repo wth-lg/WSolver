@@ -1,4 +1,4 @@
-//! A review owns one verified document. It never reopens a path or installs a slot.
+//! The review owns the verified bytes. Adding to Library never reopens the source.
 use super::*;
 use crate::desktop::model::receive;
 use std::sync::atomic::AtomicBool;
@@ -67,10 +67,22 @@ pub(in crate::desktop::solutions) fn open(
     {
         return Err(RESELECT.into());
     }
-    verify(bytes, cancel).map_err(String::from)
+    verify(bytes, MAGIC, cancel).map_err(String::from)
 }
 
-fn verify(mut bytes: Vec<u8>, cancel: &AtomicBool) -> Result<Box<Document>, &'static str> {
+pub(in crate::desktop::solutions) fn stored(entry: &Entry) -> Result<Box<Document>, String> {
+    let dir = folder(false)?;
+    let bytes = current(&dir, entry)?;
+    let document = verify(bytes, SHARED, &AtomicBool::new(false))?;
+    current(&dir, entry)?;
+    Ok(document)
+}
+
+fn verify(
+    mut bytes: Vec<u8>,
+    magic: &[u8; 4],
+    cancel: &AtomicBool,
+) -> Result<Box<Document>, &'static str> {
     let header = u32::from_le_bytes(bytes.get(28..32).ok_or(INVALID)?.try_into().unwrap()) as usize;
     if header > HEADER_LIMIT {
         return Err("The setup exceeds 64 KiB. Ask for a smaller export.");
@@ -78,14 +90,14 @@ fn verify(mut bytes: Vec<u8>, cancel: &AtomicBool) -> Result<Box<Document>, &'st
     if bytes[12..28] != [0; 16] {
         return Err(INVALID);
     }
-    let (saved, report) = decode(&bytes).map_err(|_| INVALID)?;
+    let (saved, report) = envelope(&bytes, magic).map_err(|_| INVALID)?;
     // Require the writer's exact JSON. This also excludes ignored nulls,
     // alternate representations and explicit fields that the writer omits.
     if serde_json::to_vec(&saved).map_err(|_| INVALID)? != bytes[32..32 + header] {
         return Err(INVALID);
     }
     let plain = |text: &str| text.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
-    if !valid_export_name(&saved.name) || !plain(&saved.name) {
+    if !valid_export_name(&saved.name) {
         return Err("Ask for a new export with a simple name using printable ASCII characters.");
     }
     let setup = &saved.setup;
@@ -130,4 +142,74 @@ fn verify(mut bytes: Vec<u8>, cancel: &AtomicBool) -> Result<Box<Document>, &'st
         },
         summary,
     }))
+}
+
+pub(in crate::desktop::solutions) struct Kept {
+    pub rows: Vec<Entry>,
+    pub slot: usize,
+    pub added: bool,
+}
+
+impl Document {
+    pub fn add(&self, name: String) -> Result<Kept, String> {
+        if !valid_export_name(&name) {
+            return Err("Choose a simple name of up to 64 characters.".into());
+        }
+        let dir = folder(true)?;
+        let _lock = lock(&dir)?;
+        let mut existing = None;
+        let mut rows = inspect(&dir, |slot, saved, report| {
+            if existing.is_none()
+                && saved.setup == self.identity.setup
+                && report == self.identity.snapshot.as_ref()
+            {
+                existing = Some(slot);
+            }
+        });
+        // A match still wins if the name is taken or all slots are occupied.
+        if let Some(slot) = existing {
+            return Ok(Kept {
+                rows,
+                slot,
+                added: false,
+            });
+        }
+        let slot = available(&rows, &name)?;
+        let saved = Saved {
+            name,
+            setup: self.identity.setup.clone(),
+        };
+        let mut bytes = encode(&saved, &self.identity.snapshot, 0)?;
+        if bytes.len() - 32 - self.identity.snapshot.len() > HEADER_LIMIT {
+            return Err("This setup is at the review limit. Use a shorter name.".into());
+        }
+        bytes[..4].copy_from_slice(SHARED);
+        write_slot(&dir, slot, &bytes)?;
+        rows.push(Entry {
+            slot,
+            size: bytes.len(),
+            revision: Some(checksum(&bytes)),
+            preview: Some(Preview::new(saved, self.summary.board.clone(), true)),
+        });
+        rows.sort_unstable_by_key(|row| row.slot);
+        Ok(Kept {
+            rows,
+            slot,
+            added: true,
+        })
+    }
+
+    pub fn drill_decision(&self) -> Result<crate::desktop::model::Decision, String> {
+        // Restore only after the external size and validation checks in stored().
+        let mut study = self
+            .identity
+            .setup
+            .restore(&self.identity.snapshot)
+            .map_err(|_| INVALID)?;
+        let node = study.decisions.swap_remove(study.entry);
+        if node.line_probability <= 0. || node.hands.is_empty() {
+            return Err("No playable hands reach this decision. Review the file instead.".into());
+        }
+        Ok(node)
+    }
 }

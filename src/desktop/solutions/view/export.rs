@@ -96,8 +96,10 @@ impl Review {
             );
         } else {
             ui.label(
-                RichText::new("Use a name without outer spaces, a leading dot, slashes or colons.")
-                    .color(CORAL),
+                RichText::new(
+                    "Use plain ASCII without outer spaces, a leading dot, slashes or colons.",
+                )
+                .color(CORAL),
             );
         }
         let (_, row) = ui.allocate_space(vec2(540., 40.));
