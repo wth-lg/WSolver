@@ -3,12 +3,14 @@
 //! Use opponent reach in regret and this player's reach in the average.
 //! No equilibrium certificate follows from three-player self-play.
 
+mod partition;
 mod rule;
 use super::{Coverage, Deal, Observation, Options, plan::*};
 use crate::table::{
     deals::sample::{MAX_BATCH, STREAM_END},
     streets::Tree,
 };
+use partition::{Group, Layout, Sample};
 use rayon::prelude::*;
 pub use rule::Rule;
 use std::{
@@ -92,8 +94,7 @@ struct Ledger {
 
 #[derive(Default, Clone, Copy)]
 struct Delta {
-    row: u32,
-    regret: [f64; 3],
+    row: u16,
     counterfactual: bool,
     reached: bool,
 }
@@ -119,30 +120,31 @@ fn normalize(mut v: [f64; 3], len: usize) -> [f64; 3] {
     v
 }
 
-fn visit(plan: &Plan, rows: &[Row], deal: Deal, out: &mut [Delta]) {
+fn visit(plan: &Plan, layout: &Layout, groups: &[Group], deal: Deal, out: &mut Sample) {
     let keys = keys(&deal);
+    out.group = std::array::from_fn(|a| partition::group_id(a, keys[a]));
     let mut flow = [[0.; 3]; NODES];
     flow[0] = [1.; 3];
-    for (b, item) in plan.branches.iter().zip(out.iter_mut()) {
-        let id = b.row(&keys);
-        item.row = id as u32;
+    for (i, (b, item)) in plan.branches.iter().zip(out.delta.iter_mut()).enumerate() {
+        let id = layout.id(i, keys[b.actor]);
+        item.row = id as u16;
         let reach = flow[b.node];
         for a in 0..b.len {
             let child = &mut flow[b.first + a];
             *child = reach;
-            child[b.actor] *= rows[id].mix[a];
+            child[b.actor] *= groups[out.group[b.actor]].rows[id].mix[a];
         }
     }
     // Replace reaches by expected net ticks from the leaves upward.
     for &(leaf, net) in plan.leaves(&deal) {
         flow[leaf] = net;
     }
-    for (b, item) in plan.branches.iter().zip(out).rev() {
+    for (i, (b, item)) in plan.branches.iter().zip(&mut out.delta).enumerate().rev() {
         let reach = flow[b.node];
         let others = reach[(b.actor + 1) % 3] * reach[(b.actor + 2) % 3];
         item.counterfactual = others > 0.;
         item.reached = others > 0. && reach[b.actor] > 0.;
-        let mix = rows[item.row as usize].mix;
+        let mix = groups[out.group[b.actor]].rows[item.row as usize].mix;
         let mut value = [0.; 3];
         for a in 0..b.len {
             for (v, q) in value.iter_mut().zip(flow[b.first + a]) {
@@ -150,42 +152,10 @@ fn visit(plan: &Plan, rows: &[Row], deal: Deal, out: &mut [Delta]) {
             }
         }
         for a in 0..b.len {
-            item.regret[a] = others * (flow[b.first + a][b.actor] - value[b.actor]);
+            out.changes[i][a] = others * (flow[b.first + a][b.actor] - value[b.actor]);
         }
         flow[b.node] = value;
     }
-}
-
-// Between two touches the local policy is constant, but its own reach
-// may change. Integrate the difference of the parent's cumulative action
-// mass rather than scanning every unobserved feature in every batch.
-// Predecessors are always settled first. A preflop predecessor drops
-// the flop code. A seat that has never acted has reach one each round.
-fn accrue(
-    rule: Rule,
-    bs: &[Branch],
-    b: Branch,
-    id: usize,
-    mix: [f64; 3],
-    ledger: &mut [Ledger],
-    t: u32,
-) {
-    let reach = match b.prior {
-        Some((i, a)) => {
-            let prev = bs[i];
-            let k = (id - b.start) % prev.rows();
-            let parent = &ledger[prev.start + k];
-            debug_assert_eq!(parent.stamp, t);
-            parent.total[a]
-        }
-        None => rule.mass(t),
-    };
-    let s = &mut ledger[id];
-    for (total, p) in s.total.iter_mut().zip(mix) {
-        *total += (reach - s.accounted) * p;
-    }
-    s.accounted = reach;
-    s.stamp = t;
 }
 
 const STACK: usize = 512 * 1024;
@@ -229,8 +199,10 @@ pub fn train_rule(rule: Rule, o: Options, cancel: &AtomicBool) -> Result<Option<
     let memory = 1024 * 1024
         + prefix_len * size_of::<f64>()
         + o.threads * STACK
-        + plan.rows * (size_of::<Ledger>() + size_of::<Row>() + size_of::<usize>())
-        + o.batch_size * DECISIONS * size_of::<Delta>();
+        + plan.rows * (size_of::<Ledger>() + size_of::<Row>() + size_of::<u16>())
+        + o.batch_size * size_of::<Sample>()
+        + partition::GROUPS * size_of::<Group>()
+        + (partition::GROUPS + 1) * size_of::<usize>();
     if memory > o.max_memory_mb * 1024 * 1024 {
         return Err(format!(
             "Training needs {} MiB. Try smaller batches or fewer workers.",
@@ -243,24 +215,15 @@ pub fn train_rule(rule: Rule, o: Options, cancel: &AtomicBool) -> Result<Option<
         .build()
         .map_err(|e| e.to_string())?;
     let prefix = rule::discounts(prefix_len);
-    let mut rows = Vec::with_capacity(plan.rows);
-    for b in &plan.branches {
-        rows.resize(
-            rows.len() + b.rows(),
-            Row {
-                mix: uniform(b.len),
-                len: b.len as u8,
-                coverage: Coverage::default(),
-            },
-        );
-    }
+    let (layout, mut grouped) = Layout::new(&plan);
     let mut ledger = vec![Ledger::default(); plan.rows];
-    let mut touched = Vec::with_capacity(plan.rows);
-    let mut batch = vec![[Delta::default(); DECISIONS]; o.batch_size];
-    for t in 1..=o.batches {
-        let start = o.start + u64::from(t - 1) * o.batch_size as u64;
-        let result: Result<(), Option<&'static str>> = pool.install(|| {
-            batch
+    let mut touched = vec![0; plan.rows];
+    let mut groups = layout.split(&mut grouped, &mut ledger, &mut touched);
+    let mut batch = vec![Sample::default(); o.batch_size];
+    let completed = pool.install(|| -> Result<bool, String> {
+        for t in 1..=o.batches {
+            let start = o.start + u64::from(t - 1) * o.batch_size as u64;
+            let result: Result<(), Option<&'static str>> = batch
                 .par_iter_mut()
                 .with_min_len(8)
                 .enumerate()
@@ -269,61 +232,32 @@ pub fn train_rule(rule: Rule, o: Options, cancel: &AtomicBool) -> Result<Option<
                         return Err(None);
                     }
                     let deal = Deal::draw(o.seed, start + j as u64).map_err(Some)?;
-                    visit(&plan, &rows, deal, out);
+                    visit(&plan, &layout, &groups, deal, out);
                     Ok(())
-                })
-        });
-        if let Err(reason) = result {
-            return match reason {
-                Some(message) => Err(message.into()),
-                None => Ok(None),
-            };
-        }
-        if cancel.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        let weight = rule.weight(t) / o.batch_size as f64;
-        // Proposal order is fixed, independent of which worker visited it.
-        for deal in &batch {
-            for (item, &b) in deal.iter().zip(&plan.branches) {
-                let id = item.row as usize;
-                let row = &mut rows[id];
-                if ledger[id].stamp != t {
-                    let slot = &mut ledger[id];
-                    rule::discount(&mut slot.regret, &prefix, slot.stamp, t);
-                    accrue(rule, &plan.branches, b, id, row.mix, &mut ledger, t);
-                    touched.push(id);
-                }
-                row.coverage.dealt += 1;
-                row.coverage.counterfactual += u32::from(item.counterfactual);
-                row.coverage.reached += u32::from(item.reached);
-                for (r, d) in ledger[id].regret.iter_mut().zip(item.regret) {
-                    *r += weight * d;
-                }
+                });
+            if let Err(reason) = result {
+                return match reason {
+                    Some(message) => Err(message.into()),
+                    None => Ok(false),
+                };
             }
-        }
-        for id in touched.drain(..) {
-            if rule.clips() {
-                for r in &mut ledger[id].regret {
-                    *r = r.max(0.);
-                }
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(false);
             }
-            rows[id].mix = normalize(ledger[id].regret, rows[id].len as usize);
+            layout.update(&plan, &mut groups, &mut batch, rule, t, &prefix);
         }
+        Ok(true)
+    })?;
+    if !completed {
+        return Ok(None);
     }
-    for &b in &plan.branches {
-        if cancel.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        for k in 0..b.rows() {
-            let id = b.start + k;
-            let row = &mut rows[id];
-            if ledger[id].stamp != o.batches {
-                accrue(rule, &plan.branches, b, id, row.mix, &mut ledger, o.batches);
-            }
-            row.mix = normalize(ledger[id].total, b.len);
-        }
+    drop(batch);
+    if !layout.finish(&plan, &mut groups, rule, o.batches, cancel) {
+        return Ok(None);
     }
+    // Release the larger ledger before collecting the public rows.
+    drop(ledger);
+    let rows = layout.collect(&plan, &grouped);
     Ok(Some(Profile {
         plan,
         rows,
