@@ -5,7 +5,7 @@
 //!
 //! ```
 //! use std::sync::atomic::AtomicBool;
-//! use wsolver::three::{Game, Next, Step};
+//! use wsolver::three::{Game, Step, Action, Kind::*, parse_card};
 //! let spot = wsolver::from_json(br#"{
 //!   "board":"As 7d 5c 2h", "ranges":["JsJh,QhQd","AhAd","KcKd"],
 //!   "pot":12, "stacks":[16,3,16], "raise_cap":0,
@@ -15,11 +15,13 @@
 //! let stop = AtomicBool::new(false);
 //! let game = Game::new(&spot, &stop)?;
 //! let profile = game.profile(&stop, |_, row| row.fill(1. / row.len() as f64))?;
-//! let root = profile.inspect(&[], &stop)?;
-//! if let Next::Decision { seat, actions, .. } = root.next {
-//!     let line = [Step::Act { seat, action: actions[1] }];
-//!     assert_eq!(profile.inspect(&line, &stop)?.cost(1), Some(3.));
-//! }
+//! let act = |seat, kind, amount| Step::Act { seat, action: Action { kind, amount } };
+//! let line = [act(0, Bet, 6.), act(1, Call, 3.), act(2, Call, 6.),
+//!             Step::River(parse_card("Qs")?), act(0, AllIn, 10.)];
+//! let river = profile.inspect(&line, &stop)?;
+//! assert_eq!(river.cost(1), Some(10.));
+//! let kings = river.hand([parse_card("Kc")?, parse_card("Kd")?]).unwrap();
+//! assert_eq!(kings.policy, [0.5, 0.5]);
 //! # Ok::<(), String>(())
 //! ```
 
@@ -34,7 +36,7 @@ use chop_solver::{
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use chop_solver::{
-    cards::Card,
+    cards::{Card, parse_card},
     three::Layer,
     tree::{Action, Kind},
 };

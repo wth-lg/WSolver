@@ -5,6 +5,8 @@ use chop_solver::three::layers;
 /// without implying the hand was played.
 pub struct Hand<'a> {
     pub cards: [Card; 2],
+    /// Starting weight times this seat's action probabilities alone.
+    pub reach: f64,
     /// Divide by State::mass when positive for the conditional hand share.
     pub mass: f64,
     pub policy: &'a [f64],
@@ -32,6 +34,7 @@ pub struct State<'a> {
     pub paid: [f32; 3],
     /// Current street totals. Reset only by a river step.
     pub street: [f32; 3],
+    /// Stacks before any terminal awards or refunds.
     pub remaining: [f32; 3],
     pub folded: [bool; 3],
     /// Current funding, final only at End. Includes any uncalled return.
@@ -48,6 +51,17 @@ pub struct State<'a> {
 }
 
 impl State<'_> {
+    /// Acting hand in either card order. Absent outside a decision or
+    /// when the hand is outside the actor's board-filtered range.
+    pub fn hand(&self, [a, b]: [Card; 2]) -> Option<&Hand<'_>> {
+        let Next::Decision { hands, .. } = &self.next else {
+            return None;
+        };
+        hands
+            .iter()
+            .find(|h| h.cards == [a, b] || h.cards == [b, a])
+    }
+
     /// Chips to add for this column, even for a short call.
     pub fn cost(&self, column: usize) -> Option<f32> {
         let Next::Decision { seat, actions, .. } = &self.next else {
@@ -160,7 +174,7 @@ impl Profile {
     /// Follow the exact public actions. Zero probability preserves legal
     /// continuations and policies, with no conditional river distribution.
     /// Arithmetic uses f64. A positive product or probability that rounds
-    /// to zero returns an error rather than marking a branch unreachable.
+    /// to zero returns an explicit underflow error.
     pub fn inspect<'a>(
         &'a self,
         line: &'a [Step],
@@ -250,12 +264,16 @@ impl Profile {
         let next = match node {
             Branch::Decision(d) => {
                 let mut hands = Vec::with_capacity(weights.len());
-                for ((hand, mass), policy) in
-                    g.hands[d.seat].iter().zip(weights).zip(self.rows(d, river))
+                for (i, ((hand, mass), policy)) in g.hands[d.seat]
+                    .iter()
+                    .zip(weights)
+                    .zip(self.rows(d, river))
+                    .enumerate()
                 {
                     if !river.is_some_and(|c| hand.holds(c)) {
                         hands.push(Hand {
                             cards: hand.cards,
+                            reach: reach[d.seat][i],
                             mass,
                             policy,
                         });
