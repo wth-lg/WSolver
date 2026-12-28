@@ -36,9 +36,16 @@ pub(super) fn role(seats: usize, i: usize) -> (&'static str, &'static str) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Fixed,
+    Flops,
+    Paths,
+}
+
 #[derive(Clone)]
 pub(super) struct Draft {
-    pub(super) several: bool,
+    pub(super) mode: Mode,
     seats: usize,
     stacks: [String; 6],
     ranges: [String; 6],
@@ -54,7 +61,7 @@ pub(super) struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         Self {
-            several: false,
+            mode: Mode::Fixed,
             seats: 3,
             stacks: ["10", "16", "22", "2", "2", "2"].map(String::from),
             ranges: ["AcAh", "KcKs,QdQs:0.5", "9s9c", "JcJh", "TcTh", "6c6h"].map(String::from),
@@ -82,7 +89,7 @@ fn number(value: &str, label: &str, min: u32, max: u32) -> Result<u32, String> {
 impl Draft {
     pub(super) fn flops(three: bool) -> Self {
         let mut d = Self {
-            several: true,
+            mode: Mode::Flops,
             sizes: ["4", "2", "0", "0"].map(String::from),
             rounds: "4096".into(),
             ..Self::default()
@@ -103,8 +110,21 @@ impl Draft {
         d
     }
 
+    fn paths() -> Self {
+        Self {
+            mode: Mode::Paths,
+            stacks: ["12", "2", "12", "2", "2", "2"].map(String::from),
+            ranges: ["AhAd", "JsJc", "KhKd", "", "", ""].map(String::from),
+            flop: "2c6d8h7sJd, 2c6d8h7s9h:3, 2c6d8hJd7s:2".into(),
+            sizes: ["0", "0", "2", "2"].map(String::from),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn hint(&self) -> Option<&'static str> {
-        if self.several {
+        if self.mode == Mode::Paths {
+            self.same_game(&Self::paths()).then_some("Call 2, call 1 all-in, then check. Deal the flop to compare the two turns. The flop checks through.")
+        } else if self.mode == Mode::Flops {
             let three = self.seats == 3;
             self.same_game(&Self::flops(three)).then_some(if three {
                 "Call 2, fold, then check. Compare the king-high flop before play and after the small blind folds."
@@ -117,7 +137,7 @@ impl Draft {
     }
 
     pub(super) fn same_game(&self, other: &Self) -> bool {
-        self.several == other.several
+        self.mode == other.mode
             && self.seats == other.seats
             && self.stacks[..self.seats] == other.stacks[..self.seats]
             && self.ranges[..self.seats] == other.ranges[..self.seats]
@@ -132,6 +152,12 @@ impl Draft {
     }
 
     fn set_seats(&mut self, seats: usize) {
+        // Keep the big blind in both path layouts. Only the separate small
+        // blind leaves or returns when switching between two and three seats.
+        if self.mode == Mode::Paths && self.seats != seats {
+            self.ranges.swap(1, 2);
+            self.stacks.swap(1, 2);
+        }
         // Removed places stay unpaid if the user expands the table again.
         self.payouts[self.seats.min(seats)..].fill_with(|| "0".into());
         self.seats = seats;
@@ -204,7 +230,7 @@ impl Draft {
                 &self.rounds,
                 "Round limit",
                 1,
-                if self.several { 4096 } else { 512 },
+                if self.mode != Mode::Fixed { 4096 } else { 512 },
             )?,
             target_ticks: Some(TARGET),
             max_memory_mb: 32,
@@ -213,15 +239,22 @@ impl Draft {
         if ranges.iter().any(|r| r.len() > 256 || !r.is_ascii()) {
             return Err("Use up to 256 plain characters per range. Try AcAh, AdAs:0.5.".into());
         }
-        if self.several {
-            let (tree, deals, boards) =
-                flops::build(&game, &post, ranges, &self.flop, options.threads, cancel)?;
+        if self.mode != Mode::Fixed {
+            let (tree, deals, boards) = flops::build(
+                &game,
+                &post,
+                ranges,
+                &self.flop,
+                self.mode == Mode::Paths,
+                options.threads,
+                cancel,
+            )?;
             return Explorer::train(
                 Start::Blinds(Box::new(self)),
                 game.stacks,
                 tree,
                 deals,
-                Boards::Flops(boards),
+                Boards::Selected(boards),
                 options,
                 cancel,
             );
@@ -321,7 +354,7 @@ impl Panel {
             None,
         ) {
             self.draft = Draft {
-                several: false,
+                mode: Mode::Fixed,
                 seats: 3,
                 stacks: ["6", "12", "16", "2", "2", "2"].map(String::from),
                 ranges: ["AA", "KcKs,QdQs:0.5", "9s9c", "JcJh", "TcTh", "6c6h"].map(String::from),
@@ -355,11 +388,12 @@ impl Panel {
             15.,
             MUTED,
         );
-        let several = self.draft.several;
+        let several = self.draft.mode != Mode::Fixed;
         if several {
-            for (three, title, offset) in [
-                (false, "Two players", 334.),
-                (true, "Three · Prize ICM", 164.),
+            for (example, title, offset) in [
+                (Draft::paths as fn() -> Draft, "Selected paths", 504.),
+                (|| Draft::flops(false), "Two players", 334.),
+                (|| Draft::flops(true), "Three · Prize ICM", 164.),
             ] {
                 if button(
                     ui,
@@ -367,14 +401,14 @@ impl Panel {
                     title,
                     None,
                 ) {
-                    self.draft = Draft::flops(three);
+                    self.draft = example();
                     self.screen = Screen::Edited;
                     ui.ctx().request_discard("Load flop example");
                 }
             }
             right(
                 ui,
-                row.right_center() - vec2(350., 0.),
+                row.right_center() - vec2(520., 0.),
                 "Examples",
                 14.,
                 MUTED,
@@ -392,6 +426,7 @@ impl Panel {
         let x = a.left();
         let y = a.top();
         let d = &mut self.draft;
+        let paths = d.mode == Mode::Paths;
         heading(ui, pos2(x, y + 12.), "Starting seats", 20., TEXT);
         let max_seats = if several { 3 } else { 6 };
         for count in 2..=max_seats {
@@ -455,24 +490,32 @@ impl Panel {
         );
         let y = (help + 42.).max(y + 269. + extra * 0.65);
         if several {
-            heading(ui, pos2(x, y + 10.), "Selected flops", 20., TEXT);
+            let title = if paths {
+                "Flop, turn and river"
+            } else {
+                "Selected flops"
+            };
+            heading(ui, pos2(x, y + 10.), title, 20., TEXT);
             label(
                 ui,
                 pos2(x, y + 41.),
-                "List 1–3 flops. Give a flop half weight with KcTh8h:0.5.",
+                if paths {
+                    "List 1–3 five-card paths, separated by commas."
+                } else {
+                    "List 1–3 flops. Give a flop half weight with KcTh8h:0.5."
+                },
                 14.,
                 MUTED,
             );
-            field(
-                ui,
-                rect(x, y + 57., a.width(), 36.),
-                "Selected flops",
-                &mut d.flop,
-            );
+            field(ui, rect(x, y + 57., a.width(), 36.), title, &mut d.flop);
             paragraph(
                 ui,
                 a.with_min_y(y + 105.),
-                "Flops start at weight 1. Conflicting cards remove deals. Only these flops shape preflop choices. All legal turns and rivers run out without betting.",
+                if paths {
+                    "In 2c6d8h7s9h:3 the turn is 7s and the river is 9h. The whole path gets weight 3 instead of 1. Only listed paths count. Blocked deals drop out."
+                } else {
+                    "Flops start at weight 1. Conflicting cards remove deals. Only these flops shape preflop choices. All legal turns and rivers run out without betting."
+                },
                 BLUE,
             );
         } else {
@@ -516,7 +559,7 @@ impl Panel {
         let x = b.left();
         let y = b.top();
         heading(ui, pos2(x, y + 12.), "Bet sizes in chips", 20., TEXT);
-        let sizes = if several { 2 } else { 4 };
+        let sizes = if d.mode == Mode::Flops { 2 } else { 4 };
         let w = (b.width() + 10.) / sizes as f32;
         for (i, title) in ["Raise to", "Flop bet", "Turn bet", "River bet"][..sizes]
             .iter()
@@ -534,7 +577,7 @@ impl Panel {
         paragraph(
             ui,
             b.with_min_y(y + 102.),
-            if several {
+            if d.mode == Mode::Flops {
                 "One raise to 4–100 and one flop bet of 2–100. Use 0 to turn either off. Sizes above a stack are skipped."
             } else {
                 "One raise to 4–100, then one bet of 2–100 per street. Use 0 for no raise or to check a street through. Betting your last chip is all-in. Larger sizes are skipped."
@@ -632,7 +675,9 @@ impl Panel {
         paragraph(
             ui,
             b.with_min_y(y + 43.),
-            if several {
+            if paths {
+                "Up to 4,096 deals before blockers and 5,000 nodes. Plan and solve each get 32 MiB and 500M work units."
+            } else if several {
                 "Up to 32,768 deals before blockers, counting all turns and rivers. Plan and solve each get 32 MiB and 500M work units."
             } else {
                 "Up to 64 hand and river combinations before blockers and 5,000 nodes. Plan and solve each get 32 MiB and 500M work units."

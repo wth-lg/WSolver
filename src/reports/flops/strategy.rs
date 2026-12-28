@@ -1,13 +1,18 @@
 //! Compare one or all opening decisions with one solve per selected flop. Board probabilities use the
 //! original ranges. The summary conditions on coverage and reaching the line.
 
+pub mod drill;
+
 use super::Flop;
 use crate::{
     Spot, Stop,
-    navigation::{Action, Decision, MAX_DECISIONS, Solved, Tree},
+    navigation::{Action, Decision, MAX_DECISIONS, Solved, Tree, distribution::Distribution},
     postflop::{sharing::Mode, update::Method},
 };
-use chop_solver::cards::{Card, card_name, parse_board};
+use chop_solver::{
+    cards::{Card, card_name, parse_board},
+    solve::ComboReport,
+};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Instant,
@@ -127,7 +132,7 @@ pub fn compare(
     let mut batch = run(
         template,
         boards,
-        Some(line),
+        Request::One(line),
         Engine::Native,
         max_seconds,
         &AtomicBool::new(false),
@@ -189,13 +194,27 @@ pub fn compare_all(
     cancel: &AtomicBool,
     proceed: impl FnMut(Progress) -> bool,
 ) -> Result<Batch, String> {
-    run(template, boards, None, engine, max_seconds, cancel, proceed)
+    run(
+        template,
+        boards,
+        Request::All,
+        engine,
+        max_seconds,
+        cancel,
+        proceed,
+    )
+}
+
+enum Request<'a> {
+    One(&'a [&'a str]),
+    All,
+    Practice(&'a mut drill::Collector),
 }
 
 fn run(
     template: &Spot,
     boards: &[[Card; 3]],
-    line: Option<&[&str]>,
+    request: Request<'_>,
     engine: Engine,
     max_seconds: f64,
     cancel: &AtomicBool,
@@ -215,12 +234,20 @@ fn run(
         }
         selected.push(cards);
     }
+    let (line, mut practice) = match request {
+        Request::One(keys) => (Some(keys), None),
+        Request::All => (None, None),
+        Request::Practice(store) => (None, Some(store)),
+    };
     validate(template, line.unwrap_or_default(), max_seconds)?;
     let tree = Tree::new(template.clone())?;
     let decisions = match line {
         Some(keys) => std::slice::from_ref(tree.decision(keys)?),
         None => tree.decisions(),
     };
+    if let Some(store) = &mut practice {
+        store.prepare(decisions, boards.len());
+    }
     let catalog = super::calculate(
         [&template.oop_range, &template.ip_range],
         template.threads,
@@ -259,7 +286,7 @@ fn run(
         } else {
             solve(template, cards, engine, cancel, remaining)
         };
-        for (decision, column) in decisions.iter().zip(&mut rows) {
+        for (i, (decision, column)) in decisions.iter().zip(&mut rows).enumerate() {
             let mut row = Row {
                 flop: flop.clone(),
                 status: Status::Expired,
@@ -267,7 +294,12 @@ fn run(
                 line_probability: None,
             };
             row.status = match &solved {
-                Ok(policy) => evaluate(policy, decision, &mut row).unwrap_or_else(Status::Failed),
+                Ok(policy) => evaluate(policy, decision, &mut row, |dist, combos| {
+                    if let Some(store) = &mut practice {
+                        store.record(i, runs.len(), flop.probability, combos, dist);
+                    }
+                })
+                .unwrap_or_else(Status::Failed),
                 Err(status) => status.clone(),
             };
             column.push(row);
@@ -328,7 +360,12 @@ fn solve(
     }
 }
 
-fn evaluate(solved: &Solved, decision: &Decision, row: &mut Row) -> Result<Status, String> {
+fn evaluate(
+    solved: &Solved,
+    decision: &Decision,
+    row: &mut Row,
+    complete: impl FnOnce(Distribution<'_>, &[ComboReport]),
+) -> Result<Status, String> {
     let tree = solved.tree();
     let node = tree.decision(&decision.line)?;
     fn column(c: &crate::navigation::Choice) -> (&str, Action) {
@@ -365,10 +402,8 @@ fn evaluate(solved: &Solved, decision: &Decision, row: &mut Row) -> Result<Statu
         return Ok(Status::Unreached);
     };
     let mut ev = 0.;
-    for (hand, combo) in dist.hands[decision.player]
-        .iter()
-        .zip(&result.nodes[index].combos)
-    {
+    let combos = &result.nodes[index].combos;
+    for (hand, combo) in dist.hands[decision.player].iter().zip(combos) {
         if hand.probability == 0. {
             continue;
         }
@@ -385,10 +420,12 @@ fn evaluate(solved: &Solved, decision: &Decision, row: &mut Row) -> Result<Statu
     if !ev.is_finite() || dist.actions.iter().any(|a| !a.probability.is_finite()) {
         return Err("Non-finite decision value or strategy.".into());
     }
-    Ok(Status::Complete(Strategy {
+    let strategy = Strategy {
         ev,
         frequencies: dist.actions.iter().map(|a| a.probability).collect(),
-    }))
+    };
+    complete(dist, combos);
+    Ok(Status::Complete(strategy))
 }
 
 fn summarize(rows: Vec<Row>, decision: &Decision) -> Report {
