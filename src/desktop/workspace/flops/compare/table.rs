@@ -110,8 +110,9 @@ pub(super) fn show(
     ] {
         heading(ui, pos2(x, y), title, 12., MUTED);
     }
-    for (i, (title, color)) in decision.actions.iter().enumerate() {
-        let color = *color;
+    for (i, a) in decision.actions.iter().enumerate() {
+        let title = &a.name;
+        let color = a.color;
         let x = at(i);
         let wide = ui
             .painter()
@@ -129,7 +130,7 @@ pub(super) fn show(
     let mix = |ui: &Ui, y: f32, s: &Strategy| {
         for (i, &f) in s.frequencies.iter().enumerate() {
             let x = at(i);
-            let color = decision.actions[i].1;
+            let color = decision.actions[i].color;
             heading(ui, pos2(x, y - 7.), frequency(f, 3), 15., TEXT);
             let bar = rect(x, y + 8., step - 18., 6.);
             ui.painter().rect_filled(bar, 3, LINE);

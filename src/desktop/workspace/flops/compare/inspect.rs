@@ -1,8 +1,8 @@
 //! One physical board from the retained batch. Only a deliberate handoff starts Study.
 mod draft;
-use super::{Data, Line, Results, SEAT, percent, table};
+use super::{Data, Line, Results, SEAT, move_name, percent, table};
 use crate::desktop::{
-    model::{Setup, chips, display_chips, schedule_name},
+    model::{Setup, chips, schedule_name},
     paint::*,
 };
 use chop_solver::cards::card_name;
@@ -10,7 +10,7 @@ use eframe::egui::*;
 use std::ops::ControlFlow;
 use wsolver::{
     Stop,
-    navigation::{Action, Kind, Method},
+    navigation::Method,
     postflop::sharing::Mode,
     reports::flops::strategy::{Report, Row, Status},
 };
@@ -56,14 +56,14 @@ impl Inspector {
         let modal = modal.show(ctx, |ui| {
             ui.set_width(728.);
             ui.spacing_mut().item_spacing = vec2(12., 10.);
-            let paid = self.context(ui, data, report, line);
+            self.context(ui, report, line);
             ui.separator();
             if let Some(draft) = &mut self.draft {
                 return ui
                     .push_id("copy", |ui| draft.show(ui, &data.tree, busy))
                     .inner;
             }
-            strategy(ui, report, row, paid);
+            strategy(ui, row, line);
             weights(ui, report, row);
             ui.separator();
             measured(ui, data, row, batch.runs[self.index].method);
@@ -117,10 +117,8 @@ impl Inspector {
         ControlFlow::Continue(())
     }
 
-    fn context(&self, ui: &mut Ui, data: &Data, report: &Report, line: &Line) -> f32 {
+    fn context(&self, ui: &mut Ui, report: &Report, line: &Line) {
         let cards = report.rows[self.index].flop.cards;
-        let paid = line.paid;
-        let player = report.player;
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(144., 62.), Sense::hover());
             for (i, c) in cards.into_iter().enumerate() {
@@ -128,51 +126,20 @@ impl Inspector {
             }
             readout(ui, r, "flop", || format!("Flop {}", card_names(&cards)));
             ui.vertical(|ui| {
-                let actor = ["Out of position", "In position"][player];
-                ui.label(
-                    RichText::new(format!("{actor} to act  ·  {}", SEAT[player]))
-                        .size(22.)
-                        .strong()
-                        .color(TEXT),
-                );
-                ui.label(RichText::new(&line.exact).color(MINT).size(16.));
+                ui.label(RichText::new(&line.actor).size(22.).strong().color(TEXT));
+                ui.label(RichText::new(&line.title).color(MINT).size(16.));
             });
         });
-        let spot = data.tree.spot();
-        let to_call = paid[1 - player] - paid[player];
-        ui.label(
-            RichText::new(format!(
-                "Pot {} bb     ·     {} paid {} bb     ·     {} bb behind     ·     {} bb to call",
-                display_chips(spot.pot + paid[0] + paid[1]),
-                SEAT[player],
-                chips(paid[player]),
-                display_chips(spot.stack - paid[player]),
-                display_chips(to_call)
-            ))
-            .size(16.)
-            .color(TEXT),
-        );
-        paid[player]
+        ui.label(RichText::new(&line.receipt).size(16.).color(TEXT));
     }
 }
 
-pub(super) fn move_name(mut a: Action, paid: f32) -> String {
-    match a.kind {
-        Kind::Raise => format!("Raise to {}", chips(a.amount)),
-        Kind::Call => {
-            a.amount -= paid;
-            study_action(&a, 0).0
-        }
-        _ => action(&a, 0).0,
-    }
-}
-
-fn strategy(ui: &mut Ui, report: &Report, row: &Row, paid: f32) {
+fn strategy(ui: &mut Ui, row: &Row, line: &Line) {
     let mix = match &row.status {
         Status::Complete(s) => {
             ui.label(
                 RichText::new(format!(
-                    "Range EV   {} bb   ·   Net since the flop began",
+                    "Range EV   {} bb   ·   Net from flop start, including chips already paid",
                     table::value(s.ev)
                 ))
                 .size(17.)
@@ -190,8 +157,8 @@ fn strategy(ui: &mut Ui, report: &Report, row: &Row, paid: f32) {
             None
         }
     };
-    ui.columns(report.actions.len(), |columns| {
-        for (i, (_, a)) in report.actions.iter().enumerate() {
+    ui.columns(line.actions.len(), |columns| {
+        for (i, a) in line.actions.iter().enumerate() {
             let col = &mut columns[i];
             Frame::new()
                 .fill(WELL)
@@ -199,12 +166,8 @@ fn strategy(ui: &mut Ui, report: &Report, row: &Row, paid: f32) {
                 .corner_radius(8)
                 .show(col, |ui| {
                     ui.set_min_width(ui.available_width());
-                    ui.label(
-                        RichText::new(move_name(*a, paid))
-                            .color(action(a, i).1)
-                            .size(15.)
-                            .strong(),
-                    );
+                    ui.label(RichText::new(&a.name).color(a.color).size(15.).strong());
+                    ui.label(RichText::new(&a.payment).size(14.).color(MUTED));
                     if let Some(s) = mix {
                         ui.label(
                             RichText::new(table::frequency(s.frequencies[i], 4))

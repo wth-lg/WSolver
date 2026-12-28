@@ -110,7 +110,7 @@ impl Session {
         let back = rect(bar.left(), bar.center().y - 18., 147., 36.);
         label(ui, back.right_center() + vec2(10., 0.), "Esc", 14., MUTED);
         let p = bar.left_center() + vec2(220., 0.);
-        heading(ui, p, "Flop practice", 26., TEXT);
+        heading(ui, p, "Flop report  ›  Practice line", 21., TEXT);
         if (button(ui, back, "Back to report", None) && ready) || key(Key::Escape) {
             return false;
         }
@@ -140,16 +140,16 @@ impl Session {
                 };
                 let number = self.answered + usize::from(choice.is_none());
                 let progress = format!("Deal {number} of {}", self.size);
-                heading(ui, p + vec2(205., 0.), &progress, 16., MINT);
+                heading(ui, p + vec2(302., 0.), &progress, 16., MINT);
                 for i in 0..self.size {
                     let color = if i < self.answered { MINT } else { LINE };
                     ui.painter().rect_filled(
-                        rect(p.x + 330. + i as f32 * 23., p.y - 3., 19., 6.),
+                        rect(p.x + 427. + i as f32 * 23., p.y - 3., 19., 6.),
                         3,
                         color,
                     );
                 }
-                let moves = play::felt(ui, body, &line.title, &deal.question, &progress);
+                let moves = play::felt(ui, body, line, &deal.question, &progress);
                 if let Some(i) = choice {
                     let answer = deal.answer(&deal.question.actions[i].0).unwrap();
                     let last = self.answered == self.size;
@@ -177,7 +177,7 @@ impl Session {
                 }
             }
             Stage::Summary => {
-                let area = sheet(ui, body, line, report.player);
+                let area = sheet(ui, body, line);
                 let total = format!("{} deals complete", self.answered);
                 let cost = format!("{} bb total EV cost", bb(self.cost));
                 let average = format!("{} bb per deal", bb(self.cost / self.answered as f64));
@@ -217,11 +217,11 @@ fn primary(ui: &Ui, p: Pos2, title: &str, focus: bool) -> bool {
     b.clicked()
 }
 
-fn sheet(ui: &Ui, r: Rect, line: &Line, seat: usize) -> Rect {
+fn sheet(ui: &Ui, r: Rect, line: &Line) -> Rect {
     let card = Rect::from_center_size(r.center(), vec2(780., 424.));
     panel(ui, card);
     let area = card.shrink(32.);
-    let title = format!("{} to act    ·    {}", SEAT[seat], line.title);
+    let title = format!("{}    ·    {}", line.actor, line.title);
     let header = area.with_max_y(area.top() + 38.);
     table::fit(ui, header, &title, 19., MINT);
     readout(ui, header, "line", || title.clone());
@@ -238,7 +238,7 @@ fn preview(
     source: Result<drill::Line<'_>, Unavailable>,
     first: bool,
 ) -> Option<usize> {
-    let area = sheet(ui, r, line, report.player);
+    let area = sheet(ui, r, line);
     let at = |y| area.min + vec2(0., y);
     let mut omitted = [0; 6];
     for row in &report.rows {
