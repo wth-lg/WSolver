@@ -76,7 +76,7 @@ pub(super) const MAX_CARDS: usize = 49;
 // Every turn from a flop has another full street of river cards. For a
 // river deal alone, use starting reach rows plus learned cells as a work
 // estimate. Below roughly 1,500 per worker the join cost can dominate.
-fn should_split(threads: usize, fanout: usize, stride: usize, rows: usize) -> bool {
+pub(super) fn should_split(threads: usize, fanout: usize, stride: usize, rows: usize) -> bool {
     threads > 1 && (fanout == MAX_CARDS || fanout * (stride + rows) >= 1_500 * threads)
 }
 

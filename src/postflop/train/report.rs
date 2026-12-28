@@ -28,22 +28,18 @@ pub(super) struct Reports {
     mass: Vec<f32>,
 }
 
-impl Trainer {
-    /// Standard run including two snapshots and compatible-mass scratch.
-    /// Use [Self::estimated_bytes_for] for a predictive run.
-    /// Same exclusions as [Self::estimated_bytes].
-    pub fn estimated_bytes_with_reports(&self) -> usize {
-        let widths = self.initial.each_ref().map(Vec::len);
+impl super::Layout {
+    pub(super) fn with_reports(&self, base: usize, result: usize) -> usize {
+        let widths = self.ranges().map(<[_]>::len);
         let scratch = size_of::<Reports>() + widths[0].max(widths[1]) * size_of::<f32>();
-        self.estimated_bytes
-            .saturating_add(scratch + 2 * self.report_bytes())
+        base.saturating_add(scratch + 2 * result)
     }
 
     // One owned street, also used to budget independent navigable results.
     pub(super) fn report_bytes(&self) -> usize {
-        let widths = self.initial.each_ref().map(Vec::len);
+        let widths = self.ranges().map(<[_]>::len);
         let mut bytes = 0;
-        for d in self.layout.tree().decisions() {
+        for d in self.tree().decisions() {
             let actions = d.choices.len();
             // Each hand has a four-byte ASCII name and two action vectors.
             let combo = size_of::<ComboReport>()
@@ -56,6 +52,20 @@ impl Trainer {
                 + widths[d.player] * combo;
         }
         bytes
+    }
+}
+
+impl Trainer {
+    /// Standard run including two snapshots and compatible-mass scratch.
+    /// Use [Self::estimated_bytes_for] for a predictive run.
+    /// Same exclusions as [Self::estimated_bytes].
+    pub fn estimated_bytes_with_reports(&self) -> usize {
+        self.layout
+            .with_reports(self.estimated_bytes, self.report_bytes())
+    }
+
+    pub(super) fn report_bytes(&self) -> usize {
+        self.layout.report_bytes()
     }
 
     /// Like [Self::run], with opening-street reports from the last completed

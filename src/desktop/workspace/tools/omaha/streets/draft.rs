@@ -214,6 +214,7 @@ impl Draft {
             target,
             threads,
             custom: true,
+            tournament: None,
             blocked,
             title: "Custom game",
             lesson: format!("{pairs} of {total} pairs fit after card removal."),
