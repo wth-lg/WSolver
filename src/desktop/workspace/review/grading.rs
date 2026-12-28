@@ -1,4 +1,5 @@
 mod later;
+mod verdict;
 
 use super::*;
 use chop_solver::tree::Kind;
@@ -24,6 +25,7 @@ pub(super) struct Grader {
     chooser: Option<models::Chooser>,
     job: Option<Receiver<Reply>>,
     retired: bool,
+    new_result: bool,
     demo: bool,
     defaults: bool,
     reset_editors: bool,
@@ -98,6 +100,7 @@ impl Grader {
         self.job = None;
         if !self.retired {
             self.result = Some(result);
+            self.new_result = true;
         }
     }
 
@@ -150,8 +153,8 @@ impl Grader {
             "Decision analysis"
         };
         // A grade puts the Study link at the right of this row.
-        let study_link = matches!(self.result, Some(Ok((_, Some(_)))));
-        if !study_link {
+        let graded = matches!(self.result, Some(Ok((_, Some(_)))));
+        if !graded {
             heading(ui, pos2(x, y + 15.), title, 18., TEXT);
         }
         let frame = &hand.streets[cursor.street];
@@ -174,9 +177,9 @@ impl Grader {
             && ui.input(|i| i.raw.dropped_files.is_empty())
             && button(
                 ui,
-                rect(if study_link { x } else { r.right() - 138. }, y, 138., 32.),
+                rect(if graded { x } else { r.right() - 138. }, y, 138., 32.),
                 "Practice decision",
-                Some(BLUE),
+                None,
             )
             && !repeating(ui)
         {
@@ -184,24 +187,15 @@ impl Grader {
                 .start(ui.ctx(), index, d.prefix(), self.ranges.clone());
             return None;
         }
-        let action = &frame.actions[cursor.action];
-        let name = replay::describe(action, hand.big_blind);
-        fit(
-            ui,
-            rect(x, y + 38., w, 24.),
-            &format!("Recorded  ·  {name}"),
-            16.,
-            MINT,
-        );
         heading(
             ui,
-            pos2(x, y + 88.),
+            pos2(x, y + 57.),
             format!("{:?} ranges", d.street),
             15.,
             TEXT,
         );
         let queued = queue.index(hit.index, index).is_some();
-        let status = pos2(r.right() - 116., y + 88.);
+        let status = pos2(r.right() - 116., y + 57.);
         if self.defaults {
             right(ui, status, "Sample", 13., GOLD);
         } else if self.demo
@@ -217,7 +211,7 @@ impl Grader {
             && !queue.busy()
             && button(
                 ui,
-                rect(r.right() - 106., y + 74., 106., 28.),
+                rect(r.right() - 106., y + 41., 106., 32.),
                 "Saved ranges",
                 None,
             )
@@ -248,8 +242,8 @@ impl Grader {
         .into_iter()
         .enumerate()
         {
-            let y = y + 117. + i as f32 * 69.;
-            label(ui, pos2(x, y), title, 13., MUTED);
+            let y = y + 89. + i as f32 * 63.;
+            fit(ui, rect(x, y - 10., 95., 20.), title, 14., MUTED);
             let who = if d.hero == role {
                 format!("You · {}", seat.name)
             } else {
@@ -259,35 +253,46 @@ impl Grader {
                 ui,
                 rect(x + 99., y - 10., w - 99., 20.),
                 &who,
-                13.,
+                14.,
                 if d.hero == role { MINT } else { TEXT },
             );
-            let field = rect(x, y + 14., w, 35.);
+            let field = rect(x, y + 12., w, 34.);
             let id = ui.make_persistent_id(("review range", i));
             let edit = range_input(ui, field, id, reset_editors, &mut self.ranges[i]);
             if edit != Ok(false) {
                 self.edited(queued, queue);
+                if graded {
+                    ui.ctx().request_discard("Remove previous grade");
+                }
                 if edit.is_err() {
                     self.result =
                         Some(Err("Range cleared. Enter at most 32 KiB per player.".into()));
                 }
             }
         }
-        let btn = rect(x, y + 251., w, 39.);
+        let btn = rect(x, y + 211., w, 38.);
         if queue.busy() {
             if button(ui, btn, "Session in progress…", None) {
                 queue.open = true;
             }
         } else if self.busy() {
+            // Keep Tab beside the grade while its button is waiting for the worker.
+            let message = if self.retired || self.rehearsal.busy() || self.later.busy() {
+                "Finishing previous solve…"
+            } else {
+                "Solving on this Mac…"
+            };
+            let id = ui.make_persistent_id("Grade decision");
             ui.painter().rect_filled(btn, 8, WELL);
+            if ui.memory(|m| m.has_focus(id)) {
+                ui.interact(btn, id, Sense::focusable_noninteractive())
+                    .widget_info(|| WidgetInfo::labeled(Role::Label, false, message));
+                outline(ui, btn, 8, TEXT);
+            }
             ui.painter().text(
                 btn.center(),
                 Align2::CENTER_CENTER,
-                if self.retired || self.rehearsal.busy() || self.later.busy() {
-                    "Finishing previous solve…"
-                } else {
-                    "Solving on this Mac…"
-                },
+                message,
                 bold(14.),
                 MINT,
             );
@@ -296,7 +301,7 @@ impl Grader {
                 ui,
                 btn.with_max_x(btn.center().x - 4.),
                 "Grade decision",
-                Some(MINT),
+                (!graded).then_some(MINT),
             ) && !repeating(ui)
             {
                 self.start(ui.ctx(), d);
@@ -313,10 +318,30 @@ impl Grader {
                 self.result = Some(Err(e));
             }
         }
-        let body = r.with_min_y(y + 308.);
+        let mut body = r.with_min_y(y + 261.);
+        if !graded {
+            let name = replay::describe(&frame.actions[cursor.action], hand.big_blind);
+            fit(
+                ui,
+                body.with_max_y(body.top() + 24.),
+                &format!("Recorded  ·  {name}"),
+                16.,
+                MINT,
+            );
+            body.min.y += 34.;
+        }
         match &mut self.result {
             Some(Ok((result, offer))) => {
-                if report(ui, body, result, &mut self.later, queue.busy()) && !repeating(ui) {
+                if report(
+                    ui,
+                    body,
+                    result,
+                    &mut self.later,
+                    queue.busy(),
+                    std::mem::take(&mut self.new_result),
+                ) && !repeating(ui)
+                {
+                    remember_focus(ui);
                     self.retry = Some(session::retry::Single::default());
                     ui.ctx().request_discard("Hide the recorded decision");
                 }
@@ -324,7 +349,8 @@ impl Grader {
             }
             Some(Err(e)) => {
                 heading(ui, body.min + vec2(0., 11.), "Check ranges", 17., CORAL);
-                paragraph(ui, body.with_min_y(body.top() + 34.), e, MUTED);
+                paragraph(ui, body.with_min_y(body.top() + 34.), e.as_str(), MUTED);
+                readout(ui, body, "range error", || format!("Check ranges. {e}"));
             }
             None if self.demo && index == example().decision_index => {
                 let price = d.observed.to_call_bb;
@@ -428,160 +454,33 @@ fn report(
     result: &Analysis,
     later: &mut later::Comparison,
     queued_job: bool,
+    fresh: bool,
 ) -> bool {
-    let x = r.left();
-    let y = r.top();
-    let w = r.width();
-    label(
+    let Grade::Graded { observed_index, .. } = &result.grade else {
+        verdict::show(ui, r, result, fresh);
+        return false;
+    };
+    let buttons = r.with_min_y(r.bottom() - 38.);
+    verdict::show(ui, r.with_max_y(buttons.top() - 10.), result, fresh);
+    let split = buttons.center().x - 7.;
+    let retry = button(
         ui,
-        pos2(x, r.bottom() - 48.),
-        "EV from street start  ·  Exact sizes + half pot",
-        13.,
-        MUTED,
+        buttons.with_max_x(split - 4.),
+        "Try this decision",
+        Some(MINT),
     );
-    if let Some(c) = &result.convergence {
-        let stop = match c.stopped {
-            Stop::Target => "Target met",
-            Stop::Iterations => "Iteration limit",
-            Stop::Deadline => "Time limit",
-        };
-        label(
+    if !queued_job
+        && ui.input(|i| i.raw.dropped_files.is_empty())
+        && !later.busy()
+        && button(
             ui,
-            pos2(x, r.bottom() - 29.),
-            format!(
-                "Native · {stop} · Gap {:.3}% · {} rounds",
-                c.exploitability_pct, c.iterations
-            ),
-            13.,
-            MUTED,
-        );
+            buttons.with_min_x(split + 4.),
+            "Compare later play",
+            None,
+        )
+        && !repeating(ui)
+    {
+        later.start(ui.ctx(), result, *observed_index);
     }
-    label(
-        ui,
-        pos2(x, r.bottom() - 10.),
-        format!(
-            "No rake  ·  Target 0.1%  ·  Raise cap {}",
-            result.spot["raise_cap"]
-        ),
-        13.,
-        MUTED,
-    );
-    match &result.grade {
-        Grade::NoGrade { reason } => {
-            heading(ui, pos2(x, y + 10.), "No grade", 17., GOLD);
-            paragraph(
-                ui,
-                r.with_min_y(y + 34.).with_max_y(r.bottom() - 76.),
-                reason,
-                MUTED,
-            );
-            false
-        }
-        Grade::Graded {
-            actions,
-            observed_index,
-            ev_loss_bb,
-            ..
-        } => {
-            heading(ui, pos2(x, y + 12.), "Model EV loss", 17., TEXT);
-            let loss = if *ev_loss_bb > 0. && *ev_loss_bb < 0.001 {
-                "<0.001".to_owned()
-            } else {
-                format!("{ev_loss_bb:.3}")
-            };
-            right(
-                ui,
-                pos2(r.right(), y + 12.),
-                format!("{loss} bb"),
-                22.,
-                if *ev_loss_bb > 0.001 { GOLD } else { MINT },
-            );
-            paragraph(
-                ui,
-                rect(x, y + 27., w, 36.),
-                "Loss includes later play. On rare lines it can mislead. Compare your best follow-ups.",
-                MUTED,
-            );
-            label(ui, pos2(x, y + 70.), "Action", 13., MUTED);
-            right(ui, pos2(r.right() - 88., y + 70.), "Frequency", 13., MUTED);
-            right(ui, pos2(r.right(), y + 70.), "EV · bb", 13., MUTED);
-            let list = r.with_min_y(y + 80.).with_max_y(r.bottom() - 102.);
-            let step = (list.height() / actions.len() as f32).clamp(20., 32.);
-            let mut child = ui.new_child(UiBuilder::new().id_salt("grade mix").max_rect(list));
-            child.shrink_clip_rect(list);
-            ScrollArea::vertical().show(&mut child, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.;
-                for (i, a) in actions.iter().enumerate() {
-                    let (_, row) = ui.allocate_space(vec2(w - 8., step));
-                    let col = match a.kind {
-                        Kind::Call | Kind::Check => MINT,
-                        Kind::Fold => BLUE,
-                        _ => GOLD,
-                    };
-                    let name = match a.kind {
-                        Kind::AllIn => "All-in".into(),
-                        Kind::Raise => format!("Raise to {}", chips(a.to_bb)),
-                        Kind::Bet => format!("Bet {}", chips(a.to_bb)),
-                        _ => format!("{:?}", a.kind),
-                    };
-                    let y = row.center().y;
-                    if i == *observed_index {
-                        ui.painter().rect_filled(row, 6, rgb(33, 46, 65));
-                    }
-                    ui.painter().rect_filled(
-                        rect(x, row.bottom() - 3., (w - 8.) * a.probability, 3.),
-                        1,
-                        col,
-                    );
-                    label(ui, pos2(x + 5., y - 2.), name, 14., col);
-                    right(
-                        ui,
-                        pos2(r.right() - 88., y - 2.),
-                        format!("{:.2}%", 100. * a.probability),
-                        14.,
-                        TEXT,
-                    );
-                    right(
-                        ui,
-                        pos2(r.right() - 8., y - 2.),
-                        format!("{:.3}", if a.ev_bb == 0. { 0. } else { a.ev_bb }),
-                        14.,
-                        TEXT,
-                    );
-                }
-            });
-            let end = (list.top() + actions.len() as f32 * step).min(list.bottom());
-            let buttons = rect(x, end + 6., w, 35.);
-            let split = buttons.center().x - 7.;
-            let retry = button(
-                ui,
-                buttons.with_max_x(split - 4.),
-                "Try this decision",
-                Some(MINT),
-            );
-            if !queued_job
-                && ui.input(|i| i.raw.dropped_files.is_empty())
-                && !later.busy()
-                && button(
-                    ui,
-                    buttons.with_min_x(split + 4.),
-                    "Compare later play",
-                    Some(BLUE),
-                )
-                && !repeating(ui)
-            {
-                later.start(ui.ctx(), result, *observed_index);
-            }
-            if r.bottom() - buttons.bottom() >= 150. {
-                paragraph(
-                    ui,
-                    r.with_min_y(buttons.bottom() + 16.)
-                        .with_max_y(r.bottom() - 62.),
-                    "Compare the same moves with your best later choices against a fixed opponent. Your grade and Session stay unchanged.",
-                    MUTED,
-                );
-            }
-            retry
-        }
-    }
+    retry
 }
