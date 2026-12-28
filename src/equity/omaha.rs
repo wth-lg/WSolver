@@ -12,6 +12,7 @@ pub mod postflop;
 pub mod preflop;
 mod ranks;
 pub mod river;
+mod sweep;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {

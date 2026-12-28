@@ -4,10 +4,10 @@
 
 mod detail;
 mod range;
-mod sweep;
 
 pub use detail::{Detail, Opponent, ResultForCaller};
 
+use super::sweep::{self, Ranked};
 use super::{Combo, Outcome, mask, ranks::RiverRanks, select};
 use chop_solver::cards::{Card, parse_board};
 use rayon::prelude::*;
@@ -70,13 +70,6 @@ pub struct Chart {
     /// Distinct opponent holdings after removing board collisions.
     pub opponents: usize,
     bets: Vec<Ranked>,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Ranked {
-    hand: Combo,
-    rank: u32,
-    held: u64,
 }
 
 impl Chart {
@@ -177,7 +170,16 @@ pub fn chart(
         let counts = if small {
             direct(&hero, &bets, stop)?
         } else {
-            sweep::count(&mut hero, &mut bets, stop)?
+            rayon::join(|| sweep::sort(&mut hero), || sweep::sort(&mut bets));
+            let mut out = vec![Outcome::default(); hero.len()];
+            sweep::Scratch::default().count(
+                &hero,
+                &bets,
+                |i| bets[i].hand.weight,
+                &mut out,
+                stop,
+            )?;
+            out
         };
         let mut rows: Vec<_> = hero
             .into_iter()
