@@ -9,6 +9,7 @@ pub(super) enum Destination {
     WhatIf,
     Flops,
     Saved,
+    OmahaCall { practice: bool },
     Calculator(Tool),
 }
 
@@ -20,6 +21,7 @@ impl Destination {
             Self::Personal => Page::Practice,
             Self::WhatIf => Page::Study,
             Self::Flops | Self::Saved => Page::Library,
+            Self::OmahaCall { .. } => Page::Equity,
             Self::Calculator(_) => Page::Tools,
         }
     }
@@ -187,6 +189,18 @@ pub(super) const TASKS: &[Task] = &[
         "Three-way",
         "Explore turn and river decisions with three players.",
         "3 way threeway players seats multiway postflop",
+    ),
+    task(
+        Destination::OmahaCall { practice: true },
+        "Practice Omaha calls",
+        "Choose call or fold on the river before seeing your hand’s value.",
+        "try blind test quiz training drills plo plo4 four cards pot odds betting river fold blockers",
+    ),
+    task(
+        Destination::OmahaCall { practice: false },
+        "Price an Omaha call",
+        "See which four-card hands can call against a betting range.",
+        "river odds pot price call calling blockers ranges equity plo plo4 four cards comparison chips ev",
     ),
     task(
         Calculator(Tool::Omaha),

@@ -68,6 +68,16 @@ pub(super) fn calculate(
 }
 
 impl Calculator {
+    pub(in super::super) fn open_calls(&mut self, practice: bool) {
+        if self.testing && practice {
+            return;
+        }
+        self.mode = Mode::Pair(Game::Call);
+        let valid = self.price().is_ok();
+        self.invalidate(valid);
+        self.testing = valid && practice;
+    }
+
     pub(super) fn omaha_modes(&mut self, ui: &Ui, r: Rect) {
         let w = (r.width() - 6.) / 2.;
         for (i, (game, name)) in [(Game::Omaha, "Showdown"), (Game::Call, "Price a call")]
