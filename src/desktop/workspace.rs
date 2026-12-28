@@ -237,24 +237,15 @@ impl Workspace {
     fn header(&mut self, ui: &Ui, r: Rect, state: &mut State) {
         let p = ui.painter();
         let y = r.center().y;
-        let mark = rect(r.left() + 11., y - 24., 154., 48.);
+        let mark = rect(r.left() + 11., y - 26., 154., 52.);
         let home = hit(ui, mark, Page::Home);
-        home.widget_info(|| WidgetInfo::selected(Role::Tab, true, self.page == Page::Home, "Home"));
+        let color = nav_tab(ui, &home, "Home", self.page == Page::Home);
         if home.clicked() {
             self.visit(Page::Home, state);
         }
-        let hot = home.hovered() || home.has_focus();
-        if hot {
-            p.rect_filled(mark, 9, PANEL);
-        }
         brand(ui, pos2(r.left() + 22., y - 18.));
-        let color = if hot || self.page == Page::Home {
-            MINT
-        } else {
-            MUTED
-        };
-        icon(p, pos2(r.left() + 73., y + 13.), Page::Home, color);
-        heading(ui, pos2(r.left() + 84., y + 13.), "Home", 12., color);
+        icon(p, pos2(r.left() + 69., y + 12.), Page::Home, color);
+        heading(ui, pos2(r.left() + 80., y + 12.), "Home", 12., color);
         p.vline(r.left() + 174., y - 12. ..=y + 12., Stroke::new(1., LINE));
         p.hline(r.x_range(), r.bottom() - 3., Stroke::new(1., LINE));
         let drilling = self
@@ -287,38 +278,15 @@ impl Workspace {
             let tab = rect(start + i as f32 * step, y - 19., step - 4., 38.);
             let active = self.page == page;
             let enabled = page != Page::Practice || playable;
-            let response = enabled.then(|| hit(ui, tab, page));
-            if !enabled {
+            let response = if enabled {
+                hit(ui, tab, page)
+            } else {
                 ui.interact(tab, ui.make_persistent_id(page), Sense::hover())
                     .on_hover_text(
                         "Solve a spot and select a decision with live hands to practice.",
-                    );
-            }
-            if let Some(tab) = &response {
-                tab.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, name));
-            }
-            let hot = response
-                .as_ref()
-                .is_some_and(|b| b.hovered() || b.has_focus());
-            let color = if active {
-                MINT
-            } else if hot {
-                TEXT
-            } else if enabled {
-                MUTED
-            } else {
-                rgb(102, 117, 138)
+                    )
             };
-            if hot {
-                p.rect_filled(tab, 9, PANEL);
-            }
-            if active {
-                p.rect_filled(
-                    rect(tab.left() + 8., r.bottom() - 5., tab.width() - 16., 3.),
-                    1,
-                    MINT,
-                );
-            }
+            let color = nav_tab(ui, &response, name, active);
             if step >= 102. {
                 let offset =
                     (tab.width() - p.layout_no_wrap(name.into(), bold(15.), color).size().x - 27.)
@@ -334,7 +302,7 @@ impl Workspace {
             } else {
                 p.text(tab.center(), Align2::CENTER_CENTER, name, bold(14.), color);
             }
-            if !active && response.is_some_and(|b| b.clicked()) {
+            if !active && enabled && response.clicked() {
                 self.visit(page, state);
             }
         }

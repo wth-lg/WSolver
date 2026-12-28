@@ -1,5 +1,6 @@
 mod draft;
 mod editor;
+mod play;
 mod practice;
 mod spots;
 mod tournament;
@@ -246,16 +247,9 @@ impl Panel {
             ui.ctx().request_discard("Edit Omaha game");
             return;
         }
-        // Practice replaces both panes, including the input ranges and their accessibility nodes.
-        if let (Some(practice), Some((source, game))) =
-            (&mut self.view.practice, self.solved.as_deref())
+        if let Some((source, game)) = self.solved.as_deref()
+            && self.view.show_drill(ui, body, gap, source, game)
         {
-            let policy = game.policy(self.view.chips);
-            if !practice.show(ui, body, gap, policy, source) {
-                self.view.practice = None;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(view::LAUNCH)));
-                ui.ctx().request_discard("Return to Omaha explorer");
-            }
             return;
         }
         let ready = matches!(self.state, State::Idle) && self.error.is_none();
@@ -336,7 +330,7 @@ impl Panel {
                 ui.ctx().request_discard("Review a fresh turn solve");
                 return;
             }
-            self.view.show(ui, desk, gap, policy);
+            self.view.show(ui, desk, gap, game);
             return;
         }
         Self::setup(ui, r, &self.spot, None, &mut self.start_page);
