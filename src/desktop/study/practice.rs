@@ -29,10 +29,16 @@ pub(super) struct Practice {
     miss: Option<(usize, usize)>,
 }
 
-#[derive(Clone, Copy)]
+enum AnswerView {
+    Summary,
+    Review,
+    Return,
+}
+
 struct Deal {
     hand: usize,
-    choice: Option<usize>,
+    answer: Option<history::Answer>,
+    view: AnswerView,
     retry: bool,
 }
 
@@ -40,7 +46,8 @@ impl Deal {
     fn new(hand: usize) -> Self {
         Self {
             hand,
-            choice: None,
+            answer: None,
+            view: AnswerView::Summary,
             retry: false,
         }
     }
@@ -125,7 +132,7 @@ impl Practice {
 
     fn draw(&mut self, ui: &Ui, main: Rect, study: &Study, current: usize, journal: &mut Journal) {
         let index = self.drill.as_ref().map_or(current, |set| set.node);
-        let Some(deal) = self.deal else { return };
+        let Some(deal) = &mut self.deal else { return };
         let node = &study.decisions[index];
         let hand = &node.hands[deal.hand];
         let graded = on_target(study);
@@ -133,7 +140,7 @@ impl Practice {
         let compact = main.height() < 660.;
         let r = main.shrink(if compact { 18. } else { 24. });
         let y = r.top() + 14.;
-        let controls = r.with_min_y(r.bottom() - if compact { 158. } else { 179. });
+        let controls = r.with_min_y(r.bottom() - if compact { 200. } else { 222. });
         let felt = r.with_min_y(y + 40.).with_max_y(controls.top() - 12.);
         table::show(ui, felt, study, index, hand);
 
@@ -156,7 +163,7 @@ impl Practice {
             let range = rect(play.left() - 138., reset.top(), 130., 32.);
             let narrow = range.left() - r.left() < 390.;
             let mut summary = format!("{} answered   ·   {} graded", self.answered, self.graded);
-            if self.graded > 0 && (!deal.retry || deal.choice.is_some()) {
+            if self.graded > 0 && (!deal.retry || deal.answer.is_some()) {
                 summary.push_str(if narrow { "\n" } else { "   ·   " });
                 summary.push_str(&format!("EV cost  {} bb", bb(self.loss)));
             }
@@ -215,11 +222,28 @@ impl Practice {
             None if one => "Retry hand",
             None => "Next hand",
         };
-        if let Some(choice) = deal.choice {
-            feedback(ui, controls, study, node, hand, choice);
+        if let Some(answer) = &deal.answer {
+            match deal.view {
+                AnswerView::Review => {
+                    if answer.review(ui) {
+                        deal.view = AnswerView::Return;
+                    }
+                    return;
+                }
+                // The modal owns focus until its layer has closed.
+                AnswerView::Return if ui.memory(|m| m.allows_interaction(ui.layer_id())) => {
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(REVIEW)));
+                    deal.view = AnswerView::Summary;
+                }
+                _ => {}
+            }
+            answer.feedback(ui, controls);
             let next = rect(r.right() - 132., r.bottom() - 37., 132., 37.);
-            let advance = button(ui, next, label_next, Some(MINT)) && !repeating(ui)
-                || matches!(key, Some(Key::Enter | Key::Space));
+            let review = rect(controls.left(), next.top(), 170., next.height());
+            if control_button(ui, review, REVIEW, None) || key == Some(Key::R) {
+                deal.view = AnswerView::Review;
+                return;
+            }
             let retry = if self.drill.is_some() {
                 (!deal.retry).then_some(deal.hand)
             } else {
@@ -233,30 +257,33 @@ impl Practice {
                 } else {
                     "Retry miss"
                 };
-                if button(ui, next.translate(vec2(-142., 0.)), title, None) && !repeating(ui) {
+                if control_button(ui, next.translate(vec2(-142., 0.)), title, None) {
                     self.retry(hand);
                     return;
                 }
             }
 
-            if advance {
+            if control_button(ui, next, label_next, Some(MINT))
+                || matches!(key, Some(Key::Enter | Key::Space))
+            {
                 self.advance(study, current);
             }
         } else if let Some(choice) = choices(ui, controls, node, key, graded) {
             let grade = Grade::new(hand, choice, graded);
-            self.history
-                .record(journal, study, index, hand, choice, grade);
-            self.answer(index, choice, grade);
-            if ui.ctx().egui_wants_keyboard_input() {
+            deal.answer = Some(
+                self.history
+                    .record(journal, study, index, hand, choice, grade),
+            );
+            self.answer(index, grade);
+            if key.is_some() || ui.ctx().egui_wants_keyboard_input() {
                 let id = ui.make_persistent_id(label_next);
                 ui.memory_mut(|m| m.request_focus(id));
             }
         }
     }
 
-    fn answer(&mut self, node: usize, choice: usize, grade: Grade) {
+    fn answer(&mut self, node: usize, grade: Grade) {
         let Some(deal) = &mut self.deal else { return };
-        deal.choice = Some(choice);
         self.answered += 1;
         if let Some(set) = &mut self.drill
             && !deal.retry
@@ -399,120 +426,18 @@ fn action_buttons(
     picked
 }
 
-fn feedback(ui: &Ui, r: Rect, study: &Study, node: &Decision, hand: &Hand, choice: usize) {
-    let graded = on_target(study);
-    let start = pos2(r.left(), r.top() + 12.);
-    let end = pos2(r.right(), start.y);
-    let tiles = r.with_min_y(r.top() + 30.).with_max_y(r.bottom() - 66.);
-    let footer = pos2(r.left(), r.bottom() - 18.);
+const REVIEW: &str = "Review this answer";
 
-    let loss = hand.loss(choice);
-    let best_ev = hand.best_ev();
-    let grade = Grade::new(hand, choice, graded);
-    let (verdict, color) = match grade {
-        Grade::Missed => ("Provisional · not graded", GOLD),
-        Grade::Close(_) => ("Close · within 0.01 bb", MINT),
-        Grade::Best => ("Best EV", MINT),
-        Grade::Lower(_) => ("Lower EV", GOLD),
-    };
-    heading(ui, start, verdict, 19., color);
-    right(
-        ui,
-        end,
-        format!("EV loss  {} bb", bb(f64::from(loss))),
-        17.,
-        TEXT,
-    );
-
-    for (i, a) in node.actions.iter().enumerate() {
-        let (name, color) = move_label(a, i);
-        let tile = tile(tiles, i, node.actions.len());
-        ui.painter().rect_filled(tile, 9, WELL);
-        if i == choice {
-            outline(ui, tile, 9, color);
-            let chosen = format!("You chose {name}");
-            ui.painter().text(
-                pos2(r.center().x, start.y),
-                Align2::CENTER_CENTER,
-                &chosen,
-                fit(ui, &chosen, 15., r.width() - 450.),
-                color,
-            );
+fn control_button(ui: &Ui, r: Rect, text: &str, accent: Option<Color32>) -> bool {
+    let clicked = button(ui, r, text, accent);
+    let id = ui.make_persistent_id(text);
+    if let Some(response) = ui.ctx().read_response(id) {
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
+        if response.has_focus() {
+            outline(ui, r.expand(2.), 10, TEXT);
         }
-        let at = tile.center();
-        let dense = node.actions.len() > 3;
-        ui.painter().text(
-            at - vec2(0., tile.height() * if dense { 0.29 } else { 0.21 }),
-            Align2::CENTER_CENTER,
-            &name,
-            fit(ui, &name, 16., tile.width() - 12.),
-            color,
-        );
-        let ev = bb(hand.ev[i].into());
-        let mix = reach(hand.frequency[i]);
-        let values = if dense {
-            format!("{ev} bb\n{mix}")
-        } else {
-            format!("{ev} bb   ·   {mix}")
-        };
-        ui.painter().text(
-            at + vec2(0., tile.height() * if dense { 0.13 } else { 0.17 }),
-            Align2::CENTER_CENTER,
-            &values,
-            fit(ui, &values, 14., tile.width() - 10.),
-            TEXT,
-        );
     }
-
-    label(
-        ui,
-        footer - vec2(0., 32.),
-        line_reach(node.line_probability),
-        14.,
-        TEXT,
-    );
-    right(
-        ui,
-        pos2(r.right(), footer.y - 32.),
-        "Return or Space",
-        13.,
-        MUTED,
-    );
-    let tip = if !graded {
-        "The target was missed. Session cost is unchanged.".into()
-    } else if let Some(note) = mix_note(
-        node.actions
-            .iter()
-            .enumerate()
-            .map(|(i, a)| (*a, hand.frequency[i], hand.ev[i])),
-    ) {
-        note
-    } else if loss > CLOSE {
-        let best = hand.ev.iter().position(|v| *v == best_ev).unwrap();
-        format!(
-            "{} leads by {} bb. The mix is for this hand.",
-            move_label(&node.actions[best], best).0,
-            bb(loss.into())
-        )
-    } else if matches!(grade, Grade::Close(_)) {
-        "Small EV differences can change with more solving.".into()
-    } else {
-        "Move percentages show how this hand plays here.".into()
-    };
-    ui.painter().text(
-        footer - vec2(0., 10.),
-        Align2::LEFT_CENTER,
-        &tip,
-        fit(ui, &tip, 14., r.width() - 286.),
-        TEXT,
-    );
-    label(
-        ui,
-        footer + vec2(0., 10.),
-        gap_note(!study.solved.tree().spot().locks.is_empty()),
-        13.,
-        MUTED,
-    );
+    clicked && !repeating(ui)
 }
 
 fn mix_note(

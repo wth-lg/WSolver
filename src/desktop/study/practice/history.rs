@@ -64,7 +64,7 @@ impl Grade {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Answer {
+pub(super) struct Answer {
     board: Vec<Card>,
     hand: [Card; 2],
     ip: bool,
@@ -82,7 +82,43 @@ struct Attempt {
     node: usize,
 }
 
+fn modal(id: Id) -> Modal {
+    Modal::new(id)
+        .frame(
+            Frame::new()
+                .inner_margin(24)
+                .corner_radius(16)
+                .fill(PANEL)
+                .stroke(Stroke::new(1., LINE)),
+        )
+        .backdrop_color(Color32::from_black_alpha(190))
+}
+
+fn bounds(ui: &mut Ui) -> Rect {
+    let size = (ui.ctx().content_rect().size() - Vec2::splat(100.)).min(vec2(1000., 710.));
+    ui.allocate_space(size).1
+}
+
 impl Answer {
+    pub(super) fn review(&self, ui: &Ui) -> bool {
+        let modal = modal(Id::unique("review practice answer")).show(ui.ctx(), |ui| {
+            let r = bounds(ui);
+            let back = "Back to answer";
+            self.snapshot().show(ui, r, self, back);
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(back)));
+        });
+        modal.should_close()
+    }
+
+    // Only a freshly answered deal uses this view. Loaded summaries stay in History.
+    fn snapshot(&self) -> &details::Snapshot {
+        self.details.as_deref().expect("live answer has details")
+    }
+
+    pub(super) fn feedback(&self, ui: &Ui, r: Rect) {
+        self.snapshot().feedback(ui, r, self.grade);
+    }
+
     fn street(&self) -> &'static str {
         ["Flop", "Turn", "River"][self.board.len() - 3]
     }
@@ -166,7 +202,7 @@ impl History {
         hand: &Hand,
         choice: usize,
         grade: Grade,
-    ) {
+    ) -> Answer {
         let node = &study.decisions[index];
         journal.answers.insert(
             0,
@@ -187,6 +223,8 @@ impl History {
         if let Some(mode) = journal.mode() {
             journal.persist(Some(mode));
         }
+        // Keep this deal independent of history clearing, retention and later retries.
+        journal.answers[0].clone()
     }
 
     pub(super) fn show(
@@ -196,22 +234,13 @@ impl History {
         node: &Decision,
         index: usize,
     ) -> Option<usize> {
-        let modal = Modal::new(Id::unique("practice history"))
-            .frame(
-                Frame::new()
-                    .inner_margin(24)
-                    .corner_radius(16)
-                    .fill(PANEL)
-                    .stroke(Stroke::new(1., LINE)),
-            )
-            .backdrop_color(Color32::from_black_alpha(190))
+        let modal = modal(Id::unique("practice history"))
             .show(ui.ctx(), |ui| {
-                let size = (ui.ctx().content_rect().size() - Vec2::splat(100.)).min(vec2(1000., 710.));
-                let (_, r) = ui.allocate_space(size);
+                let r = bounds(ui);
                 if let Some(i) = self.review {
                     let answer = &journal.answers[i];
                     if let Some(snapshot) = &answer.details {
-                        snapshot.show(ui, r, answer);
+                        snapshot.show(ui, r, answer, "Back to history");
                         return None;
                     }
                 }

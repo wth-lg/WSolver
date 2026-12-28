@@ -34,7 +34,7 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
         MUTED,
     );
 
-    let scale = (r.height() / 342.).clamp(1., 1.25);
+    let scale = (r.height() / 342.).clamp(0.9, 1.25);
     let top = r.top() + 67. * scale;
     let bottom = r.bottom() - 48. * scale;
     let w = (r.width() - 20.).min(780.);
