@@ -23,7 +23,7 @@ pub(super) struct Explanation {
     primary: EquityJob,
     comparison: Option<comparison::View>,
     check: Option<check::View>,
-    response: Option<Job<response::Report>>,
+    response: Option<response::View>,
 }
 
 type EquityJob = Job<Odds>;
@@ -119,8 +119,8 @@ impl Session {
             .backdrop_color(Color32::from_black_alpha(190))
             .show(ui.ctx(), |ui| {
                 let (_, r) = ui.allocate_space(vec2(846., 578.));
-                if let Some(job) = &mut view.response {
-                    return job.show(ui, r, &self.study, node, hand);
+                if let Some(response) = &mut view.response {
+                    return response.show(ui, r, &self.study, hand);
                 }
                 if let Some(check) = &mut view.check {
                     return check.show(
@@ -202,12 +202,12 @@ impl Session {
                         Some(MINT),
                     )
                 {
-                    let solved = self.study.solved.clone();
-                    let index = self.node;
-                    let cards = hand.cards;
-                    view.response = Some(Job::launch(ui.ctx(), move |stop| {
-                        response::calculate(&solved, index, cards, stop)
-                    }));
+                    view.response = Some(response::View::start(
+                        ui.ctx(),
+                        &self.study,
+                        self.node,
+                        hand.cards,
+                    ));
                     ui.ctx().request_discard("Open river response");
                 }
                 if check::control(
@@ -239,8 +239,10 @@ impl Session {
                 false
             });
         if modal.inner || modal.should_close() {
-            if view.response.is_some() {
-                view.response = None;
+            if let Some(response) = &mut view.response {
+                if !response.close_preview() {
+                    view.response = None;
+                }
             } else if let Some(check) = &view.check {
                 if check.cancel() {
                     return;

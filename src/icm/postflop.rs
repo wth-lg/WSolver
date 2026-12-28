@@ -20,6 +20,7 @@
 //! ```
 
 mod cache;
+pub mod holdem;
 
 use super::{Player, Tournament};
 pub use cache::{Cache, Cost, Limits};

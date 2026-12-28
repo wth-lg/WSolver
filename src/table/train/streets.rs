@@ -6,8 +6,12 @@
 //! Selected boards condition even preflop play. [Plan::solve] trains only
 //! this finite game for chips. [Plan::solve_prizes] uses expected prize
 //! changes on a single tournament table. Neither game charges rake.
+//! [Plan::solve_grouped] and [Plan::solve_prizes_grouped] can reduce repeated
+//! work after the last decision without changing scenario or strategy indices.
 
+mod group;
 mod solve;
+pub use group::{GroupStats, Grouped};
 pub use solve::{Hand, PrizeReport, Report};
 
 use super::plan::STACK;
@@ -24,6 +28,23 @@ use std::{
 
 const SLOTS: usize = MAX_SEATS * 4;
 const MAX_WORK: u128 = 500_000_000;
+
+// Compensate for rounding across hidden worlds. A tiny positive regret
+// at a tie can turn a uniform policy into a pure one.
+#[derive(Clone, Copy, Default)]
+struct Sum {
+    total: f64,
+    correction: f64,
+}
+
+impl Sum {
+    fn add(&mut self, value: f64) {
+        let x = value - self.correction;
+        let next = self.total + x;
+        self.correction = (next - self.total) - x;
+        self.total = next;
+    }
+}
 
 /// Counts for the accepted inputs. No strategy cells are allocated.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -231,8 +252,7 @@ impl<'a> Plan<'a> {
         }
         let seats = tree.root().committed().len();
         let cancelled = || cancel.load(Ordering::Relaxed);
-        let mut sum = 0.;
-        let mut rounding = 0.;
+        let mut sum = Sum::default();
         for world in scenarios {
             if cancelled() {
                 return Ok(None);
@@ -246,12 +266,9 @@ impl<'a> Plan<'a> {
                     "Each scenario needs a positive finite probability at most one.".into(),
                 );
             }
-            let add = p - rounding;
-            let next = sum + add;
-            rounding = (next - sum) - add;
-            sum = next;
+            sum.add(p);
         }
-        if (sum - 1f64).abs() > 1e-12 {
+        if (sum.total - 1f64).abs() > 1e-12 {
             return Err("Scenario probabilities must sum to one.".into());
         }
 
@@ -422,7 +439,7 @@ fn price(
 
 #[cfg(test)]
 #[test]
-fn turn_response_combines_both_hidden_rivers() {
+fn turn_response_keeps_hidden_rivers_in_one_row() {
     use crate::table::{
         Action::{Call, Check, RaiseTo},
         Game, Menu,
@@ -448,7 +465,7 @@ fn turn_response_combines_both_hidden_rivers() {
     };
     let tree = Tree::new(&game, &post, 32).unwrap();
     let cancel = AtomicBool::new(false);
-    let rivers = [("2c3d4h7s8s", 1.), ("2c3d4h7sKh", 1.)];
+    let rivers = [("2c3d4h7s8s", 1.), ("2c3d4h7sKh", 2.), ("2c3d4h7s8c", 1.)];
     let deals = exact(&["AcAh", "KcKs"], &rivers, 1, &cancel)
         .unwrap()
         .unwrap();
@@ -458,10 +475,14 @@ fn turn_response_combines_both_hidden_rivers() {
         ..Default::default()
     };
     let report = plan.solve(options, &cancel).unwrap().unwrap();
+    let grouped = plan.solve_grouped(options, &cancel).unwrap().unwrap();
+    assert_eq!(grouped.stats.groups, 2);
+    assert_eq!(grouped.report, report);
     let turn = tree
         .replay(&[(0, Call), (1, Check), (1, RaiseTo(8))])
         .unwrap();
     let row = plan.row(turn.index(), 0).unwrap();
+    assert_eq!(row.scenarios, &[0, 1, 2]);
     assert_eq!(row.index, plan.row(turn.index(), 1).unwrap().index);
     let hand = report.row(row.index).unwrap();
     assert_eq!(hand.reach(), 0.25);
