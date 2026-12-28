@@ -1,4 +1,4 @@
-use super::{Card, Scenario, Street, Tree, card_name, chance};
+use super::{Card, Mode, Scenario, Street, Tree, card_name, chance};
 use chop_solver::cards::parse_board;
 use std::sync::atomic::AtomicBool;
 use wsolver::table::{
@@ -33,7 +33,7 @@ impl Prefix {
     }
 }
 
-fn add_prefixes(prefixes: &mut Vec<Prefix>, mut cards: Vec<Card>) {
+fn add_prefixes(prefixes: &mut Vec<Prefix>, mut cards: Vec<Card>) -> Result<(), String> {
     let mut key = cards.clone();
     key[..3].sort_unstable();
     for len in 3..=key.len() {
@@ -42,12 +42,22 @@ fn add_prefixes(prefixes: &mut Vec<Prefix>, mut cards: Vec<Card>) {
             continue;
         }
         let first = if len == 3 { 0 } else { len - 1 };
+        let parent = &key[..first];
+        if prefixes
+            .iter()
+            .filter(|p| p.key.len() == len && p.key.starts_with(parent))
+            .count()
+            == 3
+        {
+            return Err("Each draw supports up to three choices.".into());
+        }
         prefixes.push(Prefix {
             cards: cards[..len].to_vec(),
             key: key[..len].to_vec(),
             name: cards[first..len].iter().map(|&c| card_name(c)).collect(),
         });
     }
+    Ok(())
 }
 
 pub(super) struct Chance {
@@ -62,11 +72,15 @@ pub(super) fn build(
     post: &Postflop,
     ranges: &[String],
     text: &str,
-    paths: bool,
+    mode: Mode,
     threads: usize,
     cancel: &AtomicBool,
 ) -> Result<(Tree, Vec<Scenario>, Vec<Prefix>), String> {
-    if text.len() > 128 || text.split(',').count() > 3 {
+    // The fixed cash lesson has five paths, but at most three choices at
+    // any draw. Editable setups keep their original three-board limit.
+    let paths = mode != Mode::Flops;
+    let limit = if mode == Mode::Cash { 5 } else { 3 };
+    if text.len() > 128 || text.split(',').count() > limit {
         return Err("Use 1–3 boards in up to 128 bytes. Separate them with commas.".into());
     }
     let mut prefixes = Vec::new();
@@ -94,7 +108,7 @@ pub(super) fn build(
             .ok()
             .filter(|v| v.is_finite() && *v > 0.)
             .ok_or("Use a positive weight after the colon or omit it for weight 1.")?;
-        add_prefixes(&mut prefixes, cards);
+        add_prefixes(&mut prefixes, cards)?;
         boards.push((board.trim(), weight));
     }
     let ranges = ranges.iter().map(String::as_str).collect::<Vec<_>>();
