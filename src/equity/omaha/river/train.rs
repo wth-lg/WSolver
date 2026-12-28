@@ -91,46 +91,18 @@ impl Hand {
         Self {
             combo,
             prior: 0.,
-            pairs: Vec::new(),
             open: Choice::new(1 + sizes),
             reply: [Choice::new(2); 3],
         }
     }
 
-    // Given this hand, weight each opponent by chance and their actions.
-    // All amounts here use the original pot as one unit.
-    pub(super) fn values(
-        &self,
-        opponents: &[Hand],
-        bets: &[f64],
-        oop: bool,
-        average: bool,
-    ) -> Values {
-        let mut v = Values::default();
-        for pair in &self.pairs {
-            let other = &opponents[pair.index as usize];
-            let action = other.open.policy(average);
-            let sign = f64::from(pair.sign);
-            let showdown = 0.5 * (1. + sign);
-            let checked = pair.mass * action[0];
-            let can_bet = if oop { pair.mass } else { checked };
-            v.open_mass += can_bet;
-            v.open[0] += checked * showdown;
-            for (i, &bet) in bets.iter().enumerate() {
-                let called = showdown + sign * bet;
-                let [fold, call] = other.reply[i].policy(average);
-                v.open[i + 1] += can_bet * (fold + call * called);
-                let facing = pair.mass * action[i + 1];
-                v.reply_mass[i] += facing;
-                v.call[i] += facing * called;
-            }
-        }
+    pub(super) fn finish(&self, v: &mut Values, sizes: usize, oop: bool, average: bool) {
         // Choose whether to call only after summing over hidden hands.
         // OOP reaches these decisions by checking. IP faces an opening bet
         // on a separate branch from the opportunity to bet after a check.
         let mut response = 0.;
         let mut best_response = 0.;
-        for i in 0..bets.len() {
+        for i in 0..sizes {
             response += self.reply[i].policy(average)[1] * v.call[i];
             best_response += v.call[i].max(0.);
         }
@@ -148,19 +120,11 @@ impl Hand {
             v.ev += response;
             v.best += best_response;
         }
-        v
     }
 
-    pub(super) fn update(
-        &mut self,
-        opponents: &[Hand],
-        bets: &[f64],
-        oop: bool,
-        discount: Discount,
-    ) {
-        let v = self.values(opponents, bets, oop, false);
+    pub(super) fn update(&mut self, v: &Values, sizes: usize, oop: bool, discount: Discount) {
         let reach = if oop { self.open.play[0] } else { 1. };
-        for i in 0..bets.len() {
+        for i in 0..sizes {
             self.reply[i].update([0., v.call[i]], reach, discount);
         }
         self.open.update(v.open, 1., discount);
