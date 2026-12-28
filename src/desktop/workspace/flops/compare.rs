@@ -1,5 +1,6 @@
 //! Edit picks drops the whole batch. Changing decisions only changes the view.
 mod groups;
+mod practice;
 mod table;
 
 use super::{Data, details, list::percent};
@@ -18,7 +19,7 @@ use std::{
 };
 use wsolver::{
     navigation::{Kind, Next, Tree},
-    reports::flops::strategy::{self, Batch, Engine},
+    reports::flops::strategy::{Engine, drill},
 };
 
 const SEAT: [&str; 2] = ["OOP", "IP"];
@@ -34,7 +35,7 @@ pub(super) struct View {
 struct Job {
     current: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
-    rx: Receiver<Result<Batch, String>>,
+    rx: Receiver<Result<drill::Set, String>>,
 }
 
 impl Drop for Job {
@@ -69,11 +70,12 @@ impl Job {
         let ctx = ctx.clone();
         thread::Builder::new()
             .spawn(move || {
-                let answer = strategy::compare_all(
+                let answer = drill::compare_all(
                     tree.spot(),
                     &boards,
                     engine,
                     SECONDS.into(),
+                    drill::MAX_BYTES,
                     &stop,
                     |step| {
                         current.store(step.completed + 1, Ordering::Relaxed);
@@ -88,7 +90,12 @@ impl Job {
         Ok(job)
     }
 
-    fn poll(&self, ctx: &Context, data: &Data, picks: &[usize]) -> Option<Result<Batch, String>> {
+    fn poll(
+        &self,
+        ctx: &Context,
+        data: &Data,
+        picks: &[usize],
+    ) -> Option<Result<drill::Set, String>> {
         match self.rx.try_recv() {
             Ok(value) => return Some(value),
             Err(TryRecvError::Disconnected) => {
@@ -247,6 +254,23 @@ pub(super) fn show(
     view: &mut Option<View>,
 ) -> Option<Setup> {
     let v = view.as_mut()?;
+    // Do not draw or register report controls while a question is visible.
+    if let Some(Ok(results)) = &mut v.result
+        && let Some(practice) = &mut results.practice
+    {
+        if !practice.show(
+            ui,
+            r,
+            &results.set,
+            v.decision,
+            &v.lines[v.decision],
+            &data.method,
+        ) {
+            results.practice = None;
+            ui.ctx().request_discard("Return to flop report");
+        }
+        return None;
+    }
     if let Some(job) = &v.job {
         if let Some(result) = job.poll(ui.ctx(), data, picks) {
             v.result = Some(result.map(Results::new));
@@ -330,7 +354,7 @@ pub(super) fn show(
         .result
         .as_ref()
         .and_then(|res| res.as_ref().ok())
-        .map(|s| &s.batch);
+        .map(|s| s.set.batch());
     let report = batch.map(|s| &s.reports[v.decision]);
     let selected = report.map_or_else(
         || {
@@ -352,7 +376,8 @@ pub(super) fn show(
         let text = value.map_or_else(|| "—".into(), percent);
         heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
-    let note = "Chances are shares of all deals. Weight each complete flop by chance × decision reach. EV starts at the flop.";
+    let note =
+        "Shares of all deals. Complete flops count by chance × line reach. EV starts at the flop.";
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
     if let Some(batch) = batch {
         let elapsed = batch.seconds;
@@ -363,7 +388,7 @@ pub(super) fn show(
         };
         right(
             ui,
-            pos2(top.right() - 16., q.y + 69.),
+            pos2(top.right() - 164., q.y + 69.),
             format!("Elapsed  ·  {time}"),
             14.,
             MINT,
@@ -378,6 +403,16 @@ pub(super) fn show(
         }
         Some(Ok(s)) => {
             s.tabs(ui, p + vec2(212., 0.), v.decision);
+            if button(
+                ui,
+                rect(top.right() - 148., q.y + 53., 132., 32.),
+                "Practice line",
+                Some(MINT),
+            ) {
+                s.practice = Some(practice::Session::new(ui));
+                ui.ctx().request_discard("Preview flop practice");
+                return None;
+            }
         }
         None => {}
     }
