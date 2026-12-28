@@ -24,7 +24,7 @@ pub(super) fn fit(ui: &Ui, r: Rect, text: &str, size: f32, color: Color32) {
         .galley(r.left_center() - vec2(0., g.size().y / 2.), g, color);
 }
 
-fn frequency(p: f64, digits: usize) -> String {
+pub(super) fn frequency(p: f64, digits: usize) -> String {
     if p > 0. && p < 0.00001 {
         percent(p)
     } else if p < 1. && p > 0.999995 {
@@ -34,7 +34,7 @@ fn frequency(p: f64, digits: usize) -> String {
     }
 }
 
-fn gap(p: f64) -> String {
+pub(super) fn gap(p: f64) -> String {
     if (p > 0. && p < 0.00001) || p >= 1000. {
         format!("{p:.2e}%")
     } else {
@@ -76,7 +76,7 @@ pub(super) fn show(
     let decision = &view.lines[view.decision];
     let results = view.result.as_mut().and_then(|s| s.as_mut().ok());
     let state = results.as_deref();
-    let report = state.map(|s| &s.batch.reports[view.decision]);
+    let report = state.map(|s| &s.set.batch().reports[view.decision]);
     let mut focus = state.and_then(|s| s.focus);
     let detail = state.and_then(|s| s.focus.map(|i| &s.groups[i]));
     let grouped = state.filter(|s| !s.groups.is_empty() && detail.is_none());
@@ -147,7 +147,8 @@ pub(super) fn show(
             .filter(|r| matches!(r.status, Status::Complete(_)))
             .count();
         let mean = if let Some(group) = detail {
-            let escape = !Popup::is_any_open(ui.ctx())
+            let escape = !super::practice::repeating(ui)
+                && !Popup::is_any_open(ui.ctx())
                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
             if button(ui, rect(mid.x, mid.y - 16., 63., 32.), "Back", None) || escape {
                 focus = None;
@@ -253,7 +254,7 @@ pub(super) fn show(
                         GOLD
                     };
                     if let Some(Method::Compact(info)) =
-                        state.and_then(|s| s.batch.runs[index].method)
+                        state.and_then(|s| s.set.batch().runs[index].method)
                     {
                         let storage = if info.storage == Mode::Suits {
                             "Shared suits"

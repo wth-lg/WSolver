@@ -6,7 +6,7 @@ use eframe::egui::*;
 use std::collections::BTreeMap;
 use wsolver::reports::flops::{
     Flop, Pairing, Suits,
-    strategy::{Batch, Report, Status, Strategy},
+    strategy::{Report, Status, Strategy, drill::Set},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -160,16 +160,18 @@ impl Group {
 }
 
 pub(super) struct Results {
-    pub batch: Batch,
+    pub set: Set,
+    pub practice: Option<super::practice::Session>,
     by: By,
     pub groups: Vec<Group>,
     pub focus: Option<usize>,
 }
 
 impl Results {
-    pub fn new(batch: Batch) -> Self {
+    pub fn new(set: Set) -> Self {
         Self {
-            batch,
+            set,
+            practice: None,
             by: By::Boards,
             groups: vec![],
             focus: None,
@@ -178,7 +180,7 @@ impl Results {
 
     // The same physical boards form the same buckets on every line.
     pub fn regroup(&mut self, decision: usize) {
-        self.groups = self.by.groups(&self.batch.reports[decision]);
+        self.groups = self.by.groups(&self.set.batch().reports[decision]);
     }
 
     pub fn tabs(&mut self, ui: &Ui, p: Pos2, decision: usize) {
