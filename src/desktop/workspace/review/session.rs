@@ -10,7 +10,7 @@ mod selection;
 use super::*;
 use history::{
     analysis::Assumptions,
-    batch::{Report, Session},
+    batch::{Report, Session, draft::Draft},
 };
 use std::sync::{
     Arc,
@@ -114,6 +114,25 @@ impl Queue {
         };
         let noun = if n == 1 { "decision" } else { "decisions" };
         Some(format!("{n} queued {noun}{status}"))
+    }
+
+    pub fn count(&self) -> usize {
+        self.requests.len()
+    }
+
+    pub fn draft(&self, records: &[Record]) -> Result<Draft, &'static str> {
+        if self.busy() {
+            return Err("Wait for grading to finish before saving the queue.");
+        }
+        Draft::capture(records, &self.requests, self.seconds)
+    }
+
+    pub fn resume(&mut self, session: Session) {
+        self.reset();
+        self.requests = session.requests;
+        self.seconds = session.max_seconds;
+        self.scroll_to = Some(0);
+        self.open = true;
     }
 
     pub fn busy(&self) -> bool {

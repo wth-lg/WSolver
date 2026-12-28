@@ -17,6 +17,7 @@ enum Choice {
 pub(super) struct Copies {
     entries: Vec<Entry>,
     name: String,
+    include_queue: bool,
     focus_name: bool,
     confirm: Option<Choice>,
     recovery: Option<Box<recovery::Recovery>>,
@@ -133,16 +134,35 @@ impl Copies {
             14.,
             TEXT,
         );
-        label(
-            ui,
-            at(16., 156.),
-            "Queues and grades stay in memory. Save a new copy to keep later edits.",
-            14.,
-            MUTED,
-        );
+        let count = table.queue.count();
+        if count > 0 && !table.queue.busy() {
+            ui.put(
+                area(16., 144., 292., 29.),
+                Checkbox::new(
+                    &mut self.include_queue,
+                    RichText::new(format!("Include queue ({count}), ranges and time limit"))
+                        .size(14.)
+                        .color(TEXT),
+                ),
+            );
+            right(ui, at(608., 158.), "Grades are never saved", 14., MUTED);
+        } else {
+            self.include_queue = false;
+            let message = if table.queue.busy() {
+                "To include the queue, wait for grading to finish."
+            } else {
+                "Queues and grades stay in memory. Save a new copy to keep later edits."
+            };
+            label(ui, at(16., 156.), message, 14., MUTED);
+        }
         let enter = self.input(ui, area(16., 179., 434., 38.));
         if button(ui, area(462., 179., 146., 38.), "Save copy", Some(MINT)) || enter {
-            self.entries = files::save(Snapshot::capture(self.name.trim(), table)?)?;
+            self.entries = files::save(Snapshot::capture(
+                self.name.trim(),
+                table,
+                self.include_queue,
+            )?)?;
+            self.include_queue = false;
             self.name.clear();
             TextEdit::store_state(ui.ctx(), Id::unique("review copy name"), Default::default());
             self.message = Some((
@@ -185,9 +205,21 @@ impl Copies {
                     ui.painter().rect_filled(row, 8, WELL);
                     let p = row.min + vec2(14., 18.);
                     let action = |offset| rect(row.right() - offset, row.top() + 12., 92., 34.);
-                    if let Some((name, detail)) = &entry.preview {
-                        copy_name(ui, p, name, action(204.).left() - p.x - 14., TEXT);
-                        label(ui, p + vec2(0., 23.), detail, 14., MUTED);
+                    if let Some(summary) = &entry.preview {
+                        let width = action(204.).left() - p.x - 14.;
+                        copy_name(ui, p, &summary.name, width, TEXT);
+                        let mut line = p + vec2(0., 23.);
+                        if summary.queued > 0 {
+                            label(ui, line, format!("{} queued", summary.queued), 14., MINT);
+                            line.x += 85.;
+                        }
+                        fit(
+                            ui,
+                            rect(line.x, line.y - 10., p.x + width - line.x, 20.),
+                            &summary.detail,
+                            14.,
+                            MUTED,
+                        );
                         if button(&child, action(204.), "Open", None) {
                             self.confirm = Some(Choice::Open(i));
                         }
@@ -292,10 +324,20 @@ impl Copies {
         heading(ui, r.min + vec2(0., 12.), title, 22., TEXT);
         let name = entry.preview.as_ref().map_or_else(
             || format!("Unreadable copy in slot {}", entry.slot),
-            |(name, _)| name.clone(),
+            |s| s.name.clone(),
         );
         copy_name(ui, r.min + vec2(0., 53.), &name, r.width() - 8., GOLD);
-        paragraph(ui, r.with_min_y(r.top() + 82.), detail, TEXT);
+        let notice;
+        let queued = entry.preview.as_ref().map_or(0, |s| s.queued);
+        let body = if matches!(choice, Choice::Open(_)) && queued > 0 {
+            notice = format!(
+                "Replaces your list, notes, tags, queue and grades. Stops current work. Restores the queue ({queued}), ranges and time limit. Choose Grade session to start."
+            );
+            &notice
+        } else {
+            detail
+        };
+        paragraph(ui, r.with_min_y(r.top() + 82.), body, TEXT);
         let y = r.bottom() - 38.;
         if button(ui, rect(r.left(), y, 102., 38.), "Cancel", None) {
             ui.close();
