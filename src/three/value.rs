@@ -2,7 +2,9 @@
 use super::*;
 use inspect::{probability, product};
 
+mod parallel;
 mod train;
+use parallel::Workers;
 use train::Update;
 pub use train::{TrainQuote, Trained};
 
@@ -48,7 +50,8 @@ pub struct ValueQuote {
     /// public edge and settling leaves, before card removal and pruning.
     pub deal_visits: usize,
     /// Extra vector payloads, including ranks, path weights and the result.
-    /// Excludes allocator overhead, evaluator temporaries and call frames.
+    /// Includes requested worker stacks. Excludes allocator and pool
+    /// overhead, evaluator temporaries and caller frames.
     pub workspace_bytes: usize,
 }
 
@@ -63,7 +66,7 @@ type Ranks = [Vec<[u32; 52]>; 3];
 
 impl Branch {
     // Count a filter per public edge, a payment per leaf and the longest
-    // path. Only one path's worth of reach buffers is live at a time.
+    // path. Per lane, one path's worth of reach buffers is live at a time.
     fn shape(&self) -> (usize, usize) {
         match self {
             Self::End { .. } => (1, 1),
@@ -82,18 +85,27 @@ impl Branch {
 struct Plan {
     quote: ValueQuote,
     slots: usize,
+    workers: usize,
 }
 
 impl Game {
-    fn plan(&self, node: &Branch, actor: Option<usize>) -> Result<Plan, String> {
+    fn plan(&self, node: &Branch, actor: Option<usize>, workers: usize) -> Result<Plan, String> {
         let q = self.quote;
+        let (workers, extra) = Workers::budget(workers, *q.combos.iter().max().unwrap())?;
         let (visits, depth) = node.shape();
-        let pairs =
-            q.candidates / actor.map_or_else(|| *q.combos.iter().min().unwrap(), |i| q.combos[i]);
-        let deals = if actor.is_some() {
-            pairs
+        // Seats run sequentially. Reserve the largest simultaneous set
+        // of opponent pairs, even when the shortest range has fewer lanes.
+        let (deals, pairs) = if let Some(seat) = actor {
+            let pairs = q.candidates / q.combos[seat];
+            (pairs, pairs)
         } else {
-            3 * q.candidates
+            let max_pairs = q
+                .combos
+                .into_iter()
+                .map(|n| (q.candidates / n) * workers.min(n))
+                .max()
+                .unwrap();
+            (3 * q.candidates, max_pairs)
         };
         // Include deal formation and both normalization passes. The public
         // tree has one river boundary and at most five moves per street.
@@ -102,8 +114,11 @@ impl Game {
         if deal_visits > LIMIT {
             return Err(format!("up to {deal_visits} deal visits, limit {LIMIT}"));
         }
-        let slots = depth * pairs;
+        let slots = depth
+            .checked_mul(pairs)
+            .ok_or("three-seat scratch overflow")?;
         let workspace_bytes = slots * size_of::<Deal>()
+            + extra
             + q.combos.iter().sum::<usize>() * (size_of::<[u32; 52]>() + size_of::<f64>())
             + 4 * size_of::<Price>();
         let bytes = q.game_bytes + q.policy_bytes + workspace_bytes;
@@ -115,6 +130,7 @@ impl Game {
         }
         Ok(Plan {
             slots,
+            workers,
             quote: ValueQuote {
                 deal_visits,
                 workspace_bytes,
@@ -327,15 +343,18 @@ struct Workspace {
     ranks: Ranks,
     reach: [Vec<f64>; 3],
     scratch: Vec<Deal>,
+    workers: Workers,
 }
 
 impl Workspace {
-    fn new(game: &Game, cancel: &AtomicBool) -> Result<Self, String> {
+    fn new(game: &Game, workers: usize, cancel: &AtomicBool) -> Result<Self, String> {
         check(cancel)?;
+        let plan = game.plan(&game.tree, None, workers)?;
         Ok(Self {
-            scratch: game.plan(&game.tree, None)?.scratch()?,
+            scratch: plan.scratch()?,
             ranks: game.ranks(None, cancel)?,
             reach: game.weights(),
+            workers: Workers::new(plan.workers, *game.quote.combos.iter().max().unwrap())?,
         })
     }
 
@@ -344,30 +363,35 @@ impl Workspace {
         profile: &Profile,
         seat: usize,
         cancel: &AtomicBool,
-        mut update: Option<Update<'_>>,
+        update: Option<Update<'_>>,
     ) -> Result<Values, String> {
         let g = &profile.game;
-        let mut value = Values::default();
-        for hand in 0..g.hands[seat].len() {
-            let mut part = update.as_mut().map(|u| u.take(1));
-            let mut pass = Pass {
-                profile,
-                ranks: &self.ranks,
-                cancel,
-                seat,
-                hand,
-                own: 1.,
-                update: part.as_mut(),
-            };
-            let n = pass.deals(&self.reach, &mut self.scratch)?;
-            if n == 0 && pass.update.is_none() {
-                continue;
-            }
-            let (deals, rest) = self.scratch.split_at_mut(n);
-            let v = pass.walk(&g.tree, None, deals, rest)?;
-            value.policy += product(self.reach[seat][hand], v.policy)?;
-            value.best_response += product(self.reach[seat][hand], v.best_response)?;
-        }
+        let mut value = self.workers.run(
+            g.hands[seat].len(),
+            &mut self.scratch,
+            update,
+            |hand, scratch, mut part| {
+                let mut pass = Pass {
+                    profile,
+                    ranks: &self.ranks,
+                    cancel,
+                    seat,
+                    hand,
+                    own: 1.,
+                    update: part.as_mut(),
+                };
+                let n = pass.deals(&self.reach, scratch)?;
+                if n == 0 && pass.update.is_none() {
+                    return Ok(Values::default());
+                }
+                let (deals, rest) = scratch.split_at_mut(n);
+                let v = pass.walk(&g.tree, None, deals, rest)?;
+                Ok(Values {
+                    policy: product(self.reach[seat][hand], v.policy)?,
+                    best_response: product(self.reach[seat][hand], v.best_response)?,
+                })
+            },
+        )?;
         value.policy /= g.prior;
         value.best_response /= g.prior;
         Ok(value)
@@ -388,13 +412,27 @@ impl Profile {
     /// Value queries allow at most 64 million candidate deal visits and
     /// must fit the game's original memory limit alongside its policy.
     pub fn evaluation_quote(&self) -> Result<ValueQuote, String> {
-        Ok(self.game.plan(&self.game.tree, None)?.quote)
+        self.evaluation_quote_with_workers(1)
+    }
+
+    /// Quote a root measurement with one to four private-hand workers.
+    pub fn evaluation_quote_with_workers(&self, workers: usize) -> Result<ValueQuote, String> {
+        Ok(self.game.plan(&self.game.tree, None, workers)?.quote)
     }
 
     /// Evaluate each seat in input order. Each response fixes both other
     /// strategies. These gains measure deviations, without a convergence claim.
     pub fn evaluate(&self, cancel: &AtomicBool) -> Result<[Values; 3], String> {
-        Workspace::new(&self.game, cancel)?.measure(self, cancel)
+        self.evaluate_with_workers(1, cancel)
+    }
+
+    /// Measure with one to four workers, reducing hands in input order.
+    pub fn evaluate_with_workers(
+        &self,
+        workers: usize,
+        cancel: &AtomicBool,
+    ) -> Result<[Values; 3], String> {
+        Workspace::new(&self.game, workers, cancel)?.measure(self, cancel)
     }
 
     /// Estimate one acting hand's prices at this decision. This can fit
@@ -404,7 +442,7 @@ impl Profile {
         let Branch::Decision(d) = cursor.node else {
             return Err("expected a decision".into());
         };
-        Ok(self.game.plan(cursor.node, Some(d.seat))?.quote)
+        Ok(self.game.plan(cursor.node, Some(d.seat), 1)?.quote)
     }
 
     /// Price each move conditional on this public decision and the acting
@@ -432,7 +470,7 @@ impl Profile {
         if cursor.reach[seat][hand] == 0. {
             return Ok(None);
         }
-        let mut scratch = g.plan(cursor.node, Some(seat))?.scratch()?;
+        let mut scratch = g.plan(cursor.node, Some(seat), 1)?.scratch()?;
         let ranks = g.ranks(cursor.river, cancel)?;
         let mut pass = Pass {
             profile: self,

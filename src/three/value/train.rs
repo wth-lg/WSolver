@@ -7,7 +7,8 @@ pub struct TrainQuote {
     /// Candidate deal visits plus policy scans and rank preparation.
     pub work: u64,
     /// Game, current policy, regrets, sums, path, scratch and report.
-    /// Excludes allocator overhead, ranker temporaries and call frames.
+    /// Includes worker stacks. Excludes allocator and pool overhead,
+    /// ranker temporaries and caller frames.
     pub bytes: usize,
 }
 
@@ -43,10 +44,19 @@ impl Game {
     /// At most 10,000 rounds and 512 million work units, within the
     /// original memory cap and the single-evaluation limit.
     pub fn training_quote(&self, rounds: u32) -> Result<TrainQuote, String> {
+        self.training_quote_with_workers(rounds, 1)
+    }
+
+    /// Quote training and final measurement with one to four workers.
+    pub fn training_quote_with_workers(
+        &self,
+        rounds: u32,
+        workers: usize,
+    ) -> Result<TrainQuote, String> {
         if !(1..=10_000).contains(&rounds) {
             return Err("use 1 to 10000 three-seat rounds".into());
         }
-        let pass = self.plan(&self.tree, None)?.quote;
+        let pass = self.plan(&self.tree, None, workers)?.quote;
         let q = self.quote;
         // One expanded traversal per round and one measurement. Charge
         // a full policy scan per seat, plus initialization and extraction.
@@ -89,14 +99,28 @@ impl Game {
     /// Progress counts complete rounds. After the last callback the
     /// returned average still needs measurement. Cancellation discards it.
     pub fn train(
+        self,
+        rounds: u32,
+        schedule: Schedule,
+        cancel: &AtomicBool,
+        progress: impl FnMut(u32),
+    ) -> Result<Trained, String> {
+        self.train_with_workers(rounds, schedule, 1, cancel, progress)
+    }
+
+    /// As [Self::train], with one to four private-hand workers. A local
+    /// pool serves every seat and the final measurement. Progress runs
+    /// on the caller after all three seats have installed their updates.
+    pub fn train_with_workers(
         mut self,
         rounds: u32,
         schedule: Schedule,
+        workers: usize,
         cancel: &AtomicBool,
         mut progress: impl FnMut(u32),
     ) -> Result<Trained, String> {
         check(cancel)?;
-        self.training_quote(rounds)?;
+        self.training_quote_with_workers(rounds, workers)?;
         let mut widths = [0; 3];
         self.tree.index_hands(1, &mut widths);
         let mut base = 0;
@@ -107,7 +131,7 @@ impl Game {
         });
         debug_assert_eq!(base, self.quote.policy_bytes / size_of::<f64>());
         let mut profile = self.profile(cancel, |_, p| p.fill(1. / p.len() as f64))?;
-        let mut workspace = Workspace::new(&profile.game, cancel)?;
+        let mut workspace = Workspace::new(&profile.game, workers, cancel)?;
         let zeros = || {
             let mut v = Vec::new();
             v.try_reserve_exact(profile.policy.len())
