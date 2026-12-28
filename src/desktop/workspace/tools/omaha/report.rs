@@ -35,6 +35,14 @@ fn category(category: Category) -> &'static str {
     }
 }
 
+pub(super) fn grouped(n: usize) -> String {
+    let mut text = n.to_string();
+    for i in (1..text.len()).rev().skip(2).step_by(3) {
+        text.insert(i, ',');
+    }
+    text
+}
+
 pub(super) fn decimal(value: f64, places: usize) -> String {
     if value != 0. && (value.abs() < 10f64.powi(-(places as i32)) || value.abs() >= 10000.) {
         format!("{value:.3e}")
@@ -98,8 +106,10 @@ impl Report {
         self.matches.clear();
         self.matches
             .extend(hands.iter().enumerate().filter_map(|(i, h)| {
-                (exact == Some(h.combo.cards) || h.name.to_ascii_lowercase().contains(&query))
-                    .then_some(i)
+                (query.is_empty()
+                    || exact == Some(h.combo.cards)
+                    || h.name.to_ascii_lowercase().contains(&query))
+                .then_some(i)
             }));
         self.selected = self
             .matches
@@ -156,7 +166,12 @@ impl Report {
             MUTED,
         );
         let search = rect(r.left(), r.top() + 23., r.width(), 30.);
-        if fields::input(ui, search, "Omaha hand", &mut self.search, false) {
+        let changed = fields::input(ui, search, "Omaha hand", &mut self.search, false);
+        ui.ctx()
+            .accesskit_node_builder(ui.make_persistent_id("Omaha hand"), |node| {
+                node.set_label("Omaha hand")
+            });
+        if changed {
             if self.search.len() > 24 {
                 self.search = "Too long".into();
                 ui.ctx().request_discard("Limit search");
@@ -237,27 +252,49 @@ impl Report {
         label(
             ui,
             pos2(b.left(), b.bottom() - 30.),
-            format!(
-                "{} legal {}  ·  {} {}",
-                s.matchups,
-                if s.matchups == 1 { "pair" } else { "pairs" },
-                g.overlaps,
-                if g.overlaps == 1 {
-                    "overlap"
-                } else {
-                    "overlaps"
-                }
-            ),
+            if s.matchups + g.overlaps >= 100000 {
+                format!("{} legal deals", grouped(s.matchups))
+            } else {
+                format!(
+                    "{} legal {}  ·  {} {}",
+                    s.matchups,
+                    if s.matchups == 1 { "pair" } else { "pairs" },
+                    g.overlaps,
+                    if g.overlaps == 1 {
+                        "overlap"
+                    } else {
+                        "overlaps"
+                    }
+                )
+            },
             13.,
             TEXT,
         );
         let removal = match g.blocked.as_slice() {
+            [] if s.matchups + g.overlaps >= 100000 => {
+                format!(
+                    "{} vs {} hands",
+                    grouped(s.hands[0].len()),
+                    grouped(s.hands[1].len())
+                )
+            }
             [] => "No hands blocked by board".into(),
             [hand] => format!("Board blocks {hand}"),
             many => format!("Board blocks {} hands", many.len()),
         };
         label(ui, pos2(b.left(), b.bottom() - 9.), removal, 13., MUTED);
 
+        readout(ui, board, "Omaha board", || {
+            format!(
+                "River {}. Pot {}. {} legal pairs, {} overlaps. OOP {} hands. IP {} hands.",
+                card_names(&g.board),
+                amount(g.pot + price),
+                s.matchups,
+                g.overlaps,
+                s.hands[0].len(),
+                s.hands[1].len()
+            )
+        });
         let stats = r.with_min_x(board.right() + gap);
         panel(ui, stats);
         let t = stats.shrink(14.);
@@ -268,15 +305,32 @@ impl Report {
             ("Provisional · round limit", GOLD)
         };
         heading(ui, pos2(x, y), status, 14., col);
+        readout(ui, stats, "Omaha outcome", || {
+            format!(
+                "{status}. {} rounds. Gap {} percent of pot. OOP EV {}, IP EV {}.",
+                s.iterations,
+                decimal(s.exploitability_pct, 6),
+                decimal(s.ev[0], 6),
+                decimal(s.ev[1], 6)
+            )
+        });
         let unit = if s.iterations == 1 { "round" } else { "rounds" };
         right(
             ui,
             pos2(end, y),
-            format!(
-                "{} {unit}  ·  {:.2} ms",
-                s.iterations,
-                g.elapsed.as_secs_f64() * 1000.
-            ),
+            if g.elapsed.as_secs_f64() >= 1. {
+                format!(
+                    "{} {unit}  ·  {:.2} s",
+                    s.iterations,
+                    g.elapsed.as_secs_f64()
+                )
+            } else {
+                format!(
+                    "{} {unit}  ·  {:.2} ms",
+                    s.iterations,
+                    g.elapsed.as_secs_f64() * 1000.
+                )
+            },
             14.,
             TEXT,
         );
@@ -396,7 +450,9 @@ impl Report {
         );
         let (info, color) = match row {
             None => ("Unavailable on this line", GOLD),
-            Some(h) if h.reach < 0.0001 => ("Very rare hand and line", GOLD),
+            Some(h) if h.reach < 0.0001 / self.game.hands[node.player].len() as f64 => {
+                ("Very rare hand and line", GOLD)
+            }
             Some(_) => ("Exactly 2 private + 3 board cards", MUTED),
         };
         label(ui, pos2(at, r.top() + 52.), info, 13., color);
@@ -477,6 +533,9 @@ impl Report {
             }
             (_, Some(Example::Bluff), [_, Action::Bet(_)]) => {
                 "Queens beat the bluff but lose to three kings. Calling 100 for a final pot of 300 needs one win in three to break even."
+            }
+            (_, Some(Example::Full), _) => {
+                "Both players start with every legal hand. Search for Tc8cAcAd, then try Tc8cQhQd. Both make a straight but block different cards."
             }
             (_, Some(Example::Capped), _) => {
                 "Kc is already on the board. Two other pairings share Kh or 6d, so those hands cannot be dealt together."

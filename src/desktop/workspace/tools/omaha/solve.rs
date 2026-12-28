@@ -1,14 +1,16 @@
 use chop_solver::cards::{Card, card_name};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use wsolver::equity::omaha::{
     self, Combo, Selection,
-    river::{self, Action, Node, Options, Row, Solution, Spot},
+    river::{self, Action, Control, Node, Options, Progress, Row, Schedule, Solution, Spot},
 };
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Example {
     Bluff,
     Capped,
+    Full,
 }
 
 #[derive(Clone)]
@@ -23,6 +25,7 @@ pub(super) struct Draft {
     pub threads: String,
     pub rounds: String,
     pub target: String,
+    pub schedule: Option<Schedule>,
 }
 
 impl Default for Draft {
@@ -36,6 +39,7 @@ impl Draft {
     pub fn example(example: Example) -> Self {
         let (ranges, stack, bets) = match example {
             Example::Bluff => (["QhQdJh3s", "KhKs9h8d,QcJs9s8c"], "150", "100"),
+            Example::Full => (["*", "*"], "100", "33,50,100"),
             Example::Capped => (
                 [
                     "QhQdJh3s:0.5,KdKh5c5d:0.4,Jc9c8h6d,KcKs4h9d",
@@ -45,21 +49,35 @@ impl Draft {
                 "33,75,100",
             ),
         };
+        let full = example == Example::Full;
         Self {
             example: Some(example),
-            board: "KcTd7h4s2c".into(),
+            schedule: full.then_some(Schedule::DcfrPlus),
+            board: if full { "2c7d9hJsQs" } else { "KcTd7h4s2c" }.into(),
             ranges: ranges.map(String::from),
             pot: "100".into(),
             stack: stack.into(),
             bets: bets.into(),
             ip_only: example == Example::Bluff,
-            threads: Options::default().threads.to_string(),
-            rounds: "50000".into(),
-            target: "0.001".into(),
+            threads: if full { 8 } else { Options::default().threads }.to_string(),
+            rounds: if full { "256" } else { "50000" }.into(),
+            target: if full { "0.01" } else { "0.001" }.into(),
         }
     }
 
-    pub fn solve(self) -> Result<Game, String> {
+    pub fn method_label(&self) -> &'static str {
+        if self.schedule.is_some() {
+            "DCFR+"
+        } else {
+            "Quick"
+        }
+    }
+
+    pub fn solve(
+        self,
+        cancel: &AtomicBool,
+        record: impl FnMut(Progress) + Send,
+    ) -> Result<Game, String> {
         let options = Options {
             threads: self
                 .threads
@@ -93,7 +111,13 @@ impl Draft {
             ip_only: self.ip_only,
         };
         let start = Instant::now();
-        let mut result = river::solve(spot, options)?;
+        let control = Control {
+            schedule: self.schedule,
+            cancel: Some(cancel),
+            ..Default::default()
+        };
+        let mut result =
+            river::solve_controlled(spot, options, control, record)?.ok_or("Solve cancelled.")?;
         let elapsed = start.elapsed();
         let board = result.board.to_vec();
         let blocked = result
@@ -103,7 +127,11 @@ impl Draft {
             .collect();
         let mut hands = [Vec::new(), Vec::new()];
         for (list, range) in hands.iter_mut().zip(&result.hands) {
+            list.reserve(range.len());
             for &combo in range {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Solve cancelled.".into());
+                }
                 list.push(Hand {
                     combo,
                     name: combo.cards.map(card_name).concat(),
@@ -115,6 +143,9 @@ impl Draft {
         // A missing row has no compatible opponents here. Keep the hand
         // visible and look up reports by card identity, never by row offset.
         for node in &mut result.nodes {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Solve cancelled.".into());
+            }
             node.combos.sort_unstable_by_key(|row| row.hand.cards);
         }
         let capped: Vec<_> = bets
