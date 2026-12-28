@@ -138,11 +138,10 @@ impl Session {
         if self.trainer.rake.enabled() {
             return Err("navigation requires an unraked session".into());
         }
+        let run = self.request(cap, target, cancel)?;
         let scheduled = |round: u32| round == 1 || round.is_multiple_of(10);
         let mut backup = None;
-        if !self.closed
-            && !cancel.load(Ordering::Relaxed)
-            && let Some((_, prior)) = self.last
+        if let Some((_, prior)) = self.last
             && !scheduled(prior.iterations)
             && cap > prior.iterations
         {
@@ -155,7 +154,7 @@ impl Session {
             backup = Some((previous, copy_rows(&self.reports.pending)));
         }
 
-        let measured = self.advance(cap, target, cancel, |p| {
+        let measured = self.advance_checked(run, cancel, |p| {
             let p = Progress::unraked(p);
             if scheduled(p.iterations) {
                 *regular = Some(p);
@@ -231,6 +230,16 @@ impl Session {
         cancel: &AtomicBool,
         notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
     ) -> Result<Measurement<'_>, String> {
+        let run = self.request(max_iterations, target_exploitability, cancel)?;
+        self.advance_checked(run, cancel, notify)
+    }
+
+    fn request(
+        &mut self,
+        max_iterations: u32,
+        target_exploitability: f32,
+        cancel: &AtomicBool,
+    ) -> Result<Run, String> {
         if cancel.load(Ordering::Relaxed) {
             self.discard();
             return Err(CANCELLED.into());
@@ -258,11 +267,23 @@ impl Session {
             return Err("target_exploitability must be a finite nonnegative number".into());
         }
 
+        Ok(Run {
+            method: self.run.method,
+            cap: max_iterations,
+            target: target_exploitability,
+        })
+    }
+
+    fn advance_checked(
+        &mut self,
+        run: Run,
+        cancel: &AtomicBool,
+        notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
+    ) -> Result<Measurement<'_>, String> {
         // Fail closed even if a callback unwinds. A partial pass may already
         // have updated some learned rows, so it is never safe to retry it.
         self.closed = true;
-        self.run.cap = max_iterations;
-        self.run.target = target_exploitability;
+        self.run = run;
         let prior = self.last.take().map(|(_, p)| p);
         self.trainer.clock.start = Instant::now() - self.active;
         let result = self

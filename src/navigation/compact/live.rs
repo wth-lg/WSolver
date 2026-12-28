@@ -71,7 +71,7 @@ impl CompactSession {
     }
 
     /// Includes setup, training and callbacks through any interrupted work.
-    /// Excludes idle time and assembling the navigator after measurement.
+    /// Excludes idle time and copying the navigator's reports.
     pub fn active_seconds(&self) -> f64 {
         self.session.active_seconds()
     }
@@ -122,11 +122,13 @@ impl CompactSession {
         let mut tree = self.tree.clone();
         tree.spot.max_iterations = m.max_iterations;
         tree.spot.target_exploitability = m.target_exploitability;
-        let result = tree.compact_result(info, physical.physical_nodes, stopped, nodes, cancel);
+        let result = tree
+            .compact_result(info, physical.physical_nodes, stopped, nodes, cancel)
+            .inspect_err(|_| self.session.discard())?;
         if cancel.load(Ordering::Relaxed) {
             self.session.discard();
             return Err("postflop training cancelled".into());
         }
-        Ok(CompactStep::Solved(Box::new(result?)))
+        Ok(CompactStep::Solved(Box::new(result)))
     }
 }
