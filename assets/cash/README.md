@@ -18,6 +18,10 @@ uses the 3 bb bet in `limp-as7d2c-4h-qd`.
 [Study another flop](../../docs/local-tools.md#study-another-flop)
 uses the chart to weight hands on five possible preflop lines. Only the
 two lines and exact flop orders in the index have stored flop results.
+To reuse the sizes on another board, [save a betting plan](../../docs/local-tools.md#save-a-betting-plan)
+in **Advanced sizes**. It leaves the weighted ranges behind. Opening a
+[saved setup](../../docs/local-tools.md#save-a-decision-facing-a-raise)
+replaces Study and starts a new solve with its own board and ranges.
 See [Stock and DCFR+ on Ready cash](../../docs/cash-methods.md) for timings
 on these games.
 
