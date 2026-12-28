@@ -1,5 +1,8 @@
 //! Conditional deal probabilities on the solved starting street.
 
+mod blockers;
+pub use blockers::{BlockerComparison, BlockerGroup, GroupAction, PinnedAction};
+
 use super::{Choice, Decision, Solved};
 use chop_solver::{
     cards::{Card, parse_card},
