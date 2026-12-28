@@ -1,5 +1,5 @@
 use super::{ACTIONS, CLASSES, Chart, Combo, Conditional, Estimate, Outcome, Row};
-use crate::table::sampled::{Decision, Hand, evaluate::Interval};
+use crate::table::sampled::{Coverage, Decision, Hand, evaluate::Interval};
 use chop_solver::{
     cards::{rank, suit},
     equity::combo_cards,
@@ -72,7 +72,7 @@ impl Moment {
 }
 
 #[derive(Default)]
-pub(super) struct Accumulator {
+pub(in crate::table) struct Accumulator {
     row: Row,
     squares: f64,
     supported: f64,
@@ -85,15 +85,30 @@ pub(super) struct Accumulator {
 
 impl Accumulator {
     fn train(&mut self, h: &Hand) {
-        self.row.combos += 1;
-        self.row.trained += usize::from(h.coverage.counterfactual > 0);
+        self.include(h.coverage, 1);
+    }
+
+    // Count deals once for a shared strategy row even if it covers several suits.
+    pub(in crate::table) fn include(&mut self, coverage: Coverage, combos: usize) {
+        self.row.combos += combos;
+        if coverage.counterfactual > 0 {
+            self.row.trained += combos;
+        }
         let c = &mut self.row.training;
-        c.dealt += h.coverage.dealt;
-        c.counterfactual += h.coverage.counterfactual;
-        c.reached += h.coverage.reached;
+        c.dealt += coverage.dealt;
+        c.counterfactual += coverage.counterfactual;
+        c.reached += coverage.reached;
     }
 
     fn add(&mut self, h: &Hand, o: &Outcome) {
+        self.record(&h.strategy, h.coverage.counterfactual == 0, o);
+    }
+
+    pub(in crate::table) fn weight(&self) -> f64 {
+        self.row.weight
+    }
+
+    pub(in crate::table) fn record(&mut self, strategy: &[f64], actor: bool, o: &Outcome) {
         let w = o.weight;
         self.row.dealt += 1;
         if w == 0. {
@@ -103,7 +118,6 @@ impl Accumulator {
         self.row.weight += w;
         let old_squares = self.squares;
         self.squares += w * w;
-        let actor = h.coverage.counterfactual == 0;
         self.prefix += u32::from(o.prefix);
         self.actor += u32::from(actor);
         self.suffix += u32::from(o.suffix);
@@ -112,7 +126,7 @@ impl Accumulator {
         }
         let share = w / self.row.weight;
         let square_share = w * w / self.squares;
-        for (i, p) in h.strategy.iter().enumerate() {
+        for (i, p) in strategy.iter().enumerate() {
             self.mix[i] += share * (p - self.mix[i]);
             for j in 0..=i {
                 let x = if i == j {
@@ -125,7 +139,7 @@ impl Accumulator {
         }
     }
 
-    fn finish(mut self, total: f64, actions: usize) -> Row {
+    pub(in crate::table) fn finish(mut self, total: f64, actions: usize) -> Row {
         let w = self.row.weight;
         if w > 0. {
             let mut values = Vec::with_capacity(actions);

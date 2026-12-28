@@ -8,7 +8,7 @@ mod stats;
 use super::{Action, Coverage, Hand, Plan, Report, STREAM_END, Sampler, Tree, evaluate, plan};
 use crate::table::{MAX_RAISES, MAX_SEATS, MAX_SIZES, Node, deals::sample::Sample};
 use rayon::prelude::*;
-use stats::Accumulator;
+pub(in crate::table) use stats::Accumulator;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const ACTIONS: usize = MAX_SIZES + 3; // fold, passive action, sizes, all-in
@@ -213,12 +213,12 @@ impl Report {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Outcome {
-    hand: usize,
-    weight: f64,
-    prefix: bool,
-    suffix: bool,
-    ticks: [f64; ACTIONS],
+pub(in crate::table) struct Outcome {
+    pub hand: usize,
+    pub weight: f64,
+    pub prefix: bool,
+    pub suffix: bool,
+    pub ticks: [f64; ACTIONS],
 }
 
 struct Walk<'a> {
