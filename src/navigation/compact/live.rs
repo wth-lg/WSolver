@@ -1,5 +1,9 @@
 use super::{CompactInfo, Mode, Progress, Solved, TrainingMethod, Tree};
-use crate::postflop::{Session, SessionStop};
+use crate::postflop::{
+    Session, SessionStop,
+    inspect::{Limits, Position, Revision, Step},
+};
+use std::sync::Arc;
 use std::{
     ops::ControlFlow,
     sync::atomic::{AtomicBool, Ordering},
@@ -16,6 +20,7 @@ pub enum CompactStep {
 /// continue training. Drop it to release the trainer and its worker pool.
 /// Each returned [Solved] is independent and cannot resume training on its own.
 pub struct CompactSession {
+    owner: Arc<()>,
     tree: Tree,
     session: Session,
     regular: Option<Progress>,
@@ -40,6 +45,7 @@ impl Tree {
             cancel,
         )?;
         let live = CompactSession {
+            owner: Arc::new(()),
             tree: self,
             session,
             regular: None,
@@ -55,6 +61,40 @@ impl Tree {
 }
 
 impl CompactSession {
+    /// The current measured policy, including a complete soft pause. A
+    /// deadline can leave an older navigator usable after partial training,
+    /// so closed sessions have no revision. Equal rounds in other sessions
+    /// never match.
+    pub fn revision(&self) -> Option<Revision> {
+        let (_, iterations) = self.session.live_average()?;
+        Some(Revision {
+            owner: self.owner.clone(),
+            iterations,
+        })
+    }
+
+    /// Read a physical line from the same live average without solving or
+    /// charging training time. Use a worker even when training is paused.
+    /// Cancel only this request with `cancel`. Keep the revision and path
+    /// with the reply and discard it if either changes. A zero-reach action
+    /// can be inspected, but only positive-probability deals can be followed.
+    pub fn inspect(
+        &self,
+        revision: &Revision,
+        line: &[Step],
+        limits: Limits,
+        cancel: &AtomicBool,
+    ) -> Result<Position, &'static str> {
+        let (trainer, round) = self
+            .session
+            .live_average()
+            .ok_or("no current live measurement")?;
+        if !Arc::ptr_eq(&self.owner, &revision.owner) || round != revision.iterations() {
+            return Err("stale live revision");
+        }
+        trainer.inspect(line, limits, cancel)
+    }
+
     /// Peak including the trainer and one owned set of report rows. Like
     /// [super::Trainer::estimated_bytes], excludes input, navigation metadata,
     /// builder temporaries, worker stacks and allocator overhead. Release the

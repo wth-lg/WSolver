@@ -15,7 +15,7 @@ pub use layout::Layout;
 pub use train::{
     ChanceWork, CompactEstimate, Continuation, ContinuationAction, ContinuationValues, Measurement,
     Outcome, Preflight, Progress, ReportedOutcome, Selection, Session, SessionStop, Trainer,
-    prizes,
+    inspect, prizes,
 };
 
 /// An action in native column order and its child in [Layout::nodes].
