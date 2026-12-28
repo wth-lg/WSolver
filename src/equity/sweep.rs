@@ -8,6 +8,15 @@ const NONE: u16 = u16::MAX;
 const CARD_SLOTS: usize = 64;
 const SMALL_BAND: usize = 128;
 
+/// One seat's signed changes in a single unit, from that seat's perspective.
+/// A fold has the same value for every compatible opponent. At showdown
+/// `win` means the acting hero wins, including when hero is IP.
+#[derive(Clone, Copy, Debug)]
+pub enum Payoff {
+    Fold(f64),
+    Showdown { win: f64, tie: f64, loss: f64 },
+}
+
 struct Hand {
     cards: [Card; 2],
     row: u16,
@@ -180,13 +189,117 @@ impl Board {
         terminal: Terminal,
         out: &mut [f32],
     ) -> Result<(), &'static str> {
-        if hero > 1 || reach.len() != self.lengths[1 - hero] || out.len() != self.lengths[hero] {
+        self.check(hero, reach, out.len(), terminal.folder.is_none())?;
+        let pay = Pay::new(terminal, hero)?;
+        let (lo, hi) = Self::reach_bounds(reach)?;
+        self.sweep(hero, reach, pay, (lo, hi), out, |v| v as f32);
+        if pay.chip_bound() * f64::from(f32::from_bits(hi)) * reach.len() as f64
+            >= f64::from(f32::MAX)
+            && out.iter().any(|v| !v.is_finite())
+        {
+            return Err("value exceeds f32 range");
+        }
+        Ok(())
+    }
+
+    /// As [Self::values], using the supplied hero payoff instead of chips.
+    /// Combine compatible reach and prices in f64, then round each final row
+    /// once. Reject overflow and nonzero rows rounding to zero. Discard output
+    /// on error. Use [Self::priced_f64] to inspect smaller or larger values.
+    pub fn priced(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        payoff: Payoff,
+        out: &mut [f32],
+    ) -> Result<(), &'static str> {
+        let mut valid = true;
+        self.priced_into(hero, reach, payoff, out, |v| {
+            let x = v as f32;
+            valid &= x.is_finite() && (x != 0. || v == 0.);
+            x
+        })?;
+        if !valid {
+            return Err("priced value outside f32 range");
+        }
+        Ok(())
+    }
+
+    /// Like [Self::priced] with f64 output and the same f32 opponent reach.
+    /// Both routes require finite prices. Each nonzero price must survive
+    /// multiplication by the smallest positive input weight in f64.
+    pub fn priced_f64(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        payoff: Payoff,
+        out: &mut [f64],
+    ) -> Result<(), &'static str> {
+        self.priced_into(hero, reach, payoff, out, |v| v)?;
+        if out.iter().any(|v| !v.is_finite()) {
+            return Err("priced value outside f64 range");
+        }
+        Ok(())
+    }
+
+    fn priced_into<T: Copy>(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        payoff: Payoff,
+        out: &mut [T],
+        cast: impl FnMut(f64) -> T,
+    ) -> Result<(), &'static str> {
+        self.check(
+            hero,
+            reach,
+            out.len(),
+            matches!(payoff, Payoff::Showdown { .. }),
+        )?;
+        let (lo, hi) = Self::reach_bounds(reach)?;
+        let pay = match payoff {
+            Payoff::Fold(v) => Pay {
+                win: v,
+                tie: v,
+                loss: v,
+                fold: Some(v),
+            },
+            Payoff::Showdown { win, tie, loss } => Pay {
+                win,
+                tie,
+                loss,
+                fold: None,
+            },
+        };
+        for price in [pay.win, pay.tie, pay.loss] {
+            if !price.is_finite() {
+                return Err("payoffs must be finite");
+            }
+            if hi != 0 && price != 0. && price * f64::from(f32::from_bits(lo)) == 0. {
+                return Err("payoff times reach underflows f64");
+            }
+        }
+        self.sweep(hero, reach, pay, (lo, hi), out, cast);
+        Ok(())
+    }
+
+    fn check(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        width: usize,
+        showdown: bool,
+    ) -> Result<(), &'static str> {
+        if hero > 1 || reach.len() != self.lengths[1 - hero] || width != self.lengths[hero] {
             return Err("expected a valid seat and one entry per starting hand");
         }
-        if terminal.folder.is_none() && !self.river {
+        if showdown && !self.river {
             return Err("showdown requires five board cards");
         }
-        let pay = Pay::new(terminal, hero)?;
+        Ok(())
+    }
+
+    fn reach_bounds(reach: &[f32]) -> Result<(u32, u32), &'static str> {
         // Both zeros are valid. Any other negative, NaN or infinity sorts
         // above the bit pattern of the largest finite positive weight.
         let mut lo = u32::MAX;
@@ -199,9 +312,21 @@ impl Board {
         if hi > f32::MAX.to_bits() {
             return Err("reach must be finite and nonnegative");
         }
+        Ok((lo, hi))
+    }
+
+    fn sweep<T: Copy>(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        pay: Pay,
+        (lo, hi): (u32, u32),
+        out: &mut [T],
+        mut cast: impl FnMut(f64) -> T,
+    ) {
         if hi == 0 || self.hands[1 - hero].is_empty() {
-            out.fill(0.);
-            return Ok(());
+            out.fill(cast(0.));
+            return;
         }
         // At most 1326 terms: 24 bits per f32 + 11 for additions leave
         // 18 exponent steps for exact inclusion-exclusion in a 53-bit sum.
@@ -213,46 +338,41 @@ impl Board {
             // products can be negative zero (bands add into positive zero).
             let live = &self.hands[hero];
             if single_band && live.len() == out.len() {
-                out.fill(chips as f32);
+                out.fill(cast(chips));
             } else {
-                out.fill(0.);
+                out.fill(cast(0.));
                 if single_band && chips.is_sign_negative() {
                     for h in live {
-                        out[h.row as usize] = -0.;
+                        out[h.row as usize] = cast(-0.);
                     }
                 }
             }
-            return Ok(());
+            return;
         }
         if single_band {
             if out.len() != self.hands[hero].len() {
-                out.fill(0.);
+                out.fill(cast(0.));
             }
-            self.run(hero, reach, pay, |row, value| out[row] = value as f32);
+            self.run(hero, reach, pay, |row, value| out[row] = cast(value));
         } else if reach.len().max(out.len()) <= SMALL_BAND {
             // Short ranges only need to clear 1.5 KiB of scratch per skewed sweep.
-            self.skewed::<SMALL_BAND>(hero, reach, pay, hi >> 23, out);
+            self.skewed::<SMALL_BAND, _>(hero, reach, pay, hi >> 23, out, cast);
         } else {
-            self.skewed::<COMBOS>(hero, reach, pay, hi >> 23, out);
+            self.skewed::<COMBOS, _>(hero, reach, pay, hi >> 23, out, cast);
         }
-        if pay.max_abs() * f64::from(f32::from_bits(hi)) * reach.len() as f64 >= f64::from(f32::MAX)
-            && out.iter().any(|v| !v.is_finite())
-        {
-            return Err("value exceeds f32 range");
-        }
-        Ok(())
     }
 
     #[inline(never)]
-    fn skewed<const N: usize>(
+    fn skewed<const N: usize, T: Copy>(
         &self,
         hero: usize,
         reach: &[f32],
         pay: Pay,
         mut top: u32,
-        out: &mut [f32],
+        out: &mut [T],
+        mut cast: impl FnMut(f64) -> T,
     ) {
-        // Skip empty exponent intervals, combining chip values before the f32 cast.
+        // Skip empty exponent intervals, combining values before output conversion.
         let mut band = Band {
             weights: [0.; N],
             chips: [0.; N],
@@ -277,7 +397,7 @@ impl Board {
             top = next >> 23;
         }
         for (slot, v) in out.iter_mut().zip(&band.chips) {
-            *slot = *v as f32;
+            *slot = cast(*v);
         }
     }
 
@@ -391,7 +511,7 @@ impl Pay {
         })
     }
 
-    fn max_abs(self) -> f64 {
+    fn chip_bound(self) -> f64 {
         self.win.abs().max(-self.loss)
     }
 }
