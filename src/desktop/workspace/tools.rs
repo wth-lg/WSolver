@@ -70,25 +70,17 @@ impl Tools {
             let active = self.active == tool
                 || (tool == Tool::Omaha
                     && matches!(self.active, Tool::OmahaRiver | Tool::OmahaLesson));
-            response
-                .widget_info(|| WidgetInfo::selected(Role::Tab, response.enabled(), active, name));
-            ui.ctx()
-                .accesskit_node_builder(response.id, |n| n.set_selected(active));
+            let color = nav_tab(ui, &response, name, active);
             if response.clicked() && !active {
                 self.select(tool);
                 ui.ctx().request_discard("Switch tools");
             }
-            let fill = if active { rgb(24, 57, 61) } else { PANEL };
-            ui.painter().rect_filled(tab, 9, fill);
-            if response.hovered() || response.has_focus() {
-                outline(ui, tab, 9, MINT);
-            }
             ui.painter().text(
-                tab.center(),
+                tab.center() - vec2(0., 1.),
                 Align2::CENTER_CENTER,
                 name,
                 bold(if compact { 14. } else { 15. }),
-                if active { MINT } else { TEXT },
+                color,
             );
             x = tab.right() + if compact { 4. } else { 6. };
         }
@@ -144,7 +136,11 @@ impl Tools {
 
 // Keep the same three targets and focus IDs when the window changes size.
 fn omaha_mode(ui: &Ui, area: Rect, current: Tool) -> Option<Tool> {
-    let width = (area.width().min(350.) - 30. - 8.) / 3.;
+    let group = area.with_max_x(area.left() + area.width().min(350.));
+    let p = ui.painter();
+    p.rect_filled(group, 10, PANEL);
+    outline(ui, group, 10, rgb(66, 82, 102));
+    let width = (group.width() - 30. - 8.) / 3.;
     let mut left = area.left();
     for (mode, name, extra, hint) in [
         (
@@ -168,26 +164,24 @@ fn omaha_mode(ui: &Ui, area: Rect, current: Tool) -> Option<Tool> {
     ] {
         let r = rect(left, area.top(), width + extra, area.height());
         let selected = mode == current;
-        let b = keyed_button(ui, r, name, None, ("Omaha mode", name));
-        b.widget_info(|| {
-            WidgetInfo::selected(
-                Role::Tab,
-                b.enabled(),
-                selected,
-                format!("Omaha mode, {name}"),
-            )
-        });
-        ui.ctx().accesskit_node_builder(b.id, |n| {
-            n.set_selected(selected);
-            n.set_description(hint);
-        });
-        if selected {
-            ui.painter().rect_filled(
-                r.shrink2(vec2(10., 0.)).with_min_y(r.bottom() - 4.),
-                2,
-                BLUE,
+        let b = hit(ui, r, ("Omaha mode", name));
+        let color = nav_tab(ui, &b, &format!("Omaha mode, {name}"), selected);
+        ui.ctx()
+            .accesskit_node_builder(b.id, |n| n.set_description(hint));
+        if mode != Tool::Omaha {
+            p.vline(
+                left - 2.,
+                r.center().y - 8. ..=r.center().y + 8.,
+                Stroke::new(1., LINE),
             );
         }
+        p.text(
+            r.center() - vec2(0., 1.),
+            Align2::CENTER_CENTER,
+            name,
+            bold(14.),
+            color,
+        );
         if b.clicked() && !selected {
             return Some(mode);
         }
