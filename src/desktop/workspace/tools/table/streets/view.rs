@@ -1,6 +1,6 @@
 use super::{
     Boards, Draw, Explorer, Frame, Holding, Page, Profile, Start, Street, amount, flops,
-    setup::{TARGET, role},
+    setup::{Mode, TARGET, role},
 };
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -55,21 +55,29 @@ impl Explorer {
         }
         let x = r.left();
         let y = r.top();
-        let change_label = match &self.boards {
-            Boards::Rivers(cards) if cards.len() > 1 => Some("Change river"),
-            Boards::Flops(flops) if flops.len() > 1 => Some("Change flop"),
-            _ => None,
-        };
-        if let Some(title) = change_label
-            && self.line.last().unwrap().draw.is_some()
-        {
+        let change = self
+            .line
+            .iter()
+            .enumerate()
+            .rev()
+            .skip(1)
+            .find_map(|(i, frame)| {
+                let label = match (&self.boards, &frame.page) {
+                    (Boards::Rivers(cards), Page::Draw(_)) if cards.len() > 1 => "Change river",
+                    (Boards::Selected(prefixes), Page::Deal(choices)) if choices.len() > 1 => {
+                        match prefixes[choices[0].index].key.len() {
+                            3 => "Change flop",
+                            4 => "Change turn",
+                            _ => "Change river",
+                        }
+                    }
+                    _ => return None,
+                };
+                Some((i, label))
+            });
+        if let Some((draw, title)) = change {
             let change = rect(left.center().x - 62., left.top() + 14., 124., 34.);
             if button(ui, change, title, None) {
-                let draw = self
-                    .line
-                    .iter()
-                    .rposition(|f| matches!(f.page, Page::Draw(_) | Page::Flops(_)))
-                    .unwrap();
                 self.line.truncate(draw + 1);
                 ui.ctx().request_discard("Return to the draw");
                 return;
@@ -127,11 +135,11 @@ impl Explorer {
                     matches!(self.profile, Profile::Prizes(_)),
                 )
             }
-            Page::Flops(chances) => {
-                let Boards::Flops(flops) = &self.boards else {
+            Page::Deal(chances) => {
+                let Boards::Selected(prefixes) = &self.boards else {
                     unreachable!()
                 };
-                choose_flop(ui, r, flops, chances)
+                choose_board(ui, r, prefixes, chances)
             }
             Page::Draw(draws) => {
                 heading(
@@ -172,7 +180,7 @@ impl Explorer {
                     r.with_min_y(y + 92.),
                     if fold {
                         "Everyone else folded. Uncalled chips return to the bettor. The remaining player takes the pot."
-                    } else if f.draw.is_none() || matches!(self.boards, Boards::Flops(_)) {
+                    } else if node.board_len() < 5 {
                         "No more betting. Final stacks average over the remaining compatible boards and hands. Only live hands can win."
                     } else {
                         "Final stacks average the deals that fit this line. Tied winners split each pot. The first winner left of the button gets the first odd chip."
@@ -181,7 +189,7 @@ impl Explorer {
                 );
                 if let Some((seat, chips)) = *uncalled
                     && (matches!(self.start, Start::Turn { .. })
-                        || matches!(self.boards, Boards::Flops(_)))
+                        || matches!(self.boards, Boards::Selected(_)))
                 {
                     label(
                         ui,
@@ -292,14 +300,22 @@ impl Explorer {
         let turn = matches!(self.start, Start::Turn { .. });
         let x = r.left();
         let y = r.top();
-        let draw = matches!(page, Page::Draw(_) | Page::Flops(_));
-        let street = match n.board_len() {
-            0 => "Preflop",
-            3 if draw => "Flop draw",
-            3 => "Flop",
-            4 => "Turn",
-            _ if draw => "River draw",
-            _ => "River",
+        let draw = matches!(page, Page::Draw(_) | Page::Deal(_));
+        let street = match (&self.boards, page) {
+            (Boards::Selected(prefixes), Page::Deal(choices)) => {
+                match prefixes[choices[0].index].key.len() {
+                    3 => "Flop draw",
+                    4 => "Turn draw",
+                    _ => "River draw",
+                }
+            }
+            _ => match n.board_len() {
+                0 => "Preflop",
+                3 => "Flop",
+                4 => "Turn",
+                _ if draw => "River draw",
+                _ => "River",
+            },
         };
         heading(ui, pos2(x, y + 13.), street, 22., TEXT);
         right(
@@ -313,10 +329,15 @@ impl Explorer {
         let felt = rect(x, y + 43., r.width(), 118. + extra * 0.36);
         ui.painter().rect_filled(felt, 12, rgb(18, 57, 58));
         let (visible, river): (&[super::Card], _) = match &self.boards {
-            Boards::Flops(flops) => (
-                selected.map_or(&[][..], |i| flops[i].cards.as_slice()),
-                None,
-            ),
+            Boards::Selected(prefixes) => {
+                let visible = selected.map_or(&[][..], |i| prefixes[i].cards.as_slice());
+                if !visible.is_empty() {
+                    readout(ui, felt, "public board", || {
+                        format!("Board, {}", card_names(visible))
+                    });
+                }
+                (visible, visible.get(4).copied())
+            }
             Boards::Rivers(rivers) => (
                 &self.deals[0].board(Street::Turn)[..n.board_len().min(4)],
                 selected.map(|i| rivers[i].0),
@@ -343,9 +364,9 @@ impl Explorer {
         let top = felt.bottom() + 27.;
         let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), top + h);
         label(ui, at(0., 0.), "Seat", 14., MUTED);
-        let cumulative = turn || matches!(self.boards, Boards::Flops(_));
+        let cumulative = turn || matches!(self.boards, Boards::Selected(_));
         let (paid, remaining) = match &self.boards {
-            Boards::Flops(_) => (0.37, 0.45),
+            Boards::Selected(_) => (0.37, 0.45),
             Boards::Rivers(_) if turn => (0.37, 0.47),
             Boards::Rivers(_) => (0.32, 0.42),
         };
@@ -460,12 +481,12 @@ impl Explorer {
                     .map(|p| p.trim())
                     .collect::<Vec<_>>()
                     .join(" / ");
-                if draft.several {
+                if draft.mode == Mode::Flops {
                     format!("Target {TARGET} · Payouts {ladder} · No bets after flop")
                 } else {
                     format!("Target {TARGET} · Payouts  {ladder}")
                 }
-            } else if matches!(self.boards, Boards::Flops(_)) {
+            } else if matches!(&self.start, Start::Blinds(draft) if draft.mode == Mode::Flops) {
                 format!("Target {TARGET} chips   ·   Turn and river checked through")
             } else if turn {
                 let goal = if self.profile.report().stopped == super::Stop::Iterations {
@@ -731,7 +752,17 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
             ("Reading the odds", "Hand + line includes earlier moves since the turn. Viewing a hand changes no odds. Every action updates river chances across all hands, including folded blockers.".into()),
             ("Net chips and gain", "Action EV counts from before posts, assuming average play after the action. Gain measures a best response from the turn only. The target uses the mean over all seats.".into()),
         ],
-        Start::Blinds(draft) if draft.several => [
+        Start::Blinds(draft) if draft.mode == Mode::Paths => {
+            let [raise, flop, turn, river] = draft.sizes.each_ref().map(|s| s.trim());
+            let before = if raise == "0" { "No raises.".to_owned() } else { format!("Raise to {raise}.") };
+            [
+                ("Play from the blinds", format!("Stacks {stacks}. Blinds 1 / 2. {before} One bet per street. Flop {flop}, turn {turn}, river {river}. A zero checks that street through.")),
+                ("Only selected paths", "Each weight covers a whole path. Paths with the same board so far share a decision. The next card stays hidden until you deal it.".into()),
+                ("Compare the odds", "Before play uses the board so far. After actions also counts how likely each hand was to play this line. Folded hands still block cards.".into()),
+                ("Value from the start", "Net EV counts from before the blinds. ICM prices this table alone. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
+            ]
+        },
+        Start::Blinds(draft) if draft.mode == Mode::Flops => [
             ("Play from the blinds", format!("Stacks {stacks}. Blinds 1 / 2. One raise to {}, one flop bet of {}. Zero turns a size off. All legal turns and rivers run out without betting.",draft.sizes[0].trim(), draft.sizes[1].trim())),
             ("Why these flops matter", "Only your listed flops can come. This can change preflop choices. Deals with identical hands, visible cards and finish order train together.".into()),
             ("Compare the odds", "Earlier actions change which hands are likely. Even folded cards can block a flop. Inspecting a hand never changes the odds.".into()),
@@ -789,21 +820,28 @@ fn blinds_guide(draft: &super::Draft, stacks: &str) -> [(&'static str, String); 
     ]
 }
 
-fn choose_flop(
+fn choose_board(
     ui: &Ui,
     r: Rect,
-    flops: &[flops::Flop],
+    prefixes: &[flops::Prefix],
     chances: &[flops::Chance],
 ) -> Option<usize> {
     let x = r.left();
     let y = r.top();
-    heading(ui, pos2(x, y + 16.), "Choose the flop", 22., TEXT);
+    let street = prefixes[chances[0].index].street().to_lowercase();
+    heading(
+        ui,
+        pos2(x, y + 16.),
+        format!("Choose the {street}"),
+        22.,
+        TEXT,
+    );
     let reached = chances.iter().any(|c| c.available);
     paragraph(
         ui,
         r.with_min_y(y + 78.),
         if reached {
-            "Compare the starting chances with this line. Actions change which hands are likely. Folded cards still block flops."
+            "Both columns use the board so far. Actions change which hands are likely. Folded cards still block the draw."
         } else {
             "This line has zero reach. Go back and try another action."
         },
@@ -811,19 +849,32 @@ fn choose_flop(
     );
     let before = r.right() - 132.;
     let now = r.right() - 14.;
-    label(ui, pos2(x + 12., y + 138.), "Selected flop", 14., MUTED);
+    label(
+        ui,
+        pos2(x + 12., y + 138.),
+        format!("Selected {street}"),
+        14.,
+        MUTED,
+    );
     right(ui, pos2(before, y + 138.), "Before play", 14., MUTED);
     right(ui, pos2(now, y + 138.), "After actions", 14., MUTED);
     let step = ((r.height() - 237.) / 3.).clamp(66., 84.);
-    for (i, (flop, chance)) in flops.iter().zip(chances).enumerate() {
+    for (i, chance) in chances.iter().enumerate() {
+        let prefix = &prefixes[chance.index];
         let tile = rect(x, y + 154. + i as f32 * step, r.width(), step - 6.);
         let cy = tile.center().y;
         ui.painter().rect_filled(tile, 8, WELL);
         label(ui, pos2(x + 12., cy), i + 1, 14., MUTED);
-        for (j, &c) in flop.cards.iter().enumerate() {
+        for (j, &c) in prefix.dealt().iter().enumerate() {
             card(ui, rect(x + 36. + j as f32 * 40., cy - 23., 34., 46.), c);
         }
-        label(ui, pos2(x + 162., cy), &flop.name, 14., TEXT);
+        label(
+            ui,
+            pos2(x + 42. + 40. * prefix.dealt().len() as f32, cy),
+            &prefix.name,
+            14.,
+            TEXT,
+        );
         right(ui, pos2(before, cy), &chance.before, 15., TEXT);
         right(
             ui,
@@ -833,12 +884,17 @@ fn choose_flop(
             if chance.available { MINT } else { MUTED },
         );
         if chance.available {
-            let click = hit(ui, tile, ("flop", i));
+            let click = hit(ui, tile, ("public draw", chance.index));
             click.widget_info(|| {
                 WidgetInfo::labeled(
                     Role::Button,
                     true,
-                    format!("{} now {}", flop.name, chance.now),
+                    format!(
+                        "{street}, {}, before play {}, now {}",
+                        card_names(prefix.dealt()),
+                        chance.before,
+                        chance.now
+                    ),
                 )
             });
             if click.hovered() || click.has_focus() {
@@ -852,7 +908,7 @@ fn choose_flop(
     paragraph(
         ui,
         r.with_min_y(r.bottom() - 72.),
-        "Click a flop or press its number. Only flops with a positive chance are available. Inspecting a hand leaves the odds unchanged.",
+        "Click a row or press its number. Only positive chances can be dealt. Inspecting a hand leaves the odds unchanged.",
         BLUE,
     );
     None
