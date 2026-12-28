@@ -1,5 +1,5 @@
 //! Keep the full source so clearing filters and duplicate ownership survive a restart.
-use super::super::{Record, Source, Table, annotations::*, filter, history};
+use super::super::{Record, Source, Table, annotations::*, filter};
 use super::recovery::Recovery;
 use crate::desktop::store;
 use serde::{Deserialize, Serialize};
@@ -13,10 +13,28 @@ pub(super) struct Snapshot {
     pub name: String,
     pub count: usize,
     pub(super) source: String,
+    // Existing copies are English. OHH binds every position, including duplicates,
+    // before restoring the view and its index-based annotations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ohh_v1: Option<Vec<Option<[String; 3]>>>,
     tags: Vec<(String, String)>,
     marks: Vec<Row>,
     // Earlier copies contain only the source, tags and notes.
     view: Option<filter::View>,
+}
+
+fn origins(records: &[Record]) -> Vec<Option<[String; 3]>> {
+    records
+        .iter()
+        .map(|r| {
+            let o = &r.ohh.as_ref()?.origin;
+            Some([
+                o.network_name.clone(),
+                o.site_name.clone(),
+                o.game_number.clone(),
+            ])
+        })
+        .collect()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -74,6 +92,7 @@ impl Snapshot {
             name: name.into(),
             count: table.hands.len(),
             source: table.text.clone(),
+            ohh_v1: (table.source == Source::Ohh).then(|| origins(&table.hands)),
             tags,
             marks,
             view: Some(filter::View::capture(table)),
@@ -97,15 +116,33 @@ impl Snapshot {
             || super::record_count(self.count),
             |v| v.summary(self.count),
         );
+        let detail = if self.ohh_v1.is_some() {
+            format!("OHH   ·   {detail}")
+        } else {
+            detail
+        };
         (self.name, detail)
     }
 
     pub fn restore(self, table: &mut Table) -> Result<Option<Box<Recovery>>, &'static str> {
-        let records = history::replay(&self.source);
+        let source = if self.ohh_v1.is_some() {
+            Source::Ohh
+        } else {
+            Source::Imported
+        };
+        let records = source.records(&self.source);
+        if let Some(expected) = &self.ohh_v1
+            && (!records.iter().any(|r| r.review.is_some()) || *expected != origins(&records))
+        {
+            return Err(INVALID);
+        }
         let Ok((filter, selected)) = self.validate(&records) else {
+            if source == Source::Ohh {
+                return Err(INVALID);
+            }
             return Recovery::prepare(&self, records).map(Some);
         };
-        table.install(Source::Imported, self.source, records, filter);
+        table.install(source, self.source, records, filter);
         if let Some(hit) = selected {
             table.select(hit);
         }

@@ -168,9 +168,12 @@ pub(super) struct Filter {
     pub reset_scroll: bool,
 }
 
-// Match batch grading's numeric identity while keeping every source row.
-pub(super) fn number(r: &Record) -> Option<&str> {
-    r.id.as_deref().map(|id| id.trim_start_matches('0'))
+// English duplicate search also includes rejected rows with a readable header.
+fn identity(r: &Record) -> Option<history::Identity<'_>> {
+    r.identity().or_else(|| {
+        r.id.as_deref()
+            .map(|id| history::Identity::English(id.trim_start_matches('0')))
+    })
 }
 
 impl Filter {
@@ -186,7 +189,7 @@ impl Filter {
     pub fn reindex(&mut self, records: &[Record]) {
         let mut counts = HashMap::new();
         for (i, record) in records.iter().enumerate() {
-            if let Some(id) = number(record) {
+            if let Some(id) = identity(record) {
                 let (count, first) = counts.entry(id).or_insert((0, None));
                 *count += 1;
                 if record.review.is_some() {
@@ -198,7 +201,7 @@ impl Filter {
             .iter()
             .enumerate()
             .map(|(i, r)| {
-                let (count, first) = number(r).map(|id| counts[id]).unwrap_or_default();
+                let (count, first) = identity(r).map(|id| counts[&id]).unwrap_or_default();
                 let mut key = Key::new(r, count > 1);
                 key.repeated = first.is_some_and(|n| i > n) && r.review.is_some();
                 key
@@ -276,6 +279,14 @@ impl Filter {
                     .id
                     .as_ref()
                     .is_some_and(|id| !id_query.is_empty() && id.contains(&id_query))
+                && !record.ohh.as_ref().is_some_and(|source| {
+                    let o = &source.origin;
+                    let term = query.strip_prefix('#').unwrap_or(&query);
+                    !term.is_empty()
+                        && [&o.game_number, &o.site_name, &o.network_name]
+                            .iter()
+                            .any(|field| field.to_lowercase().contains(term))
+                })
                 && !key.table.contains(&query)
                 && !key.holding.split_ascii_whitespace().any(|s| s == cards)
             {
