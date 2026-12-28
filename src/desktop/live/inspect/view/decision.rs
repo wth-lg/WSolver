@@ -339,15 +339,25 @@ fn hands(ui: &mut Ui, r: Rect, d: &Decision, selected: usize, reveal: bool) -> O
     let visible = ((r.height() - 30. + gap) / step).floor().max(1.) as usize;
     let bounds = r.with_max_y(r.top() + visible as f32 * step - gap);
     let mut list = child(ui, bounds, "holdings");
-    // Each range has its own scroll bounds. Asking for an offset past the
-    // last page triggers kinetic scrolling away from the restored selection.
-    let mut scroll = ScrollArea::vertical().id_salt((d.player, count));
-    if reveal {
-        let first = selected
+    // Keep scroll bounds per range and page size. Using the previous height’s
+    // limit triggers kinetic scrolling away from the restored selection.
+    let mut scroll = ScrollArea::vertical().id_salt((d.player, count, visible));
+    // A shorter viewport can hide the active row. Prefer keyboard focus
+    // during a resize, and the requested selection after navigation.
+    let page = list.scope_id().with("hand page");
+    let resized = ui
+        .data(|data| data.get_temp::<(usize, usize)>(page))
+        .filter(|&(rows, _)| rows != visible);
+    if let Some(anchor) = reveal
+        .then_some(selected)
+        .or_else(|| resized.map(|(_, i)| i))
+    {
+        let first = anchor
             .saturating_sub(visible / 2)
             .min(count.saturating_sub(visible));
         scroll = scroll.vertical_scroll_offset(first as f32 * step);
     }
+    let mut anchor = selected;
     scroll.show_rows(&mut list, ROW, count, |ui, visible| {
         for i in visible {
             let (hand, _) = d.hands().nth(i).unwrap();
@@ -373,6 +383,7 @@ fn hands(ui: &mut Ui, r: Rect, d: &Decision, selected: usize, reveal: bool) -> O
                     .rect_filled(b, 6, if active { rgb(29, 82, 80) } else { LINE });
             }
             if response.has_focus() {
+                anchor = i;
                 outline(ui, b, 6, TEXT);
                 if response.gained_focus() && !ui.clip_rect().contains_rect(b) {
                     response.scroll_to_me(Some(Align::Center));
@@ -387,6 +398,7 @@ fn hands(ui: &mut Ui, r: Rect, d: &Decision, selected: usize, reveal: bool) -> O
             }
         }
     });
+    ui.data_mut(|data| data.insert_temp(page, (visible, anchor)));
     if count < 2 {
         return None;
     }
