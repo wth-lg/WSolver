@@ -178,6 +178,26 @@ figures with the **Call 12** row to see how often each hand calls and
 what it earns on average. Equity counts half of each tie and assumes
 no more betting. When bets remain, use action EV to compare choices.
 
+### Preview a class
+
+Follow [Catch a bluff](../README.md#mac-quick-start) through **Solve in Study**.
+Stay at **OOP Bet 10**.
+Choose **What if? → Class → Fold only → Preview mix**. Tab to each
+control and press **Space** or **Return**. All six pairs of queens
+now fold. Read **Gain from adapting** in the **Draft** column.
+
+- **Per starting river deal**, the bettor earns +7.5002 bb keeping
+  the same strategy. Betting every time earns +10.0000 bb against
+  the new folds. The best reply gains **+2.4998 bb**.
+- **Show this line** counts only deals that reached the bet and
+  fixes earlier play. The bettor can’t change anything after the fold,
+  so both strategies earn +10.0000 bb here. The gain is **zero**.
+
+**Show river start** switches back. On a starting river you can preview
+a **Hand**, **Class** or **Range**. The preview keeps the rest of your
+play fixed. [Solve with lock](#remove-the-bluffs) trains both sides
+again under the rule. **Esc** returns to the original Study.
+
 ### Try a different move
 
 1. Follow [Catch a bluff](../README.md#mac-quick-start) through **Solve in
@@ -328,11 +348,11 @@ again later, choose **History → Details**. **Back to history** leads to
    **Solve in Study**. On **OOP Bet 10**, choose **Save spot**.
    Name it `Queens river`, tick
    **Include solved results** and choose **Save solution**.
-2. Even after restarting, **Home → Browse drills → Saved solution drills**
-   opens the list. Find `Queens river` and choose **Drill here**. You face
-   the saved 10 bb bet in position. Each of five questions draws from
-   the six possible pairs of queens, weighted by how often they reach
-   this decision. Hands can repeat.
+2. In **Library → Saved solutions**, choose **Pin for practice** beside
+   `Queens river`. After restarting, choose **Home → Practice 5 questions**.
+   You face the saved 10 bb bet in position. Each question draws from the
+   six pairs of queens, weighted by how often they reach this decision.
+   Hands can repeat. **Study practice** uses your current Study.
 3. Press **2** for **Call 10**. Once you answer, compare the two action
    values. **Close** means the choices are within 0.01 bb here.
    Use **Next question**, then **See results** after the fifth answer.
@@ -343,8 +363,11 @@ again later, choose **History → Details**. **Back to history** leads to
    Press **Esc** to close History. Choosing **Study** ends this practice
    session and returns to your unchanged work.
 
-To load that exact decision into Study instead, choose **Home → Open saved
-work → Saved solutions** and **Reopen** beside `Queens river`.
+**Unpin** removes the shortcut. Use **Replace pin** on another local
+solution to switch. If the file changed or disappeared, choose a new pin.
+**Home → Browse drills → Saved solution drills** also opens the list.
+Choose **Drill here** to practice or **Reopen** to load a local solve
+into Study.
 
 ### Save a drill preset
 
@@ -605,11 +628,30 @@ The batch has a 60-second budget. Native’s **Stop after board** lets
 the active solve finish. Compact’s **Stop comparison** can interrupt it.
 Finished boards stay available.
 
-**Open** replaces Study and solves the selected board and line again.
-**Edit picks** discards the results. **Copy Study** keeps your picks
+In the board list, **Open** replaces Study and solves that flop.
+**Edit picks** discards comparison results. **Copy Study** keeps your picks
 and uses your flop setup, including Compact method and suit preference.
 Check **Details** for the request and each Compact row for **Shared suits**
 or **No sharing**. Sharing requires symmetry on that board.
+
+### Inspect one flop
+
+1. In the [Shove example](#browse-flops) at **OOP All-in 10**, choose
+   **Inspect** on `2c 3d 4h`. Or press **I** to focus the first board,
+   **Tab** to move and **Return** to inspect. IP has paid 0 bb and
+   needs 10 more to call into 20. **Range EV** counts from flop start.
+   On a raised line, subtract what you paid on this street. A bet of
+   6 followed by a raise to 13.26 leaves 7.26 bb to call.
+2. **Chance × reach** is the share of all deals with both this flop and
+   this shove. Divide **0.0023415%** by **0.0035017%** across all complete
+   flops here. This board supplies about **66.87%** of the weighted mix.
+3. Choose **Edit & re-solve…**. Change **Starting stack** to `12` bb and
+   choose **Check change**. A 10 bb bet is no longer all-in. **Cancel**
+   keeps Study intact. **Solve from flop start** replaces Study with a
+   fresh solve of the edited copy. The comparison stays unchanged.
+
+For the original setup, **Open in Study** solves the board again at the
+selected line. **Esc** returns from inspection to the report.
 
 ### Practice a flop line
 
@@ -1190,6 +1232,8 @@ stay behind. Anyone with the unencrypted copy can read the board, both
 ranges, sizes, solve settings, saved line and strategy. Check those
 details and the folder’s sync settings before sharing.
 
+### Keep a shared decision
+
 To preview a copy, choose **Library → Saved solutions → Review file…**,
 select one local `.wsol` export and click **Review**. Use plain ASCII names
 and setup text. Review accepts up to 64 KiB of setup, 8 MiB of results
@@ -1197,6 +1241,15 @@ and 8 Native threads. File links and large trees can be refused.
 Check the saved decision and any action frequencies. WSolver checks the
 file’s structure only. It can’t verify the results or sender. **Back** or
 **Esc** returns without adding a solution to Library.
+
+To keep the reviewed result, edit **Library name** and choose **Add to
+Library**. If the setup, decision and report already match a saved copy,
+WSolver points you to it. Pick a new name if another study uses yours.
+
+The copy keeps its **From file** label after restart. Choose **Review**
+to inspect it or **Drill here** for five questions using the supplied
+strategy. This private drill leaves Study, scores and Practice history
+unchanged. Only local solves can be pinned to Home.
 
 ## Set up a different spot
 
@@ -1671,6 +1724,24 @@ big blind). Set one preflop raise total and one bet per later street.
 Sizes above the stack are skipped. Allow 1–512 rounds. If the game exceeds
 5,000 nodes, set a size to `0` to remove that raise or bet.
 
+### Call your last chip
+
+1. Choose **Tools → Table → All streets → Six-seat lesson**. The small
+   blind holds `As Ad` and has paid 2 chips including the blind. The
+   flop bet is 2, but you have just 1 left. Press **2** to call all-in
+   or **1** to fold.
+2. Compare **+7.200 chips** for calling with **−2.000** for folding.
+   That’s a **9.2-chip** difference. Both values count from before the
+   blinds and already include what you paid. Calling contests the
+   17-chip main pot. Only other players can win the 4-chip side pot.
+3. Press **Esc**, then choose **How it works** to see the selected
+   hands, boards and moves. Even the folded hand can block a river card.
+
+This lesson starts on a deliberately rare line. The values average only
+deals reaching it in this setup. Percentages show how often the model
+plays each move. A small average gain across the game gives little
+assurance about one rare decision.
+
 ### Follow a side pot
 
 1. Choose **Tools → Table → All streets → Edit game → Six seats → Solve game**.
@@ -1720,6 +1791,23 @@ Try **Back to hand → Heads-up → Evaluate** for the two-seat example.
 Preflop training assumes no rake and no later bets. It allows 4,096
 tree nodes and 20 million tries. Fit and test together allow another
 20 million. Large trees can hit work or memory limits earlier.
+
+### Read a six-seat chart
+
+In **Tools → Table → Wide ranges**, choose **Six seats**. Once trained,
+open **Chart** (C) and select **AA**. Keep **All 6** selected.
+
+- **Mix** shows how often Seat 1 raises to 5 chips with aces, **99.36%**
+  here. **Trained** shows all six pairs had training data.
+- **Reached** counts 332 fresh deals with aces among 74,366 accepted
+  deals. **Effective** can be smaller later when earlier moves give
+  those deals unequal weights.
+- On those deals, raising then following trained play earns an estimated
+  **3.827 bb** more than folding. **Net bb** starts before the
+  blinds. **Paired SE** of 0.183 bb measures sampling uncertainty in
+  the difference and excludes training error.
+
+Choose **Next** to inspect one exact pair. **Esc** returns to the hand.
 
 ### Compare two rivers
 
@@ -2557,8 +2645,23 @@ pool. This path also runs under the desktop’s background solve.
 On a solved starting river, Rust callers can use `Solved::river_response`
 to inspect both seats and `Solved::preview_river` to replace the mixes of
 several exact hands at one decision. Both evaluate the stored strategy
-within its tree and locks. The [desktop preview](#try-a-different-move)
-changes one hand at a time.
+within its tree and locks. In Study, [preview a class](#preview-a-class)
+or [try a different move with one hand](#try-a-different-move).
+
+### Price a live river hand
+
+The Rust-only `CompactSession::price_river` reads one river decision
+from a measured, live Compact chip solve without rake. Pass the current
+revision, exact actions and dealt cards from `inspect`, acting seat,
+two cards, limits and cancellation flag. It uses the same solve through
+the river, even when training began on the flop.
+
+Each move includes its frequency and extra payment. Net chips count
+from the start of the solve. Compare average play with best later play
+against the same fixed opponent. Each loss uses the best move in its
+own column. With zero reach for your hand the values are hypothetical.
+With no compatible opponent they’re absent. A saved report has no live
+trainer.
 
 ### Compare river training schedules
 
