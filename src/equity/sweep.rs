@@ -8,9 +8,12 @@ const NONE: u16 = u16::MAX;
 const CARD_SLOTS: usize = 64;
 const SMALL_BAND: usize = 128;
 
-/// One seat's signed changes in a single unit, from that seat's perspective.
-/// A fold has the same value for every compatible opponent. At showdown
-/// `win` means the acting hero wins, including when hero is IP.
+/// Signed changes for the seat passed to [Board::priced]. A fold has the
+/// same value for every compatible opponent. Showdown is hero-relative.
+///
+/// For [tournament prices](crate::icm::postflop::holdem::Cache), read
+/// `[hero].change` from each outcome. Use Greater, Equal, Less for OOP's
+/// win, tie and loss. For IP use Less, Equal, Greater and IP's own changes.
 #[derive(Clone, Copy, Debug)]
 pub enum Payoff {
     Fold(f64),
@@ -202,7 +205,8 @@ impl Board {
         Ok(())
     }
 
-    /// As [Self::values], using the supplied hero payoff instead of chips.
+    /// Write unnormalized counterfactual values in the units of `payoff`.
+    /// Reach and output follow [Self::values] in starting-hand order.
     /// Combine compatible reach and prices in f64, then round each final row
     /// once. Reject overflow and nonzero rows rounding to zero. Discard output
     /// on error. Use [Self::priced_f64] to inspect smaller or larger values.
@@ -331,17 +335,17 @@ impl Board {
         // At most 1326 terms: 24 bits per f32 + 11 for additions leave
         // 18 exponent steps for exact inclusion-exclusion in a 53-bit sum.
         let single_band = (hi >> 23) - (lo >> 23) <= 18;
-        if let Some(chips) = pay.fold
-            && chips == 0.
+        if let Some(value) = pay.fold
+            && value == 0.
         {
             // A zero payoff needs no blocker sums. Only live, single-band
             // products can be negative zero (bands add into positive zero).
             let live = &self.hands[hero];
             if single_band && live.len() == out.len() {
-                out.fill(cast(chips));
+                out.fill(cast(value));
             } else {
                 out.fill(cast(0.));
-                if single_band && chips.is_sign_negative() {
+                if single_band && value.is_sign_negative() {
                     for h in live {
                         out[h.row as usize] = cast(-0.);
                     }
@@ -350,16 +354,29 @@ impl Board {
             return;
         }
         if single_band {
-            if out.len() != self.hands[hero].len() {
-                out.fill(cast(0.));
-            }
-            self.run(hero, reach, pay, |row, value| out[row] = cast(value));
+            self.single_band(hero, reach, pay, out, cast);
         } else if reach.len().max(out.len()) <= SMALL_BAND {
             // Short ranges only need to clear 1.5 KiB of scratch per skewed sweep.
             self.skewed::<SMALL_BAND, _>(hero, reach, pay, hi >> 23, out, cast);
         } else {
             self.skewed::<COMBOS, _>(hero, reach, pay, hi >> 23, out, cast);
         }
+    }
+
+    // Keep each band path's stack buffers out of the dispatcher's frame.
+    #[inline(never)]
+    fn single_band<T: Copy>(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        pay: Pay,
+        out: &mut [T],
+        mut cast: impl FnMut(f64) -> T,
+    ) {
+        if out.len() != self.hands[hero].len() {
+            out.fill(cast(0.));
+        }
+        self.run(hero, reach, pay, |row, value| out[row] = cast(value));
     }
 
     #[inline(never)]
@@ -375,7 +392,7 @@ impl Board {
         // Skip empty exponent intervals, combining values before output conversion.
         let mut band = Band {
             weights: [0.; N],
-            chips: [0.; N],
+            values: [0.; N],
         };
         loop {
             let mut next = 0;
@@ -389,14 +406,14 @@ impl Board {
                 next = next.max(if bits < low { bits } else { 0 });
             }
             self.run(hero, &band.weights[..reach.len()], pay, |i, v| {
-                band.chips[i] += v
+                band.values[i] += v
             });
             if next == 0 {
                 break;
             }
             top = next >> 23;
         }
-        for (slot, v) in out.iter_mut().zip(&band.chips) {
+        for (slot, v) in out.iter_mut().zip(&band.values) {
             *slot = cast(*v);
         }
     }
@@ -411,11 +428,11 @@ impl Board {
         } else {
             0.
         };
-        if let Some(chips) = pay.fold {
+        if let Some(value) = pay.fold {
             for h in us {
                 emit(
                     h.row as usize,
-                    chips * all.available(total, h, h.twin_mass(reach)),
+                    value * all.available(total, h, h.twin_mass(reach)),
                 );
             }
             return;
@@ -473,7 +490,7 @@ impl Board {
 
 struct Band<const N: usize> {
     weights: [f32; N],
-    chips: [f64; N],
+    values: [f64; N],
 }
 
 #[derive(Clone, Copy)]
