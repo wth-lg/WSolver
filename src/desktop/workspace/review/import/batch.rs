@@ -72,7 +72,11 @@ impl Block<'_> {
             history::ohh::compare((self.record, self.file), (other.record, other.file))
                 == Some(history::ohh::Duplicate::Repeat)
         } else {
-            contents(self.text).eq(contents(other.text))
+            let separator = match self.record.identity() {
+                Some(history::Identity::Acr(_)) => " - ",
+                _ => ": ",
+            };
+            contents(self.text, separator).eq(contents(other.text, separator))
         }
     }
 }
@@ -117,10 +121,9 @@ fn blocks<'a>(
 }
 
 // IDs already match. Compare the rest of the header and every nonblank line.
-fn contents(text: &str) -> impl Iterator<Item = &str> {
-    text.split_once(": ")
-        .unwrap()
-        .1
+fn contents<'a>(text: &'a str, separator: &str) -> impl Iterator<Item = &'a str> {
+    text.split_once(separator)
+        .map_or(text, |(_, rest)| rest)
         .lines()
         .map(|line| line.trim().trim_start_matches('\u{feff}'))
         .filter(|line| !line.is_empty())
@@ -137,6 +140,7 @@ pub(super) struct Counts {
 pub(super) struct Preview {
     pub source: Source,
     pub rejection: Option<String>,
+    pub acr: usize,
     pub files: Vec<Counts>,
     pub total: Counts,
     pub add: Option<Result<List, &'static str>>,
@@ -194,7 +198,11 @@ impl Preview {
             total.rejected += counts.rejected;
             files.push(counts);
         }
-        let rejection = if source == Source::Ohh && replacement.is_empty() {
+        let acr = first
+            .iter()
+            .filter(|id| matches!(id, history::Identity::Acr(_)))
+            .count();
+        let rejection = if replacement.is_empty() {
             inputs
                 .first()
                 .and_then(|list| list.records.first())
@@ -228,6 +236,7 @@ impl Preview {
             Self {
                 source,
                 rejection,
+                acr,
                 files,
                 total,
                 add,
