@@ -1,6 +1,8 @@
 mod estimate;
 mod forced;
+pub mod prizes;
 mod report;
+mod restrict;
 mod session;
 mod walk;
 
@@ -19,7 +21,11 @@ use super::{
 };
 use crate::{
     Spot, Stop,
-    equity::{runouts::Runouts, sweep::Board},
+    equity::{
+        runouts::Runouts,
+        sweep::{Board, Payoff},
+    },
+    navigation::restrict::Cuts,
     river::Rake,
 };
 use chop_solver::{
@@ -102,6 +108,7 @@ pub struct Trainer {
     sharing: Option<Plan>,
     runouts: Tables,
     rake: Rake,
+    prices: Vec<[Payoff; 2]>,
     // Original weights until the optional snapshots are initialized,
     // then normalized in place for the traversal.
     initial: [Vec<f32>; 2],
@@ -136,7 +143,17 @@ pub struct Preflight {
     plans: usize,
 }
 
+struct Values {
+    iterations: u32,
+    seconds: f64,
+    ev: [f64; 2],
+    best_response_ev: [f64; 2],
+    gain: [f64; 2],
+    expected_rake: f64,
+}
+
 struct Sizing {
+    prepared_bytes: usize,
     root: usize,
     scratch: usize,
     parallel: bool,
@@ -170,15 +187,15 @@ impl Preflight {
         let payload = sharing
             .as_ref()
             .map_or(size.payload_bytes, Plan::payload_bytes);
+        let prepared_bytes = sharing.as_ref().map_or(0, Plan::retained_bytes)
+            + size.template_bytes
+            + ranges.into_iter().map(size_of_val).sum::<usize>()
+            + (widths[0] + widths[1]) * size_of::<f32>();
         let estimated_bytes = payload.saturating_add(
-            sharing.as_ref().map_or(0, Plan::retained_bytes)
-                + size.template_bytes
-                + self.plans
-                + sweep
-                + ranges.into_iter().map(size_of_val).sum::<usize>()
-                + (widths[0] + widths[1] + root + scratch) * size_of::<f32>(),
+            prepared_bytes + self.plans + sweep + (root + scratch) * size_of::<f32>(),
         );
         Sizing {
+            prepared_bytes,
             root,
             scratch,
             parallel,
@@ -271,12 +288,20 @@ impl Trainer {
     // The v2 reader must reconstruct the same scaled layout and original
     // weights without allocating a trainer or building runout tables.
     pub(crate) fn prepare_layout(
+        spot: Spot,
+        check: impl FnOnce() -> Result<(), &'static str>,
+    ) -> Result<(Layout, [Vec<f32>; 2]), String> {
+        Self::layout_with_cuts(spot, Cuts::NONE, check)
+    }
+
+    fn layout_with_cuts(
         mut spot: Spot,
+        cuts: Cuts,
         check: impl FnOnce() -> Result<(), &'static str>,
     ) -> Result<(Layout, [Vec<f32>; 2]), String> {
         let mut initial = prepare(&mut spot)?;
         check()?;
-        let layout = Layout::new(spot)?;
+        let layout = Layout::with_cuts(spot, cuts)?;
         for (weights, range) in initial.iter_mut().zip(layout.ranges()) {
             if weights.is_empty() {
                 *weights = range.iter().map(|h| h.weight).collect();
@@ -319,6 +344,15 @@ impl Trainer {
     }
 
     fn prepare(spot: Spot, cancel: &AtomicBool, mode: Mode) -> Result<(Preflight, Clock), String> {
+        Self::prepare_with_cuts(spot, cancel, mode, Cuts::NONE)
+    }
+
+    fn prepare_with_cuts(
+        spot: Spot,
+        cancel: &AtomicBool,
+        mode: Mode,
+        cuts: Cuts,
+    ) -> Result<(Preflight, Clock), String> {
         let clock = Clock {
             start: Instant::now(),
             limit: spot.max_seconds.unwrap_or(60.),
@@ -327,7 +361,7 @@ impl Trainer {
             return Err("max_seconds must be positive and at most 3600".into());
         }
         clock.check(cancel)?;
-        let (layout, initial) = Self::prepare_layout(spot, || clock.check(cancel))?;
+        let (layout, initial) = Self::layout_with_cuts(spot, cuts, || clock.check(cancel))?;
         clock.check(cancel)?;
         let sharing = if mode == Mode::Suits && layout.locks.is_empty() && layout.board().len() < 5
         {
@@ -360,6 +394,16 @@ impl Trainer {
     fn build(spot: Spot, cancel: &AtomicBool, mode: Mode) -> Result<Self, String> {
         let (prepared, clock) = Self::prepare(spot, cancel, mode)?;
         let size = prepared.sizing(prepared.layout.tree().spot().threads);
+        Self::allocate(prepared, clock, size, Vec::new(), cancel)
+    }
+
+    fn allocate(
+        prepared: Preflight,
+        clock: Clock,
+        size: Sizing,
+        prices: Vec<[Payoff; 2]>,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
         let estimated_bytes = size.estimated_bytes;
         let Preflight {
             layout,
@@ -378,7 +422,8 @@ impl Trainer {
         }
         clock.check(cancel)?;
         // Keep the v2 reservation even when no chance workers are needed.
-        let (runouts, pool) = if let Some(table) = Showdown::build(&layout, || clock.check(cancel))?
+        let (runouts, pool) = if prices.is_empty()
+            && let Some(table) = Showdown::build(&layout, || clock.check(cancel))?
         {
             (Tables::Forced(table), None)
         } else if let Ok(river) = layout.board().try_into() {
@@ -396,6 +441,7 @@ impl Trainer {
             sharing,
             runouts,
             rake: Rake::default(),
+            prices,
             initial,
             mass: 0.,
             estimated_bytes,
@@ -562,20 +608,58 @@ impl Trainer {
     fn train(
         &mut self,
         run: Run,
-        mut last: Option<RakedProgress>,
+        last: Option<RakedProgress>,
         cancel: &AtomicBool,
-        mut notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
-        mut reports: Option<&mut Reports>,
+        notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
+        reports: Option<&mut Reports>,
     ) -> Result<(SessionStop, RakedProgress), String> {
         if let Some(p) = last
             && let Some(stop) = run.stop(p)
         {
             return Ok((SessionStop::Stopped(stop), p));
         }
+        let pot = f64::from(self.layout.tree().spot().pot);
+        self.drive(
+            (run.method, run.cap),
+            last.map(|p| (p.iterations, p)),
+            cancel,
+            reports,
+            |v| {
+                let balance_residual = v.ev[0] + v.ev[1] + v.expected_rake - pot;
+                if !balance_residual.is_finite() || balance_residual.abs() > 1e-5 * pot {
+                    return Err("profile payouts do not balance at f32 precision");
+                }
+                let progress = RakedProgress {
+                    iterations: v.iterations,
+                    seconds: v.seconds,
+                    ev: v.ev,
+                    best_response_ev: v.best_response_ev,
+                    gain: v.gain,
+                    expected_rake: v.expected_rake,
+                    balance_residual,
+                    mean_gain_pct: 50. * (v.gain[0] + v.gain[1]) / pot,
+                };
+                Ok((progress, run.stop(progress)))
+            },
+            notify,
+        )
+    }
+
+    // Commit the root policy and both seats' reports only after a complete
+    // measurement. A timed-out partial pass never replaces the last one.
+    fn drive<P: Copy>(
+        &mut self,
+        (method, cap): (Method, u32),
+        mut last: Option<(u32, P)>,
+        cancel: &AtomicBool,
+        mut reports: Option<&mut Reports>,
+        measure: impl Fn(Values) -> Result<(P, Option<Stop>), &'static str>,
+        mut notify: impl FnMut(P) -> ControlFlow<()>,
+    ) -> Result<(SessionStop, P), String> {
         let pool = self.pool.take();
         let mut stopped = SessionStop::Paused;
-        for t in last.map_or(1, |p| p.iterations + 1)..=run.cap {
-            let mut round = || self.round(t, run, cancel, reports.as_deref_mut());
+        for t in last.map_or(1, |(t, _)| t + 1)..=cap {
+            let mut round = || self.round(t, method, cap, cancel, reports.as_deref_mut());
             let step = match &pool {
                 Some(pool) => pool.install(round),
                 None => round(),
@@ -588,7 +672,8 @@ impl Trainer {
                 }
                 Err(e) => return Err(e.into()),
             };
-            if let Some(progress) = measurement {
+            if let Some(values) = measurement {
+                let (progress, reason) = measure(values)?;
                 let width = self.initial[0].len();
                 let count = if self.root_policy.len() == width {
                     0
@@ -602,12 +687,12 @@ impl Trainer {
                 if let Some(staging) = reports.as_deref_mut() {
                     staging.commit();
                 }
-                last = Some(progress);
+                last = Some((t, progress));
                 let pause = notify(progress).is_break();
                 if cancel.load(Ordering::Relaxed) {
                     return Err(CANCELLED.into());
                 }
-                if let Some(stop) = run.stop(progress) {
+                if let Some(stop) = reason {
                     stopped = SessionStop::Stopped(stop);
                     break;
                 }
@@ -617,17 +702,17 @@ impl Trainer {
             }
         }
         self.pool = pool;
-        Ok((stopped, last.ok_or(DEADLINE)?))
+        Ok((stopped, last.ok_or(DEADLINE)?.1))
     }
 
     fn round(
         &mut self,
         iterations: u32,
-        run: Run,
+        method: Method,
+        cap: u32,
         cancel: &AtomicBool,
         mut reports: Option<&mut Reports>,
-    ) -> Result<Option<RakedProgress>, &'static str> {
-        let Run { method, cap, .. } = run;
+    ) -> Result<Option<Values>, &'static str> {
         let train = match method {
             Method::Standard(schedule) => Pass::Train(schedule.discount(iterations, cap)?),
             Method::Predictive(rule) => Pass::Predict(rule.coefficients(iterations)),
@@ -641,8 +726,12 @@ impl Trainer {
         let mut ev = [0.; 2];
         let mut best_response_ev = [0.; 2];
         let mut gain = [0.; 2];
-        let pot = f64::from(self.layout.tree().spot().pot);
-        let tolerance = 1e-5 * pot;
+        let tolerance = 1e-5
+            * if self.prices.is_empty() {
+                f64::from(self.layout.tree().spot().pot)
+            } else {
+                prizes::MAGNITUDE
+            };
         let mut expected_rake = 0.;
         for hero in 0..2 {
             let (value, fee) = self.pass(hero, Pass::Profile, cancel, reports.as_deref_mut())?;
@@ -654,20 +743,14 @@ impl Trainer {
                 return Err("best-response and profile values disagree at f32 precision");
             }
         }
-        let balance_residual = ev[0] + ev[1] + expected_rake - pot;
-        if !balance_residual.is_finite() || balance_residual.abs() > tolerance {
-            return Err("profile payouts do not balance at f32 precision");
-        }
         self.clock.check(cancel)?;
-        Ok(Some(RakedProgress {
+        Ok(Some(Values {
             iterations,
             seconds: self.clock.start.elapsed().as_secs_f64(),
             ev,
             best_response_ev,
             gain,
             expected_rake,
-            balance_residual,
-            mean_gain_pct: 50. * (gain[0] + gain[1]) / pot,
         }))
     }
 }

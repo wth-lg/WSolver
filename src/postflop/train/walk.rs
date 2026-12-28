@@ -1,5 +1,5 @@
 use super::{
-    Clock, Rake, Tables, Trainer,
+    Clock, Payoff, Rake, Tables, Trainer,
     forced::settlement,
     report::{Capture, Reports},
 };
@@ -106,7 +106,7 @@ impl Cells<'_> {
     }
 }
 
-struct Walk<'a, const SHARED: bool, const CASH: bool> {
+struct Walk<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> {
     threads: usize,
     hero: usize,
     pass: Pass,
@@ -114,6 +114,7 @@ struct Walk<'a, const SHARED: bool, const CASH: bool> {
     locks: &'a [Fixed],
     cursor: Option<Cursor<'a>>,
     runouts: &'a Tables,
+    prices: &'a [[Payoff; 2]],
     pot: f32,
     rake: Rake,
     clock: &'a Clock,
@@ -132,23 +133,30 @@ impl Trainer {
     ) -> Result<(f64, f64), &'static str> {
         // Specialize once per pass. Keep cursor lookups and terminal
         // pricing out of the ordinary physical traversal.
-        let traverse = match (self.sharing.is_some(), self.rake.enabled()) {
-            (false, false) => Self::traverse::<false, false>,
-            (false, true) => Self::traverse::<false, true>,
-            (true, false) => Self::traverse::<true, false>,
-            (true, true) => Self::traverse::<true, true>,
+        let traverse = match (
+            self.sharing.is_some(),
+            self.rake.enabled(),
+            !self.prices.is_empty(),
+        ) {
+            (false, false, false) => Self::traverse::<false, false, false>,
+            (false, true, false) => Self::traverse::<false, true, false>,
+            (true, false, false) => Self::traverse::<true, false, false>,
+            (true, true, false) => Self::traverse::<true, true, false>,
+            (false, false, true) => Self::traverse::<false, false, true>,
+            (true, false, true) => Self::traverse::<true, false, true>,
+            (_, true, true) => unreachable!("tournament prizes exclude rake"),
         };
         traverse(self, hero, pass, cancel, reports)
     }
 
-    fn traverse<const SHARED: bool, const CASH: bool>(
+    fn traverse<const SHARED: bool, const CASH: bool, const PRIZE: bool>(
         &mut self,
         hero: usize,
         pass: Pass,
         cancel: &AtomicBool,
         reports: Option<&mut Reports>,
     ) -> Result<(f64, f64), &'static str> {
-        let mut walk = Walk::<SHARED, CASH> {
+        let mut walk = Walk::<SHARED, CASH, PRIZE> {
             threads: self.layout.tree().spot().threads,
             hero,
             pass,
@@ -156,6 +164,7 @@ impl Trainer {
             locks: &self.layout.locks,
             cursor: self.sharing.as_ref().map(Plan::root),
             runouts: &self.runouts,
+            prices: &self.prices,
             pot: self.layout.tree().spot().pot,
             rake: self.rake,
             clock: &self.clock,
@@ -187,7 +196,7 @@ fn dot(reach: &[f32], values: &[f32]) -> f64 {
         .sum()
 }
 
-impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
+impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool> Walk<'a, SHARED, CASH, PRIZE> {
     fn frame(&self) -> Option<Cursor<'a>> {
         if SHARED { self.cursor } else { None }
     }
@@ -241,6 +250,15 @@ impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
         let kind = &self.nodes[id].kind;
         match kind {
             NodeKind::Fold { total, .. } | NodeKind::Showdown { total } => {
+                if PRIZE {
+                    self.runouts.board(board).priced(
+                        hero,
+                        reach[1 - hero],
+                        self.prices[id][hero],
+                        out,
+                    )?;
+                    return Ok(0.);
+                }
                 let (mut terminal, fee) = self.terminal(board, reach, *total, out)?;
                 if let NodeKind::Fold { folder, .. } = kind {
                     terminal.folder = Some(*folder);
@@ -528,9 +546,9 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    fn run<const SHARED: bool, const CASH: bool>(
+    fn run<const SHARED: bool, const CASH: bool, const PRIZE: bool>(
         mut self,
-        mut walk: Walk<'_, SHARED, CASH>,
+        mut walk: Walk<'_, SHARED, CASH, PRIZE>,
         id: usize,
         reach: [&[f32]; 2],
         jobs: usize,

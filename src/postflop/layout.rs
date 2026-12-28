@@ -1,7 +1,7 @@
 use super::{Branch, Estimate, Node, NodeKind, Street, locks::Fixed};
 use crate::{
     Spot,
-    navigation::{MAX_DECISIONS, Tree},
+    navigation::{MAX_DECISIONS, Tree, restrict::Cuts},
 };
 use chop_solver::{
     cards::{Card, parse_board},
@@ -31,6 +31,24 @@ impl Layout {
     /// native tree uses one combo per player and at most 4 MiB of builder budget.
     /// Check [Estimate::fits] before considering any strategy allocation.
     pub fn new(spot: Spot) -> Result<Self, String> {
+        Self::with_cuts(spot, Cuts::NONE)
+    }
+
+    pub(super) fn with_cuts(spot: Spot, cuts: Cuts) -> Result<Self, String> {
+        Self::check_input(&spot)?;
+        Self::compile(Tree::new(spot)?, cuts)
+    }
+
+    pub(crate) fn into_tree(self) -> Tree {
+        self.tree
+    }
+
+    pub(crate) fn project(tree: &Tree, cut: Cuts) -> Result<Self, String> {
+        Self::check_input(tree.spot())?;
+        Self::compile(tree.clone(), cut)
+    }
+
+    fn check_input(spot: &Spot) -> Result<(), String> {
         if spot.storage != Storage::F32 {
             return Err("postflop layout requires f32 storage".into());
         }
@@ -54,7 +72,10 @@ impl Layout {
         {
             return Err("board, ranges, report lines and locks exceed 1 MiB".into());
         }
-        let tree = Tree::new(spot)?;
+        Ok(())
+    }
+
+    fn compile(mut tree: Tree, cut: Cuts) -> Result<Self, String> {
         let spot = tree.spot();
         let board = parse_board(&spot.board)?;
         let ranges = [
@@ -78,11 +99,13 @@ impl Layout {
         let mut spec = spot.clone();
         spec.max_memory_mb = spec.max_memory_mb.min(MAX_BUILD_MB);
         let mut builder = Builder::new(&spec, street, [1, 1], &deals);
-        let root = builder.build();
+        let mut root = builder.build();
         // The native budget check runs at decisions, before the last leaves.
         if builder.over_budget || builder.node_bytes + builder.bytes > spec.max_memory_mb << 20 {
             return Err(TOO_LARGE.into());
         }
+
+        tree.project(&mut root, cut)?;
 
         let mut out = Compiler {
             widths: ranges.each_ref().map(Vec::len),
@@ -103,7 +126,7 @@ impl Layout {
             template_bytes,
             cells,
             payload_bytes,
-            fits: payload_bytes.saturating_add(template_bytes) <= spot.max_memory_mb << 20,
+            fits: payload_bytes.saturating_add(template_bytes) <= tree.spot().max_memory_mb << 20,
         };
         Ok(Self {
             tree,
