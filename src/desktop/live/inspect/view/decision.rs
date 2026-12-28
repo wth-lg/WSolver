@@ -206,16 +206,25 @@ fn ev(x: f64) -> String {
 fn hands(ui: &mut Ui, r: Rect, d: &Decision, selected: usize, reveal: bool) -> Option<Move> {
     let count = d.hands().len();
     let mut next = None;
-    let mut list = child(ui, r.with_max_y(r.bottom() - 30.), "holdings");
-    let mut scroll = ScrollArea::vertical();
+    const ROW: f32 = 34.;
+    let gap = ui.spacing().item_spacing.y;
+    let step = ROW + gap;
+    let visible = ((r.height() - 30. + gap) / step).floor().max(1.) as usize;
+    let bounds = r.with_max_y(r.top() + visible as f32 * step - gap);
+    let mut list = child(ui, bounds, "holdings");
+    // Each range has its own scroll bounds. Asking for an offset past the
+    // last page triggers kinetic scrolling away from the restored selection.
+    let mut scroll = ScrollArea::vertical().id_salt((d.player, count));
     if reveal {
-        scroll =
-            scroll.vertical_scroll_offset(selected as f32 * (34. + list.spacing().item_spacing.y));
+        let first = selected
+            .saturating_sub(visible / 2)
+            .min(count.saturating_sub(visible));
+        scroll = scroll.vertical_scroll_offset(first as f32 * step);
     }
-    scroll.show_rows(&mut list, 34., count, |ui, visible| {
+    scroll.show_rows(&mut list, ROW, count, |ui, visible| {
         for i in visible {
             let (hand, _) = d.hands().nth(i).unwrap();
-            let (_, b) = ui.allocate_space(vec2(r.width() - 14., 34.));
+            let (_, b) = ui.allocate_space(vec2(r.width() - 14., ROW));
             let active = i == selected;
             let response = hit(ui, b, ("inspect hand", hand.cards));
             let live = hand.joint_probability > 0.;
@@ -238,6 +247,9 @@ fn hands(ui: &mut Ui, r: Rect, d: &Decision, selected: usize, reveal: bool) -> O
             }
             if response.has_focus() {
                 outline(ui, b, 6, TEXT);
+                if response.gained_focus() && !ui.clip_rect().contains_rect(b) {
+                    response.scroll_to_me(Some(Align::Center));
+                }
             }
             combo(ui, b.with_max_x(b.left() + 68.), hand.cards);
             if !live {
