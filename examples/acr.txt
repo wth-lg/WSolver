@@ -1,0 +1,46 @@
+Hand #900000700125 - Holdem(No Limit) - $0.05/$0.10 - 2026/10/01 07:25:00 UTC
+Example Juniper 6-max Seat #1 is the button
+Seat 1: Oak ($10)
+Seat 2: Willow ($10)
+Seat 3: Birch ($10)
+Seat 4: Alder ($5)
+Seat 5: Pine ($2.20)
+Seat 6: Cedar ($10)
+Birch posts the small blind $0.05
+Alder posts the big blind $0.10
+Willow waits for big blind
+*** HOLE CARDS ***
+Dealt to Pine [Kc Kd]
+Pine raises $0.30 to $0.30
+Cedar folds
+Oak calls $0.30
+Birch folds
+Alder calls $0.20
+*** FLOP *** [2c 3d 8s]
+Main pot $0.95 | Rake $0.00
+Alder bets $0.40
+Pine raises $1.20 to $1.20
+Oak folds
+Alder calls $0.80
+*** TURN *** [2c 3d 8s] [Kh]
+Main pot $3.19 | Rake $0.16
+Alder checks
+Pine checks
+*** RIVER *** [2c 3d 8s Kh] [Ah]
+Main pot $3.19 | Rake $0.16
+Alder bets $3.50 and is all-in
+Pine calls $0.70 and is all-in
+Uncalled bet ($2.80) returned to Alder
+*** SHOW DOWN ***
+Main pot $4.52 | Rake $0.23
+Alder shows [As Ac] (three of a kind, Aces [As Ac Ah Kh 8s])
+Pine shows [Kc Kd] (three of a kind, Kings [Kc Kd Kh Ah 8s])
+Alder collected $4.52 from main pot
+*** SUMMARY ***
+Total pot $4.52 | Rake $0.19 | JP Fee $0.04
+Board [2c 3d 8s Kh Ah]
+Seat 1: Oak (button) folded on the Flop
+Seat 3: Birch (small blind) folded on the Pre-Flop
+Seat 4: Alder (big blind) showed [As Ac] and won $4.52 with three of a kind
+Seat 5: Pine showed [Kc Kd] and lost with three of a kind
+Seat 6: Cedar folded on the Pre-Flop and did not bet
