@@ -89,7 +89,7 @@ impl Draft {
                     ui,
                     status.min + vec2(0., 34.),
                     if spot.extended {
-                        "Fresh solve · 15 s soft training limit · Cancel keeps your line."
+                        "Fresh solve · Up to 500M work units · 15 s soft training limit · Cancel keeps your line."
                     } else {
                         "A successful solve replaces the current hand. Cancel keeps your line."
                     },
@@ -121,33 +121,20 @@ impl Draft {
                 changed = true;
             }
         }
-        if button(
-            ui,
-            rect(r.right() - 212., r.top() + 39., 106., 30.),
-            "Wider turn",
-            None,
-        ) {
-            *self = Draft {
-                training,
-                ..Draft::wider_turn()
-            };
-            ui.ctx().request_discard("Load wider turn");
-            changed = true;
+        label(ui, p(53.), "Synthetic ranges", 13., MUTED);
+        for (i, title) in ["Wider turn", "Wide river"].into_iter().enumerate() {
+            let b = rect(r.right() - 218. + i as f32 * 112., r.top() + 39., 106., 30.);
+            if button(ui, b, title, None) {
+                *self = if i == 0 {
+                    Draft::wider_turn()
+                } else {
+                    Draft::wide_river()
+                };
+                self.training = training;
+                ui.ctx().request_discard("Load wider Omaha ranges");
+                changed = true;
+            }
         }
-        if button(
-            ui,
-            rect(r.right() - 100., r.top() + 39., 100., 30.),
-            "Wide river",
-            None,
-        ) {
-            *self = Draft {
-                training,
-                ..Draft::wide_river()
-            };
-            ui.ctx().request_discard("Load wide river example");
-            changed = true;
-        }
-        label(ui, p(53.), "Try synthetic ranges", 13., MUTED);
         let y = r.top() + 80. + extra * 0.15;
         label(ui, pos2(x, y), "Board  ·  3 to 5 cards", 14., TEXT);
         changed |= fields::input(
@@ -291,7 +278,7 @@ impl Draft {
             changed |= fields::input(ui, rect(x, y + 48., col, 34.), title, value, false);
         }
         if first == 1 {
-            label(ui, pos2(x, y + 108.), "Work units", 14., TEXT);
+            label(ui, pos2(x, y + 108.), "Work cap", 14., TEXT);
             for (i, name) in ["200M", "500M"].into_iter().enumerate() {
                 let b = rect(x + 82. + i as f32 * 74., y + 92., 68., 32.);
                 if button(ui, b, name, (self.extended == (i == 1)).then_some(BLUE)) {
@@ -309,7 +296,7 @@ impl Draft {
             label(
                 ui,
                 pos2(x, y + 142.),
-                "Gap is the average gain from best play, as a % of the starting pot.",
+                "Gap averages both players’ gains from best play, as % of pot.",
                 14.,
                 MUTED,
             );

@@ -238,9 +238,13 @@ impl Draft {
             } else {
                 format!("{pairs} of {total} pairs fit after card removal.")
             },
-            sizes: if wide && self.sizes[1..].iter().all(|row| *row == ["0", "100", "0"]) {
-                "OOP checks. Only IP can bet pot or less if all-in. No raises on either street."
-                    .into()
+            sizes: if wide
+                && stacks == [pot; 2]
+                && self.sizes[1..].iter().all(|row| *row == ["0", "100", "0"])
+            {
+                format!(
+                    "OOP checks. IP can check or bet all {pot} chips. No raises on either street."
+                )
             } else {
                 sizes.join("\n")
             },

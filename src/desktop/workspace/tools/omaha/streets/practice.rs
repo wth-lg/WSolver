@@ -459,7 +459,7 @@ impl Practice {
         let hint = if prizes {
             "N  ·  Same decision, new draw"
         } else {
-            "N · Draw again    Small gaps can hide rare hand errors."
+            "N · Draw again    A small gap can hide rare errors."
         };
         label(ui, r.left_bottom() - vec2(0., 20.), hint, 14., MUTED);
         readout(

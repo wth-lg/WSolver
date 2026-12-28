@@ -456,7 +456,7 @@ impl Panel {
                 ui,
                 p(rules),
                 if s.custom {
-                    "Pot limit  ·  OOP / IP opens"
+                    "Pot limit  ·  OOP then IP"
                 } else {
                     "Pot limit  ·  Preset sizes only"
                 },

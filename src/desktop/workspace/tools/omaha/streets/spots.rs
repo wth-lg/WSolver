@@ -209,10 +209,9 @@ impl Spot {
             && visits * u64::from(self.rounds) > limit
         {
             return Err(format!(
-                "Even before gap checks, {} rounds exceed {}M work units. Try at most {} rounds or reduce hands or sizes.",
+                "{} rounds exceed {}M work units before gap checks. Reduce rounds, hands or sizes.",
                 self.rounds,
-                limit / 1_000_000,
-                limit / visits
+                limit / 1_000_000
             ));
         }
         Ok(())
