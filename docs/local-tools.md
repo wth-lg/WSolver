@@ -7,7 +7,8 @@ In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
 - In **Ready cash**, [practice facing a bet](#practice-facing-a-bet),
-  [study another flop](#study-another-flop) or open [12 solved examples](#ready-cash).
+  [compare two river hands](#compare-two-river-hands), [study another flop](#study-another-flop)
+  or open [12 solved examples](#ready-cash).
 - On a fresh launch, **Another hand in Study** offers **Open example**
   and **Practice example** for a different river. Once you open it,
   **Current Study** offers **Resume Study** and **Practice this Study**.
@@ -116,14 +117,49 @@ from fresh solves on these boards.
 2. Press **1** to fold or **2** to call. The call EV already includes
    the 2.5 bb. Folding earns zero from this decision. **Next flop** deals
    another board. In **Limped pot**, you face 1 bb into 3 bb instead.
-3. After four choices, choose **See recap**. You can retry hands that
-   cost more than 0.01 bb. The recap keeps your first answers until you
-   leave via **Back to Ready cash**. Study and Practice history stay intact.
+3. Choose **See recap → Study this answer** beside any of the four
+   hands. Check your first move, its EV loss and what each move earns
+   on average. **Back to recap** or **Esc** returns to that row.
+
+**Hand mix** shows how often the saved strategy folds or calls with
+your exact cards. Compare it with your starting-hand class (same ranks
+and suitedness) and **Full range** (all button hands facing this bet).
+Both groups weight hands by how often they get here, accounting for the
+big blind’s possible cards and bets. A split mix can still have unequal
+EVs. **Close decision** means the two EVs differ by at most 0.01 bb.
 
 Each flop appears once in shuffled order, even if the bet is rare.
-On that board you draw a hand according to how often it faces the bet,
-accounting for the big blind’s possible cards. The recap gives each
-board equal weight.
+On each board the draw uses those same hand weights. The recap averages
+the four first losses equally. You can retry hands that cost more than
+0.01 bb without changing that average. **Back to Ready cash** ends the
+set. Study and Practice history stay intact.
+
+### Compare two river hands
+
+Choose **Ready cash → Limped pot → After the turn → Compare two river hands**.
+On `As 7d 2c 4h Qd`, the big blind bets 3 bb. You’re on the button.
+Choose **Fold** (1) or **Call 3 bb** (2) for each hand. The comparison
+appears after both answers.
+
+Both players checked the flop. You called a 1 bb turn bet, bringing
+the 2 bb pot to 4 bb. The river bet makes 7 bb. Calling adds 3 bb, so
+you need 3 ÷ 10 = **30%** of the final pot to break even without rake.
+
+Both hands make the same pair of fours. The big blind can’t hold your
+nine. Changing its suit changes which bets remain possible. Count each
+compatible hand according to how often it reaches the river and bets.
+With the nine of hearts you beat a larger share of those bets. Ties
+count half.
+
+| Button hand | Showdown share | Call minus Fold | Higher EV |
+| --- | ---: | ---: | --- |
+| 9♦ 4♠ | 29.14% | −0.086 bb | Fold |
+| 9♥ 4♠ | 30.77% | +0.077 bb | Call |
+
+**Call minus Fold** is your share of 10 bb less the 3 bb call. These
+estimates use this saved river strategy. Its gap measures the whole
+game and can hide larger errors on individual hands. **Try again**
+leaves your score and Study alone.
 
 ### Study another flop
 
@@ -354,6 +390,13 @@ response. The preview leaves Study unchanged.
    **2.691 bb**. Both hands occur equally often here.
 3. Select the spades with the right arrow and choose **Show in Study**.
    Check both values in the **EV (bb)** column.
+
+In **Study → EV map → Try a play**, choose two moves. Use **Edit class**
+or **Edit hand** and try **50 / 50**. The grid shows how EV changes.
+**Cost** compares your mix with each hand’s best move. Prices and deal
+weights stay fixed. The opponent won’t adjust and no new solve runs.
+**Back to map** or **Esc** discards your edits. Study and Practice stay
+unchanged.
 
 ## Play a hand
 
@@ -1124,12 +1167,23 @@ again with the grade hidden.
    rake and put in $1.25. You won **$1.20** even though calling earned
    more on average in the model. Choose **Close** to return.
 
-Review reads Open Hand History (OHH) 1.4.9 for two-player USD no-limit
-Hold’em cash with full blinds, one board and one pot. Use a wrapped
-`{"ohh": …}` object per hand with a blank line between hands, up to
-1,024 records per file. The OHH `Raise` amount records the extra chips
-paid on that move. Here the button posts $0.05 and adds $0.25 to reach
-$0.30 preflop. Antes, extra drops and cashouts are unsupported.
+Mac Review accepts Open Hand History (OHH) 1.4.9 for USD no-limit
+Hold’em cash with 2–10 dealt players, an occupied button, full small
+and big blinds, one board and one pot. Use one wrapped `{"ohh": …}`
+object per hand and a blank line between hands, up to 1,024 records per
+file. A `Raise` amount is the extra payment. Here the button posts $0.05
+and adds $0.25 to reach $0.30. Antes, extra drops, cashouts, short
+blind posts and side pots are unsupported.
+
+- Mac Review accepts all-ins only when **two players were dealt in**.
+  Folding down to two players doesn’t qualify. Heads-up, posting a
+  full blind may use that player’s last chips.
+- To **Grade decision**, pick a postflop street that **started** with
+  just you and one opponent. If the third player folds on the flop,
+  try the turn. You need your dealt cards and must supply both ranges
+  as of the street’s start. Review never infers them. In hands dealt
+  to more than two players, grading stops at a wager that reaches or
+  exceeds the smaller starting stack for that street.
 
 Hover over a row for the full network, site and game number. Together
 they identify a hand. Case and leading zeros count. Drop the file again
@@ -1142,8 +1196,15 @@ Choose **Keep current list** to cancel. To return after quitting, choose
 **Saved copies**, name the view and choose **Save copy**. Reopen it with
 **Review → Saved copies → Open → Open copy** in this version. The
 [unencrypted local copy](#save-a-week-in-review) includes the full list
-and your notes. Grades and queues stay in memory. Older builds may
-reject OHH copies.
+and your notes. Grades and queues stay in memory.
+
+Older copies marked **OHH · 2 seats only** keep the original reader even
+after edits and saving again. This keeps notes and selection on the
+same hands when an earlier record with the same ID would now qualify.
+You can’t append a fresh import to that list. To use the new rules,
+save any edits first, import the original file and choose **Replace… →
+Replace list** or **Keep current list** to cancel. Saved copies stay on
+this Mac. Older builds may reject newer copies.
 
 ## Combine hand histories
 
@@ -1279,13 +1340,22 @@ WSolver multiplies each starting weight by that player’s estimated
 action frequencies, scales each side’s largest weight to 1 and pairs
 hands without reusing cards.
 
-**Standard budget** limits the solver to 128 MiB, one worker and 10 seconds.
-Choose **Larger budget** for 2,048 MiB, up to eight workers and 60 seconds.
-The preview proposes the broadest betting menu that fits, here **Flop
-and turn** on Standard. Changing budgets updates the proposal until you
-choose a menu yourself. Your selection then stays in place even when
-a budget change puts it over the limit. Estimates include reports.
-Leave room for the app and system.
+**Standard budget** starts with one worker, 128 MiB and 10 seconds.
+**Larger budget** allows up to eight workers, 2,048 MiB and 60 seconds.
+The preview proposes the broadest betting menu that fits until you
+choose one yourself. Your menu then stays selected even if it exceeds
+the new budget. Estimates include reports. Leave room for the app and
+system.
+
+On Apple silicon, keep **Flop and turn** under **Standard budget** and
+choose **Use 8 workers** if offered. The estimate rises from 36.8 to
+39.2 MiB here. The memory and time limits stay the same. **Restore 1
+worker** undoes the choice. Switching menus or budgets also resets it.
+
+The offer requires eight available workers and at least 1,000
+reached hands per side. The solver must be able to split the
+turn work and fit both the report and live estimates within Standard.
+The table shows the original budget choices.
 
 | Betting menu | Standard budget | Larger budget |
 | --- | ---: | ---: |
@@ -1303,10 +1373,8 @@ Leave room for the app and system.
 3. Check **Advanced sizes** and **Solve settings**. This Compact Stock
    setup uses half-pot bets, no raises and no rake. Bets reaching 95%
    of the stack go all-in. Choose **Solve spot** when ready.
-   Both budgets aim for a 0.1% gap in up to 500 rounds. If you hit the
-   time limit, try changing **Threads** in **Spot setup** from 1 to 8.
-   Recheck memory before solving. More workers can use more memory and
-   the solve may still miss its goal. Treat a missed target as provisional.
+   Both budgets aim for a 0.1% gap in up to 500 rounds. More workers
+   can use more memory and still miss the goal. Treat misses as provisional.
 
 For a smaller exercise, repeat **Preflop model → Price decision** with
 `AA,AJ` for the opponent and `QQ` for you. **All streets** now fits the
@@ -1835,8 +1903,9 @@ sizes. An extra all-in uses one of the available choices.
 Open **Library → Catch a bluff → Solve settings**. Both solvers use
 the current ranges and sizes. The default limits are 1,536 MiB, 2,000
 iterations and 15 seconds. **Memory** accepts 1–1,536 MiB for Native
-and 1–2,048 MiB for Compact Study. Reduce a larger value to 1,536 MiB
-or less before applying Native settings.
+and 1–2,048 MiB for Compact Study. Eligible Stock flops can request
+[a larger one-time allowance](#review-a-wide-flop) from **Estimate**.
+Reduce a larger value to 1,536 MiB or less before applying Native settings.
 
 - **Native** is the default. It offers **Estimate** before training.
   **Reduced · i16** saves memory at the cost of precision.
@@ -1926,6 +1995,40 @@ Choose **Restore 8 threads** or **Back to settings → Undo threads** to
 undo the change. **Esc** discards the whole draft. To use four threads,
 choose **Apply → Solve spot** or **Start live**.
 
+### Review a wide flop
+
+For an unlocked cash flop on Mac, open **Study → Solve settings →
+Compact solver → Stock → Keep separate → Estimate**. Use at most 16
+threads. If the physical `f32` estimate **including reports** exceeds
+2,048 MiB but fits 6,144 MiB, choose **Review wide solve**. Above that,
+remove sizes or narrow the ranges. A smaller job uses ordinary limits.
+
+1. Check your ranges in Study. Review the board, stacks, sizes, target
+   and iteration limit. **Back to estimate** leaves the result alone.
+2. **Run wide once** grants the rounded-up MiB estimate for up to
+   240 seconds. Starting replaces the result and ends its drill even
+   if you cancel. Ordinary limits stay unchanged. Leave room for the
+   app beyond the solver estimate.
+3. Watch **Last full check**. Both players train every round. The solver
+   checks after round 1, every 10 rounds and at the iteration limit.
+   A guarded check can stop early when the first player’s gain already
+   rules out the target. Round 1, every 40th round and the limit require
+   full checks. At timeout you can get the last complete report, or
+   none if no check finished. Treat a missed target as provisional.
+   **Cancel solve** discards the run.
+
+The Mac checks memory before starting and again before allocation.
+Pressure must be normal. The allowance plus 2,048 MiB must fit both
+half the installed memory and the available estimate (free memory
+plus half the file-backed pages). Rising pressure can cancel the run.
+
+Choose **Save spot**, name the setup and choose **Save setup**. This
+keeps the inputs at ordinary limits. The strategy stays in this session
+even if it meets the target. Wide runs have no live mode or saved
+progress. In **Library → Saved spots**, choose **Open**. If the ordinary
+memory check refuses the setup, choose **Open solve settings → Estimate**.
+Each wide run needs fresh approval.
+
 ### Refine a live solve
 
 Save an answer you want to keep before starting or continuing. Both
@@ -1968,11 +2071,11 @@ street in Study, replacing Study or quitting releases the trainer.
 
 ### Save live progress
 
-**Before updating**, keep the app that made your save. For progress
-saved in 0.29, keep that copy of **WSolver.app** in its own Finder
-folder on this Mac and unpack 0.30 into a different folder. Open the
-original app to resume. Both versions share one save slot, so finish
-the old run before replacing the save.
+**Before updating**, keep the exact build that made your save. To
+resume 0.30 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.31 elsewhere and use the original app to
+resume. Both builds share one slot. Finish the old run before replacing
+the save.
 
 1. Try step 1 of [Refine a live solve](#refine-a-live-solve) with **Stock**.
    At the round limit, choose **Refine live → Save progress → Save on this Mac**.
@@ -2047,6 +2150,32 @@ follow the moves and deal a turn to see prices. **Cancel EV** stops a
 read. Large requests can hit a [query limit](#price-a-live-river-hand).
 A saved solution has no live trainer. [Solve river](#deal-a-river-in-study)
 in Study starts a fresh game.
+
+### Line report
+
+In the [live turn example](#inspect-a-live-strategy), stay on `Kc` after
+both checks. Choose **Line report → 9h → Show report**. Switch from
+**Range** to **This hand** for `Kh Qd`. **Change cards** keeps the
+current card and lets you pick up to three others. **Back to line**
+restores the hand and prices.
+
+Use an unlocked live Compact cash game without rake. Deal a turn or
+river and stop at a decision. Only the last card changes. The report
+keeps the same measured strategy, moves, acting player and prices.
+
+- **Chance** asks how often that card comes given both ranges and
+  the moves before the deal. Selecting a hand leaves this figure alone.
+- **Reach** asks what share of all starting deals gets here with that
+  card. It includes the moves up to this decision and the hand filter.
+- **Pooled** combines just these cards. Each measured hand counts in
+  proportion to its reach, which already includes card chance. In the
+  round 20 example `Kh Qd` checks 89.08% on `Kc` and 1.28% on `9h`.
+  It gets here on `Kc` about twice as often, so the pooled rate is 60.15%.
+
+Earlier moves use the live mix, including any untrained equal mix.
+Action percentages exclude untrained hands at the displayed decision.
+Check **Measured** for coverage. Blocked hands add no weight. A missing
+hand or mismatched decision can leave the pooled result unavailable.
 
 ### Compare two live rivers
 
@@ -2127,6 +2256,14 @@ can hide a larger one. Meeting the target does not prove equilibrium.
 All three players contest the starting pot. There are no prior side pots,
 raises or rake. On a four-card board, the action buttons follow the turn.
 The values include future rivers.
+
+For a separate preset, choose **Tools → Three-way → Side-pot lesson**.
+Keep **Stock** at **1 round** (uniform play). On `Qs`, Seat 3 has
+`Kc Kd` and can win only the side pot. Try **Call 10**. From the turn
+start, calling averages −3 bb and folding −6 bb. Choose **Change river**
+and pick `Qh`. That card rules out Seat 1’s `Qh Qd`, so calling now
+earns 10 bb. **Back to solver** returns to your editable game. The
+[Rust API](#price-and-train-three-seat-turns) supports other strategies.
 
 ## Face an Omaha shove
 
@@ -2970,8 +3107,22 @@ Rake is allowed. Jackpot, Bingo, Fortune and Tax must be zero or absent.
 Cashouts are unsupported. Check each record’s `status` for
 errors. Hand amounts are in cents. The `review` decisions use big blinds
 (bb). In [the all-in sample](../examples/all-in.txt), hand 202
-returns $5 to Ash, shown as a payment of `-500`. All-ins require two dealt
-players. Side pots are unsupported.
+returns $5 to Ash, shown as a payment of `-500`. Side pots are unsupported.
+
+For OHH, all three commands accept 2–10 dealt players under the
+[table and blind rules](#grade-an-open-hand-history). All-ins in
+**session**, Mac Review and English histories require two dealt players.
+OHH **replay** and **analyze** also accept a single-pot all-in after a
+larger table starts a street with just two players left, both with
+chips and equal prior contributions. A fold on that street comes too
+late. A short call must use the caller’s last chips. WSolver returns
+the unmatched amount and deals any remaining cards without betting.
+
+For example, a six-player OHH hand reaches the river heads-up with equal
+contributions. One player bets $10 and the other calls all-in for $3.
+Replay returns $7 to the bettor. **Analyze** can still grade eligible
+earlier choices. The all-in gets no grade and **session** rejects
+the hand.
 
 When all remaining players show their cards, WSolver checks the single
 pot against the final board. Replay rejects an award to a weaker hand.
@@ -3233,6 +3384,29 @@ of compatible deals whose weights sum to one. Use the same line with
 `table::streets::Tree::after_preflop` and pass the deals to
 `table::train::streets::Plan::new`. Conditioning is exact for the supplied
 strategy, which assumed a check-down after preflop.
+
+For explicit frequencies, `table::Tree::condition` takes a range for
+each seat, a complete preflop line and the selected boards. Supply a
+normalized row in legal action order for each requested hand. The
+six-seat `table::cash::six_max` example changes how often two hands
+fold early. Their cards still block later deals, changing the big
+blind’s price against the button’s bet. The frequencies are assumptions.
+A call runs out the board without more betting.
+
+### Price and train three-seat turns
+
+In Rust, `three::Game` starts on the turn with weighted, disjoint deals
+and every legal river. There are no raises, locks or rake. Run the
+worked example from the source checkout with
+`cargo test --release --locked --doc three`.
+
+- `Profile::price` changes just the acting hand’s next move and keeps
+  later play fixed. Values count from the turn start. `Profile::evaluate`
+  lets each player change all their choices against two fixed opponents.
+- `Game::training_quote` estimates work and memory. `Game::train`
+  alternates seats for the requested rounds and measures the returned
+  average strategy. Check each player’s gain separately. A small mean
+  cannot certify a three-player equilibrium.
 
 ### Follow betting through the river
 

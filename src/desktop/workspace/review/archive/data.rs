@@ -1,8 +1,7 @@
 //! Keep the full source so clearing filters and duplicate ownership survive a restart.
-use super::super::{Record, Source, Table, annotations::*, filter};
+use super::super::{OhhReader, Record, Source, Table, annotations::*, filter};
 use super::recovery::Recovery;
 use crate::desktop::store;
-use crate::history::ohh;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub(super) const NAME_LIMIT: usize = 24;
@@ -27,6 +26,12 @@ pub(super) struct Snapshot {
         deserialize_with = "read_origins"
     )]
     ohh_v2: Option<Origins>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_origins"
+    )]
+    ohh_v3: Option<Origins>,
     tags: Vec<(String, String)>,
     marks: Vec<Row>,
     // Earlier copies contain only the source, tags and notes.
@@ -35,7 +40,7 @@ pub(super) struct Snapshot {
 
 type Origins = Vec<Option<[String; 3]>>;
 
-// English copies omit both fields. A present field must contain an array.
+// English copies omit all reader fields. A present field must contain an array.
 fn read_origins<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Origins>, D::Error> {
     Origins::deserialize(d).map(Some)
 }
@@ -48,7 +53,10 @@ fn unmarked_ohh(text: &str, records: &[Record]) -> bool {
             .trim_start_matches('\u{feff}')
             .trim_start()
             .starts_with('{')
-        && ohh::table_records(text).iter().any(|r| r.review.is_some())
+        && OhhReader::V3
+            .records(text)
+            .iter()
+            .any(|r| r.review.is_some())
 }
 
 fn origins(records: &[Record]) -> Origins {
@@ -119,17 +127,28 @@ impl Snapshot {
                     .collect::<Result<_, _>>()?,
             });
         }
+        let reader = (table.source == Source::Ohh).then_some(table.ohh_reader);
         Ok(Self {
             name: name.into(),
             count: table.hands.len(),
             source: table.text.clone(),
-            ohh_v1: table.legacy_ohh.then(|| origins(&table.hands)),
-            ohh_v2: (table.source == Source::Ohh && !table.legacy_ohh)
-                .then(|| origins(&table.hands)),
+            ohh_v1: (reader == Some(OhhReader::V1)).then(|| origins(&table.hands)),
+            ohh_v2: (reader == Some(OhhReader::V2)).then(|| origins(&table.hands)),
+            ohh_v3: (reader == Some(OhhReader::V3)).then(|| origins(&table.hands)),
             tags,
             marks,
             view: Some(filter::View::capture(table)),
         })
+    }
+
+    fn ohh(&self) -> Result<Option<(OhhReader, &Origins)>, &'static str> {
+        match (&self.ohh_v1, &self.ohh_v2, &self.ohh_v3) {
+            (None, None, None) => Ok(None),
+            (Some(ids), None, None) => Ok(Some((OhhReader::V1, ids))),
+            (None, Some(ids), None) => Ok(Some((OhhReader::V2, ids))),
+            (None, None, Some(ids)) => Ok(Some((OhhReader::V3, ids))),
+            _ => Err(INVALID),
+        }
     }
 
     pub fn decode(json: &[u8]) -> Option<Self> {
@@ -137,11 +156,7 @@ impl Snapshot {
         (valid(&s.name, NAME_LIMIT)
             && !s.source.trim().is_empty()
             && s.source.len() <= wsolver::MAX_INPUT_BYTES
-            && !(s.ohh_v1.is_some() && s.ohh_v2.is_some())
-            && s.ohh_v1
-                .as_ref()
-                .or(s.ohh_v2.as_ref())
-                .is_none_or(|ids| ids.len() == s.count)
+            && s.ohh().ok()?.is_none_or(|(_, ids)| ids.len() == s.count)
             && s.tags.len() <= TAG_LIMIT
             && s.marks.len() <= s.count
             && s.view.as_ref().is_none_or(|v| v.valid(s.count))
@@ -157,6 +172,8 @@ impl Snapshot {
         let detail = if self.ohh_v1.is_some() {
             format!("OHH · 2 seats only · {detail}")
         } else if self.ohh_v2.is_some() {
+            format!("OHH · older rules · {detail}")
+        } else if self.ohh_v3.is_some() {
             format!("OHH · {detail}")
         } else {
             detail
@@ -165,25 +182,19 @@ impl Snapshot {
     }
 
     pub fn restore(self, table: &mut Table) -> Result<Option<Box<Recovery>>, &'static str> {
-        let expected = self.ohh_v1.as_ref().or(self.ohh_v2.as_ref());
-        let source = if expected.is_some() {
-            Source::Ohh
-        } else {
-            Source::Imported
-        };
-        let legacy = self.ohh_v1.is_some();
-        let records = if legacy {
-            ohh::records(&self.source)
-        } else {
-            source.records(&self.source)
-        };
-        if let Some(expected) = expected {
+        let (source, reader, records) = if let Some((reader, expected)) = self.ohh()? {
+            let records = reader.records(&self.source);
             if !records.iter().any(|r| r.review.is_some()) || *expected != origins(&records) {
                 return Err(INVALID);
             }
-        } else if unmarked_ohh(&self.source, &records) {
-            return Err(INVALID);
-        }
+            (Source::Ohh, reader, records)
+        } else {
+            let records = Source::Imported.records(&self.source);
+            if unmarked_ohh(&self.source, &records) {
+                return Err(INVALID);
+            }
+            (Source::Imported, OhhReader::V3, records)
+        };
         let Ok((filter, selected)) = self.validate(&records) else {
             if source == Source::Ohh {
                 return Err(INVALID);
@@ -191,7 +202,7 @@ impl Snapshot {
             return Recovery::prepare(&self, records).map(Some);
         };
         table.install(source, self.source, records, filter);
-        table.legacy_ohh = legacy;
+        table.ohh_reader = reader;
         if let Some(hit) = selected {
             table.select(hit);
         }
