@@ -1,0 +1,436 @@
+{
+  "chart_bytes": 341160,
+  "collection": "hu20",
+  "items": [
+    {
+      "board": "As 7d 2c",
+      "estimated_bytes": 1640107478,
+      "ev": [
+        0.702564270156037,
+        4.2974356977004895
+      ],
+      "gain": [
+        0.005441878540266629,
+        0.0030722586347805567
+      ],
+      "gap_pct": 0.08514137175047186,
+      "id": "raise-as7d2c",
+      "pot": 5.0,
+      "rounds": 120,
+      "setup_bytes": 39561,
+      "snapshot_bytes": 175871,
+      "source": {
+        "given_board": 0.03757876156709433,
+        "line": [
+          [
+            0,
+            "raise_to_ticks:5"
+          ],
+          [
+            1,
+            "call"
+          ]
+        ],
+        "node": 9,
+        "parent": "hu20",
+        "positive_pairs": 1271256,
+        "probability": 0.03572095679670781
+      },
+      "stack": 17.5,
+      "stop": "target",
+      "threads": 16
+    },
+    {
+      "board": "As 7d 2c 4h",
+      "estimated_bytes": 13832904,
+      "ev": [
+        5.514190853753848,
+        4.485809137258085
+      ],
+      "gain": [
+        0.009522591244705633,
+        0.00962680338682804
+      ],
+      "gap_pct": 0.09574697315766836,
+      "id": "raise-as7d2c-4h",
+      "pot": 10.0,
+      "rounds": 100,
+      "setup_bytes": 45951,
+      "snapshot_bytes": 176740,
+      "source": {
+        "card": "4h",
+        "line": [
+          "bet:2.5",
+          "call"
+        ],
+        "parent": "raise-as7d2c"
+      },
+      "stack": 15.0,
+      "stop": "target",
+      "threads": 4
+    },
+    {
+      "board": "As 7d 2c 4h Qh",
+      "estimated_bytes": 1161736,
+      "ev": [
+        10.997458998282593,
+        9.002541061692526
+      ],
+      "gain": [
+        0.013058281287999192,
+        0.01425273501591045
+      ],
+      "gap_pct": 0.0682775407597741,
+      "id": "raise-as7d2c-4h-qh",
+      "pot": 20.0,
+      "rounds": 70,
+      "setup_bytes": 48194,
+      "snapshot_bytes": 173584,
+      "source": {
+        "card": "Qh",
+        "line": [
+          "check",
+          "bet:5",
+          "call"
+        ],
+        "parent": "raise-as7d2c-4h"
+      },
+      "stack": 10.0,
+      "stop": "target",
+      "threads": 1
+    },
+    {
+      "board": "Jh Th 8c",
+      "estimated_bytes": 1640107478,
+      "ev": [
+        1.6754861866834139,
+        3.3245138130333656
+      ],
+      "gain": [
+        0.005222002269684007,
+        0.003874618087147554
+      ],
+      "gap_pct": 0.09096620356831561,
+      "id": "raise-jhth8c",
+      "pot": 5.0,
+      "rounds": 130,
+      "setup_bytes": 39690,
+      "snapshot_bytes": 176000,
+      "source": {
+        "given_board": 0.03569111353343348,
+        "line": [
+          [
+            0,
+            "raise_to_ticks:5"
+          ],
+          [
+            1,
+            "call"
+          ]
+        ],
+        "node": 9,
+        "parent": "hu20",
+        "positive_pairs": 1271256,
+        "probability": 0.03572095679670781
+      },
+      "stack": 17.5,
+      "stop": "target",
+      "threads": 16
+    },
+    {
+      "board": "Kc 8c 3c",
+      "estimated_bytes": 1640107478,
+      "ev": [
+        1.0132835355807563,
+        3.9867164612110475
+      ],
+      "gain": [
+        0.0063776306066965095,
+        0.0026188155710451903
+      ],
+      "gap_pct": 0.08996446177741699,
+      "id": "raise-kc8c3c",
+      "pot": 5.0,
+      "rounds": 100,
+      "setup_bytes": 39708,
+      "snapshot_bytes": 176018,
+      "source": {
+        "given_board": 0.03276219554914685,
+        "line": [
+          [
+            0,
+            "raise_to_ticks:5"
+          ],
+          [
+            1,
+            "call"
+          ]
+        ],
+        "node": 9,
+        "parent": "hu20",
+        "positive_pairs": 1271256,
+        "probability": 0.03572095679670781
+      },
+      "stack": 17.5,
+      "stop": "target",
+      "threads": 16
+    },
+    {
+      "board": "9s 9d 4c",
+      "estimated_bytes": 1640107478,
+      "ev": [
+        1.205284187673353,
+        3.794715743324188
+      ],
+      "gain": [
+        0.004543073127081738,
+        0.0036630092692019043
+      ],
+      "gap_pct": 0.08206082396283643,
+      "id": "raise-9s9d4c",
+      "pot": 5.0,
+      "rounds": 110,
+      "setup_bytes": 39621,
+      "snapshot_bytes": 175931,
+      "source": {
+        "given_board": 0.036980351095551416,
+        "line": [
+          [
+            0,
+            "raise_to_ticks:5"
+          ],
+          [
+            1,
+            "call"
+          ]
+        ],
+        "node": 9,
+        "parent": "hu20",
+        "positive_pairs": 1271256,
+        "probability": 0.03572095679670781
+      },
+      "stack": 17.5,
+      "stop": "target",
+      "threads": 16
+    },
+    {
+      "board": "As 7d 2c",
+      "estimated_bytes": 1640107470,
+      "ev": [
+        0.5290294399921327,
+        1.4709705719634807
+      ],
+      "gain": [
+        0.002162924698842695,
+        0.0013279744744054875
+      ],
+      "gap_pct": 0.08727247933120456,
+      "id": "limp-as7d2c",
+      "pot": 2.0,
+      "rounds": 180,
+      "setup_bytes": 38222,
+      "snapshot_bytes": 174526,
+      "source": {
+        "given_board": 0.44528685386983974,
+        "line": [
+          [
+            0,
+            "call"
+          ],
+          [
+            1,
+            "check"
+          ]
+        ],
+        "node": 5,
+        "parent": "hu20",
+        "positive_pairs": 1271256,
+        "probability": 0.4251232066693127
+      },
+      "stack": 19.0,
+      "stop": "target",
+      "threads": 16
+    },
+    {
+      "board": "As 7d 2c 4h",
+      "estimated_bytes": 13832904,
+      "ev": [
+        1.420230029341215,
+        0.5797699632955429
+      ],
+      "gain": [
+        0.0015568423452070187,
+        0.002083710624101781
+      ],
+      "gap_pct": 0.09101382423272,
+      "id": "limp-as7d2c-4h",
+      "pot": 2.0,
+      "rounds": 70,
+      "setup_bytes": 43076,
+      "snapshot_bytes": 173866,
+      "source": {
+        "card": "4h",
+        "line": [
+          "check",
+          "check"
+        ],
+        "parent": "limp-as7d2c"
+      },
+      "stack": 19.0,
+      "stop": "target",
+      "threads": 4
+    },
+    {
+      "board": "As 7d 2c 4h Qd",
+      "estimated_bytes": 1161736,
+      "ev": [
+        1.5810416240725023,
+        2.4189584228347214
+      ],
+      "gain": [
+        0.0038487115337865196,
+        0.003476448457820097
+      ],
+      "gap_pct": 0.09156449989508271,
+      "id": "limp-as7d2c-4h-qd",
+      "pot": 4.0,
+      "rounds": 30,
+      "setup_bytes": 41681,
+      "snapshot_bytes": 167072,
+      "source": {
+        "card": "Qd",
+        "line": [
+          "bet:1",
+          "call"
+        ],
+        "parent": "limp-as7d2c-4h"
+      },
+      "stack": 18.0,
+      "stop": "target",
+      "threads": 1
+    },
+    {
+      "board": "Jh Th 8c",
+      "estimated_bytes": 1640107470,
+      "ev": [
+        0.5816459358460364,
+        1.4183540625837499
+      ],
+      "gain": [
+        0.00233228487472634,
+        0.0013172759099333638
+      ],
+      "gap_pct": 0.0912390196164926,
+      "id": "limp-jhth8c",
+      "pot": 2.0,
+      "rounds": 150,
+      "setup_bytes": 38398,
+      "snapshot_bytes": 174702,
+      "source": {
+        "given_board": 0.4195305843907767,
+        "line": [
+          [
+            0,
+            "call"
+          ],
+          [
+            1,
+            "check"
+          ]
+        ],
+        "node": 5,
+        "parent": "hu20",
+        "positive_pairs": 1271256,
+        "probability": 0.4251232066693127
+      },
+      "stack": 19.0,
+      "stop": "target",
+      "threads": 16
+    },
+    {
+      "board": "Kc 8c 3c",
+      "estimated_bytes": 1640107470,
+      "ev": [
+        0.7117854227941034,
+        1.288214577694769
+      ],
+      "gain": [
+        0.0023321118054464704,
+        0.0014977324752730415
+      ],
+      "gap_pct": 0.09574610701798779,
+      "id": "limp-kc8c3c",
+      "pot": 2.0,
+      "rounds": 140,
+      "setup_bytes": 38295,
+      "snapshot_bytes": 174599,
+      "source": {
+        "given_board": 0.4295350475985924,
+        "line": [
+          [
+            0,
+            "call"
+          ],
+          [
+            1,
+            "check"
+          ]
+        ],
+        "node": 5,
+        "parent": "hu20",
+        "positive_pairs": 1271256,
+        "probability": 0.4251232066693127
+      },
+      "stack": 19.0,
+      "stop": "target",
+      "threads": 16
+    },
+    {
+      "board": "9s 9d 4c",
+      "estimated_bytes": 1640107470,
+      "ev": [
+        0.6284872986308706,
+        1.3715127133288971
+      ],
+      "gain": [
+        0.0025781668826701334,
+        0.0014029285453139848
+      ],
+      "gap_pct": 0.09952738569960295,
+      "id": "limp-9s9d4c",
+      "pot": 2.0,
+      "rounds": 130,
+      "setup_bytes": 38342,
+      "snapshot_bytes": 174646,
+      "source": {
+        "given_board": 0.4136715864666324,
+        "line": [
+          [
+            0,
+            "call"
+          ],
+          [
+            1,
+            "check"
+          ]
+        ],
+        "node": 5,
+        "parent": "hu20",
+        "positive_pairs": 1271256,
+        "probability": 0.4251232066693127
+      },
+      "stack": 19.0,
+      "stop": "target",
+      "threads": 16
+    }
+  ],
+  "method": "Compact Stock",
+  "postflop_seats": [
+    "BB",
+    "BTN"
+  ],
+  "storage": "physical f32",
+  "units": "bb",
+  "version": 1,
+  "wsolver": "0.27.0"
+}

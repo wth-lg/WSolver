@@ -20,6 +20,7 @@ mod native;
 pub mod response;
 pub mod restrict;
 pub(crate) mod snapshot;
+mod transfer;
 #[cfg(target_os = "macos")]
 pub use compact::local;
 pub use compact::{CompactInfo, CompactSession, CompactStep, Method};
@@ -302,8 +303,10 @@ impl Solved {
     }
 
     /// Build a fresh subgame after a call or check-through, including the
-    /// final action in `line`. Pass a native card ID (0..52). The ranges keep
-    /// their unnormalized reach. Solving again can change the strategy.
+    /// final action in `line`. Pass a native card ID (0..52). Weights keep
+    /// their unnormalized reach unless precision requires a common scale per
+    /// seat. If supported weights cannot be preserved, the transfer fails.
+    /// Solving again can change the strategy.
     /// Starting-street locks and report requests end with the street.
     /// The new spot retains the applicable betting menus and solve limits.
     pub fn next_spot(&self, line: &[impl AsRef<str>], card: Card) -> Result<Spot, String> {
@@ -323,14 +326,7 @@ impl Solved {
         if card >= 52 || board.contains(&card) {
             return Err("choose an unused card from the deck".into());
         }
-        // The last two actions belong to different players. Each report's
-        // reach already includes the input weight and earlier own actions.
-        let (previous, path) = prefix.split_last().ok_or("missing prior action")?;
-        let other = self.tree.decision(path)?;
-        [spot.oop_range, spot.ip_range] = self.reached(
-            [(end, choice), (other, other.choice(previous.as_ref())?)],
-            card,
-        )?;
+        [spot.oop_range, spot.ip_range] = self.reached(line, card)?;
         spot.board.push(' ');
         spot.board.push_str(&card_name(card));
         spot.pot = pot;
@@ -350,49 +346,6 @@ impl Solved {
         }
         spot.validate()?;
         Ok(spot)
-    }
-
-    fn reached(
-        &self,
-        actions: [(&Decision, &Choice); 2],
-        card: Card,
-    ) -> Result<[String; 2], String> {
-        let mut ranges = [Vec::new(), Vec::new()];
-        for (node, choice) in actions {
-            let report = &self.solution.nodes[node.index];
-            for c in &report.combos {
-                let weight = c.reach * c.strategy[choice.column];
-                if weight == 0. {
-                    continue;
-                }
-                let cards: [Card; 2] = parse_board(&c.cards)?
-                    .try_into()
-                    .map_err(|_| "expected two hole cards")?;
-                if !cards.contains(&card) {
-                    ranges[node.player].push(Combo { cards, weight });
-                }
-            }
-        }
-        let live = |p: usize| {
-            ranges[p]
-                .iter()
-                .filter(|a| {
-                    ranges[1 - p]
-                        .iter()
-                        .any(|b| !a.overlaps(b) && a.weight * b.weight > 0.)
-                })
-                .map(|c| {
-                    let [a, b] = c.cards.map(card_name);
-                    format!("{a}{b}:{}", c.weight)
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        let oop = live(0);
-        if oop.is_empty() {
-            return Err("no compatible hands reach this line and card".into());
-        }
-        Ok([oop, live(1)])
     }
 }
 
