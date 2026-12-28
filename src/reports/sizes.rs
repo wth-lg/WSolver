@@ -227,6 +227,17 @@ pub fn root_mix(outcome: &Outcome) -> RootMix {
     mix
 }
 
+fn bounds(pot: f64, i: usize, progress: Progress) -> Result<[f64; 2], String> {
+    let lower = pot - progress.best_response_ev[1 - i];
+    let upper = progress.best_response_ev[i];
+    // Two best-response residuals plus payout balance, each checked by Trainer.
+    if !lower.is_finite() || !upper.is_finite() || lower - upper > 3e-5 * pot {
+        return Err("Inconsistent best-response interval.".into());
+    }
+    // Enclose both endpoints if numerical noise reversed a near tie.
+    Ok([lower.min(upper), upper.max(lower)])
+}
+
 fn measure(
     spot: Spot,
     seat: Seat,
@@ -246,13 +257,7 @@ fn measure(
     let outcome = trainer.run(method, cancel, notify)?;
     let physical = outcome.layout.estimate().payload_bytes;
     let progress = outcome.progress;
-    let i = seat as usize;
-    let lower = pot - progress.best_response_ev[1 - i];
-    let upper = progress.best_response_ev[i];
-    // Two best-response residuals plus payout balance, each checked by Trainer.
-    if !lower.is_finite() || !upper.is_finite() || lower - upper > 3e-5 * pot {
-        return Err("Inconsistent best-response interval.".into());
-    }
+    let [lower, upper] = bounds(pot, seat as usize, progress)?;
     let measurement = Measurement {
         stopped: outcome.stopped,
         progress,
@@ -264,9 +269,8 @@ fn measure(
             Method::Predictive(_) => physical + physical / 2,
         },
         estimated_bytes: outcome.estimated_bytes,
-        // Enclose both endpoints if numerical noise reversed a near tie.
-        lower: lower.min(upper),
-        upper: upper.max(lower),
+        lower,
+        upper,
     };
     Ok((measurement, root_mix(&outcome)))
 }
