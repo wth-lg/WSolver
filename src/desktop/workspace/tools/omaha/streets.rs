@@ -1,5 +1,6 @@
 mod draft;
 mod editor;
+mod practice;
 mod spots;
 mod tournament;
 mod training;
@@ -53,6 +54,73 @@ impl Default for Panel {
             view: Default::default(),
             start_page: 0,
             explain: false,
+        }
+    }
+}
+
+struct Measurement {
+    status: &'static str,
+    color: Color32,
+    rounds: u32,
+    score: String,
+    gains: [f64; 2],
+    unit: &'static str,
+}
+
+impl Policy<'_> {
+    fn measure(self, s: &Spot) -> Measurement {
+        let (stop, rounds, score, gains, unit) = match self {
+            Policy::Chips(x) => {
+                let z = x.solution();
+                (
+                    z.stopped,
+                    z.iterations,
+                    format!(
+                        "Gap {}% of pot  ·  Goal {}%",
+                        decimal(z.report.gap_pct, 4),
+                        s.target
+                    ),
+                    z.report.seats.each_ref().map(|s| s.gain),
+                    "chips",
+                )
+            }
+            Policy::Prizes(x) => {
+                let z = x.solution();
+                (
+                    z.stopped,
+                    z.iterations,
+                    format!(
+                        "Mean gain {}  ·  Goal {PRIZE_TARGET}",
+                        decimal(z.mean_gain, 6)
+                    ),
+                    z.report.seats.each_ref().map(|s| s.gain),
+                    "prizes",
+                )
+            }
+        };
+        let (status, col) = match stop {
+            Stop::Target => ("Target met", MINT),
+            Stop::Iterations => ("Provisional · round limit", GOLD),
+            Stop::Deadline => ("Provisional · time limit", GOLD),
+            Stop::Terminal => ("No betting", TEXT),
+        };
+
+        Measurement {
+            status,
+            color: col,
+            rounds,
+            score,
+            gains,
+            unit,
+        }
+    }
+}
+
+impl Solved {
+    fn policy(&self, chips: bool) -> Policy<'_> {
+        match &self.prizes {
+            Some(prizes) if !chips => Policy::Prizes(prizes),
+            _ => Policy::Chips(&self.chips),
         }
     }
 }
@@ -139,6 +207,18 @@ impl Panel {
             ui.ctx().request_discard("Edit Omaha game");
             return;
         }
+        // Practice replaces both panes, including the input ranges and their accessibility nodes.
+        if let (Some(practice), Some((source, game))) =
+            (&mut self.view.practice, self.solved.as_deref())
+        {
+            let policy = game.policy(self.view.chips);
+            if !practice.show(ui, body, gap, policy, source) {
+                self.view.practice = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(view::LAUNCH)));
+                ui.ctx().request_discard("Return to Omaha explorer");
+            }
+            return;
+        }
         let ready = matches!(self.state, State::Idle) && self.error.is_none();
         let menu = body.with_max_x(body.left() + (body.width() * 0.315).clamp(308., 390.));
         let desk = body.with_min_x(menu.right() + gap);
@@ -197,10 +277,7 @@ impl Panel {
                 ui.ctx().request_discard("Change Omaha range");
                 return;
             }
-            let policy = match &game.prizes {
-                Some(prizes) if !self.view.chips => Policy::Prizes(prizes),
-                _ => Policy::Chips(&game.chips),
-            };
+            let policy = game.policy(self.view.chips);
             Self::setup(ui, r, source, Some(policy), &mut self.start_page);
             self.view.show(ui, desk, gap, policy);
             return;
@@ -401,42 +478,15 @@ impl Panel {
                 "Each gain is how much one player can improve against the other’s trained strategy. \
                  The chip gap is the mean gain divided by the starting pot. The prize goal uses the mean directly.",
             );
-            let (stop, rounds, score, gains, unit) = match policy {
-                Policy::Chips(x) => {
-                    let z = x.solution();
-                    (
-                        z.stopped,
-                        z.iterations,
-                        format!(
-                            "Gap {}% of pot  ·  Goal {}%",
-                            decimal(z.report.gap_pct, 4),
-                            s.target
-                        ),
-                        z.report.seats.each_ref().map(|s| s.gain),
-                        "chips",
-                    )
-                }
-                Policy::Prizes(x) => {
-                    let z = x.solution();
-                    (
-                        z.stopped,
-                        z.iterations,
-                        format!(
-                            "Mean gain {}  ·  Goal {PRIZE_TARGET}",
-                            decimal(z.mean_gain, 6)
-                        ),
-                        z.report.seats.each_ref().map(|s| s.gain),
-                        "prizes",
-                    )
-                }
-            };
-            let (status, col) = match stop {
-                Stop::Target => ("Target met", MINT),
-                Stop::Iterations => ("Provisional · round limit", GOLD),
-                Stop::Deadline => ("Provisional · time limit", GOLD),
-                Stop::Terminal => ("No betting", TEXT),
-            };
-            heading(ui, pos2(x, y + 41.), status, 13., col);
+            let Measurement {
+                status,
+                color,
+                rounds,
+                score,
+                gains,
+                unit,
+            } = policy.measure(s);
+            heading(ui, pos2(x, y + 41.), status, 13., color);
             right(
                 ui,
                 pos2(r.right(), y + 41.),

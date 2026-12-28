@@ -1,4 +1,7 @@
-use super::super::report::{cards, decimal, pct};
+use super::{
+    super::report::{cards, decimal, pct},
+    practice::Practice,
+};
 use crate::desktop::paint::*;
 use chop_solver::cards::{Card, card_name, rank, suit};
 use eframe::egui::*;
@@ -10,7 +13,8 @@ use wsolver::{
     pot_limit::Action,
 };
 
-const SEAT: [&str; 2] = ["OOP", "IP"];
+pub(super) const LAUNCH: &str = "Practice this decision";
+pub(super) const SEAT: [&str; 2] = ["OOP", "IP"];
 
 #[derive(Clone, Copy)]
 pub(super) enum Policy<'a> {
@@ -18,7 +22,7 @@ pub(super) enum Policy<'a> {
     Prizes(&'a PrizeExplorer),
 }
 
-trait Values {
+pub(super) trait Values {
     const PRIZES: bool;
     fn values(&self) -> Option<&[f64]>;
 }
@@ -38,17 +42,26 @@ impl Values for PrizeHand<'_> {
 #[derive(Default)]
 pub(super) struct View {
     line: Vec<Step>,
+    pub practice: Option<Box<Practice>>,
     selected: usize,
     pub chips: bool,
     pub bluffs: Option<[f64; 2]>,
 }
 
-fn shortcut(ui: &Ui, key: Key) -> bool {
+pub(super) fn shortcut(ui: &Ui, key: Key) -> bool {
     ui.is_enabled()
         && !ui.ctx().text_edit_focused()
         && !Popup::is_any_open(ui.ctx())
         && ui.memory(|m| m.top_modal_layer().is_none())
-        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key))
+        && ui.input_mut(|i| {
+            i.focused
+                && i.events.iter().any(|e| {
+                    matches!(e,
+                        Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key
+                    )
+                })
+                && i.consume_key(Modifiers::NONE, key)
+        })
 }
 
 fn action_name(action: Action) -> String {
@@ -59,6 +72,29 @@ fn action_name(action: Action) -> String {
         Action::Call(n) => format!("Call {n}"),
         Action::RaiseTo(n) => format!("Raise to {n}"),
     }
+}
+
+pub(super) fn line_text(line: &[Step]) -> String {
+    line.iter()
+        .map(|step| match *step {
+            Step::Deal(c) => card_name(c),
+            Step::Play(i, a) => format!("{} {}", SEAT[i], action_name(a).to_lowercase()),
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+pub(super) fn move_name<N>(action: Action, seat: usize, pos: &Position<'_, N>) -> String {
+    let all_in = match action {
+        Action::Call(n) | Action::Bet(n) => n == pos.behind[seat],
+        Action::RaiseTo(n) => n == pos.bets[seat] + pos.behind[seat],
+        _ => false,
+    };
+    let mut name = action_name(action);
+    if all_in {
+        name.push_str("  ·  all-in");
+    }
+    name
 }
 
 impl View {
@@ -132,6 +168,7 @@ impl View {
             Err(e) => {
                 heading(ui, top.min + vec2(18., 30.), "Unavailable line", 20., GOLD);
                 paragraph(ui, top.shrink(18.).with_min_y(top.top() + 56.), e, TEXT);
+                readout(ui, top, "unsupported", || format!("Unavailable line. {e}"));
                 return;
             }
         };
@@ -143,15 +180,7 @@ impl View {
     }
 
     fn board<N>(&self, ui: &Ui, r: Rect, pos: &Position<'_, N>, deal: bool, end: bool) {
-        let line = self
-            .line
-            .iter()
-            .map(|step| match *step {
-                Step::Deal(c) => card_name(c),
-                Step::Play(i, a) => format!("{} {}", SEAT[i], action_name(a).to_lowercase()),
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let line = line_text(&self.line);
         let street = match pos.board.len() {
             3 => "Flop",
             4 => "Turn",
@@ -275,11 +304,23 @@ impl View {
         );
         label(
             ui,
-            pos2(x + 149., y + 16.),
+            pos2(x + 121., y + 16.),
             format!("Line reach {}", pct(pos.reach)),
             14.,
             MUTED,
         );
+        let launch = rect(r.right() - 355., y, 167., 32.);
+        if actions.len() > 1 {
+            if button(ui, launch, LAUNCH, Some(MINT)) {
+                self.practice = Practice::start(ui, &self.line, seat, actions, hands, pos);
+                ui.ctx().request_discard("Practice Omaha decision");
+                return None;
+            }
+        } else {
+            let hint = "Practice needs a choice";
+            label(ui, launch.left_center(), hint, 13., MUTED);
+            readout(ui, launch, "forced", || hint.into());
+        }
         let wide = hands.len() > 2;
         let first = if wide {
             self.hand_page(ui, r, hands)
@@ -403,15 +444,7 @@ impl View {
                 Action::Bet(_) => GOLD,
                 Action::RaiseTo(_) => CORAL,
             };
-            let all_in = match action {
-                Action::Call(n) | Action::Bet(n) => n == pos.behind[seat],
-                Action::RaiseTo(n) => n == pos.bets[seat] + pos.behind[seat],
-                _ => false,
-            };
-            let mut name = action_name(action);
-            if all_in {
-                name.push_str("  ·  all-in");
-            }
+            let name = move_name(action, seat, pos);
             let b = rect(x + 24., cy - stride * 0.39, 155., stride * 0.78);
             label(ui, pos2(x, cy), i + 1, 15., MUTED);
             if button(ui, b, &name, Some(color))
