@@ -22,8 +22,12 @@ pub(super) fn controls(ui: &Ui, top: Rect, result: &Results, busy: bool) -> Opti
         format!("{:.2}", counts.left)
     };
     let text = format!(
-        "{} measured   ·   {} at target   ·   {} blocked   ·   {} pending   ·   {remaining} s left",
-        counts.measured, counts.qualified, counts.blocked, counts.pending
+        "{} measured · {} at target · {} blocked · {} pending · {} used · {remaining} s left",
+        counts.measured,
+        counts.qualified,
+        counts.blocked,
+        counts.pending,
+        super::solve_time(result.set.batch().seconds)
     );
     let hint = if counts.blocked == result.set.batch().runs.len() {
         "The ranges block every selected board. Edit picks to start a new comparison."
@@ -34,9 +38,9 @@ pub(super) fn controls(ui: &Ui, top: Rect, result: &Results, busy: bool) -> Opti
     } else if busy {
         "Wait for Study to finish before updating this report."
     } else if counts.misses > 0 {
-        "Saves each board here. Retry runs misses and errors once and keeps the lower gap."
+        "Saves each board here. Retry each miss or error once and keep the lower gap."
     } else {
-        "Continue saves each finished board to this report. Measured boards stay as they are."
+        "Continue saves each new board here. Press I to inspect a row."
     };
     heading(ui, at, &text, 14., MINT);
     label(ui, at + vec2(0., 18.), hint, 13., MUTED);
@@ -44,7 +48,7 @@ pub(super) fn controls(ui: &Ui, top: Rect, result: &Results, busy: bool) -> Opti
         ui,
         rect(at.x, at.y - 9., 520., 36.),
         "saved progress",
-        || format!("{text}. {hint}"),
+        || format!("{text}. {hint} Only complete flops add chance × reach."),
     );
     if !ui.is_enabled() || busy || counts.left == 0. {
         return None;

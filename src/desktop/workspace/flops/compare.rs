@@ -340,6 +340,14 @@ fn decision(ui: &Ui, r: Rect, v: &mut View) {
         .line_segment([p + vec2(0., 2.), p + vec2(4., -2.)], Stroke::new(2., MINT));
 }
 
+fn solve_time(elapsed: f64) -> String {
+    if elapsed < 1. {
+        format!("{:.1} ms", elapsed * 1000.)
+    } else {
+        format!("{elapsed:.2} s")
+    }
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     r: Rect,
@@ -532,12 +540,7 @@ pub(super) fn show(
     } else {
         label(ui, q + vec2(0., 69.), note, 14., MUTED);
         if let Some(batch) = batch {
-            let elapsed = batch.seconds;
-            let time = if elapsed < 1. {
-                format!("{:.1} ms", elapsed * 1000.)
-            } else {
-                format!("{elapsed:.2} s")
-            };
+            let time = solve_time(batch.seconds);
             readout(
                 ui,
                 rect(q.x, q.y + 56., top.width() - 186., 26.),
