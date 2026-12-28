@@ -10,8 +10,17 @@ pub(in crate::reports::flops::strategy) struct Checkpoint {
     pub bytes: Vec<u8>,
     pub states: Vec<State>,
     pub seconds: f64,
-    offsets: Vec<usize>,
+    boundaries: Vec<Boundary>,
     limit: usize,
+}
+
+// State of the archive validator immediately before a board.
+#[derive(Clone, Copy)]
+struct Boundary {
+    offset: usize,
+    elapsed: f64,
+    last_limit: f64,
+    cancelled: bool,
 }
 
 impl Checkpoint {
@@ -29,14 +38,15 @@ impl Checkpoint {
             &picks,
             plan.engine,
         );
-        let header = writer.data.as_ref().map_err(Clone::clone)?.len();
+        let header = writer.data.as_ref().map_err(Clone::clone)?;
         let limit = writer.limit;
+        let header_len = header.len();
         let bytes = if let Some(saved) = previous {
             if saved.len() > limit {
                 return Err(super::FULL.into());
             }
             let body = saved
-                .strip_prefix(writer.data.as_ref().map_err(Clone::clone)?.as_slice())
+                .strip_prefix(header.as_slice())
                 .ok_or("Comparison setup, engine, ordered flops or budgets differ.")?;
             writer.append(&[body]);
             writer.data?
@@ -51,37 +61,41 @@ impl Checkpoint {
             }
             writer.finish(start.elapsed().as_secs_f64())?
         };
-        Self::read(plan, bytes, header, limit, cancel)
-    }
-
-    // Same checks as restore, including cross-board deadlines on out-of-order retries.
-    fn read(
-        plan: &Plan<'_>,
-        bytes: Vec<u8>,
-        header: usize,
-        limit: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Self, String> {
         let (mut reader, _) = Reader::open(&bytes, plan.engine)?;
         let end = bytes.len() - TRAILER;
-        reader.data = bytes.get(header..end).ok_or("Truncated comparison.")?;
-        let mut states = Vec::with_capacity(plan.flops.len());
-        let mut offsets = Vec::with_capacity(plan.flops.len() + 1);
-        for flop in &plan.flops {
-            check_cancel(cancel)?;
-            offsets.push(end - reader.data.len());
-            let (outcome, _) = reader.board(plan.template, flop)?;
-            states.push(State::of(&outcome));
-        }
-        offsets.push(end);
-        let seconds = reader.finish(cancel)?;
-        Ok(Self {
-            bytes,
-            states,
-            seconds,
-            offsets,
+        reader.data = bytes.get(header_len..end).ok_or("Truncated comparison.")?;
+        let mut checkpoint = Self {
+            bytes: Vec::new(),
+            states: Vec::new(),
+            seconds: reader.seconds,
+            boundaries: Vec::new(),
             limit,
-        })
+        };
+        checkpoint.scan(plan, reader, end, cancel)?;
+        checkpoint.bytes = bytes;
+        Ok(checkpoint)
+    }
+
+    fn scan(
+        &mut self,
+        plan: &Plan<'_>,
+        mut reader: Reader<'_>,
+        end: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        for flop in &plan.flops[self.states.len()..] {
+            check_cancel(cancel)?;
+            self.boundaries.push(Boundary {
+                offset: end - reader.data.len(),
+                elapsed: reader.elapsed,
+                last_limit: reader.last_limit,
+                cancelled: reader.cancelled,
+            });
+            let (outcome, _) = reader.board(plan.template, flop)?;
+            self.states.push(State::of(&outcome));
+        }
+        reader.finish(cancel)?;
+        Ok(())
     }
 
     pub fn update(
@@ -95,17 +109,44 @@ impl Checkpoint {
             limit: self.limit,
             data: Ok(Vec::new()),
         };
-        let mut tail = 0;
-        if let Some(outcome) = replacement {
+        let end = self.bytes.len() - TRAILER;
+        let next = if let Some(outcome) = replacement {
             let seconds = start.elapsed().as_secs_f64();
-            writer.append(&[&self.bytes[..self.offsets[index]]]);
+            let start = self.boundaries[index].offset;
+            let tail = self.boundaries.get(index + 1).map_or(end, |b| b.offset);
+            writer.append(&[&self.bytes[..start]]);
             writer.board(&outcome, seconds);
-            tail = self.offsets[index + 1];
+            writer.append(&[&self.bytes[tail..end]]);
+            index
+        } else {
+            writer.append(&[&self.bytes[..end]]);
+            self.states.len()
+        };
+        // The prefix is byte-identical and total time can only increase. Recheck
+        // the changed record and all later deadlines, including on earlier retries.
+        let mut candidate = Self {
+            bytes: Vec::new(),
+            states: self.states[..next].to_vec(),
+            seconds: self.seconds,
+            boundaries: self.boundaries[..next].to_vec(),
+            limit: self.limit,
+        };
+        if let Some(b) = self.boundaries.get(next) {
+            let data = writer.data.as_ref().map_err(Clone::clone)?;
+            let reader = Reader {
+                data: &data[b.offset..],
+                engine: plan.engine,
+                budget: plan.budget,
+                seconds: self.seconds + start.elapsed().as_secs_f64(),
+                elapsed: b.elapsed,
+                last_limit: b.last_limit,
+                cancelled: b.cancelled,
+            };
+            candidate.scan(plan, reader, data.len(), &false.into())?;
         }
-        writer.append(&[&self.bytes[tail..self.bytes.len() - TRAILER]]);
-        let bytes = writer.finish(self.seconds + start.elapsed().as_secs_f64())?;
-        // Finish an already measured board even if cancellation arrives while saving.
-        *self = Self::read(plan, bytes, self.offsets[0], self.limit, &false.into())?;
+        candidate.seconds += start.elapsed().as_secs_f64();
+        candidate.bytes = writer.finish(candidate.seconds)?;
+        *self = candidate;
         Ok(())
     }
 }
