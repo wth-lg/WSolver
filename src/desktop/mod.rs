@@ -369,7 +369,12 @@ impl Desk {
         let width = ((content.width() + gap * 2.) * 0.238).clamp(266., 326.);
         let left = content.with_max_x(content.left() + width);
         let session = match &mut self.state {
-            State::Ready(session) if !session.practicing() => {
+            State::Ready(session) if session.practicing() => {
+                // Keep the setup out of the widget and accessibility trees for a blind deal.
+                session.show(ui, content, gap, false);
+                return;
+            }
+            State::Ready(session) => {
                 // Pin the editor if a resize would hide it under an open draft.
                 if (self.editor.is_some() || self.sizing.is_some()) && session.focused(ui) {
                     session.setup_open = Some(true);
