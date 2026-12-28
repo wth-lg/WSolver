@@ -222,13 +222,46 @@ impl Lab {
                 return;
             }
         }
-        let d = &mut self.draft;
-        let s = &d.spot;
-        let street = ["Flop start", "Turn start", "River start"][d.board.len() - 3];
+        self.draft.preview(ui, r);
+        let y = r.bottom() - 277.;
+        let pair = self.view == View::Methods;
+        let (title, switch, next) = if pair {
+            ("Run in order", "Single solve", View::Single)
+        } else {
+            ("Method", "Compare methods", View::Methods)
+        };
+        heading(ui, pos2(p.x, y), title, 15., TEXT);
+        if button(ui, rect(r.right() - 150., y - 14., 150., 28.), switch, None) {
+            self.switch(ui, next);
+            return;
+        }
+        let (changed, oversized) =
+            self.draft
+                .settings(ui, r, &mut self.methods, &mut self.share, pair);
+        if changed {
+            if self.sizes.simplify {
+                self.sizes.invalidate();
+                self.clear_result();
+            } else {
+                self.reset();
+            }
+            if oversized {
+                self.error = Some("Enter a shorter number. The pasted value was cleared.".into());
+            }
+            ui.ctx().request_discard("Changed lab settings");
+        }
+    }
+}
+
+impl Draft {
+    fn preview(&self, ui: &Ui, r: Rect) {
+        let p = r.min;
+        let s = &self.spot;
+        let street = ["Flop start", "Turn start", "River start"][self.board.len() - 3];
         heading(ui, p + vec2(0., 86.), street, 15., MINT);
-        right(ui, pos2(r.right(), p.y + 86.), d.source, 14., TEXT);
+        right(ui, pos2(r.right(), p.y + 86.), self.source, 14., TEXT);
         let h = ((r.height() - 520.) * 0.16 + 50.).clamp(50., 80.);
-        for (i, &c) in d.board.iter().enumerate() {
+        for (i, &c) in self.board.iter().enumerate() {
             let x = p.x + i as f32 * (h * 0.74 + 7.);
             card(ui, rect(x, p.y + 102., h * 0.74, h), c);
         }
@@ -254,35 +287,38 @@ impl Lab {
             }
             label(ui, pos2(p.x + 47., y), value, 14., TEXT);
         }
+    }
+
+    fn settings(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        methods: &mut methods::Methods,
+        sharing: &mut bool,
+        pair: bool,
+    ) -> (bool, bool) {
+        let p = r.min;
+        let w = r.width();
         let y = r.bottom() - 277.;
-        let pair = self.view == View::Methods;
-        let (title, switch, next) = if pair {
-            ("Run in order", "Single solve", View::Single)
-        } else {
-            ("Method", "Compare methods", View::Methods)
-        };
-        heading(ui, pos2(p.x, y), title, 15., TEXT);
-        if button(ui, rect(r.right() - 150., y - 14., 150., 28.), switch, None) {
-            self.switch(ui, next);
-            return;
-        }
-        let mut changed = self.methods.controls(ui, rect(p.x, y + 20., w, 69.), pair);
+        let step = (w + 6.) / 3.;
+        let s = &self.spot;
+        let mut changed = methods.controls(ui, rect(p.x, y + 20., w, 69.), pair);
         let mut oversized = false;
         let half = (w + 6.) / 2.;
         for (share, name) in [(false, "Separate suits"), (true, "Share suits")] {
             let area = rect(p.x + if share { half } else { 0. }, y + 95., half - 6., 31.);
-            let active = (self.share == share).then_some(BLUE);
-            if button(ui, area, name, active) && self.share != share {
-                self.share = share;
+            let active = (*sharing == share).then_some(BLUE);
+            if button(ui, area, name, active) && *sharing != share {
+                *sharing = share;
                 changed = true;
             }
         }
         for (i, (name, field)) in LIMIT_FIELDS
             .into_iter()
-            .zip([&mut d.rounds, &mut d.target, &mut d.memory])
+            .zip([&mut self.rounds, &mut self.target, &mut self.memory])
             .enumerate()
         {
-            let area = slot(i, y + 153.);
+            let area = rect(p.x + i as f32 * step, y + 153., step - 6., 33.);
             label(ui, area.left_top() - vec2(0., 13.), name, 13., MUTED);
             changed |= fields::input(ui, area, name, field, false);
             if field.len() > 48 {
@@ -297,20 +333,11 @@ impl Lab {
             s.threads
         );
         label(ui, pos2(p.x, y + 209.), limits, 14., MUTED);
-        if changed {
-            if self.sizes.simplify {
-                self.sizes.invalidate();
-                self.clear_result();
-            } else {
-                self.reset();
-            }
-            if oversized {
-                self.error = Some("Enter a shorter number. The pasted value was cleared.".into());
-            }
-            ui.ctx().request_discard("Changed lab settings");
-        }
+        (changed, oversized)
     }
+}
 
+impl Lab {
     fn model_details(&self, ctx: &Context) -> bool {
         let s = &self.draft.spot;
         let frame = Frame::new().fill(PANEL).inner_margin(24).corner_radius(15);
