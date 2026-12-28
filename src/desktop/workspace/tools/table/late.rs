@@ -2,6 +2,7 @@
 mod chart;
 mod check;
 mod drill;
+mod flop;
 mod setup;
 mod spots;
 use spots::Spot;
@@ -30,6 +31,7 @@ struct Study {
     check: Screen<late::evaluate::Evaluation>,
     prices: Arc<Prices>,
     practice: Screen<drill::Round>,
+    flop: Screen<flop::Play>,
     selected: usize,
     spots: Vec<Spot>,
     node: usize,
@@ -65,6 +67,7 @@ impl Study {
             check: Screen::First,
             prices: Arc::new(prices),
             practice: Screen::First,
+            flop: Screen::First,
             selected: 13,
         })
     }
@@ -79,6 +82,7 @@ impl Drop for Study {
     fn drop(&mut self) {
         self.check.stop();
         self.practice.stop();
+        self.flop.stop();
     }
 }
 
@@ -90,6 +94,7 @@ enum Page {
     Overview,
     Check,
     Drill,
+    Flop,
 }
 
 fn can_focus(ui: &Ui) -> bool {
@@ -144,6 +149,18 @@ impl Lesson {
                 self.page = Page::Chart;
                 self.focus = true;
                 ui.ctx().request_discard("End strategy review");
+            }
+            return;
+        }
+        if self.page == Page::Flop
+            && let Screen::Ready(study) = &mut self.result
+        {
+            if study.show_flop(ui, row, area, gap, &mut self.focus) {
+                study.flop.stop();
+                study.flop = Screen::First;
+                self.page = Page::Chart;
+                self.focus = true;
+                ui.ctx().request_discard("Return to the preflop chart");
             }
             return;
         }
@@ -281,7 +298,14 @@ impl Lesson {
                 self.focus = true;
                 ui.ctx().request_discard("Start practice");
             } else if let Some(node) = next {
-                study.node = node;
+                if study.policy.tree().node(node).unwrap().street()
+                    == wsolver::table::streets::Street::Flop
+                {
+                    study.start_flop(node);
+                    self.page = Page::Flop;
+                } else {
+                    study.node = node;
+                }
                 self.focus = true;
                 ui.ctx().request_discard("Follow public action");
             }
