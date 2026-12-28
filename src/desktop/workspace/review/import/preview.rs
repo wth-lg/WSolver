@@ -21,7 +21,7 @@ impl Preview {
             ui,
             r.right_top() + vec2(0., 14.),
             if self.source == Source::Ohh {
-                "Open Hand History  ·  On this Mac"
+                "OHH 1.4.9  ·  USD no-limit Hold’em cash  ·  On this Mac"
             } else {
                 "On this Mac only"
             },
@@ -83,7 +83,7 @@ impl Preview {
             if let Some(rejection) = &self.rejection {
                 rejection
             } else if self.source == Source::Ohh {
-                "One hand per network, site and game ID. Repeats match the first valid export. Conflicts differ. Adding hands keeps your existing copy."
+                "2–10 seats, occupied button, full blinds, one board and pot. All-ins need two dealt seats.\nRepeats match the first valid hand per network, site and game ID. Conflicts differ."
             } else if matches!(self.add, Some(Ok(_))) {
                 "Add keeps the first playable hand per ID, starting with your list. Repeats match its text. Conflicts have the same ID but different text."
             } else {
@@ -92,10 +92,7 @@ impl Preview {
             TEXT,
         );
         let (message, color) = match &self.add {
-            _ if self.rejection.is_some() => (
-                "No playable hands. Use OHH 1.4.9, heads-up USD no-limit Hold’em with full blinds, one board and one pot. Separate hands with a blank line.",
-                GOLD,
-            ),
+            _ if self.rejection.is_some() => (OHH_RULES, GOLD),
             Some(Err(error)) => (*error, GOLD),
             Some(Ok(_)) => (
                 "New hands go at the end. Your notes, grades and queue stay in place.",
@@ -106,7 +103,7 @@ impl Preview {
                 GOLD,
             ),
             None if self.source == Source::Ohh && self.files.len() == 1 => (
-                "Keep all rows in order. Only new hands can be played.",
+                "All rows stay in order. To grade a postflop choice, pick a street that started heads-up and enter both ranges. Grades assume no rake.",
                 MINT,
             ),
             None => ("Only new hands will open. Examples stay separate.", MINT),
