@@ -9,18 +9,25 @@ pub(super) struct List {
 }
 
 impl List {
-    pub fn parse(text: String) -> Self {
+    pub fn parse(source: Source, text: String) -> Self {
         Self {
-            records: history::replay(&text),
+            records: source.records(&text),
             text,
         }
     }
 
-    fn join(prefix: (&str, &[Record]), blocks: &[Block<'_>]) -> Result<Self, &'static str> {
+    fn join(
+        source: Source,
+        prefix: (&str, &[Record]),
+        blocks: &[Block<'_>],
+    ) -> Result<Self, &'static str> {
         let (original, old) = prefix;
         let mut text = original.to_owned();
         for block in blocks {
             if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            if source == Source::Ohh && !text.is_empty() && !text.ends_with("\n\n") {
                 text.push('\n');
             }
             if text.len() + block.text.len() > MAX_INPUT_BYTES {
@@ -28,17 +35,19 @@ impl List {
             }
             text.push_str(block.text);
         }
-        let list = Self::parse(text);
+        let list = Self::parse(source, text);
         // Old bytes are an unchanged prefix. Check the parser still sees the
         // same rows at the same lines before reusing any marks or requests.
         if list.records.len() != old.len() + blocks.len()
             || old.iter().zip(&list.records).any(|(a, b)| {
-                a.line != b.line || a.id != b.id || a.review.is_some() != b.review.is_some()
+                a.line != b.line
+                    || a.id != b.id
+                    || a.identity() != b.identity()
+                    || a.review.is_some() != b.review.is_some()
             })
-            || list.records[old.len()..]
-                .iter()
-                .zip(blocks)
-                .any(|(r, b)| r.review.is_none() || r.id != b.record.id)
+            || list.records[old.len()..].iter().zip(blocks).any(|(r, b)| {
+                r.review.is_none() || r.id != b.record.id || r.identity() != b.record.identity()
+            })
         {
             return Err("The hand boundaries changed. Try complete hands or replace the list.");
         }
@@ -50,10 +59,25 @@ impl List {
 struct Block<'a> {
     record: &'a Record,
     text: &'a str,
+    file: &'a str,
+}
+
+impl Block<'_> {
+    fn matches(self, other: Self) -> bool {
+        if self.record.ohh.is_some() {
+            history::ohh::compare((self.record, self.file), (other.record, other.file))
+                == Some(history::ohh::Duplicate::Repeat)
+        } else {
+            contents(self.text).eq(contents(other.text))
+        }
+    }
 }
 
 // Use replay's start lines, including rejected rows, instead of parsing headers again.
-fn playable<'a>(text: &'a str, records: &'a [Record]) -> impl Iterator<Item = Block<'a>> {
+fn blocks<'a>(
+    text: &'a str,
+    records: &'a [Record],
+) -> impl Iterator<Item = (history::Identity<'a>, Block<'a>)> {
     let mut lines = text.split_inclusive('\n');
     let mut offset = 0;
     let mut line = 1;
@@ -71,24 +95,31 @@ fn playable<'a>(text: &'a str, records: &'a [Record]) -> impl Iterator<Item = Bl
             .map_or(text.len(), |next| until(next.line));
         let block = &text[start..end];
         start = end;
-        record.review.as_ref().map(|_| Block {
-            record,
-            text: block,
-        })
+        let id = record.identity()?;
+        // OHH duplicates retain the original spans for comparing to a prior file.
+        let block = match &record.ohh {
+            Some(source) => &text[source.bytes.clone()],
+            None => block,
+        };
+        Some((
+            id,
+            Block {
+                record,
+                text: block,
+                file: text,
+            },
+        ))
     })
 }
 
 // IDs already match. Compare the rest of the header and every nonblank line.
-fn contents(text: &str) -> String {
-    let mut result = String::new();
-    for line in text.split_once(": ").unwrap().1.lines() {
-        let line = line.trim().trim_start_matches('\u{feff}');
-        if !line.is_empty() {
-            result.push_str(line);
-            result.push('\n');
-        }
-    }
-    result
+fn contents(text: &str) -> impl Iterator<Item = &str> {
+    text.split_once(": ")
+        .unwrap()
+        .1
+        .lines()
+        .map(|line| line.trim().trim_start_matches('\u{feff}'))
+        .filter(|line| !line.is_empty())
 }
 
 #[derive(Default)]
@@ -100,6 +131,7 @@ pub(super) struct Counts {
 }
 
 pub(super) struct Preview {
+    pub source: Source,
     pub files: Vec<Counts>,
     pub total: Counts,
     pub add: Option<Result<List, &'static str>>,
@@ -107,18 +139,20 @@ pub(super) struct Preview {
 
 impl Preview {
     pub fn prepare(
+        source: Source,
         files: Vec<String>,
         current: Option<(&str, &[Record])>,
     ) -> Result<(Self, List), &'static str> {
         let mut known = HashMap::new();
         if let Some((text, records)) = current {
-            for b in playable(text, records) {
-                known
-                    .entry(filter::number(b.record).unwrap())
-                    .or_insert_with(|| contents(b.text));
+            for (id, b) in blocks(text, records) {
+                known.entry(id).or_insert(b);
             }
         }
-        let mut inputs: Vec<_> = files.into_iter().map(List::parse).collect();
+        let mut inputs: Vec<_> = files
+            .into_iter()
+            .map(|text| List::parse(source, text))
+            .collect();
         let mut first = HashSet::new();
         let mut replacement = Vec::new();
         let mut additions = Vec::new();
@@ -126,20 +160,22 @@ impl Preview {
         let mut total = Counts::default();
         for input in &inputs {
             let mut counts = Counts {
-                rejected: input.records.iter().filter(|r| r.review.is_none()).count(),
+                rejected: input
+                    .records
+                    .iter()
+                    .filter(|r| r.identity().is_none())
+                    .count(),
                 ..Counts::default()
             };
-            for b in playable(&input.text, &input.records) {
-                let id = filter::number(b.record).unwrap();
-                let value = contents(b.text);
-                if let Some(previous) = known.get(id) {
-                    if previous == &value {
+            for (id, b) in blocks(&input.text, &input.records) {
+                if let Some(previous) = known.get(&id) {
+                    if previous.matches(b) {
                         counts.repeats += 1;
                     } else {
                         counts.conflicts += 1;
                     }
                 } else {
-                    known.insert(id, value);
+                    known.insert(id, b);
                     additions.push(b);
                     counts.new += 1;
                 }
@@ -157,7 +193,7 @@ impl Preview {
             if additions.is_empty() {
                 Err("No new playable hands. Your current list is unchanged.")
             } else {
-                List::join(prefix, &additions)
+                List::join(source, prefix, &additions)
             }
         });
         let list = if inputs.len() == 1 {
@@ -167,8 +203,16 @@ impl Preview {
             // An empty string replays as one error. There is no list to install.
             List::default()
         } else {
-            List::join(("", &[]), &replacement)?
+            List::join(source, ("", &[]), &replacement)?
         };
-        Ok((Self { files, total, add }, list))
+        Ok((
+            Self {
+                source,
+                files,
+                total,
+                add,
+            },
+            list,
+        ))
     }
 }

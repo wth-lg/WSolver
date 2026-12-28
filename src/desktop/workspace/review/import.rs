@@ -71,11 +71,19 @@ impl Table {
         }
 
         let multiple = files.len() > 1;
-        let imported = self.source == Source::Imported && source == Source::Imported;
-        let (preview, list) = if imported || multiple {
-            let current = imported.then_some((self.text.as_str(), self.hands.as_ref()));
-            match Preview::prepare(files, current) {
-                Ok((preview, list)) => (Some(preview), list),
+        let imported = self.source.imported() && source.imported();
+        let (preview, list) = if imported || multiple || source == Source::Ohh {
+            let current = (imported && self.source == source)
+                .then_some((self.text.as_str(), self.hands.as_ref()));
+            match Preview::prepare(source, files, current) {
+                Ok((mut preview, list)) => {
+                    if imported && self.source != source {
+                        preview.add = Some(Err(
+                            "English and OHH hands need separate lists. Replace this list or keep it.",
+                        ));
+                    }
+                    (Some(preview), list)
+                }
                 Err(error) => {
                     self.draft = Some(Draft {
                         error: Some(error.into()),
@@ -85,7 +93,7 @@ impl Table {
                 }
             }
         } else {
-            (None, List::parse(files.pop().unwrap()))
+            (None, List::parse(source, files.pop().unwrap()))
         };
         let filter = filter::Filter::load(&list.records);
         if preview.is_none() && cleared.is_empty() {
@@ -95,10 +103,12 @@ impl Table {
         if imported {
             cleared.insert(0, format!("Current list ({} imported)", self.hands.len()));
         }
-        let rejected = list.records.iter().filter(|r| r.review.is_none()).count();
-        let duplicates = (0..list.records.len())
-            .filter(|&i| filter.repeated(i))
+        let rejected = list
+            .records
+            .iter()
+            .filter(|r| r.identity().is_none())
             .count();
+        let duplicates = history::duplicates(&list.records).len();
         let usable = list.records.len() - rejected - duplicates;
         let counts = if multiple {
             format!("Usable  {usable}    ·    First playable hand per incoming ID")
@@ -270,6 +280,7 @@ impl Pending {
             Source::Examples => "Examples",
             Source::AllIns => "All-ins",
             Source::Imported => "Incoming hands only",
+            Source::Ohh => "Incoming Open Hand History only",
         };
         label(ui, r.min + vec2(0., 55.), source, 14., MUTED);
         heading(ui, r.min + vec2(0., 79.), &self.counts, 16., MINT);

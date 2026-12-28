@@ -38,6 +38,20 @@ enum Source {
     Examples,
     AllIns,
     Imported,
+    Ohh,
+}
+
+impl Source {
+    fn imported(self) -> bool {
+        matches!(self, Self::Imported | Self::Ohh)
+    }
+
+    fn records(self, text: &str) -> Vec<Record> {
+        match self {
+            Self::Ohh => history::ohh::records(text),
+            _ => history::replay(text),
+        }
+    }
 }
 
 pub(super) enum Transfer {
@@ -332,7 +346,7 @@ impl Table {
     }
 
     fn list(&mut self, ui: &mut Ui, r: Rect) -> Option<(Source, String)> {
-        let imported = self.source == Source::Imported;
+        let imported = self.source.imported();
         let (top, changed) = self.filter.header(ui, r, &self.hands, imported);
         if changed {
             self.first();
@@ -559,6 +573,15 @@ fn repeating(ui: &Ui) -> bool {
 }
 
 fn hand_id(record: &Record) -> String {
+    if let Some(source) = &record.ohh {
+        let id = &source.origin.game_number;
+        let len = id.chars().count();
+        return if len > 12 {
+            format!("#…{}", id.chars().skip(len - 10).collect::<String>())
+        } else {
+            format!("#{id}")
+        };
+    }
     match record.id.as_deref() {
         Some(id) if id.starts_with("HD") || id.starts_with("RC") => {
             if id.len() <= 14 {
