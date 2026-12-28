@@ -11,9 +11,39 @@ use std::{
     time::Duration,
 };
 use wsolver::{
-    navigation::{CompactStep, Solved},
-    postflop::Progress,
+    navigation::{CompactSession, CompactStep, Solved},
+    postflop::{Progress, inspect::Revision},
 };
+
+enum Command {
+    Advance(Request),
+    Read(Box<dyn FnOnce(&CompactSession) + Send>),
+}
+
+// Each read owns its reply channel. Dropping the receiver invalidates
+// exactly that request, even if the worker has already sent its answer.
+pub(super) struct Read<T> {
+    reply: Receiver<Result<T, &'static str>>,
+    cancel: Weak<AtomicBool>,
+}
+
+impl<T> Drop for Read<T> {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.upgrade() {
+            cancel.store(true, Relaxed);
+        }
+    }
+}
+
+impl<T> Read<T> {
+    pub fn poll(&self) -> Option<Result<T, &'static str>> {
+        match self.reply.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err("Live analysis is unavailable.")),
+        }
+    }
+}
 
 struct Request {
     cap: u32,
@@ -31,7 +61,8 @@ struct Signals {
 }
 
 pub(super) struct Worker {
-    send: SyncSender<Request>,
+    send: SyncSender<Command>,
+    reading: Weak<AtomicBool>,
     replies: Receiver<Result<Boundary, String>>,
     signals: Arc<Signals>,
     pub handle: Option<JoinHandle<()>>,
@@ -41,7 +72,7 @@ pub(super) struct Boundary {
     pub study: Option<Study>,
     pub active: f64,
     pub bytes: usize,
-    pub closed: bool,
+    pub revision: Option<Revision>,
 }
 
 impl Drop for Worker {
@@ -53,7 +84,9 @@ impl Drop for Worker {
 
 impl Worker {
     pub fn start(setup: Setup, drain: impl FnOnce() + Send + 'static) -> Result<Self, String> {
-        let (send, commands) = mpsc::sync_channel::<Request>(1);
+        // One outstanding read and a reserved slot for Advance if the user
+        // closes the inspector while a cancelled read is still draining.
+        let (send, commands) = mpsc::sync_channel::<Command>(2);
         let (results, replies) = mpsc::sync_channel(1);
         let signals = Arc::<Signals>::default();
         let control = signals.clone();
@@ -61,7 +94,16 @@ impl Worker {
             .spawn(move || {
                 drain();
                 let mut trainer = None;
-                while let Ok(request) = commands.recv() {
+                while let Ok(command) = commands.recv() {
+                    let request = match command {
+                        Command::Read(read) => {
+                            if let Some(live) = &trainer {
+                                read(live);
+                            }
+                            continue;
+                        }
+                        Command::Advance(request) => request,
+                    };
                     // Saving or a dismissed analysis may briefly retain the old
                     // navigator after Study and its derived rows have been dropped.
                     while request.previous.strong_count() != 0 {
@@ -95,10 +137,10 @@ impl Worker {
                             study,
                             active: live.active_seconds(),
                             bytes: live.estimated_bytes(),
-                            closed: live.is_closed(),
+                            revision: live.revision(),
                         })
                     })();
-                    let finished = !step.as_ref().is_ok_and(|b| !b.closed);
+                    let finished = !step.as_ref().is_ok_and(|b| b.revision.is_some());
                     if results.send(step).is_err() || finished {
                         return;
                     }
@@ -107,6 +149,7 @@ impl Worker {
             .map_err(|e| format!("Could not start live analysis. {e}"))?;
         Ok(Self {
             send,
+            reading: Weak::new(),
             replies,
             signals,
             handle: Some(handle),
@@ -116,13 +159,36 @@ impl Worker {
     pub fn advance(&self, setup: &Setup, previous: Weak<Solved>) -> Result<(), String> {
         self.signals.pause.store(false, Relaxed);
         self.send
-            .try_send(Request {
+            .try_send(Command::Advance(Request {
                 cap: setup.limits.max_iterations,
                 goal: setup.goal()?,
                 line: setup.line.clone(),
                 previous,
-            })
+            }))
             .map_err(|_| "Live analysis is no longer available. Start a new solve.".into())
+    }
+
+    // None means the preceding read has yet to release its scratch.
+    pub fn read<T: Send + 'static>(
+        &mut self,
+        run: impl FnOnce(&CompactSession, &AtomicBool) -> Result<T, &'static str> + Send + 'static,
+    ) -> Option<Read<T>> {
+        if self.reading.strong_count() != 0 {
+            return None;
+        }
+        let (send, reply) = mpsc::sync_channel(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.reading = Arc::downgrade(&cancel);
+        // On disconnect the read's receiver reports the failure.
+        let _ = self.send.try_send(Command::Read(Box::new(move |live| {
+            if !cancel.load(Relaxed) {
+                let _ = send.send(run(live, &cancel));
+            }
+        })));
+        Some(Read {
+            reply,
+            cancel: self.reading.clone(),
+        })
     }
 
     pub fn pause(&self) {
