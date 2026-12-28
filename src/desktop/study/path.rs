@@ -15,11 +15,25 @@ pub(super) fn show(ui: &Ui, r: Rect, session: &mut Session) -> Option<usize> {
         }
         amounts
     } else if let Some(call) = call {
-        format!("{} bb to call", display_chips(call.amount))
-    } else if node.path.is_empty() {
-        "First to act".into()
+        let prefix = if call.amount == node.behind {
+            "All-in · "
+        } else {
+            ""
+        };
+        format!("{prefix}{} bb to call", display_chips(call.amount))
     } else {
-        "Checked to you".into()
+        let cue = if node.actions.len() == 1 {
+            "Check for free"
+        } else if node.actions.iter().any(|a| a.kind == Kind::Bet) {
+            "Check or bet"
+        } else {
+            "Check or go all-in"
+        };
+        if node.path.is_empty() {
+            cue.into()
+        } else {
+            format!("Checked to you · {cue}")
+        }
     };
     let (font, color) = if session.show_table {
         (bold(16.), MINT)

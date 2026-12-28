@@ -1,6 +1,7 @@
 //! The exact engine is called on input and seat changes only. A rejected edit replaces
 //! the previous table, including its comparison.
 mod bounty;
+mod holdem;
 mod large;
 
 use super::*;
@@ -14,6 +15,7 @@ pub(super) struct Tournament {
     exact: Exact,
     large: Option<large::Field>,
     bounty: Option<bounty::Panel>,
+    holdem: holdem::Panel,
     view: View,
 }
 
@@ -23,6 +25,7 @@ enum View {
     Exact,
     Large,
     Bounties,
+    Holdem,
 }
 
 struct Exact {
@@ -83,8 +86,37 @@ fn calculate(stacks: &str, prizes: &str, seats: &mut [usize; 2]) -> Result<Table
 }
 
 impl Tournament {
+    pub(super) fn modes(&mut self, ui: &Ui, strip: Rect) -> &'static str {
+        let (text, hint, accent, next, key) = match self.view {
+            View::Exact => (
+                "Hold’em",
+                "H · Chips or prizes",
+                Some(MINT),
+                View::Holdem,
+                Key::H,
+            ),
+            View::Holdem => (
+                "Back to ICM",
+                "Esc · Arrow keys",
+                None,
+                View::Exact,
+                Key::Escape,
+            ),
+            View::Large | View::Bounties => return "All-in risk is limited to the smaller stack.",
+        };
+        let tab = strip.with_max_x(strip.left() + 106.);
+        let at = tab.right_center() + vec2(10., 0.);
+        label(ui, at, hint, 14., MUTED);
+        if button(ui, tab, text, accent) || holdem::key(ui, key) {
+            self.view = next;
+            ui.ctx().request_discard("Switch ICM view");
+        }
+        ""
+    }
+
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let open = match self.view {
+            View::Holdem => return self.holdem.show(ui, body, gap),
             View::Exact => return self.exact.show(ui, body, gap, &mut self.view),
             View::Large => self
                 .large
