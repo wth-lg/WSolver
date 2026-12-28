@@ -1,5 +1,6 @@
 //! A private copy of the form leaves the solver and its last report untouched.
 mod data;
+mod hand;
 mod setup;
 mod view;
 use super::{Draft, lesson::repeating, worker::Worker};
@@ -22,16 +23,23 @@ struct Settings {
 pub(super) struct Turn {
     draft: Draft,
     settings: Settings,
-    job: Option<Worker<Run>>,
+    job: Option<Worker<Reply>>,
     progress: Arc<AtomicU32>,
     reading: bool,
     run: Option<Run>,
     error: Option<String>,
     escaping: bool,
+    restore_detail_focus: bool,
     stage: Option<u64>,
 }
 
+enum Reply {
+    Run(Run),
+    Prices(wsolver::three::Prices),
+}
+
 enum Nav {
+    Hand(Option<usize>),
     Back(usize),
     Edit,
     Follow(wsolver::three::Step),
@@ -51,13 +59,14 @@ impl Turn {
             run: None,
             error: None,
             escaping: false,
+            restore_detail_focus: false,
             stage: None,
         }
     }
 
     fn launch(
         &mut self,
-        task: impl FnOnce(&std::sync::atomic::AtomicBool) -> Result<Run, String> + Send + 'static,
+        task: impl FnOnce(&std::sync::atomic::AtomicBool) -> Result<Reply, String> + Send + 'static,
     ) {
         self.error = None;
         match Worker::start(task) {
@@ -70,7 +79,8 @@ impl Turn {
         if self.job.is_some() {
             if let Some(result) = Worker::poll(&mut self.job) {
                 match result {
-                    Ok(run) => self.run = Some(run),
+                    Ok(Reply::Run(run)) => self.run = Some(run),
+                    Ok(Reply::Prices(prices)) => self.run.as_mut().unwrap().save_prices(prices),
                     Err(e) => self.error = Some(e),
                 }
             }
@@ -96,6 +106,8 @@ impl Turn {
             let done = self.progress.load(Ordering::Relaxed);
             let text = if self.error.is_some() {
                 "Stopping…".into()
+            } else if self.run.is_some() {
+                "Pricing this hand…".into()
             } else if self.reading {
                 "Reading this line…".to_owned()
             } else if done == self.settings.rounds {
@@ -124,21 +136,61 @@ impl Turn {
             {
                 job.cancel();
                 self.stage = None;
-                self.error = Some("Stopped. Your inputs are still here.".into());
+                self.error = Some(
+                    if self.run.is_some() {
+                        "Pricing stopped. Choose a hand to try again."
+                    } else {
+                        "Stopped. Your inputs are still here."
+                    }
+                    .into(),
+                );
             }
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(24));
             return false;
         }
-        if let Some(run) = &self.run {
-            if let Some(nav) = view::browse(ui, body, gap, run, escape, first) {
+        if let Some(run) = &mut self.run {
+            let restore = std::mem::take(&mut self.restore_detail_focus);
+            if restore {
+                focus(ui, "Hand detail");
+            }
+            if let Some(nav) = view::browse(
+                ui,
+                body,
+                gap,
+                run,
+                escape,
+                first && !restore,
+                self.error.as_deref(),
+            ) {
+                self.error = None;
                 match nav {
+                    Nav::Hand(selected) => {
+                        self.restore_detail_focus = selected.is_none();
+                        run.selected = selected;
+                        if let Some(i) = selected
+                            && run.page().hands[i].prices.is_none()
+                        {
+                            // The job slot freezes navigation. Cancellation leaves the profile here for retry.
+                            let cards = run.page().hands[i].cards;
+                            let trained = run.trained.clone();
+                            let line = run.line.clone();
+                            self.launch(move |stop| {
+                                trained.profile.price_quote(&line, stop)?;
+                                let prices = trained
+                                    .profile
+                                    .price(&line, cards, stop)?
+                                    .ok_or("No deals reach this hand. Choose another hand.")?;
+                                Ok(Reply::Prices(prices))
+                            });
+                        }
+                    }
                     Nav::Edit => self.run = None,
-                    Nav::Back(len) => self.run.as_mut().unwrap().back(len),
+                    Nav::Back(len) => run.back(len),
                     Nav::Follow(step) => {
                         let run = self.run.take().unwrap();
                         self.reading = true;
-                        self.launch(move |stop| run.follow(step, stop));
+                        self.launch(move |stop| run.follow(step, stop).map(Reply::Run));
                     }
                 }
                 self.stage = None;

@@ -1,12 +1,14 @@
-//! Project only public information from one trained average, one requested step at a time.
+//! Keep public decisions and the acting seat’s hand prices with their exact prefixes.
 use super::{Draft, Settings};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use wsolver::{postflop::update::Schedule, three::*};
 
 pub(super) struct Run {
-    pub trained: Trained,
+    pub trained: Arc<Trained>,
+    pub selected: Option<usize>,
     pub line: Vec<Step>,
-    // One small public summary per prefix. Back never needs another solve or read.
+    // The path bounds the cache. Leaving a branch drops its prices.
     pages: Vec<Page>,
 }
 
@@ -21,6 +23,13 @@ pub(super) struct Page {
     pub layers: Vec<Layer>,
     pub refund: Option<(usize, f32)>,
     pub next: Play,
+    pub hands: Vec<Holding>,
+}
+
+pub(super) struct Holding {
+    pub cards: [Card; 2],
+    pub share: f64,
+    pub prices: Option<Prices>,
 }
 
 pub(super) enum Play {
@@ -58,12 +67,14 @@ impl Run {
         })?;
         let root = Page::read(&trained.profile, &[], stop)?;
         Ok(Self {
-            trained,
+            trained: Arc::new(trained),
+            selected: None,
             line: Vec::new(),
             pages: vec![root],
         })
     }
     pub fn follow(mut self, step: Step, stop: &AtomicBool) -> Result<Self, String> {
+        self.selected = None;
         self.line.push(step);
         self.pages
             .push(Page::read(&self.trained.profile, &self.line, stop)?);
@@ -72,7 +83,12 @@ impl Run {
     pub fn page(&self) -> &Page {
         self.pages.last().unwrap()
     }
+    pub fn save_prices(&mut self, prices: Prices) {
+        let i = self.selected.expect("one hand selected while pricing");
+        self.pages.last_mut().unwrap().hands[i].prices = Some(prices);
+    }
     pub fn back(&mut self, len: usize) {
+        self.selected = None;
         self.line.truncate(len);
         self.pages.truncate(len + 1);
     }
@@ -91,6 +107,7 @@ impl Run {
 impl Page {
     fn read(profile: &Profile, line: &[Step], stop: &AtomicBool) -> Result<Self, String> {
         let state = profile.inspect(line, stop)?;
+        let mut holdings = Vec::new();
         let next = match &state.next {
             Next::Decision {
                 seat,
@@ -114,6 +131,12 @@ impl Page {
                         short: action.kind == Kind::Call && action.amount < facing,
                     });
                 }
+                holdings.extend(hands.iter().map(|h| Holding {
+                    cards: h.cards,
+                    share: if h.mass > 0. { h.mass / state.mass } else { 0. },
+                    prices: None,
+                }));
+                holdings.sort_by(|a, b| b.share.total_cmp(&a.share));
                 Play::Seat(*seat, choices)
             }
             Next::River => Play::River(state.rivers.map(Box::new)),
@@ -140,6 +163,7 @@ impl Page {
             layers,
             refund,
             next,
+            hands: holdings,
         })
     }
 }
