@@ -127,8 +127,9 @@ impl Snapshot {
         }
         readout(ui, r.with_min_y(r.top() + 40.), "answer summary", || {
             format!(
-                "You chose {}. {verdict}. Estimated loss {loss} big blinds. Press Escape to return.",
-                choice.spoken_action()
+                "You chose {}. {verdict}. Estimated loss {loss} {}. Press Escape to return.",
+                choice.spoken_action(),
+                units(choice.loss)
             )
         });
     }
@@ -189,45 +190,47 @@ impl Snapshot {
         let seat = p + vec2(456., 0.);
         let own = paid[usize::from(answer.ip)];
         label(ui, seat, format!("You · {}", answer.position()), 14., MUTED);
+        let pot = self.start_pot + paid[0] + paid[1];
+        let behind = self.stack - own;
         heading(
             ui,
             seat + vec2(0., 31.),
-            format!(
-                "Pot  {} bb",
-                display_chips(self.start_pot + paid[0] + paid[1])
-            ),
+            format!("Pot  {} bb", display_chips(pot)),
             18.,
             TEXT,
         );
         label(
             ui,
             seat + vec2(0., 62.),
-            format!("{} bb behind", display_chips(self.stack - own)),
+            format!("{} bb behind", display_chips(behind)),
             15.,
             TEXT,
         );
-        let price = self
-            .choices
-            .iter()
-            .find(|c| c.action.kind == Kind::Call)
-            .map_or_else(
+        let call = self.choices.iter().find(|c| c.action.kind == Kind::Call);
+        let price = |spoken| {
+            call.map_or_else(
                 || "Free to check".to_owned(),
                 |c| {
                     let more = if own > 0. { " more" } else { "" };
-                    format!("{} bb{more} to call", display_chips(c.action.amount))
+                    let unit = if spoken { units(c.action.amount) } else { "bb" };
+                    format!("{} {unit}{more} to call", display_chips(c.action.amount))
                 },
-            );
+            )
+        };
         readout(ui, r, "answer cards", || {
             format!(
-                "The board shows {}. You hold {}. {}. Pot {} big blinds. {} big blinds behind. {}.",
+                "The board shows {}. You hold {}. {}. Pot {} {}. {} {} behind. {}.",
                 card_names(&answer.board),
                 card_names(&answer.hand),
                 answer.position(),
-                display_chips(self.start_pot + paid[0] + paid[1]),
-                display_chips(self.stack - own),
-                price.replace(" bb", " big blinds")
+                display_chips(pot),
+                units(pot),
+                display_chips(behind),
+                units(behind),
+                price(true)
             )
         });
+        let price = price(false);
         ui.painter().text(
             r.right_center() - vec2(18., 0.),
             Align2::RIGHT_CENTER,

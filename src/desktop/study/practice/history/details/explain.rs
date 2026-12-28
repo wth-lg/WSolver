@@ -75,7 +75,7 @@ impl Snapshot {
         } else {
             p + vec2(width + 28., 0.)
         };
-        let ev = "Net EV includes earlier bets on this street. Loss is the difference from the highest average payoff before rounding.";
+        let ev = "Net EV is the average return after bets paid this street. Loss is the gap to the highest EV before rounding.";
         let ev = text(next, "net", ev.into(), MUTED);
         let reach = text(
             pos2(next.x, ev + 8.),

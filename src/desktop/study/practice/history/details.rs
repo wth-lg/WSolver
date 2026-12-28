@@ -62,13 +62,22 @@ fn compact(method: &Method) -> Option<Compact> {
     })
 }
 
+fn units(amount: f32) -> &'static str {
+    if amount.abs() == 1. {
+        "big blind"
+    } else {
+        "big blinds"
+    }
+}
+
 impl Choice {
     fn spoken_action(&self) -> String {
         let name = move_label(&self.action, 0).0;
+        let unit = units(self.action.amount);
         match self.action.kind {
             Kind::Check | Kind::Fold => name,
-            Kind::Call => format!("{name} more big blinds"),
-            Kind::Bet | Kind::Raise | Kind::AllIn => format!("{name} big blinds"),
+            Kind::Call => format!("{name} more {unit}"),
+            Kind::Bet | Kind::Raise | Kind::AllIn => format!("{name} {unit}"),
         }
     }
 }
@@ -125,8 +134,9 @@ impl Snapshot {
         let loss = bb(choice.loss.into());
         announce(ui, r.with_max_y(y + 15.), "answer", || {
             format!(
-                "You chose {}. {verdict}. EV loss {loss} big blinds. Press R to review this answer.",
-                choice.spoken_action()
+                "You chose {}. {verdict}. EV loss {loss} {}. Press R to review this answer.",
+                choice.spoken_action(),
+                units(choice.loss)
             )
         });
         right(
@@ -246,8 +256,9 @@ impl Snapshot {
             };
             readout(ui, row, ("feedback", i), || {
                 let mut text = format!(
-                    "{}. Hand mix {frequency}. EV {value} big blinds.",
-                    c.spoken_action()
+                    "{}. Hand mix {frequency}. EV {value} {}.",
+                    c.spoken_action(),
+                    units(c.ev)
                 );
                 if chosen {
                     text.push_str(" Your choice.");
@@ -256,7 +267,11 @@ impl Snapshot {
                     text.push_str(&format!(" {best}."));
                 }
                 if detailed {
-                    text.push_str(&format!(" Loss vs best {} big blinds.", bb(c.loss.into())));
+                    text.push_str(&format!(
+                        " Loss vs best {} {}.",
+                        bb(c.loss.into()),
+                        units(c.loss)
+                    ));
                 }
                 text
             });
