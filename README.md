@@ -67,7 +67,8 @@ diamonds and green clubs this session.
 ## Try another decision
 
 - In **Tools → Preflop → [Heads-up charts](docs/local-tools.md#read-a-heads-up-chart)**,
-  choose **12 bb → Limp → Check**. [Study a flop](docs/local-tools.md#study-a-flop-from-a-chart)
+  [practice facing a shove](docs/local-tools.md#practice-a-preflop-decision)
+  or choose **12 bb → Limp → Check**. [Study a flop](docs/local-tools.md#study-a-flop-from-a-chart)
   opens a separate game with both players’ weighted ranges.
 - In **Tools → Omaha → Explore streets**, choose [From blinds](docs/local-tools.md#play-omaha-from-the-blinds).
   See how a raise and call make a 12-chip pot, then play to the river.

@@ -345,10 +345,11 @@ or time limit, then choose **Apply → Solve spot**.
 
 ## Practice a decision
 
-Choose **Practice** to draw a hand at the current Study decision.
-The table replaces the setup until you leave Practice. **Study** returns
-to your line with the setup open or closed as you left it. **History**
-keeps your attempts separately from the current question.
+At a playable decision in Study, choose **Practice this decision** or
+open **Practice**. You draw a hand for the player to act on this line.
+Hands with a larger **Deal share** come up more often. The draw accounts
+for both players’ earlier moves and cards they can’t share. **Study**
+returns to your line and selected cards. **History** keeps your attempts.
 
 Before choosing a move, read the price and betting rules on the table.
 For example, after [Study this flop](#study-this-flop), **Flop only**
@@ -383,9 +384,11 @@ keeps the question until you check the mix. After that, it deals a new one.
 
 ### Review this answer
 
-After the [queens lesson](#take-the-lesson-by-keyboard), choose
-**Practice → Fold → Review this answer** or press **R** after answering.
-In **Answer details**, compare **Your choice** with **Best EV**.
+Once the [queens lesson](#take-the-lesson-by-keyboard) opens in Study,
+choose **Practice this decision → Fold**. The answer explains **Close**
+right away. Calling leads by less than 0.001 bb. That can change as the
+solve improves. Choose **Review this answer** or press **R** to compare
+**Your choice** with **Best EV** in **Answer details**.
 
 - **10 bb to call** means the new chips you’d pay now. A raise shows
   the total you’d have put in on this street.
@@ -394,8 +397,7 @@ In **Answer details**, compare **Your choice** with **Best EV**.
   Calling earns about +0.000555 bb.
 - **Estimated loss** is the best EV minus your move’s EV before rounding.
   Folding costs 0.000555 bb here. Both moves earn **Close** because
-  they’re within 0.01 bb of the best. Such a small lead can change as
-  the solve improves.
+  they’re within 0.01 bb of the best.
 
 **Back to answer** or **Esc** returns without adding an attempt. To look
 again later, choose **History → Details**. **Back to history** leads to
@@ -1635,11 +1637,15 @@ the turn or let WSolver draw from the unused cards. Click a card on the
 board to remove it. You can also type the board directly into the setup
 panel.
 
-For a long range, choose **Edit weights** for that seat to edit the
-text. Click outside the field to return to the summary. Each distinct
-hand with positive weight counts once before board cards are removed.
-For text over 32 KiB, use **Copy** before **Clear** to keep the original
-on your clipboard while you enter a shorter range.
+For a long range, choose **Edit weights** for that seat. The setup counts
+distinct hands with positive weight. The editor shows how many remain
+after removing hands that share a board card. Separate hands with commas.
+For example, `AsKs:0.5` gives that hand half weight.
+
+Choose **Apply** to use the edit. **Cancel** or **Esc** keeps the original.
+Above 32 KiB, **Copy** and **Clear** replace the text field. Copy the
+full range before clearing the draft, then paste the revised text and
+choose **Apply**. Study inputs together must fit within 1 MiB.
 
 Choose **Paint range** beside either seat. Start with an example or paste
 comma-separated hands into **Range text**. Pick a percentage and drag over
@@ -2203,6 +2209,23 @@ The mix and EV describe that decision. **Back** and **Start** stay in
 place. Try **Start → All-in 12 → Fold**. The button wins 1 bb net after
 the unmatched chips come back. Choose **Back → Call** for a 24 bb pot
 with nothing left to bet. Both lines end here.
+
+### Practice a preflop decision
+
+On the **12 bb** chart, choose **All-in 12**, then **Practice this decision**
+or press **P**. You draw from the big blind’s range facing the shove.
+Each hand’s chance follows its share of that range. To practice the
+button, start at the blinds.
+
+Click a move or press its number to reveal each move’s frequency and
+**Net EV (bb)**. The answer compares your choice with **Highest EV**.
+EV starts before the blinds. Both players follow the chart after your
+move, with no betting after preflop.
+
+**Next hand** or **N** draws again at the same decision. **Back to chart**
+or **Esc** restores your line and selected class. To check a specific
+hand, select **AKs** on the chart facing that shove. Fold is worth
+−1.0000 bb and Call +4.3054 bb. Folding gives up 5.3054 bb on average.
 
 ### Study a flop from a chart
 
