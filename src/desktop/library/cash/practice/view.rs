@@ -53,7 +53,7 @@ pub fn repeating(ui: &Ui) -> bool {
     })
 }
 
-fn cards(ui: &Ui, p: Pos2, cards: &[Card], width: f32) {
+pub(in super::super) fn cards(ui: &Ui, p: Pos2, cards: &[Card], width: f32) {
     for (i, &c) in cards.iter().enumerate() {
         card(
             ui,
