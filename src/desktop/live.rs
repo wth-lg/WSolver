@@ -1,0 +1,145 @@
+//! The active screen has no Study to save or grade. A published result owns
+//! the refinement controls only while its exact navigator is still in Study.
+mod view;
+mod worker;
+
+use super::{Desk, Session, State, model::Setup, paint::*};
+use eframe::egui::*;
+use std::{
+    sync::{Arc, Weak},
+    time::Duration,
+};
+use view::{Action, Draft};
+use worker::Worker;
+use wsolver::navigation::Solved;
+
+pub(super) struct Analysis {
+    worker: Worker,
+    phase: Phase,
+    active: f64,
+    bytes: usize,
+}
+
+enum Phase {
+    Running,
+    Pausing,
+    Paused,
+    Published(Weak<Solved>, Option<Draft>),
+}
+
+impl Analysis {
+    pub fn refine(&mut self, setup: &Setup) {
+        if let Phase::Published(_, draft) = &mut self.phase {
+            *draft = Some(Draft::new(setup, self.worker.progress().unwrap()));
+        }
+    }
+}
+
+impl Desk {
+    pub(super) fn release_live(&mut self) {
+        if let Some(mut live) = self.live.take() {
+            self.retiring = live.worker.handle.take();
+        }
+    }
+
+    pub(super) fn check_live_owner(&mut self) {
+        if let Some(Analysis {
+            phase: Phase::Published(owner, _),
+            ..
+        }) = &self.live
+            && !matches!(&self.state, State::Ready(s) if owner.ptr_eq(&Arc::downgrade(&s.study.solved)))
+        {
+            self.release_live();
+        }
+    }
+
+    pub(super) fn start_live(&mut self, ctx: &Context) {
+        let result = self
+            .setup
+            .check_size()
+            .and_then(|_| Worker::start(self.setup.clone(), self.drain()));
+        match result {
+            Ok(worker) => {
+                self.live = Some(Analysis {
+                    worker,
+                    phase: Phase::Running,
+                    active: 0.,
+                    bytes: 0,
+                });
+                self.advance_live();
+            }
+            Err(e) => self.state = State::Failed(e),
+        }
+        ctx.request_discard("Started live analysis");
+    }
+
+    fn advance_live(&mut self) {
+        let previous = match &self.state {
+            State::Ready(s) => Arc::downgrade(&s.study.solved),
+            _ => Weak::new(),
+        };
+        // Drop the old navigator, derived decisions and drill before requesting
+        // another set of rows. The worker waits for any outstanding readers.
+        self.state = State::Editing;
+        let live = self.live.as_mut().unwrap();
+        live.phase = Phase::Running;
+        if let Err(error) = live.worker.advance(&self.setup, previous) {
+            self.release_live();
+            self.state = State::Failed(error);
+        }
+    }
+
+    pub(super) fn live_view(&mut self, ui: &mut Ui) -> bool {
+        let Some(live) = &mut self.live else {
+            return false;
+        };
+        if matches!(live.phase, Phase::Running | Phase::Pausing) {
+            match live.worker.poll() {
+                None => ui.ctx().request_repaint_after(Duration::from_millis(50)),
+                Some(Err(error)) => {
+                    self.release_live();
+                    self.state = State::Failed(error);
+                    return false;
+                }
+                Some(Ok(done)) => {
+                    live.active = done.active;
+                    live.bytes = done.bytes;
+                    if let Some(study) = done.study {
+                        live.phase = Phase::Published(Arc::downgrade(&study.solved), None);
+                        self.state = State::Ready(Box::new(Session::new(study, None)));
+                        if done.closed {
+                            self.release_live();
+                        }
+                        return false;
+                    }
+                    live.phase = Phase::Paused;
+                }
+            }
+        }
+
+        if matches!(live.phase, Phase::Published(_, None)) {
+            return false;
+        }
+        match live.draw(ui, &self.setup) {
+            None => return true,
+            Some(Action::Pause) => {
+                live.worker.pause();
+                live.phase = Phase::Pausing;
+            }
+            Some(Action::Resume) => self.advance_live(),
+            Some(Action::Continue(goal, cap)) => {
+                self.setup.target = goal;
+                self.setup.limits.max_iterations = cap;
+                self.advance_live();
+            }
+            Some(Action::Back) => {
+                if let Phase::Published(_, draft) = &mut live.phase {
+                    *draft = None;
+                }
+            }
+            Some(Action::Release) => self.release_live(),
+        }
+        ui.ctx().request_discard("Updated live analysis");
+        true
+    }
+}

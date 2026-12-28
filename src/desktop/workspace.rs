@@ -38,8 +38,12 @@ pub struct Workspace {
 impl eframe::App for Desk {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.poll(ui.ctx());
+        if self.live_view(ui) {
+            return;
+        }
         if let Some(view) = &mut self.workspace.solutions {
             if let Some((setup, study)) = view.poll(ui) {
+                self.release_live();
                 self.parents.clear();
                 self.setup = setup;
                 self.state = State::Ready(Box::new(Session::new(study, None)));
@@ -133,6 +137,7 @@ impl eframe::App for Desk {
         {
             self.workspace.home.opened = true;
         }
+        self.check_live_owner();
         let study = match &self.state {
             State::Ready(session) => Some(&session.study),
             _ => None,

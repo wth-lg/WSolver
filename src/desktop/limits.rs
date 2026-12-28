@@ -54,7 +54,14 @@ impl From<Limits> for Draft {
     }
 }
 
+pub(super) enum Change {
+    None,
+    Applied,
+    Live,
+}
+
 enum Action {
+    Start(Limits),
     Estimate(Limits),
     Apply(Limits),
     Cancel,
@@ -94,10 +101,10 @@ impl Panel {
         }
     }
 
-    pub fn show(&mut self, ctx: &Context, setup: &mut Setup, solving: bool) -> bool {
+    pub fn show(&mut self, ctx: &Context, setup: &mut Setup, solving: bool) -> Change {
         self.poll(ctx);
         let Some(draft) = &mut self.draft else {
-            return false;
+            return Change::None;
         };
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let modal = Modal::new(Id::unique("solve settings"))
@@ -115,20 +122,29 @@ impl Panel {
             });
         if escape || modal.should_close() {
             self.dismiss();
-            return false;
+            return Change::None;
         }
         match modal.inner {
             Some(Action::Apply(limits)) => {
                 self.dismiss();
                 let changed = setup.limits != limits;
                 setup.limits = limits;
-                return changed;
+                return if changed {
+                    Change::Applied
+                } else {
+                    Change::None
+                };
+            }
+            Some(Action::Start(limits)) => {
+                self.dismiss();
+                setup.limits = limits;
+                return Change::Live;
             }
             Some(Action::Cancel) => self.dismiss(),
             Some(Action::Estimate(limits)) => {
                 if let Err(message) = setup.check_size() {
                     draft.preview = Preview::Done(Err(message));
-                    return false;
+                    return Change::None;
                 }
                 let mut input = setup.clone();
                 input.limits = limits;
@@ -150,7 +166,7 @@ impl Panel {
             }
             None => {}
         }
-        false
+        Change::None
     }
 }
 
@@ -340,7 +356,11 @@ impl Draft {
         label(
             ui,
             pos2(x, bottom + 19.),
-            "Applying changes clears the answer and keeps your line.",
+            if compact && !solving {
+                "Start live replaces the result and keeps your line."
+            } else {
+                "Applying changes clears the answer and keeps your line."
+            },
             14.,
             MUTED,
         );
@@ -354,6 +374,17 @@ impl Draft {
         }
         let apply = rect(r.right() - 112., bottom, 112., 38.);
         if let Ok(settings) = limits {
+            if compact
+                && !solving
+                && button(
+                    ui,
+                    rect(r.right() - 350., bottom, 112., 38.),
+                    "Start live",
+                    None,
+                )
+            {
+                return Some(Action::Start(settings));
+            }
             if button(ui, apply, "Apply", Some(MINT)) {
                 return Some(Action::Apply(settings));
             }
@@ -401,14 +432,14 @@ impl Draft {
                 heading(
                     ui,
                     right.left_top() + vec2(0., 8.),
-                    "Memory checked when you solve",
+                    "Live analysis",
                     17.,
                     TEXT,
                 );
                 paragraph(
                     ui,
                     right.with_min_y(right.top() + 27.),
-                    "The limit covers solver tables and reports. The app can use more. Click the gap to see the estimate and suit sharing.",
+                    "Pause and refine in memory. Live mode budgets an extra set of results within the limit. Apply for a regular solve.",
                     MUTED,
                 );
                 label(
