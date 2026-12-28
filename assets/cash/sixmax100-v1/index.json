@@ -1,0 +1,233 @@
+{
+  "blinds": [
+    0.5,
+    1
+  ],
+  "collection": "sixmax100",
+  "items": [
+    {
+      "board": "As 7d 2c",
+      "estimated_bytes": 489872538,
+      "ev": [
+        2.464077139074316,
+        3.035922946245499
+      ],
+      "gain": [
+        0.00537650448487407,
+        0.004809783852686127
+      ],
+      "gap_pct": 0.09260262125054725,
+      "id": "btn-bb-open-call-1",
+      "pot": 5.5,
+      "rounds": 210,
+      "setup_bytes": 5277,
+      "snapshot_bytes": 46006,
+      "source": {
+        "compatible_pairs": 110014,
+        "dead_blind": 0.5,
+        "hands": [
+          333,
+          371
+        ],
+        "line": "BTN opens to 2.5, SB folds, BB calls 1.5",
+        "matched_per_seat": 2.5,
+        "pair_mass": 65903.375,
+        "postflop_seats": [
+          "BB",
+          "BTN"
+        ]
+      },
+      "stack": 97.5,
+      "stop": "target",
+      "threads": 8
+    },
+    {
+      "board": "8h 7h 5c",
+      "estimated_bytes": 515604932,
+      "ev": [
+        2.8303056598708984,
+        2.6696944114065837
+      ],
+      "gain": [
+        0.005738604527166677,
+        0.004467775491866395
+      ],
+      "gap_pct": 0.09278527290030066,
+      "id": "btn-bb-open-call-2",
+      "pot": 5.5,
+      "rounds": 130,
+      "setup_bytes": 5533,
+      "snapshot_bytes": 48408,
+      "source": {
+        "compatible_pairs": 121829,
+        "dead_blind": 0.5,
+        "hands": [
+          353,
+          388
+        ],
+        "line": "BTN opens to 2.5, SB folds, BB calls 1.5",
+        "matched_per_seat": 2.5,
+        "pair_mass": 72304.125,
+        "postflop_seats": [
+          "BB",
+          "BTN"
+        ]
+      },
+      "stack": 97.5,
+      "stop": "target",
+      "threads": 8
+    },
+    {
+      "board": "Qc Qd 6c",
+      "estimated_bytes": 481526658,
+      "ev": [
+        2.151170167766392,
+        3.3488298073868643
+      ],
+      "gain": [
+        0.005874325970430732,
+        0.003879160993601609
+      ],
+      "gap_pct": 0.08866806330938491,
+      "id": "btn-bb-open-call-3",
+      "pot": 5.5,
+      "rounds": 140,
+      "setup_bytes": 5164,
+      "snapshot_bytes": 45197,
+      "source": {
+        "compatible_pairs": 106396,
+        "dead_blind": 0.5,
+        "hands": [
+          329,
+          363
+        ],
+        "line": "BTN opens to 2.5, SB folds, BB calls 1.5",
+        "matched_per_seat": 2.5,
+        "pair_mass": 64712.5,
+        "postflop_seats": [
+          "BB",
+          "BTN"
+        ]
+      },
+      "stack": 97.5,
+      "stop": "target",
+      "threads": 8
+    },
+    {
+      "board": "As 7d 2c",
+      "estimated_bytes": 124748060,
+      "ev": [
+        14.060627742663904,
+        4.939372254769766
+      ],
+      "gain": [
+        0.024003810331786748,
+        0.011959276268397902
+      ],
+      "gap_pct": 0.09463970157943329,
+      "id": "btn-sb-3bet-call-1",
+      "pot": 19.0,
+      "rounds": 130,
+      "setup_bytes": 1827,
+      "snapshot_bytes": 12105,
+      "source": {
+        "compatible_pairs": 6680,
+        "dead_blind": 1.0,
+        "hands": [
+          77,
+          102
+        ],
+        "line": "BTN opens to 2.5, SB raises to 9, BB folds, BTN calls 6.5",
+        "matched_per_seat": 9.0,
+        "pair_mass": 3091.1875,
+        "postflop_seats": [
+          "SB",
+          "BTN"
+        ]
+      },
+      "stack": 91.0,
+      "stop": "target",
+      "threads": 8
+    },
+    {
+      "board": "8h 7h 5c",
+      "estimated_bytes": 142134574,
+      "ev": [
+        7.465292420826561,
+        11.534707511145939
+      ],
+      "gain": [
+        0.02227202581805795,
+        0.011504175303961757
+      ],
+      "gap_pct": 0.0888847397947887,
+      "id": "btn-sb-3bet-call-2",
+      "pot": 19.0,
+      "rounds": 140,
+      "setup_bytes": 2038,
+      "snapshot_bytes": 13766,
+      "source": {
+        "compatible_pairs": 8727,
+        "dead_blind": 1.0,
+        "hands": [
+          93,
+          111
+        ],
+        "line": "BTN opens to 2.5, SB raises to 9, BB folds, BTN calls 6.5",
+        "matched_per_seat": 9.0,
+        "pair_mass": 3883.25,
+        "postflop_seats": [
+          "SB",
+          "BTN"
+        ]
+      },
+      "stack": 91.0,
+      "stop": "target",
+      "threads": 8
+    },
+    {
+      "board": "Qc Qd 6c",
+      "estimated_bytes": 123356824,
+      "ev": [
+        9.254582169658821,
+        9.745417977086193
+      ],
+      "gain": [
+        0.02118862689904432,
+        0.013612369724643102
+      ],
+      "gap_pct": 0.09158157006233532,
+      "id": "btn-sb-3bet-call-3",
+      "pot": 19.0,
+      "rounds": 210,
+      "setup_bytes": 1848,
+      "snapshot_bytes": 12010,
+      "source": {
+        "compatible_pairs": 6579,
+        "dead_blind": 1.0,
+        "hands": [
+          79,
+          98
+        ],
+        "line": "BTN opens to 2.5, SB raises to 9, BB folds, BTN calls 6.5",
+        "matched_per_seat": 9.0,
+        "pair_mass": 2833.5,
+        "postflop_seats": [
+          "SB",
+          "BTN"
+        ]
+      },
+      "stack": 91.0,
+      "stop": "target",
+      "threads": 8
+    }
+  ],
+  "method": "Compact Stock",
+  "rake": 0,
+  "ranges": "Assumed ranges",
+  "starting_stack": 100,
+  "storage": "physical f32",
+  "units": "bb",
+  "version": 1,
+  "wsolver": "0.32.0"
+}
