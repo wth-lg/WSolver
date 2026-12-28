@@ -145,6 +145,12 @@ pub(super) const TASKS: &[Task] = &[
         "heads up open jam shove raise blinds",
     ),
     task(
+        Calculator(Tool::HeadsUp),
+        "Heads-up charts",
+        "Pick a stack to calculate Hold’em preflop mixes and action values.",
+        "heads up hu holdem preflop chart range limp button blinds all in",
+    ),
+    task(
         Calculator(Tool::Shove),
         "Push / fold",
         "Compare a shove and a call in chips or tournament prizes.",
