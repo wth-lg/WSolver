@@ -28,6 +28,9 @@ impl Report {
         let title = format!("{street}   ·   {} to act", SEAT[d.player]);
         heading(ui, pos2(x, y + 20.), &title, 19., TEXT);
         readout(ui, rect(x, y, 202., 40.), "line actor", || title.clone());
+        if self.grid.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H)) {
+            self.exact = !self.exact;
+        }
         for (i, name) in ["Range", "This hand"].into_iter().enumerate() {
             let selected = self.exact == (i == 1);
             let b = keyed_button(

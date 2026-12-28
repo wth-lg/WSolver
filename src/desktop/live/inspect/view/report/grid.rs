@@ -26,12 +26,12 @@ impl Grid {
     ) {
         let (x, y) = (r.left(), r.top());
         if d.actions().len() > 1
-            && button(
+            && (button(
                 ui,
                 rect(r.right() - 106., y + 50., 106., 34.),
                 "Next move",
                 None,
-            )
+            ) || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::M)))
         {
             self.action = (self.action + 1) % d.actions().len();
         }
@@ -44,7 +44,8 @@ impl Grid {
             format!("{name}. {cost}")
         });
 
-        let rate = |i: usize| rows[i].mixes[lens].ok()?.frequency(self.action);
+        let action = self.action;
+        let rate = |i: usize| rows[i].mixes[lens].ok()?.frequency(action);
         let measured = (0..rows.len()).filter_map(|i| Some((i, rate(i)?)));
         for (j, (title, end)) in [
             ("High", measured.clone().max_by(|a, b| a.1.total_cmp(&b.1))),
@@ -69,14 +70,42 @@ impl Grid {
             }
         }
 
+        let top = self.tiles(ui, r.with_min_y(y + 95.), cards, rows, lens, &name);
+        self.detail(ui, r.with_min_y(top), cards, rows, lens, &name);
+        let street = if cards.len() == 48 {
+            "rivers on this turn"
+        } else {
+            "turns on this flop"
+        };
+        let note = format!(
+            "{} of {} {street} measured. Chance uses both ranges before the deal. Reach is the share of starts on this line for this view. Rates weight only trained hands by reach, once per card.",
+            measured.count(),
+            cards.len()
+        );
+        let foot = r.with_min_y(top + 94.);
+        paragraph(ui, foot, &note, MUTED);
+        let hint = "H   Switch range and hand      ·      M   Next move      ·      Select a dash to see why a rate is missing.";
+        label(ui, pos2(x, top + 137.), hint, 13., TEXT);
+        readout(ui, foot, "grid coverage", || format!("{note} {hint}"));
+    }
+
+    fn tiles(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        cards: &[u8],
+        rows: &[Row],
+        lens: usize,
+        name: &str,
+    ) -> f32 {
         let w = (r.width() + 4.) / 13.;
-        let h = ((r.height() - 233.) / 4.).min(74.);
+        let h = ((r.height() - 148.) / 4.).min(74.);
         for suit in 0..4 {
             for rank in (0..13).rev() {
                 let c = rank * 4 + suit;
                 let tile = rect(
-                    x + f32::from(12 - rank) * w,
-                    y + 95. + f32::from(suit) * h,
+                    r.left() + f32::from(12 - rank) * w,
+                    r.top() + f32::from(suit) * h,
                     w - 4.,
                     h - 4.,
                 );
@@ -92,7 +121,9 @@ impl Grid {
                 };
                 let b = hit(ui, tile, ("grid card", c));
                 let selected = i == self.selected;
-                let f = rate(i);
+                let f = rows[i].mixes[lens]
+                    .ok()
+                    .and_then(|m| m.frequency(self.action));
                 let text = f.map_or_else(|| "—".into(), chance);
                 b.widget_info(|| {
                     WidgetInfo::selected(
@@ -138,10 +169,14 @@ impl Grid {
             }
         }
 
-        let top = y + 95. + 4. * h;
+        r.top() + 4. * h
+    }
+
+    fn detail(&self, ui: &Ui, r: Rect, cards: &[u8], rows: &[Row], lens: usize, name: &str) {
+        let (x, top) = (r.left(), r.top());
         let dx = (r.width() - 98.) / 5.;
         let col = |i: usize| r.right() - 10. - (4 - i) as f32 * dx;
-        for (j, title) in ["Chance", "Reach", "Hands", "Measured", "Move rate"]
+        for (j, title) in ["Chance", "Reach", "Hand rows", "Measured", "Move rate"]
             .into_iter()
             .enumerate()
         {
@@ -171,11 +206,16 @@ impl Grid {
                 if j == 0 { GOLD } else { MINT },
             );
             right(ui, pos2(col(0), cy), pct(odds), 15., TEXT);
-            let mut text = format!("{title}. Chance {}. ", pct(odds));
+            let mut text = if j == 0 {
+                card_names(&[cards[i]])
+            } else {
+                title
+            };
+            text += &format!(". Chance {}. ", pct(odds));
             if let Ok(m) = mix {
                 right(ui, pos2(col(1), cy), pct(m.reach()), 15., TEXT);
                 right(ui, pos2(col(2), cy), m.hands, 15., TEXT);
-                text += &format!("Reach {}. {} measured hands. ", pct(m.reach()), m.hands);
+                text += &format!("Reach {}. Measured hand rows {}. ", pct(m.reach()), m.hands);
                 if m.reach() > 0. {
                     let coverage = chance(m.measured / m.reach());
                     right(ui, pos2(col(3), cy), &coverage, 15., TEXT);
@@ -188,22 +228,9 @@ impl Grid {
             } else if let Ok(m) = mix {
                 let freq = chance(m.frequency(self.action).unwrap());
                 right(ui, pos2(col(4), cy), &freq, 16., MINT);
-                text += &format!("{name} {freq}.");
+                text += &format!("{name} at {freq}.");
             }
             readout(ui, area, ("grid detail", j), || text.clone());
         }
-        let street = if cards.len() == 48 {
-            "rivers on this turn"
-        } else {
-            "turns on this flop"
-        };
-        let note = format!(
-            "{} of {} {street} measured. Chance is before the deal. Reach includes this line and hand filter. Rates weight measured hands by reach per card and exclude untrained play.",
-            measured.count(),
-            cards.len()
-        );
-        let foot = r.with_min_y(top + 96.);
-        paragraph(ui, foot, &note, MUTED);
-        readout(ui, foot, "grid coverage", || note.clone());
     }
 }
