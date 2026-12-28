@@ -69,6 +69,10 @@ pub struct Played {
 impl Played {
     pub(super) fn header(game: &str) -> Option<Self> {
         let (_, stamp) = game.split_once(") - ")?;
+        Self::timestamp(stamp)
+    }
+
+    pub(super) fn timestamp(stamp: &str) -> Option<Self> {
         let mut parts = stamp.split_ascii_whitespace();
         let day = parts.next()?;
         if day.len() != 10 || day.as_bytes()[4] != day.as_bytes()[7] {

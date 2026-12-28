@@ -1,5 +1,6 @@
 //! Local dollar cash histories. Hands use cents. Review uses big blinds.
 //! Only reconciled records contain a hand and review.
+mod acr;
 pub mod analysis;
 pub mod batch;
 mod betting;
@@ -17,7 +18,8 @@ use std::collections::HashMap;
 #[derive(Debug, Serialize)]
 pub struct Record {
     pub line: usize,
-    /// Original English hand number. OHH keeps the complete source tuple separately.
+    /// English hand number with its source prefix. ACR adds "ACR" to
+    /// distinguish its digits from Stars. OHH uses a separate source tuple.
     pub id: Option<String>,
     #[serde(skip)]
     pub ohh: Option<Box<ohh::Source>>,
@@ -33,7 +35,15 @@ pub struct Record {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Identity<'a> {
     English(&'a str),
+    Acr(&'a str),
     Ohh(&'a ohh::Origin),
+}
+
+pub(crate) fn text_identity(id: &str) -> Identity<'_> {
+    match id.strip_prefix("ACR") {
+        Some(number) => Identity::Acr(number.trim_start_matches('0')),
+        None => Identity::English(id.trim_start_matches('0')),
+    }
 }
 
 impl Record {
@@ -43,9 +53,7 @@ impl Record {
             return Some(Identity::Ohh(&source.origin));
         }
         self.review.as_ref()?;
-        Some(Identity::English(
-            self.id.as_deref()?.trim_start_matches('0'),
-        ))
+        self.id.as_deref().map(text_identity)
     }
 }
 
@@ -223,7 +231,10 @@ fn records(input: &str, awards: Awards) -> Vec<Record> {
             continue;
         }
         if !block.is_empty()
-            && (line.starts_with("PokerStars ") || line.starts_with("Poker Hand #"))
+            && (line.starts_with("PokerStars ")
+                || line.starts_with("Poker Hand #")
+                || ((line.starts_with("Hand #") || line.starts_with("Game Hand #"))
+                    && line.contains(" - ")))
         {
             records.push(parse::record(&block, awards));
             block.clear();
