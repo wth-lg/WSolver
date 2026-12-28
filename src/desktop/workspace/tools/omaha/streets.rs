@@ -5,6 +5,7 @@ mod spots;
 mod tournament;
 mod training;
 mod view;
+mod wide;
 
 use super::{
     Job,
@@ -279,6 +280,24 @@ impl Panel {
             }
             let policy = game.policy(self.view.chips);
             Self::setup(ui, r, source, Some(policy), &mut self.start_page);
+            if source.game.start == Street::Turn
+                && source.hands == wide::HANDS
+                && source.rounds < 160
+                && game.chips.solution().stopped == Stop::Iterations
+                && button(
+                    ui,
+                    rect(r.right() - 130., r.top() + 132., 130., 26.),
+                    "Refine to 160…",
+                    Some(MINT),
+                )
+            {
+                let mut draft = Draft::from(source);
+                draft.rounds = "160".into();
+                draft.extended = true;
+                self.editor = Some(Box::new(draft));
+                ui.ctx().request_discard("Review a fresh turn solve");
+                return;
+            }
             self.view.show(ui, desk, gap, policy);
             return;
         }
@@ -323,7 +342,10 @@ impl Panel {
         heading(ui, p(title), s.title, 19., MINT);
         paragraph(
             ui,
-            Rect::from_min_size(p(title + 18.), vec2(r.width(), 68.)),
+            Rect::from_min_size(
+                p(title + if s.custom { 13. } else { 18. }),
+                vec2(r.width(), 68.),
+            ),
             &s.lesson,
             TEXT,
         );
@@ -341,11 +363,8 @@ impl Panel {
         if s.custom {
             label(
                 ui,
-                p(141.),
-                format!(
-                    "Effective stack  {} chips",
-                    s.game.stacks[0].min(s.game.stacks[1])
-                ),
+                p(145.),
+                format!("{} chips effective", s.game.stacks[0].min(s.game.stacks[1])),
                 14.,
                 MUTED,
             );
@@ -353,7 +372,7 @@ impl Panel {
         let top = if s.tournament.is_some() {
             244.
         } else if s.custom {
-            166.
+            170.
         } else {
             184.
         } + extra * 0.15;
@@ -437,7 +456,7 @@ impl Panel {
                 ui,
                 p(rules),
                 if s.custom {
-                    "Pot limit  ·  OOP / IP opens"
+                    "Pot limit  ·  OOP then IP"
                 } else {
                     "Pot limit  ·  Preset sizes only"
                 },
