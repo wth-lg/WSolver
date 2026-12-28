@@ -21,6 +21,7 @@ pub(super) enum Tool {
     Three,
     Omaha,
     OmahaRiver,
+    OmahaPreflop,
     OmahaLesson,
     Lab,
 }
@@ -43,12 +44,14 @@ impl Tools {
         self.active = tool;
         if tool == Tool::OmahaLesson {
             self.omaha.lesson.focus_prompt = true;
+        } else if tool == Tool::OmahaPreflop {
+            self.omaha.preflop.focus_prompt = true;
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
         let strip = body.with_max_y(body.top() + 26. + gap);
-        let compact = strip.width() < 1120.;
+        let compact = strip.width() < 1160.;
         let mut x = strip.left();
         for (tool, name, text_width) in [
             (Tool::Tournament, "Tournament ICM", 120.),
@@ -63,13 +66,16 @@ impl Tools {
             let tab = rect(
                 x,
                 strip.top(),
-                text_width + if compact { 4. } else { 16. },
+                text_width + if compact { 0. } else { 16. },
                 strip.height(),
             );
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool
                 || (tool == Tool::Omaha
-                    && matches!(self.active, Tool::OmahaRiver | Tool::OmahaLesson));
+                    && matches!(
+                        self.active,
+                        Tool::OmahaRiver | Tool::OmahaLesson | Tool::OmahaPreflop
+                    ));
             let color = nav_tab(ui, &response, name, active);
             if response.clicked() && !active {
                 self.select(tool);
@@ -89,7 +95,7 @@ impl Tools {
             Tool::Preflop => "HU chip EV in bb. No limps, flats, postflop or ICM.",
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
             Tool::Table => self.table.caption(),
-            Tool::Omaha | Tool::OmahaRiver | Tool::OmahaLesson => {
+            Tool::Omaha | Tool::OmahaRiver | Tool::OmahaLesson | Tool::OmahaPreflop => {
                 if let Some(mode) = omaha_mode(ui, strip.with_min_x(x + gap), self.active) {
                     self.select(mode);
                     ui.ctx().request_discard("Switch Omaha mode");
@@ -129,40 +135,47 @@ impl Tools {
                 self.omaha.show(ui, body, gap, self.active == Tool::Omaha)
             }
             Tool::OmahaLesson => self.omaha.lesson.show(ui, body, gap),
+            Tool::OmahaPreflop => self.omaha.preflop.show(ui, body, gap),
             Tool::Lab => self.lab.get_or_insert_default().show(ui, body, study),
         }
     }
 }
 
-// Keep the same three targets and focus IDs when the window changes size.
+// Keep the same targets and focus IDs when the window changes size.
 fn omaha_mode(ui: &Ui, area: Rect, current: Tool) -> Option<Tool> {
-    let group = area.with_max_x(area.left() + area.width().min(350.));
+    let group = area.with_max_x(area.left() + area.width().min(436.));
     let p = ui.painter();
     p.rect_filled(group, 10, PANEL);
     outline(ui, group, 10, rgb(66, 82, 102));
-    let width = (group.width() - 30. - 8.) / 3.;
+    let width = group.width() - 12.;
     let mut left = area.left();
-    for (mode, name, extra, hint) in [
+    for (mode, name, share, hint) in [
         (
             Tool::Omaha,
             "Explore streets",
-            30.,
+            0.34,
             "Play through a solved hand in chips or tournament prizes.",
         ),
         (
             Tool::OmahaLesson,
             "Try Omaha",
-            0.,
+            0.24,
             "Learn to use two hole cards and three board cards.",
         ),
         (
             Tool::OmahaRiver,
             "Quick river",
-            0.,
+            0.24,
             "Compare bets on a single Omaha river.",
         ),
+        (
+            Tool::OmahaPreflop,
+            "Preflop",
+            0.18,
+            "Face a shove on the button with four cards.",
+        ),
     ] {
-        let r = rect(left, area.top(), width + extra, area.height());
+        let r = rect(left, area.top(), width * share, area.height());
         let selected = mode == current;
         let b = hit(ui, r, ("Omaha mode", name));
         let color = nav_tab(ui, &b, &format!("Omaha mode, {name}"), selected);
@@ -179,7 +192,7 @@ fn omaha_mode(ui: &Ui, area: Rect, current: Tool) -> Option<Tool> {
             r.center() - vec2(0., 1.),
             Align2::CENTER_CENTER,
             name,
-            bold(14.),
+            bold(if group.width() < 346. { 13. } else { 14. }),
             color,
         );
         if b.clicked() && !selected {
