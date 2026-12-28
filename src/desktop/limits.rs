@@ -94,11 +94,15 @@ impl From<Limits> for Draft {
 pub(super) enum Change {
     None,
     Applied,
+    #[cfg(target_os = "macos")]
+    Saved,
     Live,
     Guarded,
 }
 
 enum Action {
+    #[cfg(target_os = "macos")]
+    Saved,
     Start(Limits, Change),
     Estimate(Limits),
     Apply(Limits),
@@ -163,6 +167,8 @@ impl Panel {
             return Change::None;
         }
         match modal.inner {
+            #[cfg(target_os = "macos")]
+            Some(Action::Saved) => return Change::Saved,
             Some(Action::Apply(limits)) => {
                 let changed = draft.apply(setup, limits);
                 self.dismiss();
@@ -290,9 +296,23 @@ impl Draft {
         ) {
             *self = Limits::default().into();
         }
+        #[cfg(target_os = "macos")]
+        if button(
+            ui,
+            rect(r.right() - 298., y, 139., 32.),
+            "Saved progress",
+            None,
+        ) {
+            return Some(Action::Saved);
+        }
+        let solver = if cfg!(target_os = "macos") {
+            rect(x + 178., y, 232., 32.)
+        } else {
+            rect(x + 205., y, 296., 32.)
+        };
         let switched = choices(
             ui,
-            rect(x + 205., y, 296., 32.),
+            solver,
             &mut self.compact,
             &[(false, "Native"), (true, "Compact solver")],
         );
