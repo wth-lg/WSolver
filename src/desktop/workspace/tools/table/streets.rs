@@ -1,4 +1,5 @@
-//! Selected-board study. The flop and turn are fixed. Only the river forks.
+//! Finite street studies. The public draw is either a flop or a river.
+mod flops;
 mod setup;
 mod view;
 
@@ -48,13 +49,28 @@ enum Start {
     },
 }
 
+enum Boards {
+    Rivers(Vec<(Card, String)>),
+    Flops(Vec<flops::Flop>),
+}
+
+impl Boards {
+    fn matches(&self, draw: usize, board: &[Card]) -> bool {
+        match self {
+            Self::Rivers(rivers) => board[4] == rivers[draw].0,
+            Self::Flops(flops) => board[..3] == flops[draw].key,
+        }
+    }
+}
+
 pub(super) struct Explorer {
     stacks: Vec<u32>,
     start: Start,
-    example: bool,
+    hint: Option<&'static str>,
     tree: Tree,
     deals: Vec<Scenario>,
-    rivers: Vec<(Card, String)>,
+    boards: Boards,
+    summary: String,
     profile: Profile,
     // Offsets into both the flat key list and the report, in plan row order.
     first: Vec<usize>,
@@ -67,7 +83,7 @@ pub(super) struct Explorer {
 struct Frame {
     via: usize,
     node: usize,
-    river: Option<Card>,
+    draw: Option<usize>,
     mass: Vec<f64>,
     last: String,
     page: Page,
@@ -79,6 +95,7 @@ enum Page {
         selected: usize,
     },
     Draw(Vec<Draw>),
+    Flops(Vec<flops::Chance>),
     Finish {
         net: Option<Vec<Outcome>>,
         uncalled: Option<(usize, u32)>,
@@ -203,7 +220,15 @@ impl Explorer {
             ante: game.ante,
             bets,
         };
-        Explorer::train(start, game.stacks, tree, deals, rivers, options, cancel)
+        Explorer::train(
+            start,
+            game.stacks,
+            tree,
+            deals,
+            Boards::Rivers(rivers),
+            options,
+            cancel,
+        )
     }
 
     fn train(
@@ -211,17 +236,17 @@ impl Explorer {
         stacks: Vec<u32>,
         tree: Tree,
         deals: Vec<Scenario>,
-        rivers: Vec<(Card, String)>,
+        boards: Boards,
         options: Options,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        let (ladder, example, unit) = match &start {
+        let (ladder, hint, unit) = match &start {
             Start::Blinds(draft) => (
                 draft.prizes.then(|| draft.ladder()).transpose()?,
-                draft.same_game(&Draft::default()),
+                draft.hint(),
                 draft.unit(),
             ),
-            Start::Turn { .. } => (None, false, "chips"),
+            Start::Turn { .. } => (None, None, "chips"),
         };
         let plan = Plan::new(
             &tree,
@@ -231,19 +256,43 @@ impl Explorer {
             cancel,
         )?
         .ok_or("Stopped")?;
-        let profile = if let Some(ladder) = ladder {
-            let settings = PrizeOptions {
-                threads: options.threads,
-                max_memory_mb: options.max_memory_mb,
-                max_iterations: options.max_iterations,
-                target_prize: Some(setup::TARGET),
-            };
-            Profile::Prizes(
-                plan.solve_prizes(&ladder, settings, cancel)?
-                    .ok_or("Stopped")?,
-            )
-        } else {
-            Profile::Chips(plan.solve(options, cancel)?.ok_or("Stopped")?)
+        let grouped = matches!(boards, Boards::Flops(_));
+        let settings = PrizeOptions {
+            threads: options.threads,
+            max_memory_mb: options.max_memory_mb,
+            max_iterations: options.max_iterations,
+            target_prize: options.target_ticks,
+        };
+        let (profile, summary) = match &boards {
+            Boards::Rivers(rivers) => {
+                let profile = if let Some(ladder) = ladder {
+                    Profile::Prizes(
+                        plan.solve_prizes(&ladder, settings, cancel)?
+                            .ok_or("Stopped")?,
+                    )
+                } else {
+                    Profile::Chips(plan.solve(options, cancel)?.ok_or("Stopped")?)
+                };
+                (
+                    profile,
+                    format!("{} seats   ·   Rivers  {}", stacks.len(), rivers.len()),
+                )
+            }
+            Boards::Flops(_) => {
+                let (profile, stats) = if let Some(ladder) = ladder {
+                    let g = plan
+                        .solve_prizes_grouped(&ladder, settings, cancel)?
+                        .ok_or("Stopped")?;
+                    (Profile::Prizes(g.report), g.stats)
+                } else {
+                    let g = plan.solve_grouped(options, cancel)?.ok_or("Stopped")?;
+                    (Profile::Chips(g.report), g.stats)
+                };
+                (
+                    profile,
+                    format!("{} deals · {} groups", stats.scenarios, stats.groups),
+                )
+            }
         };
         let report = profile.report();
         let mut first = Vec::with_capacity(tree.node_count() + 1);
@@ -277,17 +326,22 @@ impl Explorer {
         // Scaling every world equally keeps tiny conditional masses representable
         // through later actions. Only ratios of these masses enter the display.
         let (last, scale) = match start {
+            Start::Blinds(_) if grouped => (
+                "Blinds posted   ·   Selected flops shape play from the start",
+                2_f64.powi(256),
+            ),
             Start::Blinds(_) => ("Blinds posted", 1.),
             Start::Turn { .. } => ("Preflop fixed   ·   Flop checked through", 2_f64.powi(256)),
         };
         let mass = deals.iter().map(|s| s.probability * scale).collect();
         let mut study = Self {
             stacks,
-            example,
+            hint,
             start,
             tree,
             deals,
-            rivers,
+            boards,
+            summary,
             profile,
             first,
             keys,
@@ -300,17 +354,25 @@ impl Explorer {
     }
 
     // Cache only the current path's presentation. Frames preserve hand selection on Back.
-    fn push(&mut self, id: usize, river: Option<Card>, mass: Vec<f64>, last: String, via: usize) {
+    fn push(&mut self, id: usize, draw: Option<usize>, mass: Vec<f64>, last: String, via: usize) {
         let node = self.tree.node(id).unwrap();
         let total = mass.iter().sum::<f64>();
-        let page = if node.board_len() == 5 && river.is_none() {
+        let page = if let Boards::Flops(flops) = &self.boards
+            && draw.is_none()
+            && node.actor().is_some()
+            && node.board_len() == 3
+        {
+            Page::Flops(flops::chances(flops, &self.deals, &mass))
+        } else if let Boards::Rivers(rivers) = &self.boards
+            && node.board_len() == 5
+            && draw.is_none()
+        {
             let mut by_card = [0.; 52];
             for (s, &p) in self.deals.iter().zip(&mass) {
                 by_card[s.board(Street::River)[4] as usize] += p;
             }
             let multiple = by_card.iter().filter(|&&p| p > 0.).nth(1).is_some();
-            let draws = self
-                .rivers
+            let draws = rivers
                 .iter()
                 .map(|(card, basis)| {
                     let p = by_card[*card as usize];
@@ -337,7 +399,7 @@ impl Explorer {
             Page::Draw(draws)
         } else if let Some(actor) = node.actor() {
             let hands = (self.first[id]..self.first[id + 1])
-                .filter(|&i| self.keys[i].board().get(4).copied() == river)
+                .filter(|&i| draw.is_none_or(|d| self.boards.matches(d, self.keys[i].board())))
                 .map(|i| {
                     let hand = self.profile.report().row(i).unwrap();
                     let combo = self.keys[i].combo;
@@ -418,7 +480,7 @@ impl Explorer {
         self.line.push(Frame {
             via,
             node: id,
-            river,
+            draw,
             mass,
             last,
             page,
@@ -442,7 +504,7 @@ impl Explorer {
                 let c = &hands[0].choices[which];
                 self.push(
                     c.child,
-                    f.river,
+                    f.draw,
                     mass,
                     format!(
                         "Step {}   ·   Seat {}   ·   {}",
@@ -453,22 +515,23 @@ impl Explorer {
                     which,
                 );
             }
-            Page::Draw(draws) => {
-                let d = &draws[which];
+            Page::Draw(_) | Page::Flops(_) => {
+                let title = match &self.boards {
+                    Boards::Rivers(rivers) => {
+                        format!("River dealt   ·   {}", card_name(rivers[which].0))
+                    }
+                    Boards::Flops(flops) => format!("Flop dealt   ·   {}", flops[which].name),
+                };
                 for (s, p) in self.deals.iter().zip(&mut mass) {
-                    if s.board(Street::River)[4] != d.card {
+                    if !self.boards.matches(which, s.board(Street::River)) {
                         *p = 0.;
                     }
                 }
                 self.push(
                     f.node,
-                    Some(d.card),
+                    Some(which),
                     mass,
-                    format!(
-                        "Step {}   ·   River dealt   ·   {}",
-                        self.line.len(),
-                        d.name
-                    ),
+                    format!("Step {}   ·   {title}", self.line.len()),
                     which,
                 );
             }
@@ -486,6 +549,13 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn flops() -> Self {
+        Self {
+            draft: Draft::flops(false),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn stop(&self) {
         self.screen.stop();
     }
@@ -499,19 +569,28 @@ impl Panel {
         if matches!(self.screen, Screen::First) {
             self.start();
         }
+        let several = self.draft.several;
         if self.screen.running(
             ui,
             row,
             area,
-            "Solving all streets…",
-            "Training on selected boards from the blinds through the river",
+            if several {
+                "Solving several flops…"
+            } else {
+                "Solving all streets…"
+            },
+            if several {
+                "Training from the blinds with all legal turns and rivers"
+            } else {
+                "Training on selected boards from the blinds through the river"
+            },
         ) {
             return false;
         }
         let Screen::Ready(study) = &mut self.screen else {
             return self.edit(ui, row, area, gap);
         };
-        // The same game has identical action, river and hand order. Replay
+        // The same game has identical action, draw and hand order. Replay
         // the public choices with fresh reaches from the new strategy.
         if let Some(old) = self.saved.take()
             && old.same_game(&self.draft)
@@ -537,24 +616,24 @@ impl Panel {
         heading(
             ui,
             row.left_center() + vec2(168., 0.),
-            "All streets",
+            if several {
+                "Several flops"
+            } else {
+                "All streets"
+            },
             19.,
             TEXT,
         );
         let Start::Blinds(draft) = &study.start else {
-            unreachable!("All streets trains only from the blinds")
+            unreachable!("The editor trains only from the blinds")
         };
         let prizes = draft.prizes;
         let objective = if prizes { "Prize ICM" } else { "Chips" };
         label(
             ui,
-            row.left_center() + vec2(290., 0.),
-            format_args!(
-                "{objective}   ·   {} seats   ·   Rivers  {}",
-                study.stacks.len(),
-                study.rivers.len()
-            ),
-            15.,
+            row.left_center() + vec2(if several { 304. } else { 290. }, 0.),
+            format_args!("{objective}   ·   {}", study.summary),
+            if several { 14. } else { 15. },
             BLUE,
         );
         let switch = button(
