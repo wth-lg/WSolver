@@ -27,6 +27,8 @@ pub struct Workspace {
     page: Page,
     home: home::Home,
     find: Option<find::Find>,
+    find_key: Option<Key>,
+    find_opener: Option<Id>,
     shelf: Shelf,
     solutions: Option<solutions::View>,
     flops: Option<flops::Browser>,
@@ -70,7 +72,11 @@ impl eframe::App for Desk {
         let top = if small { 60. } else { 68. };
         let bar = screen.with_max_y(screen.top() + top);
         let body = screen.shrink(gap).with_min_y(bar.bottom() + 6.);
-        self.workspace.find_task(ui, &mut self.state);
+        self.workspace.find_task(
+            ui,
+            &mut self.state,
+            self.report.is_some() || self.retiring.is_some(),
+        );
         if matches!(self.workspace.page, Page::Study | Page::Practice)
             && !ui.memory(|m| m.allows_interaction(ui.layer_id()))
         {

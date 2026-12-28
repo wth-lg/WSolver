@@ -1,5 +1,7 @@
 //! One row per requested decision, in input order. Keep the request file to
 //! reproduce the ranges. Reports omit hand text, identities, cards and ranges.
+pub(crate) mod patterns;
+
 use super::{
     Record, Street,
     analysis::{ActionValue, Convergence, Grade, Limits, Request, grade_until},
@@ -106,6 +108,18 @@ pub struct Group {
     pub ev_loss_bb: f64,
 }
 
+fn originals(records: &[Record]) -> (HashMap<&str, usize>, usize) {
+    let mut first = HashMap::new();
+    let mut repeated = 0;
+    for (i, record) in records.iter().enumerate() {
+        if let (Some(id), Some(_)) = (&record.id, &record.review) {
+            let original = first.entry(id.trim_start_matches('0')).or_insert(i);
+            repeated += usize::from(*original != i);
+        }
+    }
+    (first, repeated)
+}
+
 impl Session {
     pub fn from_json(input: &[u8]) -> Result<Self, String> {
         if input.len() > MAX_INPUT_BYTES {
@@ -137,14 +151,7 @@ impl Session {
             return Err("select 1 to 32 decisions".into());
         }
         let deadline = Instant::now() + Duration::from_secs_f64(seconds);
-        let mut first = HashMap::new();
-        let mut repeated_records = 0;
-        for (i, record) in records.iter().enumerate() {
-            if let (Some(id), Some(_)) = (&record.id, &record.review) {
-                let original = first.entry(id.trim_start_matches('0')).or_insert(i);
-                repeated_records += usize::from(*original != i);
-            }
-        }
+        let (first, repeated_records) = originals(records);
 
         let mut report = Report {
             max_seconds: seconds,
@@ -232,10 +239,16 @@ fn evaluate(decision: &Decision, request: &Request, limits: &Limits, deadline: I
     let result = match grade_until(decision, ranges, Some(deadline)) {
         Ok(result) => result,
         Err(_) if Instant::now() >= deadline => return Status::BudgetExhausted,
-        Err(_) => {
-            return Status::Failed {
-                reason: "check ranges, hero inclusion, target and iteration limit",
+        Err(error) => {
+            // Keep imported ranges and card names out of reports.
+            let reason = if error.starts_with("include ") {
+                "Hero outside assigned range"
+            } else if error.starts_with("opponent range has no legal deal") {
+                "No legal opponent after blockers"
+            } else {
+                "Check ranges, target and iteration limit"
             };
+            return Status::Failed { reason };
         }
     };
     let Some(convergence) = result.convergence else {
@@ -261,8 +274,19 @@ fn evaluate(decision: &Decision, request: &Request, limits: &Limits, deadline: I
             actions,
             observed_index,
         },
-        Grade::NoGrade { .. } => Status::Unsupported {
-            reason: "recorded action unavailable or insufficient reach",
+        Grade::NoGrade { reason } => Status::Unsupported {
+            reason: match reason.as_str() {
+                "recorded line or action is absent from the exact solver menus" => {
+                    "Outside the action menu"
+                }
+                "the assigned ranges and strategy do not reach this decision" => {
+                    "No reach at this decision"
+                }
+                "no compatible opponent reaches this decision with measurable weight" => {
+                    "No measurable opponent reach"
+                }
+                _ => "Recorded action unavailable",
+            },
         },
     }
 }
