@@ -32,12 +32,43 @@ pub(super) struct Payoff {
     response: Sum,
 }
 
+// Resolve terminal utility outside the world loop. The chip specialization
+// keeps the original arithmetic in both training and evaluation.
+pub(super) trait Utility: Copy + Send + Sync {
+    fn payoff(self, node: Node<'_>, order: Ordering, seat: usize) -> Result<f64, &'static str>;
+    fn weight(self, value: f64, reach: f64) -> Result<f64, &'static str>;
+    fn amount(self, value: f64, mass: f64) -> Result<f64, &'static str>;
+    fn gain(self, own: f64, prob: f64, delta: f64) -> Result<f64, &'static str>;
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Chips;
+
+impl Utility for Chips {
+    fn payoff(self, node: Node<'_>, order: Ordering, seat: usize) -> Result<f64, &'static str> {
+        Ok(node.net(order)?[seat] as f64)
+    }
+
+    fn weight(self, value: f64, reach: f64) -> Result<f64, &'static str> {
+        Ok(value * reach)
+    }
+
+    fn amount(self, value: f64, mass: f64) -> Result<f64, &'static str> {
+        Ok(value / mass)
+    }
+
+    fn gain(self, own: f64, prob: f64, delta: f64) -> Result<f64, &'static str> {
+        Ok(own * prob * delta)
+    }
+}
+
 type Previous = Option<(Branch, usize)>;
 
 // A seat owns disjoint rows. Only opponent decisions need a fresh mass
 // vector. All sibling actions reuse the same tail of the scratch buffer.
-pub(super) struct Pass<'a> {
+pub(super) struct Pass<'a, U> {
     game: &'a Prepared<'a>,
+    utility: U,
     seat: usize,
     base: Offset,
     rows: &'a mut [Metric],
@@ -50,7 +81,7 @@ pub(super) struct Pass<'a> {
     gain: Sum,
 }
 
-impl<'a> Pass<'a> {
+impl<'a, U: Utility> Pass<'a, U> {
     pub(super) fn new(
         game: &'a Prepared<'a>,
         seat: usize,
@@ -58,9 +89,11 @@ impl<'a> Pass<'a> {
         rows: &'a mut [Metric],
         values: &'a mut [f64],
         cancel: &'a AtomicBool,
+        utility: U,
     ) -> Self {
         Self {
             game,
+            utility,
             seat,
             base,
             rows,
@@ -92,9 +125,9 @@ impl<'a> Pass<'a> {
         }
         self.visit(policy, self.game.tree.root(), None, mass, scratch)?;
         Ok(Value {
-            ev: self.root.profile.total() / SCALE,
-            best_response_ev: self.root.response.total() / SCALE,
-            gain: self.gain.total() / SCALE,
+            ev: self.utility.amount(self.root.profile.total(), SCALE)?,
+            best_response_ev: self.utility.amount(self.root.response.total(), SCALE)?,
+            gain: self.utility.amount(self.gain.total(), SCALE)?,
         })
     }
 
@@ -110,10 +143,14 @@ impl<'a> Pass<'a> {
             return Err("Cancelled.");
         }
         let Some((b, index)) = self.game.branch(node.index()) else {
-            let pay = [Ordering::Less, Ordering::Equal, Ordering::Greater]
-                .map(|order| node.net(order).unwrap()[self.seat] as f64);
+            let price = |order| self.utility.payoff(node, order, self.seat);
+            let pay = [
+                price(Ordering::Less)?,
+                price(Ordering::Equal)?,
+                price(Ordering::Greater)?,
+            ];
             for (i, (w, &m)) in self.game.deals.worlds().iter().zip(mass).enumerate() {
-                let value = m * pay[(w.order as i8 + 1) as usize];
+                let value = self.utility.weight(pay[(w.order as i8 + 1) as usize], m)?;
                 self.credit(prev, i, value, value);
             }
             return Ok(());
@@ -186,9 +223,13 @@ impl<'a> Pass<'a> {
             let mut value = Sum::default();
             for (a, cell) in q.iter().enumerate() {
                 let v = cell.profile.total();
-                value.add(v * p[a]);
+                value.add(self.utility.weight(v, p[a])?);
                 if self.discount.is_none() {
-                    self.values[start + a] = if row.mass > 0. { v / row.mass } else { 0. };
+                    self.values[start + a] = if row.mass > 0. {
+                        self.utility.amount(v, row.mass)?
+                    } else {
+                        0.
+                    };
                     if cell.response.total() > q[row.best].response.total() {
                         row.best = a;
                     }
@@ -211,8 +252,8 @@ impl<'a> Pass<'a> {
             let best = q[row.best].response.total();
             // The reach-weighted local gains telescope to BR minus profile EV.
             for (cell, &prob) in q.iter().zip(p) {
-                self.gain
-                    .add(row.own * prob * (best - cell.response.total()));
+                let delta = best - cell.response.total();
+                self.gain.add(self.utility.gain(row.own, prob, delta)?);
             }
             self.credit(prev, g.worlds[0] as usize, value, best);
         }
