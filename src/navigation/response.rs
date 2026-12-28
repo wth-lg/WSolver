@@ -10,7 +10,9 @@ use chop_solver::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod preview;
 mod walk;
+pub use preview::{Change, Continuation, Preview, Replacement};
 
 /// Net chips from the start of the spot. The opponent keeps the reported strategy.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -124,6 +126,15 @@ impl Solved {
         index: usize,
         cancel: &AtomicBool,
     ) -> Result<Response<'_>, String> {
+        self.evaluate_river(index, cancel, None)
+    }
+
+    fn evaluate_river(
+        &self,
+        index: usize,
+        cancel: &AtomicBool,
+        overlay: Option<&preview::Overlay<'_>>,
+    ) -> Result<Response<'_>, String> {
         check(cancel)?;
         let tree = self.tree();
         let decision = tree
@@ -171,6 +182,7 @@ impl Solved {
         };
         let values = walk::Walk {
             solved: self,
+            overlay,
             board: &board,
             plan: &plan,
             cancel,
