@@ -1,6 +1,7 @@
 //! Fixed slots in the private Solutions directory. A file holds a version,
 //! checksum, creation time, length-prefixed Saved JSON and a solver snapshot.
 //! The listing previews the setup. Reopening checks the report against it.
+pub(super) mod pin;
 pub(super) mod portable;
 #[cfg(target_os = "macos")]
 mod publish;

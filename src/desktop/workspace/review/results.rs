@@ -20,7 +20,7 @@ impl Table {
         let modal = Modal::new(Id::unique("recorded results"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(195))
-            .show(ctx, |ui| view.draw(ui, &self.hands));
+            .show(ctx, |ui| view.draw(ui, &self.hands, &self.filter));
         if let Some(hit) = modal.inner {
             self.select(hit);
             self.filter.reset_scroll = true;
@@ -41,7 +41,7 @@ impl Results {
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui, records: &[Record]) -> Option<Hit> {
+    fn draw(&mut self, ui: &mut Ui, records: &[Record], filter: &filter::Filter) -> Option<Hit> {
         let size = (ui.ctx().content_rect().size() - Vec2::splat(96.)).min(vec2(1100., 720.));
         let (_, r) = ui.allocate_space(size);
         let p = r.min;
@@ -60,7 +60,17 @@ impl Results {
         label(
             ui,
             p + vec2(0., 48.),
-            "Net is what you collected minus what you put in after returns. Session measures modeled EV loss.",
+            if let Some(span) = filter.dates {
+                format!(
+                    "{} inclusive   ·   Filtered out by date: {} undated, {} outside   ·   Other filters: {}",
+                    span.label(),
+                    filter.undated,
+                    filter.outside,
+                    records.len() - s.matched - filter.undated - filter.outside
+                )
+            } else {
+                "Net is what you collected minus what you put in after returns. Session measures modeled EV loss.".to_owned()
+            },
             14.,
             MUTED,
         );

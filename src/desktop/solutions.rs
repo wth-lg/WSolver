@@ -17,7 +17,7 @@ use std::{
 };
 use wsolver::navigation::Solved;
 
-pub(super) use view::View;
+pub(super) use view::{Shortcut, View};
 
 pub(super) struct Job<T>(Receiver<Result<T, String>>);
 
