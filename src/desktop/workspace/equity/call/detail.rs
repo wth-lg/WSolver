@@ -81,7 +81,7 @@ fn opponents(ui: &mut Ui, r: Rect, detail: &Detail, hero: &engine::Row) {
     let mut child = ui.new_child(UiBuilder::new().max_rect(list).id_salt("bet detail"));
     child.shrink_clip_rect(list);
     let mut scroll = ScrollArea::vertical().auto_shrink([false, false]);
-    let old = child.id().with("visible hand");
+    let old = child.scope_id().with("visible hand");
     let changed = ui.data_mut(|d| {
         let was = d.get_temp::<[u8; 4]>(old);
         d.insert_temp(old, hero.hand.cards);
