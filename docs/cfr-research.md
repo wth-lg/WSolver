@@ -17,6 +17,10 @@ to see how the board and the pot changed which method finished sooner.
 For changes that keep Stock's learning rules, see [CPU timings for heads-up
 showdowns and three-player turns](speed.md).
 
+For **Button & blinds**, [six rules on the same deals](late-cfr.md)
+favored linear CFR. See which hands dropped out of practice when larger
+batches cut training time and why these estimates differ from a heads-up gap.
+
 ## Why Compact still has nine methods
 
 Try **Stock** and **DCFR+** in [Compare methods](local-tools.md#compare-training-methods).
