@@ -145,8 +145,8 @@ impl Table {
         if self.confirm_replace(ui.ctx()) {
             return None;
         }
-        // Keep the replay, grade and import handlers out of the blind question entirely.
-        if self.grade.retry(ui.ctx(), &self.hands, self.selected) {
+        // Keep the underlying grade and import controls inactive during a retry or comparison.
+        if self.grade.overlay(ui.ctx(), &self.hands, self.selected) {
             return None;
         }
         let imported = self.import(ui, bar);
