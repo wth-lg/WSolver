@@ -20,12 +20,16 @@ impl Stream {
     }
 
     fn below(&mut self, n: u64) -> Result<u64, Abort> {
+        self.bounded(n, 16)
+    }
+
+    fn bounded(&mut self, n: u64, attempts: usize) -> Result<u64, Abort> {
         if n == 1 {
             return Ok(0);
         }
         // Discard the short interval so each remainder has the same count.
         let skip = n.wrapping_neg() % n;
-        for _ in 0..16 {
+        for _ in 0..attempts {
             let x = self.next();
             if x >= skip {
                 return Ok(x % n);
@@ -51,6 +55,30 @@ pub(crate) struct Sampler {
 impl Sampler {
     // Each proposal consumes one disjoint block of 256 stream positions.
     pub(crate) const END: u64 = 1 << 56;
+
+    /// Uniform ordered sample without replacement. The retry budget keeps even
+    /// the longest successful shuffle inside this proposal's 256 outputs.
+    pub(crate) fn uniform<const N: usize>(
+        seed: u64,
+        proposal: u64,
+    ) -> Result<[Card; N], &'static str> {
+        const { assert!(N > 0 && N <= 52) }
+        if proposal >= Self::END {
+            return Err("uniform draw exceeds the proposal stream");
+        }
+        let mut rng = Stream::new(seed, proposal);
+        let mut deck: [Card; 52] = std::array::from_fn(|i| i as Card);
+        let mut cards = [0; N];
+        for (i, card) in cards.iter_mut().enumerate() {
+            let n = 52 - i;
+            let j = rng
+                .bounded(n as u64, 256 / N)
+                .map_err(|_| "uniform draw retry limit reached")? as usize;
+            *card = deck[j];
+            deck[j] = deck[n - 1];
+        }
+        Ok(cards)
+    }
 
     pub(crate) fn preflop(texts: &[&str]) -> Result<(Self, Vec<Vec<Combo>>), String> {
         let table = Table::parse("", texts)?;
