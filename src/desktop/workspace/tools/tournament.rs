@@ -86,7 +86,7 @@ fn calculate(stacks: &str, prizes: &str, seats: &mut [usize; 2]) -> Result<Table
 }
 
 impl Tournament {
-    pub(super) fn modes(&mut self, ui: &Ui, strip: Rect) {
+    pub(super) fn modes(&mut self, ui: &Ui, strip: Rect) -> &'static str {
         let (text, hint, accent, next, key) = match self.view {
             View::Exact => (
                 "Hold’em",
@@ -102,7 +102,7 @@ impl Tournament {
                 View::Exact,
                 Key::Escape,
             ),
-            _ => return,
+            View::Large | View::Bounties => return "All-in risk is limited to the smaller stack.",
         };
         let tab = strip.with_max_x(strip.left() + 106.);
         let at = tab.right_center() + vec2(10., 0.);
@@ -111,6 +111,7 @@ impl Tournament {
             self.view = next;
             ui.ctx().request_discard("Switch ICM view");
         }
+        ""
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {

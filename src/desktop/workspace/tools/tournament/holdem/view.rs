@@ -191,7 +191,7 @@ impl Comparison {
         for (i, name) in ["Pre-hand", "In pot", "Behind"].iter().enumerate() {
             right(ui, pos2(column(i), y + 42.), name, 14., MUTED);
         }
-        for (i, name) in ["OOP", "IP", "Inactive"].iter().enumerate() {
+        for (i, name) in ["OOP · first", "IP · last", "Inactive"].iter().enumerate() {
             let cy = y + 42. + (i + 1) as f32 * step;
             label(ui, pos2(x, cy), name, 15., TEXT);
             let paid = self.paid[i];
