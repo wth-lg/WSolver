@@ -1,5 +1,5 @@
 //! A single opening-street row from the two frozen-policy measurement passes.
-use super::{Fixed, Layout, Method, Mode, Outcome, Output, Progress, Trainer};
+use super::{Fixed, Layout, Method, Mode, Outcome, Output, Preflight, Progress, Trainer};
 use chop_solver::{cards::Card, tree::Action};
 use std::sync::atomic::AtomicBool;
 
@@ -82,28 +82,59 @@ pub(super) struct Probe {
     completed: Row,
 }
 
-impl Trainer {
-    fn resolve(&self, selection: Selection<'_>) -> Result<(usize, usize), String> {
-        let decision = self.layout.tree().decision(selection.line)?;
-        if decision.player != selection.player {
+struct Resolved {
+    decision: usize,
+    hand: usize,
+    extra: usize,
+}
+
+impl Selection<'_> {
+    fn resolve(self, layout: &Layout) -> Result<Resolved, String> {
+        let decision = layout.tree().decision(self.line)?;
+        if decision.player != self.player {
             return Err("selected seat does not act at this decision".into());
         }
-        let [a, b] = selection.cards;
+        let [a, b] = self.cards;
         if a == b || a >= 52 || b >= 52 {
             return Err("select two distinct cards from the deck".into());
         }
-        let hand = self.layout.ranges()[decision.player]
+        let hand = layout.ranges()[decision.player]
             .iter()
             .position(|h| h.holds(a) && h.holds(b))
             .ok_or("hand blocked or absent from the acting range")?;
-        Ok((decision.index, hand))
+        Ok(Resolved {
+            decision: decision.index,
+            hand,
+            extra: size_of::<Probe>()
+                + 2 * decision.choices.len() * size_of::<ContinuationAction>(),
+        })
     }
+}
 
+impl Preflight {
+    /// Validate the selection and quote [Trainer::run_with_continuation]
+    /// in logical bytes. Compare with [super::CompactEstimate::limit_bytes].
+    pub fn continuation_bytes(
+        &self,
+        method: impl Into<Method>,
+        selection: Selection<'_>,
+    ) -> Result<usize, String> {
+        let row = selection.resolve(&self.layout)?;
+        Ok(self
+            .estimate(method)?
+            .training_bytes
+            .saturating_add(row.extra))
+    }
+}
+
+impl Trainer {
     /// Like [Self::run] for unraked chips, retaining both continuation
     /// prices for one selection instead of a full street report. Budget
-    /// two rows before allocating either or any predictor. Uses Compact's
-    /// f32 policies, reaches and counterfactual values, including rounding
-    /// on rare branches. The root gap is not a conditional error bound.
+    /// two rows before allocating either or any predictor. A timeout returns
+    /// the last complete row if available. Cancellation discards the run.
+    /// Uses Compact's f32 policies, reaches and counterfactual values.
+    /// Free action paths can round to zero. The root gap is not a
+    /// conditional error bound.
     pub fn run_with_continuation(
         mut self,
         method: impl Into<Method>,
@@ -114,15 +145,17 @@ impl Trainer {
         self.clock.check(cancel)?;
         let method = method.into();
         let storage = self.storage_mode();
-        let (decision, hand) = self.resolve(selection)?;
+        let Resolved {
+            decision,
+            hand,
+            extra,
+        } = selection.resolve(&self.layout)?;
         let player = selection.player;
         let node = self.layout.starting_nodes()[decision];
         let locked = Fixed::at(&self.layout.locks, node).is_some_and(|l| l.covers(hand));
         let weight = self.initial[player][hand];
         let width = self.initial[player].len();
         let cards = self.layout.ranges()[player][hand].cards;
-        let count = self.layout.tree().decisions()[decision].choices.len();
-        let extra = size_of::<Probe>() + 2 * count * size_of::<ContinuationAction>();
         self.estimated_bytes = self.estimated_bytes.saturating_add(extra);
         self.prepare_run(method, false, cancel)?;
 
