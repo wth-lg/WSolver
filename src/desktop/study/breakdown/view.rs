@@ -103,14 +103,18 @@ fn header(ui: &Ui, p: Pos2, study: &Study, node: &Decision) {
 }
 
 impl Breakdown {
-    pub(super) fn show(&mut self, ui: &mut Ui, session: &mut Session) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, session: &mut Session) -> Option<Command> {
         let (_, r) = ui.allocate_space(vec2(918., 572.));
         let p = r.min;
         let area = |x, y, w, h| Rect::from_min_size(p + vec2(x, y), vec2(w, h));
         let node = session.current();
         header(ui, p, &session.study, node);
+        if self.returning && ui.memory(|m| m.top_modal_layer() == Some(ui.layer_id())) {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Compare EV")));
+            self.returning = false;
+        }
         if button(ui, area(824., 5., 94., 38.), "Close", None) {
-            return true;
+            return Some(Command::Close);
         }
         let toggle = if self.range.is_some() {
             "Back to mixes"
@@ -173,7 +177,7 @@ impl Breakdown {
                 17.,
                 MUTED,
             );
-            return false;
+            return None;
         }
 
         let reveal = std::mem::take(&mut self.reveal);
@@ -247,18 +251,24 @@ impl Breakdown {
             13.,
             MUTED,
         );
+        if node.actions.len() > 1
+            && button(ui, area(524., 526., 110., 40.), "Compare EV", None)
+            && !practice::repeating(ui)
+        {
+            return Some(Command::Compare);
+        }
         if button(ui, area(642., 526., 146., 40.), "Show in Study", Some(MINT)) {
             session.selected = index;
-            return true;
+            return Some(Command::Close);
         }
         // Use Study's existing on-demand explanation for the highlighted combo.
         let old = std::mem::replace(&mut session.selected, index);
         session.explain(ui, area(796., 526., 122., 40.));
         if session.explanation.is_some() {
-            return true;
+            return Some(Command::Close);
         }
         session.selected = old;
-        false
+        None
     }
 }
 
@@ -302,10 +312,10 @@ fn select(
     }
 
     let old = *selected;
-    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, prev)) {
+    if selection_key(ui, prev) {
         *selected = selected.saturating_sub(1);
     }
-    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, next)) {
+    if selection_key(ui, next) {
         *selected = (*selected + 1).min(length - 1);
     }
     let list = r.with_min_y(r.top() + 26.);
