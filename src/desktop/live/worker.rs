@@ -17,30 +17,37 @@ use wsolver::{
 
 enum Command {
     Advance(Request),
-    Read(Box<dyn FnOnce(&CompactSession) + Send>),
+    Read(Box<dyn FnOnce(&Trainer) + Send>),
 }
 
 // Each read owns its reply channel. Dropping the receiver invalidates
 // exactly that request, even if the worker has already sent its answer.
-pub(super) struct Read<T> {
-    reply: Receiver<Result<T, &'static str>>,
+pub(super) struct Read<T, E = &'static str> {
+    reply: Receiver<Result<T, E>>,
     cancel: Weak<AtomicBool>,
 }
 
-impl<T> Drop for Read<T> {
+impl<T, E> Drop for Read<T, E> {
     fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+impl<T, E> Read<T, E> {
+    pub fn cancel(&self) {
         if let Some(cancel) = self.cancel.upgrade() {
             cancel.store(true, Relaxed);
         }
     }
-}
 
-impl<T> Read<T> {
-    pub fn poll(&self) -> Option<Result<T, &'static str>> {
+    pub fn poll(&self) -> Option<Result<T, E>>
+    where
+        E: From<&'static str>,
+    {
         match self.reply.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err("Live analysis is unavailable.")),
+            Err(TryRecvError::Disconnected) => Some(Err("Live analysis is unavailable.".into())),
         }
     }
 }
@@ -68,11 +75,51 @@ pub(super) struct Worker {
     pub handle: Option<JoinHandle<()>>,
 }
 
+pub(super) struct Trainer {
+    pub live: CompactSession,
+    #[cfg(target_os = "macos")]
+    pub recipe: Vec<u8>,
+}
+
 pub(super) struct Boundary {
+    #[cfg(target_os = "macos")]
+    pub can_save: bool,
     pub study: Option<Study>,
     pub active: f64,
     pub bytes: usize,
     pub revision: Option<Revision>,
+}
+
+impl Trainer {
+    fn new(setup: &Setup, cancel: &AtomicBool) -> Result<Self, String> {
+        let live = setup.live_session(cancel)?;
+        #[cfg(target_os = "macos")]
+        let recipe = if setup.limits.compact == Some(crate::desktop::model::Compact::Stock) {
+            serde_json::to_vec(setup).map_err(|_| "Could not retain the live setup.")?
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            live,
+            #[cfg(target_os = "macos")]
+            recipe,
+        })
+    }
+
+    pub fn report(&self, step: CompactStep, line: &[String]) -> Result<Boundary, String> {
+        let study = match step {
+            CompactStep::Paused(_) => None,
+            CompactStep::Solved(s) => Some(Study::from_live(*s, line)?),
+        };
+        Ok(Boundary {
+            study,
+            active: self.live.active_seconds(),
+            bytes: self.live.estimated_bytes(),
+            revision: self.live.revision(),
+            #[cfg(target_os = "macos")]
+            can_save: self.live.checkpoint_info().is_ok(),
+        })
+    }
 }
 
 impl Drop for Worker {
@@ -84,6 +131,19 @@ impl Drop for Worker {
 
 impl Worker {
     pub fn start(setup: Setup, drain: impl FnOnce() + Send + 'static) -> Result<Self, String> {
+        Self::spawn(
+            setup,
+            drain,
+            #[cfg(target_os = "macos")]
+            None,
+        )
+    }
+
+    pub fn spawn(
+        setup: Setup,
+        drain: impl FnOnce() + Send + 'static,
+        #[cfg(target_os = "macos")] saved: Option<super::progress::Reload>,
+    ) -> Result<Self, String> {
         // One outstanding read and a reserved slot for Advance if the user
         // closes the inspector while a cancelled read is still draining.
         let (send, commands) = mpsc::sync_channel::<Command>(2);
@@ -93,12 +153,31 @@ impl Worker {
         let handle = thread::Builder::new()
             .spawn(move || {
                 drain();
+                if control.cancel.load(Relaxed) {
+                    return;
+                }
                 let mut trainer = None;
+                #[cfg(target_os = "macos")]
+                if let Some(entry) = saved {
+                    match super::progress::restore(&setup, entry, &control.cancel) {
+                        Ok((restored, sample, boundary)) => {
+                            *control.latest.lock().unwrap() = Some(sample);
+                            if results.send(Ok(boundary)).is_err() {
+                                return;
+                            }
+                            trainer = Some(restored);
+                        }
+                        Err(error) => {
+                            let _ = results.send(Err(error));
+                            return;
+                        }
+                    }
+                }
                 while let Ok(command) = commands.recv() {
                     let request = match command {
                         Command::Read(read) => {
-                            if let Some(live) = &trainer {
-                                read(live);
+                            if let Some(trainer) = &trainer {
+                                read(trainer);
                             }
                             continue;
                         }
@@ -117,28 +196,23 @@ impl Worker {
                     }
                     let step: Result<Boundary, String> = (|| {
                         if trainer.is_none() {
-                            trainer = Some(setup.live_session(&control.cancel)?);
+                            trainer = Some(Trainer::new(&setup, &control.cancel)?);
                         }
-                        let live = trainer.as_mut().unwrap();
-                        let step =
-                            live.advance(request.cap, request.goal, &control.cancel, |p| {
+                        let trainer = trainer.as_mut().unwrap();
+                        let step = trainer.live.advance(
+                            request.cap,
+                            request.goal,
+                            &control.cancel,
+                            |p| {
                                 *control.latest.lock().unwrap() = Some(p);
                                 if control.pause.load(Relaxed) {
                                     ControlFlow::Break(())
                                 } else {
                                     ControlFlow::Continue(())
                                 }
-                            })?;
-                        let study = match step {
-                            CompactStep::Paused(_) => None,
-                            CompactStep::Solved(s) => Some(Study::from_live(*s, &request.line)?),
-                        };
-                        Ok(Boundary {
-                            study,
-                            active: live.active_seconds(),
-                            bytes: live.estimated_bytes(),
-                            revision: live.revision(),
-                        })
+                            },
+                        )?;
+                        trainer.report(step, &request.line)
                     })();
                     let finished = !step.as_ref().is_ok_and(|b| b.revision.is_some());
                     if results.send(step).is_err() || finished {
@@ -173,6 +247,13 @@ impl Worker {
         &mut self,
         run: impl FnOnce(&CompactSession, &AtomicBool) -> Result<T, &'static str> + Send + 'static,
     ) -> Option<Read<T>> {
+        self.request(move |trainer, cancel| run(&trainer.live, cancel))
+    }
+
+    pub fn request<T: Send + 'static, E: From<&'static str> + Send + 'static>(
+        &mut self,
+        run: impl FnOnce(&Trainer, &AtomicBool) -> Result<T, E> + Send + 'static,
+    ) -> Option<Read<T, E>> {
         if self.reading.strong_count() != 0 {
             return None;
         }
@@ -181,9 +262,12 @@ impl Worker {
         self.reading = Arc::downgrade(&cancel);
         // On disconnect the read's receiver reports the failure.
         let _ = self.send.try_send(Command::Read(Box::new(move |live| {
-            if !cancel.load(Relaxed) {
-                let _ = send.send(run(live, &cancel));
-            }
+            let answer = if cancel.load(Relaxed) {
+                Err("Request cancelled.".into())
+            } else {
+                run(live, &cancel)
+            };
+            let _ = send.send(answer);
         })));
         Some(Read {
             reply,
