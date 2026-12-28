@@ -1,5 +1,5 @@
 //! Retry a retained grade, alone or in a Session. Choices keep the solver’s action order.
-mod scene;
+pub mod scene;
 
 use super::{panel::loss, *};
 use chop_solver::tree::Kind;
@@ -294,7 +294,7 @@ impl Question<'_> {
             recorded,
         } = self;
         let p = r.min;
-        scene::show(ui, p + vec2(0., 54.), d);
+        scene::show(ui, p + vec2(0., 54.), &d.prefix());
         let area = rect(p.x + 370., p.y + 54., 430., 408.);
         let name = |i: usize| action(actions[i].kind, actions[i].to_bb, d.observed.to_call_bb);
         let (top, best) = actions
@@ -325,15 +325,16 @@ impl Question<'_> {
                 15.,
                 TEXT,
             );
-            feedback(ui, area, actions, choice, original, top, name);
+            feedback(ui, area, actions, choice, Some(original), top, name);
             None
         } else {
-            choices(ui, area, actions, name, key).map(|i| (i, cost(i)))
+            let note = "This retry uses recorded sizes and the graded ranges. No rake. The cash result stays hidden.";
+            choices(ui, area, actions, name, key, note).map(|i| (i, cost(i)))
         }
     }
 }
 
-fn action(kind: Kind, to: f32, price: f64) -> String {
+pub fn action(kind: Kind, to: f32, price: f64) -> String {
     match kind {
         Kind::Fold => "Fold".into(),
         Kind::Check => "Check".into(),
@@ -344,12 +345,13 @@ fn action(kind: Kind, to: f32, price: f64) -> String {
     }
 }
 
-fn choices(
+pub fn choices(
     ui: &Ui,
     r: Rect,
     actions: &[ActionValue],
     name: impl Fn(usize) -> String,
     key: Option<Key>,
+    note: &str,
 ) -> Option<usize> {
     let p = r.min;
     heading(ui, p + vec2(0., 20.), "What would you do?", 22., TEXT);
@@ -394,21 +396,16 @@ fn choices(
             return Some(i);
         }
     }
-    paragraph(
-        ui,
-        r.with_min_y(p.y + 365.),
-        "This uses the graded ranges and sizes, with no rake. The cash result stays hidden.",
-        MUTED,
-    );
+    paragraph(ui, r.with_min_y(p.y + 365.), note, MUTED);
     None
 }
 
-fn feedback(
+pub fn feedback(
     ui: &Ui,
     r: Rect,
     actions: &[ActionValue],
     choice: usize,
-    original: usize,
+    original: Option<usize>,
     top: usize,
     name: impl Fn(usize) -> String,
 ) {
@@ -431,7 +428,7 @@ fn feedback(
                 WELL
             },
         );
-        let tag = match (i == choice, i == original) {
+        let tag = match (i == choice, Some(i) == original) {
             (true, true) => "Both",
             (true, _) => "You",
             (_, true) => "Recorded",
@@ -443,7 +440,11 @@ fn feedback(
         right(
             ui,
             pos2(r.right() - 115., mid),
-            format!("{:.2}%", a.probability * 100.),
+            match a.probability * 100. {
+                v if v > 0. && v < 0.005 => "<0.01%".into(),
+                v if a.probability < 1. && v >= 99.995 => ">99.99%".into(),
+                v => format!("{v:.2}%"),
+            },
             14.,
             color,
         );
@@ -465,12 +466,12 @@ fn feedback(
     paragraph(
         ui,
         r.with_min_y(r.top() + 363.),
-        "EV is the average payoff from this street’s start. Frequency shows how often the model plays each action.",
+        "EV is your average net payoff from this street’s start. Frequency shows how often the model plays each action.",
         MUTED,
     );
 }
 
-fn shortcut(ui: &Ui) -> Option<Key> {
+pub fn shortcut(ui: &Ui) -> Option<Key> {
     if Popup::is_any_open(ui.ctx())
         || ui.ctx().text_edit_focused()
         || !ui.memory(|m| m.allows_interaction(ui.layer_id()))
