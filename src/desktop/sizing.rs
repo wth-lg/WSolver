@@ -74,7 +74,7 @@ pub(super) fn field(ui: &mut Ui, r: Rect, setup: &mut Setup, editor: &mut Option
 }
 
 fn preview(setup: &Setup, first: usize) -> Result<(String, String), String> {
-    let tree = setup.tree()?;
+    let tree = setup.study_tree()?;
     let count = tree.decisions().len();
     let opening = |node: &wsolver::navigation::Decision| {
         if node.choices.len() == 1 {
