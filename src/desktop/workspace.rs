@@ -105,12 +105,24 @@ impl eframe::App for Desk {
                     .show(ui, body, gap, &self.setup)
             }
             Page::Review => {
-                open = self
+                let transfer = self
                     .workspace
                     .review
                     .get_or_insert_with(review::Table::new)
-                    .show(ui, body, gap, bar, busy || self.report.is_some())
-                    .map(|(setup, focus)| (setup, Some(focus)));
+                    .show(ui, body, gap, bar, busy || self.report.is_some());
+                match transfer {
+                    Some(review::Transfer::Solve(setup, focus)) => {
+                        open = Some((setup, Some(focus)))
+                    }
+                    Some(review::Transfer::Draft(setup)) => {
+                        self.release_live();
+                        self.parents.clear();
+                        self.setup = setup;
+                        self.state = State::Editing;
+                        self.workspace.page = Page::Study;
+                    }
+                    None => {}
+                }
             }
             Page::Equity => {
                 let copy = button(

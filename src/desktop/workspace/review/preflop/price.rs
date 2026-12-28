@@ -13,48 +13,54 @@ use wsolver::table::{
     },
 };
 
-type Reply = Result<Row, String>;
-
-pub(super) struct Job {
-    cancel: Arc<AtomicBool>,
-    rx: Receiver<Reply>,
+pub(super) struct Price {
+    pub row: Row,
+    pub report: Arc<sampled::Report>,
 }
 
-impl Drop for Job {
+pub(super) struct Job<T> {
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Result<T, String>>,
+}
+
+impl<T> Drop for Job<T> {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
 }
 
-impl Job {
+impl<T: Send + 'static> Job<T> {
     pub fn start(
         ctx: Context,
-        model: Arc<Model>,
-        cards: [u8; 2],
-        ranges: [String; 2],
+        run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
     ) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         std::thread::Builder::new()
             .spawn(move || {
-                let _ = tx.send(sample(&model, cards, &ranges, &flag));
+                let _ = tx.send(run(&flag));
                 ctx.request_repaint();
             })
-            .map_err(|_| "Could not start the sampling worker.")?;
+            .map_err(|_| "Could not start the worker.")?;
         Ok(Self { cancel, rx })
     }
 
-    pub fn poll(&self) -> Option<Reply> {
+    pub fn poll(&self) -> Option<Result<T, String>> {
         match self.rx.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err("Sampling stopped. Try again.".into())),
+            Err(TryRecvError::Disconnected) => Some(Err("The worker stopped. Try again.".into())),
         }
     }
 }
 
-fn sample(model: &Model, [a, b]: [u8; 2], ranges: &[String; 2], stop: &AtomicBool) -> Reply {
+pub(super) fn sample(
+    model: &Model,
+    [a, b]: [u8; 2],
+    ranges: &[String; 2],
+    stop: &AtomicBool,
+) -> Result<Price, String> {
     let ranges = ranges.each_ref().map(|r| match r.trim() {
         "*" => "22+,32+,42+,52+,62+,72+,82+,92+,T2+,J2+,Q2+,K2+,A2+",
         s => s,
@@ -82,12 +88,16 @@ fn sample(model: &Model, [a, b]: [u8; 2], ranges: &[String; 2], stop: &AtomicBoo
     let chart = report
         .chart(&model.tree, model.node, fresh, stop)?
         .ok_or("Cancelled")?;
-    chart
+    let row = chart
         .combos
         .into_iter()
         .find(|c| c.combo == combo)
         .map(|c| c.row)
-        .ok_or_else(|| "Your hand is missing from the chart.".into())
+        .ok_or("Your hand is missing from the chart.")?;
+    Ok(Price {
+        row,
+        report: Arc::new(report),
+    })
 }
 
 pub(super) fn support<'a>(ui: &mut Ui, row: &'a Row) -> Option<&'a Conditional> {
