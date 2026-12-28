@@ -1,6 +1,9 @@
 //! One inspector belongs to one published measurement. Changing a key drops
 //! its private receiver, so an old reply cannot populate a new selection.
+mod pair;
 mod view;
+
+use pair::Comparison;
 
 use super::{Action, Revision, Session, Worker, worker::Read};
 use eframe::egui::*;
@@ -39,6 +42,7 @@ pub(super) struct Inspector {
     position: Load<Position>,
     prices: Option<Load<Vec<RiverAction>>>,
     basis: Basis,
+    comparison: Option<Comparison>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,6 +61,8 @@ enum Move {
     Retry,
     Price,
     ClearPrice,
+    Compare(Option<u8>),
+    Return,
 }
 
 impl Inspector {
@@ -86,6 +92,7 @@ impl Inspector {
             position: Load::Waiting(None),
             prices: None,
             basis: Basis::Measured,
+            comparison: None,
         }
     }
 
@@ -108,9 +115,19 @@ impl Inspector {
                     .position(|(h, _)| h.joint_probability > 0.)
                     .unwrap_or(0)
             });
-            if let Some(prices) = &mut self.prices
-                && let Some((hand, _)) = d.hands().nth(i)
-            {
+            let Some((hand, _)) = d.hands().nth(i) else {
+                return;
+            };
+            if let Some(Comparison::Read(second, request)) = &mut self.comparison {
+                request.poll(ui, || {
+                    let revision = self.revision.clone();
+                    let line = self.line.clone();
+                    let (player, cards, other) = (d.player, hand.cards, *second);
+                    worker.read(move |live, cancel| {
+                        pair::read(live, &revision, line, player, cards, other, cancel)
+                    })
+                });
+            } else if let Some(prices) = &mut self.prices {
                 prices.poll(ui, || {
                     let revision = self.revision.clone();
                     let line = self.line.clone();
@@ -146,9 +163,10 @@ impl Inspector {
         }
         let next = next?;
         self.reveal_hand = matches!(next, Move::Undo | Move::Follow(_) | Move::Cycle(_));
-        // Highlighting a column never changes the selection or issues a read.
-        if !matches!(next, Move::Highlight(_)) {
+        // Keep the source selection and any displayed EVs intact during comparison.
+        if !matches!(next, Move::Highlight(_) | Move::Compare(_) | Move::Return) {
             self.prices = None;
+            self.comparison = None;
         }
         match next {
             Move::Highlight(basis) => self.basis = basis,
@@ -167,6 +185,23 @@ impl Inspector {
             Move::Retry => self.position = Load::Waiting(None),
             Move::Price => self.prices = Some(Load::Waiting(None)),
             Move::ClearPrice => {}
+            Move::Compare(card) => {
+                let focus = if card.is_some() {
+                    "change river"
+                } else {
+                    "Back to line"
+                };
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
+                self.comparison = Some(match card {
+                    None => Comparison::Choose,
+                    Some(c) => Comparison::Read(c, Load::Waiting(None)),
+                });
+            }
+            Move::Return => {
+                self.comparison = None;
+                self.reveal_hand = true;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(view::COMPARE)));
+            }
         }
         ui.ctx().request_discard("Changed live inspection");
         None
