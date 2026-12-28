@@ -1,4 +1,4 @@
-//! A single opening-street row from the two frozen-policy measurement passes.
+//! A single opening-street row at a frozen-policy checkpoint.
 use super::{Fixed, Layout, Method, Mode, Outcome, Output, Preflight, Progress, Trainer};
 use chop_solver::{cards::Card, tree::Action};
 use std::sync::atomic::AtomicBool;
