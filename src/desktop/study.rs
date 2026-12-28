@@ -483,6 +483,17 @@ fn details(
             *selected = *index;
         }
         let active = *selected == *index;
+        response.widget_info(|| {
+            WidgetInfo::selected(
+                Role::RadioButton,
+                true,
+                active,
+                card_names(&node.hands[*index].cards),
+            )
+        });
+        if response.has_focus() {
+            outline(ui, cr.expand(2.), 8, TEXT);
+        }
         ui.painter()
             .rect_filled(cr, 6, if active { rgb(26, 65, 68) } else { WELL });
         outline(
