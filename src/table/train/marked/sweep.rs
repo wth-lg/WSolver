@@ -1,3 +1,4 @@
+use super::solve::Round;
 use super::{AtomicBool, Deal, Key, MAX_HANDS, MAX_SIZES, Node, Plan, Relaxed, Row, Seat, Street};
 use crate::table::{
     Action,
@@ -36,31 +37,33 @@ struct Sweep<'a> {
     payouts: &'a [[[i64; 2]; 3]],
     rows: &'a mut [Row],
     gain: &'a mut Sum,
+    round: Option<&'a mut Round>,
     cancel: &'a AtomicBool,
 }
 
 impl Plan<'_> {
-    pub(super) fn measure(
+    pub(super) fn sweep(
         &self,
         seat: usize,
         rows: &mut [Row],
+        mut round: Option<&mut Round>,
         cancel: &AtomicBool,
     ) -> Result<Seat, String> {
         let mut root = Value::default();
         let mut gain = Sum::default();
         for key in &self.keys[seat][0] {
-            let pairs: Vec<_> = self
-                .deals
-                .iter()
-                .filter(|d| d.combos[seat] == key.combo)
-                .collect();
+            let mut pairs = [&self.deals[0]; MAX_HANDS];
             let mut mass = [0.; MAX_HANDS];
-            for (p, d) in mass.iter_mut().zip(&pairs) {
-                *p = d.probability;
+            let mut count = 0;
+            for d in self.deals.iter().filter(|d| d.combos[seat] == key.combo) {
+                pairs[count] = d;
+                mass[count] = d.probability;
+                count += 1;
             }
             let mut sweep = Sweep {
                 seat,
-                pairs: &pairs,
+                pairs: &pairs[..count],
+                round: round.as_deref_mut(),
                 payouts: &self.payouts,
                 rows,
                 gain: &mut gain,
@@ -134,6 +137,17 @@ impl Sweep<'_> {
         }
         let response = children[best].response;
         let row = &mut self.rows[i];
+        if let Some(round) = &mut self.round {
+            // Child values include chance and opponent reach, even if own is zero.
+            round.update(
+                i,
+                own,
+                &row.strategy,
+                profile.total,
+                children.iter().map(|v| v.profile.total),
+            );
+            return Ok(Value { profile, response });
+        }
         row.own_reach = own;
         row.counterfactual_reach = mass.iter().sum();
         if row.counterfactual_reach > 0. {

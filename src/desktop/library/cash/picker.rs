@@ -1,7 +1,18 @@
-use super::{Index, Item, Setup, Study, parse_board};
+use super::{
+    Index, Item, Setup, Study, parse_board,
+    practice::{self, Drill},
+};
 use crate::desktop::paint::*;
 use eframe::egui::*;
-use std::{sync::OnceLock, thread, time::Duration};
+use std::{
+    hash::{BuildHasher, RandomState},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
 
 const SIZE: usize = 6;
 const POTS: [&str; 2] = ["Raised pot", "Limped pot"];
@@ -14,15 +25,28 @@ const ROWS: [(usize, &str); SIZE] = [
     (2, "After the turn"),
 ];
 
-type Open = Result<(Setup, Study), &'static str>;
+const PRACTICE: &str = "Practice facing a bet";
+
+enum Loaded {
+    Open(Box<(Setup, Study)>),
+    Play(Drill),
+}
+
+struct Job {
+    practice: bool,
+    cancel: Arc<AtomicBool>,
+    worker: thread::JoinHandle<Result<Loaded, String>>,
+}
 
 #[derive(Default)]
 pub(in crate::desktop) struct Book {
     visible: bool,
     selected: usize,
     focus_entry: bool,
-    error: Option<&'static str>,
-    job: Option<thread::JoinHandle<Open>>,
+    error: Option<String>,
+    job: Option<Job>,
+    drill: Option<Drill>,
+    focus_practice: bool,
 }
 
 impl Book {
@@ -39,7 +63,7 @@ impl Book {
             entry.request_focus();
         }
         if entry
-            .on_hover_text("Browse 12 solved heads-up studies.")
+            .on_hover_text("Browse 12 solved studies or practice facing a bet on four flops.")
             .clicked()
         {
             self.visible = true;
@@ -53,16 +77,32 @@ impl Book {
         live: bool,
     ) -> Option<(Setup, Study)> {
         if !self.visible {
+            if self
+                .job
+                .as_ref()
+                .is_some_and(|job| job.worker.is_finished())
+            {
+                self.job = None;
+            }
             return None;
         }
         static INDEX: OnceLock<Result<Index, &'static str>> = OnceLock::new();
         let index = INDEX.get_or_init(Index::read);
         let entering = ui.memory(|m| m.top_modal_layer().is_none());
+        let practicing = self.drill.is_some()
+            || self
+                .job
+                .as_ref()
+                .is_some_and(|j| j.practice && !j.cancel.load(Ordering::Relaxed));
         let modal = Modal::new(ui.make_persistent_id("cash picker"))
             .frame(Frame::new().fill(PANEL).inner_margin(26).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(190))
             .show(ui.ctx(), |ui| {
-                let (_, r) = ui.allocate_space(vec2(890., 534.));
+                let (_, r) = ui.allocate_space(vec2(890., 596.));
+                if practicing {
+                    practice::show(ui, r, POTS[self.selected / SIZE], self.drill.as_mut());
+                    return;
+                }
                 heading(ui, r.left_top() + vec2(0., 18.), Self::ENTRY, 26., TEXT);
                 label(
                     ui,
@@ -88,37 +128,77 @@ impl Book {
             });
         ui.ctx()
             .accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
-        if modal.should_close() {
-            self.visible = false;
-            self.job = None;
-            self.error = None;
-            self.focus_entry = true;
-            ui.ctx().request_repaint();
+        let close = modal.should_close();
+        if close || busy || live {
+            if let Some(job) = &self.job {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
+            if practicing {
+                self.drill = None;
+                self.focus_practice = true;
+                ui.ctx().request_repaint();
+            } else if close {
+                self.visible = false;
+                self.error = None;
+                self.focus_entry = true;
+                ui.ctx().request_repaint();
+            }
             return None;
         }
-        if busy || live {
-            self.job = None;
-        }
-        if !self.job.as_ref()?.is_finished() {
+        let job = self.job.as_ref()?;
+        if !job.worker.is_finished() {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
             return None;
         }
-        match self
-            .job
-            .take()?
-            .join()
-            .unwrap_or(Err("Couldn’t open this study. Try another board."))
-        {
-            Ok(result) => {
+        let job = self.job.take()?;
+        ui.ctx().request_repaint();
+        let result = job.worker.join();
+        if job.cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        match result.unwrap_or_else(|_| Err("Couldn’t load Ready cash. Try again.".into())) {
+            Ok(Loaded::Open(result)) => {
                 self.visible = false;
-                Some(result)
+                Some(*result)
+            }
+            Ok(Loaded::Play(drill)) => {
+                self.drill = Some(drill);
+                None
             }
             Err(message) => {
                 self.error = Some(message);
-                ui.ctx().request_repaint();
+                self.focus_practice = practicing;
                 None
             }
         }
+    }
+
+    fn start(&mut self, ui: &Ui, index: &'static Index, practice: bool) {
+        let selected = self.selected;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        self.error = None;
+        match thread::Builder::new().spawn(move || {
+            if practice {
+                let base = selected / SIZE * SIZE;
+                let boards = std::array::from_fn(|i| base + ROWS[i].0);
+                let seed = RandomState::new().hash_one(());
+                practice::deal(index, boards, seed, &flag).map(Loaded::Play)
+            } else {
+                let study = index.open(selected)?;
+                Ok(Loaded::Open(Box::new(study)))
+            }
+        }) {
+            Ok(worker) => {
+                self.job = Some(Job {
+                    practice,
+                    cancel,
+                    worker,
+                })
+            }
+            Err(_) => self.error = Some("Couldn’t start loading. Cancel and try again.".into()),
+        }
+        ui.ctx().request_repaint();
     }
 
     fn content(&mut self, ui: &mut Ui, r: Rect, index: &'static Index, busy: bool, live: bool) {
@@ -193,35 +273,45 @@ impl Book {
         details(ui, area(402., 60., 488., 400.), item);
         ui.painter()
             .hline(r.x_range(), p.y + 475., Stroke::new(1., LINE));
+        if !(live || busy || loading) {
+            let start = button_response(ui, area(0., 486., 208., 42.), PRACTICE, Some(GOLD));
+            start.widget_info(|| WidgetInfo::labeled(Role::Button, true, PRACTICE));
+            let hint = "Face a half-pot bet on each of the four flops. Your Study stays unchanged.";
+            label(ui, p + vec2(230., 507.), hint, 16., TEXT);
+            readout(ui, area(228., 486., 660., 42.), "practice scope", || {
+                hint.into()
+            });
+            if std::mem::take(&mut self.focus_practice) {
+                start.request_focus();
+            } else if start.clicked() && !practice::repeating(ui) {
+                self.start(ui, index, true);
+                return;
+            }
+        }
         let note = if live {
-            "In Study, choose Refine live → End live before opening a new result."
+            "Choose Refine live → End live in Study to open a result or practice."
         } else if busy {
             "Wait for the current Study task to finish."
         } else if loading {
-            "Checking the saved result…"
+            "Waiting for the saved result…"
         } else {
             "Opening replaces your current Study, including unsaved edits."
         };
-        let message = self.error.unwrap_or(note);
+        let message = self.error.as_deref().unwrap_or(note);
         heading(
             ui,
-            p + vec2(0., 510.),
+            p + vec2(0., 572.),
             message,
             15.,
             if self.error.is_some() { CORAL } else { GOLD },
         );
-        readout(ui, area(0., 483., 660., 51.), "replace warning", || {
+        readout(ui, area(0., 545., 660., 51.), "replace warning", || {
             message.to_owned()
         });
         if !(live || busy || loading || self.error.is_some())
-            && button(ui, area(688., 488., 202., 46.), "Open in Study", Some(MINT))
+            && button(ui, area(688., 550., 202., 46.), "Open in Study", Some(MINT))
         {
-            let selected = self.selected;
-            match thread::Builder::new().spawn(move || index.open(selected)) {
-                Ok(job) => self.job = Some(job),
-                Err(_) => self.error = Some("Couldn’t open this study. Cancel and try again."),
-            }
-            ui.ctx().request_repaint();
+            self.start(ui, index, false);
         }
     }
 }

@@ -11,6 +11,15 @@ enum Filter {
 }
 
 impl Filter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All hands",
+            Self::Suited => "Suited",
+            Self::Offsuit => "Offsuit",
+            Self::Pairs => "Pocket pairs",
+        }
+    }
+
     fn includes(self, [a, b]: [Card; 2]) -> bool {
         match self {
             Self::All => true,
@@ -31,11 +40,18 @@ pub(super) struct ActionRange {
 }
 
 impl ActionRange {
+    pub fn title(&self, name: &str) -> String {
+        if self.filter == Filter::All {
+            name.into()
+        } else {
+            format!("{name} · {}", self.filter.label())
+        }
+    }
+
     pub fn rebuild(&mut self, node: &Decision, section: &Section) {
         let column = self.column;
         let mass = |hand: &Hand| hand.deal_share * f64::from(hand.frequency[column]);
-        // Count each live hand once, even in overlapping or filtered sections.
-        self.total = node.hands.iter().map(mass).sum();
+        self.total = action_total(node, column);
         self.deals = node.hands.iter().map(|h| h.deal_share).sum();
         self.groups = section
             .groups
@@ -74,15 +90,11 @@ impl ActionRange {
                 changed = true;
             }
         }
-        for (i, (filter, title)) in [
-            (Filter::All, "All hands"),
-            (Filter::Suited, "Suited"),
-            (Filter::Offsuit, "Offsuit"),
-            (Filter::Pairs, "Pocket pairs"),
-        ]
-        .into_iter()
-        .enumerate()
+        for (i, filter) in [Filter::All, Filter::Suited, Filter::Offsuit, Filter::Pairs]
+            .into_iter()
+            .enumerate()
         {
+            let title = filter.label();
             let slot = rect(p.x + 534. + 98. * i as f32, p.y + 164., 90., 32.);
             if button(ui, slot, title, (filter == self.filter).then_some(MINT))
                 && filter != self.filter

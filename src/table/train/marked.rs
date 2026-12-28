@@ -1,9 +1,11 @@
-//! Fixed heads-up cash policies on the full deck. A [Tree] supplies preflop
+//! Train or evaluate heads-up cash policies on the full deck. A [Tree] supplies preflop
 //! actions and the betting menu for marked flops only. Every other flop
 //! checks through. Both players must check through the turn and river.
 //! The reported responses apply only to this restricted game.
 
+mod solve;
 mod sweep;
+pub use solve::Report;
 
 use super::{Seat, streets::write_row};
 use crate::table::{
@@ -163,6 +165,14 @@ impl<'a> Plan<'a> {
         }))
     }
 
+    fn decisions(&self) -> impl Iterator<Item = (Node<'a>, &[Key])> {
+        (0..self.tree.node_count()).filter_map(|i| {
+            let node = self.tree.node(i)?;
+            let keys = &self.keys[node.actor()?][usize::from(node.street() == Street::Flop)];
+            Some((node, keys.as_slice()))
+        })
+    }
+
     /// Freeze every supported row once in node then key order, including
     /// off-policy decisions. Return every (action, probability) in choice
     /// order. The same validation as [super::streets::Plan::evaluate] applies.
@@ -171,7 +181,7 @@ impl<'a> Plan<'a> {
     pub fn evaluate<I>(
         &self,
         cancel: &AtomicBool,
-        mut policy: impl FnMut(Node<'a>, Key) -> I,
+        policy: impl FnMut(Node<'a>, Key) -> I,
     ) -> Result<Option<Evaluation>, String>
     where
         I: IntoIterator<Item = (Action, f64)>,
@@ -179,15 +189,22 @@ impl<'a> Plan<'a> {
         if cancel.load(Relaxed) {
             return Ok(None);
         }
-        let decisions = || {
-            (0..self.tree.node_count()).filter_map(|i| {
-                let node = self.tree.node(i)?;
-                let keys = &self.keys[node.actor()?][usize::from(node.street() == Street::Flop)];
-                Some((node, keys))
-            })
+        let Some(rows) = self.freeze(cancel, policy)? else {
+            return Ok(None);
         };
-        let mut rows = Vec::with_capacity(decisions().map(|(_, keys)| keys.len()).sum());
-        for (node, keys) in decisions() {
+        self.certify(rows, cancel)
+    }
+
+    fn freeze<I>(
+        &self,
+        cancel: &AtomicBool,
+        mut policy: impl FnMut(Node<'a>, Key) -> I,
+    ) -> Result<Option<Vec<Row>>, String>
+    where
+        I: IntoIterator<Item = (Action, f64)>,
+    {
+        let mut rows = Vec::with_capacity(self.decisions().map(|(_, keys)| keys.len()).sum());
+        for (node, keys) in self.decisions() {
             for &key in keys {
                 if cancel.load(Relaxed) {
                     return Ok(None);
@@ -205,9 +222,17 @@ impl<'a> Plan<'a> {
                 });
             }
         }
+        Ok(Some(rows))
+    }
+
+    fn certify(
+        &self,
+        mut rows: Vec<Row>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Evaluation>, String> {
         let mut seats = [Seat::default(); 2];
         for (seat, result) in seats.iter_mut().enumerate() {
-            let measured = self.measure(seat, &mut rows, cancel);
+            let measured = self.sweep(seat, &mut rows, None, cancel);
             if cancel.load(Relaxed) {
                 return Ok(None);
             }
@@ -274,5 +299,20 @@ fn a_preflop_fold_does_not_hide_the_flop_response() -> Result<(), String> {
     check(row.counterfactual_reach, 1. / 38916.);
     check(row.action_ev.as_ref().unwrap()[1], -328. / 99.);
     assert_eq!(row.best_response, Some(Fold));
+
+    // Against uniform play, aces complete on the full deck but fold to
+    // the bet on this flop. Round one's average weight becomes (2/3)^3.
+    let average = plan.solve(2, 1, &stop)?.unwrap().average;
+    let call = |node| {
+        average
+            .rows
+            .iter()
+            .find(|r| r.node == node && r.key.combo == aces)
+            .unwrap()
+            .strategy[1]
+    };
+    check(call(0), 31. / 35.);
+    // The first round reaches this decision with half the player's mass.
+    check(call(facing.index()), 2. / 31.);
     Ok(())
 }
