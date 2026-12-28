@@ -112,7 +112,7 @@ impl<'a, U: Utility> Pass<'a, U> {
         policy: &[f64],
         buffer: &mut [f64],
         discount: Option<Discount>,
-    ) -> Result<Value, &'static str> {
+    ) -> Result<(), &'static str> {
         self.discount = discount;
         self.root = Payoff::default();
         self.gain = Sum::default();
@@ -123,7 +123,13 @@ impl<'a, U: Utility> Pass<'a, U> {
         for (m, w) in mass.iter_mut().zip(worlds) {
             *m = w.probability * SCALE;
         }
-        self.visit(policy, self.game.tree.root(), None, mass, scratch)?;
+        self.visit(policy, self.game.tree.root(), None, mass, scratch)
+    }
+
+    // Only a measured profile needs to fit in the caller's units. A transient
+    // training value can underflow on conversion even when its regrets fit.
+    pub(super) fn value(&self) -> Result<Value, &'static str> {
+        debug_assert!(self.discount.is_none());
         Ok(Value {
             ev: self.utility.amount(self.root.profile.total(), SCALE)?,
             best_response_ev: self.utility.amount(self.root.response.total(), SCALE)?,

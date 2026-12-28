@@ -11,7 +11,10 @@ pub mod navigation;
 mod sweep;
 
 pub use crate::postflop::update::Schedule;
-pub use sweep::train::{Progress, Solution, Stop, TrainEstimate, TrainOptions};
+pub use sweep::train::{
+    PrizeProgress, PrizeSolution, PrizeTrainOptions, Progress, Solution, Stop, TrainEstimate,
+    TrainOptions,
+};
 
 use super::deals::{self, Group, Key, Seat, Street};
 use crate::pot_limit::{Game, Node, Tree};
