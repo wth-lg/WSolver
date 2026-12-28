@@ -56,6 +56,12 @@ struct Choice {
 }
 
 impl Choice {
+    fn fits(&self, budget: usize) -> bool {
+        self.quotes[budget]
+            .as_ref()
+            .is_ok_and(CompactEstimate::fits_with_reports)
+    }
+
     fn select(&self, ui: &mut Ui, selected: bool, budget: usize) -> bool {
         let (cost, color) = match &self.quotes[budget] {
             Ok(q) => {
@@ -108,7 +114,8 @@ pub(super) struct Preview {
     legal: usize,
     positive: usize,
     choices: [Choice; 3],
-    selected: usize,
+    // An explicit menu stays selected even if the next budget cannot fit it.
+    selected: Option<usize>,
     budget: usize,
     large: bool,
 }
@@ -179,10 +186,30 @@ impl Preview {
             legal: reach.legal,
             positive: reach.positive,
             choices,
-            selected: 0,
+            selected: None,
             budget: 0,
             large: false,
         })
+    }
+
+    fn widest(&self, budget: usize) -> Option<usize> {
+        self.choices.iter().position(|choice| choice.fits(budget))
+    }
+
+    fn recovery(&self, choice: &Choice) -> String {
+        let other = 1 - self.budget;
+        if choice.fits(other) {
+            format!("Choose {} to keep {}.", BUDGETS[other].name, choice.name)
+        } else if let Some(i) = self.widest(self.budget) {
+            format!("Choose {} to fit this budget.", self.choices[i].name)
+        } else if let Some(i) = self.widest(other) {
+            format!(
+                "Choose {} and {}.",
+                BUDGETS[other].name, self.choices[i].name
+            )
+        } else {
+            "No menu fits either budget with an available estimate. Go back to review the starting ranges.".into()
+        }
     }
 
     pub fn text_size(&mut self, ui: &mut Ui) {
@@ -325,10 +352,12 @@ impl Preview {
             return None;
         }
         ui.label("Estimates include reports. Allow extra RAM for the app and system. All streets can take longer and miss the goal.");
+        let selected = self.selected.or_else(|| self.widest(budget)).unwrap_or(0);
         for (i, choice) in self.choices.iter().enumerate() {
-            if choice.select(ui, self.selected == i, budget) {
-                self.selected = i;
+            if choice.select(ui, selected == i, budget) {
+                self.selected = Some(i);
                 ui.ctx().request_discard("Select betting streets");
+                return None;
             }
         }
         if s.limits.max_memory_mb > Limits::STANDARD_MIB {
@@ -340,32 +369,21 @@ impl Preview {
                 ),
             );
         }
-        let choice = &self.choices[self.selected];
-        match &choice.quotes[budget] {
-            Err(reason) => {
+        let choice = &self.choices[selected];
+        if !choice.fits(budget) {
+            if let Err(reason) = &choice.quotes[budget] {
                 ui.colored_label(GOLD, reason);
-                None
             }
-            Ok(q) if !q.fits_with_reports() => {
-                let advice = if choice.quotes[1]
-                    .as_ref()
-                    .is_ok_and(CompactEstimate::fits_with_reports)
-                {
-                    "Choose Larger budget to keep this menu, or limit betting to use less memory."
-                } else {
-                    "Select a menu that fits, or price narrower ranges. Narrowing changes the model."
-                };
-                ui.colored_label(GOLD, advice);
-                None
-            }
-            Ok(_) if busy => {
-                ui.label("Wait for Study to finish.");
-                None
-            }
-            Ok(_) => {
-                ui.horizontal(|ui| {
+            ui.colored_label(GOLD, self.recovery(choice));
+            return None;
+        }
+        if busy {
+            ui.label("Wait for Study to finish.");
+            return None;
+        }
+        ui.horizontal(|ui| {
                     let (_, b) = ui.allocate_space(vec2(174., 38.));
-                    let replace = keyed_button(ui, b, "Replace Study", Some(MINT), ("Replace Study", budget, self.selected));
+                    let replace = keyed_button(ui, b, "Replace Study", Some(MINT), ("Replace Study", budget, selected));
                     replace.widget_info(|| WidgetInfo::labeled(Role::Button, replace.enabled(), "Replace Study"));
                     ui.add_space(6.);
                     ui.vertical(|ui| {
@@ -392,7 +410,5 @@ impl Preview {
                     })
                 })
                 .inner
-            }
-        }
     }
 }
