@@ -1,4 +1,5 @@
 mod chart;
+mod lines;
 mod methods;
 mod results;
 mod sizes;
@@ -38,6 +39,7 @@ enum View {
 
 #[derive(Default)]
 pub(super) struct Lab {
+    lines: Option<Box<lines::Editor>>,
     draft: Draft,
     view: View,
     sizes: sizes::Comparison,
@@ -80,6 +82,14 @@ impl Lab {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, study: &Setup) {
+        if let Some(mut lines) = self.lines.take() {
+            if lines.show(ui, body, self, study) {
+                self.lines = Some(lines);
+            } else {
+                ui.ctx().request_discard("Return to Solver lab");
+            }
+            return;
+        }
         if let Some(job) = &self.job {
             let reply = job.poll();
             self.trace = job.trace.lock().unwrap().clone();
@@ -231,6 +241,18 @@ impl Lab {
             ("Method", "Compare methods", View::Methods)
         };
         heading(ui, pos2(p.x, y), title, 15., TEXT);
+        if self.view == View::Single
+            && button(
+                ui,
+                rect(r.right() - 240., y - 14., 84., 28.),
+                "Edit lines",
+                None,
+            )
+        {
+            self.lines = Some(Box::new(lines::Editor::open()));
+            ui.ctx().request_discard("Edit betting lines");
+            return;
+        }
         if button(ui, rect(r.right() - 150., y - 14., 150., 28.), switch, None) {
             self.switch(ui, next);
             return;
