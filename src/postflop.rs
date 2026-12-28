@@ -14,7 +14,7 @@ pub use chop_solver::tree::{Action, Street};
 pub use layout::Layout;
 pub use train::{
     ChanceWork, CompactEstimate, Measurement, Outcome, Preflight, Progress, ReportedOutcome,
-    Session, SessionStop, Trainer,
+    Session, SessionStop, Trainer, prizes,
 };
 
 /// An action in native column order and its child in [Layout::nodes].

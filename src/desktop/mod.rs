@@ -401,7 +401,7 @@ impl Desk {
                 if self.setup.line != session.line() {
                     self.setup.line = session.line().to_vec();
                 }
-                if let Some(child) =
+                if let Some((child, focus)) =
                     session.deal(ui.ctx(), &self.setup, &mut self.report, &mut self.limits)
                 {
                     let State::Ready(parent) = std::mem::replace(&mut self.state, State::Editing)
@@ -410,7 +410,7 @@ impl Desk {
                     };
                     self.parents
                         .push((std::mem::replace(&mut self.setup, child), parent));
-                    self.solve(ui.ctx(), None);
+                    self.solve(ui.ctx(), focus);
                     ui.ctx().request_discard("Started next street");
                 }
                 return;
