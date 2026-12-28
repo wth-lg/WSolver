@@ -1,6 +1,7 @@
 //! One inspector belongs to one published measurement. Changing a key drops
 //! its private receiver, so an old reply cannot populate a new selection.
 mod pair;
+mod report;
 mod view;
 
 use pair::Comparison;
@@ -43,6 +44,8 @@ pub(super) struct Inspector {
     prices: Option<Load<Vec<RiverAction>>>,
     basis: Basis,
     comparison: Option<Comparison>,
+    unlocked: bool,
+    report: Option<view::Report>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,6 +65,7 @@ enum Move {
     Price,
     ClearPrice,
     Compare(Option<u8>),
+    Report(u8),
     Return,
 }
 
@@ -93,6 +97,8 @@ impl Inspector {
             prices: None,
             basis: Basis::Measured,
             comparison: None,
+            unlocked: tree.spot().locks.is_empty(),
+            report: None,
         }
     }
 
@@ -104,11 +110,13 @@ impl Inspector {
                 live.inspect(&revision, &line, Default::default(), cancel)
             })
         });
-        if let Load::Done(Ok(Position {
-            next: Next::Decision(d),
-            board,
-            ..
-        })) = &self.position
+        if let Load::Done(Ok(
+            p @ Position {
+                next: Next::Decision(d),
+                board,
+                ..
+            },
+        )) = &self.position
         {
             let i = *self.selected.get_or_insert_with(|| {
                 d.hands()
@@ -118,7 +126,20 @@ impl Inspector {
             let Some((hand, _)) = d.hands().nth(i) else {
                 return;
             };
-            if let Some(Comparison::Read(second, request)) = &mut self.comparison {
+            if let Some(report) = &mut self.report {
+                if let Some(load) = &mut report.load {
+                    load.poll(ui, || {
+                        let revision = self.revision.clone();
+                        let line = self.line.clone();
+                        let cards = report.cards.clone();
+                        let key = report::Key::new(p, d);
+                        let hand = hand.cards;
+                        worker.read(move |live, cancel| {
+                            report::read(live, &revision, line, &cards, hand, key, cancel)
+                        })
+                    });
+                }
+            } else if let Some(Comparison::Read(second, request)) = &mut self.comparison {
                 request.poll(ui, || {
                     let revision = self.revision.clone();
                     let line = self.line.clone();
@@ -164,7 +185,10 @@ impl Inspector {
         let next = next?;
         self.reveal_hand = matches!(next, Move::Undo | Move::Follow(_) | Move::Cycle(_));
         // Keep the source selection and any displayed EVs intact during comparison.
-        if !matches!(next, Move::Highlight(_) | Move::Compare(_) | Move::Return) {
+        if !matches!(
+            next,
+            Move::Highlight(_) | Move::Compare(_) | Move::Report(_) | Move::Return
+        ) {
             self.prices = None;
             self.comparison = None;
         }
@@ -197,10 +221,19 @@ impl Inspector {
                     Some(c) => Comparison::Read(c, Load::Waiting(None)),
                 });
             }
+            Move::Report(card) => {
+                self.report = Some(view::Report::new(card));
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to line")));
+            }
             Move::Return => {
+                let focus = if self.report.take().is_some() {
+                    view::REPORT
+                } else {
+                    view::COMPARE
+                };
                 self.comparison = None;
                 self.reveal_hand = true;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(view::COMPARE)));
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
             }
         }
         ui.ctx().request_discard("Changed live inspection");
