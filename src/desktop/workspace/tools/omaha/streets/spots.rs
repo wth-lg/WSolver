@@ -1,4 +1,5 @@
 use super::{tournament::Tournament, training::Training};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use wsolver::{
     equity::omaha::{
@@ -40,7 +41,7 @@ pub(super) struct Spot {
 }
 
 pub(super) struct Solved {
-    pub chips: Explorer,
+    pub chips: Arc<Explorer>,
     pub prizes: Option<PrizeExplorer>,
     pub bluffs: Option<[f64; 2]>,
 }
@@ -352,7 +353,7 @@ impl Spot {
             None
         };
         Ok(Solved {
-            chips,
+            chips: chips.into(),
             prizes,
             bluffs: None,
         })

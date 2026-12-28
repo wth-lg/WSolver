@@ -73,7 +73,7 @@ impl Practice {
         let felt = left
             .with_min_x(left.left() + 32.)
             .with_max_y(left.top() + left.width() * 0.67);
-        table::show(ui, felt, study, index, hand);
+        table::show(ui, felt, study, index, hand, "");
         announce(ui, felt, ("forecast hand", id), || {
             format!(
                 "Forecast mix. {note} {}",
@@ -87,7 +87,20 @@ impl Practice {
                 crate::desktop::model::schedule_name(info.schedule)
             ),
         };
-        let guide = left.with_min_y(felt.bottom() + 22.).shrink2(vec2(10., 0.));
+        let mut guide = left.with_min_y(felt.bottom() + 22.).shrink2(vec2(10., 0.));
+        let rules = betting::rules(study, index);
+        if !rules.is_empty() {
+            let row = guide.with_max_y(guide.top() + 24.);
+            ui.painter().text(
+                row.left_center(),
+                Align2::LEFT_CENTER,
+                &rules,
+                fit(ui, &rules, 15., row.width()),
+                TEXT,
+            );
+            readout(ui, row, "forecast betting", || rules.clone());
+            guide.set_top(row.bottom() + 4.);
+        }
         let source = format!(
             "{method}   ·   Round {}   ·   Chip EV in big blinds",
             study.iterations

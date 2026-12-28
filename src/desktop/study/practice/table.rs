@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
+pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand, rules: &str) {
     let node = &study.decisions[index];
     let tree = study.solved.tree();
     let native = &tree.decisions()[index];
@@ -23,6 +23,9 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
         trail.push_str(&format!("    ›    {actor} {name}"));
         behind = tree.spot().stack - step.action.amount;
         parent = &tree.decisions()[*child];
+    }
+    if !rules.is_empty() {
+        trail.push_str(&format!("     ·     {rules}"));
     }
     let p = ui.painter();
     let x = r.center().x;

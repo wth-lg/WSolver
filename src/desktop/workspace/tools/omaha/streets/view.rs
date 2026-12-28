@@ -1,5 +1,7 @@
 use super::{
     super::report::{cards, decimal, pct},
+    Solved, Spot,
+    play::{PLAY, Play},
     practice::Practice,
 };
 use crate::desktop::paint::*;
@@ -13,7 +15,7 @@ use wsolver::{
     pot_limit::Action,
 };
 
-pub(super) const LAUNCH: &str = "Practice this decision";
+const LAUNCH: &str = "Practice this decision";
 pub(super) const SEAT: [&str; 2] = ["OOP", "IP"];
 
 #[derive(Clone, Copy)]
@@ -39,10 +41,15 @@ impl Values for PrizeHand<'_> {
     }
 }
 
+enum Drill {
+    Decision(Box<Practice>),
+    Hand(Box<Play>),
+}
+
 #[derive(Default)]
 pub(super) struct View {
     line: Vec<Step>,
-    pub practice: Option<Box<Practice>>,
+    drill: Option<Drill>,
     selected: usize,
     pub chips: bool,
     pub bluffs: Option<[f64; 2]>,
@@ -64,7 +71,7 @@ pub(super) fn shortcut(ui: &Ui, key: Key) -> bool {
         })
 }
 
-fn action_name(action: Action) -> String {
+pub(super) fn action_name(action: Action) -> String {
     match action {
         Action::Fold => "Fold".into(),
         Action::Check => "Check".into(),
@@ -98,7 +105,33 @@ pub(super) fn move_name<N>(action: Action, seat: usize, pos: &Position<'_, N>) -
 }
 
 impl View {
-    pub fn show(&mut self, ui: &Ui, desk: Rect, gap: f32, game: Policy<'_>) {
+    // Replace both explorer panes, including the ranges in the accessibility tree.
+    pub fn show_drill(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        gap: f32,
+        source: &Spot,
+        game: &Solved,
+    ) -> bool {
+        let (open, launch) = match &mut self.drill {
+            Some(Drill::Decision(d)) => (
+                d.show(ui, body, gap, game.policy(self.chips), source),
+                LAUNCH,
+            ),
+            Some(Drill::Hand(d)) => (d.show(ui, body, gap, game, source, &self.line), PLAY),
+            None => return false,
+        };
+        if !open {
+            self.drill = None;
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(launch)));
+            ui.ctx().request_discard("Return to Omaha explorer");
+        }
+        true
+    }
+
+    pub fn show(&mut self, ui: &Ui, desk: Rect, gap: f32, solved: &Solved) {
+        let game = solved.policy(self.chips);
         let top = desk.with_max_y(desk.top() + (desk.height() * 0.24).min(176.));
         let main = desk.with_min_y(top.bottom() + gap);
         panel(ui, top);
@@ -132,7 +165,26 @@ impl View {
                         seat,
                         actions,
                         hands,
-                    } => self.play(ui, r, *seat, actions, hands, &pos),
+                    } => {
+                        if solved.prizes.is_none() && pos.reach > 0. {
+                            let launch = rect(r.right() - 487., r.top(), 124., 32.);
+                            let b = button_response(ui, launch, PLAY, None);
+                            b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), PLAY));
+                            if b.clicked() && !super::practice::repeated(ui) {
+                                self.drill = Some(Drill::Hand(Box::new(Play::start(
+                                    ui,
+                                    &solved.chips,
+                                    &self.line,
+                                ))));
+                                ui.ctx().request_discard("Play one Omaha hand");
+                                return None;
+                            }
+                            b.on_hover_text(
+                                "Draw a new hand from this line and play it to the end.",
+                            );
+                        }
+                        self.play(ui, r, *seat, actions, hands, &pos)
+                    }
                     Next::Deal(cards) => draw(ui, r, pos.board.len(), cards),
                     Next::Fold { folder, net } => finish(ui, r, &pos, Some(*folder), *net, None),
                     Next::Showdown { net } => finish(ui, r, &pos, None, *net, None),
@@ -307,22 +359,23 @@ impl View {
         let (x, y, width) = (r.left(), r.top(), r.width());
         heading(
             ui,
-            pos2(x, y + 15.),
+            pos2(x, y + 7.),
             format!("{} to act", SEAT[seat]),
-            22.,
+            18.,
             TEXT,
         );
         label(
             ui,
-            pos2(x + 121., y + 16.),
+            pos2(x, y + 27.),
             format!("Line reach {}", pct(pos.reach)),
-            14.,
+            13.,
             MUTED,
         );
         let launch = rect(r.right() - 355., y, 167., 32.);
         if actions.len() > 1 {
             if button(ui, launch, LAUNCH, Some(MINT)) {
-                self.practice = Practice::start(ui, &self.line, seat, actions, hands, pos);
+                self.drill =
+                    Practice::start(ui, &self.line, seat, actions, hands, pos).map(Drill::Decision);
                 ui.ctx().request_discard("Practice Omaha decision");
                 return None;
             }
@@ -488,7 +541,7 @@ impl View {
             "Expected prize change for this hand, measured from before the pot was funded."
                 .to_owned()
         } else {
-            let price = super::practice::price(seat, actions, pos);
+            let price = super::practice::price(seat, actions, pos.bets, pos.behind, pos.pot);
             format!("{price}   ·   Net EV in chips from the start")
         };
         label(ui, pos2(x, r.bottom() - 9.), &note, 14., MUTED);
