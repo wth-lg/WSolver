@@ -301,7 +301,9 @@ fn inspect(ui: &Ui, r: Rect, c: &Chart, spot: &Spot, i: usize) -> Option<usize> 
         MUTED
     };
     paragraph(ui, r.with_min_y(y + 21.), &note, col);
-    let tip = if spot.moves.iter().any(|m| m.next.is_some()) {
+    let tip = if spot.moves.iter().any(|m| m.then == "Flop") {
+        "Select a Flop arrow to study one board. The chart above averages over many boards."
+    } else if spot.moves.iter().any(|m| m.next.is_some()) {
         "Select a row with an arrow to see the next player's range. The cards illustrate that seat’s hand class."
     } else {
         "This is the last preflop decision. Prices include flop play when two or more players stay in."

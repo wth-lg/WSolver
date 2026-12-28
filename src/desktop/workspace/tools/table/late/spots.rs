@@ -55,7 +55,7 @@ impl Spot {
                     children.push((child, format!("{prefix}{} {short}", SHORT[actor - 3])));
                     (SHORT[s - 3].to_string(), Some(child.index()))
                 }
-                _ => ("Flop".into(), None),
+                _ => ("Flop".into(), Some(child.index())),
             };
             moves.push(Move { text, then, next });
         }
