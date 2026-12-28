@@ -122,6 +122,20 @@ fn amount(value: f64, digits: usize, signed: bool) -> String {
     }
 }
 
+fn chance(p: f64, total: f64, multiple: bool) -> String {
+    if total == 0. {
+        "—".into()
+    } else if p > 0. && !multiple {
+        "100%".into()
+    } else if p > 0. && p >= total {
+        ">99.99%".into()
+    } else if p > 0. && p / total == 0. {
+        "<0.01%".into()
+    } else {
+        percent(p / total, false)
+    }
+}
+
 struct Holding {
     combo: u16,
     name: String,
@@ -376,17 +390,7 @@ impl Explorer {
                 .iter()
                 .map(|(card, basis)| {
                     let p = by_card[*card as usize];
-                    let frequency = if total == 0. {
-                        "—".into()
-                    } else if p > 0. && !multiple {
-                        "100%".into()
-                    } else if p > 0. && p >= total {
-                        ">99.99%".into()
-                    } else if p > 0. && p / total == 0. {
-                        "<0.01%".into()
-                    } else {
-                        percent(p / total, false)
-                    };
+                    let frequency = chance(p, total, multiple);
                     Draw {
                         card: *card,
                         name: card_name(*card).to_string(),

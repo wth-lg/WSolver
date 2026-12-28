@@ -1,4 +1,4 @@
-use super::{Card, Scenario, Street, Tree, card_name, percent};
+use super::{Card, Scenario, Street, Tree, card_name, chance};
 use chop_solver::cards::parse_board;
 use std::sync::atomic::AtomicBool;
 use wsolver::table::{
@@ -82,24 +82,14 @@ pub(super) fn chances(flops: &[Flop], deals: &[Scenario], mass: &[f64]) -> Vec<C
         prior[i] += s.probability;
         line[i] += p;
     }
-    let display = |weights: [f64; 3], i: usize| {
-        let total = weights.iter().sum::<f64>();
-        if total == 0. {
-            "—".into()
-        } else if weights[i] == 0. {
-            "0%".into()
-        } else if weights[i] >= total && weights.iter().filter(|&&v| v > 0.).count() > 1 {
-            ">99.99%".into()
-        } else if weights[i] / total == 0. {
-            "<0.01%".into()
-        } else {
-            percent(weights[i] / total, false)
-        }
+    let display = |weights: &[f64; 3], i: usize| {
+        let multiple = weights.iter().filter(|&&v| v > 0.).nth(1).is_some();
+        chance(weights[i], weights.iter().sum(), multiple)
     };
     (0..flops.len())
         .map(|i| Chance {
-            before: display(prior, i),
-            now: display(line, i),
+            before: display(&prior, i),
+            now: display(&line, i),
             available: line[i] > 0.,
         })
         .collect()

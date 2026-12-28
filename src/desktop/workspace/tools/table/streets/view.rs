@@ -344,10 +344,10 @@ impl Explorer {
         let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), top + h);
         label(ui, at(0., 0.), "Seat", 14., MUTED);
         let cumulative = turn || matches!(self.boards, Boards::Flops(_));
-        let (paid, remaining) = if cumulative {
-            (0.37, 0.47)
-        } else {
-            (0.32, 0.42)
+        let (paid, remaining) = match &self.boards {
+            Boards::Flops(_) => (0.37, 0.45),
+            Boards::Rivers(_) if turn => (0.37, 0.47),
+            Boards::Rivers(_) => (0.32, 0.42),
         };
         for (p, title) in [
             (paid, if cumulative { "Paid" } else { "Bet" }),
@@ -461,7 +461,7 @@ impl Explorer {
                     .collect::<Vec<_>>()
                     .join(" / ");
                 if draft.several {
-                    format!("Target {TARGET} · Payouts {ladder} · No later bets")
+                    format!("Target {TARGET} · Payouts {ladder} · No bets after flop")
                 } else {
                     format!("Target {TARGET} · Payouts  {ladder}")
                 }
@@ -733,7 +733,7 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
         ],
         Start::Blinds(draft) if draft.several => [
             ("Play from the blinds", format!("Stacks {stacks}. Blinds 1 / 2. One raise to {}, one flop bet of {}. Zero turns a size off. All legal turns and rivers run out without betting.",draft.sizes[0].trim(), draft.sizes[1].trim())),
-            ("Why these flops matter", "The solver knows only your listed flops can come. That changes preflop choices. Deals with identical hands, visible cards and finish order train together.".into()),
+            ("Why these flops matter", "Only your listed flops can come. This can change preflop choices. Deals with identical hands, visible cards and finish order train together.".into()),
             ("Compare the odds", "Earlier actions change which hands are likely. Even folded cards can block a flop. Inspecting a hand never changes the odds.".into()),
             ("Value from the start", "Net EV counts from before the blinds. ICM prices this table alone. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
         ],
@@ -803,7 +803,7 @@ fn choose_flop(
         ui,
         r.with_min_y(y + 78.),
         if reached {
-            "Compare the starting chances with this line. Actions can change which hands are likely. Folded cards still block flops."
+            "Compare the starting chances with this line. Actions change which hands are likely. Folded cards still block flops."
         } else {
             "This line has zero reach. Go back and try another action."
         },
