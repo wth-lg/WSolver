@@ -82,7 +82,9 @@ pub(super) fn count(
         bands |= 1 << split(b.hand.weight).0;
     }
     let mut wins = Vec::new();
-    let mut entries = Vec::new();
+    // Each hand enters one band. Reserve once to avoid repeatedly growing
+    // the largest scratch buffer as the board or range changes.
+    let mut entries = Vec::with_capacity(bets.len());
     while bands != 0 {
         if stop.load(Ordering::Relaxed) {
             return None;
