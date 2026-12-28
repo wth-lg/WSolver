@@ -68,6 +68,31 @@ impl Tree {
         cancel: &AtomicBool,
         notify: impl FnMut(Progress),
     ) -> Result<Solved, String> {
+        self.solve_compact_inner(schedule, sharing, cancel, notify, false)
+    }
+
+    /// One-shot [Self::solve_compact] using [Trainer::run_guarded].
+    /// When OOP alone rules out the target, some intermediate checks omit
+    /// IP and the callback. Only complete measurements can stop at target
+    /// or become the returned solution, including at a deadline.
+    pub fn solve_compact_guarded(
+        self,
+        schedule: impl Into<TrainingMethod>,
+        sharing: Mode,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<Solved, String> {
+        self.solve_compact_inner(schedule, sharing, cancel, notify, true)
+    }
+
+    fn solve_compact_inner(
+        self,
+        schedule: impl Into<TrainingMethod>,
+        sharing: Mode,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+        guarded: bool,
+    ) -> Result<Solved, String> {
         self.check_compact_input()?;
         let spot = self.spot();
         let trainer = match sharing {
@@ -77,7 +102,11 @@ impl Tree {
         let schedule = schedule.into();
         let storage = trainer.storage_mode();
         let payload_bytes = schedule.learned_bytes(trainer.payload_bytes())?;
-        let result = trainer.run_with_reports(schedule, cancel, notify)?;
+        let result = if guarded {
+            trainer.run_guarded_with_reports(schedule, cancel, notify)?
+        } else {
+            trainer.run_with_reports(schedule, cancel, notify)?
+        };
         let outcome = result.outcome;
         let physical = outcome.layout.estimate();
         let progress = outcome.progress;

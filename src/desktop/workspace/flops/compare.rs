@@ -2,10 +2,12 @@
 mod groups;
 mod inspect;
 mod practice;
+mod progress;
 mod table;
+mod update;
 
 use super::{Data, details, list::percent, saved::Dialog};
-use crate::desktop::store::reports::{Grouping, Header, INVALID};
+use crate::desktop::store::reports::{Entry, Grouping, Header, INVALID};
 use crate::desktop::{
     model::{Setup, chips, display_chips},
     paint::*,
@@ -33,6 +35,8 @@ pub(super) struct View {
     lines: Vec<Line>,
     decision: usize,
     job: Option<Job>,
+    updating: Option<update::Job>,
+    notice: Option<String>,
     result: Option<Result<Results, String>>,
     inspector: Option<inspect::Inspector>,
     return_to: Option<Id>,
@@ -189,7 +193,7 @@ impl View {
         tree: &Tree,
         index: usize,
         comparison: archive::Comparison,
-        name: String,
+        entry: Entry,
         by: Grouping,
         focus: Option<usize>,
     ) -> Result<Self, String> {
@@ -201,7 +205,9 @@ impl View {
             return Err(INVALID.into());
         }
         results.focus = focus;
+        let name = entry.name.as_deref().ok_or(INVALID)?;
         results.marker = Some(format!("Reopened · {name}"));
+        results.reopened = Some(entry);
         v.decision = index;
         v.result = Some(Ok(results));
         Ok(v)
@@ -210,6 +216,7 @@ impl View {
     pub(super) fn saved(&mut self, name: String) {
         if let Some(Ok(results)) = &mut self.result {
             results.marker = Some(format!("Saved · {name}"));
+            results.reopened = None;
         }
     }
 
@@ -265,6 +272,8 @@ impl View {
             lines,
             decision: 0,
             job: None,
+            updating: None,
+            notice: None,
             result: None,
             inspector: None,
             return_to: None,
@@ -331,6 +340,14 @@ fn decision(ui: &Ui, r: Rect, v: &mut View) {
         .line_segment([p + vec2(0., 2.), p + vec2(4., -2.)], Stroke::new(2., MINT));
 }
 
+fn solve_time(elapsed: f64) -> String {
+    if elapsed < 1. {
+        format!("{:.1} ms", elapsed * 1000.)
+    } else {
+        format!("{elapsed:.2} s")
+    }
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     r: Rect,
@@ -359,6 +376,7 @@ pub(super) fn show(
         }
         return None;
     }
+    v.poll_update(ui, data);
     if let Some(job) = &v.job {
         if let Some(result) = job.poll(ui.ctx(), data, picks) {
             v.result = Some(result.map(Results::new));
@@ -403,7 +421,7 @@ pub(super) fn show(
         "Shove example"
     };
     let limits = format!(
-        "{source}   ·   {}   ·   {} selected   ·   Target {target}% pot   ·   {} s/flop   ·   {SECONDS} s total",
+        "{source} · {} · {} selected · Target {target}% pot · {} s/flop · {SECONDS} s total",
         data.method,
         picks.len(),
         data.setup.limits.max_seconds
@@ -479,11 +497,8 @@ pub(super) fn show(
         }
         ui.ctx().request_discard("Start comparison");
     }
-    let batch = v
-        .result
-        .as_ref()
-        .and_then(|res| res.as_ref().ok())
-        .map(|s| s.set.batch());
+    let finished = v.result.as_ref().and_then(|r| r.as_ref().ok());
+    let batch = finished.map(|s| s.set.batch());
     let report = batch.map(|s| &s.reports[v.decision]);
     let selected = report.map_or_else(
         || {
@@ -513,27 +528,33 @@ pub(super) fn show(
     } else {
         "Run a comparison to inspect individual flops without changing Study."
     };
-    label(ui, q + vec2(0., 69.), note, 14., MUTED);
-    if let Some(batch) = batch {
-        let elapsed = batch.seconds;
-        let time = if elapsed < 1. {
-            format!("{:.1} ms", elapsed * 1000.)
-        } else {
-            format!("{elapsed:.2} s")
-        };
-        readout(
-            ui,
-            rect(q.x, q.y + 56., top.width() - 186., 26.),
-            "weight basis",
-            || format!("{note} Original solve time {time}"),
-        );
-        right(
-            ui,
-            pos2(top.right() - 164., q.y + 69.),
-            format!("Original solve time  ·  {time}"),
-            14.,
-            MINT,
-        );
+    if let Some(result) = finished.filter(|r| r.reopened.is_some()) {
+        if let Some(pass) = progress::controls(ui, top, result, busy) {
+            match update::Job::start(ui.ctx(), data, result, v.decision, pass) {
+                Ok(job) => v.updating = Some(job),
+                Err(e) => v.notice = Some(e),
+            }
+            ui.ctx().request_discard("Update saved report");
+            return None;
+        }
+    } else {
+        label(ui, q + vec2(0., 69.), note, 14., MUTED);
+        if let Some(batch) = batch {
+            let time = solve_time(batch.seconds);
+            readout(
+                ui,
+                rect(q.x, q.y + 56., top.width() - 186., 26.),
+                "weight basis",
+                || format!("{note} Original solve time {time}"),
+            );
+            right(
+                ui,
+                pos2(top.right() - 164., q.y + 69.),
+                format!("Original solve time  ·  {time}"),
+                14.,
+                MINT,
+            );
+        }
     }
     let body = r.with_min_y(top.bottom() + 12.);
     match &mut v.result {

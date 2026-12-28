@@ -64,7 +64,7 @@ fn reopen(entry: Entry, cancel: &AtomicBool) -> Result<Reply, String> {
         &data.tree,
         index,
         comparison,
-        header.name,
+        entry,
         header.by,
         header.focus,
     )?;

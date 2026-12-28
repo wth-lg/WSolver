@@ -9,7 +9,7 @@ use wsolver::reports::flops::{
     strategy::{Report, Status, Strategy, drill::Set},
 };
 
-use crate::desktop::store::reports::Grouping as By;
+use crate::desktop::store::reports::{Entry, Grouping as By};
 use std::sync::Arc;
 use wsolver::reports::flops::strategy::archive::Comparison;
 
@@ -161,6 +161,7 @@ pub(super) struct Results {
     pub by: By,
     pub cache: Result<Arc<Vec<u8>>, String>,
     pub marker: Option<String>,
+    pub reopened: Option<Entry>,
     pub groups: Vec<Group>,
     pub focus: Option<usize>,
 }
@@ -171,6 +172,7 @@ impl Results {
             set: comparison.set,
             cache: comparison.cache.map(Arc::new),
             marker: None,
+            reopened: None,
             practice: None,
             by: By::Boards,
             groups: vec![],

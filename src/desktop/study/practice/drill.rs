@@ -112,6 +112,10 @@ impl Drill {
         Some((set, Deal::new(hand)))
     }
 
+    pub(super) fn position(&self) -> (usize, usize) {
+        (self.number, self.focus.size)
+    }
+
     pub(super) fn progress(&self, ui: &Ui, at: Pos2) {
         let text = format!("Question {} of {}", self.number, self.focus.size);
         heading(ui, at, text, 16., TEXT);
