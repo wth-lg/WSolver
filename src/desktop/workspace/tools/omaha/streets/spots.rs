@@ -33,6 +33,7 @@ pub(super) struct Spot {
     pub target: f64,
     pub threads: usize,
     pub custom: bool,
+    pub extended: bool,
     pub tournament: Option<Tournament>,
     pub blocked: [Vec<bool>; 2],
 }
@@ -101,6 +102,7 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 custom: false,
+                extended: false,
                 tournament: None,
                 blocked: Default::default(),
             },
@@ -121,6 +123,7 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 custom: false,
+                extended: false,
                 tournament: None,
                 blocked: Default::default(),
             },
@@ -140,6 +143,7 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 custom: false,
+                extended: false,
                 tournament: None,
                 blocked: Default::default(),
             },
@@ -178,6 +182,14 @@ impl Spot {
             .map_err(|_| "Over 128 betting nodes. Remove a size or raise.".into())
     }
 
+    fn work_limit(&self) -> u64 {
+        if self.extended && self.game.start == Street::Turn {
+            500_000_000
+        } else {
+            TRAIN_WORK
+        }
+    }
+
     pub fn check_budget(&self, plan: deals::Estimate, worlds: usize) -> Result<(), String> {
         if plan.build_bytes > DEAL_BYTES || plan.world_bound > deals::MAX_WORLDS {
             return Err(
@@ -192,12 +204,15 @@ impl Spot {
         if visits > PREP_WORK {
             return Err("Too many decisions and deals. Reduce hands or remove a size.".into());
         }
+        let limit = self.work_limit();
         if matches!(tree.tree().root().kind(), Kind::Decision(_))
-            && visits * u64::from(self.rounds) > TRAIN_WORK
+            && visits * u64::from(self.rounds) > limit
         {
             return Err(format!(
-                "At {} rounds or more, these hands and sizes exceed the work limit. Reduce rounds or narrow the ranges.",
-                TRAIN_WORK / visits + 1
+                "Even before gap checks, {} rounds exceed {}M work units. Try at most {} rounds or reduce hands or sizes.",
+                self.rounds,
+                limit / 1_000_000,
+                limit / visits
             ));
         }
         Ok(())
@@ -284,9 +299,9 @@ impl Spot {
             schedule: self.training.schedule,
             max_iterations: self.rounds,
             target_pct: Some(self.target),
-            max_work: TRAIN_WORK,
+            max_work: self.work_limit(),
             max_bytes: BYTES,
-            ..Default::default()
+            time_limit: self.extended.then(|| std::time::Duration::from_secs(15)),
         };
         let chips = Explorer::solve_with_order(
             tree,

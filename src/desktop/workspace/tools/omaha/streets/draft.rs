@@ -21,6 +21,7 @@ pub(super) struct Draft {
     pub rounds: String,
     pub target: String,
     pub threads: String,
+    pub extended: bool,
 }
 
 impl From<&Spot> for Draft {
@@ -40,6 +41,7 @@ impl From<&Spot> for Draft {
             rounds: spot.rounds.to_string(),
             target: spot.target.to_string(),
             threads: spot.threads.to_string(),
+            extended: spot.extended,
         }
     }
 }
@@ -96,6 +98,15 @@ fn chips(value: &str) -> Result<u32, String> {
 }
 
 impl Draft {
+    pub fn wider_turn() -> Self {
+        let mut draft = Self::from(&Spot::new(Street::Turn));
+        draft.board = "Ah7h2c3d".into();
+        draft.hands = super::wide::HANDS.map(String::from);
+        draft.stacks = ["100".into(), "100".into()];
+        draft.rounds = "64".into();
+        draft
+    }
+
     pub fn wide_river() -> Self {
         let mut draft = Self::from(&Spot::new(Street::River));
         draft.board = "Ah7h2c3dKc".into();
@@ -197,6 +208,7 @@ impl Draft {
             threads,
         )?;
         let worlds = pairs * projection.runouts_per_pair;
+        let wide = start == 1 && self.hands == super::wide::HANDS;
         let spot = Spot {
             game: Game {
                 start: STREETS[start],
@@ -216,9 +228,22 @@ impl Draft {
             custom: true,
             tournament: None,
             blocked,
-            title: "Custom game",
-            lesson: format!("{pairs} of {total} pairs fit after card removal."),
-            sizes: sizes.join("\n"),
+            extended: start == 1 && self.extended,
+            title: if wide { "Wider turn" } else { "Custom game" },
+            lesson: if start == 1 {
+                format!(
+                    "{pairs} of {total} pairs · {} rivers each",
+                    projection.runouts_per_pair
+                )
+            } else {
+                format!("{pairs} of {total} pairs fit after card removal.")
+            },
+            sizes: if wide && self.sizes[1..].iter().all(|row| *row == ["0", "100", "0"]) {
+                "OOP checks. Only IP can bet pot or less if all-in. No raises on either street."
+                    .into()
+            } else {
+                sizes.join("\n")
+            },
         };
         spot.check_budget(projection, worlds)?;
         Ok(spot)

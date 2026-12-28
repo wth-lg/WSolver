@@ -456,7 +456,11 @@ impl Practice {
             pct(row.share)
         );
         label(ui, pos2(r.left(), y + 46.), &shares, 14., MUTED);
-        let hint = "N  ·  Same decision, new draw";
+        let hint = if prizes {
+            "N  ·  Same decision, new draw"
+        } else {
+            "N · Draw again    Small gaps can hide rare hand errors."
+        };
         label(ui, r.left_bottom() - vec2(0., 20.), hint, 14., MUTED);
         readout(
             ui,

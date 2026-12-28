@@ -88,7 +88,11 @@ impl Draft {
                 label(
                     ui,
                     status.min + vec2(0., 34.),
-                    "A successful solve replaces the current hand. Cancel keeps your line.",
+                    if spot.extended {
+                        "Fresh solve · 15 s soft training limit · Cancel keeps your line."
+                    } else {
+                        "A successful solve replaces the current hand. Cancel keeps your line."
+                    },
                     14.,
                     MUTED,
                 );
@@ -119,6 +123,19 @@ impl Draft {
         }
         if button(
             ui,
+            rect(r.right() - 212., r.top() + 39., 106., 30.),
+            "Wider turn",
+            None,
+        ) {
+            *self = Draft {
+                training,
+                ..Draft::wider_turn()
+            };
+            ui.ctx().request_discard("Load wider turn");
+            changed = true;
+        }
+        if button(
+            ui,
             rect(r.right() - 100., r.top() + 39., 100., 30.),
             "Wide river",
             None,
@@ -130,13 +147,7 @@ impl Draft {
             ui.ctx().request_discard("Load wide river example");
             changed = true;
         }
-        label(
-            ui,
-            p(53.),
-            "Change the board to switch streets or try 8 vs 6 hands.",
-            13.,
-            MUTED,
-        );
+        label(ui, p(53.), "Try synthetic ranges", 13., MUTED);
         let y = r.top() + 80. + extra * 0.15;
         label(ui, pos2(x, y), "Board  ·  3 to 5 cards", 14., TEXT);
         changed |= fields::input(
@@ -279,12 +290,38 @@ impl Draft {
             label(ui, pos2(x, y + 34.), title, 14., TEXT);
             changed |= fields::input(ui, rect(x, y + 48., col, 34.), title, value, false);
         }
-        paragraph(
-            ui,
-            r.with_min_y(y + 98.),
-            "Gap is a share of the starting pot. The full round budget must fit 200 million work units, 128 betting nodes and 48 MiB for training.",
-            MUTED,
-        );
+        if first == 1 {
+            label(ui, pos2(x, y + 108.), "Work units", 14., TEXT);
+            for (i, name) in ["200M", "500M"].into_iter().enumerate() {
+                let b = rect(x + 82. + i as f32 * 74., y + 92., 68., 32.);
+                if button(ui, b, name, (self.extended == (i == 1)).then_some(BLUE)) {
+                    self.extended = i == 1;
+                    changed = true;
+                }
+            }
+            right(
+                ui,
+                pos2(r.right(), y + 108.),
+                "128 nodes · 48 MiB training",
+                14.,
+                MUTED,
+            );
+            label(
+                ui,
+                pos2(x, y + 142.),
+                "Gap is the average gain from best play, as a % of the starting pot.",
+                14.,
+                MUTED,
+            );
+        } else {
+            self.extended = false;
+            paragraph(
+                ui,
+                r.with_min_y(y + 98.),
+                "Gap is a share of the starting pot. The full round budget must fit 200 million work units, 128 betting nodes and 48 MiB for training.",
+                MUTED,
+            );
+        }
         changed
     }
 }
