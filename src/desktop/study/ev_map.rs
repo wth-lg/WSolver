@@ -1,4 +1,5 @@
-//! A comparison of two columns in the current Study report.
+//! Compare two actions or price a temporary mix in the current Study report.
+mod draft;
 mod subset;
 use super::*;
 use chop_solver::cards::card_name;
@@ -9,6 +10,7 @@ pub(super) struct Map {
     pair: [usize; 2],
     selected: usize,
     subset: Option<Box<Subset>>,
+    draft: Option<draft::Draft>,
 }
 
 impl Session {
@@ -19,8 +21,17 @@ impl Session {
         let modal = Modal::new(Id::unique("study ev map"))
             .frame(Frame::new().fill(PANEL).inner_margin(20).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(195))
-            .show(ui.ctx(), |ui| map.show(ui, self));
-        if modal.inner || modal.should_close() {
+            .show(ui.ctx(), |ui| {
+                (map.show(ui, self), ui.make_persistent_id("Try a play"))
+            });
+        if modal.inner.0 || modal.should_close() {
+            if let Some(draft) = map.draft.take() {
+                (map.pair, map.selected) = draft.original;
+                self.ev_map = Some(map);
+                ui.memory_mut(|m| m.request_focus(modal.inner.1));
+                ui.ctx().request_discard("Return to EV map");
+                return;
+            }
             if let Some(group) = map.subset {
                 self.breakdown = Some(group.origin);
             }
@@ -37,6 +48,7 @@ impl Map {
             pair: [1, 0],
             selected,
             subset: None,
+            draft: None,
         }
     }
 
@@ -52,6 +64,7 @@ impl Map {
                 classes,
                 focus: true,
             })),
+            draft: None,
         }
     }
 
@@ -85,7 +98,18 @@ impl Map {
             r.height() - 167.,
         );
         let right_panel = r.with_min_x(grid.right() + 20.);
-        header(ui, r, right_panel.left(), session);
+        let names: Vec<_> = node
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(i, a)| action(a, i).0)
+            .collect();
+        header(ui, r, right_panel.left(), session, self.draft.is_some());
+        if let Some(mut draft) = self.draft.take() {
+            let back = draft.show(ui, r, self, session, &names);
+            self.draft = Some(draft);
+            return back;
+        }
         let (back, width) = if let Some(group) = &mut self.subset {
             if group.focus && ui.memory(|m| m.top_modal_layer() == Some(ui.layer_id())) {
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to group")));
@@ -100,13 +124,12 @@ impl Map {
             return true;
         }
 
-        let names: Vec<_> = node
-            .actions
-            .iter()
-            .enumerate()
-            .map(|(i, a)| action(a, i).0)
-            .collect();
-        self.choose(ui, rect(r.left(), r.top() + 66., r.width(), 36.), &names);
+        self.choose(
+            ui,
+            rect(r.left(), r.top() + 66., r.width(), 36.),
+            &names,
+            ["+", "−"],
+        );
         let pair = self.pair.map(|i| names[i].as_str());
         let grid = if let Some(group) = &self.subset {
             let band = rect(r.left(), r.top() + 114., r.width(), 62.);
@@ -124,9 +147,16 @@ impl Map {
         } else {
             grid
         };
+        let edit = rect(grid.right() - 122., grid.bottom() + 9., 122., 38.);
+        if button(ui, edit, "Try a play", None) && !practice::repeating(ui) {
+            self.draft = Some(draft::Draft::new(self, node));
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to map")));
+            ui.ctx().request_discard("Try a play");
+            return false;
+        }
         let means = self.means(node);
         self.navigate(ui, node);
-        self.grid(ui, grid, node, &means, pair);
+        self.grid(ui, grid, node, &means, Some(pair));
         let index = node.hands[self.selected].cell();
         let detail = right_panel.with_min_y(grid.top());
         let group = self.ids(node, index);
@@ -233,7 +263,7 @@ impl Map {
         }
     }
 
-    fn choose(&mut self, ui: &Ui, r: Rect, names: &[String]) {
+    fn choose(&mut self, ui: &Ui, r: Rect, names: &[String], [a, b]: [&str; 2]) {
         if button(
             ui,
             Rect::from_center_size(r.center(), vec2(72., 36.)),
@@ -243,8 +273,7 @@ impl Map {
         {
             self.pair.swap(0, 1);
         }
-        for (side, x, mark, color) in [(0, r.left(), "+", MINT), (1, r.center().x + 48., "−", GOLD)]
-        {
+        for (side, x, mark, color) in [(0, r.left(), a, MINT), (1, r.center().x + 48., b, GOLD)] {
             heading(ui, pos2(x, r.center().y), mark, 22., color);
             let step = (r.width() / 2. - 48. - 18.) / names.len() as f32;
             for (i, name) in names.iter().enumerate() {
@@ -291,9 +320,13 @@ impl Map {
         r: Rect,
         node: &Decision,
         means: &[Option<f64>],
-        [first, second]: [&str; 2],
+        pair: Option<[&str; 2]>,
     ) {
         let p = ui.painter();
+        let caption = match pair {
+            Some([first, second]) => format!("{first} minus {second}"),
+            None => "EV change from model".into(),
+        };
         let peak = means.iter().flatten().map(|v| v.abs()).fold(0.1, f64::max);
         let step = (r.size() + Vec2::splat(3.)) / 13.;
         let font = (step.y * 0.37).clamp(11.5, 15.);
@@ -315,7 +348,11 @@ impl Map {
             p.rect_filled(tile, 4, shade(v / peak));
             let response = hit(ui, tile, ("ev class", i));
             let delta = signed(v, 2);
-            let shift = vec2(0., tile.height() * 0.23);
+            let shift = if pair.is_none() && v == 0. {
+                Vec2::ZERO
+            } else {
+                vec2(0., tile.height() * 0.23)
+            };
             p.text(
                 tile.center() - shift,
                 Align2::CENTER_CENTER,
@@ -323,29 +360,37 @@ impl Map {
                 bold(font),
                 TEXT,
             );
-            p.text(
-                tile.center() + shift,
-                Align2::CENTER_CENTER,
-                &delta,
-                fit(ui, &delta, font, tile.width() - 3.),
-                ink(v),
-            );
+            if shift != Vec2::ZERO {
+                p.text(
+                    tile.center() + shift,
+                    Align2::CENTER_CENTER,
+                    &delta,
+                    fit(ui, &delta, font, tile.width() - 3.),
+                    ink(v),
+                );
+            }
             if response.clicked() {
                 self.selected = self.ids(node, i)[0];
                 ui.ctx().request_discard("Selected class");
             }
             let active = node.hands[self.selected].cell() == i;
             response.widget_info(|| {
-                WidgetInfo::selected(Role::Button, true, active, format!("{name} {delta} bb"))
+                let text = if pair.is_some() {
+                    format!("{name} {delta} bb")
+                } else {
+                    format!("{name} {caption} {delta} bb")
+                };
+                WidgetInfo::selected(Role::Button, true, active, text)
             });
             if active || response.hovered() || response.has_focus() {
                 outline(ui, tile.expand(1.), 5, TEXT);
             }
-            response.on_hover_text(format!(
-                "{name}   ·   {} bb\n{first} minus {second}",
-                signed(v, 3)
-            ));
+            response.on_hover_text(format!("{name}   ·   {} bb\n{caption}", signed(v, 3)));
         }
+        let (r, [first, second]) = match pair {
+            Some(pair) => (r.with_max_x(r.right() - 138.), pair),
+            None => (r, ["Higher EV", "Lower EV"]),
+        };
         let y = r.bottom() + 10.;
         for i in 0..100 {
             let w = r.width() / 100.;
@@ -450,12 +495,16 @@ impl Map {
     }
 }
 
-fn header(ui: &Ui, r: Rect, left: f32, session: &Session) {
+fn header(ui: &Ui, r: Rect, left: f32, session: &Session, editing: bool) {
     let node = session.current();
     let study = &session.study;
     let y = r.top();
     let context = format!("{}   ·   Pot {} bb", node.position, display_chips(node.pot));
-    heading(ui, r.min + vec2(0., 13.), "EV map", 24., TEXT);
+    if editing {
+        heading(ui, r.min + vec2(0., 13.), "Try a play", 20., TEXT);
+    } else {
+        heading(ui, r.min + vec2(0., 13.), "EV map", 24., TEXT);
+    }
     label(
         ui,
         r.min + vec2(103., 15.),
