@@ -2,6 +2,7 @@ mod decision;
 mod finish;
 mod flop;
 mod grid;
+mod practice;
 mod solve;
 
 use crate::desktop::{model::Setup, paint::*};
@@ -13,6 +14,7 @@ use wsolver::table::Action;
 pub(super) struct Charts {
     library: Library,
     flop: flop::Panel,
+    drill: Option<practice::Drill>,
     stack: Option<usize>,
     line: Vec<(Action, usize)>,
     hand: usize,
@@ -25,6 +27,7 @@ const SEAT: [&str; 2] = ["Button", "Big blind"];
 
 impl Charts {
     pub fn leave(&mut self) {
+        self.drill = None;
         self.flop.close();
         self.library.cancel();
         self.stack = None;
@@ -80,6 +83,24 @@ impl Charts {
             }
             return None;
         };
+        let index = self.line.last().map_or(0, |&(_, i)| i);
+        let node = book.tree.node(index).unwrap();
+        if let Page::Decision(chart) = &book.pages[index] {
+            if let Some(drill) = &mut self.drill {
+                if self.focus || !drill.show(ui, area, book, chart, cap, &self.line) {
+                    self.drill = None;
+                    self.focus = true;
+                    ui.ctx().request_discard("Return to the heads-up chart");
+                }
+                return None;
+            }
+            if let Some(drill) = practice::start(ui, area, chart) {
+                self.drill = Some(drill);
+                self.focus = false;
+                ui.ctx().request_discard("Practice this preflop decision");
+                return None;
+            }
+        }
         let quality = format!(
             "Stock  ·  {} fixed rounds  ·  Gap {:.5} bb",
             book.iterations, book.gap_bb
@@ -99,8 +120,6 @@ impl Charts {
         });
 
         let body = area.with_min_y(area.top() + 64.);
-        let index = self.line.last().map_or(0, |&(_, i)| i);
-        let node = book.tree.node(index).unwrap();
         let path = history(book, &self.line, cap);
         if self.flop.active {
             let draft = self.flop.show(ui, body, book, &self.line, &path, busy);
