@@ -98,6 +98,49 @@ pub fn hit(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> Resp
         .on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Navigation uses a short mark for selection and an independent inset focus ring.
+/// Keep the whole response rect clickable, including the gap inside the ring.
+pub(super) fn nav_tab(ui: &Ui, tab: &Response, name: &str, selected: bool) -> Color32 {
+    let enabled = tab.enabled() && tab.sense.senses_click();
+    tab.widget_info(|| WidgetInfo::selected(Role::Tab, enabled, selected, name));
+    ui.ctx().accesskit_node_builder(tab.id, |node| {
+        node.set_selected(selected);
+        if !enabled {
+            node.set_disabled();
+        }
+    });
+
+    let p = ui.painter();
+    let r = tab.rect;
+    let hot = enabled && tab.hovered();
+    let fill = if tab.is_pointer_button_down_on() {
+        rgb(46, 65, 79)
+    } else if selected {
+        rgb(24, 57, 61)
+    } else if hot {
+        rgb(33, 45, 61)
+    } else {
+        Color32::TRANSPARENT
+    };
+    p.rect_filled(r, 9, fill);
+    if selected {
+        p.rect_filled(rect(r.center().x - 13., r.bottom() - 6., 26., 2.), 1, MINT);
+    }
+    if tab.has_focus() {
+        outline(ui, r.shrink(2.), 7, BG);
+        p.rect_stroke(r, 9, Stroke::new(2., TEXT), StrokeKind::Inside);
+    }
+    if !enabled {
+        rgb(113, 133, 159)
+    } else if selected {
+        MINT
+    } else if hot || tab.has_focus() {
+        TEXT
+    } else {
+        rgb(184, 197, 216)
+    }
+}
+
 /// Describe visible content only. The text closure runs while egui holds its context lock.
 pub(super) fn readout(ui: &Ui, r: Rect, key: impl AsIdSalt, text: impl Fn() -> String) {
     if ui.is_rect_visible(r) && ui.ctx().has_accesskit_node(ui.unique_id()) {
