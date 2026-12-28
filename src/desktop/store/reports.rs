@@ -20,6 +20,7 @@ const MAGIC: &[u8; 4] = b"WFR\x01";
 const MAX_HEADER: usize = 2 << 20;
 const MAX_FILE: usize = 32 + MAX_HEADER + archive::MAX_BYTES;
 const ACCESS: &str = "Check access and private permissions for Flop reports on this Mac.";
+const BUSY: &str = "This report is being updated. Reopen it when the update finishes.";
 const CHANGED: &str = "This report changed. Refresh the list and try again.";
 pub const INVALID: &str = "This report is damaged or incompatible. Choose another report.";
 
@@ -55,7 +56,7 @@ impl Header {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Hash)]
 pub struct Entry {
     slot: usize,
     revision: u64,
@@ -111,7 +112,7 @@ fn path(dir: &Path, slot: usize) -> PathBuf {
     dir.join(format!("report-{slot:02}.wfr"))
 }
 
-fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
+fn read(path: &Path) -> Result<Option<(File, Vec<u8>)>, String> {
     let meta = match path.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Ok(m) if m.is_file() && m.len() <= MAX_FILE as u64 => m,
@@ -135,7 +136,7 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
     if file.read(&mut [0]).map_err(|_| ACCESS)? != 0 {
         return Err(CHANGED.into());
     }
-    Ok(Some(bytes))
+    Ok(Some((file, bytes)))
 }
 
 fn checksum(a: &[u8], b: &[u8]) -> u64 {
@@ -171,7 +172,7 @@ fn scan(dir: &Path, cancel: &AtomicBool) -> Result<Vec<Entry>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        if let Some(bytes) = read(&path(dir, slot))? {
+        if let Some((_, bytes)) = read(&path(dir, slot))? {
             let (name, count) = decode(&bytes)
                 .map(|(h, _)| (Some(h.name), h.boards.len()))
                 .unwrap_or_default();
@@ -194,18 +195,18 @@ pub fn list(cancel: &AtomicBool) -> Result<Vec<Entry>, String> {
     scan(&dir, cancel)
 }
 
-fn current(dir: &Path, entry: &Entry) -> Result<Vec<u8>, String> {
-    let bytes = read(&path(dir, entry.slot))?.ok_or(CHANGED)?;
+fn current(dir: &Path, entry: &Entry) -> Result<(File, Vec<u8>), String> {
+    let (file, bytes) = read(&path(dir, entry.slot))?.ok_or(CHANGED)?;
     if checksum(&bytes, &[]) != entry.revision {
         return Err(CHANGED.into());
     }
-    Ok(bytes)
+    Ok((file, bytes))
 }
 
 pub fn open(entry: &Entry) -> Result<(Header, Vec<u8>), String> {
     let dir = folder(false)?.ok_or(CHANGED)?;
     let _lock = lock(&dir)?;
-    let mut bytes = current(&dir, entry)?;
+    let (_, mut bytes) = current(&dir, entry)?;
     let (header, offset) = decode(&bytes).ok_or(INVALID)?;
     bytes.drain(..offset);
     Ok((header, bytes))
@@ -214,11 +215,12 @@ pub fn open(entry: &Entry) -> Result<(Header, Vec<u8>), String> {
 pub fn remove(entry: &Entry) -> Result<(), String> {
     let dir = folder(false)?.ok_or(CHANGED)?;
     let _lock = lock(&dir)?;
-    current(&dir, entry)?;
+    let (file, _) = current(&dir, entry)?;
+    file.try_lock().map_err(|_| BUSY)?;
     fs::remove_file(path(&dir, entry.slot)).map_err(|_| ACCESS.into())
 }
 
-pub fn save(header: &Header, cache: &[u8]) -> Result<(), String> {
+fn encode(header: &Header, cache: &[u8]) -> Result<Vec<u8>, String> {
     if !header.valid() || cache.is_empty() || cache.len() > archive::MAX_BYTES {
         return Err(INVALID.into());
     }
@@ -226,6 +228,11 @@ pub fn save(header: &Header, cache: &[u8]) -> Result<(), String> {
     if json.len() > MAX_HEADER {
         return Err("Shorten the report setup to fit in 2 MiB.".into());
     }
+    Ok(json)
+}
+
+pub fn save(header: &Header, cache: &[u8]) -> Result<(), String> {
+    let json = encode(header, cache)?;
     let dir = folder(true)?.ok_or(ACCESS)?;
     let lock = lock(&dir)?;
     let entries = scan(&dir, &false.into())?;
@@ -242,6 +249,66 @@ pub fn save(header: &Header, cache: &[u8]) -> Result<(), String> {
     let slot = (1..=CAPACITY)
         .find(|i| !entries.iter().any(|e| e.slot == *i))
         .ok_or("Saved reports are full. Remove a report first.")?;
+    write_report(&dir, &lock, slot, &json, cache, None).map(|_| ())
+}
+
+// Keep a lock on this slot across solves. The directory lock only covers
+// opening and publishing, so unrelated slots remain usable between boards.
+pub struct Writer {
+    entry: Entry,
+    lease: File,
+    header: Header,
+}
+
+impl Writer {
+    pub fn begin(entry: Entry) -> Result<(Self, Vec<u8>), String> {
+        let dir = folder(false)?.ok_or(CHANGED)?;
+        let _lock = lock(&dir)?;
+        let (lease, mut bytes) = current(&dir, &entry)?;
+        lease.try_lock().map_err(|_| BUSY)?;
+        let (header, offset) = decode(&bytes).ok_or(INVALID)?;
+        bytes.drain(..offset);
+        Ok((
+            Self {
+                entry,
+                lease,
+                header,
+            },
+            bytes,
+        ))
+    }
+
+    pub fn replace(
+        &mut self,
+        cache: &[u8],
+        line: &[String],
+        by: Grouping,
+        focus: Option<usize>,
+    ) -> Result<(), String> {
+        self.header.setup.line = line.to_vec();
+        self.header.by = by;
+        self.header.focus = focus;
+        let json = encode(&self.header, cache)?;
+        let dir = folder(false)?.ok_or(CHANGED)?;
+        let lock = lock(&dir)?;
+        (self.lease, self.entry.revision) =
+            write_report(&dir, &lock, self.entry.slot, &json, cache, Some(self))?;
+        Ok(())
+    }
+
+    pub fn entry(&self) -> Entry {
+        self.entry.clone()
+    }
+}
+
+fn write_report(
+    dir: &Path,
+    lock: &File,
+    slot: usize,
+    json: &[u8],
+    cache: &[u8],
+    prior: Option<&Writer>,
+) -> Result<(File, u64), String> {
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -258,20 +325,40 @@ pub fn save(header: &Header, cache: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     opts.custom_flags(libc::O_NOFOLLOW_ANY);
     let mut file = opts.create_new(true).open(&temp).map_err(|_| ACCESS)?;
-    let written = file
-        .write_all(&prefix)
-        .and_then(|()| file.write_all(cache))
-        .and_then(|()| file.sync_all())
-        .and_then(|()| publish(&lock, &temp, &path(&dir, slot)));
-    if written.is_err() {
+    let dest = path(dir, slot);
+    let failed = "Could not save this report. Check free space and permissions.";
+    let result = (|| -> Result<(), String> {
+        // Transfer the slot lock without leaving the replacement unprotected.
+        if prior.is_some() {
+            file.try_lock().map_err(|_| BUSY)?;
+        }
+        file.write_all(&prefix)
+            .and_then(|()| file.write_all(cache))
+            .and_then(|()| file.sync_all())
+            .map_err(|_| failed)?;
+        if let Some(writer) = prior {
+            let (file, _) = current(dir, &writer.entry)?;
+            // An identical copy has the same revision but a different lock.
+            #[cfg(unix)]
+            {
+                let now = file.metadata().map_err(|_| ACCESS)?;
+                let held = writer.lease.metadata().map_err(|_| ACCESS)?;
+                if (now.dev(), now.ino()) != (held.dev(), held.ino()) {
+                    return Err(CHANGED.into());
+                }
+            }
+        }
+        publish(lock, &temp, &dest, prior.is_some()).map_err(|_| failed.into())
+    })();
+    if let Err(e) = result {
         let _ = fs::remove_file(&temp);
-        return Err("Could not save this report. Check free space and permissions.".into());
+        return Err(e);
     }
-    Ok(())
+    Ok((file, checksum(&prefix, cache)))
 }
 
 #[cfg(target_os = "macos")]
-fn publish(dir: &File, temp: &Path, dest: &Path) -> std::io::Result<()> {
+fn publish(dir: &File, temp: &Path, dest: &Path, replace: bool) -> std::io::Result<()> {
     use std::{
         ffi::CString,
         os::{fd::AsRawFd, unix::ffi::OsStrExt},
@@ -280,16 +367,20 @@ fn publish(dir: &File, temp: &Path, dest: &Path) -> std::io::Result<()> {
     let from = name(temp)?;
     let to = name(dest)?;
     let fd = dir.as_raw_fd();
+    let flags = if replace { 0 } else { libc::RENAME_EXCL };
     // SAFETY: the locked directory and both generated single-component names
     // live through the call. RENAME_EXCL refuses an occupied slot.
-    if unsafe { libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_EXCL) } != 0 {
+    if unsafe { libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), flags) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn publish(_dir: &File, temp: &Path, dest: &Path) -> std::io::Result<()> {
+fn publish(_dir: &File, temp: &Path, dest: &Path, replace: bool) -> std::io::Result<()> {
+    if replace {
+        return fs::rename(temp, dest);
+    }
     fs::hard_link(temp, dest)?;
     fs::remove_file(temp)
 }
