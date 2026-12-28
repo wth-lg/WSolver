@@ -143,6 +143,7 @@ pub struct Hand {
 // Native menus have at most ten sizes plus fold, call and shove. Bound
 // the query independently and check each decision before allocating.
 const COLUMNS: usize = 16;
+const MAX_STEPS: usize = 48;
 
 impl Limits {
     fn guard(self, cancel: &AtomicBool) -> impl Fn() -> Result<(), &'static str> {
@@ -168,7 +169,7 @@ impl Trainer {
         check: &impl Fn() -> Result<(), &'static str>,
     ) -> Result<Path<'_>, &'static str> {
         check()?;
-        if line.len() > 48 {
+        if line.len() > MAX_STEPS {
             return Err("live path exceeds 48 steps");
         }
         if bytes > limits.max_bytes {
