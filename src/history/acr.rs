@@ -1,6 +1,6 @@
 //! English ACR cash hands. All table amounts are in USD cents.
 use super::{
-    Disclosure, Hand, Kind, Parsed, Played,
+    Disclosure, Hand, Kind, Parsed, Played, Street,
     parse::{Lines, cents, seat_line},
 };
 
@@ -38,6 +38,57 @@ pub(super) fn table(line: &str) -> Parsed<(&str, &str)> {
     Ok((name, &line[name.len() + 1..]))
 }
 
+// Main pot lines are cumulative displays, never another contribution.
+// Their Rake can include the jackpot charge itemized in the footer.
+pub(super) fn snapshot(lines: &mut Lines<'_>, gross: i64) -> Parsed<()> {
+    if !lines.peek().starts_with("Main pot $") {
+        return Ok(());
+    }
+    let (net, fee) = lines
+        .next()?
+        .strip_prefix("Main pot ")
+        .and_then(|s| s.split_once(" | Rake "))
+        .ok_or("expected ACR street pot and fees")?;
+    let (net, fee) = (cents(net)?, cents(fee)?);
+    if net == 0 || net + fee != gross || fee < lines.running_fees {
+        return Err("ACR street pot or fees disagree with the ledger");
+    }
+    lines.running_fees = fee;
+    Ok(())
+}
+
+fn summary(hand: &mut Hand, lines: &mut Lines<'_>) -> Parsed<i64> {
+    let board = &hand.streets.last().ok_or("missing ACR deal")?.board;
+    let total = lines
+        .next()?
+        .strip_prefix("Total pot ")
+        .ok_or("missing ACR total pot")?;
+    let pot = if let Some((net, costs)) = total.split_once(" | Rake ") {
+        let (rake, jackpot) = match costs.split_once(" | JP Fee ") {
+            Some((r, j)) => (cents(r)?, cents(j)?),
+            None => (cents(costs)?, 0),
+        };
+        hand.rake = rake;
+        hand.jackpot_fee = jackpot;
+        cents(net)?
+    } else if board.is_empty() {
+        cents(total)?
+    } else {
+        return Err("expected explicit rake on an ACR postflop hand");
+    };
+    let fees = hand.rake + hand.jackpot_fee;
+    if board.is_empty() && fees > 0 {
+        return Err("expected no rake on an ACR preflop fold-out");
+    }
+    if pot == 0 || pot != hand.net_pot() || fees < lines.running_fees {
+        return Err("ACR net pot or fees disagree with payments and returns");
+    }
+    if !board.is_empty() && lines.next()? != format!("Board [{}]", board.join(" ")) {
+        return Err("ACR summary board mismatch");
+    }
+    Ok(pot)
+}
+
 pub(super) fn settle(hand: &mut Hand, lines: &mut Lines<'_>) -> Parsed<()> {
     let winner = hand
         .players
@@ -49,18 +100,7 @@ pub(super) fn settle(hand: &mut Hand, lines: &mut Lines<'_>) -> Parsed<()> {
     {
         return Err("expected the remaining player's ACR fold-out and summary");
     }
-    let total = lines
-        .next()?
-        .strip_prefix("Total pot ")
-        .ok_or("missing ACR total pot")?;
-    let pot = match total.split_once(" | Rake ") {
-        Some((pot, rake)) if cents(rake)? == 0 => cents(pot)?,
-        None => cents(total)?,
-        _ => return Err("expected no rake on an ACR preflop fold-out"),
-    };
-    if pot != hand.net_pot() {
-        return Err("ACR net pot disagrees with payments and returns");
-    }
+    let pot = summary(hand, lines)?;
     let [sb, bb, ..] = hand.streets[0].actions.as_slice() else {
         return Err("missing ACR blind actions");
     };
@@ -95,9 +135,17 @@ pub(super) fn settle(hand: &mut Hand, lines: &mut Lines<'_>) -> Parsed<()> {
                 desc = rest;
             }
         }
-        if p.folded_on.is_some() {
-            if desc != " folded on the Pre-Flop"
-                && !(p.invested == 0 && desc == " folded on the Pre-Flop and did not bet")
+        if let Some(street) = p.folded_on {
+            let expected = match street {
+                Street::Preflop => " folded on the Pre-Flop",
+                Street::Flop => " folded on the Flop",
+                Street::Turn => " folded on the Turn",
+                Street::River => " folded on the River",
+            };
+            if desc != expected
+                && !(street == Street::Preflop
+                    && p.invested == 0
+                    && desc == " folded on the Pre-Flop and did not bet")
             {
                 return Err("ACR summary disagrees with a fold");
             }

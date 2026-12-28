@@ -7,7 +7,7 @@ mod text;
 pub(super) trait Source {
     fn wager(&mut self, actor: &Player, paid: i64) -> Parsed<Play>;
     fn hole_cards(&mut self, players: &mut [Player]) -> Parsed<Option<u8>>;
-    fn board(&mut self, street: Street, board: &mut Vec<String>) -> Parsed<()>;
+    fn board(&mut self, street: Street, board: &mut Vec<String>, pot: i64) -> Parsed<()>;
     fn refund(&mut self, player: &Player, amount: i64) -> Parsed<()>;
     fn called_all_in(&mut self) -> Parsed<()>;
     fn showdown(&mut self) -> Parsed<()>;
@@ -77,7 +77,7 @@ impl Hand {
         let mut active = self.players.len();
         for street in [Street::Preflop, Street::Flop, Street::Turn, Street::River] {
             if street != Street::Preflop {
-                source.board(street, &mut board)?;
+                source.board(street, &mut board, self.total_pot)?;
             }
             let mut frame = Frame {
                 street,

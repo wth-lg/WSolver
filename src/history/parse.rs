@@ -11,6 +11,7 @@ pub(super) enum Site {
 
 pub(super) struct Lines<'a> {
     pub(super) site: Site,
+    pub(super) running_fees: i64,
     rest: &'a [(usize, &'a str)],
     number: usize,
     known: Vec<[u8; 2]>,
@@ -39,6 +40,7 @@ pub(super) fn record(block: &[(usize, &str)], awards: Awards) -> Record {
     };
     let mut lines = Lines {
         site,
+        running_fees: 0,
         rest: block,
         number: line,
         known: Vec::new(),
@@ -63,7 +65,11 @@ pub(super) fn record(block: &[(usize, &str)], awards: Awards) -> Record {
         .and_then(|(_, game)| {
             lines.next()?;
             let mut hand = Hand::start(game.trim_start(), &mut lines)?;
-            hand.play(&mut lines)?;
+            if site == Site::Acr {
+                hand.play_with(&mut lines, super::betting::AllIns::HeadsUpStreet)?;
+            } else {
+                hand.play(&mut lines)?;
+            }
             hand.settle(&mut lines, awards)?;
             Ok(hand)
         });
@@ -276,6 +282,9 @@ impl Hand {
             .count()
             > 1;
         if lines.site == Site::Acr {
+            if showdown {
+                return Err("ACR showdown awards are not supported here");
+            }
             acr::settle(self, lines)?;
         } else {
             let collected = self.awards(lines, showdown)?;
