@@ -297,6 +297,7 @@ impl Table {
         );
         child.shrink_clip_rect(list);
         let mut choose = None;
+        const HEIGHT: f32 = 82.;
         let mut scroll = ScrollArea::vertical();
         if std::mem::take(&mut self.filter.reset_scroll) {
             let row = self
@@ -304,14 +305,14 @@ impl Table {
                 .hits
                 .partition_point(|h| h.index < self.selected);
             scroll =
-                scroll.vertical_scroll_offset(row as f32 * (71. + ui.spacing().item_spacing.y));
+                scroll.vertical_scroll_offset(row as f32 * (HEIGHT + ui.spacing().item_spacing.y));
         }
-        scroll.show_rows(&mut child, 71., self.filter.hits.len(), |ui, rows| {
+        scroll.show_rows(&mut child, HEIGHT, self.filter.hits.len(), |ui, rows| {
             for row_index in rows {
                 let result = self.filter.hits[row_index];
                 let i = result.index;
                 let item = &self.hands[i];
-                let (_, row) = ui.allocate_space(vec2(list.width() - 6., 71.));
+                let (_, row) = ui.allocate_space(vec2(list.width() - 6., HEIGHT));
                 let b = hit(ui, row, ("hand", i));
                 if b.clicked() {
                     choose = Some(result);
@@ -343,6 +344,11 @@ impl Table {
                 } else {
                     hint
                 };
+                let day = item.played.as_ref().map_or_else(
+                    || "Undated".to_owned(),
+                    |p| format!("{}  ·  {}", p.day, p.zone.as_deref().unwrap_or("no zone")),
+                );
+                let hint = format!("{hint} · {day}");
                 b.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &hint));
                 b.on_hover_text(hint);
                 let inner = row.shrink(10.);
@@ -395,7 +401,16 @@ impl Table {
                         (format!("Line {line_number}  ·  Rejected"), CORAL)
                     }
                 };
-                fit(ui, inner.with_min_y(inner.bottom() - 21.), &note, 13., col);
+                fit(
+                    ui,
+                    inner
+                        .with_min_y(inner.top() + 23.)
+                        .with_max_y(inner.top() + 43.),
+                    &day,
+                    13.,
+                    TEXT,
+                );
+                fit(ui, inner.with_min_y(inner.bottom() - 18.), &note, 13., col);
             }
         });
         if let Some(i) = choose {
@@ -432,12 +447,37 @@ impl Table {
                 next = Some((source, text.to_owned()));
             }
         }
-        paragraph(
-            ui,
-            r.with_min_y(y + 83.),
-            "Drop up to 6 files to import or add hands. USD cash, 1 MiB total.",
-            MUTED,
-        );
+        if self.filter.dates.is_some() {
+            let f = &self.filter;
+            fit(
+                ui,
+                rect(x, y + 77., r.width(), 19.),
+                &format!("{} undated  ·  {} outside", f.undated, f.outside),
+                13.,
+                MUTED,
+            );
+            fit(
+                ui,
+                rect(x, y + 96., r.width(), 19.),
+                &format!("{} rejected in this view", f.rejected),
+                13.,
+                MUTED,
+            );
+            fit(
+                ui,
+                rect(x, y + 115., r.width(), 19.),
+                "Keep via Saved copies",
+                13.,
+                TEXT,
+            );
+        } else {
+            paragraph(
+                ui,
+                r.with_min_y(y + 83.),
+                "Drop up to 6 files to import or add hands. USD cash, 1 MiB total.",
+                MUTED,
+            );
+        }
         next
     }
 }

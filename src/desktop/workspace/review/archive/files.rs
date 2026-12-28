@@ -21,7 +21,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 pub(super) struct Entry {
     pub slot: usize,
-    pub preview: Option<(String, usize)>,
+    pub preview: Option<(String, String)>,
     revision: Option<u64>,
 }
 
@@ -118,7 +118,7 @@ fn scan(dir: &Path) -> Vec<Entry> {
         let (preview, revision) = match read(&path(dir, slot)) {
             Ok(None) => continue,
             Ok(Some(bytes)) => (
-                decode(&bytes).map(|s| (s.name, s.count)),
+                decode(&bytes).map(Snapshot::preview),
                 Some(checksum(&bytes)),
             ),
             Err(_) => (None, None),
@@ -206,7 +206,7 @@ pub(super) fn save(copy: Snapshot) -> Result<Vec<Entry>> {
         0,
         Entry {
             slot,
-            preview: Some((copy.name, copy.count)),
+            preview: Some(copy.preview()),
             revision: Some(checksum(&bytes)),
         },
     );

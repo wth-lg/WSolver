@@ -1,12 +1,19 @@
 //! Combine the player's marks with public actions and their own dealt cards.
 mod controls;
+mod dates;
+mod saved;
+
+pub(super) use saved::View;
+use serde::{Deserialize, Serialize};
+
+pub(super) use dates::Span;
 
 use super::*;
 use chop_solver::cards::{card_name, rank, rank_char, suit};
 use history::{Action, Kind};
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 enum Records {
     #[default]
     All,
@@ -14,7 +21,7 @@ enum Records {
     Duplicates,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum Step {
     Check,
     Bet,
@@ -39,7 +46,7 @@ impl Step {
     }
 }
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 enum Scope {
     #[default]
     Any,
@@ -66,7 +73,8 @@ impl Scope {
     }
 }
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Criteria {
     records: Records,
     scope: Scope,
@@ -150,6 +158,11 @@ pub(super) struct Filter {
     query: String,
     labels: Vec<String>,
     criteria: Criteria,
+    pub dates: Option<Span>,
+    calendar: Option<dates::Editor>,
+    pub undated: usize,
+    pub outside: usize,
+    pub rejected: usize,
     draft: Option<Criteria>,
     reset_editor: bool,
     pub reset_scroll: bool,
@@ -195,7 +208,8 @@ impl Filter {
     }
 
     pub fn clear(&mut self, records: &[Record]) {
-        self.draft = None;
+        self.dismiss();
+        self.dates = None;
         self.query.clear();
         self.labels.clear();
         self.reset_editor = true;
@@ -217,7 +231,9 @@ impl Filter {
     }
 
     pub fn active(&self) -> bool {
-        !self.query.trim().is_empty() || self.criteria != Criteria::default()
+        self.dates.is_some()
+            || !self.query.trim().is_empty()
+            || self.criteria != Criteria::default()
     }
 
     pub fn keep_selection(&mut self, records: &[Record], index: usize) -> bool {
@@ -237,8 +253,24 @@ impl Filter {
             .to_ascii_uppercase();
         let cards = query.split_whitespace().collect::<String>();
         self.hits.clear();
+        self.undated = 0;
+        self.outside = 0;
+        self.rejected = 0;
         self.reset_scroll = true;
         for (index, (record, key)) in records.iter().zip(&self.keys).enumerate() {
+            match &record.played {
+                None => {
+                    self.undated += 1;
+                    if self.dates.is_some() {
+                        continue;
+                    }
+                }
+                Some(stamp) if self.dates.is_some_and(|s| !s.contains(stamp.day)) => {
+                    self.outside += 1;
+                    continue;
+                }
+                _ => {}
+            }
             if !query.is_empty()
                 && !record
                     .id
@@ -273,6 +305,7 @@ impl Filter {
                 }
                 _ => continue,
             };
+            self.rejected += usize::from(record.review.is_none());
             self.hits.push(Hit { index, cursor });
         }
     }

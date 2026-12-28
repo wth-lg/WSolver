@@ -18,7 +18,9 @@ mod prizes;
 pub mod streets;
 mod sweep;
 
-pub use prizes::{PrizeOptions, PrizeReport, settle_prizes, solve_prizes};
+pub use prizes::{
+    FieldSettlement, PrizeOptions, PrizeReport, TournamentField, settle_prizes, solve_prizes,
+};
 
 use super::{Action, Tree, deals::Table};
 use plan::Plan;

@@ -1,19 +1,22 @@
 mod export;
 mod review;
 mod shared;
+mod shortcut;
+pub(in crate::desktop) use shortcut::Shortcut;
 
 const REVIEW: &str = "Review file…";
 
 use super::{
     Job, Setup, Study,
-    files::{self, Entry},
+    files::{self, Entry, pin::Pin},
     filters::Filters,
 };
 use crate::desktop::{Session, limits, model::chips, paint::*, saved::row_label};
 use eframe::egui::*;
 
 enum Update {
-    List(Vec<Entry>),
+    List(Vec<Entry>, Pin),
+    Pinned(Pin, usize),
     Review(Box<files::Prepared>),
     Exported,
     File(Box<files::portable::Document>),
@@ -28,9 +31,21 @@ struct SavedDrill {
     source: files::Preview,
 }
 
+impl SavedDrill {
+    fn load(entry: Entry) -> Result<Box<Self>, String> {
+        let (_, study) = files::reopen(&entry)?;
+        Ok(Box::new(Self {
+            session: Session::saved_drill(study)?,
+            slot: entry.slot,
+            source: entry.preview.expect("only listed solutions can open"),
+        }))
+    }
+}
+
 #[derive(Default)]
 pub(in crate::desktop) struct View {
     rows: Vec<Entry>,
+    pin: Pin,
     filters: Filters,
     pending: Option<(&'static str, Job<Update>)>,
     error: Option<String>,
@@ -54,7 +69,9 @@ impl View {
     fn refresh(&mut self, ctx: &Context) {
         self.pending = Some((
             "Reading solutions…",
-            Job::start(ctx, || files::list().map(Update::List)),
+            Job::start(ctx, || {
+                files::list().map(|rows| Update::List(rows, Pin::load()))
+            }),
         ));
     }
 
@@ -74,11 +91,28 @@ impl View {
             Ok(Update::Study(study)) => return Some(*study),
             Ok(Update::Drill(drill)) => {
                 self.drill = Some(drill);
-                ui.memory_mut(|m| {
-                    m.request_focus(ui.make_persistent_id(("practice choice", 0usize)))
-                });
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to solutions")));
             }
-            Ok(Update::List(rows)) => self.rows = rows,
+            Ok(Update::List(rows, pin)) => {
+                self.rows = rows;
+                self.pin = pin;
+            }
+            Ok(Update::Pinned(pin, slot)) => {
+                self.pin = pin;
+                let (note, next) = if pin == Pin::Empty {
+                    (
+                        "Unpinned from Home. Your solution is still here.",
+                        "Pin for practice",
+                    )
+                } else {
+                    (
+                        "Pinned to Home for five questions. Your Study stays open.",
+                        "Unpin",
+                    )
+                };
+                self.receipt = Some(note.into());
+                self.focus_slot = Some((slot, next));
+            }
             Ok(Update::Review(file)) => self.export = Some(export::Review::new(*file)),
             Ok(Update::File(file)) => self.review = Some(review::Review::saved(file)),
             Ok(Update::SharedDrill(drill)) => self.shared = Some(drill),
@@ -95,8 +129,21 @@ impl View {
         self.drill.as_ref().map(|d| &d.session.study)
     }
 
-    pub fn back(&mut self) {
-        self.focus_slot = self.drill.take().map(|drill| (drill.slot, "Drill here"));
+    pub fn back(&mut self, ui: &Ui, area: Rect) -> bool {
+        let escape = ui.is_enabled()
+            && ui.memory(|m| m.top_modal_layer().is_none())
+            && !ui.ctx().text_edit_focused()
+            && !Popup::is_any_open(ui.ctx())
+            && ui.input(|i| i.key_pressed(Key::Escape));
+        if (button(ui, area, "Back to solutions", None) || escape) && !repeating(ui) {
+            self.focus_slot = self.drill.take().map(|drill| (drill.slot, "Drill here"));
+            // Home restores just one file. Load the shelf only on return.
+            if self.rows.is_empty() {
+                self.refresh(ui.ctx());
+            }
+            return true;
+        }
+        false
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, busy: bool, limits: &mut limits::Panel) {
@@ -286,6 +333,20 @@ impl View {
                     if !busy && let Some(preview) = &entry.preview {
                         let open = rect(row.right() - 224., y, 96., 36.);
                         let shared = preview.shared;
+                        let pin_label = if self.pin.matches(entry) {
+                            "Unpin"
+                        } else if self.pin == Pin::Empty {
+                            "Pin for practice"
+                        } else {
+                            "Replace pin"
+                        };
+                        let pin = !shared
+                            && button(
+                                ui,
+                                rect(row.right() - 372., row.center().y - 17., 138., 34.),
+                                pin_label,
+                                self.pin.matches(entry).then_some(GOLD),
+                            );
                         let open_label = if shared { "Review" } else { "Reopen" };
                         let reopen = button(ui, open, open_label, None);
                         let drill = button(
@@ -302,18 +363,31 @@ impl View {
                                 "Export…",
                                 None,
                             );
-                        if (reopen || drill || export) && self.pending.is_none() && !repeating(ui) {
+                        if (reopen || drill || export || pin)
+                            && self.pending.is_none()
+                            && !repeating(ui)
+                        {
                             let selected = entry.clone();
-                            if shared {
+                            if pin {
+                                self.focus_slot = Some((entry.slot, pin_label));
+                            } else if shared {
                                 self.focus_slot = Some((
                                     entry.slot,
                                     if drill { "Drill here" } else { open_label },
                                 ));
                             }
+                            let previous = self.pin;
                             let prior = limits.take_job();
                             let load = Job::start(ui.ctx(), move || {
                                 if let Some(job) = prior {
                                     let _ = job.recv();
+                                }
+                                if pin {
+                                    let target =
+                                        (!previous.matches(&selected)).then_some(&selected);
+                                    return previous
+                                        .change(target)
+                                        .map(|p| Update::Pinned(p, selected.slot));
                                 }
                                 if shared {
                                     let file = files::portable::stored(&selected)?;
@@ -328,19 +402,17 @@ impl View {
                                         .map(Box::new)
                                         .map(Update::Review);
                                 }
-                                let (setup, study) = files::reopen(&selected)?;
-                                if !drill {
-                                    return Ok(Update::Study(Box::new((setup, study))));
+                                if drill {
+                                    return SavedDrill::load(selected).map(Update::Drill);
                                 }
-                                Ok(Update::Drill(Box::new(SavedDrill {
-                                    session: Session::saved_drill(study)?,
-                                    slot: selected.slot,
-                                    source: selected
-                                        .preview
-                                        .expect("only listed solutions can open"),
-                                })))
+                                files::reopen(&selected).map(Box::new).map(Update::Study)
                             });
-                            self.pending = Some(("Checking saved results…", load));
+                            let note = if pin {
+                                "Updating Home…"
+                            } else {
+                                "Checking saved results…"
+                            };
+                            self.pending = Some((note, load));
                         }
                     }
                     let remove = rect(row.right() - 118., y + 46., 102., 36.);
@@ -350,7 +422,16 @@ impl View {
                     {
                         self.confirm = Some(entry.clone());
                     }
-                    for id in ["Reopen", "Review", "Drill here", "Export…", "Delete"] {
+                    for id in [
+                        "Reopen",
+                        "Review",
+                        "Drill here",
+                        "Export…",
+                        "Delete",
+                        "Unpin",
+                        "Pin for practice",
+                        "Replace pin",
+                    ] {
                         if let Some(action) = ui.ctx().read_response(ui.make_persistent_id(id))
                             && action.has_focus()
                         {
@@ -379,7 +460,9 @@ impl View {
                 let selected = entry.clone();
                 self.pending = Some((
                     "Deleting solution…",
-                    Job::start(ui.ctx(), move || files::delete(&selected).map(Update::List)),
+                    Job::start(ui.ctx(), move || {
+                        files::delete(&selected).map(|rows| Update::List(rows, Pin::load()))
+                    }),
                 ));
             }
             self.confirm = None;
@@ -500,7 +583,9 @@ fn preview(ui: &mut Ui, row: Rect, entry: &Entry) {
     );
     row_label(
         ui,
-        title.translate(vec2(0., 30.)),
+        title
+            .translate(vec2(0., 30.))
+            .with_max_x(row.right() - if preview.shared { 240. } else { 380. }),
         RichText::new(&preview.decision).size(15.).color(TEXT),
     );
     row_label(

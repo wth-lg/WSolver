@@ -115,10 +115,10 @@ impl Job {
                         out.own = if hero { src.own * p } else { src.own };
                     }
                 }
-                Step::Leaf { node, slot } => {
+                Step::Leaf { base, slot } => {
                     for (w, f) in flow[slot * n..][..n].iter_mut().enumerate() {
                         let raw = payoffs.groups.map_or(w, |g| g.worlds[w].0 as usize);
-                        let i = plan.payoff(node, raw).unwrap().start + self.seat;
+                        let i = (base + plan.order[raw] as usize) * payoffs.stride + self.seat;
                         let value = if payoffs.prizes.is_empty() {
                             plan.net[i] as f64
                         } else {

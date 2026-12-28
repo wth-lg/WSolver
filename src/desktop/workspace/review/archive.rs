@@ -16,6 +16,7 @@ enum Choice {
 pub(super) struct Copies {
     entries: Vec<Entry>,
     name: String,
+    focus_name: bool,
     confirm: Option<Choice>,
     message: Option<(&'static str, Color32)>,
 }
@@ -74,6 +75,7 @@ impl Copies {
         match files::list() {
             Ok(entries) => Self {
                 entries,
+                focus_name: true,
                 ..Self::default()
             },
             Err(msg) => Self {
@@ -109,8 +111,9 @@ impl Copies {
             ui,
             at(16., 106.),
             format!(
-                "Whole list  ·  {}  ·  {} marked",
-                record_count(table.hands.len()),
+                "Save this view  ·  {} of {} shown  ·  {} marked in all",
+                table.filter.hits.len(),
+                table.hands.len(),
                 table.filter.marks.rows.len()
             ),
             16.,
@@ -119,19 +122,19 @@ impl Copies {
         label(
             ui,
             at(16., 134.),
-            "Includes all original hand text, even hidden and rejected records, plus notes and tags.",
+            "Keeps filters, replay step, notes, tags and all original text, even hidden or rejected hands.",
             14.,
             TEXT,
         );
         label(
             ui,
             at(16., 156.),
-            "Later edits stay in memory. Save a new copy to keep them.",
+            "Queues and grades stay in memory. Save a new copy to keep later edits.",
             14.,
             MUTED,
         );
-        self.input(ui, area(16., 179., 434., 38.));
-        if button(ui, area(462., 179., 146., 38.), "Save copy", Some(MINT)) {
+        let enter = self.input(ui, area(16., 179., 434., 38.));
+        if button(ui, area(462., 179., 146., 38.), "Save copy", Some(MINT)) || enter {
             self.entries = files::save(Snapshot::capture(self.name.trim(), table)?)?;
             self.name.clear();
             TextEdit::store_state(ui.ctx(), Id::unique("review copy name"), Default::default());
@@ -175,9 +178,9 @@ impl Copies {
                     ui.painter().rect_filled(row, 8, WELL);
                     let p = row.min + vec2(14., 18.);
                     let action = |offset| rect(row.right() - offset, row.top() + 12., 92., 34.);
-                    if let Some((name, count)) = &entry.preview {
+                    if let Some((name, detail)) = &entry.preview {
                         copy_name(ui, p, name, action(204.).left() - p.x - 14., TEXT);
-                        label(ui, p + vec2(0., 23.), record_count(*count), 14., MUTED);
+                        label(ui, p + vec2(0., 23.), detail, 14., MUTED);
                         if button(&child, action(204.), "Open", None) {
                             self.confirm = Some(Choice::Open(i));
                         }
@@ -206,7 +209,7 @@ impl Copies {
         Ok(false)
     }
 
-    fn input(&mut self, ui: &mut Ui, r: Rect) {
+    fn input(&mut self, ui: &mut Ui, r: Rect) -> bool {
         let id = Id::unique("review copy name");
         if ui.memory(|m| m.has_focus(id)) {
             ui.input_mut(|input| {
@@ -236,10 +239,14 @@ impl Copies {
                 .desired_width(r.width() - 20.)
                 .hint_text("Copy name · up to 24 characters"),
         );
+        if std::mem::take(&mut self.focus_name) {
+            field.request_focus();
+        }
         outline(ui, r, 8, if field.has_focus() { MINT } else { LINE });
         if field.changed() {
             self.message = None;
         }
+        field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !repeating(ui)
     }
 
     fn confirm_action(
@@ -285,10 +292,7 @@ impl Copies {
         ) {
             match choice {
                 Choice::Open(_) => {
-                    let (text, records, marks) = entry.open()?.restore()?;
-                    let mut filter = filter::Filter::load(&records);
-                    filter.marks = marks;
-                    table.install(Source::Imported, text, records, filter);
+                    entry.open()?.restore(table)?;
                     return Ok(true);
                 }
                 Choice::Remove(_) => {
