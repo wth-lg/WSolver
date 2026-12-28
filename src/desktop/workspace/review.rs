@@ -5,6 +5,7 @@ mod filter;
 mod grading;
 mod import;
 mod models;
+mod rehearsal;
 mod replay;
 mod results;
 mod session;
@@ -131,6 +132,16 @@ impl Table {
         bar: Rect,
         study_busy: bool,
     ) -> Option<(Setup, Focus)> {
+        if self.grade.rehearsal.show(ui.ctx(), |index| {
+            &self.hands[self.selected]
+                .review
+                .as_ref()
+                .expect("review decision")
+                .decisions[index]
+                .observed
+        }) {
+            return None;
+        }
         if self.confirm_replace(ui.ctx()) {
             return None;
         }
