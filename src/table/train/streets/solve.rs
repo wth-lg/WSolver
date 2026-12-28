@@ -2,7 +2,7 @@ mod prizes;
 mod sweep;
 pub use prizes::PrizeReport;
 
-use super::{MAX_SEATS, MAX_WORK, Node, Plan, STACK};
+use super::{Branch, Grouped, Index, Key, MAX_SEATS, MAX_WORK, Node, Plan, STACK, group::Groups};
 use crate::table::train::{Limits, Options, Seat, Stop};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -158,8 +158,25 @@ impl Schedule {
 // to leave headroom for the common chance multiplier and regret updates.
 struct Payoffs<'a> {
     plan: &'a Plan<'a>,
+    groups: Option<&'a Groups>,
     prizes: &'a [f64],
     unit: f64,
+}
+
+impl Payoffs<'_> {
+    fn worlds(&self) -> usize {
+        self.groups
+            .map_or(self.plan.scenarios.len(), |g| g.worlds.len())
+    }
+
+    fn branch(&self, node: usize) -> (Branch, &Index<Key>) {
+        let (b, raw) = self.plan.branch(node).unwrap();
+        (
+            b,
+            self.groups
+                .map_or(raw, |g| g.indexes[b.slot].as_ref().unwrap()),
+        )
+    }
 }
 
 impl Plan<'_> {
@@ -173,18 +190,49 @@ impl Plan<'_> {
     /// borrowed inputs and runtime/allocator overhead. At most 500 million
     /// node-scenario-seat visits plus action cells across all sweeps.
     pub fn solve(&self, options: Options, cancel: &AtomicBool) -> Result<Option<Report>, String> {
+        self.chips(options, None, cancel)
+    }
+
+    /// Like [Self::solve], combining only identical private tuples, ordered
+    /// public cards through the last decision anywhere in the tree and full
+    /// finish orders (including folds and ties). Probabilities are summed with
+    /// compensation, without renormalizing. Rounding can affect close choices,
+    /// regret matching and stopping rounds. Only the supplied finite game is priced.
+    ///
+    /// The same work and memory caps include group sorting and indexes.
+    /// The original plan must still fit. A sort may finish before cancellation.
+    pub fn solve_grouped(
+        &self,
+        options: Options,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Grouped<Report>>, String> {
+        let mut groups = Groups::default();
+        let result = self.chips(options, Some(&mut groups), cancel)?;
+        Ok(result.map(|report| Grouped {
+            stats: groups.stats,
+            report,
+        }))
+    }
+
+    fn chips(
+        &self,
+        options: Options,
+        mut groups: Option<&mut Groups>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Report>, String> {
         let limits = Limits {
             threads: options.threads,
             max_iterations: options.max_iterations,
             target: options.target_ticks,
             max_memory_mb: options.max_memory_mb,
         };
-        let Some(schedule) = self.prepare(limits, 0, 0, cancel)? else {
+        let Some(schedule) = self.prepare(limits, 0, 0, groups.as_deref_mut(), cancel)? else {
             return Ok(None);
         };
         schedule.train(
             Payoffs {
                 plan: self,
+                groups: groups.as_deref(),
                 prizes: &[],
                 unit: 1.,
             },
@@ -196,8 +244,9 @@ impl Plan<'_> {
     fn prepare(
         &self,
         options: Limits,
-        extra_work: u128,
-        extra_bytes: u128,
+        mut extra_work: u128,
+        mut extra_bytes: u128,
+        mut groups: Option<&mut Groups>,
         cancel: &AtomicBool,
     ) -> Result<Option<Schedule>, String> {
         if cancel.load(Ordering::Relaxed) {
@@ -218,7 +267,30 @@ impl Plan<'_> {
         let seats = self.tree.root().committed().len();
         let workers = options.threads.min(seats);
         let nodes = self.nodes.len() as u128;
-        let worlds = self.scenarios.len() as u128;
+        let check = |work: u128, bytes: u128| {
+            if work > MAX_WORK {
+                return Err(format!(
+                    "{work} work units exceed {MAX_WORK}. Reduce iterations, tree or scenarios."
+                ));
+            }
+
+            if bytes > (options.max_memory_mb as u128) << 20 {
+                return Err(format!(
+                    "Training needs at least {bytes} bytes. Reduce the tree or scenarios, or increase the memory budget."
+                ));
+            }
+            Ok(())
+        };
+        let mut worlds = self.scenarios.len() as u128;
+        if let Some(g) = groups.as_deref_mut() {
+            let budget = |w, b| check(extra_work + w, extra_bytes + b);
+            if g.build(self, budget, cancel)?.is_none() {
+                return Ok(None);
+            }
+            worlds = g.stats.groups as u128;
+            extra_work += g.stats.work_units;
+            extra_bytes += g.stats.solve_bytes as u128;
+        }
         let t = options.max_iterations as u128;
         let sweeps = if self.stats.rows == 0 {
             1
@@ -229,11 +301,6 @@ impl Plan<'_> {
         };
         let work =
             extra_work + (nodes * worlds * seats as u128 + self.stats.cells as u128) * sweeps;
-        if work > MAX_WORK {
-            return Err(format!(
-                "{work} work units exceed {MAX_WORK}. Reduce iterations, tree or scenarios."
-            ));
-        }
         let steps = 2 * nodes - 1;
         let fixed = extra_bytes
             + steps * size_of::<Step>() as u128
@@ -243,15 +310,7 @@ impl Plan<'_> {
                 + seats * (size_of::<Job>() + size_of::<Seat>())
                 + size_of::<Schedule>()
                 + size_of::<Report>()) as u128;
-        let check = |bytes: u128| {
-            if bytes > (options.max_memory_mb as u128) << 20 {
-                return Err(format!(
-                    "Training needs at least {bytes} bytes. Reduce the tree or scenarios, or increase the memory budget."
-                ));
-            }
-            Ok(())
-        };
-        check(fixed)?;
+        check(work, fixed)?;
         let mut schedule = Schedule {
             steps: Vec::with_capacity(steps as usize),
             ..Schedule::default()
@@ -260,7 +319,12 @@ impl Plan<'_> {
             return Ok(None);
         }
         let scratch = worlds * schedule.slots as u128;
-        check(fixed + scratch * workers as u128 * size_of::<Flow>() as u128)?;
+        let bytes = fixed + scratch * workers as u128 * size_of::<Flow>() as u128;
+        check(work, bytes)?;
+        if let Some(g) = groups {
+            g.stats.work_units = work;
+            g.stats.solve_bytes = bytes as usize;
+        }
         Ok(Some(schedule))
     }
 }
@@ -273,7 +337,7 @@ impl Schedule {
         cancel: &AtomicBool,
     ) -> Result<Option<Report>, String> {
         let workers = options.threads.min(payoffs.plan.tree.stacks.len());
-        let scratch = payoffs.plan.scenarios.len() * self.slots;
+        let scratch = payoffs.worlds() * self.slots;
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(workers)
             .stack_size(STACK)
