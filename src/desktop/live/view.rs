@@ -7,6 +7,7 @@ use crate::desktop::{
 use wsolver::postflop::Progress;
 
 pub(super) enum Action {
+    Inspect,
     Pause,
     Resume,
     Continue(f32, u32),
@@ -23,7 +24,7 @@ fn fixed(setup: &Setup) -> bool {
     matches!(setup.limits.compact, Some(Compact::Hs15 | Compact::Hs30))
 }
 
-fn percent(value: f64) -> String {
+pub(super) fn percent(value: f64) -> String {
     if value > 0. && !(0.0001..1000.).contains(&value) {
         format!("{value:.3e}%")
     } else {
@@ -129,7 +130,7 @@ impl Draft {
         label(
             ui,
             pos2(x, y + 128.),
-            "End live keeps the result. Editing, dealing or quitting also ends live training.",
+            "End live keeps the result. Editing, solving a new street or quitting ends training.",
             14.,
             MUTED,
         );
@@ -162,9 +163,22 @@ impl Draft {
 
 impl Analysis {
     pub(super) fn draw(&mut self, ui: &mut Ui, setup: &Setup) -> Option<Action> {
+        if let Phase::Published(_, _, Some(Tool::Inspect(reader))) = &mut self.phase {
+            return reader.draw(ui, &mut self.worker);
+        }
         let area = ui.max_rect();
         ui.painter().rect_filled(area, 0, BG);
-        let card = Rect::from_center_size(area.center(), vec2(640., 454.));
+        let card = Rect::from_center_size(
+            area.center(),
+            vec2(
+                640.,
+                if matches!(self.phase, Phase::Published(..)) {
+                    518.
+                } else {
+                    454.
+                },
+            ),
+        );
         panel(ui, card);
         let r = card.shrink(30.);
         let x = r.left();
@@ -239,8 +253,22 @@ impl Analysis {
             accent,
         );
         let lower = r.with_min_y(y + 202.);
-        if let Phase::Published(_, _, Some(draft)) = &mut self.phase {
-            return draft.draw(ui, lower, setup, sample.unwrap());
+        if let Phase::Published(_, _, Some(Tool::Refine(draft))) = &mut self.phase {
+            if button(
+                ui,
+                rect(x, y + 196., 188., 40.),
+                "Inspect live strategy",
+                Some(MINT),
+            ) {
+                return Some(Action::Inspect);
+            }
+            paragraph(
+                ui,
+                rect(x + 204., y + 199., r.width() - 204., 44.),
+                "Follow this Study line using the current strategy. No new solve.",
+                MUTED,
+            );
+            return draft.draw(ui, lower.with_min_y(y + 266.), setup, sample.unwrap());
         }
         let paused = matches!(self.phase, Phase::Paused);
         let note = if paused {

@@ -1,5 +1,6 @@
 //! The active screen has no Study to save or grade. A published result owns
 //! the refinement controls only while its exact navigator is still in Study.
+mod inspect;
 mod view;
 mod worker;
 
@@ -24,13 +25,21 @@ enum Phase {
     Running,
     Pausing,
     Paused,
-    Published(Weak<Solved>, Revision, Option<Draft>),
+    Published(Weak<Solved>, Revision, Option<Tool>),
+}
+
+enum Tool {
+    Refine(Draft),
+    Inspect(Box<inspect::Inspector>),
 }
 
 impl Analysis {
     pub fn refine(&mut self, setup: &Setup) {
         if let Phase::Published(_, _, draft) = &mut self.phase {
-            *draft = Some(Draft::new(setup, self.worker.progress().unwrap()));
+            *draft = Some(Tool::Refine(Draft::new(
+                setup,
+                self.worker.progress().unwrap(),
+            )));
         }
     }
 }
@@ -135,6 +144,17 @@ impl Desk {
                 self.setup.target = super::model::chips(goal);
                 self.setup.limits.max_iterations = cap;
                 self.advance_live();
+            }
+            Some(Action::Inspect) => {
+                if let Phase::Published(_, revision, tool) = &mut live.phase
+                    && let State::Ready(session) = &self.state
+                    && !session.practicing()
+                {
+                    *tool = Some(Tool::Inspect(Box::new(inspect::Inspector::new(
+                        session,
+                        revision.clone(),
+                    ))));
+                }
             }
             Some(Action::Back) => {
                 if let Phase::Published(_, _, draft) = &mut live.phase {
