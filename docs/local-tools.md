@@ -705,6 +705,27 @@ the file and leaves the open list intact.
    $0.06 rake. Imports stay in memory unless you
    [save a copy](#keep-review-notes-and-tags).
 
+## Practice a Review decision
+
+1. Open **Review** on the bundled hand **#103**, decision **5 of 5**.
+   Keep the example ranges and choose **Practice decision**. With
+   **8♥ 8♦**, try **Call 9 bb** into 27 bb. In this model the call earns
+   about 0.092 bb less on average than **Raise to 27 bb**.
+2. Choose **Reveal recorded action**. The recorded fold costs 8.857 bb
+   against the best move here. A recorded size outside this menu gets
+   no grade. **Back to Review** leaves your grade and Session unchanged.
+
+Practice runs a fresh Native solve without rake using your street-start
+ranges and only the play before your choice. You can bet half the pot or
+raise by half the pot after calling, up to the stack. Earlier wagers
+can add sizes. Practice allows up to two raises on this street.
+**Grade decision** includes the recorded move when setting sizes and
+the raise limit. Here it allows just one raise. **Try this decision**
+and Session retries reuse the original grade’s menu and values.
+
+**Cancel** or **Esc** discards a pending result. The solve finishes in
+the background before another can start.
+
 ## Open a graded hand in Study
 
 1. Open **Review**. Start on sample **#103**, decision **5 of 5**.
@@ -1072,6 +1093,24 @@ The gap measures exploitability as a percentage of the starting pot.
 A time or iteration stop means the target was missed. Native checks time
 after each iteration. Compact counts setup time and needs a fully measured
 strategy to show a result. The app can use more memory than the estimate.
+
+### Estimate Compact memory
+
+1. In a fresh **Study**, enter board `8s 8h 3c Jd`, first range
+   `AA,KK,AKs`, second range `QQ,JJ,QJs` and **Threads** `8`. Keep the
+   12 bb pot, 36 bb stack and bet sizes `50, 100`.
+2. Choose **Solve settings → Compact solver → Stock → Estimate**.
+   Compare **Solve spot** (training and reports) with **Start live**
+   (room for one more result while the trainer stays open). **Fits**
+   checks the solver limit. The app can use more memory.
+3. With eight threads, Compact checks one next card at a time.
+   Choose **Use 4 threads** to split that work across threads on all
+   five lines. Both estimates rise. More splits don’t guarantee a faster
+   solve. Study offers fewer threads only if they split more lines.
+
+Choose **Restore 8 threads** or **Back to settings → Undo threads** to
+undo the change. **Esc** discards the whole draft. To use four threads,
+choose **Apply → Solve spot** or **Start live**.
 
 ### Refine a live solve
 
@@ -1850,6 +1889,11 @@ same turn in all five scenarios, so they share one decision row. Each of
 the three rivers gets its own row. The plan caches payouts by terminal
 node and finish order.
 
+In Rust, `Plan::solve_grouped` and `Plan::solve_prizes_grouped` combine
+deals with the same private hands, public cards through the last decision
+and finish order. They keep the original rows and price only the supplied
+deals. Rounding can change close choices.
+
 [`train_streets`](../examples/train_streets.rs) calls `Plan::solve` on
 the nine legal scenarios in [All streets](#play-all-streets). It prints
 the button’s strategy and action EVs from the blinds to each river.
@@ -2125,14 +2169,13 @@ training state. HS-15 and HS-30 require the original round limit. A hard
 cancel or deadline closes the session. [Saved solutions](#reopen-a-saved-solution)
 contain reports only. This API doesn’t resume training from a file.
 
-Only Rust callers can plan the layout with `postflop::Preflight::new`
-before allocating training arrays. Call `estimate` for one method or
-`estimate_for` to try another thread count. Compare bytes for training,
-training with reports and live navigation with one independent answer.
-The fit checks compare these estimates with the spot’s memory cap.
-Resident set size (RSS) measures physical memory used by the process.
-It can also include temporary builders, worker stacks and allocator
-overhead.
+The [desktop estimate](#estimate-compact-memory) uses
+`postflop::Preflight::new` to plan the layout before allocating training
+arrays. Rust callers can reuse one layout across methods with `estimate`,
+try any supported thread count with `estimate_for` and read the separate
+training-only cost. The solver budget excludes temporary builders, worker
+stacks and allocator overhead. Resident set size (RSS) measures physical
+memory used by the whole process.
 
 `ChanceWork::Runouts` counts outer branches that split at that thread
 setting. Actual CPU use and speed vary. On a starting river,
@@ -2216,6 +2259,11 @@ each active player’s best response in prize units. For a custom tournament,
 `equity::omaha::postflop::navigation::PrizeExplorer::solve` trains once.
 Use `replay` to follow public actions without retraining. The desktop
 [Prize example](#call-for-chips-or-prizes) uses a fixed tournament.
+
+For heads-up Hold’em without rake, `icm::postflop::Table::holdem_cache`
+checks a betting tree against the funded pot, stacks and chip units.
+It prices folds, wins, losses and ties in tournament prizes. It does
+not train a Hold’em strategy.
 
 ### Study an Omaha river or tournament payouts
 

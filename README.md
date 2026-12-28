@@ -47,8 +47,9 @@ diamonds and green clubs this session.
 
 - [Refine a live solve](docs/local-tools.md#refine-a-live-solve) without
   starting over, or [compare a call across river cards](docs/local-tools.md#compare-one-decision-across-cards).
-- [Combine hand histories](docs/local-tools.md#combine-hand-histories) and
-  [reuse a pair of ranges](docs/local-tools.md#reuse-review-ranges) in Review.
+- [Practice a Review decision](docs/local-tools.md#practice-a-review-decision),
+  [combine hand histories](docs/local-tools.md#combine-hand-histories) or
+  [reuse a pair of ranges](docs/local-tools.md#reuse-review-ranges).
 - [Try the Blocker demo](docs/local-tools.md#compare-two-rivers). Why does
   the chance of the ace of clubs change after a bet and a call?
 - Which turn bet can you drop? In **Tools → Solver lab → Compare sizes**,
