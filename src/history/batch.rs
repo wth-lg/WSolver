@@ -1,5 +1,6 @@
 //! One row per requested decision, in input order. Keep the request file to
 //! reproduce the ranges. Reports omit hand text, identities, cards and ranges.
+pub mod draft;
 pub(crate) mod patterns;
 
 use super::{

@@ -32,7 +32,7 @@ pub struct Record {
     pub outcome: Outcome,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub enum Identity<'a> {
     English(&'a str),
     Acr(&'a str),
