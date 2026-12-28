@@ -1,3 +1,6 @@
+mod live;
+pub use live::{CompactSession, CompactStep};
+
 use super::{Solved, Tree, card_name, parse_board, parse_range};
 #[cfg(test)]
 use crate::postflop::update::Schedule;

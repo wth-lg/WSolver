@@ -1,0 +1,132 @@
+use super::{CompactInfo, Mode, Progress, Solved, TrainingMethod, Tree};
+use crate::postflop::{Session, SessionStop};
+use std::{
+    ops::ControlFlow,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+/// A soft pause carries progress only. Only a solver stop yields a navigator.
+#[derive(Debug)]
+pub enum CompactStep {
+    Paused(Progress),
+    Solved(Box<Solved>),
+}
+
+/// One live, unraked Compact solve. Move it to a worker and keep it to
+/// continue training. Drop it to release the trainer and its worker pool.
+/// Each returned [Solved] is independent and cannot resume training on its own.
+pub struct CompactSession {
+    tree: Tree,
+    session: Session,
+    regular: Option<Progress>,
+}
+
+impl Tree {
+    /// Like [Self::solve_compact], with reusable learned state and room for
+    /// one independent set of opening-street reports. The combined logical
+    /// peak must fit the spot's memory limit. Run setup and advances off the UI thread.
+    pub fn compact_session(
+        self,
+        schedule: impl Into<TrainingMethod>,
+        sharing: Mode,
+        cancel: &AtomicBool,
+    ) -> Result<CompactSession, String> {
+        self.check_compact_input()?;
+        let session = Session::new(
+            self.spot.clone(),
+            sharing,
+            schedule,
+            Default::default(),
+            cancel,
+        )?;
+        let live = CompactSession {
+            tree: self,
+            session,
+            regular: None,
+        };
+        let bytes = live.estimated_bytes();
+        if bytes > live.tree.spot.max_memory_mb << 20 {
+            return Err(format!(
+                "live Compact training with a navigator needs {bytes} bytes, above max_memory_mb"
+            ));
+        }
+        Ok(live)
+    }
+}
+
+impl CompactSession {
+    /// Peak including the trainer and one owned set of report rows. Like
+    /// [super::Trainer::estimated_bytes], excludes input, navigation metadata,
+    /// builder temporaries, worker stacks and allocator overhead. Release the
+    /// previous result before advancing or budget extra copies separately.
+    pub fn estimated_bytes(&self) -> usize {
+        self.session
+            .estimated_bytes()
+            .saturating_add(self.result_bytes())
+    }
+
+    /// Additional logical bytes per retained set of report rows.
+    pub fn result_bytes(&self) -> usize {
+        self.session.report_bytes()
+    }
+
+    /// Includes setup, training and callbacks through any interrupted work.
+    /// Excludes idle time and assembling the navigator after measurement.
+    pub fn active_seconds(&self) -> f64 {
+        self.session.active_seconds()
+    }
+
+    /// True after cancellation, execution failure or an exhausted time budget.
+    pub fn is_closed(&self) -> bool {
+        self.session.is_closed()
+    }
+
+    /// Advance to an absolute round cap or a gap target in percent of the pot.
+    /// Return `ControlFlow::Break(())` to pause at the next complete measurement.
+    /// A real stop takes precedence. Hard cancellation discards live work.
+    /// See [Session::advance] for validation and the fixed HS horizon.
+    ///
+    /// A cap outside round one and multiples of ten is a checkpoint only
+    /// for that cap. To extend it, choose a target still unmet there and at
+    /// the preceding scheduled round. A deadline returns the latest complete
+    /// checkpoint valid under the requested cap. Use the returned tree's
+    /// updated spot for [Solved::compact_snapshot] and [Tree::restore_compact].
+    pub fn advance(
+        &mut self,
+        max_iterations: u32,
+        target_exploitability: f32,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<CompactStep, String> {
+        let (stop, progress, nodes) = self.session.advance_navigation(
+            max_iterations,
+            target_exploitability,
+            cancel,
+            &mut self.regular,
+            notify,
+        )?;
+        let SessionStop::Stopped(stopped) = stop else {
+            return Ok(CompactStep::Paused(progress));
+        };
+        let m = self.session.latest().ok_or("missing compact measurement")?;
+        let physical = m.layout.estimate();
+        let info = CompactInfo {
+            schedule: m.method,
+            requested: m.requested,
+            storage: m.storage,
+            payload_bytes: m.payload_bytes,
+            physical_payload_bytes: m.method.learned_bytes(physical.payload_bytes)?,
+            estimated_bytes: m.estimated_bytes,
+            progress,
+        };
+        let mut tree = self.tree.clone();
+        tree.spot.max_iterations = m.max_iterations;
+        tree.spot.target_exploitability = m.target_exploitability;
+        let result = tree.compact_result(info, physical.physical_nodes, stopped, nodes, cancel);
+        if cancel.load(Ordering::Relaxed) {
+            self.session.discard();
+            return Err("postflop training cancelled".into());
+        }
+        Ok(CompactStep::Solved(Box::new(result?)))
+    }
+}

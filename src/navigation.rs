@@ -19,7 +19,7 @@ pub mod distribution;
 mod native;
 pub mod response;
 mod snapshot;
-pub use compact::{CompactInfo, Method};
+pub use compact::{CompactInfo, CompactSession, CompactStep, Method};
 pub use snapshot::MAX_SNAPSHOT_BYTES;
 
 /// The engine can report at most this many decisions per solve.
@@ -39,7 +39,7 @@ pub enum Next {
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Choice {
     /// Strategy column in the matching report.
     pub column: usize,
@@ -50,7 +50,7 @@ pub struct Choice {
     pub next: Next,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Decision {
     /// Index in the tree and in the matching solution reports.
     pub index: usize,
@@ -72,7 +72,7 @@ impl Decision {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Tree {
     spot: Spot,
     decisions: Vec<Decision>,

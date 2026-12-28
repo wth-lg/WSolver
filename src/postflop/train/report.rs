@@ -24,7 +24,7 @@ pub struct ReportedOutcome<P = Progress> {
 
 pub(super) struct Reports {
     pub(super) completed: Vec<NodeReport>,
-    pending: Vec<NodeReport>,
+    pub(super) pending: Vec<NodeReport>,
     mass: Vec<f32>,
 }
 
