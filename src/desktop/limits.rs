@@ -5,6 +5,7 @@ use super::{
     fields,
     model::{Compact, Limits, Setup, Storage, schedule_name},
     paint::*,
+    running::Run,
 };
 use eframe::egui::*;
 use std::{
@@ -33,6 +34,9 @@ fn estimate(input: Setup, previous: Option<usize>, cancel: &AtomicBool) -> Estim
         let plan =
             wsolver::postflop::Preflight::new(tree.spot().clone(), input.limits.sharing(), cancel)?;
         let quote = compact::Quote::new(&plan, method, previous)?;
+        drop(plan);
+        #[cfg(target_os = "macos")]
+        let quote = quote.with_wide(tree, method, cancel)?;
         Ok(Report::Compact(Box::new(quote)))
     } else {
         wsolver::estimate(tree.spot().clone()).map(Report::Native)
@@ -73,6 +77,10 @@ struct Draft {
     share: bool,
     threads: Option<usize>,
     preview: Preview,
+    #[cfg(target_os = "macos")]
+    source: Option<(Box<Setup>, u64)>,
+    #[cfg(target_os = "macos")]
+    confirming: Option<u64>,
 }
 
 impl From<Limits> for Draft {
@@ -87,6 +95,10 @@ impl From<Limits> for Draft {
             share: limits.isomorphism,
             threads: None,
             preview: Preview::Idle,
+            #[cfg(target_os = "macos")]
+            source: None,
+            #[cfg(target_os = "macos")]
+            confirming: None,
         }
     }
 }
@@ -97,7 +109,7 @@ pub(super) enum Change {
     #[cfg(target_os = "macos")]
     Saved,
     Live,
-    Guarded,
+    Solve(Run),
 }
 
 enum Action {
@@ -149,6 +161,15 @@ impl Panel {
             return Change::None;
         };
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+        #[cfg(target_os = "macos")]
+        if let Some((source, last)) = &mut draft.source {
+            let pass = ctx.cumulative_pass_nr();
+            if **source != *setup || *last + 1 != pass || blocked.is_some() {
+                self.dismiss();
+                return Change::None;
+            }
+            *last = pass;
+        }
         let modal = Modal::new(Id::unique("solve settings"))
             .frame(
                 Frame::new()
@@ -163,6 +184,11 @@ impl Panel {
                 draft.draw(ui, area, blocked, self.job.is_some())
             });
         if escape || modal.should_close() {
+            #[cfg(target_os = "macos")]
+            if draft.confirming.take().is_some() {
+                ctx.request_discard("Back to estimate");
+                return Change::None;
+            }
             self.dismiss();
             return Change::None;
         }
@@ -190,6 +216,10 @@ impl Panel {
                     return Change::None;
                 }
                 let mut input = setup.clone();
+                #[cfg(target_os = "macos")]
+                if limits.compact == Some(Compact::Stock) && !limits.isomorphism {
+                    draft.source = Some((Box::new(setup.clone()), ctx.cumulative_pass_nr()));
+                }
                 let previous = draft.threads;
                 draft.apply(&mut input, limits);
                 let cancel = Arc::new(AtomicBool::new(false));
@@ -275,6 +305,32 @@ impl Draft {
         blocked: Option<&str>,
         pending: bool,
     ) -> Option<Action> {
+        #[cfg(target_os = "macos")]
+        if let Preview::Done(Ok(Report::Compact(quote))) = &mut self.preview {
+            if blocked.is_some() || pending || quote.changed_threads(self.threads) {
+                quote.wide = None;
+                self.confirming = None;
+            }
+            if let Some(offer) = &mut quote.wide {
+                if self.confirming.is_some() {
+                    let approved = offer.confirm(ui, r, &mut self.confirming)?;
+                    return Some(Action::Start(
+                        self.limits().ok()?,
+                        Change::Solve(Run::Wide(approved)),
+                    ));
+                }
+                if button(
+                    ui,
+                    rect(r.right() - 363., r.top(), 185., 34.),
+                    "Review wide solve",
+                    Some(MINT),
+                ) {
+                    self.confirming = Some(ui.ctx().cumulative_pass_nr());
+                    ui.ctx().request_discard("Review wide solve");
+                    return None;
+                }
+            }
+        }
         if self.compact
             && let Preview::Done(result) = &self.preview
         {
@@ -283,7 +339,10 @@ impl Draft {
                 ui.ctx().request_discard("Back to solve settings");
                 return None;
             }
-            return self.footer(ui, r, self.limits(), blocked, false);
+            let live = blocked.is_none();
+            #[cfg(target_os = "macos")]
+            let live = live && !matches!(result, Ok(Report::Compact(q)) if q.wide.is_some());
+            return self.footer(ui, r, self.limits(), live, false);
         }
         let x = r.left();
         let y = r.top();
@@ -485,9 +544,9 @@ impl Draft {
                 None,
             )
         {
-            return Some(Action::Start(settings, Change::Guarded));
+            return Some(Action::Start(settings, Change::Solve(Run::Guarded)));
         }
-        self.footer(ui, r, limits, blocked, estimate)
+        self.footer(ui, r, limits, blocked.is_none(), estimate)
     }
 
     fn footer(
@@ -495,7 +554,7 @@ impl Draft {
         ui: &Ui,
         r: Rect,
         limits: Result<Limits, String>,
-        blocked: Option<&str>,
+        live: bool,
         estimate: bool,
     ) -> Option<Action> {
         let x = r.left();
@@ -504,7 +563,7 @@ impl Draft {
         label(
             ui,
             pos2(x, bottom + 19.),
-            if compact && blocked.is_none() {
+            if compact && live {
                 "Either run replaces the result and ends its drill."
             } else {
                 "Applying changes clears the answer and keeps your line."
@@ -523,7 +582,7 @@ impl Draft {
         let apply = rect(r.right() - 112., bottom, 112., 38.);
         if let Ok(settings) = limits {
             if compact
-                && blocked.is_none()
+                && live
                 && button(
                     ui,
                     rect(r.right() - 350., bottom, 112., 38.),

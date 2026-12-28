@@ -48,7 +48,7 @@ impl Source {
 
     fn records(self, text: &str) -> Vec<Record> {
         match self {
-            Self::Ohh => history::ohh::records(text),
+            Self::Ohh => history::ohh::table_records(text),
             _ => history::replay(text),
         }
     }
@@ -61,6 +61,7 @@ pub(super) enum Transfer {
 
 pub struct Table {
     source: Source,
+    legacy_ohh: bool,
     text: String,
     hands: Arc<[Record]>,
     queue: session::Queue,
@@ -82,6 +83,7 @@ impl Table {
     pub fn new() -> Self {
         let mut table = Self {
             source: Source::Examples,
+            legacy_ohh: false,
             text: String::new(),
             hands: Arc::default(),
             queue: session::Queue::default(),
@@ -112,6 +114,7 @@ impl Table {
         self.preflop = None;
         self.fees = None;
         self.source = source;
+        self.legacy_ohh = false;
         self.text = text;
         self.queue.reset();
         self.hands = records.into();
@@ -284,6 +287,9 @@ impl Table {
                     Some(history::ohh::Duplicate::Conflict) => {
                         "This export differs from the first valid copy with this network, site and game ID."
                     }
+                    None if self.legacy_ohh => {
+                        "The two-seat reader skipped this hand. This copy keeps your notes on the original hands."
+                    }
                     None => message,
                 };
                 paragraph(ui, r.shrink(24.).with_min_y(p.y + 30.), detail, TEXT);
@@ -292,8 +298,10 @@ impl Table {
                     r.shrink(24.).with_min_y(p.y + 70.),
                     if duplicate.is_some() {
                         "Only the first copy can be replayed or graded. Search its game ID to find it."
+                    } else if self.legacy_ohh {
+                        "To check the hand under the current rules for 2–10 seats, import the original .ohh file as a new list."
                     } else if self.source == Source::Ohh {
-                        "Use complete OHH 1.4.9 hands with a blank line between them. Other hands remain available."
+                        import::OHH_RULES
                     } else {
                         "Include the full English PokerStars or PokerCraft USD cash hand and summary. Other hands in this batch remain available."
                     },
@@ -593,10 +601,16 @@ impl Table {
             );
         } else if self.source == Source::Ohh {
             if let Some(o) = origin {
+                let row = &self.hands[self.selected];
+                let kind = match &row.outcome {
+                    _ if self.legacy_ohh => "OHH · 2 seats only".into(),
+                    Outcome::Replayed { hand } => format!("OHH · {} dealt", hand.players.len()),
+                    Outcome::Error { .. } => "OHH".into(),
+                };
                 fit(
                     ui,
                     rect(x, y + 83., r.width(), 20.),
-                    &format!("OHH  ·  Line {}", self.hands[self.selected].line),
+                    &format!("{kind} · Line {}", row.line),
                     14.,
                     TEXT,
                 );

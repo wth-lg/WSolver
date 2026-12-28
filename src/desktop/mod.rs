@@ -13,6 +13,8 @@ mod sizing;
 mod solutions;
 mod store;
 mod study;
+#[cfg(target_os = "macos")]
+mod wide;
 mod workspace;
 
 use editor::Editor;
@@ -111,10 +113,10 @@ impl Desk {
     }
 
     fn solve(&mut self, ctx: &Context, focus: Option<Focus>) {
-        self.launch_solve(ctx, focus, false);
+        self.launch_solve(ctx, focus, running::Run::Regular);
     }
 
-    fn launch_solve(&mut self, ctx: &Context, focus: Option<Focus>, guarded: bool) {
+    fn launch_solve(&mut self, ctx: &Context, focus: Option<Focus>, run: running::Run) {
         self.release_live();
         if let Err(message) = self.setup.check_size() {
             self.state = State::Failed(message);
@@ -123,7 +125,7 @@ impl Desk {
         let input = Box::new(self.setup.clone());
         self.state = State::Running {
             focus,
-            job: running::Job::start(ctx.clone(), (*input).clone(), guarded, self.drain()),
+            job: running::Job::start(ctx.clone(), (*input).clone(), run, self.drain()),
             input,
         };
     }
@@ -235,8 +237,8 @@ impl Desk {
         let limits_changed = match self.limits.show(ui.ctx(), &mut self.setup, blocked) {
             limits::Change::None => false,
             limits::Change::Applied => true,
-            limits::Change::Guarded => {
-                self.launch_solve(ui.ctx(), None, true);
+            limits::Change::Solve(run) => {
+                self.launch_solve(ui.ctx(), None, run);
                 return;
             }
             #[cfg(target_os = "macos")]
@@ -318,6 +320,16 @@ impl Desk {
                 } else {
                     (format!("Live · {schedule} · In memory"), MINT)
                 })
+            } else if let State::Running { job, .. } = &self.state
+                && let Some(mib) = job.wide_mib
+            {
+                Some((format!("Wide · Stock · {mib} MiB this run"), MINT))
+            } else if matches!(&self.state, State::Ready(s) if s.study.wide) {
+                let result = if missed { "Provisional" } else { "Target met" };
+                Some((
+                    format!("Wide · Session only · {result}"),
+                    if missed { GOLD } else { MINT },
+                ))
             } else if matches!(&self.state, State::Ready(s) if s.study.guarded) {
                 let result = if missed { "Provisional" } else { "Target met" };
                 Some((

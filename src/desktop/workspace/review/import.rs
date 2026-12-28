@@ -8,6 +8,7 @@ use std::{fs::OpenOptions, io::Read, path::Path};
 use wsolver::MAX_INPUT_BYTES;
 
 const FILES: usize = 6;
+pub(super) const OHH_RULES: &str = "OHH 1.4.9 · USD no-limit Hold’em cash. 2–10 dealt seats, occupied button, full blinds, one board and one pot. All-ins require two dealt seats. Leave a blank line between hands.";
 
 #[derive(Default)]
 pub(super) struct Draft {
@@ -79,19 +80,28 @@ impl Table {
         let multiple = files.len() > 1;
         let imported = self.source.imported() && source.imported();
         let (preview, list) = if imported || multiple || source == Source::Ohh {
-            let current = (imported && self.source == source)
+            // Replaying an older prefix with the table reader can move notes to another hand.
+            let separate = if imported && self.source != source {
+                Some("English and OHH hands need separate lists. Replace this list or keep it.")
+            } else if imported && self.legacy_ohh {
+                Some(
+                    "This older OHH list only reads two-seat hands. You can keep it or replace it with the incoming list. Saved copies stay on this Mac.",
+                )
+            } else {
+                None
+            };
+            let current = (imported && separate.is_none())
                 .then_some((self.text.as_str(), self.hands.as_ref()));
             match Preview::prepare(source, files, current) {
                 Ok((mut preview, list)) => {
-                    if imported && self.source != source {
-                        preview.add = Some(Err(
-                            "English and OHH hands need separate lists. Replace this list or keep it.",
-                        ));
+                    if let Some(reason) = separate {
+                        preview.add = Some(Err(reason));
                     }
                     (Some(preview), list)
                 }
                 Err(error) => {
                     self.draft = Some(Draft {
+                        ohh: source == Source::Ohh,
                         error: Some(error.into()),
                         ..Draft::default()
                     });
@@ -242,6 +252,7 @@ impl Table {
                 }
                 Err(error) => {
                     self.draft = Some(Draft {
+                        ohh: ui.input(|i| i.raw.dropped_files.iter().all(|f| is_ohh(f.path()))),
                         error: Some(error),
                         ..Default::default()
                     })
@@ -367,7 +378,7 @@ impl Draft {
             ui,
             rect(p.x, p.y + 89., r.width(), 58.),
             if self.ohh {
-                "Paste OHH 1.4.9 or drop .ohh files. Two-player USD no-limit Hold’em cash, full blinds, one board and one pot. Leave a blank line between hands."
+                OHH_RULES
             } else {
                 "English USD no-limit Hold’em cash from PokerStars or PokerCraft (HD/RC). One board. All-ins need two players. Fees beyond rake block only that hand. Saving is optional."
             },
@@ -375,7 +386,9 @@ impl Draft {
         );
         let field = rect(p.x, p.y + 152., r.width(), 90.);
         ui.painter().rect_filled(field, 8, WELL);
-        let status = if self.text.is_empty() {
+        let status = if self.ohh && self.text.is_empty() {
+            "Press Cmd+V or drop up to 6 .ohh files".into()
+        } else if self.text.is_empty() {
             "Press Cmd+V or drop up to 6 files".into()
         } else {
             format!("{} bytes ready · Results hidden", self.text.len())

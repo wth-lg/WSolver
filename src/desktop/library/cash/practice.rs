@@ -1,5 +1,5 @@
 mod view;
-pub(super) use view::{Drill, repeating, show};
+pub(super) use view::{Drill, cards, repeating, show};
 
 use super::{Index, Item, Study};
 use crate::desktop::model::Hand;
