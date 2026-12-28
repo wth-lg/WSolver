@@ -24,6 +24,8 @@ use wsolver::navigation::{MAX_SNAPSHOT_BYTES, Solved};
 
 pub(super) const SLOTS: usize = 16;
 const MAGIC: &[u8; 4] = b"WSL\x01";
+// Older builds must never open imported results as local Study work.
+const SHARED: &[u8; 4] = b"WSF\x01";
 const HEADER: usize = 2 << 20;
 const MAX_FILE: usize = 32 + HEADER + MAX_SNAPSHOT_BYTES;
 const CHANGED: &str = "This solution changed. Refresh the list and try again.";
@@ -33,6 +35,7 @@ const ACCESS: &str = "Check access to the WSolver Solutions folder on this Mac."
 
 #[derive(Clone)]
 pub(super) struct Preview {
+    pub shared: bool,
     pub name: String,
     pub cards: Vec<Card>,
     pub street: &'static str,
@@ -46,7 +49,7 @@ pub(super) struct Preview {
 
 impl Preview {
     // Keep only bounded labels. Even a valid number or board can contain a megabyte of spaces.
-    fn new(saved: Saved, cards: Vec<Card>) -> Self {
+    fn new(saved: Saved, cards: Vec<Card>, shared: bool) -> Self {
         let setup = saved.setup;
         let pot = number(&setup.pot);
         let amounts = match (pot, number(&setup.stack), number(&setup.target)) {
@@ -59,6 +62,7 @@ impl Preview {
             _ => "Invalid pot, stack or target".into(),
         };
         Self {
+            shared,
             street: STREETS[cards.len() - 3],
             method: setup.limits.compact.map(|c| schedule_name(c.schedule())),
             board_key: cards
@@ -196,8 +200,16 @@ fn read_regular(path: &Path, meta: &fs::Metadata) -> Result<Vec<u8>, String> {
 }
 
 fn decode(bytes: &[u8]) -> Result<(Saved, &[u8]), String> {
+    // Only ordinary private saves may become a Study or a new public export.
+    if bytes.get(12..28) == Some(&[0; 16]) {
+        return Err(INVALID.into());
+    }
+    envelope(bytes, MAGIC)
+}
+
+fn envelope<'a>(bytes: &'a [u8], magic: &[u8; 4]) -> Result<(Saved, &'a [u8]), String> {
     let (sum, body) = bytes
-        .strip_prefix(MAGIC)
+        .strip_prefix(magic)
         .and_then(|s| s.split_first_chunk())
         .ok_or(INVALID)?;
     if body.len() < 20 || u64::from_le_bytes(*sum) != checksum(body) {
@@ -222,6 +234,10 @@ fn decode(bytes: &[u8]) -> Result<(Saved, &[u8]), String> {
 }
 
 fn scan(dir: &Path) -> Vec<Entry> {
+    inspect(dir, |_, _, _| {})
+}
+
+fn inspect(dir: &Path, mut visit: impl FnMut(usize, &Saved, &[u8])) -> Vec<Entry> {
     let mut entries = Vec::new();
     for slot in 1..=SLOTS {
         let mut entry = Entry {
@@ -235,10 +251,17 @@ fn scan(dir: &Path) -> Vec<Entry> {
             Ok(Some(bytes)) => {
                 entry.size = bytes.len();
                 entry.revision = Some(checksum(&bytes));
-                if let Ok((saved, _)) = decode(&bytes)
+                let shared = bytes.starts_with(SHARED);
+                let decoded = if shared && bytes.get(12..28) == Some(&[0; 16]) {
+                    envelope(&bytes, SHARED)
+                } else {
+                    decode(&bytes)
+                };
+                if let Ok((saved, report)) = decoded
                     && let Ok(cards) = saved.setup.cards()
                 {
-                    entry.preview = Some(Preview::new(saved, cards));
+                    visit(slot, &saved, report);
+                    entry.preview = Some(Preview::new(saved, cards, shared));
                 }
             }
             Err(_) => {}
@@ -311,7 +334,12 @@ pub(super) fn save(saved: Saved, solved: &Solved) -> Result<(), String> {
     let dir = folder(true)?;
     let _lock = lock(&dir)?;
     let entries = scan(&dir);
-    let name = saved.name.to_lowercase();
+    let slot = available(&entries, &saved.name)?;
+    write_slot(&dir, slot, &bytes)
+}
+
+fn available(entries: &[Entry], name: &str) -> Result<usize, String> {
+    let name = name.to_lowercase();
     if entries
         .iter()
         .filter_map(|e| e.preview.as_ref())
@@ -319,11 +347,14 @@ pub(super) fn save(saved: Saved, solved: &Solved) -> Result<(), String> {
     {
         return Err("That solution name is taken. Choose another name.".into());
     }
-    let slot = (1..=SLOTS)
+    (1..=SLOTS)
         .find(|i| !entries.iter().any(|e| e.slot == *i))
-        .ok_or("Saved solutions are full. Delete a solution first.")?;
+        .ok_or_else(|| "Saved solutions are full. Delete a solution first.".into())
+}
+
+fn write_slot(dir: &Path, slot: usize, bytes: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    return publish::publish(&path(&dir, slot), &bytes, None);
+    return publish::publish(&path(dir, slot), bytes, None);
     #[cfg(not(target_os = "macos"))]
     {
         let temp = dir.join(format!(".{}.tmp", stamp()));
@@ -332,9 +363,9 @@ pub(super) fn save(saved: Saved, solved: &Solved) -> Result<(), String> {
             .open(&temp)
             .map_err(|_| ACCESS)?;
         let result = file
-            .write_all(&bytes)
+            .write_all(bytes)
             .and_then(|()| file.sync_all())
-            .and_then(|()| fs::hard_link(&temp, path(&dir, slot)));
+            .and_then(|()| fs::hard_link(&temp, path(dir, slot)));
         let _ = fs::remove_file(temp);
         result.map_err(|_| ACCESS.into())
     }
@@ -433,5 +464,8 @@ impl Prepared {
 }
 
 pub(super) fn valid_export_name(name: &str) -> bool {
-    store::valid_name(name) && !name.starts_with('.') && !name.contains(['/', ':', '\\'])
+    store::valid_name(name)
+        && name.is_ascii()
+        && !name.starts_with('.')
+        && !name.contains(['/', ':', '\\'])
 }
