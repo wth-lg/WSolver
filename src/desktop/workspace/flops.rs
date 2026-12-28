@@ -75,7 +75,7 @@ impl Data {
                 .decision(line)?
                 .choices
                 .iter()
-                .map(|c| action(&c.action, c.column).0)
+                .map(|c| study_action(&c.action, c.column).0)
                 .collect::<Vec<_>>()
                 .join("  ·  "))
         };
@@ -86,7 +86,7 @@ impl Data {
             None => "Native f32".into(),
         };
         let suits = if limits.isomorphism {
-            "Share equivalent suits"
+            "Share suits when possible"
         } else {
             "Keep suits separate"
         };

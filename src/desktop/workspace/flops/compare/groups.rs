@@ -1,5 +1,4 @@
-//! Keep the indices of excluded
-//! boards for inspection, but give them no weight in the strategy.
+//! Excluded boards stay available for inspection with no weight in the strategy.
 use super::super::{filters::texture, list::percent};
 use crate::desktop::paint::*;
 use chop_solver::cards::rank_char;

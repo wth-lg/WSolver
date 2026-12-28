@@ -49,6 +49,12 @@ fn missing(status: &Status, stop: Option<Stop>) -> &str {
         Status::Cancelled => "Comparison stopped",
         Status::Unreached => "Decision never reached",
         Status::MissingEv => "Missing action EV",
+        Status::Failed(reason) if reason.ends_with("bytes, above max_memory_mb") => {
+            "Memory limit. Trim ranges or increase memory in Study, then copy again."
+        }
+        Status::Failed(reason) if reason.contains("MiB budget or node limit") => {
+            "Tree too large. Reduce sizes or ranges in Study, then copy again."
+        }
         Status::Failed(reason) => reason,
         Status::MissedTarget => match stop {
             Some(Stop::Iterations) => "Iteration limit · provisional reach",
@@ -252,7 +258,7 @@ pub(super) fn show(
                         let storage = if info.storage == Mode::Suits {
                             "Shared suits"
                         } else {
-                            "Separate"
+                            "No sharing"
                         };
                         label(ui, pos2(quality, y - 9.), gap(m.gap_pct), 14., color);
                         label(ui, pos2(quality, y + 10.), storage, 12., MUTED);
@@ -269,6 +275,12 @@ pub(super) fn show(
                         let text = missing(other, row.measurement.as_ref().map(|m| m.stopped));
                         let cell = rect(start, y - 14., area.right() - start - 97., 28.);
                         fit(&line, cell, text, 14., GOLD);
+                        if let Status::Failed(reason) = other
+                            && reason != text
+                        {
+                            line.interact(cell, line.make_persistent_id("budget"), Sense::hover())
+                                .on_hover_text(reason);
+                        }
                     }
                 }
             }

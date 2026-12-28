@@ -161,7 +161,7 @@ impl View {
                 if a.kind == Kind::Call {
                     a.amount -= paid[d.index][d.player];
                 }
-                let (name, color) = action(&a, c.column);
+                let (name, color) = study_action(&a, c.column);
                 if let Next::Decision(next) = c.next {
                     paid[next] = paid[d.index];
                     paid[next][d.player] = a.amount;
@@ -326,8 +326,12 @@ pub(super) fn show(
         }
         ui.ctx().request_discard("Start comparison");
     }
-    let batch = v.result.as_ref().and_then(|res| res.as_ref().ok());
-    let report = batch.map(|s| &s.batch.reports[v.decision]);
+    let batch = v
+        .result
+        .as_ref()
+        .and_then(|res| res.as_ref().ok())
+        .map(|s| &s.batch);
+    let report = batch.map(|s| &s.reports[v.decision]);
     let selected = report.map_or_else(
         || {
             picks
@@ -348,10 +352,10 @@ pub(super) fn show(
         let text = value.map_or_else(|| "—".into(), percent);
         heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
-    let note = "Chances are shares of all deals. Mix and EV from flop start use only complete flops, weighted by chance × reach.";
+    let note = "Chances are shares of all deals. Weight each complete flop by chance × decision reach. EV starts at the flop.";
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
-    if let Some(s) = batch {
-        let elapsed = s.batch.seconds;
+    if let Some(batch) = batch {
+        let elapsed = batch.seconds;
         let time = if elapsed < 1. {
             format!("{:.1} ms", elapsed * 1000.)
         } else {
@@ -360,7 +364,7 @@ pub(super) fn show(
         right(
             ui,
             pos2(top.right() - 16., q.y + 69.),
-            format!("All decisions  ·  {time}"),
+            format!("Elapsed  ·  {time}"),
             14.,
             MINT,
         );
