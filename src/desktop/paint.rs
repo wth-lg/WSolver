@@ -89,13 +89,47 @@ pub fn paragraph(ui: &Ui, r: Rect, s: impl ToString, col: Color32) {
 }
 
 pub fn hit(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> Response {
-    ui.interact(r, ui.make_persistent_id(id), Sense::click())
+    // egui routes AccessKit clicks by ID even behind a modal. Match its focus scope.
+    let id = ui.make_persistent_id(id);
+    if !ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+        return ui.interact(r, id, Sense::hover());
+    }
+    ui.interact(r, id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Describe visible content only. The text closure runs while egui holds its context lock.
+pub(super) fn readout(ui: &Ui, r: Rect, key: impl AsIdSalt, text: impl Fn() -> String) {
+    if ui.is_rect_visible(r) && ui.ctx().has_accesskit_node(ui.unique_id()) {
+        ui.interact(r, ui.make_persistent_id(key), Sense::hover())
+            .widget_info(|| WidgetInfo::labeled(Role::Label, true, text()));
+    }
+}
+
+pub(super) fn card_names(cards: &[Card]) -> String {
+    const RANKS: [&str; 13] = [
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "jack", "queen",
+        "king", "ace",
+    ];
+    const SUITS: [&str; 4] = ["clubs", "diamonds", "hearts", "spades"];
+    cards
+        .iter()
+        .map(|&c| format!("{} of {}", RANKS[rank(c) as usize], SUITS[suit(c) as usize]))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub fn editor_link(ui: &Ui, end: Pos2, title: &str, id: &str) -> bool {
     let r = rect(end.x - 78., end.y - 11., 78., 22.);
     let response = hit(ui, r, (title, id));
+    response.widget_info(|| {
+        let name = if title == "Paint range" {
+            format!("{title}, {id}")
+        } else {
+            title.to_owned()
+        };
+        WidgetInfo::labeled(Role::Button, response.enabled(), name)
+    });
     let hot = response.hovered() || response.has_focus();
     ui.painter().rect_filled(
         r,
@@ -113,10 +147,19 @@ pub fn editor_link(ui: &Ui, end: Pos2, title: &str, id: &str) -> bool {
         bold(12.),
         if hot { TEXT } else { MINT },
     );
+    if response.has_focus() {
+        outline(ui, r, 6, TEXT);
+    }
     response.clicked()
 }
 
 pub fn button(ui: &Ui, r: Rect, s: &str, accent: Option<Color32>) -> bool {
+    let response = button_response(ui, r, s, accent);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, response.enabled(), s));
+    response.clicked()
+}
+
+pub(super) fn button_response(ui: &Ui, r: Rect, s: &str, accent: Option<Color32>) -> Response {
     let response = hit(ui, r, s);
     let hot = response.hovered() || response.has_focus();
     let fill = accent.unwrap_or(rgb(34, 44, 60));
@@ -140,7 +183,10 @@ pub fn button(ui: &Ui, r: Rect, s: &str, accent: Option<Color32>) -> bool {
     let size = 14. * ((r.width() - 10.) / width).min(1.);
     ui.painter()
         .text(r.center(), Align2::CENTER_CENTER, s, bold(size), col);
-    response.clicked()
+    if response.has_focus() {
+        outline(ui, r.expand(2.), 10, TEXT);
+    }
+    response
 }
 
 pub fn brand(ui: &Ui, origin: Pos2) {

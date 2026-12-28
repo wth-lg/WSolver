@@ -9,6 +9,9 @@ from 19.37 to 45.66 ms. Try alternatives on your own betting tree.
 For a rare decision, [check the hand itself](compare-cfr.md#check-method-in-study).
 Meeting the whole-game target gives no error bound for that hand’s EV.
 
+A [60-spot follow-up](sap-study.md) tests how much weight to give a prediction
+and compares it with Stock and DCFR+.
+
 ## What held up on new spots?
 
 We fixed 36 synthetic heads-up Hold’em spots in advance, varying boards,
