@@ -485,12 +485,25 @@ impl Desk {
         panel(ui, main);
         let p = main.center() - vec2(210., 74.);
         heading(ui, p, title, 25., color);
-        paragraph(
-            ui,
-            Rect::from_min_size(p + vec2(0., 34.), vec2(430., 130.)),
-            body,
-            MUTED,
-        );
+        paragraph(ui, rect(p.x, p.y + 34., 430., 130.), &body, MUTED);
+        #[cfg(target_os = "macos")]
+        if matches!(self.state, State::Failed(_))
+            && body.starts_with(model::COMPACT_MEMORY)
+            && self.setup.limits.compact == Some(model::Compact::Stock)
+            && !self.setup.limits.isomorphism
+            && self.setup.cards().is_ok_and(|cards| cards.len() == 3)
+        {
+            let tip = "Try fewer bet sizes. Or choose Estimate in Solve settings to see if you can approve a wider solve for this run only.";
+            paragraph(ui, rect(p.x, p.y + 94., 430., 64.), tip, TEXT);
+            readout(ui, rect(p.x, p.y, 430., 158.), "wide retry", || {
+                format!("{title}. {body} {tip}")
+            });
+            let open = rect(p.x, p.y + 166., 194., 40.);
+            if button(ui, open, "Open solve settings", Some(MINT)) {
+                self.limits.open(self.setup.limits);
+            }
+            return;
+        }
         let tip = if !self.parents.is_empty() && matches!(self.state, State::Failed(_)) {
             "Adjust bet sizes or solve settings here, or go back to the previous street to try a different card. Your earlier solution is still available."
         } else if matches!(self.state, State::Failed(_)) && self.setup.limits.compact.is_some() {
