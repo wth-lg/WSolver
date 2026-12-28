@@ -1,5 +1,7 @@
+mod evaluate;
 mod prizes;
 mod sweep;
+pub use evaluate::Evaluation;
 pub use prizes::PrizeReport;
 
 use super::{Branch, Grouped, Index, Key, MAX_SEATS, MAX_WORK, Node, Plan, STACK, group::Groups};
@@ -30,10 +32,10 @@ pub struct Hand<'a> {
     /// Can round to zero for subnormal weights. Use action_ev to check availability.
     pub counterfactual_reach: f64,
     pub strategy: &'a [f64],
-    /// Conditional net value in the report's units taking each action then resuming average play.
+    /// Net value in the report's units after each action and then the reported policy.
     /// None without counterfactual mass, even if the strategy exists.
     pub action_ev: Option<&'a [f64]>,
-    /// Zero-based action against average opponents with optimal continuation.
+    /// Zero-based best response with optimal continuation against the reported opponents.
     /// First maximizing action on ties. None without counterfactual mass.
     pub best_response: Option<usize>,
 }
@@ -48,19 +50,25 @@ impl Hand<'_> {
 impl Report {
     /// Look up a [super::Row::index] from the plan used for this solve.
     pub fn row(&self, index: usize) -> Option<Hand<'_>> {
-        let m = self.rows.get(index)?;
-        let end = self
-            .rows
-            .get(index + 1)
-            .map_or(self.strategy.len(), |r| r.first);
-        Some(Hand {
-            own_reach: m.own,
-            counterfactual_reach: m.mass / SCALE,
-            strategy: &self.strategy[m.first..end],
-            action_ev: (m.mass > 0.).then(|| &self.values[m.first..end]),
-            best_response: (m.mass > 0.).then_some(m.best),
-        })
+        hand(index, &self.rows, &self.strategy, &self.values)
     }
+}
+
+fn hand<'a>(
+    index: usize,
+    rows: &[Metric],
+    strategy: &'a [f64],
+    values: &'a [f64],
+) -> Option<Hand<'a>> {
+    let m = rows.get(index)?;
+    let end = rows.get(index + 1).map_or(strategy.len(), |r| r.first);
+    Some(Hand {
+        own_reach: m.own,
+        counterfactual_reach: m.mass / SCALE,
+        strategy: &strategy[m.first..end],
+        action_ev: (m.mass > 0.).then(|| &values[m.first..end]),
+        best_response: (m.mass > 0.).then_some(m.best),
+    })
 }
 
 // Exact common power of two gives tiny chance weights headroom through
@@ -168,7 +176,17 @@ struct Payoffs<'a> {
     unit: f64,
 }
 
-impl Payoffs<'_> {
+impl<'a> Payoffs<'a> {
+    fn cash(plan: &'a Plan<'a>, groups: Option<&'a Groups>) -> Self {
+        Self {
+            plan,
+            groups,
+            prizes: &[],
+            stride: plan.tree.stacks.len(),
+            unit: 1.,
+        }
+    }
+
     fn worlds(&self) -> usize {
         self.groups
             .map_or(self.plan.scenarios.len(), |g| g.worlds.len())
@@ -182,6 +200,12 @@ impl Payoffs<'_> {
                 .map_or(raw, |g| g.indexes[b.slot].as_ref().unwrap()),
         )
     }
+}
+
+struct Budget {
+    threads: usize,
+    max_memory_mb: usize,
+    sweeps: u128,
 }
 
 impl Plan<'_> {
@@ -234,25 +258,15 @@ impl Plan<'_> {
         let Some(schedule) = self.prepare(limits, 0, 0, groups.as_deref_mut(), cancel)? else {
             return Ok(None);
         };
-        schedule.train(
-            Payoffs {
-                plan: self,
-                groups: groups.as_deref(),
-                prizes: &[],
-                stride: self.tree.stacks.len(),
-                unit: 1.,
-            },
-            limits,
-            cancel,
-        )
+        schedule.train(Payoffs::cash(self, groups.as_deref()), limits, cancel)
     }
 
     fn prepare(
         &self,
         options: Limits,
-        mut extra_work: u128,
-        mut extra_bytes: u128,
-        mut groups: Option<&mut Groups>,
+        extra_work: u128,
+        extra_bytes: u128,
+        groups: Option<&mut Groups>,
         cancel: &AtomicBool,
     ) -> Result<Option<Schedule>, String> {
         if cancel.load(Ordering::Relaxed) {
@@ -268,21 +282,50 @@ impl Plan<'_> {
                     .into(),
             );
         }
+        let t = options.max_iterations as u128;
+        let sweeps = if self.stats.rows == 0 {
+            1
+        } else if options.target.is_some() {
+            t + t.div_ceil(32)
+        } else {
+            t + 1
+        };
+        self.schedule(
+            Budget {
+                threads: options.threads,
+                max_memory_mb: options.max_memory_mb,
+                sweeps,
+            },
+            extra_work,
+            extra_bytes,
+            groups,
+            cancel,
+        )
+    }
+
+    fn schedule(
+        &self,
+        budget: Budget,
+        mut extra_work: u128,
+        mut extra_bytes: u128,
+        mut groups: Option<&mut Groups>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Schedule>, String> {
         // Tree <= 2^18 nodes, <= 2^20 worlds, <= 9 seats and <= 7 actions.
         // Keep products wide until the budget guarantees they fit usize.
         let seats = self.tree.root().committed().len();
-        let workers = options.threads.min(seats);
+        let workers = budget.threads.min(seats);
         let nodes = self.nodes.len() as u128;
         let check = |work: u128, bytes: u128| {
             if work > MAX_WORK {
                 return Err(format!(
-                    "{work} work units exceed {MAX_WORK}. Reduce iterations, tree or scenarios."
+                    "{work} work units exceed {MAX_WORK}. Reduce the tree, scenarios or requested sweeps."
                 ));
             }
 
-            if bytes > (options.max_memory_mb as u128) << 20 {
+            if bytes > (budget.max_memory_mb as u128) << 20 {
                 return Err(format!(
-                    "Training needs at least {bytes} bytes. Reduce the tree or scenarios, or increase the memory budget."
+                    "The workspace needs at least {bytes} bytes. Reduce the tree or scenarios, or increase the memory budget."
                 ));
             }
             Ok(())
@@ -297,16 +340,8 @@ impl Plan<'_> {
             extra_work += g.stats.work_units;
             extra_bytes += g.stats.solve_bytes as u128;
         }
-        let t = options.max_iterations as u128;
-        let sweeps = if self.stats.rows == 0 {
-            1
-        } else if options.target.is_some() {
-            t + t.div_ceil(32)
-        } else {
-            t + 1
-        };
-        let work =
-            extra_work + (nodes * worlds * seats as u128 + self.stats.cells as u128) * sweeps;
+        let work = extra_work
+            + (nodes * worlds * seats as u128 + self.stats.cells as u128) * budget.sweeps;
         let steps = 2 * nodes - 1;
         let fixed = extra_bytes
             + steps * size_of::<Step>() as u128
@@ -342,35 +377,47 @@ impl Schedule {
         options: Limits,
         cancel: &AtomicBool,
     ) -> Result<Option<Report>, String> {
-        let workers = options.threads.min(payoffs.plan.tree.stacks.len());
+        self.with_jobs(&payoffs, options.threads, |jobs, buffers| {
+            self.run(&payoffs, options, jobs, buffers, cancel)
+        })
+    }
+
+    fn with_jobs<T: Send>(
+        &self,
+        payoffs: &Payoffs,
+        threads: usize,
+        run: impl FnOnce(Vec<Job>, Vec<Vec<Flow>>) -> Option<T> + Send,
+    ) -> Result<Option<T>, String> {
+        let seats = payoffs.plan.tree.stacks.len();
+        let workers = threads.min(seats);
         let scratch = payoffs.worlds() * self.slots;
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(workers)
             .stack_size(STACK)
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(pool.install(|| self.run(&payoffs, options, workers, scratch, cancel)))
+        Ok(pool.install(|| {
+            let jobs: Vec<_> = (0..seats)
+                .map(|seat| Job {
+                    seat,
+                    cells: vec![Cell::default(); self.cells[seat]],
+                    rows: vec![Metric::default(); self.rows[seat]],
+                    value: Seat::default(),
+                })
+                .collect();
+            run(jobs, vec![vec![Flow::default(); scratch]; workers])
+        }))
     }
 
     fn run(
         &self,
         payoffs: &Payoffs,
         options: Limits,
-        workers: usize,
-        scratch: usize,
+        mut jobs: Vec<Job>,
+        mut buffers: Vec<Vec<Flow>>,
         cancel: &AtomicBool,
     ) -> Option<Report> {
         let plan = payoffs.plan;
-        let seats = plan.tree.root().committed().len();
-        let mut jobs: Vec<_> = (0..seats)
-            .map(|seat| Job {
-                seat,
-                cells: vec![Cell::default(); self.cells[seat]],
-                rows: vec![Metric::default(); self.rows[seat]],
-                value: Seat::default(),
-            })
-            .collect();
-        let mut buffers = vec![vec![Flow::default(); scratch]; workers];
         let mut policy = vec![0.; plan.stats.cells];
         let mut iterations = 0;
         loop {
@@ -391,8 +438,7 @@ impl Schedule {
                 }
             }
             self.sweep(payoffs, &mut jobs, &mut policy, &mut buffers, None, cancel)?;
-            let mean_gain =
-                jobs.iter().map(|j| j.value.gain).sum::<f64>() / seats as f64 * payoffs.unit;
+            let mean_gain = mean(&jobs, payoffs.unit);
             let stopped = if iterations == 0 {
                 Stop::Terminal
             } else if options.target.is_some_and(|target| mean_gain <= target) {
@@ -402,43 +448,66 @@ impl Schedule {
             } else {
                 continue;
             };
-            let mut report = Report {
+            let result = self.finish(payoffs, &jobs, policy, mean_gain, cancel)?;
+            return Some(Report {
                 iterations,
                 stopped,
                 mean_gain,
-                seats: jobs
-                    .iter()
-                    .map(|j| Seat {
-                        ev: j.value.ev * payoffs.unit,
-                        best_response_ev: j.value.best_response_ev * payoffs.unit,
-                        gain: j.value.gain * payoffs.unit,
-                    })
-                    .collect(),
-                strategy: policy,
-                values: vec![0.; plan.stats.cells],
-                rows: vec![Metric::default(); plan.stats.rows],
-            };
-            for &step in &self.steps {
-                if cancel.load(Ordering::Relaxed) {
-                    return None;
-                }
-                if let Step::Back {
-                    node, row, cell, ..
-                } = step
-                {
-                    let (b, index) = plan.branch(node).unwrap();
-                    let job = &jobs[b.slot / 4];
-                    let n = index.starts.len();
-                    report.rows[b.row..b.row + n].copy_from_slice(&job.rows[row..row + n]);
-                    for (v, c) in report.values[b.cell..b.cell + n * b.width]
-                        .iter_mut()
-                        .zip(&job.cells[cell..])
-                    {
-                        *v = c.value * payoffs.unit;
-                    }
-                }
-            }
-            return (!cancel.load(Ordering::Relaxed)).then_some(report);
+                seats: result.seats,
+                strategy: result.strategy,
+                values: result.values,
+                rows: result.rows,
+            });
         }
     }
+
+    fn finish(
+        &self,
+        payoffs: &Payoffs,
+        jobs: &[Job],
+        policy: Vec<f64>,
+        mean_gain: f64,
+        cancel: &AtomicBool,
+    ) -> Option<Evaluation> {
+        let plan = payoffs.plan;
+        let mut report = Evaluation {
+            mean_gain,
+            seats: jobs
+                .iter()
+                .map(|j| Seat {
+                    ev: j.value.ev * payoffs.unit,
+                    best_response_ev: j.value.best_response_ev * payoffs.unit,
+                    gain: j.value.gain * payoffs.unit,
+                })
+                .collect(),
+            strategy: policy,
+            values: vec![0.; plan.stats.cells],
+            rows: vec![Metric::default(); plan.stats.rows],
+        };
+        for &step in &self.steps {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Step::Back {
+                node, row, cell, ..
+            } = step
+            {
+                let (b, index) = plan.branch(node).unwrap();
+                let job = &jobs[b.slot / 4];
+                let n = index.starts.len();
+                report.rows[b.row..b.row + n].copy_from_slice(&job.rows[row..row + n]);
+                for (v, c) in report.values[b.cell..b.cell + n * b.width]
+                    .iter_mut()
+                    .zip(&job.cells[cell..])
+                {
+                    *v = c.value * payoffs.unit;
+                }
+            }
+        }
+        (!cancel.load(Ordering::Relaxed)).then_some(report)
+    }
+}
+
+fn mean(jobs: &[Job], unit: f64) -> f64 {
+    jobs.iter().map(|j| j.value.gain).sum::<f64>() / jobs.len() as f64 * unit
 }
