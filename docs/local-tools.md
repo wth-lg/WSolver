@@ -829,6 +829,24 @@ pot minus the opponent’s best response. The high end is your best
 response. Overlap or a missed target can leave the result undecided.
 Try the [Rust example](#try-the-compact-trainer-and-suit-maps) for the figures.
 
+### Test an extra size
+
+Under **Tools → Solver lab → Compare sizes**, choose **Test an extra size**,
+then **Load 6 bb example → Run test**. The second player can already bet
+6 bb after a check. A adds a 12 bb bet. B adds a 13 bb bet. Each game
+keeps the 6 bb bet. Both players can change how they play from the
+start of the river.
+
+At the example’s **0.05%** pot target, B leads A by **0.05881 to 0.08381 bb**.
+This is the estimated value of having the extra option in one game
+versus the other. It says nothing about which size to take with every hand.
+Set the gap target to **0.6%** and run again. The comparison now spans
+−0.08297 to +0.19154 bb. Either option could lead at that precision.
+
+Choose **View B → Use in single solve** to inspect the new menu on
+its own. **Restore** returns to the comparison. If two requests
+produce the same legal bets, they share one solve.
+
 ## Simplify sizes
 
 Can you drop a bet and give up at most 0.1 big blinds (bb) on average?
@@ -1133,6 +1151,23 @@ If the Native estimate fits, review the memory limit and choose
 **Solve with Native**. This starts a fresh river solve with the reached
 ranges, 10 bb in the pot and 15 bb behind. **Back to turn** restores
 the original line. Selecting a card alone starts no solve.
+
+### Compare blockers
+
+1. From **Home → Ready cash**, choose **Limped pot → After the turn →
+   Open in Study**. Open **Compare ranges → Hands & blockers → Compare blockers**.
+2. Keep **Bet 3 bb**. Enter `9d4s` for A and `9h4s` for B. The board and
+   every saved strategy stay fixed. Your two cards change which hands
+   the other player can hold.
+3. With the diamond the other player bets **19.27%** of the time.
+   With the heart the frequency rises to **19.50%**. The difference
+   is **+0.23 percentage points**. Choose **One pair** to see how often
+   those hands remain and how often they bet.
+
+High cards contribute +0.39 points to the change. One pair contributes
+−0.12 points. Other groups account for the rest. Choose **Swap** to
+reverse the comparison or **Check** to study the other action.
+A card already on the board cannot be in either hand.
 
 ## Compare cards
 
@@ -2216,8 +2251,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.32 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.33 elsewhere and use the original app to
+resume 0.33 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.34 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2846,6 +2881,24 @@ deals under this strategy. Always calling here gains about 0.011 bb
 over the current mix each time you face this choice. **Whole game mean
 gain** averages both players’ possible improvements across all deals.
 It can be tiny while an individual decision still matters.
+
+## Button and blinds
+
+Open **Tools → Table → Button & blinds** or use **Command K**. Choose
+one of the last three seats and **Train all three seats**. Every seat
+starts with 100 bb and the first three players always fold. The trainer
+shares strategies across similar flops and checks down the turn and river.
+
+- **All 14 spots** lists every preflop decision. Move rows with arrows
+  continue to the next player. **Step back** returns to the previous choice.
+- **Try 6 hands** deals a short practice round after fitting a second
+  strategy. Review the chart behind any answer or retry missed hands.
+- **Check strategy** measures one player's change on new deals against
+  the other two players' original strategies.
+
+[Walk through ace-king in the big blind](button-and-blinds.md) for
+the numbers, training limits and Rust recipe. A small gain in this
+three-player game cannot certify an equilibrium.
 
 ## Play a preflop table
 
