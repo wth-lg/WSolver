@@ -1,5 +1,6 @@
 pub(super) mod lesson;
 mod preflop;
+mod progress;
 mod report;
 mod solve;
 mod streets;
@@ -61,6 +62,7 @@ pub(super) struct Omaha {
     draft: Draft,
     screen: Screen,
     job: Option<Job<Game>>,
+    run: progress::Run,
     streets: streets::Panel,
 }
 
@@ -80,13 +82,18 @@ impl Draft {
         let half = (r.width() - 10.) / 2.;
         let col = x + half + 10.;
         let extra = (r.height() - 524.).clamp(0., 160.) / 10.;
-        for (at, title, example) in [
-            (x, "Pot bluff", Example::Bluff),
-            (col, "Capped bets", Example::Capped),
-        ] {
+        let w = (r.width() - 12.) / 3.;
+        for (i, (title, example)) in [
+            ("Pot bluff", Example::Bluff),
+            ("Capped bets", Example::Capped),
+            ("All hands", Example::Full),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if button(
                 ui,
-                rect(at, r.top(), half, 32.),
+                rect(x + i as f32 * (w + 6.), r.top(), w, 32.),
                 title,
                 (self.example == Some(example)).then_some(BLUE),
             ) {
@@ -100,6 +107,9 @@ impl Draft {
         let mut field = |area: Rect, name: &str, text: &mut String, multi: bool| {
             label(ui, area.min - vec2(0., 12.), name, 13., MUTED);
             changed |= fields::input(ui, area, name, text, multi);
+            let spoken = name.split("  ·").next().unwrap_or(name);
+            ui.ctx()
+                .accesskit_node_builder(ui.make_persistent_id(name), |node| node.set_label(spoken));
             let max = if multi { fields::INLINE_BYTES } else { 48 };
             if text.len() > max {
                 *text = String::new();
@@ -162,7 +172,7 @@ impl Draft {
         label(
             ui,
             pos2(x, r.bottom() - 62.),
-            "No raises or rake  ·  200M pair-size visits",
+            format!("{}  ·  No raises or rake", self.method_label()),
             13.,
             MUTED,
         );
@@ -187,7 +197,11 @@ impl Draft {
 impl Omaha {
     fn start(&mut self, ctx: Context) {
         let draft = self.draft.clone();
-        match Job::spawn(ctx, move |_| draft.solve()) {
+        self.run = progress::Run::default();
+        let meter = self.run.meter.clone();
+        match Job::spawn(ctx, move |cancel| {
+            draft.solve(cancel, |p| meter.lock().unwrap().record(p))
+        }) {
             Ok(job) => {
                 self.job = Some(job);
                 self.screen = Screen::Running;
@@ -221,17 +235,28 @@ impl Omaha {
         panel(ui, form);
         let inner = form.shrink(14.);
         if let Some(state) = self.draft.edit(ui, inner) {
+            if let Some(job) = &self.job {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
             self.screen = state;
         }
         let run = inner.with_min_y(inner.bottom() - 42.);
-        if self.job.is_some() {
-            let text = if matches!(self.screen, Screen::Running) {
-                "Solving…"
+        if let Some(job) = &self.job {
+            if matches!(self.screen, Screen::Running) {
+                if button(ui, run, "Cancel solve", Some(CORAL)) {
+                    job.cancel.store(true, Ordering::Relaxed);
+                    self.screen = Screen::Edited;
+                    ui.ctx().request_discard("Stop Omaha solve");
+                }
             } else {
-                "Finishing previous solve…"
-            };
-            ui.painter()
-                .text(run.center(), Align2::CENTER_CENTER, text, bold(15.), MINT);
+                ui.painter().text(
+                    run.center(),
+                    Align2::CENTER_CENTER,
+                    "Stopping…",
+                    bold(15.),
+                    MUTED,
+                );
+            }
         } else if matches!(self.screen, Screen::Example)
             || button(ui, run, "Solve river", Some(MINT))
         {
@@ -248,11 +273,7 @@ impl Omaha {
                 TEXT,
             ),
             Screen::Error(e) => ("Check your setup", e.as_str(), CORAL),
-            _ => (
-                "Solving the river…",
-                "The solver checks both players’ best replies every 32 rounds and at the round limit.",
-                MINT,
-            ),
+            Screen::Running | Screen::Example => return self.run.show(ui, desk, &self.draft),
         };
         panel(ui, desk);
         let r = desk.shrink(26.);
@@ -264,9 +285,9 @@ impl Omaha {
             TEXT,
         );
         for (i,(name,hint)) in [
-            ("Four cards per hand","Separate hands with commas. QhQdJh3s:0.5 gives that hand half weight. The best five must use exactly two private cards and three board cards."),
+            ("Four cards per hand","Use * for every hand, AcAd* for hands containing both aces, or a list like QhQdJh3s:0.5,AsKsQcJc. The first hand has half weight."),
             ("Opening bets","Enter up to three percentages, such as 33,75,100. Bets cannot exceed the pot or the effective stack. With IP only, OOP checks first."),
-            ("Work budget","Up to 1,024 hands per seat after board removal and 65,536 candidate pairs. A visit counts one pair and one bet size for a seat. Use fewer hands, sizes or rounds to reduce work."),
+            ("Work budget","All hands covers 178,365 holdings per seat. Start with 128 rounds. Fewer bet sizes leave more time for refining each decision."),
         ].into_iter().enumerate(){
             let y=r.top()+160.+i as f32*105.;
             heading(ui,pos2(r.left(),y),name,16.,MINT);
