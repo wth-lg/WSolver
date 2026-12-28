@@ -1,0 +1,520 @@
+//! Page indices are presentation only. Each row points back to the frozen replay.
+use super::*;
+use history::{
+    analysis::WagerIssue,
+    batch::patterns::{Group, Missing, Patterns, RESPONSES, Rank, position},
+};
+
+const PAGE: usize = 5;
+
+pub(super) struct Page {
+    scope: Id,
+    data: Patterns,
+    rank: Rank,
+    order: Vec<usize>,
+    start: usize,
+    detail: Option<usize>,
+    member: usize,
+}
+
+impl Queue {
+    pub(super) fn pattern_button(&mut self, ui: &Ui, r: Rect, records: &[Record]) -> bool {
+        if !button(ui, r, "Decision patterns", Some(BLUE)) || repeating(ui) {
+            return false;
+        }
+        let data = Patterns::collect(records, &self.requests, self.report.as_ref());
+        self.patterns = Some(Box::new(Page {
+            scope: ui.scope_id(),
+            order: data.order(Rank::Frequency),
+            data,
+            rank: Rank::Frequency,
+            start: 0,
+            detail: None,
+            member: 0,
+        }));
+        self.focus = Some(ui.make_persistent_id("Most frequent"));
+        true
+    }
+
+    pub(super) fn back_from_patterns(&mut self) -> bool {
+        let Some(page) = &mut self.patterns else {
+            return false;
+        };
+        self.focus = Some(if let Some(i) = page.detail.take() {
+            page.scope.with(("pattern", i))
+        } else {
+            let opener = page.scope.with("Decision patterns");
+            self.patterns = None;
+            opener
+        });
+        true
+    }
+
+    pub(super) fn pattern_page(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        records: &[Record],
+        filter: &filter::Filter,
+    ) -> Option<Jump> {
+        let page = self.patterns.as_mut()?;
+        let p = r.min;
+        let back = if page.detail.is_some() {
+            "Back to patterns"
+        } else if matches!(self.view, breakdown::View::All) {
+            "Back to session"
+        } else {
+            "Breakdown"
+        };
+        if button(ui, rect(p.x + 647., p.y, 153., 34.), back, None) && !repeating(ui) {
+            self.back_from_patterns();
+            return None;
+        }
+        let Some(i) = page.detail else {
+            if let Some(i) = page.overview(ui, r, records, &mut self.focus) {
+                page.detail = Some(i);
+                page.member = 0;
+                self.focus = Some(ui.make_persistent_id("Back to patterns"));
+            }
+            return None;
+        };
+        let group = &page.data.groups[i];
+        if let Some(report) = &self.report
+            && !group.graded.is_empty()
+            && button(
+                ui,
+                rect(p.x + 493., p.y, 144., 34.),
+                "Retry graded",
+                Some(MINT),
+            )
+            && !repeating(ui)
+        {
+            self.retry = retry::Drill::new(report, Some(&group.graded));
+            self.focus = Some(ui.make_persistent_id("Retry graded"));
+            return None;
+        }
+        let row = detail(
+            ui,
+            r,
+            group,
+            &mut page.member,
+            records,
+            filter,
+            &mut self.focus,
+        )?;
+        let choice = &group.rows[row];
+        self.focus = Some(ui.make_persistent_id(("member", row)));
+        Some(match choice.request {
+            Some(item) => Jump::Request(item),
+            None => Jump::Replay(
+                choice.hand,
+                Cursor {
+                    street: group.street as usize,
+                    action: choice.action,
+                },
+            ),
+        })
+    }
+}
+
+fn cash(cents: i64) -> String {
+    format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+fn title(g: &Group, full: bool) -> String {
+    let pos = match g.position {
+        (1, 2) if full => "Out of position".into(),
+        (2, 2) if full => "In position".into(),
+        (1, 2) => "OOP".into(),
+        (2, 2) => "IP".into(),
+        (seat, n) => format!("Seat order {seat}/{n}"),
+    };
+    let price = if g.price == 0 {
+        "Free to check".into()
+    } else {
+        format!("{} to call", cash(g.price))
+    };
+    format!("{:?} · {pos} · {price}", g.street)
+}
+
+fn hand(record: &Record) -> &Hand {
+    let Outcome::Replayed { hand } = &record.outcome else {
+        unreachable!("replayed choice")
+    };
+    hand
+}
+
+fn line(g: &Group, records: &[Record], full: bool) -> String {
+    let choice = &g.rows[0];
+    let hand = hand(&records[choice.hand]);
+    let mut parts = Vec::new();
+    for frame in &hand.streets[1..=g.street as usize] {
+        let current = frame.street == g.street;
+        if !full && !current {
+            continue;
+        }
+        let actions = if current {
+            &frame.actions[..choice.action]
+        } else {
+            &frame.actions[..]
+        };
+        let mut steps = Vec::new();
+        for a in actions {
+            let who = if Some(a.seat) == hand.hero {
+                "You".into()
+            } else {
+                match position(hand, frame.street, a.seat) {
+                    (_, 2) => "They".into(),
+                    (order, _) => format!("P{order}"),
+                }
+            };
+            let action = replay::describe_in(a, cash).to_lowercase();
+            steps.push(format!("{who} {action}"));
+        }
+        if steps.is_empty() {
+            steps.push("First to act".into());
+        }
+        let text = steps.join("  /  ");
+        if !full {
+            return text;
+        }
+        parts.push(format!("{:?}   {text}", frame.street));
+    }
+    parts.join("\n")
+}
+
+fn pages(ui: &Ui, r: Rect, start: &mut usize, len: usize) -> bool {
+    if len <= PAGE {
+        return false;
+    }
+    let p = r.min;
+    let previous = *start;
+    if *start > 0 && button(ui, rect(p.x + 517., p.y + 505., 91., 34.), "Previous", None) {
+        *start -= PAGE;
+    }
+    if *start + PAGE < len && button(ui, rect(p.x + 716., p.y + 505., 84., 34.), "Next", None) {
+        *start += PAGE;
+    }
+    let number = format!("{} / {}", *start / PAGE + 1, len.div_ceil(PAGE));
+    right(ui, p + vec2(702., 522.), number, 14., TEXT);
+    *start != previous
+}
+
+impl Page {
+    fn overview(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        records: &[Record],
+        focus: &mut Option<Id>,
+    ) -> Option<usize> {
+        let p = r.min;
+        let data = &self.data;
+        heading(ui, p + vec2(0., 17.), "Decision patterns", 23., TEXT);
+        let hands = if data.graded_hands == 1 {
+            "hand"
+        } else {
+            "hands"
+        };
+        let unit = if data.grades == 1 {
+            "decision"
+        } else {
+            "decisions"
+        };
+        let counts = format!(
+            "{} seen   ·   {} graded {unit} from {} {hands}",
+            data.opportunities, data.grades, data.graded_hands
+        );
+        label(ui, p + vec2(222., 18.), &counts, 16., MINT);
+        let scope = "All loaded hands, regardless of filters or queue. Match the postflop line, position, big blind and price in USD.";
+        let excluded = format!(
+            "Excluded   ·   Replay errors {}   ·   Repeat hands {}   ·   Unknown hero {}   ·   Missing price {}",
+            data.errors, data.repeats, data.unknown_hero, data.missing_price
+        );
+        label(ui, p + vec2(0., 55.), scope, 14., TEXT);
+        label(ui, p + vec2(0., 78.), &excluded, 14., MUTED);
+        readout(ui, rect(p.x, p.y, 635., 88.), "coverage", || {
+            format!("Decision patterns. {counts}. {scope} {excluded}")
+        });
+        label(ui, p + vec2(0., 121.), "Rank by", 15., MUTED);
+        for (i, (rank, name)) in [
+            (Rank::Frequency, "Most frequent"),
+            (Rank::Total, "Total loss"),
+            (Rank::Mean, "Mean per grade"),
+            (Rank::Largest, "Largest loss"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if button(
+                ui,
+                rect(p.x + 92. + i as f32 * 179., p.y + 103., 169., 35.),
+                name,
+                (self.rank == rank).then_some(MINT),
+            ) && rank != self.rank
+            {
+                self.rank = rank;
+                self.order = data.order(rank);
+                self.start = 0;
+            }
+        }
+        label(ui, p + vec2(12., 162.), "Postflop opportunity", 14., MUTED);
+        for (x, name) in [
+            (352., "Seen"),
+            (424., "Graded"),
+            (520., "Total bb"),
+            (606., "Mean bb"),
+            (700., "Max bb"),
+        ] {
+            right(ui, p + vec2(x, 162.), name, 14., MUTED);
+        }
+        if self.order.is_empty() {
+            heading(
+                ui,
+                r.center() - vec2(225., 0.),
+                "No known postflop decisions for Hero",
+                19.,
+                TEXT,
+            );
+        }
+        for (slot, &i) in self.order[self.start..].iter().take(PAGE).enumerate() {
+            let g = &data.groups[i];
+            let tile = rect(p.x, p.y + 181. + slot as f32 * 58., 800., 54.);
+            ui.painter().rect_filled(tile, 7, WELL);
+            let at = |x| tile.min + vec2(x, 27.);
+            let name = title(g, false);
+            fit(
+                ui,
+                rect(tile.left() + 12., tile.top() + 3., 285., 24.),
+                &name,
+                16.,
+                TEXT,
+            );
+            let prefix = format!("Line {} · {}", i + 1, line(g, records, false));
+            fit(
+                ui,
+                rect(tile.left() + 12., tile.top() + 26., 285., 23.),
+                &prefix,
+                14.,
+                MUTED,
+            );
+            let n = g.rows.len();
+            let graded = g.graded.len();
+            right(ui, at(424.), format!("{graded}/{n}"), 15., TEXT);
+            let values = [Rank::Frequency, Rank::Total, Rank::Mean, Rank::Largest].map(|rank| {
+                let value = match g.value(rank) {
+                    None => "—".into(),
+                    Some(_) if rank == Rank::Frequency => n.to_string(),
+                    Some(v) => panel::amount(v),
+                };
+                (value, if rank == self.rank { MINT } else { TEXT })
+            });
+            for (x, (value, color)) in [352., 520., 606., 700.].into_iter().zip(&values) {
+                right(ui, at(x), value, 15., *color);
+            }
+            let area = rect(tile.left() + 718., tile.top() + 10., 72., 34.);
+            let b = keyed_button(ui, area, "Details", None, ("pattern", i));
+            b.widget_info(|| {
+                let stats = if graded == 0 {
+                    "No grades".into()
+                } else {
+                    format!(
+                        "EV loss in big blinds. Total {}, mean {}, largest {}",
+                        values[1].0, values[2].0, values[3].0
+                    )
+                };
+                let description =
+                    format!("Details. {name}. {prefix}. {graded} of {n} graded. {stats}");
+                WidgetInfo::labeled(Role::Button, true, description)
+            });
+            if b.clicked() && !repeating(ui) {
+                return Some(i);
+            }
+        }
+        label(
+            ui,
+            p + vec2(0., 490.),
+            "EV loss in big blinds (bb) uses grades that met target. A dash means no grade. Ranks use unrounded values.",
+            14.,
+            TEXT,
+        );
+        label(
+            ui,
+            p + vec2(0., 522.),
+            "Mean per grade excludes missing values. Small samples can mislead.",
+            14.,
+            MUTED,
+        );
+        if pages(ui, r, &mut self.start, self.order.len()) {
+            *focus = Some(ui.make_persistent_id(("pattern", self.order[self.start])));
+        }
+        None
+    }
+}
+
+fn reason(missing: &Missing) -> &'static str {
+    match missing {
+        Missing::Omitted(r) => selection::omission(*r),
+        Missing::Wager(WagerIssue::OverStack) => "Over effective stack",
+        Missing::Wager(WagerIssue::Precision) => "Solver precision limit",
+        Missing::Wager(WagerIssue::Raises) => "Too many raises",
+        Missing::Other(message) => message,
+    }
+}
+
+fn detail(
+    ui: &mut Ui,
+    r: Rect,
+    g: &Group,
+    start: &mut usize,
+    records: &[Record],
+    filter: &filter::Filter,
+    focus: &mut Option<Id>,
+) -> Option<usize> {
+    let p = r.min;
+    let name = format!("{}   ·   BB {}", title(g, true), cash(g.blind));
+    fit(ui, rect(p.x, p.y, 486., 34.), &name, 20., TEXT);
+    let area = rect(p.x, p.y + 41., 800., 68.);
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
+    inner.shrink_clip_rect(area);
+    ScrollArea::vertical()
+        .id_salt((
+            "public line",
+            g.rows[0].hand,
+            g.street as u8,
+            g.rows[0].action,
+        ))
+        .show(&mut inner, |ui| {
+            ui.add(Label::new(RichText::new(line(g, records, true)).size(14.).color(MUTED)).wrap());
+        });
+    let n = g.rows.len();
+    let responses = RESPONSES
+        .into_iter()
+        .zip(g.responses)
+        .filter(|(_, count)| *count > 0)
+        .map(|(action, count)| format!("{action} {count}/{n}"))
+        .collect::<Vec<_>>()
+        .join("    ·    ");
+    let g_count = g.graded.len();
+    let hands = if g_count == 1 { "hand" } else { "hands" };
+    let coverage = format!("Graded {g_count} of {n}   ·   {g_count} graded {hands}");
+    let observed = format!("Recorded    {responses}");
+    label(ui, p + vec2(0., 127.), &observed, 16., TEXT);
+    right(ui, p + vec2(800., 127.), &coverage, 15., MINT);
+    readout(ui, rect(p.x, p.y + 110., 800., 36.), "observed", || {
+        format!("{observed}. {coverage}")
+    });
+    label(ui, p + vec2(10., 164.), "Source hand", 14., MUTED);
+    label(ui, p + vec2(204., 164.), "Your move", 14., MUTED);
+    label(
+        ui,
+        p + vec2(425., 164.),
+        "EV loss or why ungraded",
+        14.,
+        MUTED,
+    );
+    for (slot, i) in (*start..n).take(PAGE).enumerate() {
+        let choice = &g.rows[i];
+        let record = &records[choice.hand];
+        let source = hand(record);
+        let a = &source.streets[g.street as usize].actions[choice.action];
+        let role = if a.seat == source.button {
+            " · BTN"
+        } else {
+            match source.streets[0]
+                .actions
+                .iter()
+                .find(|x| x.seat == a.seat)
+                .map(|x| &x.kind)
+            {
+                Some(history::Kind::SmallBlind) => " · SB",
+                Some(history::Kind::BigBlind) => " · BB",
+                _ => "",
+            }
+        };
+        let id = hand_id(record);
+        let action = replay::describe_in(a, cash);
+        let (status, color) = match &choice.result {
+            Ok(value) => (panel::loss(*value), MINT),
+            Err(missing) => (reason(missing).to_owned(), GOLD),
+        };
+        let tile = rect(p.x, p.y + 181. + slot as f32 * 54., 800., 50.);
+        ui.painter().rect_filled(tile, 7, WELL);
+        let at = |x, y| tile.min + vec2(x, y);
+        label(ui, at(10., 15.), format!("{id}{role}"), 15., TEXT);
+        label(
+            ui,
+            at(10., 35.),
+            format!("Record {} · Step {}", choice.hand + 1, choice.action + 1),
+            13.,
+            MUTED,
+        );
+        fit(
+            ui,
+            rect(tile.left() + 204., tile.top() + 4., 207., 42.),
+            &action,
+            15.,
+            TEXT,
+        );
+        fit(
+            ui,
+            rect(tile.left() + 425., tile.top() + 4., 268., 42.),
+            &status,
+            15.,
+            color,
+        );
+        let show = if choice.request.is_some() {
+            "Inspect"
+        } else {
+            "Replay"
+        };
+        let b = keyed_button(
+            ui,
+            rect(tile.left() + 704., tile.top() + 8., 86., 34.),
+            show,
+            None,
+            ("member", i),
+        );
+        b.widget_info(|| {
+            WidgetInfo::labeled(
+                Role::Button,
+                true,
+                format!("{show} {id}. {action}. {status}"),
+            )
+        });
+        if b.clicked() && !repeating(ui) {
+            return Some(i);
+        }
+    }
+    label(
+        ui,
+        p + vec2(0., 469.),
+        if g.rows.iter().any(|r| r.request.is_some()) {
+            "Inspect shows the saved ranges for each item. Grades use half-pot and recorded sizes, with no rake."
+        } else {
+            "Replay opens the recorded step. Queue a supported heads-up decision in Review to get a grade."
+        },
+        14.,
+        TEXT,
+    );
+    label(
+        ui,
+        p + vec2(0., 493.),
+        "Loss includes modeled later play. Adding losses across decisions does not measure cash lost.",
+        14.,
+        MUTED,
+    );
+    if filter.active() {
+        label(
+            ui,
+            p + vec2(0., 522.),
+            "Opening a hand outside your filter clears the filter.",
+            14.,
+            GOLD,
+        );
+    }
+    if pages(ui, r, start, n) {
+        *focus = Some(ui.make_persistent_id(("member", *start)));
+    }
+    None
+}

@@ -3,6 +3,7 @@
 mod breakdown;
 mod hand;
 mod panel;
+mod patterns;
 pub(super) mod retry;
 mod selection;
 
@@ -66,6 +67,11 @@ impl Drop for Job {
     }
 }
 
+enum Jump {
+    Request(usize),
+    Replay(usize, Cursor),
+}
+
 enum Preview {
     Matches(Box<selection::Preview>),
     Hand(Box<hand::Preview>),
@@ -81,6 +87,8 @@ pub(super) struct Queue {
     job: Option<Job>,
     report: Option<Report>,
     view: breakdown::View,
+    patterns: Option<Box<patterns::Page>>,
+    focus: Option<Id>,
     retry: Option<retry::Drill>,
     preview: Option<Preview>,
     error: Option<String>,
@@ -92,6 +100,7 @@ impl Queue {
         self.open
             && self.retry.is_none()
             && self.preview.is_none()
+            && self.patterns.is_none()
             && matches!(self.view, breakdown::View::All)
     }
 
@@ -134,6 +143,8 @@ impl Queue {
     pub fn invalidate(&mut self) {
         self.report = None;
         self.view = breakdown::View::All;
+        self.patterns = None;
+        self.focus = None;
         self.retry = None;
         self.error = None;
     }
@@ -286,13 +297,18 @@ impl Table {
                     )
                 }
             });
-        if let Some(i) = modal.inner {
-            let request = &q.requests[i];
-            let index = request.hand_index;
-            let decision = self.hands[index]
-                .review
-                .as_ref()
-                .and_then(|r| r.decisions.get(request.decision_index));
+        if let Some(jump) = modal.inner {
+            let (index, cursor, item) = match jump {
+                Jump::Request(i) => {
+                    let req = &q.requests[i];
+                    let d = self.hands[req.hand_index]
+                        .review
+                        .as_ref()
+                        .and_then(|r| r.decisions.get(req.decision_index));
+                    (req.hand_index, d.map(Cursor::at), Some(i))
+                }
+                Jump::Replay(index, cursor) => (index, Some(cursor), None),
+            };
             if self
                 .filter
                 .hits
@@ -304,15 +320,17 @@ impl Table {
             self.filter.reset_scroll = true;
             self.selected = index;
             self.reveal = false;
-            self.cursor = decision.map(Cursor::at).unwrap_or_default();
+            self.cursor = cursor.unwrap_or_default();
             let demo = self.source == Source::Examples
                 && index == example().hand_index
                 && self.cursor.street == Street::River as usize;
             self.grade.reset(demo);
-            if decision.is_some() {
-                self.grade.restore(&request.assumptions);
+            if let Some(i) = item
+                && cursor.is_some()
+            {
+                self.grade.restore(&q.requests[i].assumptions);
             }
-            q.inspected = Some(i);
+            q.inspected = item;
             q.open = false;
         } else if modal.should_close() && !q.busy() {
             if let Some(preview) = &mut q.preview {
@@ -324,7 +342,7 @@ impl Table {
                     q.preview = None;
                 }
             } else {
-                q.open = q.retry.take().is_some() || q.view.back();
+                q.open = q.retry.take().is_some() || q.back_from_patterns() || q.view.back();
             }
         }
     }
