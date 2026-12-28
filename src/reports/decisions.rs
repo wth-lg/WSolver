@@ -109,6 +109,8 @@ pub struct Report {
     pub reached_mass: f64,
     /// Part of reached_mass with usable EVs.
     pub ev_mass: f64,
+    /// Frequencies use reached_mass. EV uses only ev_mass. No mean if the
+    /// selected hands never reach this decision on a target-met card.
     pub mean: Option<Strategy>,
     /// Wall time including setup, callbacks, solving and extraction.
     pub seconds: f64,
@@ -121,7 +123,8 @@ pub struct Report {
 /// Set [Options::strategy] for child limits and the mask. Each child uses
 /// the parent's engine and Compact rule and sharing request. Locks end at
 /// the deal. Solves run serially with one worker pool at a time. Return false
-/// before a selected card to cancel the rest. Compact also polls `cancel`
+/// before a selected card to cancel the rest. Progress counts selected cards
+/// only, including earlier misses and failures. Compact also polls `cancel`
 /// during training. Native can only be interrupted between solves. Time limits
 /// are cooperative and setup or a final measurement can overrun them.
 pub fn compare(
@@ -272,6 +275,9 @@ impl Report {
             return Err("child player or action columns differ".into());
         }
         let index = node.index;
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(Status::Cancelled);
+        }
         if remaining() <= 0. {
             return Ok(Status::TimeLimit);
         }
@@ -285,6 +291,7 @@ impl Report {
             return Ok(Status::Cancelled);
         }
         let solved = match result {
+            // Compact has no Stop to return before the first measurement.
             Err(e) if e == "time limit reached before a complete measurement" => {
                 return Ok(Status::TimeLimit);
             }
