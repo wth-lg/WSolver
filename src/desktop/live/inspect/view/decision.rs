@@ -109,67 +109,29 @@ impl Inspector {
         };
         let mut next = None;
         let w = r.right() - x - 14.;
+        // Each EV/loss pair needs room for the complete basis button above it.
         let wide = w >= 740.;
-        let bases = [Basis::Measured, Basis::Improved];
-        let visible = bases.into_iter().filter(|&b| wide || self.basis == b);
+        let visible = Basis::BOTH.into_iter().filter(|&b| wide || self.basis == b);
         let actions = if wide { 0.48 } else { 0.64 } * w;
         let group = (w - actions) / if wide { 2. } else { 1. };
-        let columns = |i: usize| x + actions + group * i as f32;
+        let boundary = |i: usize| x + actions + group * i as f32;
         let guide = rect(x, top + 74., w, 62.);
         if prices.is_some() {
-            heading(
-                ui,
-                guide.min + vec2(0., 17.),
-                if wide {
-                    "Compare later play"
-                } else {
-                    "Later play"
-                },
-                16.,
-                TEXT,
-            );
-            let width = if wide { group } else { (w - 112.) / 2. };
-            for (i, basis) in bases.into_iter().enumerate() {
-                let b = rect(
-                    guide.right() - (2 - i) as f32 * width + 8.,
-                    guide.top(),
-                    width - 8.,
-                    34.,
-                );
-                let active = self.basis == basis;
-                let tab = keyed_button(
-                    ui,
-                    b,
-                    basis.name(),
-                    active.then_some(MINT),
-                    ("later play", i),
-                );
-                tab.widget_info(|| {
-                    WidgetInfo::selected(Role::RadioButton, true, active, basis.name())
-                });
-                if tab.clicked() && !active {
-                    next = Some(Move::Highlight(basis));
-                }
-            }
-            let why =
-                "Your opponent keeps the same mix. Only your later unlocked moves can change.";
-            let line = guide.with_min_y(guide.top() + 40.);
-            label(ui, line.left_center(), why, 14., MUTED);
-            readout(ui, line, "later play", || why.into());
+            next = self.basis.controls(ui, guide, wide, group);
         } else {
             let hint = match &self.prices {
                 Some(Load::Waiting(_)) => "Reading the live strategy… Cancel read stops this comparison only.".into(),
                 Some(Load::Done(Err(e))) => format!("EV unavailable. {e}. You can still follow actions."),
                 _ if p.board.len() == 3 => "Follow the line to a turn or river decision to read expected values (EV).".into(),
                 _ if hand.compatible_reach == 0. => "Select another hand or undo a move to find a compatible opponent.".into(),
-                _ => "Compare the expected value (EV) of each move. Follow measured play or improve your later unlocked moves against the same opponent mix.".into()
+                _ => "Compare each move’s expected value (EV). Follow the live average or make your best later moves against the same opponent mix. Locks stay fixed.".into()
             };
             paragraph(ui, guide, &hint, MUTED);
             readout(ui, guide, "read EV", || hint.clone());
         }
 
-        let y = top + 147.;
-        let pay_x = x + actions * 0.65;
+        let y = top + 143.;
+        let pay_x = x + actions * 0.63;
         let mix_x = x + actions - 6.;
         label(ui, pos2(x, y), "Follow action", 14., MUTED);
         right(ui, pos2(pay_x, y), "Add now (bb)", 14., MUTED);
@@ -177,13 +139,35 @@ impl Inspector {
         if prices.is_some() {
             for (i, basis) in visible.clone().enumerate() {
                 let ink = if basis == self.basis { MINT } else { TEXT };
-                right(ui, pos2(columns(i) + group * 0.5, y), "EV (bb)", 14., ink);
-                right(ui, pos2(columns(i + 1), y), "Loss (bb)", 14., ink);
+                right(ui, pos2(boundary(i) + group * 0.5, y), "EV (bb)", 14., ink);
+                right(ui, pos2(boundary(i + 1), y), "Loss (bb)", 14., ink);
             }
         }
-        let rows = Rect::from_min_max(pos2(x, top + 162.), r.right_bottom() - vec2(0., 54.));
+        let note = if let Some(rows) = prices {
+            let mut text = format!(
+                "Net EV includes {} bb paid since solve start and what you add now. Loss is the gap to the best EV under the same plan.",
+                chips(p.total[seat])
+            );
+            if rows
+                .iter()
+                .filter_map(|a| a.values)
+                .any(|v| visible.clone().any(|b| b.values(v).2))
+            {
+                text.push_str(" * Later play used an untrained equal mix.");
+            }
+            text
+        } else {
+            "Mix shows how often this hand takes each action. Add now is the extra cost in big blinds. Follow a move to explore the line without grading.".into()
+        };
+        let note = ui
+            .painter()
+            .layout(note, FontId::proportional(14.), MUTED, w);
+        let rows = Rect::from_min_max(
+            pos2(x, top + 158.),
+            r.right_bottom() - vec2(0., note.size().y + 10.),
+        );
         let mut scroll = child(ui, rows, "live actions");
-        ScrollArea::vertical().show(&mut scroll, |ui| {
+        let table = ScrollArea::vertical().show(&mut scroll, |ui| {
             for (j, (&action, &frequency)) in d.actions().iter().zip(policy).enumerate() {
                 let values = prices.and_then(|rows| rows[j].values);
                 let (_, row) = ui.allocate_space(vec2(w, 38.));
@@ -193,7 +177,7 @@ impl Inspector {
                 let (_, color) = study_action(&action, j);
                 let hit = keyed_button(
                     ui,
-                    row.with_max_x(x + actions * 0.37),
+                    row.with_max_x(x + actions * 0.36),
                     &name,
                     None,
                     ("inspect action", j),
@@ -220,12 +204,12 @@ impl Inspector {
                 if let Some(v) = values {
                     for (i, basis) in visible.clone().enumerate() {
                         let (value, loss, fallback) = basis.values(v);
-                        let at = pos2(columns(i) + group * 0.5, y);
+                        let at = pos2(boundary(i) + group * 0.5, y);
                         right(ui, at, ev(value), 16., TEXT);
                         if fallback {
                             label(ui, at, "*", 15., GOLD);
                         }
-                        right(ui, pos2(columns(i + 1), y), ev(loss), 15., MUTED);
+                        right(ui, pos2(boundary(i + 1), y), ev(loss), 15., MUTED);
                     }
                 }
                 hit.widget_info(|| {
@@ -248,25 +232,15 @@ impl Inspector {
                 });
             }
         });
-        let note = if let Some(rows) = prices {
-            let mut text = format!(
-                "Net EV counts {} bb paid since solve start plus what you add now. Loss is the gap to the best move under the same plan.",
-                chips(p.total[seat])
-            );
-            if rows
-                .iter()
-                .filter_map(|a| a.values)
-                .any(|v| visible.clone().any(|b| b.values(v).2))
-            {
-                text.push_str(" * Later play used an untrained equal mix.");
-            }
-            text
-        } else {
-            "Mix shows how often this hand takes each action. Add now is the extra cost in big blinds. Follow an action to explore the line without grading.".into()
-        };
-        let area = r.with_min_x(x).with_min_y(r.bottom() - 51.);
-        paragraph(ui, area, &note, MUTED);
-        readout(ui, area, "price guide", || note.clone());
+        let height = table.content_size.y.min(table.inner_rect.height());
+        let at = pos2(x, rows.top() + height + 10.);
+        readout(
+            ui,
+            Rect::from_min_size(at, note.size()),
+            "price guide",
+            || note.text().into(),
+        );
+        ui.painter().galley(at, note, MUTED);
         let list = r.with_max_x(x - 16.).with_min_y(top + 53.);
         hands(ui, list, d, index, self.reveal_hand).or(next)
     }
@@ -281,6 +255,54 @@ fn fallback_note(fallback: bool) -> &'static str {
 }
 
 impl Basis {
+    const BOTH: [Self; 2] = [Self::Measured, Self::Improved];
+
+    fn controls(self, ui: &Ui, guide: Rect, wide: bool, group: f32) -> Option<Move> {
+        let mut next = None;
+        heading(
+            ui,
+            guide.min + vec2(0., 17.),
+            if wide {
+                "Compare later play"
+            } else {
+                "Later play"
+            },
+            16.,
+            TEXT,
+        );
+        let width = if wide {
+            group
+        } else {
+            (guide.width() - 112.) / 2.
+        };
+        for (i, basis) in Self::BOTH.into_iter().enumerate() {
+            let b = rect(
+                guide.right() - (2 - i) as f32 * width + 8.,
+                guide.top(),
+                width - 8.,
+                34.,
+            );
+            let active = self == basis;
+            let tab = keyed_button(
+                ui,
+                b,
+                basis.name(),
+                active.then_some(MINT),
+                ("later play", i),
+            );
+            tab.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, active, basis.name()));
+            if tab.clicked() && !active {
+                next = Some(Move::Highlight(basis));
+            }
+        }
+        let why = "Your opponent keeps the same mix. Locked moves stay fixed.";
+        let line = guide.with_min_y(guide.top() + 35.);
+        label(ui, line.left_center(), why, 14., MUTED);
+        readout(ui, line, "later play", || why.into());
+
+        next
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Measured => "Follow measured play",
@@ -298,7 +320,7 @@ impl Basis {
 
 fn ev(x: f64) -> String {
     if x == 0. {
-        "0".into()
+        "0.000".into()
     } else if x.abs() < 0.000001 || x.abs() >= 10000. {
         format!("{x:.2e}")
     } else if x.abs() < 0.01 {
