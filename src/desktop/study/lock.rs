@@ -190,7 +190,7 @@ impl Lab {
                     editor.focus_scope = false;
                     ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Hand")));
                 }
-                let subtitle = "Study stays unchanged. Pinned rules last for this Study.";
+                let subtitle = "Study stays unchanged. Pins apply only to this Study.";
                 label(ui, min + vec2(0., 55.), subtitle, 15. * scale, MUTED);
                 for (i, c) in study.board.iter().enumerate() {
                     card(
@@ -245,12 +245,19 @@ impl Lab {
                 }
                 let right = area.with_min_x(left.right() + 20.).with_min_y(left.top());
                 if let Phase::Preview(impact) = &mut editor.phase {
-                    if was_previewing {
+                    if was_previewing
+                        && ui.memory(|m| {
+                            m.focused().is_none_or(|id| {
+                                id == ui.make_persistent_id("Preview mix")
+                                    || id == ui.make_persistent_id("Cancel preview")
+                            })
+                        })
+                    {
                         ui.memory_mut(|m| {
                             m.request_focus(ui.make_persistent_id("Compare decisions"))
                         });
                     }
-                    if impact.show(ui, right, study, editor.node, &editor.fields) {
+                    if impact.show(ui, right, study, editor.node, &editor.fields, scale) {
                         editor.phase = Phase::Draft;
                         ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Preview mix")));
                         ui.ctx().request_discard("Return to decisions");
@@ -320,6 +327,15 @@ fn control(ui: &Ui, area: Rect, name: &str, accent: Option<Color32>, scale: f32)
         if accent.is_some() { INK } else { TEXT },
     );
     response.clicked()
+}
+
+fn toggle(ui: &Ui, area: Rect, titles: [&str; 2], state: &mut bool, scale: f32) -> bool {
+    if !control(ui, area, titles[*state as usize], None, scale) {
+        return false;
+    }
+    *state = !*state;
+    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(titles[*state as usize])));
+    true
 }
 
 fn line(node: &Decision) -> String {
@@ -420,19 +436,13 @@ impl Editor {
                 self.phase = Phase::Draft;
             }
         }
-        let title = if self.large {
-            "Normal text"
-        } else {
-            "Larger text"
-        };
-        if control(ui, rect(min.x + 410., min.y, 142., 36.), title, None, scale) {
-            self.large = !self.large;
-            let next = if self.large {
-                "Normal text"
-            } else {
-                "Larger text"
-            };
-            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(next)));
+        if toggle(
+            ui,
+            rect(min.x + 410., min.y, 142., 36.),
+            ["Larger text", "Normal text"],
+            &mut self.large,
+            scale,
+        ) {
             ui.ctx().request_discard("Resize What if text");
         }
     }
@@ -553,10 +563,11 @@ impl Editor {
                 if node.missing_ev > 0. {
                     format!("All live {} hands", class(cell))
                 } else {
+                    let n = node.cells[cell].indices.len();
                     format!(
-                        "{}   ·   {} live hands",
+                        "{}   ·   {n} live {}",
                         class(cell),
-                        node.cells[cell].indices.len()
+                        if n == 1 { "hand" } else { "hands" }
                     )
                 },
                 16. * scale,
@@ -568,7 +579,11 @@ impl Editor {
                 if node.missing_ev > 0. {
                     "All original live hands".into()
                 } else {
-                    format!("All {} original live hands", node.hands.len())
+                    let n = node.hands.len();
+                    format!(
+                        "Live range   ·   {n} {}",
+                        if n == 1 { "hand" } else { "hands" }
+                    )
                 },
                 16. * scale,
                 TEXT,
@@ -630,8 +645,8 @@ impl Editor {
         }
         if node.actions.len() <= 2 {
             let caption = match self.scope {
-                Scope::Hand => "Use a move or enter a mix for this hand.",
-                _ if node.missing_ev > 0. => "Preview includes hands without action EVs.",
+                Scope::Hand => "Pick a move or type a mix for this hand.",
+                _ if node.missing_ev > 0. => "Includes hands without action EVs.",
                 _ => "Original mix weighted by deal share.",
             };
             note(
@@ -651,7 +666,7 @@ impl Editor {
         let total = mix.as_ref().map(|p| p.iter().sum::<u32>());
         let valid = total == Some(10000);
         let status = match total {
-            None if untouched => "No edits yet".into(),
+            None if untouched => "Original mixes intact".into(),
             None => "Use 0–100, up to two decimals.".into(),
             Some(10000) => "Total 100%".into(),
             Some(n) => format!("Total {:.2}%", n as f64 / 100.),
@@ -674,7 +689,15 @@ impl Editor {
             right(
                 ui,
                 pos2(end, status_y),
-                "Mix in 0.01% steps",
+                if node
+                    .actions
+                    .iter()
+                    .any(|a| a.kind == wsolver::navigation::Kind::Raise)
+                {
+                    "Raises are totals"
+                } else {
+                    "Mix in 0.01% steps"
+                },
                 14. * scale,
                 MUTED,
             );
@@ -793,7 +816,7 @@ impl Editor {
             label(
                 ui,
                 pos2(x, status_y + 130.),
-                "A new solve lets both seats adjust.",
+                "Solve again with this mix fixed.",
                 14. * scale,
                 MUTED,
             );

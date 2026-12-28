@@ -18,6 +18,7 @@ pub(super) struct Impact {
     start: Change,
     line: Option<Change>,
     here: bool,
+    details: bool,
 }
 
 impl Request {
@@ -74,6 +75,7 @@ impl Request {
             start: preview.root[reply],
             line: preview.line.map(|values| values[reply]),
             here: false,
+            details: false,
         })
     }
 }
@@ -108,98 +110,153 @@ impl Impact {
         study: &Study,
         index: usize,
         fields: &[String],
+        scale: f32,
     ) -> bool {
         let node = &study.decisions[index];
         let d = &study.solved.tree().decisions()[index];
         let seat = ["In position", "Out of position"][d.player];
         let p = |x, y| r.min + vec2(x, y);
-        heading(ui, p(0., 17.), format!("Reply · {seat}"), 20., TEXT);
-        let back = button(
+        let end = r.width();
+        let title = format!("Reply · {seat}");
+        heading(ui, p(0., 19.), &title, 20. * scale, TEXT);
+        let back = control(
             ui,
-            rect(r.right() - 164., r.top(), 164., 32.),
+            rect(r.right() - 200., r.top(), 200., 38.),
             "Compare decisions",
             None,
+            scale,
         );
+        let footer = r.height() - 140.;
+        if self.details {
+            self.mix(ui, r, study, index, fields, scale);
+        } else {
+            self.result(ui, r.with_max_y(r.top() + footer), index, &title, scale);
+        }
         let caption = format!(
-            "{} {}   ·   {} of deals here   ·   Line reach {}",
+            "{} {}   ·   {} of deals here",
             self.hands,
             if self.hands == 1 { "hand" } else { "hands" },
-            pct(self.share),
-            pct(node.line_probability)
+            pct(self.share)
         );
-        label(ui, p(0., 48.), &caption, 15., TEXT);
-        let note = format!(
-            "No own reach   {}     ·     Blocked by other range   {}     ·     Pot {} bb",
-            self.absent,
-            self.blocked,
+        let reach = format!(
+            "Line reach {}   ·   Pot {} bb",
+            pct(node.line_probability),
             display_chips(node.pot)
         );
-        label(ui, p(0., 69.), &note, 13., MUTED);
-        let cols = [315., 443., 575.];
-        label(ui, p(0., 95.), "Action (bb)", 14., MUTED);
-        right(ui, p(cols[0], 95.), "Exact key", 14., MUTED);
-        right(ui, p(cols[1], 95.), "Original mix", 14., MUTED);
-        right(ui, p(cols[2], 95.), "Set per hand", 14., MINT);
-        for c in &d.choices {
-            let i = c.column;
-            let y = 120. + i as f32 * 22.;
-            let (mut name, color) = action(&node.actions[i], i);
-            if c.action.kind == wsolver::navigation::Kind::Raise {
-                name = format!("Raise to {}", display_chips(c.action.amount));
-            }
-            let original = pct(self.original[i]);
-            let proposed = format!("{}%", fields[i].trim());
-            label(ui, p(0., y), &name, 14., color);
-            right(ui, p(cols[0], y), &c.key, 13., MUTED);
-            right(ui, p(cols[1], y), &original, 14., TEXT);
-            right(ui, p(cols[2], y), &proposed, 14., MINT);
-            readout(
-                ui,
-                rect(r.left(), r.top() + y - 10., r.width(), 20.),
-                ("mix", i),
-                || {
-                    format!(
-                        "{name}, {}, weighted original {original}, set each hand to {proposed}",
-                        c.key
-                    )
-                },
-            );
+        label(ui, p(0., footer + 18.), &caption, 15. * scale, TEXT);
+        label(ui, p(0., footer + 44.), &reach, 14. * scale, MUTED);
+        readout(
+            ui,
+            rect(r.left(), r.top() + footer, end, 58.),
+            "coverage",
+            || format!("{caption}. {reach}"),
+        );
+        if toggle(
+            ui,
+            rect(r.right() - 170., r.top() + footer + 10., 170., 40.),
+            ["Mix details", "Show result"],
+            &mut self.details,
+            scale,
+        ) {
+            ui.ctx().request_discard("Show preview details");
         }
-        let top = 240.;
-        ui.painter()
-            .hline(r.x_range(), r.top() + top + 39., Stroke::new(1., LINE));
-        let header = if self.here {
-            "EV per deal reaching this line (bb)"
-        } else {
-            "EV per starting river deal (bb)"
+        let method = match study.solved.method() {
+            Method::Native => "Native".to_string(),
+            Method::Compact(info) => format!(
+                "Compact · {}",
+                crate::desktop::model::schedule_name(info.schedule)
+            ),
         };
-        heading(ui, p(0., top), header, 17., TEXT);
+        let target = chips(study.solved.tree().spot().target_exploitability);
+        let context = format!("{method}   ·   No rake or prizes   ·   Target {target}% pot");
+        let (gap, stop, color) = compare::status_text("Study", study.solved.solution());
+        label(ui, p(0., footer + 78.), &context, 14. * scale, MUTED);
+        label(ui, p(0., footer + 103.), &gap, 14. * scale, TEXT);
+        right(ui, p(end, footer + 103.), &stop, 14. * scale, color);
+        let warning = "The gap covers the whole game. Rare lines can be less reliable.";
+        label(ui, p(0., footer + 128.), warning, 14. * scale, MUTED);
+        readout(
+            ui,
+            rect(r.left(), r.top() + footer + 65., end, 75.),
+            "study status",
+            || format!("{context}. {gap}. {stop}. {warning}"),
+        );
+        back
+    }
+
+    fn result(&mut self, ui: &Ui, r: Rect, index: usize, title: &str, scale: f32) {
+        let p = |x, y| r.min + vec2(x, y);
+        let end = r.width();
+        let basis = if self.here {
+            "When this line is reached"
+        } else {
+            "Per starting river deal"
+        };
+        heading(ui, p(0., 76.), basis, 19. * scale, TEXT);
         if index != 0 && self.line.is_some() {
-            let title = if self.here {
-                "Show river start"
-            } else {
-                "Show this line"
-            };
-            let toggle = keyed_button(
+            let labels = ["Show this line", "Show river start"];
+            if toggle(
                 ui,
-                Rect::from_min_size(p(419., top - 16.), vec2(160., 32.)),
-                title,
-                None,
-                "reach basis",
-            );
-            toggle.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
-            if toggle.clicked() {
-                self.here = !self.here;
+                rect(r.right() - 174., r.top() + 56., 174., 40.),
+                labels,
+                &mut self.here,
+                scale,
+            ) {
                 ui.ctx().request_discard("Change deal basis");
             }
         }
+        let help = if self.here {
+            "Earlier moves are fixed. Only the replying player can adapt here."
+        } else if index == 0 {
+            "Only the replying player adapts. Your other hands stay fixed."
+        } else {
+            "Only the replying player adapts. They can change earlier moves too."
+        };
+        note(
+            ui,
+            rect(r.left(), r.top() + 105., end, 48.),
+            help,
+            15. * scale,
+            TEXT,
+        );
         let change = self.line.filter(|_| self.here).unwrap_or(self.start);
-        for (x, title) in cols.into_iter().zip(["Original", "Draft", "Change"]) {
-            right(ui, p(x, top + 29.), title, 14., MUTED);
-        }
         let a = change.original;
         let b = change.candidate;
-        for (i, (title, old, new, delta)) in [
+        let band = rect(r.left(), r.top() + 158., end, 74.);
+        ui.painter().rect_filled(band, 10, WELL);
+        heading(ui, p(16., 181.), "Gain from adapting", 18. * scale, TEXT);
+        label(
+            ui,
+            p(16., 211.),
+            "Best reply minus current play against this mix",
+            14. * scale,
+            MUTED,
+        );
+        let gain = format!("{} bb", value(b.gain()));
+        ui.painter().text(
+            p(end - 16., 195.),
+            Align2::RIGHT_CENTER,
+            &gain,
+            fit(ui, &gain, 26. * scale, end - 372.),
+            MINT,
+        );
+        readout(ui, rect(r.left(), r.top(), end, 232.), "reply", || {
+            format!(
+                "{title}. {basis}. {help} Gain from adapting, best reply minus current play in the draft, {gain}."
+            )
+        });
+        let cols = [end - 246., end - 124., end - 4.];
+        label(
+            ui,
+            p(0., 260.),
+            "EV from river start (bb)",
+            14. * scale,
+            MUTED,
+        );
+        for (x, name) in cols.into_iter().zip(["Original", "Draft", "Change"]) {
+            right(ui, p(x, 260.), name, 14. * scale, MUTED);
+        }
+        let rows = [
             (
                 "Keep current play",
                 a.profile,
@@ -218,22 +275,24 @@ impl Impact {
                 b.gain(),
                 b.gain() - a.gain(),
             ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let y = top + 55. + i as f32 * 26.;
-            label(ui, p(0., y), title, 15., TEXT);
-            right(ui, p(cols[0], y), value(old), 15., TEXT);
-            right(ui, p(cols[1], y), value(new), 15., MINT);
-            right(ui, p(cols[2], y), value(delta), 15., TEXT);
+        ];
+        let step = (r.height() - 280.) / 3.;
+        for (i, (name, old, new, delta)) in rows.into_iter().enumerate() {
+            let y = 278. + step * i as f32;
+            ui.painter()
+                .hline(r.x_range(), r.top() + y, Stroke::new(1., LINE));
+            let mid = y + step / 2.;
+            label(ui, p(0., mid), name, 15. * scale, TEXT);
+            right(ui, p(cols[0], mid), value(old), 15. * scale, TEXT);
+            right(ui, p(cols[1], mid), value(new), 15. * scale, MINT);
+            right(ui, p(cols[2], mid), value(delta), 15. * scale, TEXT);
             readout(
                 ui,
-                Rect::from_min_size(p(0., y - 12.), vec2(r.width(), 24.)),
+                rect(r.left(), r.top() + y, end, step),
                 ("values", i),
                 || {
                     format!(
-                        "{title}, original {}, draft {}, change {}",
+                        "{name}, original {}, draft {}, change {} big blinds",
                         value(old),
                         value(new),
                         value(delta)
@@ -241,46 +300,80 @@ impl Impact {
                 },
             );
         }
-        let help = if self.here {
-            "Earlier play stays fixed. Only the replying seat adapts here. EV counts from the river start."
-        } else if index == 0 {
-            "Only the replying seat adapts. Gain is the extra EV from switching to its best reply."
-        } else {
-            "The replying seat can also change earlier moves. Gain is best reply minus current play."
-        };
-        paragraph(
+    }
+
+    fn mix(&self, ui: &Ui, r: Rect, study: &Study, index: usize, fields: &[String], scale: f32) {
+        let node = &study.decisions[index];
+        let d = &study.solved.tree().decisions()[index];
+        let p = |x, y| r.min + vec2(x, y);
+        let end = r.width();
+        heading(ui, p(0., 76.), "Edited hands", 19. * scale, TEXT);
+        let note_text = format!(
+            "No own reach   {}     ·     Blocked by other range   {}",
+            self.absent, self.blocked
+        );
+        note(
             ui,
-            Rect::from_min_size(p(0., top + 127.), vec2(r.width(), 44.)),
-            help,
+            rect(r.left(), r.top() + 101., end, 30.),
+            &note_text,
+            15. * scale,
+            MUTED,
+        );
+        let cols = [end - 254., end - 120., end - 4.];
+        label(ui, p(0., 156.), "Action (bb)", 14. * scale, MUTED);
+        for (x, title) in cols
+            .into_iter()
+            .zip(["Exact key", "Original mix", "Set per hand"])
+        {
+            right(ui, p(x, 156.), title, 14. * scale, MUTED);
+        }
+        let step = ((r.height() - 368.) / d.choices.len() as f32).min(52.);
+        for c in &d.choices {
+            let i = c.column;
+            let y = 174. + step * i as f32;
+            let mid = y + step / 2.;
+            let (mut name, color) = action(&node.actions[i], i);
+            if c.action.kind == wsolver::navigation::Kind::Raise {
+                name = format!("Raise to {}", display_chips(c.action.amount));
+            }
+            let original = pct(self.original[i]);
+            let proposed = format!("{}%", fields[i].trim());
+            ui.painter()
+                .hline(r.x_range(), r.top() + y, Stroke::new(1., LINE));
+            ui.painter().text(
+                p(0., mid),
+                Align2::LEFT_CENTER,
+                &name,
+                fit(ui, &name, 15. * scale, cols[0] * 0.52),
+                color,
+            );
+            ui.painter().text(
+                p(cols[0], mid),
+                Align2::RIGHT_CENTER,
+                &c.key,
+                fit(ui, &c.key, 14. * scale, cols[0] * 0.46),
+                TEXT,
+            );
+            right(ui, p(cols[1], mid), &original, 15. * scale, TEXT);
+            right(ui, p(cols[2], mid), &proposed, 15. * scale, MINT);
+            readout(
+                ui,
+                rect(r.left(), r.top() + y, end, step),
+                ("mix", i),
+                || {
+                    format!(
+                        "{name}, {}, weighted original {original}, set each hand to {proposed}",
+                        c.key
+                    )
+                },
+            );
+        }
+        note(
+            ui,
+            rect(r.left(), r.bottom() - 190., end, 48.),
+            "Original mixes weight each hand by its share of deals here. The draft sets the same mix for each live hand in scope.",
+            14. * scale,
             TEXT,
         );
-        paragraph(
-            ui,
-            Rect::from_min_size(p(0., 406.), vec2(r.width(), 40.)),
-            "Other hands of the edited seat stay fixed. Solve with lock trains both seats again, so unlocked hands can adjust.",
-            MUTED,
-        );
-        let method = match study.solved.method() {
-            Method::Native => "Native".to_string(),
-            Method::Compact(info) => format!(
-                "Compact · {}",
-                crate::desktop::model::schedule_name(info.schedule)
-            ),
-        };
-        label(
-            ui,
-            p(0., 454.),
-            format!(
-                "{method}   ·   No rake or prizes   ·   Target {}% pot   ·   Allow for rounding.",
-                chips(study.solved.tree().spot().target_exploitability)
-            ),
-            13.,
-            MUTED,
-        );
-        compare::status(ui, p(0., 477.), "Original", study.solved.solution());
-        readout(ui, r, "reply", || {
-            format!("{seat} replies. {caption}. {note}. {header}. {help}")
-        });
-        back
     }
 }
