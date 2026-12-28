@@ -95,10 +95,11 @@ pub(super) enum Change {
     None,
     Applied,
     Live,
+    Guarded,
 }
 
 enum Action {
-    Start(Limits),
+    Start(Limits, Change),
     Estimate(Limits),
     Apply(Limits),
     Cancel,
@@ -171,10 +172,10 @@ impl Panel {
                     Change::None
                 };
             }
-            Some(Action::Start(limits)) => {
+            Some(Action::Start(limits, run)) => {
                 draft.apply(setup, limits);
                 self.dismiss();
-                return Change::Live;
+                return run;
             }
             Some(Action::Cancel) => self.dismiss(),
             Some(Action::Estimate(limits)) => {
@@ -303,10 +304,7 @@ impl Draft {
             heading(
                 ui,
                 pos2(x, y + 54.),
-                format!(
-                    "{} selected for Apply or Start live",
-                    compact::thread_count(threads)
-                ),
+                format!("{} selected for this draft", compact::thread_count(threads)),
                 15.,
                 MINT,
             );
@@ -441,6 +439,18 @@ impl Draft {
             .with_min_y(y + if compact { 362. } else { 316. })
             .with_max_y(r.bottom() - 52.);
         let estimate = self.estimate_card(ui, area, &limits, blocked, pending);
+        if compact
+            && blocked.is_none()
+            && let Ok(settings) = limits
+            && button(
+                ui,
+                rect(area.right() - 136., area.bottom() - 54., 120., 38.),
+                "Run guarded",
+                None,
+            )
+        {
+            return Some(Action::Start(settings, Change::Guarded));
+        }
         self.footer(ui, r, limits, blocked, estimate)
     }
 
@@ -459,7 +469,7 @@ impl Draft {
             ui,
             pos2(x, bottom + 19.),
             if compact && blocked.is_none() {
-                "Start live replaces the result and ends its drill."
+                "Either run replaces the result and ends its drill."
             } else {
                 "Applying changes clears the answer and keeps your line."
             },
@@ -485,7 +495,7 @@ impl Draft {
                     None,
                 )
             {
-                return Some(Action::Start(settings));
+                return Some(Action::Start(settings, Change::Live));
             }
             if button(ui, apply, "Apply", Some(MINT)) {
                 return Some(Action::Apply(settings));
@@ -559,22 +569,28 @@ impl Draft {
                 paragraph(
                     ui,
                     right.with_min_y(right.top() + 39.),
-                    blocked.unwrap_or("Pause and refine in memory. Estimate checks both modes. Apply for a regular solve."),
+                    blocked.unwrap_or("Pause and refine in memory. For regular checks, choose Apply then Solve spot."),
                     MUTED,
                 );
-                label(
+                let (first, second) = if blocked.is_none() {
+                    (
+                        "Both seats train every round. A check can end early if one rules out the target.",
+                        "For this run, fewer updates may mean an older full report at the time limit.",
+                    )
+                } else {
+                    (
+                        "Regret compares a move’s expected payoff with the strategy’s expected payoff that round.",
+                        "Dealing a card keeps this solver. Strategy reports in Explore cards use Native.",
+                    )
+                };
+                let p = inner.left_bottom() - vec2(0., 28.);
+                label(ui, p, first, 14., TEXT);
+                label(ui, p + vec2(0., 23.), second, 14., MUTED);
+                readout(
                     ui,
-                    inner.left_bottom() - vec2(0., 28.),
-                    "Regret compares a move’s expected payoff with the strategy’s expected payoff that round.",
-                    14.,
-                    MUTED,
-                );
-                label(
-                    ui,
-                    inner.left_bottom() - vec2(0., 5.),
-                    "Dealing a card keeps this solver. Strategy reports in Explore cards use Native.",
-                    14.,
-                    TEXT,
+                    inner.with_min_y(p.y - 9.).with_max_x(inner.right() - 130.),
+                    "Compact checks",
+                    || format!("{first} {second}"),
                 );
             }
             return requested;
