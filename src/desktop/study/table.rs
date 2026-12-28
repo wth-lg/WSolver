@@ -130,7 +130,38 @@ pub(super) fn draw(ui: &Ui, r: Rect, session: &Session) {
         );
         card(ui, slot, c);
     }
-    pot(ui, center - vec2(0., 58. * scale), node.pot);
+    let price = center - vec2(0., 70. * scale);
+    let mut title = format!("Pot now {} bb", display_chips(node.pot));
+    if let Some(call) = explain::call_price(study, session.node) {
+        let total = display_chips(node.pot + call.cost);
+        title.push_str(&format!("  ·  After a call {total} bb"));
+        let cue = if call.ends_betting {
+            format!(
+                "Break even with {} of the pot · Splits count",
+                reach(call.share)
+            )
+        } else {
+            "Later bets can change the value of calling.".into()
+        };
+        p.text(
+            price + vec2(0., 18.),
+            Align2::CENTER_CENTER,
+            &cue,
+            fit(ui, &cue, 14., w - 46.),
+            MINT,
+        );
+        pot(ui, price - vec2(0., 10.), title, w);
+    } else {
+        pot(ui, price, title, w);
+    }
+    let frequency = "Frequency shows how often a move is played.";
+    p.text(
+        center + vec2(0., 70. * scale),
+        Align2::CENTER_CENTER,
+        frequency,
+        FontId::proportional(14.),
+        TEXT,
+    );
     let names = ["Out of position", "In position"];
     seat(
         ui,
@@ -150,17 +181,26 @@ pub(super) fn draw(ui: &Ui, r: Rect, session: &Session) {
     );
 }
 
-fn pot(ui: &Ui, center: Pos2, amount: f32) {
+fn pot(ui: &Ui, center: Pos2, name: String, width: f32) {
     let p = ui.painter();
-    let name = format!("Pot {} bb", display_chips(amount));
-    let text = p.layout_no_wrap(name, bold(17.), TEXT);
-    let bar = Rect::from_center_size(center, vec2(text.size().x + 74., 32.));
+    let font = fit(ui, &name, 17., width - 132.);
+    let chips = font.size >= 14.;
+    let (font, padding) = if chips {
+        (font, 74.)
+    } else {
+        (fit(ui, &name, 17., width - 76.), 32.)
+    };
+    let text = p.layout_no_wrap(name, font, TEXT);
+    let bar = Rect::from_center_size(center, vec2(text.size().x + padding, 32.));
     p.rect_filled(bar, 16, rgb(10, 49, 51));
     p.galley(
         bar.right_center() - vec2(text.size().x + 16., text.size().y * 0.5),
         text,
         TEXT,
     );
+    if !chips {
+        return;
+    }
     for (x, count, color) in [(22., 3, GOLD), (35., 2, CORAL)] {
         for i in 0..count {
             let c = bar.left_center() + vec2(x, 5. - i as f32 * 4.);
