@@ -13,7 +13,7 @@ In **Count outs**, choose **4 outs**. Any six wins on the river.
   leaves Study alone. **Edit in Study** replaces the current spot and any
   unsaved edits. Return via **Home → Continue draft** to
   [set the board, ranges and sizes](#set-up-a-different-spot) and **Solve spot**.
-- **Open saved work → Saved spots** lists [setups](#save-a-decision-facing-a-raise)
+- **Guides & spots → Saved spots** lists [setups](#save-a-decision-facing-a-raise)
   that run a new solve when opened. **Saved solutions** lets you
   [reopen a result](#reopen-a-saved-solution) without solving.
 - **Browse drills → Practice a decision → Drill** lets you
@@ -38,7 +38,8 @@ On **Home**, keep **Catch a bluff**. You hold `Qd Qc` on `Kc Td 7h 4s 2c`.
 Home keeps the opponent’s cards face down. In the lesson they could
 have three kings or be bluffing.
 
-1. Tab to **Start lesson** and press **Return**. Press **Return** again
+1. On a fresh launch, **Start lesson** has focus. If Home highlights
+   another task, Tab to **Start lesson**. Press **Return**, then **Return** again
    on **Price the call**. The opponent bets 10 bb into 10 bb.
 2. A call costs 10 bb and makes a 30 bb pot. From **1 in 4**, press
    **Tab** once and **Space** to choose **1 in 3**. Read the feedback.
@@ -50,10 +51,11 @@ have three kings or be bluffing.
    **Esc** returns focus to **Review this answer**. Tab to **Next hand**
    and press **Space**, or Tab to **Study** and press **Return**.
 
-The lesson, Study table and Practice question give macOS accessibility
-tools the visible cards, action and price. Practice leaves the setup
-out of keyboard navigation and accessibility labels. The answer adds
-your choice, grade and EV loss.
+A light ring marks keyboard focus. A mint bar marks the open tab, tool
+or Omaha mode. The lesson, Study table and Practice question give Mac
+accessibility tools the visible cards, action and price. Practice leaves
+the setup out of keyboard navigation and accessibility labels. The answer
+adds your choice, grade and EV loss.
 
 ## Find a task
 
@@ -81,8 +83,9 @@ the preflop actions and ranges as given.
 Guided lessons open in **Table**. In **Catch a bluff**, **Pot now** shows
 20 bb. You have 30 bb behind. Matching the bet costs 10 bb, so **After a
 call** shows 30 bb. You break even with 33.3% of that pot, counting your
-share of splits. **Frequency** shows how often the model plays a move
-with your hand.
+share of splits. **Line reach** is the share of deals that follow the actions
+from the start of the street. **Whole range at this decision** weights
+each move by how often the acting player gets here with each hand.
 
 When betting can continue, the price alone won’t tell you whether to call.
 Try **Library → Play a draw → Table → Bet 7.92 bb**. Calling makes a
@@ -118,6 +121,12 @@ you’re in position facing **OOP Bet 10**.
    likely hands here after the bet and card removal. **Call 10** has
    **49.9%** frequency. That’s how often the model calls with those cards.
    The 33.3% break-even price still applies.
+
+For a spot where suits matter, start on **Home → Open example** on a
+fresh launch. Open **Choose hand…**, enter `K5s`, press **Return** and
+select the king and five of spades. Compare **Check** across the whole
+range (60.8%), **Class mix** for all suited king-fives (29.5%) and
+**Hand mix** for those two spades (33.5%).
 
 ## Walk the betting tree
 
@@ -204,6 +213,22 @@ the original frequencies with your edits, then **Show result**.
 You can preview a **Hand**, **Class** or **Range** on a starting river.
 The rest of your play stays fixed. [Solve with lock](#remove-the-bluffs)
 trains both sides again under the rule. **Esc** returns to the original Study.
+
+### Reuse river rules
+
+In the [queens lesson](#take-the-lesson-by-keyboard), try **What if? →
+Class → Fold only → Pin rule**. In **Pinned rules**, choose **Save rules →
+Save A** in an empty slot. A and B each hold up to two rules for the same
+seat at different decisions.
+
+On the same unlocked river, choose **Back to pins → Clear all** to
+clear the current pins. Your saved set stays on this Mac. In **What if?**,
+choose **Pinned rules → Open rules → Open A**. Check the hands and
+percentages, then choose **Solve 1 rule** to let unlocked hands adjust.
+
+The local files include the board, pot, stacks, sizes, both ranges,
+pinned rules and live hand shares. Drafts and strategies stay out.
+A different setup or changed live hands can prevent reopening.
 
 ### Try a different move
 
@@ -323,6 +348,11 @@ The table replaces the setup until you leave Practice. **Study** returns
 to your line with the setup open or closed as you left it. **History**
 keeps your attempts separately from the current question.
 
+Before choosing a move, read the price and betting rules on the table.
+For example, after [Study this flop](#study-this-flop), **Flop only**
+means the turn and river check through. **All streets** allows later bets.
+**Calling ends the betting** means there’s no further wager to face.
+
 For a set, choose **Practice → Drill**. **This decision**
 keeps the current line. **Whole street** draws from reached decisions
 and lets you filter by seat or by whether you face a bet. Hands can
@@ -335,14 +365,35 @@ compared with the best action in that model. The recap counts first
 attempts only. **History** includes retries. If the solve missed its
 target, answers stay ungraded.
 
+### Forecast a mix
+
+In the [queens lesson](#take-the-lesson-by-keyboard), choose
+**Practice → Forecast mix** before answering. Enter `50` for Fold,
+press **Return**, enter `50` for Call 10 and press **Return** again.
+Assign 100% in total, using zero for any move you never play.
+Compare **Yours** and **Measured**.
+Here you’d move just 0.11 percentage points from Call to Fold to match
+the model for these suits.
+
+Use an unlocked solve that met its target and a hand with a choice.
+Forecasts stay out of grades and History. **Back to Practice** or **Esc**
+keeps the question until you check the mix. After that, it deals a new one.
+
 ### Review this answer
 
 After the [queens lesson](#take-the-lesson-by-keyboard), choose
-**Practice → Call 10 → Review this answer** or press **R** after answering.
-Compare **Your choice** with **Highest measured EV**. In this solve,
-the model folds queens 50.1% of the time. Calling earns just 0.000555 bb
-more on average. Both moves are within 0.01 bb of the best, so both
-earn **Close**.
+**Practice → Fold → Review this answer** or press **R** after answering.
+In **Answer details**, compare **Your choice** with **Best EV**.
+
+- **10 bb to call** means the new chips you’d pay now. A raise shows
+  the total you’d have put in on this street.
+- **Net EV** is the average return after subtracting what you pay on
+  this street, including later play in the model. Folding earns 0 here.
+  Calling earns about +0.000555 bb.
+- **Estimated loss** is the best EV minus your move’s EV before rounding.
+  Folding costs 0.000555 bb here. Both moves earn **Close** because
+  they’re within 0.01 bb of the best. Such a small lead can change as
+  the solve improves.
 
 **Back to answer** or **Esc** returns without adding an attempt. To look
 again later, choose **History → Details**. **Back to history** leads to
@@ -871,6 +922,12 @@ estimates EV loss from your chosen ranges.
 Select **#103** in the chart or list to replay it. Choose **Reveal result**
 to see who collected the pot. Unreported opponent cards stay unknown.
 
+At decision 5 of 5, keep the sample ranges and choose **Grade decision**.
+**You folded** identifies the recorded move. **Model EV loss** estimates
+9.184 bb because calling had the highest average return in this model.
+The hand’s recorded loss was $4.50. **Try this decision** lets you choose
+again with the grade hidden.
+
 ## Combine hand histories
 
 1. In a fresh **Review**, drop [replay.txt](../examples/replay.txt) from
@@ -928,6 +985,22 @@ edits. Queues and grades stay in memory. Opening a copy replaces the
 list and clears unsaved marks, queues and grades. **Remove → Remove copy**
 deletes the file and leaves the open list intact.
 
+### Recover an older Review copy
+
+If **Saved copies → Open → Open copy** asks **Recover this saved copy?**,
+a payout conflicts with the cards shown. Use **Previous** and **Next**
+when available. Read the reason, tags and note for each rejected hand.
+Select and copy any note you need before continuing. **Cancel** keeps
+your current list.
+
+**Open saved view** keeps the usable filter and replay step. If the
+filter matches different hands or the bookmark points into a rejected
+hand, **Open all hands** opens the full list. Rejected hands stay out
+of results and grades.
+
+Keep the original copy to read those notes again. A new copy keeps
+the full hand text but saves notes and tags only on playable hands.
+
 ## Review a PokerCraft hand
 
 1. Drop [pokercraft.txt](../examples/pokercraft.txt) onto **Review**.
@@ -947,7 +1020,8 @@ deletes the file and leaves the open list intact.
 1. Drop [pokercraft.txt](../examples/pokercraft.txt) onto **Review**.
    Choose **Preflop** and press **Step forward** three times to reach
    your call with `Qc Qd`. **Next** skips to postflop. You’ve posted
-   $0.10. Mint raised to $0.30, so you owe $0.20 into $0.40.
+   $0.10. Mint raised to $0.30. **Call 2 bb** and **Paid now $0.20**
+   describe the same payment into a $0.40 pot.
 2. Open **Preflop model**. Keep `*` for both starting ranges (all hands)
    and choose **Price decision**. In this run, **Call · Recorded**
    had an estimated net EV of **+1.561 ± 0.220 bb** from before the blinds.
@@ -975,31 +1049,51 @@ untrained play. **Back to Review** leaves Study unchanged.
 
 ### Study this flop
 
-1. After pricing the [queens call](#price-a-preflop-decision), choose
-   **Study this flop**. On `Qs 7h 3s` the pot is $0.60 (6 bb) with
-   97 bb effective. Each player has 1,176 possible hands
-   after removing the flop cards. Open **How we weight the hands**.
-   WSolver multiplies each starting weight by that player’s estimated
-   move frequencies along the full recorded preflop line. It scales
-   each side’s largest weight to 1 and pairs hands without reusing cards.
-2. Compare betting menus. All three keep both ranges and deal
-   every legal turn and river. Here **All streets** allows bets on all
-   three streets and needs 1,556.3 MiB including reports, above the
-   128 MiB limit. **Flop and turn** needs 36.8 MiB and checks through
-   the river. **Flop only** needs 26.2 MiB and checks through both later
-   streets. Removing bets can change the best flop move.
-3. Choose **Flop only → Replace Study**. This ends live analysis and
-   clears unsaved Study work. **Solve spot** runs Compact Stock without
-   rake. Players can check or bet half pot, with no raises. A bet reaching
-   95% of the stack goes all-in. The limits are 500 rounds and 10 seconds.
-   If the gap misses the 0.1% target, treat the result as provisional.
+After [pricing the queens call](#price-a-preflop-decision), choose
+**Study this flop**. On `Qs 7h 3s` the pot is $0.60 (6 bb) with 97 bb
+effective. With `*` on each side, 1,176 hands per player remain after
+card removal. **How we weight the hands** shows how the recorded line
+shapes those ranges. WSolver multiplies each starting weight by that
+player’s estimated action frequencies, scales each side’s largest weight
+to 1 and pairs hands without reusing cards.
 
-The whole line must fit the preflop menu and reach a recorded flop
-without a fold or all-in. If a later size is missing, try pricing
-a later decision. The model needs training support and at least one
-compatible pair with positive weight. Rare lines can be uncertain even
-when the draft fits. **Back to price** leaves Study untouched. If you
-save the spot, include the betting streets in its name.
+**Standard budget** limits the solver to 128 MiB, one worker and 10 seconds.
+Choose **Larger budget** for 2,048 MiB, up to eight workers and 60 seconds.
+Switch back to **Standard budget** to undo that choice. Both keep the
+selected streets, ranges and sampled price. These estimates for the
+PokerCraft example include reports. Allow extra RAM for the app and system.
+
+| Betting menu | Standard budget | Larger budget |
+| --- | ---: | ---: |
+| **All streets** | 1,556.3 MiB · over limit | 1,560.2 MiB |
+| **Flop and turn** | 36.8 MiB | 39.2 MiB |
+| **Flop only** | 26.2 MiB | 27.1 MiB |
+
+1. To keep bets on every street, choose **Larger budget → All streets**.
+   To use less memory, try **Standard budget → Flop only**. All menus
+   deal every legal turn and river. Streets without bets check through,
+   which can change the best flop move.
+2. **Back to price** leaves Study untouched. If the menu fits,
+   **Replace Study** ends live analysis, clears unsaved Study work and
+   opens an editable draft. Review keeps your price.
+3. Check **Advanced sizes** and **Solve settings**. This Compact Stock
+   setup uses half-pot bets, no raises and no rake. Bets reaching 95%
+   of the stack go all-in. Choose **Solve spot** when ready.
+   Both budgets aim for a 0.1% gap in up to 500 rounds. **All streets**
+   can take longer and miss the goal. Treat a missed target as provisional.
+
+For a smaller exercise, repeat **Preflop model → Price decision** with
+`AA,AJ` for the opponent and `QQ` for you. **All streets** now fits the
+standard budget. Changing ranges changes the model. The sampled preflop
+price still assumes both players check down.
+
+Solutions with a budget above 1,536 MiB stay local. To [share a solution](#export-a-saved-solution-on-mac),
+use a setup that fits at 1,536 MiB or less and solve again.
+
+The recorded line must fit the preflop menu and reach the flop without
+a fold or all-in. If a size is missing, try pricing a later decision.
+The model needs training support and a compatible pair with positive
+weight. Rare lines can be uncertain even when the draft fits.
 
 ## Compare a river call after rake
 
@@ -1409,6 +1503,10 @@ to free a slot.
    such as `Poker study.wsol`. Click **Export**. WSolver leaves the
    original alone and refuses to replace an existing file.
 
+For a Compact study above the 1,536 MiB sharing limit, export stops
+before the location chooser. Lower the budget in **Solve settings**,
+check **Estimate**, then solve and save a new solution that fits.
+
 WSolver sets the copy’s save timestamp to zero. Finder can still show
 when you made the file. The original name, history, notes and scores
 stay behind. Anyone with the unencrypted copy can read the board, both
@@ -1474,7 +1572,9 @@ sizes. An extra all-in uses one of the available choices.
 
 Open **Library → Catch a bluff → Solve settings**. Both solvers use
 the current ranges and sizes. The default limits are 1,536 MiB, 2,000
-iterations and 15 seconds.
+iterations and 15 seconds. **Memory** accepts 1–1,536 MiB for Native
+and 1–2,048 MiB for Compact Study. Reduce a larger value to 1,536 MiB
+or less before applying Native settings.
 
 - **Native** is the default. It offers **Estimate** before training.
   **Reduced · i16** saves memory at the cost of precision.
@@ -1546,9 +1646,10 @@ gap checks when the board tables have enough spare memory.
    `AA,KK,AKs`, second range `QQ,JJ,QJs` and **Threads** `8`. Keep the
    12 bb pot, 36 bb stack and bet sizes `50, 100`.
 2. Choose **Solve settings → Compact solver → Stock → Estimate**.
-   Compare **Solve spot** (training and reports) with **Start live**
-   (room for one more result while the trainer stays open). **Fits**
-   checks the solver limit. The app can use more memory.
+   Compare **Solve spot** and **Run guarded** (training and reports)
+   with **Start live** (room for one more result while the trainer
+   stays open). **Fits** checks the solver limit. The app can use more
+   memory.
 3. With eight threads, Compact checks one next card at a time.
    Choose **Use 4 threads** to split that work across threads on all
    five lines. Both estimates rise. More splits don’t guarantee a faster
@@ -1759,6 +1860,26 @@ Hands are drawn by their share of deals reaching the decision. After
 answering, check which two private cards and three board cards play.
 Press **N** to draw again or **Esc** to return. This drill stays out of
 Hold’em History.
+
+### Play an Omaha hand
+
+In **Tools → Omaha → Explore streets**, choose the **Turn** demo.
+Once the chip strategy is ready, choose **Play from here**. You act
+for the seat whose turn it is. WSolver draws a deal that reached this
+line, so your cards can differ from the hand selected in the explorer.
+
+Press **1** to check. The opponent follows the original strategy.
+If you face a bet, choose Fold or Call by number. The same hands
+continue to the river if play lasts that long. Opposing cards appear
+only at showdown.
+
+The hand review opens automatically. **This deal** shows what you won
+or lost. Use **←** and **→** to revisit your decisions.
+**Net chips** shows the average return for each move, including earlier
+bets and later play. **EV loss** compares your move with the best
+measured return for your cards. Check the solve status before trusting
+a small difference. Press **N** to redeal from the starting line or
+**Esc** to return to the explorer.
 
 ## Explore Omaha streets
 
@@ -2323,6 +2444,14 @@ errors. Hand amounts are in cents. The `review` decisions use big blinds
 (bb). In [the all-in sample](../examples/all-in.txt), hand 202
 returns $5 to Ash, shown as a payment of `-500`. All-ins require two dealt
 players. Side pots are unsupported.
+
+When all remaining players show their cards, WSolver checks the single
+pot against the final board. Replay rejects an award to a weaker hand.
+Tied winners’ shares after rake must be within one cent of each other.
+Any tied winner can receive an odd cent. If a player still in the pot
+mucks or leaves cards undisclosed, WSolver can check the totals without
+verifying who won. Knowing your own cards doesn’t count as showing them.
+A fold can end the hand without a showdown.
 
 **Analyze** uses the heads-up postflop choices in `review.decisions`.
 Check `review.omissions` for gaps. Both indices start at zero. In
