@@ -143,12 +143,11 @@ impl Practice {
         if let Some(drill) = &mut self.drill
             && drill.paused.is_none()
         {
-            drill.paused = self.deal;
+            drill.paused = self.deal.take();
         }
         self.deal = Some(Deal {
-            hand,
-            choice: None,
             retry: true,
+            ..Deal::new(hand)
         });
     }
 

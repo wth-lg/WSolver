@@ -100,7 +100,38 @@ impl Snapshot {
         }
     }
 
-    pub(super) fn show(&self, ui: &mut Ui, r: Rect, answer: &Answer) {
+    pub(super) fn feedback(&self, ui: &Ui, r: Rect, grade: Grade) {
+        let (verdict, color) = match grade {
+            Grade::Missed => ("Target missed · Provisional · Ungraded", GOLD),
+            Grade::Close(_) => ("Close · within 0.01 bb", MINT),
+            other => other.label(),
+        };
+        let y = r.top() + 12.;
+        heading(ui, pos2(r.left(), y), verdict, 18., color);
+        let loss = bb(self.choices[self.chosen].loss.into());
+        right(
+            ui,
+            pos2(r.right(), y),
+            format!("EV loss  {loss} bb"),
+            17.,
+            TEXT,
+        );
+        self.table(
+            ui,
+            r.with_min_y(y + 15.).with_max_y(r.bottom() - 44.),
+            false,
+        );
+        let reach = line_reach(self.line_probability).replace("   ", "\n");
+        ui.painter().text(
+            pos2(r.left() + 188., r.bottom() - 18.),
+            Align2::LEFT_CENTER,
+            &reach,
+            fit(ui, &reach, 14., r.width() - 470.),
+            MUTED,
+        );
+    }
+
+    pub(super) fn show(&self, ui: &mut Ui, r: Rect, answer: &Answer, back: &str) {
         let p = r.min;
         heading(ui, p + vec2(0., 17.), "Answer details", 23., TEXT);
         let (grade, ink) = match answer.grade {
@@ -109,13 +140,7 @@ impl Snapshot {
             grade => grade.label(),
         };
         heading(ui, p + vec2(199., 17.), grade, 17., ink);
-        if button(
-            ui,
-            rect(r.right() - 158., p.y, 158., 35.),
-            "Back to history",
-            None,
-        ) && !repeating(ui)
-        {
+        if control_button(ui, rect(r.right() - 158., p.y, 158., 35.), back, None) {
             ui.close();
         }
 
@@ -152,14 +177,13 @@ impl Snapshot {
         );
 
         let table = r.with_min_y(p.y + 205.).with_max_y(r.bottom() - 128.);
-        let bottom = self.table(ui, table);
+        let bottom = self.table(ui, table, true);
         let note = mix_note(self.choices.iter().map(|c| (c.action, c.frequency, c.ev)))
             .unwrap_or_default();
-        let mix = format!(
-            "Hand mix shows how often the solver plays each move with these cards.  {note}"
-        );
+        let mix =
+            format!("Hand mix is how often the solver plays each move with these cards.  {note}");
         ui.painter().text(
-            pos2(p.x, bottom + 19.),
+            pos2(p.x, bottom + 14.),
             Align2::LEFT_CENTER,
             &mix,
             fit(ui, &mix, 15., r.width()),
@@ -167,14 +191,21 @@ impl Snapshot {
         );
         label(
             ui,
-            pos2(p.x, bottom + 43.),
+            pos2(p.x, bottom + 35.),
+            "Line reach is how often both players take this path from street start, across all possible hands.",
+            15.,
+            MUTED,
+        );
+        label(
+            ui,
+            pos2(p.x, bottom + 56.),
             gap_note(self.locked),
             15.,
             MUTED,
         );
         label(
             ui,
-            pos2(p.x, bottom + 67.),
+            pos2(p.x, bottom + 77.),
             "EV is net payoff from street start against this strategy. Loss compares each move with the best EV before rounding.",
             15.,
             MUTED,
@@ -270,57 +301,83 @@ impl Snapshot {
         );
     }
 
-    fn table(&self, ui: &Ui, r: Rect) -> f32 {
-        let start = r.left() + 14.;
-        let mix = r.left() + r.width() * 0.34;
-        let pct = r.left() + r.width() * 0.61;
-        let ev = r.left() + r.width() * 0.79;
-        let end = r.right() - 14.;
+    fn table(&self, ui: &Ui, r: Rect, detailed: bool) -> f32 {
+        let start = r.left() + 12.;
+        let end = r.right() - 12.;
+        let ev = if detailed { end - 164. } else { end };
+        let pct = ev - 120.;
+        let mix = r.left() + 380.;
         let y = r.top() + 9.;
         label(ui, pos2(start, y), "Action · bb", 14., MUTED);
-        label(ui, pos2(mix, y), "Hand mix", 14., MUTED);
+        right(
+            ui,
+            pos2(pct, y),
+            if detailed {
+                "Hand mix"
+            } else {
+                "Played with this hand"
+            },
+            14.,
+            MUTED,
+        );
         right(ui, pos2(ev, y), "EV · bb", 14., MUTED);
-        right(ui, pos2(end, y), "Loss vs best · bb", 14., MUTED);
-        let height = ((r.height() - 28.) / self.choices.len() as f32).min(68.);
+        if detailed {
+            right(ui, pos2(end, y), "Loss vs best · bb", 14., MUTED);
+        }
+        let tied = self.choices.iter().filter(|c| c.loss == 0.).count() > 1;
+        let top = r.top() + if detailed { 28. } else { 21. };
+        let height = ((r.bottom() - top) / self.choices.len() as f32).min(68.);
+        let gap = if height < 32. { 1. } else { 4. };
         for (i, c) in self.choices.iter().enumerate() {
-            let row = rect(
-                r.left(),
-                r.top() + 28. + height * i as f32,
-                r.width(),
-                height - 5.,
-            );
+            let row = rect(r.left(), top + height * i as f32, r.width(), height - gap);
             let y = row.center().y;
             let chosen = i == self.chosen;
+            let radius = if height < 32. { 4 } else { 8 };
             ui.painter()
-                .rect_filled(row, 8, if chosen { rgb(25, 60, 64) } else { WELL });
+                .rect_filled(row, radius, if chosen { rgb(25, 60, 64) } else { WELL });
             if chosen {
-                outline(ui, row, 8, MINT);
-                right(ui, pos2(mix - 24., y), "You chose", 14., MINT);
+                outline(ui, row, radius, MINT);
+                label(ui, pos2(start + 118., y), "Your choice", 14., MINT);
+            }
+            if c.loss == 0. {
+                label(
+                    ui,
+                    pos2(start + 216., y),
+                    if tied {
+                        "Tied for highest EV"
+                    } else {
+                        "Highest measured EV"
+                    },
+                    14.,
+                    TEXT,
+                );
             }
             let (name, color) = move_label(&c.action, i);
             ui.painter().text(
                 pos2(start, y),
                 Align2::LEFT_CENTER,
                 &name,
-                fit(ui, &name, 16., mix - start - 104.),
+                fit(ui, &name, 16., 112.),
                 color,
             );
-            let bar = rect(mix, y - 4., pct - mix - 76., 8.);
+            let bar = rect(mix, y - 3., pct - mix - 68., 6.);
             ui.painter().rect_filled(bar, 4, LINE);
             if c.frequency > 0. {
                 ui.painter()
                     .rect_filled(bar.with_max_x(mix + bar.width() * c.frequency), 4, color);
             }
-            right(ui, pos2(pct, y), reach(c.frequency), 16., TEXT);
-            right(ui, pos2(ev, y), bb(c.ev.into()), 16., TEXT);
-            right(
-                ui,
-                pos2(end, y),
-                bb(c.loss.into()),
-                16.,
-                if chosen { MINT } else { TEXT },
-            );
+            right(ui, pos2(pct, y), reach(c.frequency), 15., TEXT);
+            right(ui, pos2(ev, y), bb(c.ev.into()), 15., TEXT);
+            if detailed {
+                right(
+                    ui,
+                    pos2(end, y),
+                    bb(c.loss.into()),
+                    15.,
+                    if chosen { MINT } else { TEXT },
+                );
+            }
         }
-        r.top() + 28. + height * self.choices.len() as f32
+        top + height * self.choices.len() as f32
     }
 }
