@@ -37,7 +37,7 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, index: usize, hand: &Hand) {
     let scale = (r.height() / 342.).clamp(0.9, 1.25);
     let top = r.top() + 67. * scale;
     let bottom = r.bottom() - 48. * scale;
-    let w = (r.width() - 20.).min(780.);
+    let w = (r.width() - 20.).min(840. * scale);
     let felt = rect(x - w / 2., top, w, bottom - top);
     let radius = (felt.height() / 2.).min(220.) as u8;
     p.rect_filled(felt.translate(vec2(0., 5.)), radius, BG);
