@@ -30,6 +30,7 @@ pub(super) struct Table {
     screen: Screen<Study>,
     wide: sampled::Wide,
     explorer: streets::Panel,
+    flops: Option<Box<streets::Panel>>,
     mode: Mode,
     editing: bool,
 }
@@ -40,6 +41,7 @@ enum Mode {
     Preflop,
     Wide,
     Streets,
+    Flops,
 }
 
 #[derive(Default)]
@@ -56,12 +58,15 @@ impl Drop for Table {
     fn drop(&mut self) {
         self.screen.stop();
         self.explorer.stop();
+        if let Some(panel) = &self.flops {
+            panel.stop();
+        }
     }
 }
 
 impl Table {
     pub(super) fn caption(&self) -> &'static str {
-        if self.mode == Mode::Streets {
+        if matches!(self.mode, Mode::Streets | Mode::Flops) {
             "Selected boards   ·   No rake"
         } else {
             "Restricted preflop   ·   No rake"
@@ -163,8 +168,15 @@ impl Table {
         let area = body.with_min_y(row.bottom() + gap);
         let end = row.with_min_x(row.right() - 124.);
 
-        if self.mode == Mode::Streets {
-            if self.explorer.streets(ui, row, area, gap) {
+        if matches!(self.mode, Mode::Streets | Mode::Flops) {
+            let panel = if self.mode == Mode::Flops {
+                self.flops
+                    .get_or_insert_with(|| Box::new(streets::Panel::flops()))
+                    .as_mut()
+            } else {
+                &mut self.explorer
+            };
+            if panel.streets(ui, row, area, gap) {
                 self.mode = Mode::Preflop;
                 ui.ctx().request_discard("Return to preflop");
             }
@@ -190,16 +202,26 @@ impl Table {
             return;
         }
         self.editing |= matches!(self.screen, Screen::Error(_));
-        let wide = rect(row.left() + 626., row.top(), 116., 34.);
+        let wide = rect(row.left() + 525., row.top(), 108., 34.);
         if button(ui, wide, "Wide ranges", None) {
             self.mode = Mode::Wide;
             ui.ctx().request_discard("Open sampled table");
             return;
         }
-        let streets = rect(wide.right() + 8., row.top(), 114., 34.);
+        let streets = rect(wide.right() + 6., row.top(), 98., 34.);
         if button(ui, streets, "All streets", Some(GOLD)) {
             self.mode = Mode::Streets;
             ui.ctx().request_discard("Open all streets");
+            return;
+        }
+        if button(
+            ui,
+            rect(streets.right() + 6., row.top(), 114., 34.),
+            "Several flops",
+            None,
+        ) {
+            self.mode = Mode::Flops;
+            ui.ctx().request_discard("Open several flops");
             return;
         }
         for (i, title) in ["Shove or fold", "Unequal stacks", "Bubble"]
@@ -207,9 +229,9 @@ impl Table {
             .enumerate()
         {
             let tile = rect(
-                row.left() + i as f32 * 134.,
+                row.left() + i as f32 * 124.,
                 row.top(),
-                if i == 2 { 88. } else { 126. },
+                if i == 2 { 74. } else { 118. },
                 34.,
             );
             if button(
@@ -229,8 +251,8 @@ impl Table {
             }
         }
         for (prizes, title, offset, width) in [
-            (false, "Chips", 385., 82.),
-            (true, "Prizes · ICM", 473., 132.),
+            (false, "Chips", 332., 68.),
+            (true, "Prizes · ICM", 406., 108.),
         ] {
             let selected = self.payouts.enabled == prizes;
             let tile = rect(row.left() + offset, row.top(), width, 34.);
