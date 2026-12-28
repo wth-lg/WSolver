@@ -1,8 +1,11 @@
 //! The receipt is fixed while the two assumed ranges are edited.
+#[path = "arrival/assumed.rs"]
+mod assumed;
 #[path = "arrival/quote.rs"]
 mod quote;
 
 use super::*;
+use assumed::Arrival;
 use history::review::flop::{Receipt, Start};
 use price::Job;
 use quote::Preview;
@@ -34,11 +37,18 @@ impl<T: Send + 'static> Check<T> {
     }
 }
 
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+enum Page {
+    Ranges,
+    Ledger,
+    Assumptions,
+}
+
 pub struct Panel {
-    start: Check<Arc<Start>>,
+    start: Check<Arc<Arrival>>,
     ranges: [String; 2],
     preview: Option<Check<Preview>>,
-    ledger: bool,
+    page: Page,
     focus: bool,
     revision: u64,
 }
@@ -54,14 +64,17 @@ impl Panel {
             let selected = table.selected;
             let text = table.text.clone();
             Job::start(ctx.clone(), move |_| {
-                records[selected].flop_start(&text).map(Arc::new)
+                records[selected]
+                    .flop_start(&text)
+                    .map(Arrival::new)
+                    .map(Arc::new)
             })
         };
         Self {
             start: Check::new(job),
             ranges: Default::default(),
             preview: None,
-            ledger: false,
+            page: Page::Ranges,
             focus: true,
             revision: ctx.cumulative_pass_nr(),
         }
@@ -69,6 +82,25 @@ impl Panel {
 
     pub fn show(&mut self, ctx: &Context, busy: bool) -> (bool, Option<Setup>) {
         ctx.input_mut(|i| i.raw.dropped_files.clear());
+        // A held Escape may leave a detail page but must not dismiss the editor too.
+        if ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        repeat: true,
+                        ..
+                    }
+                )
+            })
+        }) {
+            ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            if self.page == Page::Ranges && self.ranges.iter().all(String::is_empty) {
+                self.focus = true;
+            }
+        }
         let mut draft = None;
         let modal = Modal::new(Id::unique("flop ranges"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
@@ -77,7 +109,7 @@ impl Panel {
                 ui.set_width(792.);
                 ui.set_height(520.);
                 ui.spacing_mut().item_spacing.y = 8.;
-                let back_label = if self.ledger {
+                let back_label = if self.page != Page::Ranges {
                     "Back to ranges"
                 } else {
                     "Back to Review"
@@ -92,7 +124,7 @@ impl Panel {
                     })
                     .inner;
                 ScrollArea::vertical()
-                    .id_salt(self.ledger)
+                    .id_salt(self.page)
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.start.poll() {
                         None => {
@@ -102,18 +134,34 @@ impl Panel {
                             ui.colored_label(GOLD, error);
                         }
                         Some(Ok(start)) => {
-                            let start = start.clone();
-                            self.receipt(ui, start.receipt());
-                            if !self.ledger {
-                                draft = self.form(ui, start, busy);
+                            let arrival = start.clone();
+                            let receipt = arrival.start.receipt();
+                            self.receipt(ui, receipt);
+                            match self.page {
+                                Page::Ledger => {}
+                                Page::Ranges => draft = self.form(ui, arrival, busy),
+                                Page::Assumptions => {
+                                    if let Ok(offer) = &arrival.offer
+                                        && offer.show(ui, receipt, std::mem::take(&mut self.focus))
+                                    {
+                                        self.ranges = offer.ranges.clone();
+                                        self.preview = None;
+                                        self.focus = true;
+                                        self.page = Page::Ranges;
+                                        ctx.request_discard("Fill assumed ranges");
+                                    }
+                                }
                             }
                         }
                     });
                 back
             });
         if modal.inner || (!modal.backdrop_response.clicked() && modal.should_close()) {
-            if self.ledger {
-                self.ledger = false;
+            if self.page != Page::Ranges {
+                if self.page == Page::Assumptions {
+                    self.focus = true;
+                }
+                self.page = Page::Ranges;
                 ctx.request_discard("Return to flop ranges");
             } else {
                 return (true, None);
@@ -151,17 +199,17 @@ impl Panel {
                     ),
                 );
             });
-            if !self.ledger {
+            if self.page == Page::Ranges {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if control(ui, "Preflop ledger", None) {
-                        self.ledger = true;
+                        self.page = Page::Ledger;
                         ui.ctx().request_discard("Show preflop ledger");
                     }
                 });
             }
         });
         ui.separator();
-        if self.ledger {
+        if self.page == Page::Ledger {
             for (key, dy) in [(Key::PageDown, -300.), (Key::PageUp, 300.)] {
                 if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
                     ui.scroll_with_delta(vec2(0., dy));
@@ -213,14 +261,50 @@ impl Panel {
         }
     }
 
-    fn form(&mut self, ui: &mut Ui, start: Arc<Start>, busy: bool) -> Option<Setup> {
-        let r = start.receipt();
-        ui.label(RichText::new("Which hands do you think reached this flop?").font(bold(17.)));
-        ui.colored_label(MUTED, "Enter your own estimates. Study ignores recorded hole cards, folded cards and later play. No hand is graded.");
-        ui.add_space(3.);
+    fn form(&mut self, ui: &mut Ui, arrival: Arc<Arrival>, busy: bool) -> Option<Setup> {
+        let r = arrival.start.receipt();
+        let empty = self.ranges.iter().all(String::is_empty);
+        let show_offer = empty && arrival.offer.is_ok();
         // Keep the activation key out of the newly focused range.
         let focus = !ui.input(|i| i.key_down(Key::Enter) || i.key_down(Key::Space))
             && std::mem::take(&mut self.focus);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Which hands do you think reached this flop?").font(bold(17.)));
+            if show_offer {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let open = control(ui, "100 bb ranges", Some(GOLD));
+                    if focus {
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("100 bb ranges")));
+                    }
+                    if open {
+                        self.focus = true;
+                        self.page = Page::Assumptions;
+                        ui.ctx().request_discard("Review assumed ranges");
+                    }
+                });
+            }
+        });
+        match &arrival.offer {
+            Ok(_) if empty => {
+                ui.colored_label(MUTED, "Your line matches a 100 bb example. Inspect the assumed ranges or enter your own.");
+            }
+            Err(why) if empty => {
+                ui.colored_label(
+                    MUTED,
+                    format!("{why} Enter ranges manually or try an example."),
+                );
+            }
+            Ok(offer) if self.ranges == offer.ranges => {
+                ui.colored_label(
+                    MINT,
+                    "100 bb assumptions   ·   You can edit either range. No hand is graded.",
+                );
+            }
+            _ => {
+                ui.colored_label(MUTED, "Study uses your estimates. It ignores recorded hole cards, folded cards and later play. No hand is graded.");
+            }
+        }
+        ui.add_space(3.);
         ui.columns(2, |cols| {
             for (i, (role, p)) in [("OOP · acts first", r.oop), ("IP · acts second", r.ip)]
                 .into_iter()
@@ -248,7 +332,7 @@ impl Panel {
                 );
                 ui.ctx()
                     .accesskit_node_builder(field.id, |n| n.set_label(format!("{name} range")));
-                if focus && i == 0 {
+                if focus && !show_offer && i == 0 {
                     field.request_focus();
                 }
                 if field.changed() {
@@ -306,7 +390,7 @@ impl Panel {
             let ranges = self.ranges.clone();
             self.revision = ui.ctx().cumulative_pass_nr();
             self.preview = Some(Check::new(Job::start(ui.ctx().clone(), move |stop| {
-                quote::prepare(&start, ranges, stop)
+                quote::prepare(&arrival.start, ranges, stop)
             })));
         }
         None
