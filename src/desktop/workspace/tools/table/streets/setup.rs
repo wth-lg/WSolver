@@ -1,4 +1,4 @@
-use super::{Boards, Explorer, Panel, Screen, Start, flops};
+use super::{Boards, Explorer, Panel, Screen, Start, field::Settings, flops};
 use crate::desktop::fields;
 use crate::desktop::paint::*;
 use chop_solver::cards::{card_name, parse_board, parse_card};
@@ -13,14 +13,6 @@ use wsolver::table::{
 };
 
 pub(super) const TARGET: f64 = 0.001;
-const PLACES: [&str; 6] = [
-    "1st prize",
-    "2nd prize",
-    "3rd prize",
-    "4th prize",
-    "5th prize",
-    "6th prize",
-];
 
 pub(super) fn role(seats: usize, i: usize) -> (&'static str, &'static str) {
     match (seats, i) {
@@ -46,7 +38,7 @@ pub(super) enum Mode {
 #[derive(Clone)]
 pub(super) struct Draft {
     pub(super) mode: Mode,
-    seats: usize,
+    pub(super) seats: usize,
     stacks: [String; 6],
     ranges: [String; 6],
     flop: String,
@@ -55,7 +47,7 @@ pub(super) struct Draft {
     pub(super) sizes: [String; 4],
     rounds: String,
     pub(super) prizes: bool,
-    payouts: [String; 6],
+    pub(super) field: Settings,
 }
 
 impl Default for Draft {
@@ -71,12 +63,12 @@ impl Default for Draft {
             sizes: ["4", "2", "2", "2"].map(String::from),
             rounds: "256".into(),
             prizes: false,
-            payouts: ["60", "40", "0", "0", "0", "0"].map(String::from),
+            field: Settings::default(),
         }
     }
 }
 
-fn number(value: &str, label: &str, min: u32, max: u32) -> Result<u32, String> {
+pub(super) fn number(value: &str, label: &str, min: u32, max: u32) -> Result<u32, String> {
     let value = value.trim();
     let digits = max.ilog10() as usize + 1;
     value
@@ -166,7 +158,13 @@ impl Draft {
     }
 
     pub(super) fn unit(&self) -> &'static str {
-        if self.prizes { "prize units" } else { "chips" }
+        if !self.prizes {
+            "chips"
+        } else if self.field.tickets {
+            "tickets"
+        } else {
+            "prize units"
+        }
     }
 
     fn set_seats(&mut self, seats: usize) {
@@ -176,34 +174,12 @@ impl Draft {
             self.ranges.swap(1, 2);
             self.stacks.swap(1, 2);
         }
-        // Removed places stay unpaid if the user expands the table again.
-        self.payouts[self.seats.min(seats)..].fill_with(|| "0".into());
         self.seats = seats;
     }
 
-    pub(super) fn payouts(&self) -> &[String] {
-        &self.payouts[..self.seats]
-    }
-
-    pub(super) fn ladder(&self) -> Result<Vec<f64>, String> {
-        let mut ladder = Vec::with_capacity(self.seats);
-        for (i, amount) in self.payouts().iter().enumerate() {
-            let prize = number(amount, PLACES[i], 0, 9999)? as f64;
-            if ladder.last().is_some_and(|&last| prize > last) {
-                return Err(format!(
-                    "{} cannot exceed {}. Equal prizes are allowed.",
-                    PLACES[i],
-                    PLACES[i - 1]
-                ));
-            }
-            ladder.push(prize);
-        }
-        Ok(ladder)
-    }
-
-    pub(super) fn solve(self, cancel: &AtomicBool) -> Result<Explorer, String> {
+    pub(super) fn stacks(&self) -> Result<Vec<u32>, String> {
         let bb = if self.seats == 2 { 1 } else { 2 };
-        let stacks = self.stacks[..self.seats]
+        self.stacks[..self.seats]
             .iter()
             .enumerate()
             .map(|(i, stack)| {
@@ -214,7 +190,11 @@ impl Draft {
                     100,
                 )
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect()
+    }
+
+    pub(super) fn solve(self, cancel: &AtomicBool) -> Result<Explorer, String> {
+        let stacks = self.stacks()?;
         let [raise, flop, turn, river] = &self.sizes;
         let menu = |value: &str, label: &str, min| -> Result<_, String> {
             if value.trim() == "0" {
@@ -382,7 +362,7 @@ impl Panel {
                 sizes: ["5", "3", "4", "2"].map(String::from),
                 rounds: "128".into(),
                 prizes: self.draft.prizes,
-                payouts: self.draft.payouts.clone(),
+                field: self.draft.field.clone(),
             };
             self.screen = Screen::Edited;
         }
@@ -617,32 +597,23 @@ impl Panel {
             }
         }
         if d.prizes {
-            let width = (b.width() + 8.) / d.seats as f32;
-            for (i, title) in PLACES[..d.seats].iter().enumerate() {
-                let left = x + i as f32 * width;
-                label(ui, pos2(left, y + 54.), title, 14., MUTED);
-                field(
-                    ui,
-                    rect(left, y + 66., width - 8., 35.),
-                    title,
-                    &mut d.payouts[i],
-                );
+            if button(ui, rect(x, y + 47., 174., 35.), "Tournament field", None) {
+                self.edit_field = Some(d.field.clone());
+                ui.ctx().request_discard("Edit tournament field");
+                return false;
             }
-            label(
-                ui,
-                pos2(x, y + 121.),
-                "Only this table. Whole prizes 0–9999, highest first.",
-                14.,
-                MUTED,
-            );
-            if let Ok(ladder) = d.ladder() {
-                right(
-                    ui,
-                    pos2(b.right(), y + 121.),
-                    format_args!("Prize pool  {}", ladder.iter().sum::<f64>()),
-                    14.,
-                    MINT,
-                );
+            match d.field.values(d.seats) {
+                Ok((outside, prizes)) => {
+                    right(
+                        ui,
+                        pos2(b.right(), y + 64.),
+                        format!("{} dealt   ·   {} outside", d.seats, outside.len()),
+                        15.,
+                        TEXT,
+                    );
+                    label(ui, pos2(x, y + 105.), d.field.awards(&prizes), 14., MINT);
+                }
+                Err(problem) => paragraph(ui, b.with_min_y(y + 90.), problem, CORAL),
             }
         } else {
             paragraph(
@@ -709,7 +680,7 @@ impl Panel {
             paragraph(
                 ui,
                 note,
-                if several && d.seats == 2 && d.prizes {
+                if several && d.seats == 2 && d.prizes && d.field.outside.trim().is_empty() {
                     "With two seats, prize changes scale with chips. Try the three-player example to see tournament pressure."
                 } else if self.saved.as_ref().is_some_and(|s| s.same_game(d)) {
                     "Solve to compare this line. Cancel keeps the last result."
