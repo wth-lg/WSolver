@@ -113,7 +113,7 @@ pub(super) fn build() -> Result<(Value, Vec<Opening>), Error> {
     }
     let chart = json!({
         "id":"hu20", "version":1, "ticks_per_bb":game.big_blind,
-        "stacks_ticks":game.stacks, "button":game.button, "small_blind_ticks":game.small_blind,
+        "seats":["BTN","BB"], "stacks_ticks":game.stacks, "button":game.button, "small_blind_ticks":game.small_blind,
         "ante_ticks":game.ante, "rake":0, "limps":game.allow_limps,
         "raises_ticks":game.raises.iter().map(|m| &m.to).collect::<Vec<_>>(),
         "all_in":true, "prior":"uniform physical hands", "continuation":"checkdown",

@@ -10,11 +10,19 @@ use super::Setup;
 use crate::desktop::model::Study;
 use chop_solver::cards::parse_card;
 use serde_json::{Value, json};
-use std::{env, fs, path::Path, time::Instant};
+use std::{env, fs, io::Write, path::Path, time::Instant};
 use wsolver::{Stop, navigation::Method, postflop::sharing::Mode};
 
 type Error = Box<dyn std::error::Error>;
 const SLOT: usize = 2 << 20;
+
+fn publish_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::File::create_new(path)?;
+    file.write_all(bytes)?;
+    let mut permissions = file.metadata()?.permissions();
+    permissions.set_readonly(true);
+    file.set_permissions(permissions)
+}
 
 #[test]
 #[ignore = "offline Library build, requires WSOLVER_CASH_DIR and a dedicated solve budget"]
@@ -30,7 +38,7 @@ fn generate() -> Result<(), Error> {
     let (chart, openings) = chart::build()?;
     let chart = serde_json::to_vec(&chart)?;
     assert!(chart.len() <= SLOT);
-    fs::write(stage.join("hu20.json"), &chart)?;
+    publish_file(&stage.join("hu20.json"), &chart)?;
 
     let mut rows = Vec::new();
     for chart::Opening {
@@ -60,11 +68,11 @@ fn generate() -> Result<(), Error> {
     assert_eq!(rows.len(), 12);
     let index = serde_json::to_vec_pretty(&json!({
         "version":1, "collection":"hu20", "wsolver":env!("CARGO_PKG_VERSION"),
-        "chart_bytes":chart.len(), "units":"bb", "seats":["BB","BTN"],
+        "chart_bytes":chart.len(), "units":"bb", "postflop_seats":["BB","BTN"],
         "method":"Compact Stock", "storage":"physical f32", "items":rows,
     }))?;
     assert!(index.len() <= 256 << 10);
-    fs::write(stage.join("index.json"), index)?;
+    publish_file(&stage.join("index.json"), &index)?;
     fs::rename(stage, dest)?;
     Ok(())
 }
@@ -78,7 +86,6 @@ fn save(
 ) -> Result<Study, Error> {
     let input = dir.join(format!("{id}.json"));
     let snapshot = dir.join(format!("{id}.sol"));
-    assert!(!input.exists());
     let bytes = serde_json::to_vec(setup)?;
     let live = setup.solve()?;
     if live.stopped != Stop::Target || live.gap > 0.1 {
@@ -90,8 +97,8 @@ fn save(
     }
     let data = setup.snapshot(&live.solved)?;
     assert!(bytes.len() + data.len() <= SLOT);
-    fs::write(&input, &bytes)?;
-    fs::write(&snapshot, &data)?;
+    publish_file(&input, &bytes)?;
+    publish_file(&snapshot, &data)?;
 
     let start = Instant::now();
     let saved: Setup = serde_json::from_slice(&fs::read(input)?)?;
