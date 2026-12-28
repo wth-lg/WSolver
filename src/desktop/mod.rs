@@ -6,6 +6,7 @@ mod live;
 mod model;
 mod paint;
 mod range;
+mod revisit;
 mod running;
 mod saved;
 mod sizing;

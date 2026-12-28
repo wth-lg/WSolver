@@ -6,6 +6,7 @@ use super::*;
 use crate::desktop::model::{Compact, schedule_name};
 use wsolver::{
     navigation::{Action, Method},
+    play::retry,
     postflop::update::{Method as TrainingMethod, Predictive, Schedule},
 };
 
@@ -326,5 +327,74 @@ impl Snapshot {
             }
         }
         top + height * self.choices.len() as f32
+    }
+}
+
+// Practice records only unraked cash decisions. A Lower grade records a
+// completed target check, even when the live Study no longer exists.
+impl Snapshot {
+    pub(super) fn retry(&self, row: &Answer) -> Result<retry::Retry, &'static str> {
+        use retry::{Method as Rule, Seat};
+        let board = row
+            .board
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Saved retries need a river decision.")?;
+        match row.grade {
+            Grade::Missed => return Err("The saved solve missed its target."),
+            Grade::Best | Grade::Close(_) => return Err("The saved loss must be over 0.01 bb."),
+            Grade::Lower(_) => {}
+        }
+        if !self.valid(row) {
+            return Err("The saved answer and its prices do not match.");
+        }
+        let method = match self.compact {
+            None => Rule::Native,
+            Some(Compact::Stock) => Rule::Stock,
+            Some(Compact::Hs15) => Rule::Hs15,
+            Some(Compact::Hs30) => Rule::Hs30,
+            Some(Compact::CfrPlus) => Rule::CfrPlus,
+            Some(Compact::DcfrPlus) => Rule::DcfrPlus,
+            Some(Compact::Dcfr) => Rule::Dcfr,
+            Some(Compact::PcfrPlus) => Rule::PcfrPlus,
+            Some(Compact::PdcfrPlus) => Rule::PdcfrPlus,
+            Some(Compact::Half) => Rule::Half,
+        };
+        let line = self
+            .line
+            .iter()
+            .map(|s| retry::Step {
+                actor: [Seat::Oop, Seat::Ip][s.player],
+                action: s.action,
+            })
+            .collect();
+        let prices = self
+            .choices
+            .iter()
+            .map(|c| retry::Price {
+                action: c.action,
+                frequency: c.frequency,
+                ev: c.ev,
+            })
+            .collect();
+        retry::Retry::practice(
+            retry::Decision {
+                actor: if row.ip { Seat::Ip } else { Seat::Oop },
+                board,
+                hand: row.hand,
+                prices,
+                original: self.chosen,
+                gap_pct: self.gap,
+                target_pct: self.target.into(),
+                stopped: Stop::Target,
+                locked: self.locked,
+                rake_bb: 0.,
+            },
+            self.start_pot,
+            self.stack,
+            line,
+            method,
+            self.line_probability,
+        )
     }
 }
