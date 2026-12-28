@@ -145,9 +145,20 @@ impl Observed {
     }
 }
 
-// Two different cent amounts can collapse to the same f32 bet size.
+// Stored prices must reproduce the replay's original whole-cent division.
 fn exact(bb: f64, blind: i64) -> bool {
-    (bb - f64::from(bb as f32)).abs() * (blind as f64) < 0.5
+    let cents = (bb * blind as f64).round() as i64;
+    cents as f64 / blind as f64 == bb && model_bb(cents, blind).is_ok()
+}
+
+fn model_bb(cents: i64, blind: i64) -> Result<f32, &'static str> {
+    // The ledger fits exactly in f64. Subtract the original cents before
+    // rounding the product so even a half-cent tie fails in either direction.
+    let bb = (cents as f64 / blind as f64) as f32;
+    let error = f64::from(bb).mul_add(blind as f64, -(cents as f64));
+    ((0..1 << 53).contains(&cents) && (1..1 << 53).contains(&blind) && error.abs() < 0.5)
+        .then_some(bb)
+        .ok_or("Study cannot preserve these amounts to the cent.")
 }
 
 impl Prefix {
@@ -167,7 +178,10 @@ impl Prefix {
     }
 
     pub(super) fn check_prices(&self) -> bool {
-        self.fits_solver_precision() && exact(self.to_call(), self.big_blind_cents)
+        // The difference of two checked totals can have f64 subtraction noise.
+        let blind = self.big_blind_cents;
+        self.fits_solver_precision()
+            && model_bb((self.to_call() * blind as f64).round() as i64, blind).is_ok()
     }
 
     fn fits_solver_precision(&self) -> bool {
@@ -355,6 +369,27 @@ impl Review {
 mod tests {
     use crate::history::replay;
     use serde_json::json;
+
+    #[test]
+    fn both_sides_of_a_half_cent_are_ambiguous() {
+        let fits = |cents| {
+            let bb = f64::from(cents) / 1000.;
+            super::Observed {
+                seat: 1,
+                kind: super::ActionKind::Bet,
+                all_in: false,
+                to_call_bb: 0.,
+                amount_bb: bb,
+                to_bb: bb,
+            }
+            .fits(1000)
+        };
+        // Both middle prices become 16,384,062.5 cents in the solver.
+        assert!(fits(16_384_061));
+        assert!(!fits(16_384_062));
+        assert!(!fits(16_384_063));
+        assert!(fits(16_384_064));
+    }
 
     #[test]
     fn a_fold_facing_nine_does_not_match_a_fold_facing_eight() {

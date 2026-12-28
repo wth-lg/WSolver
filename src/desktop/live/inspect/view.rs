@@ -301,7 +301,7 @@ impl Inspector {
                 }
             });
         let note = if self.report.is_some() {
-            "Only the last card changes. Earlier moves use the live mix, including any equal fallback."
+            "Only the last card changes. Earlier untrained hands split evenly between moves. This affects reach."
         } else if comparing {
             "Both rivers use the same measured strategy. Back to line restores the first river."
         } else {

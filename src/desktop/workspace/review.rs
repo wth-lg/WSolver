@@ -27,6 +27,7 @@ use crate::{
 };
 use chop_solver::cards::parse_card;
 use eframe::egui::*;
+use preflop::arrival;
 use replay::Cursor;
 use std::sync::Arc;
 
@@ -89,6 +90,7 @@ pub struct Table {
     cursor: Cursor,
     grade: grading::Grader,
     preflop: Option<preflop::Panel>,
+    arrival: Option<Box<arrival::Panel>>,
     fees: Option<fees::Panel>,
     draft: Option<import::Draft>,
     editor: Option<annotations::Editor>,
@@ -111,6 +113,7 @@ impl Table {
             cursor: Cursor::default(),
             grade: grading::Grader::default(),
             preflop: None,
+            arrival: None,
             fees: None,
             draft: None,
             editor: None,
@@ -129,6 +132,7 @@ impl Table {
         records: Vec<Record>,
         filter: filter::Filter,
     ) {
+        self.arrival = None;
         self.preflop = None;
         self.fees = None;
         self.source = source;
@@ -180,6 +184,14 @@ impl Table {
         bar: Rect,
         study_busy: bool,
     ) -> Option<Transfer> {
+        if let Some(panel) = &mut self.arrival {
+            let (close, draft) = panel.show(ui.ctx(), study_busy);
+            if close || draft.is_some() {
+                self.arrival = None;
+                ui.ctx().request_discard("Leave flop ranges");
+            }
+            return draft.map(Transfer::Draft);
+        }
         if let Some(panel) = &mut self.fees {
             if panel.show(ui.ctx()) {
                 self.fees = None;
@@ -342,6 +354,25 @@ impl Table {
             &mut self.reveal,
         );
         let moved = next != self.cursor;
+        if !moved
+            && hand.players.len() > 2
+            && self.cursor.street <= Street::Flop as usize
+            && !self.grade.busy()
+            && !self.queue.busy()
+            && button(
+                ui,
+                rect(center.left() + 82., center.top() + 102., 164., 27.),
+                "Study flop ranges",
+                None,
+            )
+            && !repeating(ui)
+            && ui.input(|i| i.raw.dropped_files.is_empty())
+        {
+            remember_focus(ui);
+            self.arrival = Some(Box::new(arrival::Panel::open(ui.ctx(), self)));
+            ui.ctx().request_discard("Check the flop start");
+            return None;
+        }
         if !moved
             && self.cursor.street == Street::River as usize
             && !review.omissions.iter().any(|o| {
