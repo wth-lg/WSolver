@@ -679,24 +679,45 @@ impl Trainer {
             cancel,
             reports,
             |v| {
-                let balance_residual = v.ev[0] + v.ev[1] + v.expected_rake - pot;
-                if !balance_residual.is_finite() || balance_residual.abs() > 1e-5 * pot {
-                    return Err("profile payouts do not balance at f32 precision");
-                }
-                let progress = RakedProgress {
-                    iterations: v.iterations,
-                    seconds: v.seconds,
-                    ev: v.ev,
-                    best_response_ev: v.best_response_ev,
-                    gain: v.gain,
-                    expected_rake: v.expected_rake,
-                    balance_residual,
-                    mean_gain_pct: 50. * (v.gain[0] + v.gain[1]) / pot,
-                };
+                let progress = Self::progress(v, pot)?;
                 Ok((progress, run.stop(progress)))
             },
             notify,
         )
+    }
+
+    fn progress(v: Values, pot: f64) -> Result<RakedProgress, &'static str> {
+        let balance_residual = v.ev[0] + v.ev[1] + v.expected_rake - pot;
+        if !balance_residual.is_finite() || balance_residual.abs() > 1e-5 * pot {
+            return Err("profile payouts do not balance at f32 precision");
+        }
+        Ok(RakedProgress {
+            iterations: v.iterations,
+            seconds: v.seconds,
+            ev: v.ev,
+            best_response_ev: v.best_response_ev,
+            gain: v.gain,
+            expected_rake: v.expected_rake,
+            balance_residual,
+            mean_gain_pct: 50. * (v.gain[0] + v.gain[1]) / pot,
+        })
+    }
+
+    fn publish(&mut self, reports: Option<&mut Output<'_>>) -> Result<(), &'static str> {
+        let width = self.initial[0].len();
+        let count = if self.root_policy.len() == width {
+            0
+        } else {
+            self.root_policy.len()
+        };
+        update::policy(width, &self.sums[..count], &mut self.root_policy);
+        if let Some(lock) = Fixed::at(&self.layout.locks, 0) {
+            lock.apply(&mut self.root_policy, &self.initial[0], false)?;
+        }
+        if let Some(staging) = reports {
+            staging.commit();
+        }
+        Ok(())
     }
 
     // Commit the root policy and both seats' reports only after a complete
@@ -728,19 +749,7 @@ impl Trainer {
             };
             if let Some(values) = measurement {
                 let (progress, reason) = measure(values)?;
-                let width = self.initial[0].len();
-                let count = if self.root_policy.len() == width {
-                    0
-                } else {
-                    self.root_policy.len()
-                };
-                update::policy(width, &self.sums[..count], &mut self.root_policy);
-                if let Some(lock) = Fixed::at(&self.layout.locks, 0) {
-                    lock.apply(&mut self.root_policy, &self.initial[0], false)?;
-                }
-                if let Some(staging) = reports.as_mut() {
-                    staging.commit();
-                }
+                self.publish(reports.as_mut())?;
                 last = Some((t, progress));
                 let pause = notify(progress).is_break();
                 if cancel.load(Ordering::Relaxed) {
@@ -777,7 +786,7 @@ impl Trainer {
         method: Method,
         cap: u32,
         cancel: &AtomicBool,
-        mut reports: Option<&mut Output<'_>>,
+        reports: Option<&mut Output<'_>>,
     ) -> Result<Option<Values>, &'static str> {
         let train = match method {
             Method::Standard(schedule) => Pass::Train(schedule.discount(iterations, cap)?),
@@ -789,6 +798,16 @@ impl Trainer {
         if iterations != 1 && !iterations.is_multiple_of(10) && iterations != cap {
             return Ok(None);
         }
+        self.measure(iterations, cap, cancel, reports)
+    }
+
+    fn measure(
+        &mut self,
+        iterations: u32,
+        cap: u32,
+        cancel: &AtomicBool,
+        mut reports: Option<&mut Output<'_>>,
+    ) -> Result<Option<Values>, &'static str> {
         let mut ev = [0.; 2];
         let mut best_response_ev = [0.; 2];
         let mut gain = [0.; 2];
