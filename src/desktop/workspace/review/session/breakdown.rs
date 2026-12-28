@@ -1,14 +1,14 @@
 //! A view over the current report. Request indices stay tied to their original grades.
 use super::{panel::loss, *};
 use chop_solver::tree::Kind;
-use history::batch::Status;
+use history::review::Position;
 
 #[derive(Default, Clone, Copy)]
 pub(super) enum View {
     #[default]
     All,
-    Groups(Split),
-    Detail(Bucket),
+    Groups(Split, Metric),
+    Detail(Bucket, Metric),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -17,6 +17,14 @@ pub(super) enum Split {
     Street,
     Action,
     Situation,
+    Position,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Metric {
+    Total,
+    Mean,
+    Largest,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -25,6 +33,7 @@ pub(super) enum Bucket {
     Street(Street),
     Action(Kind),
     Facing(bool),
+    Position(Position),
 }
 
 impl Bucket {
@@ -35,6 +44,8 @@ impl Bucket {
             Self::Action(a) => format!("{a:?}"),
             Self::Facing(true) => "Facing a bet or raise".into(),
             Self::Facing(false) => "Free to check".into(),
+            Self::Position(Position::Oop) => "Out of position (OOP)".into(),
+            Self::Position(Position::Ip) => "In position (IP)".into(),
         }
     }
 
@@ -44,6 +55,7 @@ impl Bucket {
             Self::Street(_) => Split::Street,
             Self::Action(_) => Split::Action,
             Self::Facing(_) => Split::Situation,
+            Self::Position(_) => Split::Position,
         }
     }
 }
@@ -52,8 +64,8 @@ impl View {
     pub(super) fn back(&mut self) -> bool {
         *self = match *self {
             Self::All => return false,
-            Self::Groups(_) => Self::All,
-            Self::Detail(key) => Self::Groups(key.split()),
+            Self::Groups(..) => Self::All,
+            Self::Detail(key, order) => Self::Groups(key.split(), order),
         };
         true
     }
@@ -63,44 +75,53 @@ struct Group {
     key: Bucket,
     items: Vec<usize>,
     total: f64,
+    largest: f64,
 }
 
 impl Group {
-    fn mean(&self) -> String {
-        loss(self.total / self.items.len() as f64)
+    fn value(&self, metric: Metric) -> f64 {
+        match metric {
+            Metric::Total => self.total,
+            Metric::Mean => self.total / self.items.len() as f64,
+            Metric::Largest => self.largest,
+        }
     }
 }
 
-fn groups(report: &Report, by: Split) -> Vec<Group> {
+fn groups(report: &Report, records: &[Record], by: Split, order: Metric) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     for ranked in &report.ranked {
         let i = ranked.request_index;
         let row = &report.rows[i];
-        let (Some(s), Some(a), Status::Graded { ev_loss_bb, .. }) =
-            (row.street, &row.observed, &row.status)
-        else {
-            continue;
-        };
+        let review = records[row.hand_index]
+            .review
+            .as_ref()
+            .expect("graded hand");
+        let d = &review.decisions[row.decision_index];
         let key = match by {
-            Split::Both => Bucket::Both(s, a.kind),
-            Split::Street => Bucket::Street(s),
-            Split::Action => Bucket::Action(a.kind),
-            Split::Situation => Bucket::Facing(a.to_call_bb > 0.),
+            Split::Both => Bucket::Both(d.street, d.observed.kind),
+            Split::Street => Bucket::Street(d.street),
+            Split::Action => Bucket::Action(d.observed.kind),
+            Split::Situation => Bucket::Facing(d.observed.to_call_bb > 0.),
+            Split::Position => Bucket::Position(d.hero),
         };
         if let Some(group) = groups.iter_mut().find(|g| g.key == key) {
             group.items.push(i);
-            group.total += ev_loss_bb;
+            group.total += ranked.ev_loss_bb;
         } else {
             groups.push(Group {
                 key,
                 items: vec![i],
-                total: *ev_loss_bb,
+                total: ranked.ev_loss_bb,
+                // Ranked grades arrive in descending loss, then request order.
+                largest: ranked.ev_loss_bb,
             });
         }
     }
+    // Stable ties keep the first ranked member after preferring more grades.
     groups.sort_by(|a, b| {
-        b.total
-            .total_cmp(&a.total)
+        b.value(order)
+            .total_cmp(&a.value(order))
             .then(b.items.len().cmp(&a.items.len()))
     });
     groups
@@ -108,7 +129,7 @@ fn groups(report: &Report, by: Split) -> Vec<Group> {
 
 pub(super) fn summary(ui: &Ui, r: Rect, report: &Report) -> View {
     if button(ui, r.with_max_x(r.left() + 136.), "Breakdown", Some(BLUE)) {
-        return View::Groups(Split::Both);
+        return View::Groups(Split::Both, Metric::Total);
     }
     let Some(top) = report.groups.iter().rev().max_by(|a, b| {
         a.ev_loss_bb
@@ -135,7 +156,7 @@ pub(super) fn summary(ui: &Ui, r: Rect, report: &Report) -> View {
         &name,
         None,
     ) {
-        return View::Detail(bucket);
+        return View::Detail(bucket, Metric::Total);
     }
     if let Some(most) = report.groups.iter().max_by_key(|g| g.graded)
         && most.graded > top.graded
@@ -143,7 +164,7 @@ pub(super) fn summary(ui: &Ui, r: Rect, report: &Report) -> View {
         let key = Bucket::Both(most.street, most.action);
         let text = format!("Most frequent   ·   {} ×{}", key.title(), most.graded);
         if button(ui, r.with_min_x(r.left() + 516.), &text, None) {
-            return View::Detail(key);
+            return View::Detail(key, Metric::Total);
         }
     } else {
         let n = report.groups.len();
@@ -173,16 +194,16 @@ impl Queue {
             self.view = View::All;
             return None;
         }
-        let View::Detail(key) = self.view else {
-            if let View::Groups(by) = self.view {
-                self.view = overview(ui, r, report, by);
-                if matches!(self.view, View::Detail(_)) {
+        let View::Detail(key, order) = self.view else {
+            if let View::Groups(by, order) = self.view {
+                self.view = overview(ui, r, report, records, by, order);
+                if matches!(self.view, View::Detail(..)) {
                     self.scroll_to = Some(0);
                 }
             }
             return None;
         };
-        let Some(group) = groups(report, key.split())
+        let Some(group) = groups(report, records, key.split(), order)
             .into_iter()
             .find(|g| g.key == key)
         else {
@@ -218,7 +239,7 @@ impl Queue {
             format!(
                 "EV loss   {}     ·     Mean   {}     ·     Highest loss first",
                 loss(group.total),
-                group.mean()
+                loss(group.value(Metric::Mean))
             ),
             15.,
             TEXT,
@@ -235,7 +256,14 @@ impl Queue {
     }
 }
 
-fn overview(ui: &mut Ui, r: Rect, report: &Report, by: Split) -> View {
+fn overview(
+    ui: &mut Ui,
+    r: Rect,
+    report: &Report,
+    records: &[Record],
+    by: Split,
+    order: Metric,
+) -> View {
     let p = r.min;
     let total = report.total_ev_loss_bb.unwrap_or_default();
     heading(ui, p + vec2(0., 17.), "Session breakdown", 23., TEXT);
@@ -244,9 +272,9 @@ fn overview(ui: &mut Ui, r: Rect, report: &Report, by: Split) -> View {
         ui,
         p + vec2(250., 18.),
         format!(
-            "{} of {} graded    ·    {} EV loss",
+            "{} graded   ·   {} skipped   ·   {} EV loss",
             counts.graded,
-            counts.requested,
+            counts.requested - counts.graded,
             loss(total)
         ),
         15.,
@@ -258,32 +286,45 @@ fn overview(ui: &mut Ui, r: Rect, report: &Report, by: Split) -> View {
         (Split::Street, "Street"),
         (Split::Action, "Recorded action"),
         (Split::Situation, "Situation"),
+        (Split::Position, "Position"),
     ]
     .into_iter()
     .enumerate()
     {
-        let b = rect(p.x + 88. + i as f32 * 180., p.y + 52., 172., 34.);
+        let b = rect(p.x + 88. + i as f32 * 144., p.y + 52., 136., 34.);
         if button(ui, b, name, (by == split).then_some(BLUE)) && by != split {
-            return View::Groups(split);
+            return View::Groups(split, order);
         }
     }
-    label(ui, p + vec2(10., 114.), "Group", 14., MUTED);
-    for (x, name) in [
-        (246., "Graded"),
-        (382., "Total loss"),
-        (506., "Mean loss"),
-        (684., "Largest loss"),
-    ] {
-        right(ui, p + vec2(x, 114.), name, 14., MUTED);
+    label(ui, p + vec2(10., 116.), "Group", 14., MUTED);
+    right(ui, p + vec2(231., 116.), "Graded", 14., MUTED);
+    label(ui, p + vec2(244., 116.), "Rank by", 14., MUTED);
+    let columns = [
+        (Metric::Total, "Total loss", 305., 395.),
+        (Metric::Mean, "Mean per grade", 403., 521.),
+        (Metric::Largest, "Largest loss", 529., 694.),
+    ];
+    for (metric, name, left, end) in columns {
+        if button(
+            ui,
+            rect(p.x + left, p.y + 99., end - left, 34.),
+            name,
+            (order == metric).then_some(MINT),
+        ) && order != metric
+        {
+            return View::Groups(by, metric);
+        }
     }
-    let list = rect(p.x, p.y + 132., 800., 338.);
+    let groups = groups(report, records, by, order);
+    let peak = groups.first().map_or(0., |g| g.value(order));
+    let list = rect(p.x, p.y + 144., 800., 326.);
     let mut inner = ui.new_child(UiBuilder::new().max_rect(list));
     inner.shrink_clip_rect(list);
-    let mut view = View::Groups(by);
+    let mut view = View::Groups(by, order);
     ScrollArea::vertical()
-        .id_salt(("breakdown", by as usize))
+        .id_salt(("breakdown", by as usize, order as usize))
         .show(&mut inner, |ui| {
-            for (i, g) in groups(report, by).into_iter().enumerate() {
+            for (i, g) in groups.into_iter().enumerate() {
                 let (_, tile) = ui.allocate_space(vec2(790., 60.));
                 if !ui.is_rect_visible(tile) {
                     continue;
@@ -292,24 +333,29 @@ fn overview(ui: &mut Ui, r: Rect, report: &Report, by: Split) -> View {
                 ui.painter().rect_filled(tile, 8, WELL);
                 let at = |x| tile.min + vec2(x, 24.);
                 heading(ui, at(10.), g.key.title(), 16., TEXT);
-                right(ui, at(246.), g.items.len(), 15., TEXT);
-                right(ui, at(382.), loss(g.total), 16., MINT);
-                right(ui, at(506.), g.mean(), 15., TEXT);
-                let first = g.items[0];
-                if let Status::Graded { ev_loss_bb, .. } = report.rows[first].status {
-                    right(
-                        ui,
-                        at(684.),
-                        format!("Item {}  ·  {}", first + 1, loss(ev_loss_bb)),
-                        14.,
-                        TEXT,
-                    );
+                right(ui, at(231.), g.items.len(), 15., TEXT);
+                for (metric, _, _, end) in columns {
+                    let color = if order == metric { MINT } else { TEXT };
+                    let amount = loss(g.value(metric));
+                    let pos = at(end - 10.);
+                    if metric == Metric::Largest {
+                        right(
+                            ui,
+                            pos,
+                            format!("Item {} · {amount}", g.items[0] + 1),
+                            14.,
+                            color,
+                        );
+                    } else {
+                        right(ui, pos, amount, 15., color);
+                    }
                 }
                 let bar = rect(tile.left() + 10., tile.top() + 45., 674., 5.);
                 ui.painter().rect_filled(bar, 3, LINE);
-                if total > 0. && g.total > 0. {
+                let value = g.value(order);
+                if peak > 0. && value > 0. {
                     ui.painter().rect_filled(
-                        bar.with_max_x(bar.left() + bar.width() * (g.total / total) as f32),
+                        bar.with_max_x(bar.left() + bar.width() * (value / peak) as f32),
                         3,
                         MINT,
                     );
@@ -320,21 +366,27 @@ fn overview(ui: &mut Ui, r: Rect, report: &Report, by: Split) -> View {
                     "View",
                     None,
                 ) {
-                    view = View::Detail(g.key);
+                    view = View::Detail(g.key, order);
                 }
             }
         });
+    let bars = match order {
+        _ if peak == 0. => "All graded decisions have zero modeled EV loss.",
+        Metric::Total => "A full bar marks the highest total loss.",
+        Metric::Mean => "A full bar marks the highest mean loss per graded decision.",
+        Metric::Largest => "A full bar marks the largest loss on one decision.",
+    };
     label(
         ui,
         p + vec2(0., 495.),
-        "Bars show each group’s share of total EV loss. Values round to 0.001 bb. Ranking uses full precision.",
+        format!("{bars} Ranking uses unrounded values."),
         14.,
         TEXT,
     );
     label(
         ui,
         p + vec2(0., 523.),
-        "Only these grades count, including zero loss. A small sample can’t establish a habit. Cash results stay separate.",
+        "Modeled EV loss in big blinds (bb) includes zero-loss grades. Small or selective samples can mislead.",
         14.,
         MUTED,
     );
