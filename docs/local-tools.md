@@ -2548,6 +2548,10 @@ one all-in. The board blocks a hand containing `Kc`. Two more pairings
 share a card, leaving seven legal pairs. Both examples are heads-up
 river games without raises or rake.
 
+Choose **All hands** to [solve a river with every legal hand](omaha-river.md).
+Compare seven methods or give each a time limit. For a decision against
+a betting range you already know, [price a call](omaha-calls.md).
+
 ## Call for chips or prizes
 
 In **Tools → Omaha → Explore streets → Prize example**, keep **40%**.
@@ -4239,9 +4243,9 @@ The gap measures the mean best-response gain as a percentage of the
 starting pot. Only `Target` means the solve met its goal.
 
 Append `-- THREADS MAX_ITERATIONS` for 1–64 workers and 1–100,000 rounds.
-Each seat can have up to 1,024 hands after board blockers. The solver
-allows up to 65,536 candidate pairs and 200 million visits to pairs
-and sizes across both seats, training and gap checks.
+The [work limits](omaha-river.md#work-and-memory-limits) depend on the
+ranges and number of bets. The [method comparison](omaha-river.md#repeat-the-comparison)
+includes games with 178,365 hands per seat.
 
 `tournament` takes 2–10 positive stacks, prizes in descending order and
 two optional seat numbers starting at 1. The independent chip model (ICM)
