@@ -13,7 +13,7 @@ pub(super) struct Envelope<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Header<'a> {
+pub(super) struct Header<'a, const MAX: usize> {
     pub spec_version: String,
     #[serde(rename = "internal_version")]
     _internal_version: Option<String>,
@@ -34,12 +34,61 @@ pub(super) struct Header<'a> {
     pub hero_player_id: Option<u32>,
     #[serde(borrow)]
     pub bet_limit: Raw<'a>,
-    #[serde(borrow)]
-    pub players: [Raw<'a>; 2],
+    #[serde(borrow, deserialize_with = "roster::<_, MAX>")]
+    pub players: Vec<Raw<'a>>,
     #[serde(borrow)]
     pub rounds: Vec<Raw<'a>>,
-    #[serde(borrow)]
-    pub pots: [Raw<'a>; 1],
+    #[serde(rename = "pots", borrow, deserialize_with = "pot::<_, MAX>")]
+    pub pot: Raw<'a>,
+}
+
+pub(super) const ONE_POT: &str = "expected one gross pot without side pots";
+
+fn pot<'de, D: Deserializer<'de>, const MAX: usize>(d: D) -> Result<Raw<'de>, D::Error> {
+    // A second pot otherwise produces the same error as two unseparated hands.
+    let [pot] = <[Raw; 1]>::deserialize(d).map_err(|e| {
+        if MAX == 2 {
+            e
+        } else {
+            D::Error::custom(ONE_POT)
+        }
+    })?;
+    Ok(pot)
+}
+
+// Keep the original fixed-pair decoder for saved desktop lists. Bound the
+// expanded roster before decoding seats, even for arrays of tiny values.
+fn roster<'de, D: Deserializer<'de>, const MAX: usize>(d: D) -> Result<Vec<Raw<'de>>, D::Error> {
+    if MAX == 2 {
+        return <[Raw; 2]>::deserialize(d).map(Vec::from);
+    }
+    struct Players<const N: usize>;
+
+    impl<'de, const N: usize> serde::de::Visitor<'de> for Players<N> {
+        type Value = Vec<Raw<'de>>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            write!(f, "2 to {N} dealt players")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut players = Vec::with_capacity(N);
+            while let Some(player) = seq.next_element()? {
+                if players.len() == N {
+                    return Err(Error::invalid_length(N + 1, &self));
+                }
+                players.push(player);
+            }
+            if players.len() < 2 {
+                return Err(Error::invalid_length(players.len(), &self));
+            }
+            Ok(players)
+        }
+    }
+    d.deserialize_seq(Players::<MAX>)
 }
 
 #[derive(Deserialize)]

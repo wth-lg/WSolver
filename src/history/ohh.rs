@@ -1,5 +1,5 @@
-//! OHH 1.4.9. Two dealt seats, ordinary USD NL Holdem blinds,
-//! one board and one gross pot. Only the hero may have a private deal.
+//! OHH 1.4.9 USD NL Holdem cash with full blinds, one board and one gross pot.
+//! Only the hero may have a private deal. All-ins require two dealt players.
 mod play;
 mod wire;
 
@@ -30,7 +30,7 @@ pub enum Duplicate {
     Conflict,
 }
 
-/// Pair each record with the original input passed to records(). Compare
+/// Pair each record with the original input passed to its reader. Compare
 /// same-origin blocks, even for copies already rejected within another file.
 pub fn compare((first, left): (&Row, &str), (next, right): (&Row, &str)) -> Option<Duplicate> {
     let (a, b) = (first.ohh.as_ref()?, next.ohh.as_ref()?);
@@ -93,7 +93,7 @@ fn error(line: usize, line_number: usize, message: &'static str) -> Row {
 
 /// Preserve the replay JSON contract. Rejected records expose only diagnostics.
 pub fn replay(input: &str) -> Vec<Record> {
-    records(input)
+    table_records(input)
         .into_iter()
         .map(|row| {
             let (origin, start_date_utc) = row
@@ -112,9 +112,19 @@ pub fn replay(input: &str) -> Vec<Record> {
         .collect()
 }
 
+/// Desktop OHH v1 copies depend on which rows qualified before deduplication.
+pub fn records(input: &str) -> Vec<Row> {
+    parse::<2>(input)
+}
+
+/// Replay two to ten dealt seats with an occupied button.
+pub fn table_records(input: &str) -> Vec<Row> {
+    parse::<10>(input)
+}
+
 /// Up to 1 MiB and 1,024 blank-line-separated records. Keep the first
 /// reconciled copy of each origin. Reject later copies in their own slots.
-pub fn records(input: &str) -> Vec<Row> {
+fn parse<const MAX: usize>(input: &str) -> Vec<Row> {
     if input.len() > wsolver::MAX_INPUT_BYTES {
         return vec![error(1, 1, "history exceeds 1 MiB")];
     }
@@ -128,7 +138,7 @@ pub fn records(input: &str) -> Vec<Row> {
             if let Some((at, number, end)) = start
                 && offset >= end
             {
-                records.push(record(&text[at..offset], number, bom + at));
+                records.push(record::<MAX>(&text[at..offset], number, bom + at));
                 start = None;
             }
         } else if start.is_none() {
@@ -170,7 +180,7 @@ pub fn records(input: &str) -> Vec<Row> {
     records
 }
 
-fn record(text: &str, line: usize, offset: usize) -> Row {
+fn record<const MAX: usize>(text: &str, line: usize, offset: usize) -> Row {
     let mut at = Location {
         text,
         first: line,
@@ -179,7 +189,7 @@ fn record(text: &str, line: usize, offset: usize) -> Row {
     };
     let result = (|| {
         let Envelope { ohh } = at.decode(text.trim_start_matches([' ', '\t']))?;
-        let header: Header = at.decode(ohh.get())?;
+        let header: Header<MAX> = at.decode(ohh.get())?;
         if ![
             &header.network_name,
             &header.site_name,
@@ -264,6 +274,8 @@ impl<'a> Location<'a> {
                 "unsupported OHH field or money feature"
             } else if message.starts_with(wire::MONEY) {
                 wire::MONEY
+            } else if message.starts_with(wire::ONE_POT) {
+                wire::ONE_POT
             } else if message.starts_with("trailing characters") {
                 "separate OHH records with a blank line"
             } else if err.is_syntax() {
