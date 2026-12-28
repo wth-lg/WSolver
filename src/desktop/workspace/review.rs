@@ -39,6 +39,11 @@ enum Source {
     Imported,
 }
 
+pub(super) enum Transfer {
+    Solve(Setup, Focus),
+    Draft(Setup),
+}
+
 pub struct Table {
     source: Source,
     text: String,
@@ -128,20 +133,21 @@ impl Table {
         self.source == Source::Examples && self.selected == example().hand_index
     }
 
-    pub fn show(
+    pub(super) fn show(
         &mut self,
         ui: &mut Ui,
         body: Rect,
         gap: f32,
         bar: Rect,
         study_busy: bool,
-    ) -> Option<(Setup, Focus)> {
+    ) -> Option<Transfer> {
         if let Some(panel) = &mut self.preflop {
-            if panel.close_requested(ui.ctx()) {
+            let (close, draft) = panel.show(ui.ctx(), study_busy);
+            if close {
                 self.preflop = None;
                 ui.ctx().request_discard("Return to the cash receipt");
             }
-            return None;
+            return draft.map(Transfer::Draft);
         }
         if self.grade.rehearsal.show(ui.ctx(), |index| {
             &self.hands[self.selected]
@@ -187,7 +193,7 @@ impl Table {
             self.load(source, files, graded);
             ui.ctx().request_discard("Review hand list changed");
         }
-        transfer
+        transfer.map(|(setup, focus)| Transfer::Solve(setup, focus))
     }
 
     fn decision(
