@@ -95,40 +95,51 @@ impl Candidate {
     }
 
     pub fn show(&mut self, ui: &Ui, r: Rect, s: f32) -> bool {
-        let button = rect(r.right() - 222., r.top(), 222., 42.);
-        if control(ui, button, BACK, None, s) && !practice::repeating(ui) {
-            return true;
-        }
         let Ok(hand) = &mut self.hand else {
             return true;
         };
         let v = hand.view();
         header(ui, r, v.hero, &self.scopes, s);
-        let body = r.with_min_y(r.top() + 83.).with_max_y(r.bottom() - 202.);
+        let content = r.with_min_y(r.top() + 83.);
+        let body = if v.phase == Turn::Hero {
+            content.with_max_y(r.bottom() - 202.)
+        } else {
+            // Without raises, only check followed by fold or call can give us two rows.
+            let height = if self.grades.len() > 1 { 202. } else { 164. };
+            let scores = content.with_max_y(content.top() + height);
+            feedback(ui, scores, &self.grades, v.phase, s);
+            content.with_min_y(scores.bottom() + 16.)
+        };
         let split = r.left() + r.width() * 0.58;
         let pot = self.solved.tree().spot().pot;
         table(ui, body.with_max_x(split - 10.), &v, s);
-        history(ui, body.with_min_x(split + 10.), &v, pot, s);
+        history(ui, body.with_min_x(split + 10.), &v, pot, &self.grades, s);
 
-        let bottom = r.with_min_y(body.bottom() + 20.);
-        if v.phase == Turn::Hero {
-            if let Some(i) = choice(ui, bottom, &v, s) {
-                let c = &v.choices[i];
-                let name = study_action(&c.action, i).0;
-                let key = c.key.clone();
-                match hand.choose(&key) {
-                    Ok(grade) => self.grades.push((name, grade)),
-                    Err(reason) => self.hand = Err(reason),
-                }
-                self.advance(ui);
-            }
+        // Read all buttons before advance transfers keyboard focus to the next view.
+        let (pick, redeal) = if v.phase == Turn::Hero {
+            let bottom = r.with_min_y(body.bottom() + 20.);
+            (choice(ui, bottom, &v, s), false)
         } else {
-            feedback(ui, bottom, &self.grades, v.phase, s);
-            let again = rect(r.right() - 181., bottom.top(), 181., 44.);
-            if control(ui, again, AGAIN, Some(MINT), s) && !practice::repeating(ui) {
-                self.redeal();
-                self.advance(ui);
+            let again = rect(r.right() - 419., r.top(), 181., 44.);
+            let deal = control(ui, again, AGAIN, Some(MINT), s) && !practice::repeating(ui);
+            (None, deal)
+        };
+        let back = rect(r.right() - 222., r.top(), 222., 44.);
+        if control(ui, back, BACK, None, s) && !practice::repeating(ui) {
+            return true;
+        }
+        if let Some(i) = pick {
+            let c = &v.choices[i];
+            let name = move_name(&c.action);
+            let key = c.key.clone();
+            match hand.choose(&key) {
+                Ok(grade) => self.grades.push((name, grade)),
+                Err(reason) => self.hand = Err(reason),
             }
+            self.advance(ui);
+        } else if redeal {
+            self.redeal();
+            self.advance(ui);
         }
         false
     }
@@ -223,13 +234,19 @@ fn table(ui: &Ui, r: Rect, v: &View<'_>, s: f32) {
     }
 }
 
-fn history(ui: &Ui, r: Rect, v: &View<'_>, pot: f32, s: f32) {
+fn history(ui: &Ui, r: Rect, v: &View<'_>, pot: f32, grades: &[(String, Grade)], s: f32) {
     ui.painter().rect_filled(r, 14, WELL);
     let body = r.shrink(21.);
     let x = body.left();
     let y = body.top();
     let total = format!("Pot   {} bb", display_chips(v.pot));
-    heading(ui, pos2(x, y + 13.), &total, 22. * s, TEXT);
+    ui.painter().text(
+        pos2(x, y + 13.),
+        Align2::LEFT_CENTER,
+        &total,
+        fit(ui, &total, 22. * s, body.width() - 62.),
+        TEXT,
+    );
     let corner = body.right_top() + vec2(0., 13.);
     right(ui, corner, "River", 15. * s, MUTED);
     // Each public amount is that seat's new street total.
@@ -251,12 +268,21 @@ fn history(ui: &Ui, r: Rect, v: &View<'_>, pot: f32, s: f32) {
     if line.is_empty() {
         label(ui, pos2(x, y + 71.), "No action yet", 16. * s, MUTED);
     }
-    readout(ui, body.with_max_y(body.bottom() - 85.), "history", || {
-        format!("{total}. {}", line.join(". "))
-    });
     let mine = paid[v.hero];
     let win = pot + paid[1 - v.hero];
-    let settled = |label, net: f32| {
+    // Only relate a single choice to the deal. Each later decision has its own price.
+    let (win_note, loss_note) = match grades {
+        [(_, g)] if g.loss > 0. => (
+            Some("You won this deal. Another move earns more on average."),
+            None,
+        ),
+        [(_, g)] if g.loss == 0. => (
+            None,
+            Some("The best move on average can still lose a deal."),
+        ),
+        _ => (None, None),
+    };
+    let settled = |label, net: f32, lesson| {
         let sign = if net > 0. {
             "+"
         } else if net < 0. {
@@ -265,32 +291,47 @@ fn history(ui: &Ui, r: Rect, v: &View<'_>, pot: f32, s: f32) {
             ""
         };
         let chips = display_chips(net.abs());
-        (label, format!("This deal   {sign}{chips} bb net"))
+        (label, format!("{sign}{chips} bb net"), lesson)
     };
-    let (title, caption) = match v.phase {
-        Turn::Stopped(reason) => ("Hand stopped", reason.to_owned()),
+    let (title, caption, lesson) = match v.phase {
+        Turn::Stopped(reason) => ("Hand stopped", reason.to_owned(), None),
         Turn::Hero if v.price > 0. => (
             "Your turn",
             format!("{} bb to call", display_chips(v.price)),
+            None,
         ),
-        Turn::Hero => ("Your turn", "You can check for free".into()),
-        Turn::Fold { folder } if folder == v.hero => settled("You folded", -mine),
-        Turn::Fold { .. } => settled("Opponent folded", win),
+        Turn::Hero => ("Your turn", "You can check for free".into(), None),
+        Turn::Fold { folder } if folder == v.hero => settled("You folded", -mine, None),
+        Turn::Fold { .. } => settled("Opponent folded", win, win_note),
         Turn::Showdown { outcome, .. } => match outcome {
-            Outcome::Win => settled("You won at showdown", win),
-            Outcome::Loss => settled("You lost at showdown", -mine),
-            Outcome::Split => settled("Split pot", pot / 2.),
+            Outcome::Win => settled("You won at showdown", win, win_note),
+            Outcome::Loss => settled("You lost at showdown", -mine, loss_note),
+            Outcome::Split => settled("Split pot", pot / 2., None),
         },
         _ => return,
     };
-    let y = body.bottom() - 91.;
-    ui.painter().hline(body.x_range(), y, Stroke::new(1., LINE));
-    heading(ui, pos2(x, y + 27.), title, 18. * s, MINT);
-    let detail = rect(x, y + 47., body.width(), 60.);
-    note(ui, detail, &caption, 16. * s, TEXT);
-    readout(ui, rect(x, y + 10., body.width(), 34.), "outcome", || {
-        title.into()
+    let y = body.bottom() - if lesson.is_some() { 133. } else { 91. };
+    readout(ui, body.with_max_y(y), "history", || {
+        format!("{total}. {}", line.join(". "))
     });
+    ui.painter().hline(body.x_range(), y, Stroke::new(1., LINE));
+    let summary = body.with_min_y(y + 10.);
+    if matches!(v.phase, Turn::Fold { .. } | Turn::Showdown { .. }) {
+        label(ui, pos2(x, y + 27.), "This deal", 16. * s, MUTED);
+        right(ui, pos2(body.right(), y + 27.), &caption, 17. * s, TEXT);
+        label(ui, pos2(x, y + 63.), title, 17. * s, TEXT);
+        readout(ui, summary.with_max_y(y + 78.), "outcome", || {
+            format!("This deal. {title}. {caption}")
+        });
+        if let Some(text) = lesson {
+            note(ui, summary.with_min_y(y + 82.), text, 15. * s, MUTED);
+        }
+    } else {
+        let color = if v.phase == Turn::Hero { MINT } else { TEXT };
+        heading(ui, pos2(x, y + 27.), title, 18. * s, color);
+        readout(ui, summary.with_max_y(y + 44.), "status", || title.into());
+        note(ui, summary.with_min_y(y + 47.), &caption, 16. * s, TEXT);
+    }
 }
 
 fn move_name(a: &wsolver::navigation::Action) -> String {
@@ -338,8 +379,8 @@ fn choice(ui: &Ui, r: Rect, v: &View<'_>, s: f32) -> Option<usize> {
     None
 }
 
-fn value(v: f32, signed: bool) -> String {
-    let sign = if signed && v > 0. { "+" } else { "" };
+fn value(v: f32) -> String {
+    let sign = if v > 0. { "+" } else { "" };
     if v == 0. {
         "0".into()
     } else if v.abs() < 0.001 {
@@ -350,42 +391,67 @@ fn value(v: f32, signed: bool) -> String {
 }
 
 fn feedback(ui: &Ui, r: Rect, grades: &[(String, Grade)], phase: Turn, s: f32) {
+    ui.painter().rect_filled(r, 14, WELL);
+    let x = r.left() + 21.;
+    let y = r.top();
+    let title = "Decision cost";
+    heading(ui, pos2(x, y + 28.), title, 21. * s, TEXT);
+    let explanation = match grades.len() {
+        0 => "No choice to grade on this line.",
+        1 => "EV loss is what you gave up on average compared with the best move.",
+        _ => "Compare each move with its best option. Don’t add the two losses.",
+    };
+    label(ui, pos2(x + 166. * s, y + 28.), explanation, 15. * s, MUTED);
+    readout(ui, r.with_max_y(y + 49.), "cost", || {
+        format!("{title}. {explanation}")
+    });
     if grades.is_empty() {
-        note(ui, r, "No choice to grade on this line.", 17. * s, MUTED);
         return;
     }
-    let title = "What if EV   ·   bb from the river start";
-    heading(ui, r.min + vec2(0., 19.), title, 20. * s, TEXT);
-    let cols = [
-        r.left() + r.width() * 0.4,
-        r.left() + r.width() * 0.64,
-        r.right() - 16.,
-    ];
-    label(ui, r.min + vec2(0., 65.), "Your move", 15. * s, MUTED);
-    for (x, name) in cols.into_iter().zip(["EV", "Best EV", "EV loss"]) {
-        right(ui, pos2(x, r.top() + 65.), name, 15. * s, MUTED);
+
+    let cols = [0., 0.28, 0.54, 0.77].map(|fraction| x + r.width() * fraction);
+    for (left, name) in cols
+        .into_iter()
+        .zip(["Your move", "EV loss", "Your EV", "Best EV"])
+    {
+        label(ui, pos2(left, y + 65.), name, 15. * s, MUTED);
     }
     for (i, (name, g)) in grades.iter().enumerate() {
-        let at = r.min + vec2(0., 93. + i as f32 * 30.);
-        label(ui, at, name, 17. * s, TEXT);
-        let values = [
-            value(g.chosen_ev, true),
-            value(g.best_ev, true),
-            value(g.loss, false),
-        ];
-        for (x, val) in cols.into_iter().zip(&values) {
-            right(ui, pos2(x, at.y), val, 17. * s, TEXT);
-        }
-        let row = rect(at.x, at.y - 14., r.width(), 28.);
+        let at = y + 98. + i as f32 * 38.;
+        let (cost, color) = if g.loss == 0. {
+            ("0 bb · Best".to_owned(), MINT)
+        } else if g.loss < 0.001 {
+            ("<0.001 bb".to_owned(), GOLD)
+        } else {
+            (format!("{:.3} bb", g.loss), GOLD)
+        };
+        let chosen = value(g.chosen_ev);
+        let best = value(g.best_ev);
+        ui.painter().text(
+            pos2(x, at),
+            Align2::LEFT_CENTER,
+            name,
+            fit(ui, name, 19. * s, cols[1] - x - 12.),
+            TEXT,
+        );
+        heading(ui, pos2(cols[1], at), &cost, 20. * s, color);
+        label(ui, pos2(cols[2], at), &chosen, 18. * s, TEXT);
+        label(ui, pos2(cols[3], at), &best, 18. * s, TEXT);
+        let row = rect(r.left(), at - 18., r.width(), 36.);
         readout(ui, row, ("grade", i), || {
-            let [ev, best, loss] = &values;
-            format!("{title}. {name}. EV {ev}. Best EV {best}. EV loss {loss}.")
+            format!("{name}. EV loss {cost}. Your EV {chosen} bb. Best EV {best} bb.")
         });
     }
     let help = if matches!(phase, Turn::Stopped(_)) {
-        "Only earlier choices have a grade. This deal has no outcome."
+        "Earlier moves show average net bb from the river start. This deal has no outcome."
     } else {
-        "EV uses measured play after each choice. Loss is the gap to the highest EV here."
+        "What if EV is average net bb from the river start if both players follow the strategy after your move."
     };
-    note(ui, r.with_min_y(r.top() + 148.), help, 15. * s, MUTED);
+    note(
+        ui,
+        r.shrink2(vec2(21., 0.)).with_min_y(r.bottom() - 39.),
+        help,
+        15. * s,
+        MUTED,
+    );
 }
