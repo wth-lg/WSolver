@@ -10,7 +10,12 @@ shipped without these assets. Choose **Ready cash** on **Home** or in
 **Library** to [open a built-in study](../../docs/local-tools.md#ready-cash).
 
 [Practice facing a bet](../../docs/local-tools.md#practice-facing-a-bet) uses
-the four stored flops for the pot you choose. [Study another flop](../../docs/local-tools.md#study-another-flop)
+the four stored flops for the pot you choose. **Study this answer** reads
+the button’s exact hand, class and range at the same half-pot bet.
+[Compare two river hands](../../docs/local-tools.md#compare-two-river-hands)
+uses the 3 bb bet in `limp-as7d2c-4h-qd`.
+
+[Study another flop](../../docs/local-tools.md#study-another-flop)
 uses the chart to weight hands on five possible preflop lines. Only the
 two lines and exact flop orders in the index have stored flop results.
 See [Stock and DCFR+ on Ready cash](../../docs/cash-methods.md) for timings
