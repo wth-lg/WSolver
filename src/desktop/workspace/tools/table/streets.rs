@@ -13,7 +13,7 @@ use chop_solver::{
     equity::combo_cards,
 };
 use eframe::egui::{Rect, Ui, vec2};
-use setup::Draft;
+use setup::{Draft, Mode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use wsolver::table::{
     Action,
@@ -340,6 +340,10 @@ impl Explorer {
         // Scaling every world equally keeps tiny conditional masses representable
         // through later actions. Only ratios of these masses enter the display.
         let (last, scale) = match start {
+            Start::Blinds(ref draft) if draft.mode == Mode::Paths => (
+                "Blinds posted   ·   Only selected paths shape play",
+                2_f64.powi(256),
+            ),
             Start::Blinds(_) if grouped => (
                 "Blinds posted   ·   Selected flops shape play from the start",
                 2_f64.powi(256),
@@ -583,17 +587,19 @@ impl Panel {
         if matches!(self.screen, Screen::First) {
             self.start();
         }
-        let several = self.draft.several;
+        let several = self.draft.mode != Mode::Fixed;
         if self.screen.running(
             ui,
             row,
             area,
-            if several {
+            if self.draft.mode == Mode::Paths {
+                "Solving selected paths…"
+            } else if several {
                 "Solving several flops…"
             } else {
                 "Solving all streets…"
             },
-            if several {
+            if self.draft.mode == Mode::Flops {
                 "Training from the blinds with all legal turns and rivers"
             } else {
                 "Training on selected boards from the blinds through the river"
@@ -633,17 +639,12 @@ impl Panel {
         if button(ui, row.with_max_x(row.left() + 145.), "Preflop table", None) {
             return true;
         }
-        heading(
-            ui,
-            row.left_center() + vec2(168., 0.),
-            if several {
-                "Several flops"
-            } else {
-                "All streets"
-            },
-            19.,
-            TEXT,
-        );
+        let (title, offset) = match self.draft.mode {
+            Mode::Paths => ("Selected paths", 322.),
+            Mode::Flops => ("Several flops", 304.),
+            Mode::Fixed => ("All streets", 290.),
+        };
+        heading(ui, row.left_center() + vec2(168., 0.), title, 19., TEXT);
         let Start::Blinds(draft) = &study.start else {
             unreachable!("The editor trains only from the blinds")
         };
@@ -651,7 +652,7 @@ impl Panel {
         let objective = if prizes { "Prize ICM" } else { "Chips" };
         label(
             ui,
-            row.left_center() + vec2(if several { 304. } else { 290. }, 0.),
+            row.left_center() + vec2(offset, 0.),
             format_args!("{objective}   ·   {}", study.summary),
             if several { 14. } else { 15. },
             BLUE,

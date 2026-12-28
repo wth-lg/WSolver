@@ -1,6 +1,6 @@
 use super::{
     Boards, Draw, Explorer, Frame, Holding, Page, Profile, Start, Street, amount, flops,
-    setup::{TARGET, role},
+    setup::{Mode, TARGET, role},
 };
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -180,7 +180,7 @@ impl Explorer {
                     r.with_min_y(y + 92.),
                     if fold {
                         "Everyone else folded. Uncalled chips return to the bettor. The remaining player takes the pot."
-                    } else if f.draw.is_none() || matches!(self.boards, Boards::Selected(_)) {
+                    } else if node.board_len() < 5 {
                         "No more betting. Final stacks average over the remaining compatible boards and hands. Only live hands can win."
                     } else {
                         "Final stacks average the deals that fit this line. Tied winners split each pot. The first winner left of the button gets the first odd chip."
@@ -481,12 +481,12 @@ impl Explorer {
                     .map(|p| p.trim())
                     .collect::<Vec<_>>()
                     .join(" / ");
-                if draft.several {
+                if draft.mode == Mode::Flops {
                     format!("Target {TARGET} · Payouts {ladder} · No bets after flop")
                 } else {
                     format!("Target {TARGET} · Payouts  {ladder}")
                 }
-            } else if matches!(self.boards, Boards::Selected(_)) {
+            } else if matches!(&self.start, Start::Blinds(draft) if draft.mode == Mode::Flops) {
                 format!("Target {TARGET} chips   ·   Turn and river checked through")
             } else if turn {
                 let goal = if self.profile.report().stopped == super::Stop::Iterations {
@@ -752,7 +752,17 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
             ("Reading the odds", "Hand + line includes earlier moves since the turn. Viewing a hand changes no odds. Every action updates river chances across all hands, including folded blockers.".into()),
             ("Net chips and gain", "Action EV counts from before posts, assuming average play after the action. Gain measures a best response from the turn only. The target uses the mean over all seats.".into()),
         ],
-        Start::Blinds(draft) if draft.several => [
+        Start::Blinds(draft) if draft.mode == Mode::Paths => {
+            let [raise, flop, turn, river] = draft.sizes.each_ref().map(|s| s.trim());
+            let before = if raise == "0" { "No raises.".to_owned() } else { format!("Raise to {raise}.") };
+            [
+            ("Play from the blinds", format!("Stacks {stacks}. Blinds 1 / 2. {before} One bet per street. Flop {flop}, turn {turn}, river {river}. A zero checks that street through.")),
+            ("Only selected paths", "Each weight covers a whole path. Paths with the same board so far share a decision. The next card stays hidden until you deal it.".into()),
+            ("Compare the odds", "Before play uses the board so far. After actions also counts how likely each hand was to play this line. Folded hands still block cards.".into()),
+            ("Value from the start", "Net EV counts from before the blinds. ICM prices this table alone. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
+            ]
+        },
+        Start::Blinds(draft) if draft.mode == Mode::Flops => [
             ("Play from the blinds", format!("Stacks {stacks}. Blinds 1 / 2. One raise to {}, one flop bet of {}. Zero turns a size off. All legal turns and rivers run out without betting.",draft.sizes[0].trim(), draft.sizes[1].trim())),
             ("Why these flops matter", "Only your listed flops can come. This can change preflop choices. Deals with identical hands, visible cards and finish order train together.".into()),
             ("Compare the odds", "Earlier actions change which hands are likely. Even folded cards can block a flop. Inspecting a hand never changes the odds.".into()),

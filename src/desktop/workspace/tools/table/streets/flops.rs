@@ -71,19 +71,19 @@ pub(super) fn build(
     }
     let mut prefixes = Vec::new();
     let mut boards = Vec::new();
+    let (width, help) = if paths {
+        (
+            5,
+            "Each path needs five different cards in order, like 2c6d8h7sJd:2. Use commas between paths.",
+        )
+    } else {
+        (
+            3,
+            "Give each flop three distinct cards, like 7c6d2h. Use commas between flops.",
+        )
+    };
     for item in text.split(',') {
         let (board, weight) = item.split_once(':').unwrap_or((item, "1"));
-        let (width, help) = if paths {
-            (
-                5,
-                "Each path needs five different cards in order, like 2c6d8h7sJd:2. Use commas between paths.",
-            )
-        } else {
-            (
-                3,
-                "Give each flop three distinct cards, like 7c6d2h. Use commas between flops.",
-            )
-        };
         let cards = parse_board(board.trim())
             .ok()
             .filter(|c| c.len() == width)
