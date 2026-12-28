@@ -69,7 +69,10 @@ impl Practice {
             .hline(r.x_range(), r.top() + 49., Stroke::new(1., LINE));
         let left = rect(r.left(), r.top() + 68., r.width() * 0.48, r.height() - 68.);
         let right = r.with_min_x(left.right() + 20.).with_min_y(left.top());
-        let felt = left.with_max_y(left.top() + left.width() * 0.67);
+        // Leave room for the dealer button beside the lower seat.
+        let felt = left
+            .with_min_x(left.left() + 32.)
+            .with_max_y(left.top() + left.width() * 0.67);
         table::show(ui, felt, study, index, hand);
         announce(ui, felt, ("forecast hand", id), || {
             format!(

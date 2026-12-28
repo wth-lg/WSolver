@@ -1,4 +1,5 @@
 use super::*;
+
 impl Score {
     pub(super) fn show(&self, ui: &mut Ui, r: Rect, node: &Decision, hand: &Hand, id: u64) {
         let difference = if self.points > 0. && self.points < 0.01 {
@@ -38,8 +39,7 @@ impl Score {
             .id_salt(("mix result", id))
             .show(&mut list, |ui| {
                 for (i, action) in node.actions.iter().enumerate() {
-                    let (_, row) =
-                        ui.allocate_space(vec2(w, if node.actions.len() >= 6 { 26. } else { 32. }));
+                    let (_, row) = ui.allocate_space(vec2(w, 32.));
                     let y = row.center().y;
                     let name = move_label(action, i).0;
                     let yours = format!("{:.2}%", self.predicted[i] as f64 / 100.);

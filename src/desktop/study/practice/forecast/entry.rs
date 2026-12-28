@@ -1,4 +1,5 @@
 use super::*;
+
 impl Exercise {
     pub(super) fn reset(&mut self, ui: &Ui) {
         self.score = None;
@@ -15,7 +16,7 @@ impl Exercise {
             20.,
             TEXT,
         );
-        let help = "Enter a percent for each move. Use 0 for never.";
+        let help = "Use 0 for never. Return advances, then checks your mix.";
         label(ui, r.min + vec2(0., 42.), help, 15., MUTED);
         readout(ui, r.with_max_y(r.top() + 60.), "forecast prompt", || {
             format!("Split 100% across the actions. {help}")
@@ -31,15 +32,21 @@ impl Exercise {
             UiBuilder::new().max_rect(r.with_min_y(r.top() + 70.).with_max_y(r.bottom() - 112.)),
         );
         let mut sum = 0;
-        let mut blank = false;
-        let mut invalid = false;
+        let mut blank = None;
+        let mut invalid = None;
         ScrollArea::vertical()
             .id_salt(("forecast", id))
             .show(&mut list, |ui| {
                 for (i, field) in self.fields.iter_mut().enumerate() {
                     let (_, row) = ui.allocate_space(vec2(r.width() - 16., 46.));
                     let (name, color) = move_label(&node.actions[i], i);
-                    heading(ui, row.left_center(), &name, 16., color);
+                    ui.painter().text(
+                        row.left_center(),
+                        Align2::LEFT_CENTER,
+                        &name,
+                        fit(ui, &name, 16., 144.),
+                        color,
+                    );
                     let box_area = rect(row.right() - 137., row.top() + 4., 104., 38.);
                     ui.painter().rect_filled(box_area, 7, WELL);
                     let edit = ui.place(
@@ -65,7 +72,7 @@ impl Exercise {
                         enter = Some(i + 1);
                     }
                     let bad = if field.trim().is_empty() {
-                        blank = true;
+                        blank.get_or_insert(i);
                         false
                     } else if let Some(v) = percent(field) {
                         sum += v;
@@ -83,7 +90,7 @@ impl Exercise {
                         );
                         false
                     } else {
-                        invalid = true;
+                        invalid.get_or_insert(i);
                         true
                     };
                     outline(
@@ -102,23 +109,28 @@ impl Exercise {
                 }
             });
         // Transfer focus after laying out the fields so Return can't exit the next one too.
-        if let Some(next) = enter.filter(|&i| i < self.fields.len()) {
-            ui.memory_mut(|m| m.request_focus(field_id(next)));
+        let ok = invalid.is_none() && blank.is_none() && sum == FULL;
+        if let Some(next) = enter {
+            if next < self.fields.len() {
+                ui.memory_mut(|m| m.request_focus(field_id(next)));
+            } else if !ok {
+                let correction = invalid.or(blank).unwrap_or(next - 1);
+                ui.memory_mut(|m| m.request_focus(field_id(correction)));
+            }
         }
         let y = r.bottom() - 40.;
-        let status = if invalid {
+        let status = if invalid.is_some() {
             "Use 0 to 100 with up to two decimal places.".into()
         } else if sum > FULL {
             format!("Remove {:.2}% to reach 100%.", (sum - FULL) as f64 / 100.)
-        } else if blank && sum == FULL {
+        } else if blank.is_some() && sum == FULL {
             "Enter 0 in the remaining fields.".into()
         } else if sum < FULL {
             format!("{:.2}% left to assign", (FULL - sum) as f64 / 100.)
         } else {
             "Ready to check".into()
         };
-        let ok = !invalid && !blank && sum == FULL;
-        let text = if invalid {
+        let text = if invalid.is_some() {
             status
         } else {
             format!("Total  {:.2}%    ·    {status}", sum as f64 / 100.)
@@ -131,7 +143,7 @@ impl Exercise {
             15.,
             if ok {
                 MINT
-            } else if invalid || sum > FULL {
+            } else if invalid.is_some() || sum > FULL {
                 CORAL
             } else {
                 TEXT
