@@ -1,12 +1,12 @@
 [package]
 name = "wsolver"
-version = "0.23.0"
+version = "0.24.0"
 edition = "2024"
 rust-version = "1.95"
 default-run = "wsolver"
 
 [package.metadata.macos]
-build = 27
+build = 28
 
 [dependencies]
 chop-solver = "=0.7.0"
