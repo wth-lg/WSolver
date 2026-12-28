@@ -20,7 +20,7 @@ fn key(ui: &Ui, k: Key) -> bool {
 }
 
 impl Explorer {
-    fn position(&self, seat: usize) -> (&'static str, &'static str) {
+    pub(super) fn position(&self, seat: usize) -> (&'static str, &'static str) {
         let button = match self.start {
             Start::Blinds(_) => 0,
             Start::Turn { button, .. } => button,
@@ -104,6 +104,19 @@ impl Explorer {
         }
         let node = self.tree.node(self.line.last().unwrap().node).unwrap();
         let position = node.actor().map(|i| self.position(i).0);
+        let practice = self.offer();
+        if matches!(practice, Some(Ok(())))
+            && (button(
+                ui,
+                rect(r.right() - 333., y, 139., 33.),
+                "Practice hand",
+                Some(MINT),
+            ) || key(ui, Key::P))
+        {
+            self.begin();
+            ui.ctx().request_discard("Practice this decision");
+            return;
+        }
         let f = self.line.last_mut().unwrap();
         label(ui, pos2(x, y + 52.), &f.last, 14., MUTED);
         let choice = match &mut f.page {
@@ -131,7 +144,9 @@ impl Explorer {
                     hands,
                     selected,
                     position.unwrap(),
-                    if f.node == 0 {
+                    if let Some(Err(note)) = practice {
+                        Some(note)
+                    } else if f.node == 0 {
                         self.hint
                     } else if self.lesson
                         && actor == 1
@@ -313,7 +328,7 @@ impl Explorer {
         }
     }
 
-    fn table(&self, ui: &Ui, r: Rect) {
+    pub(super) fn table(&self, ui: &Ui, r: Rect) {
         let Frame {
             node,
             draw: selected,
@@ -389,27 +404,32 @@ impl Explorer {
         let top = felt.bottom() + 27.;
         let at = |p: f32, h: f32| pos2(x + 6. + p * (r.width() - 14.), top + h);
         label(ui, at(0., 0.), "Seat", 14., MUTED);
-        let cumulative = self.lesson || turn || matches!(self.boards, Boards::Selected(_));
-        let (paid, remaining) = match &self.boards {
-            Boards::Selected(_) => (0.37, 0.45),
-            Boards::Rivers(_) if turn || self.lesson => (0.37, 0.47),
-            Boards::Rivers(_) => (0.32, 0.42),
+        let practice = self.trial.is_some();
+        let cumulative =
+            practice || self.lesson || turn || matches!(self.boards, Boards::Selected(_));
+        let (paid, remaining, start, bet) = match &self.boards {
+            Boards::Selected(_) => (0.37, 0.45, 0.61, 0.82),
+            Boards::Rivers(_) if practice => (0.45, 0.62, 0.8, 1.),
+            Boards::Rivers(_) if turn || self.lesson => (0.37, 0.47, 0.61, 0.82),
+            Boards::Rivers(_) => (0.32, 0.42, 0.61, 0.82),
         };
         for (p, title) in [
             (paid, if cumulative { "Paid" } else { "Bet" }),
             (remaining, "Left"),
             (
-                0.61,
+                start,
                 if matches!(self.profile, Profile::Prizes(_)) {
                     "Start EV"
                 } else {
                     "Start"
                 },
             ),
-            (0.82, "Net EV"),
-            (1., "Gain"),
+            (bet, if practice { "Bet" } else { "Net EV" }),
+            (1., if practice { "" } else { "Gain" }),
         ] {
-            right(ui, at(p, 0.), title, 14., MUTED);
+            if !title.is_empty() {
+                right(ui, at(p, 0.), title, 14., MUTED);
+            }
         }
         let seats = self.stacks.len();
         let height = (180. / seats as f32).min(43.) + extra * 0.10;
@@ -464,7 +484,7 @@ impl Explorer {
             );
             right(ui, at(remaining, cy), left, 15., color);
             match &self.profile {
-                Profile::Chips(_) => right(ui, at(0.61, cy), self.stacks[i], 14., TEXT),
+                Profile::Chips(_) => right(ui, at(start, cy), self.stacks[i], 14., TEXT),
                 Profile::Prizes(report) => right(
                     ui,
                     at(0.61, cy),
@@ -473,6 +493,10 @@ impl Explorer {
                     TEXT,
                 ),
             }
+            if practice {
+                right(ui, at(bet, cy), n.bets()[i], 14., TEXT);
+                continue;
+            }
             right(ui, at(0.82, cy), amount(value.ev, 4, true), 14., TEXT);
             let gain = if value.gain > 0. && value.gain < 0.00005 {
                 "<0.0001".to_owned()
@@ -480,6 +504,22 @@ impl Explorer {
                 amount(value.gain, 4, false)
             };
             right(ui, at(1., cy), gain, 14., GOLD);
+        }
+        if practice {
+            paragraph(
+                ui,
+                r.with_min_y(top + 18. + seats as f32 * height),
+                self.street_line(),
+                TEXT,
+            );
+            label(
+                ui,
+                pos2(x, r.bottom() - 24.),
+                "Blinds 1 / 2    ·    Selected boards    ·    No rake",
+                14.,
+                MUTED,
+            );
+            return;
         }
         paragraph(
             ui,

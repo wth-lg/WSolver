@@ -1,5 +1,6 @@
 //! Finite street studies. Draw only the cards needed at the next decision.
 mod flops;
+mod practice;
 mod setup;
 mod view;
 
@@ -76,6 +77,7 @@ pub(super) struct Explorer {
     first: Vec<usize>,
     keys: Vec<Key>,
     line: Vec<Frame>,
+    trial: Option<practice::Trial>,
     lesson: bool,
     guide: bool,
     status: String,
@@ -138,6 +140,7 @@ fn chance(p: f64, total: f64, multiple: bool) -> String {
 }
 
 struct Holding {
+    row: usize,
     combo: u16,
     name: String,
     cards: [Card; 2],
@@ -360,6 +363,7 @@ impl Explorer {
         };
         let mass = deals.iter().map(|s| s.probability * scale).collect();
         let mut study = Self {
+            trial: None,
             lesson: matches!(&start, Start::Blinds(d) if !d.prizes && d.same_game(&Draft::lesson())),
             stacks,
             hint,
@@ -404,6 +408,7 @@ impl Explorer {
                 .ok_or("The side pot example needs its original betting menu.")?;
             self.advance(column);
         }
+        self.begin();
         Ok(())
     }
 
@@ -480,6 +485,7 @@ impl Explorer {
                         })
                         .collect();
                     Holding {
+                        row: i,
                         combo,
                         name: format!("{a}{b}"),
                         cards,
@@ -672,6 +678,10 @@ impl Panel {
                 }
             }
         }
+        if study.trial.is_some() {
+            study.practice(ui, row, area, gap);
+            return false;
+        }
         if button(ui, row.with_max_x(row.left() + 145.), "Preflop table", None) {
             return true;
         }
@@ -716,8 +726,11 @@ impl Panel {
             }
             ui.ctx().request_discard("Edit all streets");
         } else {
-            let offer =
-                draft.mode == Mode::Fixed && !prizes && !study.guide && study.line.len() == 1;
+            let offer = draft.mode == Mode::Fixed
+                && !prizes
+                && !study.guide
+                && study.line.len() == 1
+                && matches!(study.line[0].page, Page::Decision { .. });
             study.show(ui, row, area, gap);
             if offer && !study.guide && study.line.len() == 1 {
                 let launch = rect(area.right() - 194., area.top() + 18., 176., 34.);
