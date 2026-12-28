@@ -27,6 +27,10 @@ fn support(ui: &Ui, r: Rect, row: &Row, v: &Conditional) {
         label(ui, pos2(x, r.top() + 15.), title, 13., MUTED);
         heading(ui, pos2(x, r.top() + 38.), value, 15., TEXT);
     }
+    ui.interact(r,ui.make_persistent_id("support details"),Sense::hover()).on_hover_ui(|ui| {
+        ui.label(format!("{} of {} fresh deals with these cards could reach the line. Share weights each deal by the chance of all earlier moves. Unequal weights reduce the effective count.",row.reached,row.dealt));
+        ui.label(format!("In training, these cards appeared {} times. Opponents could reach the line {} times and all seats {} times.",row.training.dealt,row.training.counterfactual,row.training.reached));
+    });
     readout(ui, r, "chart support", || {
         format!(
             "Share on line {}. Reached {} deals, {:.1} effective. {} of {} combinations trained.",
@@ -50,7 +54,11 @@ fn note(row: &Row, v: &Conditional) -> String {
     if v.suffix_fallback > 0 {
         gaps.push("later moves");
     }
-    if !gaps.is_empty() {
+    if row.training.dealt == 0 {
+        "Unseen in training. Prices use uniform fallback, so no learned mix is shown.".into()
+    } else if row.training.counterfactual == 0 {
+        "Opponents never reached this hand in training. Prices use uniform fallback.".into()
+    } else if !gaps.is_empty() {
         format!(
             "Prices include uniform fallback for {}. Fully trained share {}.",
             gaps.join(", "),
@@ -61,7 +69,8 @@ fn note(row: &Row, v: &Conditional) -> String {
     } else if row.reached == 1 {
         "Only one reached deal. Sampling error is unknown.".into()
     } else {
-        "Small effective counts can make estimates unstable. Training error is separate.".into()
+        "A small effective sample can make the difference unreliable. SE excludes training error."
+            .into()
     }
 }
 
@@ -81,7 +90,7 @@ pub(super) fn show(ui: &Ui, r: Rect, profile: &Profile, c: &Chart, row: &Row, co
         paragraph(
             ui,
             r.with_min_y(r.top() + 124.),
-            "Select another hand or measure a larger sample. A missing price doesn’t mean zero.",
+            "Try another hand. A missing price doesn’t mean zero.",
             MUTED,
         );
         return;
@@ -95,20 +104,25 @@ pub(super) fn show(ui: &Ui, r: Rect, profile: &Profile, c: &Chart, row: &Row, co
     let name = |i: usize| play::describe(c.actions[i], bet, stack, price);
     let top = r.top() + 79.;
     let columns = [r.right() - 202., r.right() - 101., r.right() - 10.];
-    label(ui, pos2(r.left() + 10., top), "Move (chips)", 14., MUTED);
+    let moves = if c.actions.len() > 2 {
+        "Select move (chips)"
+    } else {
+        "Move (chips)"
+    };
+    label(ui, pos2(r.left() + 10., top), moves, 14., MUTED);
     for (x, s) in columns.into_iter().zip(["Mix", "Net bb", "SE bb"]) {
         right(ui, pos2(x, top), s, 14., MUTED);
     }
     let n = c.actions.len();
     let step = ((r.height() - 217.) / n as f32).clamp(23., 49.);
-    for (i, (&a, ev)) in c.actions.iter().zip(&v.values).enumerate() {
+    for (i, ev) in v.values.iter().enumerate() {
         let area = rect(r.left(), top + 15. + step * i as f32, r.width(), step - 3.);
         let y = area.center().y;
         let selected = n > 2 && *compare == i;
         ui.painter()
             .rect_filled(area, 6, if selected { rgb(40, 53, 73) } else { WELL });
         let action = name(i);
-        heading(ui, pos2(area.left() + 10., y), &action, 14., color(a));
+        heading(ui, pos2(area.left() + 10., y), &action, 14., color(c, i));
         let mix = v
             .mix
             .as_ref()
@@ -162,6 +176,14 @@ pub(super) fn show(ui: &Ui, r: Rect, profile: &Profile, c: &Chart, row: &Row, co
     } else {
         heading(ui, pos2(r.left(), y), "Only one legal move", 16., TEXT);
     }
+    if v.mix.is_some() && r.bottom() - y > 160. {
+        paragraph(
+            ui,
+            rect(r.left(), y + 40., r.width(), 39.),
+            "Mix shows how often this seat plays each move. Try each move on the same deals, then follow the trained strategy.",
+            TEXT,
+        );
+    }
     if n > 2 && r.bottom() - y > 116. {
         label(
             ui,
@@ -183,7 +205,7 @@ pub(super) fn show(ui: &Ui, r: Rect, profile: &Profile, c: &Chart, row: &Row, co
     paragraph(
         ui,
         r.with_min_y(r.bottom() - 39.),
-        "Net starts before posts. Try one move, then all seats follow training. SE is sampling error from fresh hands and boards.",
+        "Net is the average change from before posting. SE is the standard error from fresh hands and boards.",
         MUTED,
     );
 }

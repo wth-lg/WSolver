@@ -14,6 +14,9 @@ use wsolver::table::{
 pub(super) struct Panel {
     screen: Screen<Chart>,
     tries: String,
+    history: String,
+    node: usize,
+    seat: usize,
     class: usize,
     combo: usize,
     compare: usize,
@@ -34,8 +37,7 @@ pub(super) fn key(ui: &Ui, key: Key) -> bool {
 }
 
 impl Panel {
-    pub(super) fn new(profile: &Profile) -> Self {
-        let node = profile.tree.replay(&profile.line).unwrap().index();
+    pub(super) fn new(profile: &Profile, node: usize) -> Self {
         let d = profile
             .report
             .decisions
@@ -43,7 +45,28 @@ impl Panel {
             .find(|d| d.node == node)
             .unwrap();
         let hand = &d.hands[profile.selected[d.actor]];
+        let mut history = String::new();
+        let mut step = profile.tree.root();
+        for &(seat, action) in &profile.line {
+            let name = play::describe(
+                action,
+                step.bets()[seat],
+                profile.game.stacks[seat] - profile.game.ante,
+                *step.bets().iter().max().unwrap(),
+            );
+            if !history.is_empty() {
+                history.push_str(" · ");
+            }
+            history.push_str(&format!("S{} {name}", seat + 1));
+            step = step.play(seat, action).unwrap();
+        }
+        if history.is_empty() {
+            history = "Start of hand   ·   Blinds and antes posted".into();
+        }
         Self {
+            history,
+            node,
+            seat: d.actor,
             screen: Screen::First,
             tries: "262144".into(),
             class: model::class_index(combo_cards(hand.combo as usize)),
@@ -56,12 +79,12 @@ impl Panel {
         if profile.report.accepted == 0 {
             return Screen::Error("No training deals. Go back and edit the ranges so every seat can hold distinct cards.".into());
         }
-        let Ok(proposals) = self.tries.trim().parse::<u32>() else {
+        let Ok(proposals @ 1..=20_000_000) = self.tries.trim().parse::<u32>() else {
             return Screen::Error("Enter a whole number of tries from 1 to 20 million.".into());
         };
         let tree = profile.tree.clone();
         let report = profile.report.clone();
-        let node = tree.replay(&profile.line).unwrap().index();
+        let node = self.node;
         Screen::launch(move |cancel| {
             let options = Options {
                 // Reserve the entire permitted fit + test interval, even before Evaluate runs.
@@ -101,11 +124,10 @@ impl Panel {
             ui.ctx().request_discard("Resume sampled hand");
             return true;
         }
-        let seat = profile.tree.replay(&profile.line).unwrap().actor().unwrap();
         heading(
             ui,
             row.left_center() + vec2(150., 0.),
-            format!("Seat {}   /   Hand chart", seat + 1),
+            format!("Seat {}   /   Hand chart", self.seat + 1),
             18.,
             TEXT,
         );
@@ -147,7 +169,7 @@ impl Panel {
             paragraph(
                 ui,
                 area.shrink(22.).translate(vec2(0., 64.)),
-                "Chart tries start after all training and evaluation deals. A larger sample reuses the same start. For a large tree, reduce tries. Up to 4 workers and 128 MiB.",
+                "Chart deals are separate from training and evaluation. The same seed repeats the same sample. Reduce tries for large trees. Up to 4 workers and 128 MiB.",
                 MUTED,
             );
             return false;
@@ -161,8 +183,13 @@ impl Panel {
             self.combo = 0;
         }
         let r = detail.shrink(16.);
-        let history = play::Study::history(&profile.tree, &profile.game, &profile.line);
-        label(ui, r.min + vec2(0., 10.), history, 14., MUTED);
+        let line = rect(r.left(), r.top(), r.width() - 152., 20.);
+        ui.put(
+            line,
+            Label::new(RichText::new(&self.history).size(13.).color(MUTED))
+                .truncate()
+                .halign(Align::Min),
+        );
         let reach = if chart.interval.accepted > 0 {
             play::percent(
                 chart.total.weight / f64::from(chart.interval.accepted),
@@ -197,10 +224,22 @@ impl Panel {
     }
 }
 
-fn color(action: Action) -> Color32 {
-    match action {
+fn color(c: &Chart, i: usize) -> Color32 {
+    match c.actions[i] {
         Action::Fold => CORAL,
-        Action::RaiseTo(_) => GOLD,
+        Action::RaiseTo(_) => {
+            let size = c.actions[..i]
+                .iter()
+                .filter(|a| matches!(a, Action::RaiseTo(_)))
+                .count();
+            [
+                GOLD,
+                BLUE,
+                rgb(206, 159, 249),
+                rgb(133, 216, 247),
+                rgb(238, 149, 197),
+            ][size]
+        }
         _ => MINT,
     }
 }

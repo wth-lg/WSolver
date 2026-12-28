@@ -72,9 +72,9 @@ pub(super) fn grid(
         if let Some(mix) = mix {
             text.max.y -= a.height() * 0.25;
             let mut band = a.with_min_y(text.bottom());
-            for (&action, &p) in c.actions.iter().zip(mix) {
+            for (j, &p) in mix.iter().enumerate() {
                 if p > 0. && band.is_positive() {
-                    ui.painter().rect_filled(band, 0, color(action));
+                    ui.painter().rect_filled(band, 0, color(c, j));
                     band.min.x += a.width() * p as f32;
                 }
             }
@@ -92,12 +92,12 @@ pub(super) fn grid(
     }
     let report = &profile.report;
     let sample = format!(
-        "{} fresh deals  ·  {} trained  ·  Seed {}",
+        "Fresh deals {}  ·  Training deals {}  ·  Seed {}",
         c.interval.accepted, report.accepted, report.seed
     );
     label(ui, r.left_bottom() - vec2(0., 34.), sample, 14., TEXT);
     let info = format!(
-        "{} batches × {} tries  ·  No bar means no measured mix",
+        "Training {} × {} tries  ·  No bar means no measured mix",
         report.iterations + report.empty_batches,
         report.batch_size
     );
@@ -112,20 +112,24 @@ pub(super) fn pick<'a>(ui: &Ui, r: Rect, c: &'a Chart, i: usize, index: &mut usi
     if n == 0 {
         return row;
     }
-    let tile = |dx, w| rect(r.right() - dx, r.center().y - 17., w, 34.);
-    if button(
-        ui,
-        tile(222., 82.),
-        &format!("All {n}"),
-        (*index == 0).then_some(BLUE),
-    ) {
-        *index = 0;
-    }
-    if button(ui, tile(132., 62.), "Prev", None) || key(ui, Key::PageUp) {
-        *index = if *index <= 1 { n } else { *index - 1 };
-    }
-    if button(ui, tile(62., 62.), "Next", None) || key(ui, Key::PageDown) {
-        *index = *index % n + 1;
+    if n == 1 {
+        *index = 1;
+    } else {
+        let tile = |dx, w| rect(r.right() - dx, r.center().y - 17., w, 34.);
+        if button(
+            ui,
+            tile(222., 82.),
+            &format!("All {n}"),
+            (*index == 0).then_some(BLUE),
+        ) {
+            *index = 0;
+        }
+        if button(ui, tile(132., 62.), "Prev", None) || key(ui, Key::PageUp) {
+            *index = if *index <= 1 { n } else { *index - 1 };
+        }
+        if button(ui, tile(62., 62.), "Next", None) || key(ui, Key::PageDown) {
+            *index = *index % n + 1;
+        }
     }
     if *index == 0 {
         label(

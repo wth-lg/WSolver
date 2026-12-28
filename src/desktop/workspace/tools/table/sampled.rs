@@ -115,8 +115,13 @@ impl Wide {
         Screen::launch(move |cancel| {
             let game = draft.game()?;
             let tree = Tree::new(&game, 4096)?;
-            let report =
-                sampled::solve(&tree, &draft.ranges(), options, cancel)?.ok_or("Stopped")?;
+            let mut ranges = draft.ranges();
+            for range in &mut ranges {
+                if range.trim() == "*" {
+                    *range = "22+,32+,42+,52+,62+,72+,82+,92+,T2+,J2+,Q2+,K2+,A2+";
+                }
+            }
+            let report = sampled::solve(&tree, &ranges, options, cancel)?.ok_or("Stopped")?;
             let demo = draft.preset == Some(Draft::BLOCKERS);
             let line = if demo {
                 let line = vec![(0, Action::Call), (1, Action::Fold), (2, Action::Check)];
@@ -217,20 +222,12 @@ impl Wide {
                 ui.ctx().request_discard("Train sample");
             }
         } else if let Screen::Ready(profile) = &mut self.screen {
-            if profile
-                .tree
-                .replay(&profile.line)
-                .unwrap()
-                .actor()
-                .is_some()
-                && (button(
-                    ui,
-                    end.translate(vec2(-256., 0.)).with_max_x(end.left() - 140.),
-                    "Chart",
-                    Some(MINT),
-                ) || chart::key(ui, Key::C))
+            let current = profile.tree.replay(&profile.line).unwrap();
+            let chart = tile(row.width() - 380., 116.);
+            if current.actor().is_some()
+                && (button(ui, chart, "Chart", Some(MINT)) || chart::key(ui, Key::C))
             {
-                self.chart = Some(chart::Panel::new(profile));
+                self.chart = Some(chart::Panel::new(profile, current.index()));
                 ui.ctx().request_discard("Measure this hand chart");
                 return false;
             }

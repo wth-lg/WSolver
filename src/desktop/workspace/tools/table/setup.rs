@@ -128,7 +128,7 @@ impl Draft {
             seats: vec![
                 Player {
                     stack: "200".into(),
-                    range: "22+,32+,42+,52+,62+,72+,82+,92+,T2+,J2+,Q2+,K2+,A2+".into(),
+                    range: "*".into(),
                 };
                 6
             ],
@@ -346,7 +346,7 @@ impl Draft {
                 ui,
                 a.with_min_y(a.bottom() - 47.),
                 if sampled {
-                    "Stacks include posts. Use classes like 66+, suited hands like KTs or weighted combos like AcAh:0.5."
+                    "Stacks include posts. Use * for all hands, 66+ for pairs, KTs for suited cards or AcAh:0.5 for half weight."
                 } else {
                     "Stacks include blinds and ante. Start with one distinct hand per seat, like AcAh against KcKs. Add weights with AcAh,7c2d:0.5."
                 },

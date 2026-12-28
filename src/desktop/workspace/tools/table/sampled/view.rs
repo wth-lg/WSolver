@@ -164,7 +164,11 @@ impl Profile {
         paragraph(
             ui,
             r.with_min_y(y + 78.),
-            "Each round trains on sampled hands and boards. Chart (C) prices moves at this seat. Evaluate compares whole strategies on separate deals.",
+            if node.actor().is_some() {
+                "Chart (C) shows move values on fresh deals. Evaluate compares whole strategies on a separate sample."
+            } else {
+                "Betting is complete. Go back to measure an earlier move, or use Evaluate to compare whole strategies."
+            },
             MUTED,
         );
     }
