@@ -1,10 +1,11 @@
 //! A fixed three-seat example, independent of the editable solver draft.
 mod solve;
-mod table;
+pub(super) mod table;
 
+use super::worker::Worker;
 use crate::desktop::paint::*;
 use eframe::egui::*;
-use solve::{Book, Settings, Worker};
+use solve::{Book, Settings};
 use wsolver::three::{Card, parse_card};
 
 pub(super) const TITLE: &str = "Side-pot lesson";
@@ -24,7 +25,7 @@ pub(super) struct Lesson {
     escaping: bool,
     river: Card,
     settings: Settings,
-    worker: Option<Worker>,
+    worker: Option<Worker<Book>>,
     result: Option<Result<Book, String>>,
 }
 
@@ -125,7 +126,8 @@ impl Lesson {
         let area = body.with_min_y(top.bottom() + gap);
         let Some(result) = &self.result else {
             if available && self.worker.is_none() {
-                match Worker::start(self.settings) {
+                let settings = self.settings;
+                match Worker::start(move |stop| settings.solve(stop)) {
                     Ok(job) => self.worker = Some(job),
                     Err(e) => self.result = Some(Err(e)),
                 }

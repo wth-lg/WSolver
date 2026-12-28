@@ -171,17 +171,16 @@ fn bets(text: &str, street: &str, pot: f32) -> Result<Vec<f32>, String> {
 }
 
 impl Draft {
-    pub fn solve(self) -> Result<Game, String> {
+    pub fn setup(&self) -> Result<(ThreeSpot, Vec<Card>), String> {
         let mut spot = example();
         spot.lines.clear();
-        spot.board = self.board;
+        spot.board = self.board.clone();
         let board = parse_board(&spot.board)?;
         if !matches!(board.len(), 4 | 5) {
             return Err("Enter four turn cards or five river cards.".into());
         }
-        spot.ranges = self.ranges;
-        let mut hands = [Vec::new(), Vec::new(), Vec::new()];
-        for (i, rows) in hands.iter_mut().enumerate() {
+        spot.ranges = self.ranges.clone();
+        for i in 0..3 {
             spot.stacks[i] = number(&self.stacks[i], &format!("Seat {} stack", i + 1))?;
             if spot.stacks[i] > 0. && spot.stacks[i] <= CHIP_EPS {
                 return Err(format!(
@@ -189,6 +188,26 @@ impl Draft {
                     i + 1
                 ));
             }
+        }
+        spot.pot = number(&self.pot, "starting pot")?;
+        if spot.pot <= 0. {
+            return Err("Enter a positive starting pot in bb.".into());
+        }
+        spot.river.bet = bets(&self.river, "river bets", spot.pot)?;
+        if board.len() == 4 {
+            let mut turn = spot.river.clone();
+            turn.bet = bets(&self.turn, "turn bets", spot.pot)?;
+            spot.turn = Some(turn);
+        }
+        spot.raise_cap = 0;
+        spot.max_memory_mb = Some(128);
+        Ok((spot, board))
+    }
+
+    pub fn solve(self) -> Result<Game, String> {
+        let (mut spot, board) = self.setup()?;
+        let mut hands = [Vec::new(), Vec::new(), Vec::new()];
+        for (i, rows) in hands.iter_mut().enumerate() {
             let combos = parse_range(&spot.ranges[i], &board).map_err(|e| {
                 let error = if e.len() > 180 {
                     "Use comma-separated hands such as KK,AKs:0.5."
@@ -215,17 +234,6 @@ impl Draft {
                 });
             }
         }
-        spot.pot = number(&self.pot, "starting pot")?;
-        if spot.pot <= 0. {
-            return Err("Enter a positive starting pot in bb.".into());
-        }
-        spot.river.bet = bets(&self.river, "river bets", spot.pot)?;
-        if board.len() == 4 {
-            let mut turn = spot.river.clone();
-            turn.bet = bets(&self.turn, "turn bets", spot.pot)?;
-            spot.turn = Some(turn);
-        }
-        spot.raise_cap = 0;
         spot.target_exploitability = number(&self.target, "target gain")?;
         if spot.target_exploitability < 0. {
             return Err("Choose a nonnegative mean gain target.".into());
@@ -253,7 +261,6 @@ impl Draft {
                 .ok_or("Choose 1 to 30 whole seconds.")?
                 .into(),
         );
-        spot.max_memory_mb = Some(128);
         let (root, _) = build(&spot)?;
         let mut paths = Vec::new();
         visit(
