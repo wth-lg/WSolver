@@ -119,6 +119,7 @@ pub struct Trainer {
     prediction: Option<Vec<f32>>,
     sums: Vec<f32>,
     scratch: Vec<f32>,
+    paired: bool,
     root_policy: Vec<f32>,
     estimated_bytes: usize,
     clock: Clock,
@@ -444,6 +445,17 @@ impl Trainer {
             (Tables::Full(all), size.parallel.then_some(pool))
         };
         clock.check(cancel)?;
+        // After setup, spend only unused v2 board bytes on a second value lane.
+        // Doubling the whole arena covers both root rows, every action column
+        // and every parallel task. Policies and reaches still need only one copy.
+        let paired = prices.is_empty()
+            && matches!(&runouts, Tables::Full(all)
+                if size.scratch <= plans.saturating_sub(all.retained_bytes()) / size_of::<f32>());
+        let scratch = if paired {
+            2 * size.scratch
+        } else {
+            size.scratch
+        };
         let trainer = Self {
             pool,
             layout,
@@ -458,7 +470,8 @@ impl Trainer {
             regrets: vec![0.; cells],
             prediction: None,
             sums: vec![0.; cells],
-            scratch: vec![0.; size.scratch],
+            scratch: vec![0.; scratch],
+            paired,
             root_policy: vec![0.; size.root],
         };
         trainer.clock.check(cancel)?;
@@ -743,11 +756,17 @@ impl Trainer {
             };
         let mut expected_rake = 0.;
         for hero in 0..2 {
-            let (value, fee) = self.pass(hero, Pass::Profile, cancel, reports.as_deref_mut())?;
-            ev[hero] = value;
-            expected_rake += fee;
-            (best_response_ev[hero], gain[hero]) =
-                self.pass(hero, Pass::Best, cancel, reports.as_deref_mut())?;
+            let profile = self.pass(hero, Pass::Profile, cancel, reports.as_deref_mut())?;
+            ev[hero] = profile.value;
+            if let Some(best) = profile.paired_best {
+                best_response_ev[hero] = best;
+                gain[hero] = profile.weighted;
+            } else {
+                expected_rake += profile.weighted;
+                let best = self.pass(hero, Pass::Best, cancel, reports.as_deref_mut())?;
+                best_response_ev[hero] = best.value;
+                gain[hero] = best.weighted;
+            }
             let residual = best_response_ev[hero] - ev[hero] - gain[hero];
             if !residual.is_finite() || residual.abs() > tolerance {
                 return Err("best-response and profile values disagree at f32 precision");
