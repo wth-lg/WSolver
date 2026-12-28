@@ -84,6 +84,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
             ),
         );
         if let Some(c) = &result.convergence {
+            ui.add_space(20.);
             let stop = match c.stopped {
                 Stop::Target => "Target met",
                 Stop::Iterations => "Iteration limit",
@@ -105,7 +106,6 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
                 "Compare later play tests your best follow-ups against a fixed opponent.",
             );
         }
-        ui.add_space(16.);
     });
 }
 
