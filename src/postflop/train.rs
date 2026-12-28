@@ -90,8 +90,8 @@ impl Outcome<RakedProgress> {
 }
 
 /// Alternating full-width CFR. Small forced showdowns count legal
-/// completions once. Otherwise a private pool builds runouts and visits
-/// substantial chance branches.
+/// completions once. River starts build one board on the calling thread.
+/// Other games use a private pool for runouts and large chance branches.
 /// Locks apply to starting-street decisions only. No prior actions or
 /// reduced-precision storage. Use [Self::run_raked] for cash games.
 pub struct Trainer {
@@ -296,11 +296,12 @@ impl Trainer {
             ));
         }
         clock.check(cancel)?;
-        // Keep the v2 reservation for both execution plans. A forced game
-        // needs neither the future boards nor the parallel chance workers.
+        // Keep the v2 reservation even when no chance workers are needed.
         let (runouts, pool) = if let Some(table) = Showdown::build(&layout, || clock.check(cancel))?
         {
             (Tables::Forced(table), None)
+        } else if let Ok(river) = layout.board().try_into() {
+            (Tables::Full(Runouts::river(river, ranges)?), None)
         } else {
             let mut seconds = spot.max_seconds;
             let pool = crate::pool(spot.threads, &mut seconds)?;

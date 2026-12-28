@@ -1,16 +1,29 @@
 # Local tools
 
-On **Home**, choose **Start lesson** for the [first hand](../README.md#mac-quick-start)
-or **Resume Study** to return to the current spot. The **Home** button
-is under the WSolver name. You can also
-[run the bundled commands in Terminal](#replay-a-history-and-review-a-choice)
+On **Home**, choose **Start lesson** to [price a call with queens](../README.md#mac-quick-start).
+**Open example** shows a separate solved river. Once you’ve opened Study,
+choose **Home** under the WSolver name, then **Resume Study** to return.
+
+- **New solve** opens a draft. Pick a street, pot and stack. **Cancel**
+  leaves Study alone. **Edit in Study** replaces the current spot and any
+  unsaved edits. [Set the board, ranges and sizes](#set-up-a-different-spot),
+  then choose **Solve spot**.
+- **Open saved work → Saved spots** lists [setups](#save-a-decision-facing-a-raise)
+  that run a new solve when opened. **Saved solutions** lets you
+  [reopen a result](#reopen-a-saved-solution) without solving.
+- **Browse drills** offers short lessons and [saved decisions](#drill-a-saved-decision).
+  With a playable study, choose **Practice a decision → Drill** to
+  [start a set](#practice-a-decision) from it.
+
+You can also [run the bundled commands in Terminal](#replay-a-history-and-review-a-choice)
 or [build the Rust examples](#rust-examples) from source.
 
 Under **Deck this session**, **Classic** uses red hearts and diamonds
 and black clubs and spades. Choose **Four colors** for blue diamonds and
 green clubs. Each launch starts in Classic.
 
-[Simplify sizes](#simplify-sizes) · [KO example](#call-with-ace-king) ·
+[Combine histories](#combine-hand-histories) · [Review ranges](#reuse-review-ranges) ·
+[Blocker demo](#compare-two-rivers) · [Simplify sizes](#simplify-sizes) · [KO example](#call-with-ace-king) ·
 [Try Omaha](#try-omaha) · [Save Practice history](#save-practice-history)
 
 ## Find a task
@@ -202,6 +215,30 @@ after the last answer. EV loss is how much expected value you give up
 compared with the best action in that model. The recap counts first
 attempts only. **History** includes retries. If the solve missed its
 target, answers stay ungraded.
+
+### Drill a saved decision
+
+1. Follow the [queens lesson](../README.md#mac-quick-start) through
+   **Solve in Study**. On **OOP Bet 10**, choose **Save spot**.
+   Name it `Queens river`, tick
+   **Include solved results** and choose **Save solution**.
+2. Even after restarting, **Home → Browse drills → Saved solution drills**
+   opens the list. Find `Queens river` and choose **Drill here**. You face
+   the saved 10 bb bet in position. Each of five questions draws from
+   the six possible pairs of queens, weighted by how often they reach
+   this decision. Hands can repeat.
+3. Press **2** for **Call 10**. Once you answer, compare the two action
+   values. **Close** means the choices are within 0.01 bb here.
+   Use **Next question**, then **See results** after the fifth answer.
+   Only first attempts count in the recap. A missed target gives
+   provisional answers with no grade or cost added to your score.
+4. To keep answers, choose **Free play → History → Save on Mac →
+   Enable saving** for summaries or [save details](#save-practice-history).
+   Press **Esc** to close History. Choosing **Study** ends this practice
+   session and returns to your unchanged work.
+
+To load that exact decision into Study instead, choose **Home → Open saved
+work → Saved solutions** and **Reopen** beside `Queens river`.
 
 ### Save a drill preset
 
@@ -462,8 +499,8 @@ boards. Picks stay in memory. You can also [run the comparison in Rust](#count-f
 
 What changes when one player holds an ace the other player needs?
 
-1. Choose **Home → Resume Study**. Start from the default spot. If you’ve
-   changed it, choose **Example** to reset it. Keep the 12 bb pot, 36 bb
+1. Choose **Home → Open example** on a fresh launch. If you’ve already
+   opened Study, choose **Resume Study → Example**. Keep the 12 bb pot, 36 bb
    stack, bets of 50% and 100% of the pot, and 0.1% target gap.
 2. Set the board to `Qs 9h 4d 2c 6s`. Under **Out of position** (OOP),
    enter `AsAd,KhKc:0.5`. Under **In position** (IP), enter `AsAh,TsTd:0.5`.
@@ -555,6 +592,32 @@ estimates EV loss from your chosen ranges.
 Select **#103** in the chart or list to replay it. Choose **Reveal result**
 to see who collected the pot. Unreported opponent cards stay unknown.
 
+## Combine hand histories
+
+1. In a fresh **Review**, drop [replay.txt](../examples/replay.txt) from
+   the examples folder. This opens three hands as your own list.
+2. Drop the same file and [pokercraft.txt](../examples/pokercraft.txt)
+   together. **Preview hands** shows **1 new**, **3 repeats**, **0 conflicts**
+   and **0 rejected**. Choose **Add new hands**. The fourth hand is
+   `#HD9000000103`. Your notes, grades and queue stay in place.
+3. To [keep an unencrypted copy](#keep-review-notes-and-tags) on this Mac,
+   choose **Saved copies**, name it `Two rooms` and choose **Save copy**.
+   After restarting, use **Review → Saved copies → Open → Open copy**.
+
+You can also use **Import hands**, paste complete hands and choose
+**Load hands**. Each file must contain [complete histories](#replay-a-history-and-review-a-choice).
+Drop up to six files totaling at most 1 MiB, including rejects and repeats.
+The combined list must also fit in 1 MiB.
+
+When you add hands, the first playable hand per ID wins, starting with
+your list. Numeric IDs ignore leading zeros. PokerCraft prefixes count.
+A matching ID with the same text is a repeat. Different text is a conflict.
+
+**Replace… → Replace list** clears the old list, unsaved marks, grades and
+queue. For multiple files it keeps the first playable hand per incoming ID
+in file order. Opening a single file keeps its errors and duplicates for
+inspection. Bundled examples stay separate.
+
 ## Keep Review notes and tags
 
 1. In **Review**, select sample **#103**. Open **Notes & tags**, type
@@ -565,7 +628,8 @@ to see who collected the pot. Unreported opponent cards stay unknown.
 
 Review stores **Saved copies** as unencrypted files in
 `~/Library/Application Support/WSolver/Review`. Each copy includes the
-whole original text, even hidden or rejected records, plus notes and tags.
+whole list’s stored text, including hidden cards and any retained errors,
+plus notes and tags. Hands skipped during Add stay out of the copy.
 In this example you save all three hands. Filters, queues and grades stay
 out of the file.
 
@@ -682,16 +746,35 @@ is a duplicate.
 To find the same decision by action, open **Filter** in Review. Choose
 **River → Bet → Fold → Apply**. Only hand #103 matches in the sample.
 
-To review your own hands, choose **Import hands**, paste the text and
-choose **Load hands**, or drop a file onto Review. Imports replace the
-current list and clear the queue and report.
-See [supported histories](#replay-a-history-and-review-a-choice).
+To [add your own hands](#combine-hand-histories), paste or drop
+[supported histories](#replay-a-history-and-review-a-choice) in Review.
 
 Find a heads-up postflop decision, enter both players’ ranges at the
 start of that street and choose **Queue decision**. Add up to 32 choices.
 **Grade session** starts the solves. Cancellation takes effect between
 choices. Editing the queue clears the breakdown. Grade again after a
 change. With no grades there is no total.
+
+### Reuse Review ranges
+
+1. Start with a fresh **Review** on sample #103, decision 5. Choose
+   **Saved ranges**. Check `88,77,66,55` for the player acting first
+   (OOP) and `Q8s,KJs,AJs` for the second (IP). Name the pair
+   `River eights` and choose **Save pair**.
+2. Choose **Apply pair → Grade decision**. Folding costs **9.184 bb** in
+   this model. These are your assumptions at the start of the river.
+   Applying a pair updates both fields and leaves queued decisions alone.
+3. With an empty queue, choose **Filter → River → Bet → Fold → Apply**,
+   then **Session → Add matches → River → Saved ranges**. Select
+   **River eights → Preview matches**. Check for **1 eligible** and
+   **1 selected**. The match is decision 5, the fold in #103.
+4. Choose **Add selected → Grade session**. Expect the same 9.184 bb
+   loss. Preview alone changes neither the queue nor the saved pair.
+
+Reuse pairs on the same street. Check your seat, exact cards and board
+before grading. The unencrypted `Review/ranges.json` file under
+`~/Library/Application Support/WSolver` holds up to 16 names with their
+streets and both ranges, separate from saved hands.
 
 ### Add matching decisions
 
@@ -1197,9 +1280,33 @@ both plans fixed.
 Adjust **Fit tries** or **Test tries** to change the budget.
 Try **Back to hand → Heads-up → Evaluate** for the two-seat example.
 
-Wide ranges uses chips, with no rake or betting after preflop. Training
-allows 4,096 tree nodes and 20 million tries. Fit and test together allow
-another 20 million. Large trees can hit work or memory limits earlier.
+Preflop training assumes no rake and no later bets. It allows 4,096
+tree nodes and 20 million tries. Fit and test together allow another
+20 million. Large trees can hit work or memory limits earlier.
+
+### Compare two rivers
+
+1. In **Tools → Table → Wide ranges**, choose **Blocker demo**. Seat 1
+   called, seat 2 folded and seat 3 checked. In **Pick rivers**, replace
+   `Kc,9d:2` with `Ac,9d` and choose **Compare**. The two cards now have
+   equal input weights. Under **Possible rivers**, the ace of clubs goes
+   from **33.33%** before those actions to **14.29%** after them.
+2. Choose **Play turn**. Keep both bets at 2 chips and the round limit
+   at 128. Choose **Train turn → Bet 2 → Call 2**. The chance of `Ac`
+   is now **50.00%**. The smaller number below it is the starting chance.
+3. Choose **Start over → Check → Check**. Now `Ac` has **10.95%**.
+   Select it to play the river.
+
+Why the difference? Seat 1 often holds `AhAc` after calling preflop.
+Those deals rule out `Ac` on the river. Even the folded player’s unseen
+cards block draws. Each turn action changes how much weight the model
+gives each possible deal, so a bet and call leave a different mix than
+two checks. Selecting a hand to inspect leaves the odds alone.
+
+These chances cover only the chosen rivers. The chip strategy keeps
+preflop fixed, checks through the flop and allows no raises. **Gain**
+measures possible improvement from the turn onward. Turn play supports
+2–6 seats and up to 256 remaining deals within the work limits.
 
 ## Compare chips and prizes
 
@@ -1638,7 +1745,10 @@ prize units, above the 0.001 target.
 [Try the prize game on Mac](#compare-prize-decisions).
 
 [`pot_limit`](../examples/pot_limit.rs) follows heads-up pot-limit betting
-from flop to river. A pot-sized raise facing 10 into 10 goes to 40.
+from flop to river. In Rust, `pot_limit::Menu::percent` accepts up to four
+whole percentages from 1 to 100. Bets use the current pot. Raise increments
+use the pot after calling. Facing 10 into 10, call 10 to make 30, then
+raise by 100% of 30 to reach 40 total.
 The example settles a fold and tries each supplied showdown ordering.
 For hand evaluation and training, see [Omaha strategies](#test-an-omaha-strategy).
 
@@ -1883,6 +1993,16 @@ respect the suit swap before you reuse a value.
 turn cards leaves 23 representatives for 49 cards. This example inspects the
 layout alone. Use `shared_solve` above for a training run.
 
+### Continue a Compact solve
+
+In Rust, `wsolver::postflop::Session::new` keeps a Compact trainer in memory.
+Call `advance` with an absolute round limit and target. Return
+`ControlFlow::Break(())` from the callback to pause at a measurement.
+Read `latest()`, then call `advance` again to continue with the same
+training state. HS-15 and HS-30 require the original round limit. A hard
+cancel or deadline closes the session. [Saved solutions](#reopen-a-saved-solution)
+contain reports only. This API doesn’t resume training from a file.
+
 ### Compare river training schedules
 
 ```sh
@@ -1935,6 +2055,23 @@ after board blockers and 1,048,576 candidate hand pairs and runouts
 combined before excluding shared hole cards. Training has separate work
 and memory limits. Check `Prepared::train_estimate` before increasing
 the round limit.
+
+### Evaluate Omaha play in prizes
+
+```sh
+cargo test --release --locked --doc prizes
+```
+
+In this Rust example, two players each put in 10 chips from stacks of
+40. A third sits out with 20. Facing a 20-chip bet into 20, a call wins
+40% of the time. Calling gains 4 chips over folding. With prizes of 60
+and 40, that same call costs about 2.36 expected prize units.
+
+`icm::postflop::Table` prices each outcome before averaging. For four-card
+Omaha, `equity::omaha::postflop::Prepared::prizes` builds a
+`PrizeEvaluator`. Its `evaluate` method compares a supplied strategy with
+each active player’s best response in prize units. This library feature
+uses equal-skill ICM without bounties. The Mac Omaha explorer trains in chips.
 
 ### Study an Omaha river or tournament payouts
 

@@ -85,6 +85,16 @@ impl Runouts {
             + Board::heap_bound(rows * (partial + finals), rows * finals)
     }
 
+    /// Build the sole plan after the trainer has checked the runout budget.
+    pub(crate) fn river(board: &[Card; 5], ranges: [&[Combo]; 2]) -> Result<Self, &'static str> {
+        Ok(Self {
+            plans: Box::new([Board::new(board, ranges)?]),
+            children: Box::default(),
+            fanout: 0,
+            blockers: ranges.map(Blockers::new),
+        })
+    }
+
     /// Reject a cap below the estimate before allocating any plan. Only the
     /// supplied pool builds boards. Cancellation is checked before setup,
     /// between boards and before returning. An interrupted build returns no index.
