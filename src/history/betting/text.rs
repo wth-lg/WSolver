@@ -84,11 +84,12 @@ impl Source for Lines<'_> {
         Ok(Some(player.seat))
     }
 
-    fn board(&mut self, street: Street, board: &mut Vec<String>) -> Parsed<()> {
+    fn board(&mut self, street: Street, board: &mut Vec<String>, pot: i64) -> Parsed<()> {
+        self.deal(street, board)?;
         if self.site == Site::Acr {
-            return Err("expected an ACR preflop fold-out");
+            super::super::acr::snapshot(self, pot)?;
         }
-        self.deal(street, board)
+        Ok(())
     }
 
     fn refund(&mut self, player: &Player, amount: i64) -> Parsed<()> {

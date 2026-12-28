@@ -318,7 +318,7 @@ impl Source for Reader<'_, '_> {
         Ok(Some(p.seat))
     }
 
-    fn board(&mut self, street: Street, board: &mut Vec<String>) -> Parsed<()> {
+    fn board(&mut self, street: Street, board: &mut Vec<String>, _pot: i64) -> Parsed<()> {
         board.extend(match street {
             Street::Flop => self.round(1, "Flop", 3)?,
             Street::Turn => self.round(2, "Turn", 1)?,
