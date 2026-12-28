@@ -194,7 +194,9 @@ impl Practice {
             return false;
         }
         heading(ui, at(66.), &self.price, 16., GOLD);
-        let info = if prizes {
+        let info = if self.answer.is_some() {
+            "Mix shows how often a move is played. Loss is the gap to the best EV."
+        } else if prizes {
             "Bets in chips  ·  Prizes 60 / 40 / 0  ·  Third stack 20"
         } else {
             "Bets and stacks in chips  ·  No rake"
@@ -339,10 +341,10 @@ impl Practice {
         label(ui, r.left_bottom() - vec2(0., 17.), rule, 15., MINT);
         readout(ui, r, "context", || {
             let selection = five.map_or_else(String::new, |f| {
-                format!("{} with {}.", card_names(&f.hole), card_names(&f.board))
+                format!(". {} with {}.", card_names(&f.hole), card_names(&f.board))
             });
             format!(
-                "Omaha practice. {street}. {mode}. Board: {}. Your hand, {who}: {}. Pot {} chips. OOP has {} left, IP has {} left. {line}. {rule} {selection}",
+                "Omaha practice. {street}. {mode}. Board: {}. Your hand, {who}: {}. Pot {} chips. OOP has {} left, IP has {} left. {line}. {rule}{selection}",
                 card_names(&self.board),
                 card_names(&row.cards),
                 self.pot,
@@ -414,21 +416,21 @@ impl Practice {
             right(ui, col(0.77, y), &ev, 15., TEXT);
             right(ui, col(0.98, y), &loss, 15., if high { MINT } else { TEXT });
             readout(ui, area, ("action", i), || {
-                format!("{name}. {tags}. Hand mix {mix}. {ev_label} {ev}. Loss {loss} {unit}.")
+                format!("{name} {tags}. Hand mix {mix}. {ev_label} {ev}. EV loss {loss} {unit}.")
             });
         }
         let message = match (&row.ev, top) {
             (Some(v), Some((_, &b))) if v[picked] == b => {
                 format!(
-                    "{} has the highest EV here for this hand.",
+                    "Highest measured EV for these cards  ·  {}",
                     self.moves[picked]
                 )
             }
             (Some(v), Some((top, &b))) => {
                 format!(
-                    "{} is ahead of your move by {} {unit}.",
-                    self.moves[top],
-                    decimal(b - v[picked], 5)
+                    "{} {unit} more on average with {}.",
+                    decimal(b - v[picked], 5),
+                    self.moves[top]
                 )
             }
             _ => "Action values unavailable. No loss comparison.".into(),
