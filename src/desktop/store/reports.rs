@@ -56,7 +56,7 @@ impl Header {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Hash)]
 pub struct Entry {
     slot: usize,
     revision: u64,

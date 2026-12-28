@@ -413,7 +413,7 @@ pub(super) fn show(
         "Shove example"
     };
     let limits = format!(
-        "{source}   ·   {}   ·   {} selected   ·   Target {target}% pot   ·   {} s/flop   ·   {SECONDS} s total",
+        "{source} · {} · {} selected · Target {target}% pot · {} s/flop · {SECONDS} s total",
         data.method,
         picks.len(),
         data.setup.limits.max_seconds
@@ -489,11 +489,8 @@ pub(super) fn show(
         }
         ui.ctx().request_discard("Start comparison");
     }
-    let batch = v
-        .result
-        .as_ref()
-        .and_then(|res| res.as_ref().ok())
-        .map(|s| s.set.batch());
+    let finished = v.result.as_ref().and_then(|r| r.as_ref().ok());
+    let batch = finished.map(|s| s.set.batch());
     let report = batch.map(|s| &s.reports[v.decision]);
     let selected = report.map_or_else(
         || {
@@ -523,12 +520,7 @@ pub(super) fn show(
     } else {
         "Run a comparison to inspect individual flops without changing Study."
     };
-    if let Some(result) = v
-        .result
-        .as_ref()
-        .and_then(|r| r.as_ref().ok())
-        .filter(|r| r.reopened.is_some())
-    {
+    if let Some(result) = finished.filter(|r| r.reopened.is_some()) {
         if let Some(pass) = progress::controls(ui, top, result, busy) {
             match update::Job::start(ui.ctx(), data, result, v.decision, pass) {
                 Ok(job) => v.updating = Some(job),
