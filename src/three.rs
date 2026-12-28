@@ -1,5 +1,5 @@
-//! A fixed three-seat Hold'em policy from the turn through physical rivers.
-//! Uses the public betting tree, without training, locks, rake or raises.
+//! Fixed and trained three-seat Hold'em policies from the turn through physical rivers.
+//! Uses the public betting tree, without locks, rake or raises.
 //! Seats are zero-based. Amounts use the input chip unit.
 //! Ranges and actions use native f32 precision. Policy rows and sums use f64.
 //!
@@ -31,6 +31,13 @@
 //! // A full response can also change earlier and later moves.
 //! let seats = profile.evaluate(&stop)?;
 //! assert!((seats.iter().map(|v| v.policy).sum::<f64>() - 12.).abs() < 1e-10);
+//! // A new game can also learn a profile for the same queries.
+//! use wsolver::postflop::update::Schedule;
+//! let game = Game::new(&spot, &stop)?;
+//! let quote = game.training_quote(128)?;
+//! let trained = game.train(128, Schedule::Stock, &stop, |_| {})?;
+//! let river = trained.profile.price(&line, kings.cards, &stop)?;
+//! assert!(river.is_some());
 //! # Ok::<(), String>(())
 //! ```
 
@@ -51,7 +58,7 @@ pub use chop_solver::{
     tree::{Action, Kind},
 };
 pub use inspect::{Hand, Next, State};
-pub use value::{Price, Prices, ValueQuote, Values};
+pub use value::{Price, Prices, TrainQuote, Trained, ValueQuote, Values};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {

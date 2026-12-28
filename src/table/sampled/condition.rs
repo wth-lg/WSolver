@@ -1,9 +1,12 @@
 use super::{Action, Report, Sampler, Tree};
-use crate::table::deals::streets::{self, Scenario};
+use crate::table::{
+    Node,
+    deals::streets::{self, Scenario},
+};
 use chop_solver::equity::COMBOS;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Exact conditioning of a frozen sampled strategy on a finite board selection.
+/// Exact conditioning of a fixed preflop strategy on a finite board selection.
 #[derive(Debug, PartialEq)]
 pub struct Posterior {
     /// Probability of the preflop line given the selected boards and ranges.
@@ -83,20 +86,114 @@ impl Report {
         let source = Sampler::new(&ranges, self.seed, 0)?;
         self.validate_profile(tree, source.ranges())?;
 
-        let mut node = tree.root();
+        tree.condition_with(
+            &ranges,
+            line,
+            boards,
+            threads,
+            cancel,
+            |node, combo, action| {
+                let decision = self.decision(node.index()).expect("validated decision");
+                let hand = decision
+                    .hands
+                    .iter()
+                    .find(|hand| hand.combo == combo)
+                    .ok_or("Scenario hand missing from the training range.")?;
+                if hand.coverage.counterfactual == 0 {
+                    return Err(format!(
+                        "No training support at node {} for seat {}, combo {combo}.",
+                        decision.node, decision.actor
+                    ));
+                }
+                let slot = decision
+                    .actions
+                    .iter()
+                    .position(|&a| a == action)
+                    .expect("validated action order");
+                Ok(hand.strategy[slot])
+            },
+        )
+    }
+}
+
+impl Tree {
+    /// Condition a fixed preflop policy on a complete public line and weighted
+    /// flops or complete boards. [streets::exact] defines the priors and limits.
+    /// Supply one range per seat in table order, including seats that fold.
+    ///
+    /// For each positive prefix, `policy` receives the current preflop node and
+    /// the actor's native combo index once per compatible hand. Return every
+    /// (action, probability) in [Node::choices] order, including zeros. Each
+    /// probability must be finite in [0, 1]. Rows summing to one within 1e-12
+    /// are normalized. An empty row signals missing support.
+    ///
+    /// Uses 1–16 ranking workers. As in [Report::condition], cancellation
+    /// returns `Ok(None)`. A zero-probability line or positive product below
+    /// normal f64 returns an error.
+    pub fn condition<'a, I>(
+        &'a self,
+        ranges: &[&str],
+        line: &[(usize, Action)],
+        boards: &[(&str, f32)],
+        threads: usize,
+        cancel: &AtomicBool,
+        mut policy: impl FnMut(Node<'a>, u16) -> I,
+    ) -> Result<Option<Posterior>, String>
+    where
+        I: IntoIterator<Item = (Action, f64)>,
+    {
+        self.condition_with(ranges, line, boards, threads, cancel, |node, combo, played| {
+            let mut row = policy(node, combo).into_iter();
+            let invalid = || format!(
+                "Expected a normalized policy in legal action order at node {}, combo {combo}.",
+                node.index()
+            );
+            let mut total = 0.;
+            let mut weight = 0.;
+            for (action, _) in node.choices() {
+                let (supplied, p) = row.next().ok_or_else(invalid)?;
+                if supplied != action || !(0.0..=1.0).contains(&p) {
+                    return Err(invalid());
+                }
+                total += p;
+                if action == played {
+                    weight = p;
+                }
+            }
+            if row.next().is_some() || (total - 1.).abs() > 1e-12 {
+                return Err(invalid());
+            }
+            Ok(weight / total)
+        })
+    }
+
+    fn condition_with<'a>(
+        &'a self,
+        ranges: &[&str],
+        line: &[(usize, Action)],
+        boards: &[(&str, f32)],
+        threads: usize,
+        cancel: &AtomicBool,
+        mut weight: impl FnMut(Node<'a>, u16, Action) -> Result<f64, String>,
+    ) -> Result<Option<Posterior>, String> {
+        let cancelled = || cancel.load(Ordering::Relaxed);
+        if cancelled() {
+            return Ok(None);
+        }
+        if !(1..=16).contains(&threads) {
+            return Err("Use 1–16 workers.".into());
+        }
+        if self.seats != ranges.len() {
+            return Err("Supply one range per seat.".into());
+        }
+        let mut node = self.root();
         let mut path = Vec::new();
         for &(seat, action) in line {
-            let decision = self
-                .decision(node.index())
-                .ok_or("Line continues after preflop betting ended.")?;
-            let child = node.play(seat, action)?;
-            let slot = decision
-                .actions
-                .iter()
-                .position(|&a| a == action)
-                .expect("validated action order");
-            path.push((decision, slot));
-            node = child;
+            if node.actor().is_none() {
+                return Err("Line continues after preflop betting ended.".into());
+            }
+            path.push((node, seat, action));
+            node = node.play(seat, action)?;
         }
         if node.actor().is_some() {
             return Err("Preflop betting is incomplete.".into());
@@ -108,48 +205,45 @@ impl Report {
         if cancelled() {
             return Ok(None);
         }
-        let estimate = streets::estimate(&ranges, boards)?;
+        let estimate = streets::estimate(ranges, boards)?;
         // exact checks the candidate cap before allocating its row buffer.
-        let Some(mut scenarios) = streets::exact(&ranges, boards, threads, cancel)? else {
+        let Some(mut scenarios) = streets::exact(ranges, boards, threads, cancel)? else {
             return Ok(None);
         };
         let legal = scenarios.len();
-        let mut local = vec![[usize::MAX; COMBOS]; tree.seats];
-        for (map, hands) in local.iter_mut().zip(source.ranges()) {
-            for (i, &(combo, _)) in hands.iter().enumerate() {
-                map[combo as usize] = i;
+        // One weight per visible hand at this decision, shared by all hidden deals.
+        let mut weights = vec![None; COMBOS];
+        for (node, seat, action) in path {
+            weights.fill(None);
+            for deal in &mut scenarios {
+                if cancelled() {
+                    return Ok(None);
+                }
+                if deal.probability == 0. {
+                    continue;
+                }
+                let combo = deal.combos()[seat];
+                let cached = &mut weights[combo as usize];
+                let p = match *cached {
+                    Some(p) => p,
+                    None => {
+                        let p = weight(node, combo, action);
+                        if cancelled() {
+                            return Ok(None);
+                        }
+                        *cached.insert(p?)
+                    }
+                };
+                deal.probability *= p;
+                if p > 0. && !deal.probability.is_normal() {
+                    return Err("A positive line weight underflows normal f64.".into());
+                }
             }
         }
 
         let mut total = 0.;
         let mut rounding = 0.;
-        for deal in &mut scenarios {
-            if cancelled() {
-                return Ok(None);
-            }
-            for &(decision, slot) in &path {
-                let seat = decision.actor;
-                let combo = deal.combos()[seat];
-                let hand = decision
-                    .hands
-                    .get(local[seat][combo as usize])
-                    .ok_or("Scenario hand missing from the training range.")?;
-                if hand.coverage.counterfactual == 0 {
-                    return Err(format!(
-                        "No training support at node {} for seat {seat}, combo {combo}.",
-                        decision.node
-                    ));
-                }
-                let p = hand.strategy[slot];
-                if p == 0. {
-                    deal.probability = 0.;
-                    break;
-                }
-                deal.probability *= p;
-                if !deal.probability.is_normal() {
-                    return Err("A positive line weight underflows normal f64.".into());
-                }
-            }
+        for deal in &scenarios {
             let add = deal.probability - rounding;
             let next = total + add;
             rounding = (next - total) - add;

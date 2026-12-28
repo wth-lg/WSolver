@@ -199,6 +199,8 @@ impl Default for Setup {
     }
 }
 
+pub(super) const COMPACT_MEMORY: &str = "The compact solver needs at least ";
+
 // The compact trainer reports preflight refusals in bytes, before and after
 // adding the report buffers. Either figure is a lower bound on the required cap.
 fn compact_error(error: String, budget: u32) -> String {
@@ -209,7 +211,7 @@ fn compact_error(error: String, budget: u32) -> String {
     {
         let required = bytes.div_ceil(1 << 20);
         return format!(
-            "The compact solver needs at least {required} MiB for this spot. Your memory limit is {budget} MiB."
+            "{COMPACT_MEMORY}{required} MiB for this spot. Your memory limit is {budget} MiB."
         );
     }
     error
@@ -442,8 +444,7 @@ impl Setup {
         if matches!(solved.method(), Method::Compact(info) if info.estimated_bytes > (Limits::COMPACT_MIB as usize) << 20)
         {
             return Err(
-                "Wide results are session only. Uncheck Include solved results to save the setup."
-                    .into(),
+                "Wide results stay in this session. Use Save spot to save just the setup in Library.".into(),
             );
         }
         const MISMATCH: &str = "These results do not match the setup. Solve this spot again.";
