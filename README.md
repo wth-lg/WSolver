@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.34.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.33 or earlier,
+This guide covers **0.35.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.34 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -98,8 +98,13 @@ diamonds and green clubs this session.
 
 Open **Tools → Table → [Button & blinds](docs/button-and-blinds.md)**.
 Choose **Big blind → Train all three seats**. You have ace-king facing
-a 2.5 bb open. You already posted 1 bb. Follow a raise to see how much
-the button must add. **Try 6 hands** lets you practice from all three seats.
+a 2.5 bb open. You already posted 1 bb. Choose
+**[Call 1.5 bb](docs/button-and-blinds.md#follow-ace-king-to-the-flop)**.
+On A♥ 7♦ 2♣, compare checking with betting 2.75 bb. Even though the
+model bets 86.4% of the time, the two moves differ by just 0.0022 bb.
+Try **Change cards** to see how your hand changes the prices.
+
+Choose **Back to chart → Try 6 hands** to practice from all three seats.
 **Check strategy** measures how much each seat gained by changing strategy
 against the other two on fresh deals.
 
@@ -199,7 +204,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.34.0, build 38).
+The script builds and verifies `target/WSolver.app` (0.35.0, build 39).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

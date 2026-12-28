@@ -141,6 +141,9 @@ with zero, one and two reversals. Here is every reversal across both sets.
 
 The original measurements used an M3 Max, four workers, macOS 27.3,
 Rust 1.99.1 and an optimized build. The two CSV files keep those times.
+A [later parallel update](speed.md#button-and-blinds-training) preserved
+the default profile and reduced training time. Current timings and byte
+counts can therefore differ from the original study.
 `bytes` estimates peak trainer buffers and stacks, excluding allocator
 and runtime overhead. Under the original layout the linear runs used
 26.7, 34.8 and 45.5 MiB for 1,024, 4,096 and 8,192 deals respectively.
