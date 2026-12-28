@@ -242,7 +242,7 @@ impl Grader {
         .into_iter()
         .enumerate()
         {
-            let y = y + 89. + i as f32 * 63.;
+            let y = y + 84. + i as f32 * 61.;
             fit(ui, rect(x, y - 10., 95., 20.), title, 14., MUTED);
             let who = if d.hero == role {
                 format!("You · {}", seat.name)
@@ -270,7 +270,7 @@ impl Grader {
                 }
             }
         }
-        let btn = rect(x, y + 211., w, 38.);
+        let btn = rect(x, y + 199., w, 38.);
         if queue.busy() {
             if button(ui, btn, "Session in progress…", None) {
                 queue.open = true;
@@ -318,7 +318,7 @@ impl Grader {
                 self.result = Some(Err(e));
             }
         }
-        let mut body = r.with_min_y(y + 261.);
+        let mut body = r.with_min_y(btn.bottom() + 8.);
         if !graded {
             let name = replay::describe(&frame.actions[cursor.action], hand.big_blind);
             fit(

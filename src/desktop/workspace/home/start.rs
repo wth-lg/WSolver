@@ -36,7 +36,7 @@ pub(super) fn links(ui: &Ui, r: Rect, cash: &mut Book) -> Option<Link> {
     let height = r.height() / (items.len() + 1) as f32;
     let edge = |i: usize| r.top() + height * i as f32;
     let first = r.with_max_y(edge(1));
-    cash.handle_entry(link(ui, first, Book::ENTRY, "Explore 12 solved hands"));
+    cash.handle_entry(link(ui, first, Book::ENTRY, "Heads-up & six-handed starts"));
     for (i, (name, hint, destination)) in items.into_iter().enumerate() {
         let row = r.with_min_y(edge(i + 1)).with_max_y(edge(i + 2));
         ui.painter()
