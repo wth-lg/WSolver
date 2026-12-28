@@ -75,32 +75,36 @@ fn guidance(q: CompactEstimate) -> String {
     if !q.fits_live() {
         return "Choose Apply then Solve spot to stay within this limit. Live needs an extra result in memory.".into();
     }
-    "Solve spot includes the reports. Start live keeps training and an extra result in memory."
+    "Solve spot includes the reports. Start live keeps the trainer and one more set of results."
         .into()
 }
 
-fn work(ui: &Ui, p: Pos2, q: CompactEstimate) {
+fn work(ui: &Ui, p: Pos2, q: &CompactEstimate) {
     let (title, detail) = match q.chance {
         ChanceWork::River => (
             "River  ·  No thread pool".into(),
-            "The board is complete. There are no cards to split across threads.".into(),
+            "All five cards are on the board. Changing Threads cannot split this solve.".into(),
         ),
         ChanceWork::Forced => (
             "Forced runouts  ·  No thread pool".into(),
             "The solver caches the remaining showdowns. The budget still reserves space for the runouts.".into(),
         ),
-        ChanceWork::Runouts { branches, betting, cards_per_branch, parallel, .. } => {
+        ChanceWork::Runouts { branches, betting, cards_per_branch, parallel, max_split_threads } => {
             let title = if parallel == 0 {
-                format!("Serial walk  ·  0 of {branches} next-card lines split")
+                format!("Serial walk  ·  0 of {branches} lines split")
             } else {
-                format!("{parallel} of {branches} next-card lines split across threads")
+                format!("Next card  ·  {parallel} of {branches} lines split across threads")
             };
-            let note = if parallel == 0 {
-                "The solver builds boards with a pool, then visits cards one at a time."
+            let note = if parallel > 0 {
+                "Threads can evaluate different next cards together. Later deals stay serial within each branch."
+            } else if max_split_threads.is_none() {
+                "After board setup, cards run one at a time. Even two threads would have too little work to split."
+            } else if q.threads == 1 {
+                "Cards run one at a time. Try 2 threads in Spot setup to split eligible lines."
             } else {
-                "Threads can share the next card's work. Deeper deals run one card at a time."
+                "Cards run one at a time after setup. Fewer threads can leave enough work per thread to split a line."
             };
-            (title,format!("{note}\n{cards_per_branch} card branches per line after suit handling. {betting} lines allow later bets."))
+            (title,format!("{note}\nCard branches per line  ·  {cards_per_branch}       Lines with later bets  ·  {betting}"))
         }
     };
     heading(ui, p, title, 18., TEXT);
@@ -122,6 +126,11 @@ impl Quote {
             .alternative
             .filter(|_| selected)
             .unwrap_or(self.current);
+        let count = if q.threads == 1 {
+            "1 thread".to_owned()
+        } else {
+            format!("{} threads", q.threads)
+        };
         let storage = match (q.requested, q.storage) {
             (_, Mode::Suits) => "Equivalent suits shared",
             (Mode::Physical, _) => "Suits kept separate by choice",
@@ -131,9 +140,8 @@ impl Quote {
             ui,
             at(0., 53.),
             format!(
-                "{}   ·   {} threads   ·   {} MiB limit   ·   {storage}",
+                "{}   ·   {count} requested   ·   {} MiB limit   ·   {storage}",
                 schedule_name(q.method),
-                q.threads,
                 q.limit_bytes >> 20
             ),
             15.,
@@ -159,15 +167,15 @@ impl Quote {
             guidance(q),
             if q.fits_live() { MUTED } else { GOLD },
         );
-        work(ui, at(0., 265.), q);
+        work(ui, at(0., 259.), &q);
+        let row = rect(r.left(), r.top() + 341., 720., 82.);
+        ui.painter().rect_filled(row, 10, WELL);
         if let Some(other) = self.alternative {
             let candidate = if selected { self.current } else { other };
             if let ChanceWork::Runouts {
                 branches, parallel, ..
             } = candidate.chance
             {
-                let row = rect(r.left(), r.top() + 341., 720., 82.);
-                ui.painter().rect_filled(row, 10, WELL);
                 let n = candidate.threads;
                 heading(
                     ui,
@@ -202,11 +210,36 @@ impl Quote {
                     ui.ctx().request_discard("Updated draft threads");
                 }
             }
+        } else {
+            let learned = memory(q.payload_bytes as f64 / 1048576.);
+            let extra = memory(q.result_bytes as f64 / 1048576.);
+            heading(
+                ui,
+                at(16., 365.),
+                format!("Learned tables  ·  {learned}"),
+                16.,
+                TEXT,
+            );
+            let detail = if q.storage == Mode::Suits {
+                format!(
+                    "Keeping suits separate would use {} for these tables.",
+                    memory(q.physical_payload_bytes as f64 / 1048576.)
+                )
+            } else {
+                format!(
+                    "Start live reserves {extra} beyond the ordinary solve for a result you can browse."
+                )
+            };
+            label(ui, at(16., 397.), detail, 14., MUTED);
         }
         paragraph(
             ui,
             rect(r.left(), r.top() + 444., 720., 45.),
-            "The limit covers solver data. The app can use more memory. Splitting work does not guarantee a faster solve.",
+            if matches!(q.chance, ChanceWork::Runouts { .. }) {
+                "The app can use more memory than this solver budget. More splits may help or hurt speed."
+            } else {
+                "The app can use more memory than this solver budget. What if? locks can change the estimate."
+            },
             MUTED,
         );
         if let Some(n) = threads {
@@ -249,7 +282,7 @@ pub(super) fn show(ui: &Ui, r: Rect, result: &EstimateResult, threads: &mut Opti
             paragraph(
                 ui,
                 rect(r.left(), r.top() + 280., 700., 70.),
-                "Check the settings or cancel to edit the spot. For a large tree, try fewer bet sizes or raises.",
+                "Choose Back to settings to adjust limits, or Cancel to edit the spot. For a large tree, try fewer bet sizes or raises.",
                 MUTED,
             );
         }
