@@ -13,6 +13,7 @@
 //! Mean unilateral gain against the reported average profile is half NashConv
 //! heads-up. In multiplayer this is a diagnostic with no convergence guarantee.
 
+pub mod marked;
 mod plan;
 mod prizes;
 pub mod streets;
