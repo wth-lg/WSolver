@@ -1,16 +1,9 @@
 use super::*;
 
 impl Branch {
-    fn split<'a>(&self, frames: &'a mut [Frame]) -> (&'a mut Frame, &'a mut [Frame]) {
+    pub(super) fn split<'a>(&self, frames: &'a mut [Frame]) -> (&'a mut Frame, &'a mut [Frame]) {
         let (before, after) = frames.split_at_mut(self.first);
         (&mut before[self.node], &mut after[..self.width])
-    }
-
-    fn rows<'a>(&self, policy: &'a Policy<'_>) -> impl Iterator<Item = &'a [f64]> {
-        // Tree appends contiguous children in decision order. The root is
-        // the only node without an incoming action.
-        let start = (self.first - 1) * CLASSES;
-        policy.probabilities[start..start + self.width * CLASSES].chunks_exact(self.width)
     }
 
     fn forward(&self, frames: &mut [Frame], policy: &Policy<'_>) {
@@ -59,30 +52,26 @@ impl Branch {
 }
 
 impl Frame {
-    fn settle(&mut self, chance: &Chance) {
-        let Some(payoff) = self.terminal else {
-            return;
+    fn settle(&mut self, chance: &Chance, payoff: Payoff, hero: usize) {
+        let (rows, scale) = match payoff {
+            Payoff::Fold(net) => (&chance.pairs, if hero == 0 { net } else { -net }),
+            Payoff::Showdown(stake) => (&chance.margin, stake),
         };
-        for hero in 0..2 {
-            let (rows, scale) = match payoff {
-                Payoff::Fold(net) => (&chance.pairs, if hero == 0 { net } else { -net }),
-                Payoff::Showdown(stake) => (&chance.margin, stake),
-            };
-            let opponent = &self.reach[1 - hero];
-            for (value, row) in self.ev[hero].iter_mut().zip(rows) {
-                *value = scale * row.iter().zip(opponent).map(|(m, p)| m * p).sum::<f64>();
-            }
-            self.best[hero] = self.ev[hero];
+        let opponent = &self.reach[1 - hero];
+        for (value, row) in self.ev[hero].iter_mut().zip(rows) {
+            *value = scale * row.iter().zip(opponent).map(|(m, p)| m * p).sum::<f64>();
         }
     }
 }
 
 impl Prepared<'_> {
-    pub(super) fn measure(
+    // Training needs only the updating seat's continuation values.
+    pub(super) fn propagate(
         &mut self,
         policy: &Policy<'_>,
+        updating: Option<usize>,
         cancel: &AtomicBool,
-    ) -> Option<Evaluation> {
+    ) -> Option<()> {
         for b in &self.branches {
             if cancel.load(Ordering::Relaxed) {
                 return None;
@@ -99,10 +88,27 @@ impl Prepared<'_> {
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
-                frame.settle(&self.chance);
+                if let Some(payoff) = frame.terminal {
+                    if let Some(hero) = updating {
+                        frame.settle(&self.chance, payoff, hero);
+                    } else {
+                        for hero in 0..2 {
+                            frame.settle(&self.chance, payoff, hero);
+                        }
+                        frame.best = frame.ev;
+                    }
+                }
                 Some(())
             })
-        })?;
+        })
+    }
+
+    pub(super) fn measure(
+        &mut self,
+        policy: &Policy<'_>,
+        cancel: &AtomicBool,
+    ) -> Option<Evaluation> {
+        self.propagate(policy, None, cancel)?;
         let mut gains = [0.; 2];
         for b in self.branches.iter().rev() {
             if cancel.load(Ordering::Relaxed) {
