@@ -17,6 +17,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const MAX_BYTES: usize = 32 << 20;
 const MAGIC: &[u8] = b"WFCP\x01";
 const MAX_ERROR: usize = 1024;
+// Elapsed values are seconds from Instant. Allow a nanosecond when
+// combining separately rounded intervals. WSOL deadlines match bit for bit.
+const ROUNDING: f64 = 1e-9;
 const FULL: &str = "Comparison exceeds the cache budget. Keep working with the current result.";
 
 #[derive(Clone, Copy, Debug)]
@@ -87,8 +90,9 @@ pub fn compare_all(
             cancel,
             proceed,
         )
-    })?;
-    let cache = writer.finish(set.batch().seconds);
+    })
+    .map_err(bounded_error)?;
+    let cache = writer.finish(set.batch().seconds).map_err(bounded_error);
     Ok(Comparison { set, cache })
 }
 
@@ -117,6 +121,16 @@ pub fn restore(
             |_| false,
         )
     })
+    .map_err(bounded_error)
+}
+
+// Native parse errors can include an entire input token.
+fn bounded_error(message: String) -> String {
+    if message.len() > MAX_ERROR {
+        "Invalid comparison input. Check the board, ranges and decision keys.".into()
+    } else {
+        message
+    }
 }
 
 pub(super) fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
@@ -269,7 +283,7 @@ impl<'a> Reader<'a> {
             .split_last_chunk()
             .ok_or("Missing comparison time.")?;
         let seconds = f64::from_le_bytes(*total);
-        if !seconds.is_finite() || seconds < 0. {
+        if seconds.is_sign_negative() || std::time::Duration::try_from_secs_f64(seconds).is_err() {
             return Err("Invalid comparison time.".into());
         }
         let mut reader = Self {
@@ -333,7 +347,7 @@ impl<'a> Reader<'a> {
         flop: &Flop,
     ) -> Result<(Result<Solved, Status>, f64), String> {
         let seconds = f64::from_le_bytes(self.take()?);
-        if !seconds.is_finite() || seconds < 0. || seconds > self.seconds {
+        if !seconds.is_finite() || seconds.is_sign_negative() || seconds > self.seconds {
             return Err("Invalid board time.".into());
         }
         let [tag] = self.take()?;
@@ -342,13 +356,28 @@ impl<'a> Reader<'a> {
         {
             return Err("Inconsistent blocked or cancelled board.".into());
         }
+        let cap = template.max_seconds.unwrap_or(60.);
+        // Lower bound on the original clock, excluding catalog and caller time.
+        let mut elapsed = self.elapsed + seconds;
         let outcome = match tag {
+            SOLVED | FAILED if self.elapsed >= self.budget => {
+                return Err("Board started after the comparison expired.".into());
+            }
             BLOCKED => Err(Status::Blocked),
             CANCELLED => {
                 self.cancelled = true;
                 Err(Status::Cancelled)
             }
-            EXPIRED => Err(Status::Expired),
+            EXPIRED => {
+                // Compact can also hit its own limit before its first measurement.
+                if matches!(self.engine, Engine::Native) || seconds < cap {
+                    if self.seconds < self.budget {
+                        return Err("Board expired before its deadline.".into());
+                    }
+                    elapsed = elapsed.max(self.budget);
+                }
+                Err(Status::Expired)
+            }
             FAILED => {
                 let message = std::str::from_utf8(self.block(MAX_ERROR)?)
                     .map_err(|_| "Invalid failure text.")?;
@@ -359,10 +388,9 @@ impl<'a> Reader<'a> {
             }
             SOLVED => {
                 let limit = f64::from_le_bytes(self.take()?);
-                let cap = template.max_seconds.unwrap_or(60.);
                 if !(limit > 0. && limit <= cap && limit <= self.last_limit && limit <= self.budget)
-                    || limit > self.budget - self.elapsed + 1e-9
-                    || limit < cap.min(self.budget - self.seconds) - 1e-9
+                    || limit > self.budget - self.elapsed + ROUNDING
+                    || limit < cap.min(self.budget - self.seconds) - ROUNDING
                 {
                     return Err("Invalid saved board deadline.".into());
                 }
@@ -376,20 +404,26 @@ impl<'a> Reader<'a> {
                         tree.restore_compact(bytes, method, sharing)?
                     }
                 };
-                if policy.solution().seconds > seconds {
-                    return Err("Solve outlasts its board record.".into());
+                let measured = policy.solution();
+                if measured.seconds > seconds
+                    || (measured.stopped == crate::Stop::Deadline && seconds < limit)
+                {
+                    return Err("Solve time conflicts with the board record.".into());
+                }
+                if limit < cap {
+                    elapsed = elapsed.max(self.budget - limit + measured.seconds);
                 }
                 Ok(policy)
             }
             _ => return Err("Unknown board outcome.".into()),
         };
-        self.elapsed += seconds;
+        self.elapsed = elapsed;
         Ok((outcome, seconds))
     }
 
     pub(super) fn finish(self, cancel: &AtomicBool) -> Result<f64, String> {
         check_cancel(cancel)?;
-        if !self.data.is_empty() || self.elapsed > self.seconds + 1e-9 {
+        if !self.data.is_empty() || self.elapsed > self.seconds + ROUNDING {
             return Err("Unexpected comparison data or duration.".into());
         }
         Ok(self.seconds)
