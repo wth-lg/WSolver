@@ -2,6 +2,7 @@
 mod data;
 mod files;
 mod recovery;
+mod transfer;
 
 use super::*;
 use data::{NAME_LIMIT, Snapshot};
@@ -10,6 +11,7 @@ use files::{Entry, SLOTS};
 #[derive(Clone, Copy)]
 enum Choice {
     Open(usize),
+    Queue(usize, transfer::Offer),
     Remove(usize),
 }
 
@@ -195,6 +197,7 @@ impl Copies {
                 );
             }
         } else {
+            let mut transfer_from = None;
             let list = area(0., 328., 624., 184.);
             let mut child = ui.new_child(UiBuilder::new().max_rect(list));
             child.shrink_clip_rect(list);
@@ -206,12 +209,16 @@ impl Copies {
                     let p = row.min + vec2(14., 18.);
                     let action = |offset| rect(row.right() - offset, row.top() + 12., 92., 34.);
                     if let Some(summary) = &entry.preview {
-                        let width = action(204.).left() - p.x - 14.;
+                        let first = if summary.queued > 0 { 304. } else { 204. };
+                        let width = action(first).left() - p.x - 14.;
                         copy_name(ui, p, &summary.name, width, TEXT);
                         let mut line = p + vec2(0., 23.);
                         if summary.queued > 0 {
                             label(ui, line, format!("{} queued", summary.queued), 14., MINT);
                             line.x += 85.;
+                            if button(&child, action(304.), "Queue only", None) {
+                                transfer_from = Some(i);
+                            }
                         }
                         fit(
                             ui,
@@ -244,6 +251,10 @@ impl Copies {
                     }
                 }
             });
+            if let Some(i) = transfer_from {
+                let offer = transfer::Offer::prepare(&self.entries[i], table)?;
+                self.confirm = Some(Choice::Queue(i, offer));
+            }
         }
         Ok(false)
     }
@@ -294,7 +305,18 @@ impl Copies {
         table: &mut Table,
         choice: Choice,
     ) -> Result<bool, &'static str> {
+        let receipt;
         let (i, title, detail, action, color) = match choice {
+            Choice::Queue(i, offer) => {
+                receipt = offer.describe(table);
+                (
+                    i,
+                    "Use this queue with your open hands?",
+                    receipt.as_str(),
+                    "Use queue",
+                    MINT,
+                )
+            }
             Choice::Open(i) => (
                 i,
                 "Open this copy?",
@@ -349,6 +371,10 @@ impl Copies {
             Some(color),
         ) {
             match choice {
+                Choice::Queue(_, offer) => {
+                    offer.accept(entry, table)?;
+                    return Ok(true);
+                }
                 Choice::Open(_) => {
                     self.recovery = entry.open()?.restore(table)?;
                     return Ok(self.recovery.is_none());
