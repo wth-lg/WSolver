@@ -27,7 +27,11 @@ impl List {
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
             }
-            if source == Source::Ohh && !text.is_empty() && !text.ends_with("\n\n") {
+            if source == Source::Ohh
+                && !text.is_empty()
+                && !text.ends_with("\n\n")
+                && !text.ends_with("\n\r\n")
+            {
                 text.push('\n');
             }
             if text.len() + block.text.len() > MAX_INPUT_BYTES {
@@ -132,6 +136,7 @@ pub(super) struct Counts {
 
 pub(super) struct Preview {
     pub source: Source,
+    pub rejection: Option<String>,
     pub files: Vec<Counts>,
     pub total: Counts,
     pub add: Option<Result<List, &'static str>>,
@@ -189,6 +194,20 @@ impl Preview {
             total.rejected += counts.rejected;
             files.push(counts);
         }
+        let rejection = if source == Source::Ohh && replacement.is_empty() {
+            inputs
+                .first()
+                .and_then(|list| list.records.first())
+                .and_then(|row| match row.outcome {
+                    Outcome::Error {
+                        line_number,
+                        message,
+                    } => Some(format!("File 1, line {line_number} · {message}")),
+                    _ => None,
+                })
+        } else {
+            None
+        };
         let add = current.map(|prefix| {
             if additions.is_empty() {
                 Err("No new playable hands. Your current list is unchanged.")
@@ -208,6 +227,7 @@ impl Preview {
         Ok((
             Self {
                 source,
+                rejection,
                 files,
                 total,
                 add,

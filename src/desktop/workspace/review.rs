@@ -217,9 +217,8 @@ impl Table {
         let offer = self.decision(ui, body, center, right);
         let graded = offer.is_some();
         let transfer = offer.and_then(|o| o.show(ui, right.shrink(16.), study_busy));
-        if let Some((source, files)) = imported
-            .map(|s| (Source::Imported, s))
-            .or_else(|| source.map(|(kind, text)| (kind, vec![text])))
+        if let Some((source, files)) =
+            imported.or_else(|| source.map(|(kind, text)| (kind, vec![text])))
         {
             self.load(source, files, graded);
             ui.ctx().request_discard("Review hand list changed");
@@ -267,18 +266,37 @@ impl Table {
                 let r = body.with_min_x(center.left());
                 panel(ui, r);
                 let p = r.min + vec2(24., 36.);
-                heading(
-                    ui,
-                    p,
-                    format!("Could not replay line {line_number}"),
-                    21.,
-                    CORAL,
-                );
-                label(ui, p + vec2(0., 36.), message, 16., TEXT);
+                let duplicate = record.ohh.as_ref().and_then(|s| s.duplicate);
+                let title = match duplicate {
+                    Some(history::ohh::Duplicate::Repeat) => {
+                        format!("Repeated export at line {line_number}")
+                    }
+                    Some(history::ohh::Duplicate::Conflict) => {
+                        format!("Conflicting export at line {line_number}")
+                    }
+                    None => format!("Could not replay line {line_number}"),
+                };
+                heading(ui, p, title, 21., CORAL);
+                let detail = match duplicate {
+                    Some(history::ohh::Duplicate::Repeat) => {
+                        "This export matches the first valid copy."
+                    }
+                    Some(history::ohh::Duplicate::Conflict) => {
+                        "This export differs from the first valid copy with this network, site and game ID."
+                    }
+                    None => message,
+                };
+                paragraph(ui, r.shrink(24.).with_min_y(p.y + 30.), detail, TEXT);
                 paragraph(
                     ui,
                     r.shrink(24.).with_min_y(p.y + 70.),
-                    "Include the full English PokerStars or PokerCraft USD cash hand and summary. Other hands in this batch remain available.",
+                    if duplicate.is_some() {
+                        "Only the first copy can be replayed or graded. Search its game ID to find it."
+                    } else if self.source == Source::Ohh {
+                        "Use complete OHH 1.4.9 hands with a blank line between them. Other hands remain available."
+                    } else {
+                        "Include the full English PokerStars or PokerCraft USD cash hand and summary. Other hands in this batch remain available."
+                    },
                     MUTED,
                 );
                 return None;
@@ -403,8 +421,19 @@ impl Table {
                 if selected {
                     outline(ui, row, 9, MINT);
                 }
-                let hint = match item.id.as_deref() {
-                    Some(id) if (13..=64).contains(&id.len()) => {
+                let hint = match (&item.ohh, item.id.as_deref()) {
+                    (Some(source), _) => {
+                        let o = &source.origin;
+                        format!(
+                            "Hand {} · Line {}\nNetwork  {}\nSite  {}\nGame  {}",
+                            i + 1,
+                            item.line,
+                            o.network_name,
+                            o.site_name,
+                            o.game_number
+                        )
+                    }
+                    (_, Some(id)) if (13..=64).contains(&id.len()) => {
                         format!("Hand {} · Line {} · #{id}", i + 1, item.line)
                     }
                     _ => format!("Hand {} · Line {}", i + 1, item.line),
@@ -451,7 +480,17 @@ impl Table {
                                 cards,
                             );
                         }
-                        if duplicate {
+                        if let Some(source) = &item.ohh {
+                            let site = &source.origin.site_name;
+                            if duplicate {
+                                (format!("First copy  ·  {site}"), MINT)
+                            } else {
+                                (
+                                    format!("{site}  ·  ${:.2} BB", hand.big_blind as f64 / 100.),
+                                    MUTED,
+                                )
+                            }
+                        } else if duplicate {
                             (format!("Line {}  ·  Duplicate", item.line), GOLD)
                         } else {
                             (
@@ -466,7 +505,12 @@ impl Table {
                         }
                     }
                     Outcome::Error { line_number, .. } if duplicate => {
-                        (format!("Line {line_number} · Dup ID · Error"), CORAL)
+                        let (name, color) = match item.ohh.as_ref().and_then(|s| s.duplicate) {
+                            Some(history::ohh::Duplicate::Repeat) => ("Repeat", GOLD),
+                            Some(history::ohh::Duplicate::Conflict) => ("Conflict", GOLD),
+                            None => ("Dup ID · Error", CORAL),
+                        };
+                        (format!("Line {line_number} · {name}"), color)
                     }
                     Outcome::Error { line_number, .. } => {
                         (format!("Line {line_number}  ·  Rejected"), CORAL)
@@ -518,6 +562,12 @@ impl Table {
                 next = Some((source, text.to_owned()));
             }
         }
+        let origin = self
+            .hands
+            .get(self.selected)
+            .and_then(|r| r.ohh.as_deref())
+            .filter(|_| !self.filter.hits.is_empty())
+            .map(|s| &s.origin);
         if self.filter.dates.is_some() {
             let f = &self.filter;
             fit(
@@ -537,15 +587,34 @@ impl Table {
             fit(
                 ui,
                 rect(x, y + 115., r.width(), 19.),
-                "Keep via Saved copies",
+                origin.map_or("Keep via Saved copies", |o| o.network_name.as_str()),
                 13.,
                 TEXT,
             );
+        } else if self.source == Source::Ohh {
+            if let Some(o) = origin {
+                fit(
+                    ui,
+                    rect(x, y + 83., r.width(), 20.),
+                    &format!("OHH  ·  Line {}", self.hands[self.selected].line),
+                    14.,
+                    TEXT,
+                );
+                fit(
+                    ui,
+                    rect(x, y + 106., r.width(), 20.),
+                    &format!("Network  ·  {}", o.network_name),
+                    13.,
+                    MUTED,
+                );
+            } else {
+                label(ui, pos2(x, y + 99.), "Open Hand History", 14., MUTED);
+            }
         } else {
             paragraph(
                 ui,
                 r.with_min_y(y + 83.),
-                "Drop up to 6 files to import or add hands. USD cash, 1 MiB total.",
+                "Drop up to 6 English or .ohh files. USD cash, 1 MiB total.",
                 MUTED,
             );
         }

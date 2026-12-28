@@ -80,9 +80,11 @@ impl Preview {
         paragraph(
             ui,
             r.with_min_y(note),
-            if self.source == Source::Ohh {
-                "Same network, site and game ID? Matching exports are repeats. Changes are conflicts. Keep the first valid copy, starting with your list when adding."
-            } else if self.add.is_some() {
+            if let Some(rejection) = &self.rejection {
+                rejection
+            } else if self.source == Source::Ohh {
+                "One hand per network, site and game ID. Repeats match the first valid export. Conflicts differ. Adding hands keeps your existing copy."
+            } else if matches!(self.add, Some(Ok(_))) {
                 "Add keeps the first playable hand per ID, starting with your list. Repeats match its text. Conflicts have the same ID but different text."
             } else {
                 "Keep the first playable hand per ID in file order. Repeats match its text. Conflicts have the same ID but different text."
@@ -90,14 +92,14 @@ impl Preview {
             TEXT,
         );
         let (message, color) = match &self.add {
+            _ if self.rejection.is_some() => (
+                "No playable hands. Use OHH 1.4.9, heads-up USD no-limit Hold’em with full blinds, one board and one pot. Separate hands with a blank line.",
+                GOLD,
+            ),
             Some(Err(error)) => (*error, GOLD),
             Some(Ok(_)) => (
                 "New hands go at the end. Your notes, grades and queue stay in place.",
                 MINT,
-            ),
-            None if self.total.new == 0 && self.source == Source::Ohh => (
-                "No playable hands. Use OHH 1.4.9, heads-up USD no-limit Hold’em with full blinds, one board and one pot. Separate hands with a blank line.",
-                GOLD,
             ),
             None if self.total.new == 0 => (
                 "No playable hands. Include complete histories with headers and summaries.",
