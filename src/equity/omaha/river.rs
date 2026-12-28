@@ -18,7 +18,7 @@
 mod direct;
 mod train;
 
-use super::{Combo, best_five, mask, parse_range};
+use super::{Combo, mask, range, ranks};
 use crate::Stop;
 pub use crate::postflop::update::Schedule;
 use chop_solver::cards::{Card, parse_board};
@@ -32,7 +32,9 @@ use train::{Choice, Discount};
 #[derive(Clone, Copy, Debug)]
 pub struct Spot<'a> {
     pub board: &'a str,
-    /// OOP, then IP. Explicit four-card combos with optional frequencies.
+    /// OOP, then IP. List four-card combos with optional frequencies
+    /// or use one uniform pattern per seat, e.g. 10♣8♣A♠*.
+    /// The same limits apply after completing the pattern.
     pub ranges: [&'a str; 2],
     pub pot: f64,
     /// Effective stack behind in the same chip units as the pot.
@@ -111,6 +113,12 @@ pub struct Node {
 
 #[derive(Debug)]
 pub struct Solution {
+    pub board: [Card; 5],
+    /// Both starting ranges after board removal, including hands
+    /// that block every opponent. Decision rows omit those hands.
+    pub hands: [Vec<Combo>; 2],
+    /// Listed hands excluded by the board in seat order.
+    pub blocked: Vec<Combo>,
     pub nodes: Vec<Node>,
     pub matchups: usize,
     pub iterations: u32,
@@ -171,34 +179,34 @@ fn sizes(spot: Spot<'_>) -> Result<Vec<f64>, String> {
     Ok(bets)
 }
 
-fn ranked(text: &str, board: &[Card]) -> Result<Vec<(Combo, u64, u32)>, String> {
-    let dead = mask(board);
-    let mut hands = parse_range(text)?;
-    hands.retain(|h| mask(&h.cards) & dead == 0);
-    if hands.len() > 1024 {
-        return Err("limit is 1024 combos per seat after board blockers".into());
-    }
-    hands
-        .into_iter()
-        .map(|h| Ok((h, mask(&h.cards), best_five(board, h.cards)?.rank)))
-        .collect()
+struct Deal {
+    board: [Card; 5],
+    hands: [Vec<Combo>; 2],
+    blocked: Vec<Combo>,
 }
 
-fn prepare(
-    spot: Spot<'_>,
-    sizes: usize,
-    iterations: u32,
-) -> Result<([Vec<Hand>; 2], Direct), String> {
+fn prepare(spot: Spot<'_>, sizes: usize, iterations: u32) -> Result<Deal, String> {
     let [a, b] = spot.ranges;
     if spot.board.len() + a.len() + b.len() > crate::MAX_INPUT_BYTES {
         return Err("river input exceeds 1 MiB".into());
     }
-    let board = parse_board(spot.board)?;
-    if board.len() != 5 {
-        return Err("expected five river board cards".into());
-    }
-    let left = ranked(a, &board)?;
-    let right = ranked(b, &board)?;
+    let board: [Card; 5] = parse_board(&range::cards(spot.board))?
+        .try_into()
+        .map_err(|_| "expected five river board cards")?;
+    let dead = mask(&board);
+    let mut blocked = Vec::new();
+    let mut read = |text: &str| -> Result<Vec<Combo>, String> {
+        let mut hands = range::live(text, dead, &mut blocked)?;
+        if hands.len() > 1024 {
+            return Err("limit is 1024 combos per seat after board blockers".into());
+        }
+        if text.contains('*') {
+            hands.sort_unstable_by_key(|h| h.cards);
+        }
+        Ok(hands)
+    };
+    let left = read(a)?;
+    let right = read(b)?;
     let candidates = left.len() * right.len();
     if candidates > 65_536 {
         return Err("limit is 65536 candidate pairs".into());
@@ -210,14 +218,11 @@ fn prepare(
             "need up to {work} pair-size visits, limit is 200000000"
         ));
     }
-    let oop: Vec<_> = left
-        .iter()
-        .map(|h| Hand::new(h.0, if spot.ip_only { 0 } else { sizes }))
-        .collect();
-    let ip: Vec<_> = right.iter().map(|h| Hand::new(h.0, sizes)).collect();
-    let mut hands = [oop, ip];
-    let direct = Direct::new(&mut hands, [&left, &right])?;
-    Ok((hands, direct))
+    Ok(Deal {
+        board,
+        hands: [left, right],
+        blocked,
+    })
 }
 
 fn nodes(
@@ -334,12 +339,28 @@ pub fn solve_controlled(
     }
     let amounts = sizes(spot)?;
     let bets: Vec<_> = amounts.iter().map(|x| x / spot.pot).collect();
-    let (mut hands, direct) = prepare(spot, bets.len(), options.max_iterations)?;
-    let mut values = hands
-        .each_ref()
-        .map(|side| side.iter().map(|_| Values::default()).collect::<Vec<_>>());
+    let deal = prepare(spot, bets.len(), options.max_iterations)?;
     let pool = crate::pool(options.threads, &mut None)?;
     pool.install(|| {
+        if cancelled() {
+            return Ok(None);
+        }
+        let ranked = ranks::both(&deal.board, deal.hands.each_ref().map(Vec::as_slice));
+        let mut hands = [0, 1].map(|seat| {
+            let sizes = if seat == 0 && spot.ip_only {
+                0
+            } else {
+                bets.len()
+            };
+            deal.hands[seat]
+                .iter()
+                .map(|&h| Hand::new(h, sizes))
+                .collect::<Vec<_>>()
+        });
+        let direct = Direct::new(&mut hands, ranked)?;
+        let mut values = hands
+            .each_ref()
+            .map(|side| side.iter().map(|_| Values::default()).collect::<Vec<_>>());
         let mut iterations = 0;
         loop {
             if cancelled() {
@@ -395,6 +416,9 @@ pub fn solve_controlled(
                 continue;
             };
             let solution = Solution {
+                board: deal.board,
+                hands: deal.hands,
+                blocked: deal.blocked,
                 nodes: nodes(&hands, &values, &amounts, spot.pot),
                 iterations,
                 stopped,

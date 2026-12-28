@@ -1,5 +1,4 @@
-use super::{Card, Combo, mask, parse_board};
-use crate::equity::omaha::parse_range;
+use super::{Card, Combo, mask, parse_board, parse_range};
 use std::borrow::Cow;
 
 /// Suit symbols and a written ten are common in pasted examples. Leave
@@ -33,12 +32,19 @@ pub(super) fn cards(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-pub(super) fn live(text: &str, dead: u64) -> Result<Vec<Combo>, String> {
+pub(super) fn live(text: &str, dead: u64, blocked: &mut Vec<Combo>) -> Result<Vec<Combo>, String> {
     let raw = cards(text);
     let text = raw.trim();
     if !text.contains('*') {
         let mut hands = parse_range(text)?;
-        hands.retain(|h| mask(&h.cards) & dead == 0);
+        hands.retain(|h| {
+            if mask(&h.cards) & dead == 0 {
+                true
+            } else {
+                blocked.push(*h);
+                false
+            }
+        });
         return Ok(hands);
     }
     let hint = "Use * alone or put up to three cards before it, like AcAd*.";

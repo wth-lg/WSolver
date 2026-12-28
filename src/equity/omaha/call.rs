@@ -3,12 +3,11 @@
 //! There is no rake or raise. This compares payoffs, without solving a game.
 
 mod detail;
-mod range;
 
 pub use detail::{Detail, Opponent, ResultForCaller};
 
 use super::sweep::{self, Ranked};
-use super::{Combo, Outcome, mask, ranks::RiverRanks, select};
+use super::{Combo, Outcome, mask, range, ranks};
 use chop_solver::cards::{Card, parse_board};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -128,7 +127,8 @@ pub fn chart(
         .map_err(|_| "Enter all five board cards to price a river call.")?;
     let dead = mask(&board);
     let read = |text, seat| -> Result<Vec<Combo>, String> {
-        let hands = range::live(text, dead).map_err(|e| format!("{seat} range · {e}"))?;
+        let hands =
+            range::live(text, dead, &mut Vec::new()).map_err(|e| format!("{seat} range · {e}"))?;
         if hands.is_empty() {
             return Err(format!("{seat} range has no hands clear of the board."));
         }
@@ -145,22 +145,7 @@ pub fn chart(
         if stop.load(Ordering::Relaxed) {
             return None;
         }
-        let table = (hero.len() + bets.len() >= 384).then(|| RiverRanks::new(&board));
-        let rank = |hands: Vec<Combo>| -> Vec<Ranked> {
-            hands
-                .into_par_iter()
-                .map(|hand| Ranked {
-                    held: mask(&hand.cards),
-                    rank: match &table {
-                        Some(t) => t.score(hand.cards),
-                        None => select(&board, hand.cards).0,
-                    },
-                    hand,
-                })
-                .collect()
-        };
-        let mut hero = rank(hero);
-        let mut bets = rank(bets);
+        let [mut hero, mut bets] = ranks::both(&board, [&hero, &bets]);
         // A small or very narrow range rarely pays for sorting and two
         // subset tables. Keep that direct scan within the equity work limit.
         let pairs = hero.len().saturating_mul(bets.len());
