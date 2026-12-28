@@ -1,11 +1,13 @@
 //! Heads-up pot-limit betting for Hold'em or Omaha high, without rake.
-//! Amounts are whole ticks. Seat 0 is out of position (OOP), seat 1 is
-//! in position (IP). Start before either seat has acted on the first street.
+//! Amounts are whole ticks. For posted blinds use [preflop]. In the postflop
+//! [Tree], seat 0 is out of position (OOP), seat 1 is in position (IP).
+//! Start before either seat has acted on the first street.
 //! A [Node] represents the same action prefix on every compatible runout.
 //! Use only the first [Node::board_len] public cards at a decision and deal
 //! through the river before ranking a showdown, including a called all-in.
 
 mod build;
+pub mod preflop;
 
 use std::cmp::Ordering;
 
