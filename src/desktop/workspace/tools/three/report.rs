@@ -12,7 +12,7 @@ pub(super) struct Report {
     selected: Option<usize>,
 }
 
-fn number(value: f64) -> String {
+pub(super) fn number(value: f64) -> String {
     if value != 0. && (value.abs() < 0.00001 || value.abs() >= 10000.) {
         return format!("{value:.3e}");
     }
@@ -22,7 +22,7 @@ fn number(value: f64) -> String {
         .into()
 }
 
-fn frequency(p: f32) -> String {
+pub(super) fn frequency(p: f64) -> String {
     if p > 0. && p < 0.0001 {
         "<0.01%".into()
     } else if p < 1. && p > 0.9999 {
@@ -394,7 +394,7 @@ impl Report {
             right(ui, pos2(r.right(), center), next, 14., MUTED);
             if live && let Some(value) = combo.ev[i] {
                 let p = combo.strategy[i];
-                right(ui, pos2(freq, center - 5.), frequency(p), 15., TEXT);
+                right(ui, pos2(freq, center - 5.), frequency(p.into()), 15., TEXT);
                 let bar = rect(left, center + 9., freq - left, 5.);
                 ui.painter().rect_filled(bar, 3, WELL);
                 ui.painter()

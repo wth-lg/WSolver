@@ -1,4 +1,5 @@
 mod game;
+mod lesson;
 mod report;
 
 use crate::desktop::{fields, paint::*};
@@ -10,6 +11,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Default)]
 pub(super) struct Three {
+    lesson: lesson::Lesson,
     draft: Draft,
     screen: Screen,
     job: Option<Receiver<Result<Game, String>>>,
@@ -27,7 +29,6 @@ enum Screen {
 
 impl Draft {
     fn edit(&mut self, ui: &mut Ui, r: Rect) -> Result<bool, String> {
-        heading(ui, r.min + vec2(0., 15.), "Three seats", 18., TEXT);
         if button(
             ui,
             rect(r.right() - 92., r.top(), 92., 29.),
@@ -166,16 +167,29 @@ impl Three {
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         self.poll();
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-way").max_rect(body));
+        if self.lesson.show(ui, body, gap, self.job.is_none()) {
+            return;
+        }
         let form = body.with_max_x(body.left() + (body.width() * 0.286).clamp(286., 352.));
         panel(ui, form);
         let inner = form.shrink(14.);
+        if button(
+            ui,
+            rect(inner.left(), inner.top(), 148., 29.),
+            lesson::TITLE,
+            Some(MINT),
+        ) && !lesson::repeating(ui)
+        {
+            self.lesson.open(ui);
+            return;
+        }
         match self.draft.edit(ui, inner) {
             Err(e) => self.screen = Screen::Error(e),
             Ok(true) => self.screen = Screen::Edited,
             Ok(false) => {}
         }
         let run = inner.with_min_y(inner.bottom() - 42.);
-        if self.job.is_some() {
+        if self.job.is_some() || self.lesson.busy() {
             let text = if matches!(self.screen, Screen::Running) {
                 "Solving…"
             } else {
