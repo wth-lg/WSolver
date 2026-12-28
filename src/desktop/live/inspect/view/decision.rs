@@ -51,7 +51,7 @@ impl Inspector {
             )
         };
         let source = if hand.locked {
-            " · Locked"
+            " · Locked (comparison only)"
         } else if hand.uniform_fallback {
             " · Untrained, equal mix"
         } else if d.actions().len() == 1 {
@@ -82,7 +82,15 @@ impl Inspector {
                 Some(Load::Done(Ok(_))) => "Hide EV",
                 Some(Load::Done(Err(_))) => "Retry EV",
             };
-            if button(ui, rect(r.right() - 130., top + 3., 130., 38.), title, None) {
+            let toggle = keyed_button(
+                ui,
+                rect(r.right() - 130., top + 3., 130., 38.),
+                title,
+                None,
+                "live prices",
+            );
+            toggle.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+            if toggle.clicked() {
                 return Some(if matches!(self.prices, None | Some(Load::Done(Err(_)))) {
                     Move::Price
                 } else {
@@ -116,8 +124,7 @@ impl Inspector {
         ScrollArea::vertical().show(&mut scroll, |ui| {
             for (j, (&action, &frequency)) in d.actions().iter().zip(policy).enumerate() {
                 let values = prices.and_then(|rows| rows[j].values);
-                let height = if values.is_some() { 46. } else { 38. };
-                let (_, row) = ui.allocate_space(vec2(w, height));
+                let (_, row) = ui.allocate_space(vec2(w, 38.));
                 let name = action_name(action, p.street[seat]);
                 let pay = chips(action.amount - p.street[seat]);
                 let mix = chance(f64::from(frequency));
@@ -156,7 +163,7 @@ impl Inspector {
                         let marker = if fallback { "*" } else { "" };
                         right(
                             ui,
-                            at(x) - vec2(0., 10.),
+                            at(x) - vec2(0., 9.),
                             format!("{}{marker}", ev(value)),
                             15.,
                             TEXT,
@@ -211,7 +218,7 @@ fn fallback_note(fallback: bool) -> &'static str {
 
 fn price_note(rows: &[super::super::RiverAction], paid: f32) -> String {
     let mut note = format!(
-        "EV in bb from solve start includes Pay now and {} bb already paid. Loss is the gap to the highest EV in each column. Mix follows the live average. Best optimizes your later unlocked moves against the same opponent mix.",
+        "EV is net bb from solve start. It counts the extra cost (Pay now) and {} bb already paid. Loss is the gap to the best EV in each column. Mix follows the live average. Best optimizes your later unlocked moves against the same opponent mix.",
         chips(paid)
     );
     if rows
