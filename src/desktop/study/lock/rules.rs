@@ -13,11 +13,11 @@ impl Scope {
 }
 
 pub(super) struct Rule {
-    node: usize,
-    rows: Vec<usize>,
+    pub(super) node: usize,
+    pub(super) rows: Vec<usize>,
     title: String,
-    scope: Scope,
-    mix: Vec<u32>,
+    pub(super) scope: Scope,
+    pub(super) mix: Vec<u32>,
 }
 
 impl Rule {
@@ -27,8 +27,23 @@ impl Rule {
         mix: Vec<u32>,
         pinned: &[Self],
     ) -> Result<Self, String> {
-        let node = draft.node;
-        let hand = &study.decisions[node].hands[draft.selected];
+        let hand = &study.decisions[draft.node].hands[draft.selected];
+        Self::for_hand(study, draft.node, hand, draft.scope, mix, pinned)
+    }
+
+    pub(super) fn for_hand(
+        study: &Study,
+        node: usize,
+        hand: &Hand,
+        scope: Scope,
+        mix: Vec<u32>,
+        pinned: &[Self],
+    ) -> Result<Self, String> {
+        if mix.len() != study.decisions[node].actions.len()
+            || mix.iter().copied().try_fold(0u32, u32::checked_add) != Some(10_000)
+        {
+            return Err("Set the legal actions to a total of 100%.".into());
+        }
         // Include even live rows whose action values were unavailable in Study.
         let deals = study
             .solved
@@ -37,7 +52,7 @@ impl Rule {
         let rows: Vec<_> = deals.hands[deals.decision.player]
             .iter()
             .enumerate()
-            .filter(|(_, h)| h.probability > 0. && draft.scope.includes(hand.cards, h.combo.cards))
+            .filter(|(_, h)| h.probability > 0. && scope.includes(hand.cards, h.combo.cards))
             .map(|(i, _)| i)
             .collect();
         if rows.is_empty() {
@@ -55,7 +70,7 @@ impl Rule {
                 ));
             }
         }
-        let title = match draft.scope {
+        let title = match scope {
             Scope::Hand => cards(hand),
             Scope::Class => class(hand.cell()),
             Scope::Range => "Live range".into(),
@@ -64,7 +79,7 @@ impl Rule {
             node,
             rows,
             title,
-            scope: draft.scope,
+            scope,
             mix,
         })
     }

@@ -28,7 +28,7 @@ pub(super) struct Lab {
     returning: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 enum Scope {
     Hand,
     Class,
