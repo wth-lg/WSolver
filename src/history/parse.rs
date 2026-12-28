@@ -63,6 +63,7 @@ pub(super) fn record(block: &[(usize, &str)], awards: Awards) -> Record {
     Record {
         line,
         id: header.map(|(id, _)| id.to_owned()),
+        ohh: None,
         played: header.and_then(|(_, game)| super::Played::header(game)),
         review: result.as_ref().ok().map(super::review::Review::from_hand),
         outcome: match result {

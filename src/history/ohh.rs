@@ -1,11 +1,10 @@
-//! Replay-only OHH 1.4.9. Two dealt seats, ordinary USD NL Holdem blinds,
+//! OHH 1.4.9. Two dealt seats, ordinary USD NL Holdem blinds,
 //! one board and one gross pot. Only the hero may have a private deal.
 mod play;
 mod wire;
 
-use super::{Date, Outcome, Parsed, review::Review};
+use super::{Date, Outcome, Parsed, Played, Record as Row, review::Review};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use wire::{Envelope, Header, Raw};
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, Serialize)]
@@ -13,6 +12,55 @@ pub struct Origin {
     pub network_name: String,
     pub site_name: String,
     pub game_number: String,
+}
+
+#[derive(Debug)]
+pub struct Source {
+    pub origin: Origin,
+    pub start_date_utc: String,
+    /// Range in the original UTF-8 input, excluding the BOM and blank separators.
+    pub bytes: std::ops::Range<usize>,
+    /// Later reconciled copies keep their provenance but cannot be graded.
+    pub duplicate: Option<Duplicate>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Duplicate {
+    Repeat,
+    Conflict,
+}
+
+/// Pair each record with the original input passed to records(). Compare
+/// same-origin blocks, even for copies already rejected within another file.
+pub fn compare((first, left): (&Row, &str), (next, right): (&Row, &str)) -> Option<Duplicate> {
+    let (a, b) = (first.ohh.as_ref()?, next.ohh.as_ref()?);
+    if a.origin != b.origin {
+        return None;
+    }
+    let left = left.get(a.bytes.clone())?;
+    let right = right.get(b.bytes.clone())?;
+    Some(if contents(left).eq(contents(right)) {
+        Duplicate::Repeat
+    } else {
+        Duplicate::Conflict
+    })
+}
+
+// Both blocks already passed the strict reader. Ignore only JSON whitespace
+// outside strings. Keep metadata and exact number spellings lost in replay.
+fn contents(block: &str) -> impl Iterator<Item = u8> {
+    let mut quoted = false;
+    let mut escaped = false;
+    block.bytes().filter(move |&byte| {
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        }
+        quoted || !byte.is_ascii_whitespace()
+    })
 }
 
 /// Keep OHH identity separate from text archive keys.
@@ -29,30 +77,50 @@ pub struct Record {
     pub outcome: Outcome,
 }
 
-impl Record {
-    fn error(line: usize, line_number: usize, message: &'static str) -> Self {
-        Self {
-            line,
-            origin: None,
-            start_date_utc: None,
-            review: None,
-            outcome: Outcome::Error {
-                line_number,
-                message,
-            },
-        }
+fn error(line: usize, line_number: usize, message: &'static str) -> Row {
+    Row {
+        line,
+        id: None,
+        ohh: None,
+        played: None,
+        review: None,
+        outcome: Outcome::Error {
+            line_number,
+            message,
+        },
     }
+}
+
+/// Preserve the replay JSON contract. Rejected records expose only diagnostics.
+pub fn replay(input: &str) -> Vec<Record> {
+    records(input)
+        .into_iter()
+        .map(|row| {
+            let (origin, start_date_utc) = row
+                .ohh
+                .filter(|s| s.duplicate.is_none())
+                .map(|s| (Some(s.origin), Some(s.start_date_utc)))
+                .unwrap_or_default();
+            Record {
+                line: row.line,
+                origin,
+                start_date_utc,
+                review: row.review,
+                outcome: row.outcome,
+            }
+        })
+        .collect()
 }
 
 /// Up to 1 MiB and 1,024 blank-line-separated records. Keep the first
 /// reconciled copy of each origin. Reject later copies in their own slots.
-pub fn replay(input: &str) -> Vec<Record> {
+pub fn records(input: &str) -> Vec<Row> {
     if input.len() > wsolver::MAX_INPUT_BYTES {
-        return vec![Record::error(1, 1, "history exceeds 1 MiB")];
+        return vec![error(1, 1, "history exceeds 1 MiB")];
     }
     let text = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let bom = input.len() - text.len();
     let mut records = Vec::new();
-    let mut seen = HashSet::new();
     let mut start = None;
     let mut offset = 0;
     for (index, line) in text.split_inclusive('\n').chain([""]).enumerate() {
@@ -60,12 +128,12 @@ pub fn replay(input: &str) -> Vec<Record> {
             if let Some((at, number, end)) = start
                 && offset >= end
             {
-                records.push(record(&text[at..offset], number, &mut seen));
+                records.push(record(&text[at..offset], number, bom + at));
                 start = None;
             }
         } else if start.is_none() {
             if records.len() == 1024 {
-                records.push(Record::error(
+                records.push(error(
                     index + 1,
                     index + 1,
                     "stopped at the 1024 hand limit",
@@ -85,12 +153,24 @@ pub fn replay(input: &str) -> Vec<Record> {
         offset += line.len();
     }
     if records.is_empty() {
-        records.push(Record::error(1, 1, "expected an OHH hand"));
+        records.push(error(1, 1, "expected an OHH hand"));
+    }
+    for (index, first) in super::duplicates(&records) {
+        let duplicate = compare((&records[first], input), (&records[index], input));
+        let row = &mut records[index];
+        if let Some(source) = &mut row.ohh {
+            source.duplicate = duplicate;
+        }
+        row.review = None;
+        row.outcome = Outcome::Error {
+            line_number: row.line,
+            message: "duplicate OHH network, site and game number",
+        };
     }
     records
 }
 
-fn record(text: &str, line: usize, seen: &mut HashSet<Origin>) -> Record {
+fn record(text: &str, line: usize, offset: usize) -> Row {
     let mut at = Location {
         text,
         first: line,
@@ -111,48 +191,50 @@ fn record(text: &str, line: usize, seen: &mut HashSet<Origin>) -> Record {
         {
             return Err("invalid network, site, game number or table name");
         }
-        if !utc(&header.start_date_utc) {
-            return Err("expected a valid UTC timestamp ending in Z");
-        }
+        let day =
+            utc(&header.start_date_utc).ok_or("expected a valid UTC timestamp ending in Z")?;
         let hand = play::hand(&header, &mut at)?;
         let origin = Origin {
             network_name: header.network_name,
             site_name: header.site_name,
             game_number: header.game_number,
         };
-        if !seen.insert(origin.clone()) {
-            at.line = line;
-            return Err("duplicate OHH network, site and game number");
-        }
-        Ok(Record {
+        Ok(Row {
             line,
-            origin: Some(origin),
-            start_date_utc: Some(header.start_date_utc),
+            id: None,
+            ohh: Some(Box::new(Source {
+                origin,
+                start_date_utc: header.start_date_utc,
+                bytes: offset..offset + text.len(),
+                duplicate: None,
+            })),
+            played: Some(Played {
+                day,
+                zone: Some("UTC".into()),
+            }),
             review: Some(Review::from_hand(&hand)),
             outcome: Outcome::Replayed { hand },
         })
     })();
-    result.unwrap_or_else(|message| Record::error(line, at.line, message))
+    result.unwrap_or_else(|message| error(line, at.line, message))
 }
 
 fn label(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.trim() == s && !s.chars().any(char::is_control)
 }
 
-fn utc(s: &str) -> bool {
-    let Some((day, time)) = s.strip_suffix('Z').and_then(|t| t.split_once('T')) else {
-        return false;
-    };
+fn utc(s: &str) -> Option<Date> {
+    let (day, time) = s.strip_suffix('Z')?.split_once('T')?;
+    let day = Date::parse(day)?;
     let mut parts = time.split(':');
-    Date::parse(day).is_some()
-        && [24, 60, 60].into_iter().all(|end| {
-            parts.next().is_some_and(|n| {
-                n.len() == 2
-                    && n.bytes().all(|c| c.is_ascii_digit())
-                    && n.parse::<u8>().is_ok_and(|v| v < end)
-            })
+    ([24, 60, 60].into_iter().all(|end| {
+        parts.next().is_some_and(|n| {
+            n.len() == 2
+                && n.bytes().all(|c| c.is_ascii_digit())
+                && n.parse::<u8>().is_ok_and(|v| v < end)
         })
-        && parts.next().is_none()
+    }) && parts.next().is_none())
+    .then_some(day)
 }
 
 // Borrowed JSON fragments point into this hand. Attribute ledger errors to
