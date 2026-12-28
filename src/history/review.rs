@@ -74,19 +74,103 @@ pub struct Observed {
     pub to_bb: f64,
 }
 
+/// Only the public line before the choice and the acting player's cards.
+pub struct Prefix {
+    pub street: Street,
+    pub board: Vec<String>,
+    pub big_blind_cents: i64,
+    pub pot_start_bb: f64,
+    pub stack_start_bb: f64,
+    pub seats: [u8; 2],
+    pub hero: Position,
+    pub hero_cards: [String; 2],
+    pub line: Vec<Observed>,
+    pub pot_before_bb: f64,
+}
+
 impl Decision {
-    // Two different cent amounts can collapse to the same f32 bet size.
+    pub fn prefix(&self) -> Prefix {
+        Prefix {
+            street: self.street,
+            board: self.board.clone(),
+            big_blind_cents: self.big_blind_cents,
+            pot_start_bb: self.pot_start_bb,
+            stack_start_bb: self.stack_start_bb,
+            seats: [self.oop.seat, self.ip.seat],
+            hero: self.hero,
+            hero_cards: self.hero_cards.clone(),
+            line: self.line.clone(),
+            pot_before_bb: self.pot_before_bb,
+        }
+    }
+
     pub(super) fn fits_solver_precision(&self) -> bool {
-        let exact =
-            |bb: f64| (bb - f64::from(bb as f32)).abs() * (self.big_blind_cents as f64) < 0.5;
+        self.prefix().fits_solver_precision() && self.observed.fits(self.big_blind_cents)
+    }
+
+    pub fn study_lines(&self) -> Option<Vec<Vec<String>>> {
+        self.prefix().study_lines()
+    }
+
+    /// Match the recorded choice only after verifying all preceding actions.
+    pub fn matched_action(&self, nodes: &[NodeReport]) -> Option<usize> {
+        let prefix = self.prefix();
+        let node = prefix.decision_node(nodes)?;
+        if !self.observed.fits(self.big_blind_cents) || self.observed.seat != prefix.hero_seat() {
+            return None;
+        }
+        self.observed.column(node)
+    }
+}
+
+impl Observed {
+    pub fn fits(&self, blind: i64) -> bool {
+        [self.to_bb, self.amount_bb, self.to_call_bb]
+            .into_iter()
+            .all(|bb| exact(bb, blind))
+    }
+
+    fn column(&self, node: &NodeReport) -> Option<usize> {
+        let mut exact = node
+            .actions
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.kind == self.kind && a.amount == self.to_bb as f32);
+        let column = exact.next()?.0;
+        exact.next().is_none().then_some(column)
+    }
+}
+
+// Two different cent amounts can collapse to the same f32 bet size.
+fn exact(bb: f64, blind: i64) -> bool {
+    (bb - f64::from(bb as f32)).abs() * (blind as f64) < 0.5
+}
+
+impl Prefix {
+    pub fn hero_seat(&self) -> u8 {
+        self.seats[usize::from(self.hero == Position::Ip)]
+    }
+
+    pub fn to_call(&self) -> f64 {
+        let paid = |ours| {
+            self.line
+                .iter()
+                .rev()
+                .find(|a| (a.seat == self.hero_seat()) == ours)
+                .map_or(0., |a| a.to_bb)
+        };
+        paid(false) - paid(true)
+    }
+
+    pub(super) fn check_prices(&self) -> bool {
+        self.fits_solver_precision() && exact(self.to_call(), self.big_blind_cents)
+    }
+
+    fn fits_solver_precision(&self) -> bool {
         [self.pot_start_bb, self.stack_start_bb, self.pot_before_bb]
             .into_iter()
-            .all(exact)
-            && self
-                .line
-                .iter()
-                .chain([&self.observed])
-                .all(|step| exact(step.to_bb) && exact(step.amount_bb) && exact(step.to_call_bb))
+            .all(|bb| exact(bb, self.big_blind_cents))
+            && self.line.iter().all(|step| step.fits(self.big_blind_cents))
     }
 
     /// Request every prefix in Spot::lines so the caller can verify actual menu sizes.
@@ -106,36 +190,28 @@ impl Decision {
         Some(lines)
     }
 
-    /// Given the nodes for study_lines(), return the observed action's index in
-    /// the final node only when every actor, kind and street total matches at
-    /// solver precision. The caller supplies the board, stacks, ranges and menus.
-    /// A node echoes the requested line even if the solver chose a nearby size.
-    pub fn matched_action(&self, nodes: &[NodeReport]) -> Option<usize> {
+    /// The native report echoes requested tokens even for nearby sizes.
+    /// Verify the actual menu and seat at each step, including the final actor.
+    pub(super) fn decision_node<'a>(&self, nodes: &'a [NodeReport]) -> Option<&'a NodeReport> {
         let lines = self.study_lines()?;
         if nodes.len() != lines.len() || !self.fits_solver_precision() {
             return None;
         }
-        let mut matched = None;
-        for ((node, path), step) in nodes
-            .iter()
-            .zip(lines)
-            .zip(self.line.iter().chain([&self.observed]))
-        {
-            let player = if step.seat == self.oop.seat { 0 } else { 1 };
-            if node.line != path || node.player != player {
+        for (i, (node, path)) in nodes.iter().zip(lines).enumerate() {
+            let seat = *self.seats.get(node.player)?;
+            if node.line != path {
                 return None;
             }
-            let mut exact = node
-                .actions
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| a.kind == step.kind && a.amount == step.to_bb as f32);
-            matched = Some(exact.next()?.0);
-            if exact.next().is_some() {
+            if let Some(step) = self.line.get(i) {
+                if step.seat != seat {
+                    return None;
+                }
+                step.column(node)?;
+            } else if seat != self.hero_seat() {
                 return None;
             }
         }
-        matched
+        nodes.last()
     }
 }
 
