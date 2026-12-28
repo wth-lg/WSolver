@@ -1,19 +1,25 @@
 # Local tools
 
-On **Home**, choose **Start lesson** to [price a call with queens](../README.md#mac-quick-start).
-**Open example** shows a separate solved river. Once you’ve opened Study,
-choose **Home** under the WSolver name, then **Resume Study** to return.
+On **Home**, pick a card lesson under **Guided lessons**, then choose
+**Start lesson**. Try **Catch a bluff** to
+[price a call with queens](../README.md#mac-quick-start).
+In **Count outs**, choose **4 outs**. Any six wins on the river.
+**Draw two ways** asks how many turn cards make a straight or flush.
 
+- On a fresh launch, **Open example** shows a different solved river.
+  **Practice example** deals a question from it. Once you have a solved
+  hand, **Current Study** offers **Resume Study** and **Practice this Study**.
 - **New solve** opens a draft. Pick a street, pot and stack. **Cancel**
   leaves Study alone. **Edit in Study** replaces the current spot and any
-  unsaved edits. [Set the board, ranges and sizes](#set-up-a-different-spot),
-  then choose **Solve spot**.
+  unsaved edits. Return via **Home → Continue draft** to
+  [set the board, ranges and sizes](#set-up-a-different-spot) and **Solve spot**.
 - **Open saved work → Saved spots** lists [setups](#save-a-decision-facing-a-raise)
   that run a new solve when opened. **Saved solutions** lets you
   [reopen a result](#reopen-a-saved-solution) without solving.
-- **Browse drills** offers short lessons and [saved decisions](#drill-a-saved-decision).
-  With a playable study, choose **Practice a decision → Drill** to
-  [start a set](#practice-a-decision) from it.
+- **Browse drills → Practice a decision → Drill** lets you
+  [start a set](#practice-a-decision). For a favorite, choose **Pin for practice**
+  in **Saved solutions**. Look for [Practice 5 questions](#drill-a-saved-decision)
+  under **Pinned on this Mac**.
 
 You can also [run the bundled commands in Terminal](#replay-a-history-and-review-a-choice)
 or [build the Rust examples](#rust-examples) from source.
@@ -181,10 +187,10 @@ no more betting. When bets remain, use action EV to compare choices.
 ### Preview a class
 
 Follow [Catch a bluff](../README.md#mac-quick-start) through **Solve in Study**.
-Stay at **OOP Bet 10**.
-Choose **What if? → Class → Fold only → Preview mix**. Tab to each
-control and press **Space** or **Return**. All six pairs of queens
-now fold. Read **Gain from adapting** in the **Draft** column.
+Stay at **OOP Bet 10**. Choose **What if?**. For bigger controls in this
+exercise, choose **Larger text**. **Normal text** restores the original size.
+Choose **Class → Fold only → Preview mix**. All six pairs of queens now
+fold in the draft. Read **Gain from adapting** in the **Draft** column.
 
 - **Per starting river deal**, the bettor earns +7.5002 bb keeping
   the same strategy. Betting every time earns +10.0000 bb against
@@ -193,10 +199,11 @@ now fold. Read **Gain from adapting** in the **Draft** column.
   fixes earlier play. The bettor can’t change anything after the fold,
   so both strategies earn +10.0000 bb here. The gain is **zero**.
 
-**Show river start** switches back. On a starting river you can preview
-a **Hand**, **Class** or **Range**. The preview keeps the rest of your
-play fixed. [Solve with lock](#remove-the-bluffs) trains both sides
-again under the rule. **Esc** returns to the original Study.
+**Show river start** switches back. Choose **Mix details** to compare
+the original frequencies with your edits, then **Show result**.
+You can preview a **Hand**, **Class** or **Range** on a starting river.
+The rest of your play stays fixed. [Solve with lock](#remove-the-bluffs)
+trains both sides again under the rule. **Esc** returns to the original Study.
 
 ### Try a different move
 
@@ -352,7 +359,7 @@ again later, choose **History → Details**. **Back to history** leads to
    `Queens river`. After restarting, choose **Home → Practice 5 questions**.
    You face the saved 10 bb bet in position. Each question draws from the
    six pairs of queens, weighted by how often they reach this decision.
-   Hands can repeat. **Study practice** uses your current Study.
+   Hands can repeat. **Practice this Study** uses your current Study.
 3. Press **2** for **Call 10**. Once you answer, compare the two action
    values. **Close** means the choices are within 0.01 bb here.
    Use **Next question**, then **See results** after the fifth answer.
@@ -658,25 +665,27 @@ selected line. **Esc** returns from inspection to the report.
 1. Choose **Library → Flop reports → Compare → Run comparison** with
    the default **Shove example**. Choose **Next** twice. The first stop
    after **OOP Check** has only one move. At **OOP All-in 10**, choose
-   **Practice line**. You’re in position with 10 bb to call into 20 bb.
-2. Choose **5 deals**. Press **1** to fold or **2** to call, then **N**
-   for the next deal. If you get `Ts Td` on `2c 3d 4h`, folding is worth
-   0 bb and calling is worth **−7.3620 bb** from the flop start.
-   Calling costs **7.3620 bb** against the best measured move.
+   **Practice line**. You’ve paid 0 bb. Calling adds 10 bb to a 20 bb
+   pot, making 30 bb.
+2. Choose **5 deals**. Press **1** to fold or **2** to call. Check
+   **Pay 10 bb now** against the EV cost. With `Ts Td` on `2c 3d 4h`,
+   folding is worth 0 bb and calling is worth **−7.3620 bb** from flop
+   start. The difference, **7.3620 bb**, is the expected loss for
+   calling. Press **N** for the next deal.
 3. **See results** totals the costs against each hand’s best measured move
    and shows the average. **Finish** or **Esc** returns to the report.
    The drill uses stored action values and leaves Practice history unchanged.
 
-Four of five boards qualify, with six board–hand pairs. Only **0.0035017%**
-of all deals reach this shove on those boards. Each flop counts by its
-chance times how often the shove occurs there. The drill draws from
-completed boards that met the target and reached this decision. Grouping
-by suits keeps the same pool. Deals can repeat.
+Four boards met the target, giving six board–hand pairs. The fifth
+board is blocked. **Reached weight** counts the share of all deals that
+reach this shove on the qualifying boards, **0.0035017%**. The drill
+draws only from that pool. Groups leave it unchanged. Deals can repeat.
 
-Both ranges, earlier actions and card removal determine which hand you
-get. **Board + hand** is the pair’s share of draws, **66.279%** for those
-tens on that flop. **Mix** shows how often the model plays each move
-with that hand.
+- **Board** is the flop’s share of draws. Divide its chance times its
+  line reach by the reached weight. For `2c 3d 4h` that’s **66.87%**.
+- **Board + hand** is the chance of drawing that flop with those tens,
+  **66.28%**. Both ranges, earlier moves and card removal count.
+- **Mix** is how often the model takes each action with those cards.
 
 ### Suggest boards
 
@@ -715,8 +724,8 @@ You can also [compare boards in Rust](#count-flops-before-betting).
 What changes when one player holds an ace the other player needs?
 
 1. Choose **Home → Open example** on a fresh launch. If you’ve already
-   opened Study, choose **Resume Study**, **Show setup** if needed,
-   then **Example**. Keep the 12 bb pot, 36 bb
+   opened Study, choose **Resume Study** or **Continue draft**, then
+   **Show setup** if needed and **Example**. Keep the 12 bb pot, 36 bb
    stack, bets of 50% and 100% of the pot, and 0.1% target gap.
 2. Set the board to `Qs 9h 4d 2c 6s`. Under **Out of position** (OOP),
    enter `AsAd,KhKc:0.5`. Under **In position** (IP), enter `AsAh,TsTd:0.5`.
@@ -904,6 +913,37 @@ deletes the file and leaves the open list intact.
 3. Choose **Reveal result**. Hero’s recorded net was **+$0.54** after
    $0.06 rake. Imports stay in memory unless you
    [save a copy](#keep-review-notes-and-tags).
+
+### Price a preflop decision
+
+1. Drop [pokercraft.txt](../examples/pokercraft.txt) onto **Review**.
+   Choose **Preflop** and press **Step forward** three times to reach
+   your call with `Qc Qd`. **Next** skips to postflop. You’ve posted
+   $0.10. Mint raised to $0.30, so you owe $0.20 into $0.40.
+2. Open **Preflop model**. Keep `*` for both starting ranges (all hands)
+   and choose **Price decision**. In this run, **Call · Recorded**
+   had an estimated net EV of **+1.561 ± 0.220 bb** from before the blinds.
+   Folding leaves you down 1 bb. **vs recorded** compares each move
+   with your call on the same fresh deals.
+
+Use a [supported cash history](#replay-a-history-and-review-a-choice)
+with a unique hand ID, two starting players, the button posting the
+small blind, two full blinds and no ante. Pick your own action and
+include your exact cards in your range. The model allows limps, legal
+shoves and up to three raises within 256 betting nodes. It keeps raise
+totals through your move. Missing first and second sizes default to
+three times the previous price where legal. Here you can raise to $0.90 or shove for $10.
+
+Earlier actions determine how much each deal counts. The model samples
+unseen cards and checks down after preflop, ignoring rake and later
+history. It gives no grade or ranking. One standard error (**SE**) covers sampling only.
+Range assumptions and training errors can have a larger effect.
+
+With 524,288 attempts each for training and fresh deals, 373 fresh deals
+held these queens, giving 135.6 effective deals after weighting. A price
+requires the line to occur in training, at least 30 training samples
+with opponent reach, 30 effective fresh deals and no reliance on
+untrained play. **Back to Review** leaves Study unchanged.
 
 ## Practice a Review decision
 
@@ -1417,8 +1457,50 @@ Setup and training count against one time budget. The clock stops
 while paused or reading a result. If time runs out, training ends.
 Study can show a result only if a full measurement is available.
 Live mode needs room for the trainer and a separate result. The app
-can use more than **Est. peak**. Editing the setup, dealing, replacing
-Study or quitting releases the trainer.
+can use more than **Est. peak**. Editing the setup, solving a new
+street in Study, replacing Study or quitting releases the trainer.
+
+### Inspect a live strategy
+
+1. Choose **Home → New solve → Turn → Edit in Study**. Keep the defaults.
+   In **Study → Solve settings → Compact solver**, choose **Start live**.
+   After the result appears, choose **Refine live → Inspect live strategy**.
+   You start on the current Study line. Inspection keeps the same strategy
+   and leaves your Study and training clock alone.
+2. On `Ks 8s 5d 2c`, the first player holds `Kh Qd`. Choose **Show turn EV**.
+   In our Stock run at round 20, **EV · Mix** showed **8.766 bb** for
+   **Check** and **11.727 bb** for **All-in to 6**. You pay nothing to
+   check and give up **2.961 bb** in expected value.
+3. Choose **Check → Check**. Under **Deal river**, pick `Kc`, the king of
+   clubs. **Show river EV** now gives checking **12.012 bb** under Mix.
+   Try **Undo move** or **Backspace** to compare another card. **Esc**
+   returns to Study.
+
+**Average** shows how often this exact hand plays each move. Selecting
+a hand leaves both ranges in play. The card grid uses both ranges after
+the actions so far and skips impossible deals. In this example `Kc` has
+a 2.27% chance and `9h` only 1.12% because the opponent can hold it.
+
+- **Mix** follows the live average after the move in that row.
+  **Best** lets you optimize your own later unlocked choices against
+  the same opponent strategy. Turn values include every compatible
+  river. You can adapt to the river once it appears.
+- **Pay now** is the extra cost. Both EVs are net big blinds since the
+  solve began, including **Paid total** and the new payment. For a raise,
+  subtract what you’ve paid **This street** from the raise total.
+- **Loss** compares each move with the highest EV in its own column.
+  WSolver uses unrounded values, so the last digit can differ.
+  Even a move played 0% can have a price. Locked choices are comparisons
+  only. **Off path** assumes your hand reached this decision. Without
+  a compatible opponent there’s no EV. A star marks an EV that used an
+  untrained equal mix.
+
+The gap covers the whole game. Treat a missed target as provisional.
+Inspection requires a live Compact chip game without rake. On the flop,
+follow the moves and deal a turn to see prices. **Cancel EV** stops a
+read. Large requests can hit a [query limit](#price-a-live-river-hand).
+A saved solution has no live trainer. [Solve river](#deal-a-river-in-study)
+in Study starts a fresh game.
 
 ### Remove the bluffs
 
@@ -1548,13 +1630,28 @@ To try a smaller bet, choose **Turn → Edit game**. In the **Turn** row
 change **IP bet** to `50`. Choose **Solve game → Check**. The second
 player can now bet 50 chips into 100.
 
+### Refine a wider Omaha turn
+
+1. Choose **Tools → Omaha → Edit game → Wider turn → Solve game**.
+   Each seat has 64 weighted hands. Card removal leaves 2,856 of 4,096 pairs.
+   Each pair has 40 legal rivers. OOP must check. IP can check or bet
+   all 100 chips. Neither street allows raises in this example.
+2. With **Stock** and **Simultaneous**, 64 rounds gave a provisional
+   gap of **0.4460%**. Choose **Refine to 160… → Solve game**. This
+   starts fresh with a larger budget. Our run met the 0.1% goal at
+   round 128 with **0.0883%**. The gap averages both players’ gains
+   from best responses across the whole game as a share of the starting
+   pot. A particular hand can lose more.
+3. Press **1** to check and **2** to bet 100. Choose **Practice this
+   decision** to face the bet with a hand drawn from this line.
+
 ### Try a wider Omaha range
 
 1. In **Explore streets → Edit game**, choose **Wide river**. Eight
    hands face six. Only 33 of the 48 pairs can share the board without
    repeating a card.
 2. Choose **Training method**. Omaha offers the [six standard methods](#choose-a-study-solver)
-   and two seat orders. The three predictors are for Hold’em only.
+   and two seat update orders. The three Compact predictors are for Hold’em.
    With the default **Stock** and **Simultaneous**,
    both players update from the same strategies. With **Alternating**,
    OOP updates first and IP responds to that change in the same round.
@@ -1572,8 +1669,11 @@ at most 1. An omitted weight means 1.
 Each street allows one opening percentage per seat and up to one raise.
 Enter 1–100 whole percent or 0 to disable a size. Raises use the pot
 after calling. Sizes round down and cap at the stack. Choose one or two
-workers and 1–100,000 rounds. The full request must fit 128 betting
-nodes, 48 MiB of training memory and 200 million work units.
+workers and 1–100,000 rounds. Allow up to 128 betting nodes, 32 MiB
+for deals, 48 MiB for training and 200 million training work units.
+On turns, **Work cap → 500M** raises the work limit and sets a soft
+15-second training limit. If a request exceeds the budget, reduce the
+rounds, hands or sizes.
 See the [Rust examples](#test-an-omaha-strategy) for training options.
 
 ## Sample wide ranges
@@ -1709,11 +1809,35 @@ Both runs stop at 256 rounds above target. **Try chips → Solve game**
 returns to the same hand and line if you keep the seats, stacks, ranges,
 boards and bet sizes unchanged.
 
-On Mac, only players at this table compete. Enter whole prizes highest first,
-including zeros for unpaid places. The independent chip model (ICM)
-assumes equal skill and values each final stack distribution before
-averaging. **Net EV** measures the change from expected prize before
-the blinds. See the [six-seat showdown](#follow-a-side-pot).
+The independent chip model (ICM) assumes equal skill. It values each
+final stack distribution before averaging. **Net EV** measures the
+change from expected prize before the blinds. See the
+[six-seat showdown](#follow-a-side-pot).
+
+### Play for tickets
+
+In **Tools → Table → All streets → Edit game**, choose **Satellite**.
+You hold queens with 3 chips left. Four players compete for two tickets.
+Try **Call 3**. You gain **0.375 chips** on average over folding, yet
+your chance of qualifying falls from **29.33% to 26.13%**. This fixed
+question assumes the big blind bets half the time with each of eight
+equally likely hands. You win twice, tie once and bust five times.
+
+To train your own example, start from the original **All streets** game.
+
+1. Choose **Try Prize ICM → Tournament field**. Enter `7` under **Outside
+   stacks**, select **Equal tickets** and keep two qualifying places.
+2. Choose **Apply field → Solve game** to train from the blinds. Press
+   **1** twice to fold the button and small blind. The outside player
+   still has 7 chips and now has a **29.48%** chance to qualify.
+
+Use 2–6 dealt seats and up to 10 players total. Outside stacks stay
+fixed at 1–100 chips each. The model excludes play at other tables.
+Under **Prize ladder**, enter whole amounts from 0 to 9,999, highest
+first. Unlisted places pay zero. When players bust together, larger
+starting stacks finish higher. Equal stacks split tied prizes or draw
+fairly for tickets. A gain of 0.01 tickets means one percentage point
+of qualification chance.
 
 ### Edit the three-seat game
 
@@ -1731,8 +1855,10 @@ This edit uses 1 × 2 × 1 × 2 = 4.
 
 Stacks include blinds and range from 1 to 100 chips (at least 2 for the
 big blind). Set one preflop raise total and one bet per later street.
-Sizes above the stack are skipped. Allow 1–512 rounds. If the game exceeds
-5,000 nodes, set a size to `0` to remove that raise or bet.
+Sizes above the stack are skipped. Allow 1–512 rounds and up to 5,000
+nodes. Planning and solving each allow 32 MiB and 500 million work
+units. If the game is too large, set a size to `0` to remove that raise
+or bet.
 
 ### Call your last chip
 
@@ -2664,18 +2790,16 @@ or [try a different move with one hand](#try-a-different-move).
 
 ### Price a live river hand
 
-The Rust-only `CompactSession::price_river` reads one river decision
-from a measured, live Compact chip solve without rake. Pass the current
-revision, exact actions and dealt cards from `inspect`, acting seat,
-two cards, limits and cancellation flag. It uses the same solve through
-the river, even when training began on the flop.
+The [live inspector](#inspect-a-live-strategy) uses
+`CompactSession::price_river` and `price_turn`. Pass the current measured
+revision, ordered actions and physical deals from `inspect`, actor,
+two cards, limits and cancellation flag. Discard replies when the
+session, revision, line or hand changes.
 
-Each move includes its frequency and extra payment. Net chips count
-from the start of the solve. Compare average play with best later play
-against the same fixed opponent. Each loss uses the best move in its
-own column. With zero reach for your hand the values are hypothetical.
-With no compatible opponent they’re absent. A saved report has no live
-trainer.
+Default price limits allow one second with cooperative checks. The
+river allows 2 MiB and 8 million work units, the turn 4 MiB and
+32 million. These limits cover the read separately from training.
+An over-budget request returns no partial prices.
 
 ### Compare river training schedules
 
