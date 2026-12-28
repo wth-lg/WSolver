@@ -166,17 +166,15 @@ impl Breakdown {
             range.overall(ui, p, node);
         }
         if self.groups().is_empty() {
-            label(
-                ui,
-                p + vec2(0., 249.),
-                if self.range.is_some() {
-                    "No matching hands with EVs. Try All hands or Made hands."
-                } else {
-                    "No matching hands with EVs here. Try Made hands."
-                },
-                17.,
-                MUTED,
-            );
+            let message = if self.range.is_some() {
+                "No matching hands with EVs. Try All hands or Made hands."
+            } else {
+                "No matching hands with EVs here. Try Made hands."
+            };
+            label(ui, p + vec2(0., 249.), message, 17., MUTED);
+            readout(ui, area(0., 232., 918., 34.), "empty groups", || {
+                message.into()
+            });
             return None;
         }
 

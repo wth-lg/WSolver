@@ -79,13 +79,11 @@ impl Subset {
         let clear = rect(r.right() - 123., r.top() + 12., 110., 38.);
         let clicked = button(ui, clear, "Clear group", None) && !practice::repeating(ui);
         let Some(stats) = stats else {
-            label(
-                ui,
-                p + vec2(0., 31.),
-                "No matching hands with EVs at this decision.",
-                16.,
-                MUTED,
-            );
+            let message = "No matching hands with EVs at this decision.";
+            label(ui, p + vec2(0., 31.), message, 16., MUTED);
+            readout(ui, r.with_max_x(clear.left()), "empty group", || {
+                message.into()
+            });
             return clicked;
         };
         let rate = share(stats.frequency());

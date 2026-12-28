@@ -481,7 +481,10 @@ fn header(ui: &Ui, r: Rect, left: f32, session: &Session) {
     } else {
         (format!("{} with EVs", count(node.hands.len())), MUTED)
     };
-    label(ui, pos2(left, y + 40.), coverage, 14., color);
+    label(ui, pos2(left, y + 40.), &coverage, 14., color);
+    readout(ui, rect(left, y, 255., 54.), "EV coverage", || {
+        format!("{status}. {coverage}.")
+    });
 }
 
 fn count(n: usize) -> String {
