@@ -2,6 +2,16 @@
 use super::*;
 use crate::desktop::model::class_index;
 
+impl Scope {
+    pub(super) fn includes(self, selected: [Card; 2], candidate: [Card; 2]) -> bool {
+        match self {
+            Self::Hand => candidate == selected,
+            Self::Class => class_index(candidate) == class_index(selected),
+            Self::Range => true,
+        }
+    }
+}
+
 pub(super) struct Rule {
     node: usize,
     rows: Vec<usize>,
@@ -27,14 +37,7 @@ impl Rule {
         let rows: Vec<_> = deals.hands[deals.decision.player]
             .iter()
             .enumerate()
-            .filter(|(_, h)| {
-                h.probability > 0.
-                    && match draft.scope {
-                        Scope::Hand => h.combo.cards == hand.cards,
-                        Scope::Class => class_index(h.combo.cards) == hand.cell(),
-                        Scope::Range => true,
-                    }
-            })
+            .filter(|(_, h)| h.probability > 0. && draft.scope.includes(hand.cards, h.combo.cards))
             .map(|(i, _)| i)
             .collect();
         if rows.is_empty() {
