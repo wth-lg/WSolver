@@ -38,13 +38,22 @@ impl Budget {
     }
 }
 
-fn option(ui: &mut Ui, name: &str, selected: bool, description: impl Fn() -> String) -> bool {
-    let (_, r) = ui.allocate_space(vec2(162., 34.));
-    let b = button_response(ui, r, name, selected.then_some(MINT));
-    b.widget_info(|| WidgetInfo::selected(Role::RadioButton, b.enabled(), selected, description()));
-    if b.gained_focus() && !ui.clip_rect().contains_rect(r) {
+fn reveal(ui: &Ui, b: &Response) {
+    if b.gained_focus() && !ui.clip_rect().contains_rect(b.rect.expand(6.)) {
         b.scroll_to_me_animation(Some(Align::Center), style::ScrollAnimation::none());
     }
+}
+
+fn option(ui: &mut Ui, name: &str, selected: bool, description: impl Fn() -> String) -> bool {
+    let (_, r) = ui.allocate_space(vec2(162., 34.));
+    let b = button_response(ui, r, name, None);
+    if selected {
+        outline(ui, r, 8, MINT);
+        ui.painter()
+            .circle_filled(r.left_center() + vec2(13., 0.), 4., MINT);
+    }
+    b.widget_info(|| WidgetInfo::selected(Role::RadioButton, b.enabled(), selected, description()));
+    reveal(ui, &b);
     b.clicked() && !repeating(ui)
 }
 
@@ -105,6 +114,16 @@ fn quote(setup: &Setup, stop: &AtomicBool) -> Result<CompactEstimate, String> {
         .map_err(String::from)
 }
 
+fn count(n: usize) -> String {
+    let mut s = n.to_string();
+    let mut end = s.len();
+    while end > 3 {
+        end -= 3;
+        s.insert(end, ',');
+    }
+    s
+}
+
 pub(super) struct Preview {
     setup: Setup,
     counts: [usize; 2],
@@ -118,6 +137,7 @@ pub(super) struct Preview {
     selected: Option<usize>,
     budget: usize,
     large: bool,
+    opened: Option<u64>,
 }
 
 impl Preview {
@@ -189,6 +209,7 @@ impl Preview {
             selected: None,
             budget: 0,
             large: false,
+            opened: None,
         })
     }
 
@@ -199,7 +220,7 @@ impl Preview {
     fn recovery(&self, choice: &Choice) -> String {
         let other = 1 - self.budget;
         if choice.fits(other) {
-            format!("Choose {} to keep {}.", BUDGETS[other].name, choice.name)
+            format!("Choose {} to keep this menu.", BUDGETS[other].name)
         } else if let Some(i) = self.widest(self.budget) {
             format!("Choose {} to fit this budget.", self.choices[i].name)
         } else if let Some(i) = self.widest(other) {
@@ -208,7 +229,8 @@ impl Preview {
                 BUDGETS[other].name, self.choices[i].name
             )
         } else {
-            "No menu fits either budget with an available estimate. Go back to review the starting ranges.".into()
+            "Neither budget has a confirmed fit. Choose Back to price to review the starting ranges."
+                .into()
         }
     }
 
@@ -236,7 +258,11 @@ impl Preview {
         report: &Report,
         busy: bool,
     ) -> Option<Setup> {
-        let s = &self.setup;
+        // Keep scroll, details and confirmation IDs local to this visit.
+        let opened = *self
+            .opened
+            .get_or_insert_with(|| ui.ctx().cumulative_pass_nr());
+        let ui = &mut ui.new_child(UiBuilder::new().id_salt(("flop draft", opened)));
         let scale = if self.large { 1.25 } else { 1. };
         if self.large {
             ui.spacing_mut().item_spacing.y = 4.;
@@ -244,6 +270,48 @@ impl Preview {
                 font.size *= scale;
             }
         }
+        let selected = self
+            .selected
+            .or_else(|| self.widest(self.budget))
+            .unwrap_or(0);
+        // Keep the proposed settings and their consequences together, even with details open.
+        let footer = if self.large { 100. } else { 92. };
+        let changed = ScrollArea::vertical()
+            .id_salt("flop options")
+            .max_height(ui.available_height() - footer)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.context(ui, flop, seats, model, report, scale);
+                self.options(ui, selected, scale)
+            })
+            .inner;
+        if changed {
+            ui.ctx().request_discard("Update the flop draft");
+            return None;
+        }
+        ui.separator();
+        self.confirm(ui, selected, busy)
+    }
+
+    fn context(
+        &self,
+        ui: &mut Ui,
+        flop: &Flop,
+        seats: [u8; 2],
+        model: &Model,
+        report: &Report,
+        scale: f32,
+    ) {
+        let s = &self.setup;
+        let pct = 100. * self.probability;
+        let chance = |digits: usize| {
+            let min = 10f64.powi(-(digits as i32));
+            if pct < min {
+                format!("below {min}%")
+            } else {
+                format!("{pct:.digits$}%")
+            }
+        };
         let actor = model.tree.node(model.node).unwrap().actor().unwrap();
         let button_seat = model.game.button;
         ui.horizontal(|ui| {
@@ -271,61 +339,70 @@ impl Preview {
                     .collect::<Vec<_>>()
                     .join("   /   ");
                 ui.label(line);
+                ui.colored_label(
+                    MINT,
+                    format!(
+                        "Estimated chance of this line given the flop   ·   {}",
+                        chance(3)
+                    ),
+                );
             });
         });
-        ui.add_space(3.);
-        ui.separator();
+        ui.add_space(if self.large { 2. } else { 8. });
         ui.columns(2, |columns| {
-            for (ui, (i, role, range)) in columns.iter_mut().zip([
-                (1 - button_seat, "Out of position · BB", &s.oop),
-                (button_seat, "In position · Button", &s.ip),
+            for (ui, (i, role)) in columns.iter_mut().zip([
+                (1 - button_seat, "Big blind acts first"),
+                (button_seat, "Button acts second"),
             ]) {
                 let you = if i == actor { "   ·   You" } else { "" };
                 ui.label(
                     RichText::new(format!("{role}   ·   Seat {}{you}", seats[i]))
                         .font(bold(15. * scale)),
                 );
-                let n = self.counts[i];
-                let start = self.starting[i];
                 ui.label(format!(
-                    "{} behind   ·   {start} starting hands   ·   {n} reached",
-                    cash(flop.behind[i].into())
+                    "{} behind  ·  {} starting hands  ·  {} reached",
+                    cash(flop.behind[i].into()),
+                    count(self.starting[i]),
+                    count(self.counts[i])
                 ));
-                let mut sample = range.split(',').take(2).collect::<Vec<_>>().join("    ");
-                if n > 2 {
-                    sample.push_str(&format!("    + {} more", n - 2));
-                }
-                ui.colored_label(MUTED, sample);
             }
         });
-        ui.add_space(4.);
-        let pct = 100. * self.probability;
-        let chance = if pct < 0.000001 {
-            "below 0.000001%".into()
-        } else {
-            format!("{pct:.6}%")
-        };
-        ui.colored_label(MINT, format!(
-            "Chance of this line given the flop   {chance}     ·     {} of {} compatible deals reach it",
-            self.positive, self.legal
-        ));
-        ui.collapsing("How we weight the hands", |ui| {
-            ui.label("Multiply each starting weight by that player’s action frequencies. We scale each side’s largest weight to 1. Study pairs hands without reusing cards.");
+        let details = ui.collapsing("How we weight the hands", |ui| {
+            ui.label(format!(
+                "{} of {} legal pairs of hands have a nonzero chance of taking this line.",
+                count(self.positive), count(self.legal)
+            ));
+            ui.label(format!(
+                "The model estimates a {} chance of this line on this flop. It weights legal pairs by both starting ranges and excludes repeated cards.", chance(6)
+            ));
+            ui.label("Study multiplies each hand’s starting weight by its action frequencies, then scales each side’s highest weight to 1.");
+            for (i, range) in [(1 - button_seat, &s.oop), (button_seat, &s.ip)] {
+                let sample = range.split(',').take(2).collect::<Vec<_>>().join("    ");
+                ui.colored_label(MUTED, format!("Seat {} sample weights    {sample}", seats[i]));
+            }
             ui.colored_label(MUTED, format!(
                 "Seed {}   ·   {} updates   ·   {} training deals   ·   All required hands had training support. Rare lines can still be unreliable.",
-                report.seed, report.iterations, report.accepted
+                report.seed, report.iterations, count(report.accepted as usize)
             ));
         });
+        reveal(ui, &details.header_response);
+    }
+
+    fn options(&mut self, ui: &mut Ui, selected: usize, scale: f32) -> bool {
+        let s = &self.setup;
         ui.separator();
         ui.label(
             RichText::new(format!(
-                "Compact Stock   ·   No rake   ·   {}% gap goal   ·   Up to {} rounds   ·   {} MiB limit",
-                s.target, s.limits.max_iterations, s.limits.max_memory_mb
+                "Betting in Study  ·  Compact Stock  ·  No rake  ·  {}% gap goal  ·  Up to {} rounds",
+                s.target, s.limits.max_iterations
             ))
             .font(bold(16. * scale)),
         );
-        ui.label("The sampled price assumes no later bets. Study deals every runout. Fewer bets can change flop play.");
-        ui.label("Half-pot bets only, no raises. Bets reaching 95% of the stack go all-in.");
+        ui.label("The preflop price assumes no later bets. Study deals every legal runout, even on streets that check through.");
+        ui.label("Half-pot bets only. No raises. Bets reaching 95% of the stack go all-in. Fewer bets can change play.");
+        if !self.large {
+            ui.add_space(6.);
+        }
         let mut budget = self.budget;
         ui.columns(2, |columns| {
             for (i, (ui, b)) in columns.iter_mut().zip(BUDGETS).enumerate() {
@@ -333,7 +410,7 @@ impl Preview {
                     let workers = if b.workers == 1 {
                         "1 worker".to_string()
                     } else {
-                        format!("up to {} workers", b.workers)
+                        format!("{} workers max", b.workers)
                     };
                     let detail = format!("{} MiB · {workers} · {} s", b.mib, b.seconds);
                     if option(ui, b.name, i == self.budget, || {
@@ -345,19 +422,12 @@ impl Preview {
                 });
             }
         });
-        if budget != self.budget {
-            self.budget = budget;
-            BUDGETS[budget].apply(&mut self.setup);
-            ui.ctx().request_discard("Update flop estimates");
-            return None;
-        }
-        ui.label("Estimates include reports. Allow extra RAM for the app and system. All streets can take longer and miss the goal.");
-        let selected = self.selected.or_else(|| self.widest(budget)).unwrap_or(0);
+        ui.label("Estimates include reports. Leave room for the app and system. The solve may miss the gap goal.");
+        let mut changed = false;
         for (i, choice) in self.choices.iter().enumerate() {
-            if choice.select(ui, selected == i, budget) {
+            if choice.select(ui, selected == i, self.budget) {
                 self.selected = Some(i);
-                ui.ctx().request_discard("Select betting streets");
-                return None;
+                changed = true;
             }
         }
         if s.limits.max_memory_mb > Limits::STANDARD_MIB {
@@ -369,46 +439,87 @@ impl Preview {
                 ),
             );
         }
+        if let Err(reason) = &self.choices[selected].quotes[self.budget] {
+            ui.colored_label(GOLD, reason);
+        }
+        if budget != self.budget {
+            self.budget = budget;
+            BUDGETS[budget].apply(&mut self.setup);
+            changed = true;
+        }
+        changed
+    }
+
+    fn confirm(&self, ui: &mut Ui, selected: usize, busy: bool) -> Option<Setup> {
         let choice = &self.choices[selected];
-        if !choice.fits(budget) {
-            if let Err(reason) = &choice.quotes[budget] {
-                ui.colored_label(GOLD, reason);
+        let budget = self.budget;
+        let limit = BUDGETS[budget].mib;
+        let q = match &choice.quotes[budget] {
+            Ok(q) if q.fits_with_reports() => q,
+            result => {
+                let status = if result.is_err() {
+                    "Estimate unavailable".into()
+                } else {
+                    format!("Over the {limit} MiB limit")
+                };
+                let advice = self.recovery(choice);
+                ui.colored_label(GOLD, format!("{}  ·  {status}. {advice}", choice.name));
+                return None;
             }
-            ui.colored_label(GOLD, self.recovery(choice));
-            return None;
-        }
+        };
+        let summary = format!(
+            "Proposed draft  ·  {}  ·  {}  ·  Est. {:.1} of {limit} MiB with reports",
+            choice.name,
+            choice.rule,
+            q.with_reports_bytes as f64 / 1048576.
+        );
+        ui.colored_label(
+            MINT,
+            RichText::new(&summary).font(bold(if self.large { 18. } else { 16. })),
+        );
         if busy {
-            ui.label("Wait for Study to finish.");
+            ui.label("Wait for Study to finish before replacing it.");
             return None;
         }
+        let warning =
+            "Replacing clears unsaved Study work and ends live analysis. Review keeps your price.";
         ui.horizontal(|ui| {
-                    let (_, b) = ui.allocate_space(vec2(174., 38.));
-                    let replace = keyed_button(ui, b, "Replace Study", Some(MINT), ("Replace Study", budget, selected));
-                    replace.widget_info(|| WidgetInfo::labeled(Role::Button, replace.enabled(), "Replace Study"));
-                    ui.add_space(6.);
-                    ui.vertical(|ui| {
-                        if choice.menus.is_some() {
-                            ui.label(format!("{}   ·   Edit in Advanced sizes, then choose Solve spot.", choice.name));
-                        } else {
-                            ui.label("All streets   ·   Edit in Study, then choose Solve spot.");
-                        }
-                        ui.colored_label(
-                            MUTED,
-                            "Replacing ends live analysis and clears unsaved work. Review keeps your price.",
-                        );
-                        if choice.menus.is_some() {
-                            ui.label("Practice shows which streets check through.");
-                        }
-                    });
-                    // Show the warning with the confirmation even when the range details are open.
-                    if replace.gained_focus() {
-                        ui.scroll_to_rect_animation(ui.min_rect(), None, style::ScrollAnimation::none());
-                    }
-                    (replace.clicked() && !repeating(ui)).then(|| Setup {
-                        menus: choice.menus.clone(),
-                        ..s.clone()
-                    })
-                })
-                .inner
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width() - 184., 38.),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(warning);
+                    let editor = if choice.menus.is_some() {
+                        "Advanced sizes"
+                    } else {
+                        "Study"
+                    };
+                    ui.colored_label(
+                        MUTED,
+                        format!(
+                            "Edit in {editor}. Solving starts only when you choose Solve spot."
+                        ),
+                    );
+                },
+            );
+            let (_, b) = ui.allocate_space(vec2(174., 38.));
+            let replace = keyed_button(
+                ui,
+                b,
+                "Replace Study",
+                Some(MINT),
+                ("Replace Study", budget, selected),
+            );
+            replace.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Replace Study"));
+            ui.ctx().accesskit_node_builder(replace.id, |node| {
+                node.set_description(format!("{summary}. {warning} No solve starts."));
+            });
+            (replace.clicked() && !repeating(ui)).then(|| Setup {
+                menus: choice.menus.clone(),
+                ..self.setup.clone()
+            })
+        })
+        .inner
     }
 }

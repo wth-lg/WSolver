@@ -229,23 +229,28 @@ impl Panel {
                         .inner
                     })
                     .inner;
-                ScrollArea::vertical()
-                    .id_salt(("preflop page", previewing))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.model.clone() {
-                        Err(reason) => {
-                            ui.colored_label(GOLD, reason);
-                        }
-                        Ok(model) => match (&mut self.preview, &self.flop, &self.result) {
-                            (Some(Ok(page)), Ok(flop), Some(Ok(price))) => {
-                                draft = page.show(ui, flop, self.seats, &model, &price.report, busy)
-                            }
-                            (Some(Err(reason)), _, _) => {
-                                ui.colored_label(GOLD, reason);
-                            }
-                            _ => self.contents(ui, &model),
-                        },
-                    });
+                match (
+                    &mut self.preview,
+                    &self.flop,
+                    &self.result,
+                    self.model.clone(),
+                ) {
+                    (Some(Ok(page)), Ok(flop), Some(Ok(price)), Ok(model)) => {
+                        draft = page.show(ui, flop, self.seats, &model, &price.report, busy);
+                    }
+                    (Some(Err(reason)), ..) => {
+                        ui.colored_label(GOLD, reason);
+                    }
+                    (_, _, _, Err(reason)) => {
+                        ui.colored_label(GOLD, reason);
+                    }
+                    (_, _, _, Ok(model)) => {
+                        ScrollArea::vertical()
+                            .id_salt("preflop price")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.contents(ui, &model));
+                    }
+                }
                 back
             });
         if modal.inner || modal.should_close() {
