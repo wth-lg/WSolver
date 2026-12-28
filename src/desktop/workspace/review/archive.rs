@@ -85,10 +85,10 @@ fn copy_name(ui: &Ui, p: Pos2, name: &str, width: f32, color: Color32) {
 }
 
 impl Copies {
-    pub fn from_session() -> Self {
+    pub fn from_session(include_queue: bool) -> Self {
         Self {
             from_session: true,
-            include_queue: true,
+            include_queue,
             ..Self::new()
         }
     }

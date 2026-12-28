@@ -79,11 +79,49 @@ impl Queue {
             .binary_search_by_key(&index, |h| h.index)
             .is_ok()
             && records[index].review.is_some();
+        let entry = if self.requests.is_empty() {
+            if self.busy() {
+                label(
+                    ui,
+                    p + vec2(0., 90.),
+                    "Finishing the previous solve…",
+                    16.,
+                    GOLD,
+                );
+                return None;
+            }
+            let page = start::draw(
+                ui,
+                r,
+                selected.then(|| (index, &records[index])),
+                source,
+                filter,
+                self,
+                records.len(),
+            );
+            if page.browse {
+                return Some(Jump::Copies {
+                    include_queue: false,
+                });
+            }
+            if page.sample {
+                let sample = Session::from_json(SAMPLE).expect("bundled session");
+                self.requests = sample.requests;
+                self.seconds = sample.max_seconds;
+                self.error = None;
+                return None;
+            }
+            Some(page)
+        } else {
+            None
+        };
         if !self.busy()
             && selected
             && button(
                 ui,
-                rect(p.x + 296., p.y, 106., 34.),
+                entry
+                    .as_ref()
+                    .map_or(rect(p.x + 296., p.y, 106., 34.), |s| s.whole),
                 "Whole hand",
                 self.requests.is_empty().then_some(MINT),
             )
@@ -94,9 +132,17 @@ impl Queue {
             ))));
             return None;
         }
-        if self.add_matches(
+        if let Some(page) = &entry
+            && filter.hits.is_empty()
+        {
+            if button(ui, page.matches, "Back to hands", None) {
+                self.open = false;
+            }
+        } else if self.add_matches(
             ui,
-            rect(r.right() - 386., p.y, 130., 34.),
+            entry
+                .as_ref()
+                .map_or(rect(r.right() - 386., p.y, 130., 34.), |s| s.matches),
             records,
             filter,
             cursor,
@@ -109,47 +155,13 @@ impl Queue {
         {
             return None;
         }
-        if self.requests.is_empty() {
-            heading(
-                ui,
-                p + vec2(0., 115.),
-                if selected {
-                    format!("Review {} across streets", hand_id(&records[index]))
-                } else {
-                    "Select a playable hand in Review".into()
-                },
-                20.,
-                MINT,
-            );
-            paragraph(
-                ui,
-                rect(p.x, p.y + 148., 530., 90.),
-                if selected {
-                    "Choose Whole hand to set ranges for each street, or Add matches to use the filtered list. Save up to 32 questions and their ranges for another day."
-                } else {
-                    "Close Session and choose a hand that replayed successfully. Clear the Review filter if needed."
-                },
-                TEXT,
-            );
-            if source == Source::Examples
-                && button(
-                    ui,
-                    rect(p.x, p.y + 232., 192., 40.),
-                    "Load sample queue",
-                    Some(MINT),
-                )
-            {
-                let sample = Session::from_json(SAMPLE).expect("bundled session");
-                self.requests = sample.requests;
-                self.seconds = sample.max_seconds;
-                self.error = None;
-            }
+        if entry.is_some() {
             label(
                 ui,
-                p + vec2(0., 505.),
+                p + vec2(0., 511.),
                 self.error
                     .as_deref()
-                    .unwrap_or("Save the queue before replacing your hand list. You can reopen it in Saved copies."),
+                    .unwrap_or("Queue up to 32 choices. Save them before replacing the hand list. Grades assume no rake."),
                 14.,
                 MUTED,
             );
@@ -167,7 +179,9 @@ impl Queue {
             )
             && !repeating(ui)
         {
-            return Some(Jump::Save);
+            return Some(Jump::Copies {
+                include_queue: true,
+            });
         }
         if let Some(report) = &self.report {
             if !report.ranked.is_empty()

@@ -6,6 +6,7 @@ mod panel;
 mod patterns;
 pub(super) mod retry;
 mod selection;
+mod start;
 
 use super::*;
 use history::{
@@ -68,7 +69,7 @@ impl Drop for Job {
 }
 
 enum Jump {
-    Save,
+    Copies { include_queue: bool },
     Request(usize),
     Replay(usize, Cursor),
 }
@@ -324,10 +325,11 @@ impl Table {
             });
         if let Some(jump) = modal.inner {
             let (index, cursor, item) = match jump {
-                Jump::Save => {
+                Jump::Copies { include_queue } => {
                     q.open = false;
-                    self.copies = Some(archive::Copies::from_session());
-                    ui.ctx().request_discard("Save a session in Review copies");
+                    self.copies = Some(archive::Copies::from_session(include_queue));
+                    ui.ctx()
+                        .request_discard("Open Review copies from a session");
                     return;
                 }
                 Jump::Request(i) => {
