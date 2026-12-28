@@ -47,22 +47,29 @@ impl Preview {
             );
             return button(ui, area(648., 497., 152., 38.), "Back", None).then_some(false);
         }
-        for (i, street) in STREETS.into_iter().enumerate() {
-            if filter.street().is_some_and(|s| s != street) {
-                continue;
-            }
-            let b = area(500. + i as f32 * 102., 0., 96., 34.);
-            if button(
+        if let Some(street) = filter.street() {
+            right(
                 ui,
-                b,
-                &format!("{street:?}"),
-                (i == self.street).then_some(MINT),
-            ) && self.street != i
-                && !repeating(ui)
-            {
-                self.street = i;
-                self.reset_fields = true;
-                self.collect(records, filter, queue);
+                at(800., 18.),
+                format!("Review filter  ·  {street:?} only"),
+                15.,
+                MINT,
+            );
+        } else {
+            for (i, street) in STREETS.into_iter().enumerate() {
+                let b = area(500. + i as f32 * 102., 0., 96., 34.);
+                if button(
+                    ui,
+                    b,
+                    &format!("{street:?}"),
+                    (i == self.street).then_some(MINT),
+                ) && self.street != i
+                    && !repeating(ui)
+                {
+                    self.street = i;
+                    self.reset_fields = true;
+                    self.collect(records, filter, queue);
+                }
             }
         }
         heading(ui, at(0., 61.), "Street-start ranges", 17., TEXT);

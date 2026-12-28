@@ -9,6 +9,9 @@ const PAGE: usize = 5;
 
 pub(super) struct Page {
     scope: Id,
+    revision: Option<usize>,
+    record_count: usize,
+    description: String,
     data: Patterns,
     rank: Rank,
     order: Vec<usize>,
@@ -22,14 +25,32 @@ impl Queue {
         if !button(ui, r, "Decision patterns", Some(BLUE)) || repeating(ui) {
             return false;
         }
-        let data = Patterns::collect(
-            records,
-            &self.requests,
-            self.report.as_ref(),
-            0..records.len(),
-            |_, _| true,
-        );
+        self.show_patterns(ui, records, None);
+        self.focus = Some(ui.make_persistent_id("Current filter"));
+        true
+    }
+
+    fn show_patterns(&mut self, ui: &Ui, records: &[Record], filter: Option<&filter::Filter>) {
+        let report = self.report.as_ref();
+        let data = match filter {
+            None => Patterns::collect(records, &self.requests, report, 0..records.len(), |_, _| {
+                true
+            }),
+            Some(f) => Patterns::collect(
+                records,
+                &self.requests,
+                report,
+                f.hits.iter().map(|hit| hit.index),
+                |frame, action| f.matches_choice(frame, action),
+            ),
+        };
         self.patterns = Some(Box::new(Page {
+            description: filter.map_or_else(
+                || "All loaded hands. Groups match the postflop line, position, big blind and price in USD.".into(),
+                |f| f.summary(records.len()),
+            ),
+            revision: filter.map(|f| f.revision),
+            record_count: records.len(),
             scope: ui.scope_id(),
             order: data.order(Rank::Frequency),
             data,
@@ -38,8 +59,6 @@ impl Queue {
             detail: None,
             member: 0,
         }));
-        self.focus = Some(ui.make_persistent_id("Most frequent"));
-        true
     }
 
     pub(super) fn back_from_patterns(&mut self) -> bool {
@@ -62,9 +81,51 @@ impl Queue {
         r: Rect,
         records: &[Record],
         filter: &filter::Filter,
+        cursor: Cursor,
     ) -> Option<Jump> {
-        let page = self.patterns.as_mut()?;
+        let page = self.patterns.as_ref()?;
         let p = r.min;
+        let filtered = page.revision.is_some();
+        if page.record_count != records.len()
+            || page.revision.is_some_and(|rev| rev != filter.revision)
+        {
+            self.show_patterns(ui, records, filtered.then_some(filter));
+            self.focus = Some(ui.make_persistent_id("Current filter"));
+            ui.ctx().request_discard("Refresh decision patterns");
+            return None;
+        }
+        if page.detail.is_none() {
+            for (x, w, label, current) in [
+                (216., 112., "All hands", false),
+                (336., 144., "Current filter", true),
+            ] {
+                if button(
+                    ui,
+                    rect(p.x + x, p.y, w, 34.),
+                    label,
+                    (filtered == current).then_some(MINT),
+                ) && current != filtered
+                    && !repeating(ui)
+                {
+                    self.show_patterns(ui, records, current.then_some(filter));
+                    self.focus = Some(ui.make_persistent_id(label));
+                    ui.ctx().request_discard("Switch decision patterns");
+                    return None;
+                }
+            }
+            if filtered
+                && self.add_matches(
+                    ui,
+                    rect(p.x + 490., p.y, 147., 34.),
+                    records,
+                    filter,
+                    cursor,
+                )
+            {
+                return None;
+            }
+        }
+        let page = self.patterns.as_mut()?;
         let back = if page.detail.is_some() {
             "Back to patterns"
         } else if matches!(self.view, breakdown::View::All) {
@@ -217,30 +278,49 @@ impl Page {
         let p = r.min;
         let data = &self.data;
         heading(ui, p + vec2(0., 17.), "Decision patterns", 23., TEXT);
-        let hands = if data.graded_hands == 1 {
-            "hand"
+        let mean = if data.grades == 0 {
+            "—".to_owned()
         } else {
-            "hands"
+            panel::loss(data.total / data.grades as f64)
         };
-        let unit = if data.grades == 1 {
-            "decision"
+        let hands = |n| {
+            if n == 1 {
+                "1 hand".into()
+            } else {
+                format!("{n} hands")
+            }
+        };
+        let unit = if data.opportunities == 1 {
+            "choice"
         } else {
-            "decisions"
+            "choices"
         };
         let counts = format!(
-            "{} seen   ·   {} graded {unit} from {} {hands}",
-            data.opportunities, data.grades, data.graded_hands
+            "{} {unit} in {}   ·   {} graded in {}   ·   {} ungraded",
+            data.opportunities,
+            hands(data.hands),
+            data.grades,
+            hands(data.graded_hands),
+            data.opportunities - data.grades
         );
-        label(ui, p + vec2(222., 18.), &counts, 16., MINT);
-        let scope = "All loaded hands, regardless of filters or queue. Match the postflop line, position, big blind and price in USD.";
         let excluded = format!(
             "Excluded   ·   Replay errors {}   ·   Repeat hands {}   ·   Unknown hero {}   ·   Missing price {}",
             data.errors, data.repeats, data.unknown_hero, data.missing_price
         );
-        label(ui, p + vec2(0., 55.), scope, 14., TEXT);
-        label(ui, p + vec2(0., 78.), &excluded, 14., MUTED);
-        readout(ui, rect(p.x, p.y, 635., 88.), "coverage", || {
-            format!("Decision patterns. {counts}. {scope} {excluded}")
+        fit(ui, rect(p.x, p.y + 43., 580., 24.), &counts, 16., TEXT);
+        right(
+            ui,
+            p + vec2(800., 55.),
+            format!("Mean per grade   {mean}"),
+            15.,
+            MINT,
+        );
+        fit(ui, rect(p.x, p.y + 66., 800., 24.), &excluded, 14., MUTED);
+        readout(ui, rect(p.x, p.y + 40., 800., 50.), "coverage", || {
+            format!(
+                "Decision patterns. {}. {counts}. Mean per grade {mean}. {excluded}",
+                self.description
+            )
         });
         label(ui, p + vec2(0., 121.), "Rank by", 15., MUTED);
         for (i, (rank, name)) in [
@@ -278,7 +358,11 @@ impl Page {
             heading(
                 ui,
                 r.center() - vec2(225., 0.),
-                "No known postflop decisions for Hero",
+                if self.revision.is_some() {
+                    "No matching postflop choices for Hero"
+                } else {
+                    "No known postflop decisions for Hero"
+                },
                 19.,
                 TEXT,
             );
@@ -337,17 +421,17 @@ impl Page {
                 return Some(i);
             }
         }
-        label(
+        fit(
             ui,
-            p + vec2(0., 490.),
-            "EV loss in big blinds (bb) uses grades that met target. A dash means no grade. Ranks use unrounded values.",
+            rect(p.x, p.y + 478., 800., 24.),
+            &self.description,
             14.,
             TEXT,
         );
         label(
             ui,
             p + vec2(0., 522.),
-            "Mean per grade excludes missing values. Small samples can mislead.",
+            "EV loss (bb) uses grades that met target. A dash means no grade.",
             14.,
             MUTED,
         );
@@ -485,7 +569,10 @@ fn detail(
             WidgetInfo::labeled(
                 Role::Button,
                 true,
-                format!("{show} {id}. {action}. {status}"),
+                format!(
+                    "{show} {id}. Step {}. {action}. {status}",
+                    choice.action + 1
+                ),
             )
         });
         if b.clicked() && !repeating(ui) {

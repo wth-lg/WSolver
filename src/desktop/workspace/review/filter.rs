@@ -162,6 +162,7 @@ pub(super) struct Filter {
     keys: Vec<Key>,
     pub marks: annotations::Book,
     pub hits: Vec<Hit>,
+    pub revision: usize,
     query: String,
     labels: Vec<String>,
     criteria: Criteria,
@@ -236,6 +237,24 @@ impl Filter {
         self.keys[index].repeated
     }
 
+    pub fn summary(&self, total: usize) -> String {
+        if !self.active() {
+            return "No filters applied. Use the Review hand list to narrow these choices.".into();
+        }
+        let mut parts = vec![format!(
+            "Current filter   ·   {} of {total} records",
+            self.hits.len()
+        )];
+        if let Some(span) = self.dates {
+            parts.push(span.label());
+        }
+        if !self.query.trim().is_empty() {
+            parts.push(self.query.trim().into());
+        }
+        parts.extend_from_slice(&self.labels);
+        parts.join("   ·   ")
+    }
+
     pub fn street(&self) -> Option<Street> {
         self.criteria.street
     }
@@ -270,6 +289,7 @@ impl Filter {
             .unwrap_or(&query)
             .to_ascii_uppercase();
         let cards = query.split_whitespace().collect::<String>();
+        self.revision += 1;
         self.hits.clear();
         self.undated = 0;
         self.outside = 0;

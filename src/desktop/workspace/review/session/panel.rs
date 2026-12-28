@@ -2,6 +2,24 @@ use super::*;
 use history::batch::Status;
 
 impl Queue {
+    pub(super) fn add_matches(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        records: &[Record],
+        filter: &filter::Filter,
+        cursor: Cursor,
+    ) -> bool {
+        if self.busy() || !button(ui, r, "Add matches", None) || repeating(ui) {
+            return false;
+        }
+        self.preview = Some(Preview::Matches(Box::new(selection::Preview::new(
+            records, filter, self, cursor,
+        ))));
+        self.focus = Some(ui.make_persistent_id("Add matches"));
+        true
+    }
+
     pub(super) fn draw(
         &mut self,
         ui: &mut Ui,
@@ -22,7 +40,7 @@ impl Queue {
             ui.memory_mut(|m| m.request_focus(id));
         }
         if self.patterns.is_some() {
-            return self.pattern_page(ui, r, records, filter);
+            return self.pattern_page(ui, r, records, filter, cursor);
         }
         if !matches!(self.view, breakdown::View::All) {
             return self.breakdown(ui, r, records).map(Jump::Request);
@@ -70,17 +88,13 @@ impl Queue {
             ))));
             return None;
         }
-        if !self.busy()
-            && button(
-                ui,
-                rect(r.right() - 386., p.y, 130., 34.),
-                "Add matches",
-                None,
-            )
-        {
-            self.preview = Some(Preview::Matches(Box::new(selection::Preview::new(
-                records, filter, self, cursor,
-            ))));
+        if self.add_matches(
+            ui,
+            rect(r.right() - 386., p.y, 130., 34.),
+            records,
+            filter,
+            cursor,
+        ) {
             return None;
         }
         if !self.busy()
