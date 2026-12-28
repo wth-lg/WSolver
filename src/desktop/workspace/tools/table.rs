@@ -338,7 +338,8 @@ impl Table {
             rect(x, area.top() + 16., 146., 32.),
             folded::OPEN,
             Some(BLUE),
-        ) {
+        ) && !folded::repeated(ui)
+        {
             self.folded = Some(Screen::launch(folded::load));
             ui.ctx().request_discard("Open folded cards");
         }

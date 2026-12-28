@@ -10,6 +10,10 @@ use wsolver::table::{
 };
 
 pub(super) const OPEN: &str = "Folded cards";
+const BB: f64 = 2.;
+const EARLY: [[&str; 2]; 2] = [["Kc", "Jc"], ["Kd", "Jd"]];
+const DRAW: [&str; 2] = ["Jd", "Td"];
+const PAIR: [&str; 2] = ["Ah", "Kc"];
 
 pub(super) struct Lesson {
     models: [SixMax; 2],
@@ -20,7 +24,7 @@ pub(super) struct Lesson {
 }
 
 pub(super) fn load(cancel: &AtomicBool) -> Result<Lesson, String> {
-    let price = |pattern| cash::six_max(pattern, 1, cancel)?.ok_or("Stopped".to_owned());
+    let price = |pattern| cash::six_max(pattern, 1, cancel)?.ok_or_else(|| "Stopped".to_owned());
     Ok(Lesson {
         models: [
             price(FoldPattern::ClubsOften)?,
@@ -57,6 +61,21 @@ fn hand(ui: &Ui, p: Pos2, cards: [&str; 2]) {
     });
 }
 
+pub(super) fn repeated(ui: &Ui) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::Key {
+                    pressed: true,
+                    repeat: true,
+                    ..
+                }
+            )
+        })
+    })
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     row: Rect,
@@ -68,19 +87,8 @@ pub(super) fn show(
         && ui.memory(|m| m.allows_interaction(ui.layer_id()))
         && !Popup::is_any_open(ui.ctx())
         && !ui.ctx().text_edit_focused()
-        && ui.input(|i| {
-            i.focused
-                && !i.events.iter().any(|e| {
-                    matches!(
-                        e,
-                        Event::Key {
-                            pressed: true,
-                            repeat: true,
-                            ..
-                        }
-                    )
-                })
-        });
+        && ui.input(|i| i.focused)
+        && !repeated(ui);
     if ready && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         || button(ui, row.with_max_x(row.left() + 145.), "Back to Table", None) && ready
     {
@@ -113,6 +121,7 @@ pub(super) fn show(
         panel(ui, left);
         panel(ui, right);
         lesson.spot(ui, left.shrink(21.));
+        // Scope delayed accessibility clicks to this question, including across replays.
         let first = lesson.stage.is_none();
         let id = *lesson
             .stage
@@ -151,6 +160,25 @@ pub(super) fn show(
                 MUTED,
             );
         } else {
+            line(
+                ui,
+                header.right_center() - vec2(443., 0.),
+                "Other fixed folds",
+                15.,
+                MUTED,
+            );
+            for (i, (seat, cards)) in [
+                ("HJ", ["2c", "2d"]),
+                ("CO", ["3c", "3d"]),
+                ("SB", ["4c", "4d"]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let at = header.right_center() - vec2(307. - i as f32 * 105., 0.);
+                line(ui, at, seat, 15., MUTED);
+                hand(ui, at + vec2(60., 0.), cards);
+            }
             lesson.compare(ui, r);
             let retry = "Play again";
             if first {
@@ -166,12 +194,18 @@ pub(super) fn show(
     false
 }
 
+fn fold_rates(pattern: FoldPattern) -> [u8; 2] {
+    match pattern {
+        FoldPattern::ClubsOften => [80, 20],
+        FoldPattern::DiamondsOften => [20, 80],
+    }
+}
+
 impl Lesson {
     fn spot(&self, ui: &Ui, r: Rect) {
-        let at = |y| r.min + vec2(0., y);
-        line(ui, at(12.), "You   ·   Big blind", 21., TEXT);
-        let pot = self.models[0].committed.iter().sum::<u32>() as f64 / 2.;
-        let bet = cash::BET as f64 / 2.;
+        line(ui, r.min + vec2(0., 12.), "You   ·   Big blind", 21., TEXT);
+        let pot = self.models[0].committed.iter().sum::<u32>() as f64 / BB;
+        let bet = cash::BET as f64 / BB;
         let final_pot = pot + 2. * bet;
         let h = (0.18 * r.height()).min(109.);
         let felt = rect(r.left(), r.top() + 38., r.width(), h + 34.);
@@ -195,69 +229,53 @@ impl Lesson {
                 card_names(&self.flop)
             )
         });
-        let pos = |y| felt.left_bottom() + vec2(0., y);
-        line(
-            ui,
-            pos(29.),
-            "Three folds. The button opens to 2.5 bb.",
+        let open = self.models[0].committed[3] as f64 / BB;
+        let now = pot + bet;
+        let need = 100. * bet / final_pot;
+        let say =
+            |y, s: &str, size, color| line(ui, felt.left_bottom() + vec2(0., y), s, size, color);
+        say(
+            29.,
+            &format!("Three folds. The button opens to {open} bb."),
             16.,
             TEXT,
         );
-        line(ui, pos(54.), "The small blind folds. You call.", 16., TEXT);
-        line(
-            ui,
-            pos(94.),
-            format!("You check. The button bets {bet} bb."),
+        say(54., "The small blind folds. You call.", 16., TEXT);
+        say(
+            94.,
+            &format!("You check. The button bets {bet} bb."),
             19.,
             TEXT,
         );
-        line(
-            ui,
-            pos(124.),
-            format!(
-                "Pot before the bet   {pot} bb     ·     Now   {} bb",
-                pot + bet
-            ),
+        say(
+            124.,
+            &format!("Pot before the bet   {pot} bb     ·     Now   {now} bb"),
             16.,
             MUTED,
         );
-        line(
-            ui,
-            pos(166.),
-            format!("Call {bet} bb to play for {final_pot} bb"),
+        say(
+            166.,
+            &format!("Call {bet} bb to play for {final_pot} bb"),
             21.,
             MINT,
         );
-        line(
-            ui,
-            pos(196.),
-            format!(
-                "Break even at {:.2}% equity   ·   No rake",
-                100. * bet / final_pot
-            ),
+        say(
+            196.,
+            &format!("Break even at {need:.2}% equity   ·   No rake"),
             16.,
             TEXT,
         );
-        let low = |y| r.left_bottom() - vec2(0., y);
-        line(
-            ui,
-            low(60.),
-            "100 bb each   ·   Fixed example ranges",
-            15.,
+
+        let note = |y, s: &str, color| line(ui, r.left_bottom() - vec2(0., y), s, 15., color);
+        note(
+            60.,
+            "100 bb each   ·   0.5 / 1 bb blinds   ·   Toy ranges",
             BLUE,
         );
-        line(
-            ui,
-            low(33.),
-            "Preflop play and the flop bet are fixed. No raises.",
-            15.,
-            MUTED,
-        );
-        line(
-            ui,
-            low(11.),
+        note(33., "Fixed preflop and button play. No flop raises.", MUTED);
+        note(
+            11.,
             "After a call, the turn and river check through.",
-            15.,
             MUTED,
         );
     }
@@ -267,26 +285,24 @@ impl Lesson {
         line(
             ui,
             p(0., 12.),
-            format!("Decision {} of 2   ·   Same cards and bet", index + 1),
+            [
+                "Decision 1 of 2   ·   Same cards and bet",
+                "Decision 2 of 2   ·   The fold rates have switched",
+            ][index],
             17.,
             BLUE,
         );
         line(ui, p(0., 58.), "Would you call with queens?", 27., TEXT);
-        line(
-            ui,
-            p(0., 106.),
+        let say = |y, s: &str| line(ui, p(0., y), s, 16., TEXT);
+        say(
+            106.,
             "The first player folded before the flop. They start with",
-            16.,
-            TEXT,
         );
-        line(
-            ui,
-            p(0., 129.),
+        say(
+            129.,
             "either hand equally often. Only their fold rates change.",
-            16.,
-            TEXT,
         );
-        for (i, cards) in [["Kc", "Jc"], ["Kd", "Jd"]].into_iter().enumerate() {
+        for (i, cards) in EARLY.into_iter().enumerate() {
             let x = i as f32 * (r.width() + 12.) / 2.;
             ui.painter().rect_filled(
                 Rect::from_min_size(p(x, 155.), vec2((r.width() - 12.) / 2., 55.)),
@@ -297,7 +313,7 @@ impl Lesson {
             line(
                 ui,
                 p(x + 92., 182.),
-                format!("Folds {}%", if i == index { 80 } else { 20 }),
+                format!("Folds {}%", fold_rates(self.models[index].pattern)[i]),
                 18.,
                 TEXT,
             );
@@ -306,13 +322,13 @@ impl Lesson {
         line(
             ui,
             p(0., y + 17.),
-            "The button’s four starting hands",
+            "The button starts with four equally weighted hands",
             18.,
             TEXT,
         );
         line(ui, p(0., y + 54.), "Bets", 16., MUTED);
-        hand(ui, p(102., y + 54.), ["Ah", "Kc"]);
-        hand(ui, p(188., y + 54.), ["Jd", "Td"]);
+        hand(ui, p(102., y + 54.), PAIR);
+        hand(ui, p(188., y + 54.), DRAW);
         line(ui, p(0., y + 88.), "Checks", 16., MUTED);
         hand(ui, p(102., y + 88.), ["Ah", "Kd"]);
         hand(ui, p(188., y + 88.), ["Jc", "Tc"]);
@@ -321,92 +337,90 @@ impl Lesson {
     fn compare(&self, ui: &Ui, r: Rect) {
         let p = |x, y| r.min + vec2(x, y);
         line(ui, p(0., 13.), "How the fold changes your call", 24., TEXT);
-        let cols = [r.width() * 0.58, r.width() * 0.84];
-        let y = |i: f32| 60. + i * (r.height() * 0.071).min(41.);
-        for (i, title) in [
-            "Folds 80% with",
-            "Your choice",
-            "Better move",
-            "Equity vs bet",
-            "Call minus fold",
-            "Button bets Jd Td",
-            "Button bets Ah Kc",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            line(ui, p(0., y(i as f32)), title, 16., MUTED);
+        let y = |i: usize| 60. + i as f32 * (r.height() * 0.071).min(41.);
+        let row = |i, title: &str| {
+            line(ui, p(0., y(i)), title, 16., MUTED);
+            [0.58, 0.84].map(|x| p(x * r.width(), y(i)))
+        };
+        let headings = row(0, "First player folds 80% with");
+        for (at, m) in headings.into_iter().zip(&self.models) {
+            let cards = match m.pattern {
+                FoldPattern::ClubsOften => EARLY[0],
+                FoldPattern::DiamondsOften => EARLY[1],
+            };
+            hand(ui, at + vec2(22., 0.), cards);
         }
-        let name = |a| if a == Call { "Call" } else { "Fold" };
-        for (i, &x) in cols.iter().enumerate() {
-            let model = self.models[i];
-            hand(
-                ui,
-                p(x + 22., y(0.)),
-                if i == 0 { ["Kc", "Jc"] } else { ["Kd", "Jd"] },
-            );
-            line(ui, p(x, y(1.)), name(self.answers[i].unwrap()), 16., TEXT);
-            line(ui, p(x, y(2.)), name(model.best_reply()), 18., MINT);
+        let moves = |i, title, actions: [Action; 2], size, color| {
+            for (at, a) in row(i, title).into_iter().zip(actions) {
+                line(ui, at, if a == Call { "Call" } else { "Fold" }, size, color);
+            }
+        };
+        moves(
+            1,
+            "Your choice",
+            self.answers.map(Option::unwrap),
+            16.,
+            TEXT,
+        );
+        moves(
+            2,
+            "Better move",
+            self.models.each_ref().map(SixMax::best_reply),
+            18.,
+            MINT,
+        );
+        for (at, m) in row(3, "Equity facing the bet")
+            .into_iter()
+            .zip(&self.models)
+        {
             line(
                 ui,
-                p(x, y(3.)),
-                format!("{:.2}%", model.equity_facing_bet * 100.),
+                at,
+                format!("{:.2}%", m.equity_facing_bet * 100.),
                 17.,
                 TEXT,
             );
-            let delta = model.call_minus_fold() / 2.;
+        }
+        for (at, m) in row(4, "Call minus fold").into_iter().zip(&self.models) {
+            let delta = m.call_minus_fold() / BB;
             line(
                 ui,
-                p(x, y(4.)),
+                at,
                 format!("{delta:+.3} bb"),
                 17.,
                 if delta > 0. { MINT } else { GOLD },
             );
-            line(
-                ui,
-                p(x, y(5.)),
-                if i == 0 { "80%" } else { "20%" },
-                16.,
-                TEXT,
-            );
-            line(
-                ui,
-                p(x, y(6.)),
-                if i == 0 { "20%" } else { "80%" },
-                16.,
-                TEXT,
-            );
         }
-        let top = y(6.) + 38.;
-        line(
-            ui,
-            p(0., top),
-            "A folded Kc Jc blocks Ah Kc, leaving only Jd Td to bet.",
-            16.,
-            TEXT,
+        // Each possible first fold leaves exactly one equally weighted betting combo.
+        for (i, (title, cards)) in [("Draw among bets", DRAW), ("Top pair among bets", PAIR)]
+            .into_iter()
+            .enumerate()
+        {
+            let cells = row(5 + i, title);
+            hand(ui, p(205., y(5 + i)), cards);
+            for (at, m) in cells.into_iter().zip(&self.models) {
+                line(ui, at, format!("{}%", fold_rates(m.pattern)[i]), 16., TEXT);
+            }
+        }
+        let top = y(6) + 34.;
+        let say = |y, text: &str| line(ui, p(0., top + y), text, 16., TEXT);
+        say(0., "A folded king of clubs rules out the top-pair bet.");
+        say(23., "A folded jack of diamonds rules out the draw bet.");
+        say(
+            46.,
+            "More club folds mean more draws. Your queens lead those.",
         );
-        line(
-            ui,
-            p(0., top + 24.),
-            "A folded Kd Jd blocks Jd Td, leaving only Ah Kc to bet.",
-            16.,
-            TEXT,
+        let m = &self.models[0];
+        let equity = m.checkdown_equity * 100.;
+        let bet = m.bet_probability * 100.;
+        let both = format!(
+            "Both cases    ·    {equity:.2}% checkdown equity    ·    Button bets {bet:.0}%"
         );
+        line(ui, p(0., top + 76.), both, 15., BLUE);
         line(
             ui,
-            p(0., top + 57.),
-            format!(
-                "Both bet {:.0}% of the time. Checkdown equity is {:.2}% in both.",
-                100. * self.models[0].bet_probability,
-                100. * self.models[0].checkdown_equity
-            ),
-            15.,
-            BLUE,
-        );
-        line(
-            ui,
-            p(0., top + 82.),
-            "These replies apply only to this fixed example.",
+            p(0., top + 99.),
+            "These replies apply only to the fixed ranges and actions here.",
             15.,
             MUTED,
         );
