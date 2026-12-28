@@ -278,13 +278,13 @@ fn amount(ui: &Ui, p: Pos2, name: &str, amount: f32) {
     );
 }
 
-struct CallPrice {
-    cost: f32,
-    share: f64,
-    ends_betting: bool,
+pub(super) struct CallPrice {
+    pub(super) cost: f32,
+    pub(super) share: f64,
+    pub(super) ends_betting: bool,
 }
 
-fn call_price(study: &Study, index: usize) -> Option<CallPrice> {
+pub(super) fn call_price(study: &Study, index: usize) -> Option<CallPrice> {
     let node = &study.decisions[index];
     let column = node.actions.iter().position(|a| a.kind == Kind::Call)?;
     let cost = node.actions[column].amount;
