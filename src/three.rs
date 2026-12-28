@@ -22,6 +22,15 @@
 //! assert_eq!(river.cost(1), Some(10.));
 //! let kings = river.hand([parse_card("Kc")?, parse_card("Kd")?]).unwrap();
 //! assert_eq!(kings.policy, [0.5, 0.5]);
+//! // Change just this move. All subsequent play stays fixed.
+//! let prices = profile.price(&line, kings.cards, &stop)?.unwrap();
+//! assert_eq!(prices.actions[0].net, -6.); // fold
+//! assert_eq!(prices.actions[1].net, -3.); // call
+//! assert_eq!(prices.policy, -4.5);
+//! assert_eq!(prices.best - prices.actions[0].net, 3.);
+//! // A full response can also change earlier and later moves.
+//! let seats = profile.evaluate(&stop)?;
+//! assert!((seats.iter().map(|v| v.policy).sum::<f64>() - 12.).abs() < 1e-10);
 //! # Ok::<(), String>(())
 //! ```
 

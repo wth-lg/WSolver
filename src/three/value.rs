@@ -36,7 +36,8 @@ pub struct Prices {
     pub best: f64,
 }
 
-/// Additional work and storage for one value query.
+/// Additional work and storage for one value query. Rank preparation also
+/// evaluates at most 46 rivers per turn combo, or one for a selected river.
 #[derive(Debug, Clone, Copy)]
 pub struct ValueQuote {
     /// Candidate deal scans for formation, normalization, filtering each
