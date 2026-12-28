@@ -2,10 +2,11 @@
 
 **Start with Stock in Compact.** If you solve a tree often, [time DCFR+ on the
 same spot](compact-experiment.md) with the same workers and gap goal. Both
-reached every target here. The adaptive trial beat PDCFR+ on time in 21 of
+reached every target here. The APDCFR+ v2 trial beat PDCFR+ on time in 21 of
 29 paired new spots and beat Stock in just two. Compact still offers
 [nine methods](compact-mac.md). Its Half uses a fixed half prediction.
-The adaptive rules and fixed-nine control run only in the research kit.
+Study starts on Native. The adaptive rules and fixed-nine control run only
+in the research kit.
 
 The [poker-ai article](https://poker-ai.org/how-cfr-shapes-the-future-of-online-poker-ai/)
 suggests comparing actions after a hand. The [Reddit reply](https://www.reddit.com/r/Poker_Theory/comments/1inpk8x/comment/p04s7zg/)
@@ -36,18 +37,19 @@ We checked round one, every tenth round and the cap. Gaps can rise again.
 Hits require success in the warmup and all five timed processes. Rounds
 and times are geometric means of case medians over the **29 new and 12 prior
 spots** completed by the first five methods. Trainer time includes setup
-and reports, excluding preflight. On the omitted flop T♥ J♠ 6♦, Stock hit at
+and reports, excluding preflight. On the remaining flop T♥ J♠ 6♦, Stock hit at
 270 rounds and DCFR+ at 350. Adaptive v2 stopped at 500 with a 0.1191% gap.
 
 On the 29 paired new spots, v2 took **1.72× Stock’s time** (1.57–1.88×),
 **1.11× fixed nine’s** (1.05–1.17×) and **0.75× PDCFR+’s** (0.68–0.85×).
+On the prior spots, v2 took 1.93× Stock’s time (1.82–2.06×).
 These are geometric means of time ratios. The descriptive 95% intervals
 resample whole board families 10,000 times. Eight workers shared a 64 GiB
 M3 Max with other development work. Related boards and machine load limit
 what these timings predict.
 
 Adaptive v2 used about three times Stock’s learned storage, including padding
-for the change history. Peak estimated bytes including reports rose from
+for the change history. Peak estimates including reports rose from
 88.5 to 261.5 MiB on new spots and from 18.9 to 53.8 MiB on prior spots.
 
 ## Which equation ran?
@@ -68,16 +70,17 @@ Set `b = t^1.5 / (500 + t^1.5)`.
 Before each pass, α is the capped square root of the ratio of summed squared
 changes in signed `r` to those in clipped `R` across actions and prior rounds.
 We use zero for 0/0 and the cap for positive over zero. The local port updates
-the first player before the second sees the new strategy. The earlier SAP
-trial used a constant one-third forecast, unscaled regret additions and
+the out-of-position player first. The second player sees the updated strategy.
+The earlier SAP trial used a constant one-third forecast, unscaled regret additions and
 quadratic averaging. The [authors’ OpenSpiel script](https://github.com/menglinjian/AAAI-2026-APCFRPlus/blob/e14172b2b16e952ff1c61e98d458d4ad922e903b/run_openspiel.py)
 runs APCFR+, SAPCFR+ and PCFR+. We implemented the appendix independently.
 
 At round nine on a symmetric flop, switching suit sharing changed v1’s gap
 by 1.874 percentage points, exceeding the 0.0005 tolerance. With sharing off,
 reversing just the floating-point chance sum changed it by 0.251 points.
-We excluded v1 from consideration before timing and kept its failures.
+We ruled out v1 before timing and kept its failures. V2 passed at round nine.
+Its sharing difference grew to 0.0027 points at round 35.
 
-The [v0.24.0 release](https://github.com/wth-lg/WSolver/releases/tag/v0.24.0)
+The planned [v0.24.0 release](https://github.com/wth-lg/WSolver/releases/tag/v0.24.0)
 asset `WSolver-adaptive-study.zip` contains the protocol, amendment, raw
 records and Rust replay instructions for the [study revision](https://github.com/wth-lg/WSolver/tree/cbd84764a86ee7930b0c110a595b2b72d3f47ecf).
