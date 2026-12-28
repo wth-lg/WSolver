@@ -1,9 +1,12 @@
 //! Home keeps only a preview. A click must still match both the pin and its file.
+mod goal;
 use super::*;
+use files::pin::Goal;
 
 enum Loaded {
     Preview(Pin, Option<Box<Entry>>),
     Drill(Box<SavedDrill>),
+    Goal(Pin),
 }
 
 #[derive(Default)]
@@ -12,6 +15,8 @@ pub(in crate::desktop) struct Shortcut {
     pin: Pin,
     entry: Option<Box<Entry>>,
     error: Option<String>,
+    editor: Option<goal::Editor>,
+    restore: Option<&'static str>,
 }
 
 impl Shortcut {
@@ -81,7 +86,17 @@ impl Shortcut {
                 self.entry = entry;
                 self.error = None;
             }
+            Ok(Loaded::Goal(pin)) => {
+                self.pin = pin;
+                self.editor = None;
+                self.restore = Some("Practice 5 questions");
+                ui.ctx().request_discard("Show updated goal");
+            }
             Err(message) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.failed(message);
+                    return None;
+                }
                 self.error = Some(message);
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Choose saved decision")));
             }
@@ -97,6 +112,18 @@ impl Shortcut {
         busy: bool,
         limits: &mut limits::Panel,
     ) -> bool {
+        // Home controls can receive focus again after the modal has closed.
+        if self.restore.is_some()
+            && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            && let Some(label) = self.restore.take()
+        {
+            let target = if self.available() {
+                label
+            } else {
+                "Choose saved decision"
+            };
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
+        }
         panel(ui, area);
         let r = area.shrink2(vec2(18., (area.height() * 0.09).min(20.)));
         let p = r.left_top();
@@ -106,23 +133,45 @@ impl Shortcut {
             .and_then(|e| e.preview.as_ref())
             .filter(|_| self.error.is_none());
         let title = match preview {
-            Some(s) => format!("Pinned on this Mac   ·   {}", solver(s.method)),
+            Some(s) => format!("Pinned · {}", solver(s.method)),
             None => "Pinned solution unavailable".into(),
         };
         let color = if preview.is_some() { MINT } else { GOLD };
         heading(ui, p + vec2(0., 8.), &title, 14., color);
         readout(ui, r.with_max_y(p.y + 18.), "pin status", || title.clone());
+        let goal = match &self.pin {
+            Pin::Saved(_, _, goal) => goal.as_ref(),
+            _ => None,
+        };
         let actions = r.with_min_y(r.bottom() - (area.height() * 0.24).min(44.));
         let body = r.with_min_y(p.y + 21.).with_max_y(actions.top() - 4.);
         if let Some(error) = &self.error {
             paragraph(ui, body, error, CORAL);
         } else if let Some(s) = preview {
-            let row = body.height() / 3.;
-            row_label(
-                ui,
-                body.with_max_y(body.top() + row),
-                RichText::new(&s.name).font(bold(19.)).color(TEXT),
-            );
+            let row = body.height() / if goal.is_some() { 4. } else { 3. };
+            let line = |n: f32| rect(body.left(), body.top() + row * n, body.width(), row);
+            if let Some(goal) = goal {
+                row_label(
+                    ui,
+                    line(0.),
+                    RichText::new(&goal.name).font(bold(17.)).color(TEXT),
+                );
+                let (date, color) = goal::due(goal.date);
+                right(ui, line(1.).right_center(), &date, 13., color);
+                readout(
+                    ui,
+                    line(1.).with_min_x(r.right() - 154.),
+                    "review date",
+                    || date.clone(),
+                );
+                row_label(ui, line(2.), RichText::new(&s.name).size(14.).color(TEXT));
+            } else {
+                row_label(
+                    ui,
+                    line(0.),
+                    RichText::new(&s.name).font(bold(19.)).color(TEXT),
+                );
+            }
             let board = s
                 .cards
                 .iter()
@@ -130,14 +179,10 @@ impl Shortcut {
                 .map(chop_solver::cards::card_name)
                 .collect::<Vec<_>>()
                 .join(" ");
-            label(ui, pos2(p.x, body.center().y), &board, 14., TEXT);
-            readout(
-                ui,
-                body.with_min_y(body.top() + row)
-                    .with_max_y(body.bottom() - row),
-                "saved board",
-                || card_names(&s.cards),
-            );
+            label(ui, line(1.).left_center(), &board, 14., TEXT);
+            readout(ui, line(1.).with_max_x(p.x + 120.), "saved board", || {
+                card_names(&s.cards)
+            });
             row_label(
                 ui,
                 body.with_min_y(body.bottom() - row),
@@ -184,6 +229,41 @@ impl Shortcut {
                 }
                 Ok(Loaded::Drill(drill))
             }));
+        }
+        if let Some(s) = preview {
+            let label = if goal.is_some() {
+                "Edit goal"
+            } else {
+                "Set goal"
+            };
+            let area = rect(r.right() - 82., p.y - 6., 82., 28.);
+            if button(ui, area, label, None) && !repeating(ui) && self.job.is_none() {
+                self.editor = Some(goal::Editor::new(goal));
+                ui.ctx().request_discard("Open practice goal");
+            }
+            if let Some(editor) = &mut self.editor
+                && let Some(action) =
+                    editor.show(ui.ctx(), &s.name, goal.is_some(), self.job.is_some())
+            {
+                match action {
+                    goal::Action::Cancel => {
+                        self.editor = None;
+                        self.restore = Some(label);
+                        ui.ctx().request_discard("Close practice goal");
+                    }
+                    goal::Action::Reload => {
+                        *self = Self::new(ui.ctx(), false);
+                        self.restore = Some("Practice 5 questions");
+                        ui.ctx().request_discard("Refresh practice pin");
+                    }
+                    goal::Action::Save(value) => {
+                        let pin = self.pin.clone();
+                        self.job = Some(Job::start(ui.ctx(), move || {
+                            pin.set_goal(value).map(Loaded::Goal)
+                        }));
+                    }
+                }
+            }
         }
         if button(ui, actions.with_min_x(r.right() - 88.), "Unpin", None)
             && !repeating(ui)

@@ -91,16 +91,20 @@ impl Pin {
         matches!(*self, Self::Saved(slot, rev, _) if slot == entry.slot && Some(rev) == entry.revision)
     }
 
-    pub fn preview(&self) -> Result<Entry, String> {
+    fn reference(&self) -> Result<Entry, String> {
         let Self::Saved(slot, revision, _) = *self else {
             return Err(STALE.into());
         };
-        let mut entry = Entry {
+        Ok(Entry {
             slot,
             revision: Some(revision),
             size: 0,
             preview: None,
-        };
+        })
+    }
+
+    pub fn preview(&self) -> Result<Entry, String> {
+        let mut entry = self.reference()?;
         let bytes = current(&folder(false)?, &entry)?;
         let (saved, _) = decode(&bytes)?;
         let cards = saved.setup.cards().map_err(|_| INVALID)?;
@@ -117,6 +121,10 @@ impl Pin {
             }
         }
         self.commit(selected, None)
+    }
+
+    pub fn set_goal(&self, goal: Option<Goal>) -> Result<Self, String> {
+        self.commit(Some(&self.reference()?), goal)
     }
 
     fn commit(&self, selected: Option<&Entry>, goal: Option<Goal>) -> Result<Self, String> {
