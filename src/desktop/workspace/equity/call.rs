@@ -1,4 +1,5 @@
 //! Equity owns the job and range edits. Only the price can change in-place.
+mod list;
 mod result;
 
 use super::*;
@@ -7,6 +8,7 @@ use omaha::call::{self as engine, Chart, Price};
 pub(super) struct Report {
     chart: Chart,
     selected: usize,
+    list: list::List,
 }
 
 pub(super) fn example() -> Setup {
@@ -25,7 +27,14 @@ pub(super) fn calculate(
     stop: &AtomicBool,
 ) -> Result<Answer, String> {
     Ok(match engine::chart(board, ranges, 4, stop)? {
-        Some(chart) => Answer::Call(Report { chart, selected: 0 }),
+        Some(chart) => Answer::Call(Report {
+            chart,
+            selected: 0,
+            list: list::List {
+                reveal: true,
+                ..Default::default()
+            },
+        }),
         None => Answer::Cancelled,
     })
 }
@@ -156,6 +165,16 @@ impl Calculator {
 
 fn field(ui: &mut Ui, r: Rect, title: &str, text: &mut String, multi: bool) -> bool {
     let changed = input(ui, r, title, text, multi);
+    // Text fields use rank + suit letters. The deck draws its own suit icons.
+    if changed && !text.is_ascii() && text.len() <= wsolver::MAX_INPUT_BYTES {
+        *text = text
+            .replace('♣', "c")
+            .replace('♦', "d")
+            .replace('♥', "h")
+            .replace('♠', "s")
+            .replace(['\u{fe0e}', '\u{fe0f}'], "");
+        ui.ctx().request_discard("Show pasted suit letters");
+    }
     if text.len() <= INLINE_BYTES {
         ui.ctx()
             .accesskit_node_builder(ui.make_persistent_id(title), |n| n.set_label(title));
