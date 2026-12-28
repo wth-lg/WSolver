@@ -296,7 +296,7 @@ impl Preview {
                     ui.vertical(|ui| {
                         if choice.menus.is_some() {
                             ui.label(format!("{}   ·   Edit in Advanced sizes, then choose Solve spot.", choice.name));
-                            ui.label("Name the betting streets when saving. Practice won’t list them.");
+                            ui.label("Practice shows which streets check through.");
                         } else {
                             ui.label("All streets   ·   Edit in Study, then choose Solve spot.");
                         }
