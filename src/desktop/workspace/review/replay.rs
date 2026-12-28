@@ -25,6 +25,31 @@ fn seat_name(hand: &Hand, seat: u8, name: &str) -> String {
     }
 }
 
+// An all-in can leave no gradeable decision to supply the street setup.
+// Use only the opening action and chips paid before this street.
+fn heads_up_start(hand: &Hand, frame: &history::Frame) -> Option<(u8, u8, i64)> {
+    let oop = frame.actions.first()?.seat;
+    let mut live = hand.players.iter().filter(|p| {
+        p.folded_on
+            .is_none_or(|street| street as usize >= frame.street as usize)
+    });
+    let (a, b) = (live.next()?, live.next()?);
+    if live.next().is_some() {
+        return None;
+    }
+    let stack = |p: &history::Player| {
+        let paid = hand.streets[..frame.street as usize]
+            .iter()
+            .flat_map(|s| &s.actions)
+            .filter(|action| action.seat == p.seat)
+            .map(|action| action.amount)
+            .sum::<i64>();
+        p.stack - paid
+    };
+    let ip = if a.seat == oop { b.seat } else { a.seat };
+    Some((oop, ip, stack(a).min(stack(b))))
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     r: Rect,
@@ -99,12 +124,19 @@ pub(super) fn show(
     let hero_x = r.right() - step * 2. + 5.;
     label(ui, pos2(x, y + 104.), "Board", 14., MUTED);
     let street_setup = review.decisions.iter().find(|d| d.street == frame.street);
-    let role = street_setup
-        .map(|d| match d.hero {
-            history::review::Position::Ip => "You · IP",
-            history::review::Position::Oop => "You · OOP",
-        })
-        .unwrap_or("Your cards");
+    let finish = review
+        .omissions
+        .iter()
+        .any(|o| o.street == frame.street && o.reason == Reason::EffectiveAllIn);
+    let start = finish.then(|| heads_up_start(hand, frame)).flatten();
+    let oop = street_setup
+        .map(|d| d.oop.seat)
+        .or_else(|| start.map(|s| s.0));
+    let role = match oop {
+        Some(seat) if hand.hero == Some(seat) => "You · OOP",
+        Some(_) => "You · IP",
+        None => "Your cards",
+    };
     label(ui, pos2(hero_x, y + 104.), role, 14., MUTED);
     let hole = hero_cards(hand);
     for i in 0..7 {
@@ -139,14 +171,25 @@ pub(super) fn show(
         let value = format!("{:.10}", cents as f64 / hand.big_blind as f64);
         value.trim_end_matches('0').trim_end_matches('.').to_owned()
     };
-    let stats = [
+    let mut stats = [
         ("Pot before", Some(bb(pot))),
         ("To call", price.map(bb)),
         (
             "Effective stack",
-            street_setup.map(|d| chips(d.stack_start_bb as f32)),
+            street_setup
+                .map(|d| chips(d.stack_start_bb as f32))
+                .or_else(|| start.map(|(_, _, stack)| bb(stack))),
         ),
     ];
+    let returned = |a: &Action| {
+        hand.players.len() > 2
+            && matches!(a.kind, Kind::Return)
+            && frame.actions.iter().any(|step| step.all_in)
+    };
+    if let Some(a) = current.filter(|a| returned(a)) {
+        stats[1] = ("Pot change", Some(bb(a.amount)));
+        stats[2] = ("Pot after", Some(bb(a.pot_after)));
+    }
     ui.painter().rect_filled(rect(x, y, w, 64.), 9, WELL);
     for (i, (name, value)) in stats.into_iter().enumerate() {
         let p = pos2(x + 11. + i as f32 * w / 3., y + 17.);
@@ -259,7 +302,11 @@ pub(super) fn show(
                         14.,
                         col,
                     );
-                    let text = describe_in(a, |n| format!("{} bb", bb(n)));
+                    let text = if returned(a) {
+                        format!("Returned +{} bb", bb(-a.amount))
+                    } else {
+                        describe_in(a, |n| format!("{} bb", bb(n)))
+                    };
                     let pot = bb(a.pot_after);
                     let amount =
                         ui.painter()
@@ -351,6 +398,7 @@ pub(super) fn seats(
     frame: &history::Frame,
     reason: Option<Reason>,
 ) {
+    let explanation;
     let message = match reason {
         _ if frame.actions.is_empty() => {
             "Betting is complete. Step through the board or reveal the result."
@@ -363,12 +411,35 @@ pub(super) fn seats(
         Some(Reason::MultiwayAtStreetStart) => {
             "More than two players started this street. Grading requires a street that started heads-up."
         }
-        Some(Reason::EffectiveAllIn) => "Grading all-ins requires two dealt players.",
+        Some(Reason::EffectiveAllIn) => {
+            let (oop, ip, stack) =
+                heads_up_start(hand, frame).expect("all-in on a heads-up street");
+            let first = &frame.actions[0];
+            let bb = |n| chips(n as f32 / hand.big_blind as f32);
+            let limit = if matches!(first.kind, Kind::Bet) && first.amount > stack {
+                format!(
+                    "Seat {ip} has only {} bb to match the {} bb bet.",
+                    bb(stack),
+                    bb(first.amount)
+                )
+            } else {
+                format!("The smaller stack is {} bb.", bb(stack))
+            };
+            explanation = format!(
+                "Seat {oop} acts first (OOP) · Seat {ip} acts last (IP)\n{limit} All-in grades require a hand dealt heads-up."
+            );
+            &explanation
+        }
         Some(Reason::MissingPrice) => "The recorded price is missing.",
         Some(Reason::RaiseLimit) => "This sequence exceeds the raise limit.",
         None => "Choose one of your heads-up actions to analyze it.",
     };
     paragraph(ui, r, message, MUTED);
+    if reason == Some(Reason::EffectiveAllIn) {
+        readout(ui, r.with_max_y(r.top() + 80.), "grade limit", || {
+            message.to_owned()
+        });
+    }
     let x = r.left();
     let y = r.top() + 95.;
     heading(ui, pos2(x, y), "Starting stacks", 16., TEXT);
@@ -426,19 +497,22 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
                     parse_card(s).unwrap(),
                 );
             }
-            let returned = hand
-                .streets
-                .iter()
-                .flat_map(|s| &s.actions)
-                .filter(|a| matches!(a.kind, Kind::Return))
-                .map(|a| -a.amount)
-                .sum::<i64>();
+            let mut actions = hand.streets.iter().flat_map(|s| &s.actions);
+            let mut returns = actions.clone().filter(|a| matches!(a.kind, Kind::Return));
+            let returned = returns.clone().map(|a| -a.amount).sum::<i64>() as f64 / 100.;
+            let credit = if hand.players.len() > 2
+                && let Some(a) = returns.next()
+                && actions.any(|a| a.all_in)
+            {
+                format!("Returned +${returned:.2} to seat {}", a.seat)
+            } else {
+                format!("Returned ${returned:.2}")
+            };
             let receipt = format!(
-                "Recorded  ·  {} dealt  ·  ${:.2} / ${:.2}  ·  Returned ${:.2}",
+                "Recorded  ·  {} dealt  ·  ${:.2} / ${:.2}  ·  {credit}",
                 hand.players.len(),
                 hand.small_blind as f64 / 100.,
                 hand.big_blind as f64 / 100.,
-                returned as f64 / 100.
             );
             fit(
                 ui,
@@ -448,7 +522,7 @@ fn settlement(ctx: &Context, hand: &Hand) -> bool {
                 MUTED,
             );
             readout(ui, rect(p.x, p.y, r.width(), 24.), "recorded pot", || {
-                format!("Hand result. {amounts}")
+                format!("Hand result. {amounts}. {credit}")
             });
             for (i, player) in hand.players.iter().enumerate() {
                 let y = p.y + 151. + i as f32 * 31.;

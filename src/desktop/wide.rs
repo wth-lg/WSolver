@@ -70,7 +70,7 @@ impl Offer {
             "Solver estimate with reports   ·   {} bytes",
             plan.estimate().with_reports_bytes
         );
-        let extra = "The app can use more memory. High memory pressure stops the solve.";
+        let extra = "The app can use more memory. High memory pressure stops the solve. Close apps or try fewer sizes.";
         heading(ui, at(193.) + vec2(18., 0.), &limit, 20., MINT);
         label(ui, at(226.) + vec2(18., 0.), &estimate, 15., TEXT);
         label(ui, at(256.) + vec2(18., 0.), extra, 14., MUTED);
@@ -149,10 +149,7 @@ fn sizes(spot: &wsolver::Spot) -> String {
             .join(" / ");
         streets.push(format!("{name} {bets}"));
     }
-    let text = format!(
-        "Both ranges   ·   {}   ·   No raises",
-        streets.join("   ·   ")
-    );
+    let text = format!("Both seats  ·  {}  ·  No raises", streets.join("  ·  "));
     if text.len() <= 90 {
         text
     } else {

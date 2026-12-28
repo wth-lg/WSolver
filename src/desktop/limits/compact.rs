@@ -2,6 +2,8 @@
 use super::{Compact, EstimateResult, Limits, Report, memory, schedule_name};
 use crate::desktop::paint::*;
 use eframe::egui::*;
+#[cfg(target_os = "macos")]
+use wsolver::postflop::WideStockPlan;
 use wsolver::postflop::{ChanceWork, CompactEstimate, Preflight, sharing::Mode};
 
 pub struct Quote {
@@ -136,7 +138,7 @@ impl Quote {
     ) -> Result<Self, String> {
         let mib = self.current.with_reports_bytes.div_ceil(1 << 20);
         if mib > Limits::COMPACT_MIB as usize
-            && mib <= 6144
+            && mib <= WideStockPlan::MAX_MIB
             && method == Compact::Stock
             && self.current.requested == Mode::Physical
             && tree.spot().flop.is_some()
@@ -198,9 +200,10 @@ fn guidance(q: CompactEstimate) -> String {
     let live = q.live_bytes.div_ceil(1 << 20);
     if solve > max {
         #[cfg(target_os = "macos")]
-        if solve > 6144 {
+        if solve > WideStockPlan::MAX_MIB {
             return format!(
-                "Reports need {solve} MiB, above the 6144 MiB wide limit. Remove sizes or narrow the ranges."
+                "Reports need {solve} MiB, above the {} MiB wide limit. Remove sizes or narrow the ranges.",
+                WideStockPlan::MAX_MIB
             );
         } else {
             return format!(
@@ -327,7 +330,8 @@ impl Quote {
         #[cfg(target_os = "macos")]
         if self.wide.is_some() && !selected {
             message = format!(
-                "Above the ordinary limit. Review a one-time {} MiB solve with reports, or reduce the sizes.",
+                "Training alone needs {} MiB. Review a one-time allowance of {} MiB with reports.",
+                q.training_bytes.div_ceil(1 << 20),
                 q.with_reports_bytes.div_ceil(1 << 20)
             );
         }
