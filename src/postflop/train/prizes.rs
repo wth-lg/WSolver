@@ -46,7 +46,7 @@ pub struct Outcome {
     pub baseline: [f64; 2],
     pub layout: Layout,
     /// All opening decisions in layout.tree().decisions() order. Combos
-    /// follow layout.ranges()[player], actions follow the decision columns.
+    /// follow `layout.ranges()[player]`, actions follow the decision columns.
     /// Weight, own reach and strategies use Compact's usual f32 conventions.
     /// Only the EV fields are scaled. Use [Self::action_ev] for prize units.
     pub scaled_nodes: Vec<NodeReport>,
