@@ -1,0 +1,165 @@
+use super::*;
+
+impl Report {
+    pub(super) fn show(&mut self, ui: &Ui, r: Rect, gap: f32, price: Price) {
+        let total = self.chart.rows.len();
+        let top = r.with_max_y(r.top() + (r.height() * 0.35).min(252.));
+        panel(ui, top);
+        let a = top.shrink(20.);
+        let (x, y) = (a.left(), a.top());
+        heading(ui, pos2(x, y + 13.), "Omaha  ·  River call", 20., TEXT);
+        if total > 1 {
+            right(
+                ui,
+                pos2(a.right() - 209., y + 13.),
+                format!("{} of {total}", self.selected + 1),
+                14.,
+                MUTED,
+            );
+            if button(
+                ui,
+                rect(a.right() - 196., y - 3., 100., 32.),
+                "Previous",
+                None,
+            ) {
+                self.selected = (self.selected + total - 1) % total;
+            }
+            if button(
+                ui,
+                rect(a.right() - 86., y - 3., 86., 32.),
+                "Next hand",
+                None,
+            ) {
+                self.selected = (self.selected + 1) % total;
+            }
+        }
+        let row = &self.chart.rows[self.selected];
+        let board = self.chart.board;
+        let cards = row.hand.cards;
+        let step = ((a.width() - 40.) / 9.).min((a.height() - 70.) * 0.73);
+        let h = (step - 6.) * 1.38;
+        let draw = |x: f32, title: &str, group: &[u8]| {
+            label(ui, pos2(x, y + 56.), title, 14., MUTED);
+            for (i, &c) in group.iter().enumerate() {
+                card(ui, rect(x + i as f32 * step, y + 74., step - 6., h), c);
+            }
+        };
+        draw(x, "Board", &board);
+        draw(a.right() - 4. * step + 6., "Your hand", &cards);
+        readout(ui, top, "Omaha cards", || {
+            format!(
+                "Board {}. Your hand {}. Hand {} of {total}.",
+                card_names(&board),
+                card_names(&cards),
+                self.selected + 1
+            )
+        });
+
+        let body = r.with_min_y(top.bottom() + gap);
+        panel(ui, body);
+        let b = body.shrink(24.);
+        let Some(o) = row.outcome else {
+            heading(
+                ui,
+                b.min + vec2(0., 14.),
+                "No compatible opponent",
+                22.,
+                GOLD,
+            );
+            let note = "These cards block every hand in the betting range. Choose another hand or edit the ranges.";
+            paragraph(ui, b.with_min_y(b.top() + 48.), note, MUTED);
+            readout(ui, b, "blocked", || note.into());
+            return;
+        };
+        let gain = price.value(o);
+        let near = gain.abs() <= 1e-12 * price.pot_if_called();
+        let (text, tone) = if near {
+            ("Break-even".to_owned(), GOLD)
+        } else {
+            (
+                format!(
+                    "{}{} chips",
+                    if gain > 0. { "+" } else { "−" },
+                    amount(gain.abs())
+                ),
+                if gain > 0. { MINT } else { CORAL },
+            )
+        };
+        let shares = [
+            ("Call vs fold", text, tone),
+            ("Your share", format!("{:.2}%", o.equity() * 100.), TEXT),
+            (
+                "You need",
+                format!("{:.2}%", price.break_even() * 100.),
+                GOLD,
+            ),
+        ];
+        for ((name, value, color), offset) in shares.iter().zip([0., 0.42, 0.74]) {
+            let x = b.left() + b.width() * offset;
+            label(ui, pos2(x, b.top() + 8.), name, 15., MUTED);
+            heading(
+                ui,
+                pos2(x, b.top() + 46.),
+                value,
+                if value.len() > 15 { 22. } else { 29. },
+                *color,
+            );
+        }
+        let why = if near {
+            "A call earns about the same as a fold here."
+        } else if gain < 0. {
+            "Folding saves chips on average against these hands."
+        } else if o.win < price.break_even() {
+            "Ties make the difference. Half the pot on a tie puts a call ahead."
+        } else {
+            "Your share beats the price. Calling earns more on average."
+        };
+        paragraph(ui, b.with_min_y(b.top() + 78.), why, TEXT);
+        let y = b.top() + b.height() * 0.41;
+        let mut x = b.left();
+        let mut summary = String::new();
+        for (i, (label_, fraction, color)) in [
+            ("Win", o.win, MINT),
+            ("Tie", o.tie, GOLD),
+            ("Lose", o.loss, BLUE),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let w = b.width() * fraction as f32;
+            ui.painter().rect_filled(rect(x, y, w, 12.), 0, color);
+            x += w;
+            let s = format!("{label_}  {:.2}%", 100. * fraction);
+            label(
+                ui,
+                pos2(b.left() + b.width() * i as f32 / 3., y + 41.),
+                &s,
+                16.,
+                color,
+            );
+            summary.push_str(&format!("{s}. "));
+        }
+        let note = format!(
+            "Call {} to contest {} chips. A tie returns half the pot. Folding costs nothing more.",
+            amount(price.pot_if_called() * price.break_even()),
+            amount(price.pot_if_called())
+        );
+        paragraph(ui, b.with_min_y(y + 81.), &note, TEXT);
+        let terms = "Both seats cover the bet. No rake. This compares calling with folding only.";
+        paragraph(ui, b.with_min_y(b.bottom() - 36.), terms, MUTED);
+        readout(ui, b, "call outcome", || {
+            format!(
+                "Call versus fold {}. Your share {}. You need {}. {why} {summary}{note} {terms}",
+                shares[0].1, shares[1].1, shares[2].1
+            )
+        });
+    }
+}
+
+fn amount(v: f64) -> String {
+    if !(0.005..1e7).contains(&v) {
+        format!("{v:.2e}")
+    } else {
+        format!("{v:.2}")
+    }
+}

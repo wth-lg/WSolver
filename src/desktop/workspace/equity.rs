@@ -1,4 +1,5 @@
 //! Equity owns its draft. Study is only read on entry or an explicit copy.
+mod call;
 mod report;
 mod table;
 
@@ -32,10 +33,12 @@ enum Game {
     Postflop,
     Preflop,
     Omaha,
+    Call,
 }
 
 enum Answer {
     Pair(Box<Report>),
+    Call(call::Report),
     Multiway(table::Summary),
     ExactLimit(u128),
     Cancelled,
@@ -64,7 +67,8 @@ impl Job {
 }
 
 pub struct Calculator {
-    drafts: [Setup; 3],
+    drafts: [Setup; 4],
+    wager: String,
     table: table::Draft,
     sampling: table::Sampling,
     mode: Mode,
@@ -76,6 +80,7 @@ pub struct Calculator {
 
 fn example(mode: Game) -> Setup {
     let (board, oop, ip) = match mode {
+        Game::Call => return call::example(),
         Game::Preflop => ("", "AsAh", "KdKc"),
         Game::Omaha => (
             "Ah 7h 2c",
@@ -99,7 +104,13 @@ fn example(mode: Game) -> Setup {
 impl Calculator {
     pub fn new(study: &Setup) -> Self {
         Self {
-            drafts: [study.clone(), example(Game::Preflop), example(Game::Omaha)],
+            drafts: [
+                study.clone(),
+                example(Game::Preflop),
+                example(Game::Omaha),
+                call::example(),
+            ],
+            wager: "100".into(),
             table: table::Draft::preflop(),
             sampling: table::Sampling::default(),
             mode: Mode::Pair(Game::Postflop),
@@ -170,10 +181,11 @@ impl Calculator {
         let board = setup.board.clone();
         let oop = setup.oop.clone();
         let ip = setup.ip.clone();
-        Ok(Job::start(ctx, move |_| {
+        Ok(Job::start(ctx, move |stop| {
             let options = Options::default();
             let ranges = [oop.as_str(), ip.as_str()];
             let report = match game {
+                Game::Call => return call::calculate(&board, ranges, stop),
                 Game::Preflop => {
                     equity::preflop::calculate(ranges, options.threads).map(Report::preflop)
                 }
@@ -211,8 +223,18 @@ impl Calculator {
             ui.push_id("multiway", |ui| self.multiway(ui, setup, main));
             return;
         };
-        ui.push_id(("equity setup", self.mode), |ui| self.form(ui, setup, game));
+        ui.push_id(("equity setup", self.mode), |ui| {
+            if game == Game::Call {
+                self.call_form(ui, setup);
+            } else {
+                self.form(ui, setup, game);
+            }
+        });
         self.poll(ui.ctx());
+        if game == Game::Call {
+            self.call_result(ui, main, gap);
+            return;
+        }
         if let Some(Ok(Answer::Pair(report))) = &mut self.result {
             report.show(ui, main, gap);
             return;
@@ -273,6 +295,9 @@ impl Calculator {
         match self.mode {
             Mode::Pair(game) => {
                 if button(ui, rect(r.right() - 84., y, 84., 30.), "Example", None) {
+                    if game == Game::Call {
+                        self.wager = "100".into();
+                    }
                     self.drafts[game as usize] = example(game);
                     self.invalidate(true);
                 }
@@ -288,7 +313,8 @@ impl Calculator {
         .into_iter()
         .enumerate()
         {
-            let active = self.mode == mode;
+            let active = self.mode == mode
+                || (mode == Mode::Pair(Game::Omaha) && self.mode == Mode::Pair(Game::Call));
             if button(
                 ui,
                 rect(
@@ -306,9 +332,17 @@ impl Calculator {
                 ui.ctx().request_discard("Changed equity mode");
             }
         }
+        if matches!(self.mode, Mode::Pair(Game::Omaha | Game::Call)) {
+            self.omaha_modes(ui, r);
+        }
     }
 
     fn form(&mut self, ui: &mut Ui, r: Rect, game: Game) {
+        let r = if game == Game::Omaha {
+            r.with_min_y(r.top() + 40.)
+        } else {
+            r
+        };
         let x = r.left();
         let y = r.top();
         let w = r.width();
