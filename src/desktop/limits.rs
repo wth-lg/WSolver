@@ -26,7 +26,7 @@ pub(super) enum Report {
 type EstimateResult = Result<Report, String>;
 
 fn estimate(input: Setup, previous: Option<usize>, cancel: &AtomicBool) -> EstimateResult {
-    let tree = input.tree()?;
+    let tree = input.study_tree()?;
     if let Some(method) = input.limits.compact {
         tree.decision(&input.line)
             .map_err(|_| super::model::LINE_UNAVAILABLE)?;
@@ -297,9 +297,6 @@ impl Draft {
             &[(false, "Native"), (true, "Compact solver")],
         );
         let compact = self.compact;
-        if !compact {
-            self.threads = None;
-        }
         if let Some(threads) = self.threads {
             heading(
                 ui,
@@ -331,10 +328,16 @@ impl Draft {
                 MUTED,
             );
         }
+        let ceiling = Limits::memory_ceiling(compact);
+        let memory = format!("Memory  ·  1–{ceiling} MiB");
+        let memory_id = ui.make_persistent_id(memory.as_str());
+        if changed && self.memory.trim().parse::<u32>().is_ok_and(|m| m > ceiling) {
+            ui.memory_mut(|m| m.request_focus(memory_id));
+        }
         for (i, (title, value)) in [
             ("Iterations  ·  1–100,000", &mut self.iterations),
             ("Time  ·  1–60 seconds", &mut self.seconds),
-            ("Memory  ·  1–1,536 MiB", &mut self.memory),
+            (memory.as_str(), &mut self.memory),
         ]
         .into_iter()
         .enumerate()
@@ -346,6 +349,12 @@ impl Draft {
                 value,
                 false,
             );
+            if value.len() <= fields::INLINE_BYTES {
+                ui.ctx()
+                    .accesskit_node_builder(ui.make_persistent_id(title), |node| {
+                        node.set_label(title);
+                    });
+            }
         }
         label(
             ui,
@@ -541,6 +550,14 @@ impl Draft {
                 },
                 bold(14.),
                 MUTED,
+            );
+        }
+        if let Err(error) = limits {
+            readout(
+                ui,
+                inner.with_max_x(calculate.left() - 12.),
+                "limit error",
+                || error.clone(),
             );
         }
         if self.compact {

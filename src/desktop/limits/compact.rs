@@ -1,5 +1,5 @@
 //! Quote both Study routes from one bounded layout. Only the numbers leave the worker.
-use super::{Compact, EstimateResult, Report, memory, schedule_name};
+use super::{Compact, EstimateResult, Limits, Report, memory, schedule_name};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::postflop::{ChanceWork, CompactEstimate, Preflight, sharing::Mode};
@@ -109,22 +109,37 @@ fn charge(ui: &Ui, r: Rect, name: &str, bytes: usize, fits: bool) {
         TEXT,
     );
     label(ui, p + vec2(0., 68.), format!("{bytes} bytes"), 14., MUTED);
+    readout(ui, r, name, || format!("{name}. {bytes} bytes. {status}."));
 }
 
 fn guidance(q: CompactEstimate) -> String {
-    if !q.fits_with_reports() {
-        let need = q.with_reports_bytes.div_ceil(1 << 20);
-        if need > 1536 {
-            return "Both exceed the largest limit. Try narrower ranges or fewer bet and raise sizes.".into();
-        }
+    let max = Limits::COMPACT_MIB as usize;
+    let solve = q.with_reports_bytes.div_ceil(1 << 20);
+    let live = q.live_bytes.div_ceil(1 << 20);
+    if solve > max {
         return format!(
-            "Try {need} MiB for Solve spot or Run guarded, or use narrower ranges and fewer sizes."
+            "Both exceed the {max} MiB maximum. Narrow the ranges or remove bet or raise sizes."
+        );
+    }
+    if live > max {
+        let step = if q.fits_with_reports() {
+            "Use Solve spot or Run guarded.".into()
+        } else {
+            format!("Set Memory to {solve} MiB for Solve spot or Run guarded.")
+        };
+        return format!("Start live exceeds the {max} MiB maximum. {step}");
+    }
+    if !q.fits_with_reports() {
+        return format!(
+            "Set Memory to at least {solve} MiB for Solve spot or Run guarded, or {live} MiB for Start live."
         );
     }
     if !q.fits_live() {
-        return "Solve spot and Run guarded fit. Start live needs room for another result.".into();
+        return format!(
+            "Solve spot and Run guarded fit. Set Memory to at least {live} MiB for Start live."
+        );
     }
-    "Run guarded uses the Solve spot budget with reports. Start live keeps an extra result.".into()
+    "Solve spot and Run guarded include reports. Start live keeps an extra result.".into()
 }
 
 fn work(ui: &Ui, p: Pos2, q: &CompactEstimate) {
@@ -194,7 +209,7 @@ impl Quote {
         charge(
             ui,
             rect(r.left(), r.top() + 80., 352., 114.),
-            "Solve spot",
+            "Solve spot / Run guarded",
             q.with_reports_bytes,
             q.fits_with_reports(),
         );
@@ -205,12 +220,17 @@ impl Quote {
             q.live_bytes,
             q.fits_live(),
         );
+        let advice = rect(r.left(), r.top() + 209., 720., 40.);
+        let message = guidance(q);
         paragraph(
             ui,
-            rect(r.left(), r.top() + 209., 720., 40.),
-            guidance(q),
+            advice,
+            &message,
             if q.fits_live() { MUTED } else { GOLD },
         );
+        readout(ui, advice, "memory guidance", || {
+            format!("Solver budget {} MiB. {message}", q.limit_bytes >> 20)
+        });
         work(ui, at(0., 259.), &q);
         let row = rect(r.left(), r.top() + 341., 720., 82.);
         ui.painter().rect_filled(row, 10, WELL);
@@ -276,18 +296,19 @@ impl Quote {
             };
             label(ui, at(16., 397.), detail, 14., MUTED);
         }
-        paragraph(
-            ui,
-            rect(r.left(), r.top() + 444., 720., 45.),
-            if self.trial {
-                "Local M3 Max test  ·  With the same split count, fewer threads can spend less time coordinating.\nSome runs were slower. The app can use more memory than this solver budget."
-            } else if matches!(q.chance, ChanceWork::Runouts { .. }) {
-                "The app can use more memory than this solver budget. More splits may help or hurt speed."
-            } else {
-                "The app can use more memory than this solver budget. What if? locks can change the estimate."
-            },
-            MUTED,
+        let note = if self.trial {
+            "Local M3 Max test · Fewer threads sometimes helped at the same split count. Some runs were slower."
+        } else if matches!(q.chance, ChanceWork::Runouts { .. }) {
+            "More splits may help or hurt speed."
+        } else {
+            "What if? locks can change the estimate."
+        };
+        let area = rect(r.left(), r.top() + 444., 720., 45.);
+        let text = format!(
+            "This budget covers solver data. The app, allocator and system can need more memory.\n{note}"
         );
+        paragraph(ui, area, &text, MUTED);
+        readout(ui, area, "solver budget", || text.clone());
         if let Some(n) = threads {
             heading(
                 ui,
