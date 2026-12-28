@@ -1,4 +1,4 @@
-use super::{Limits, Payoffs, Plan, Report};
+use super::{Grouped, Groups, Limits, Payoffs, Plan, Report};
 use crate::table::train::{PrizeOptions, prizes::Prizes, streets::Entry};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -53,6 +53,33 @@ impl Plan<'_> {
         options: PrizeOptions,
         cancel: &AtomicBool,
     ) -> Result<Option<PrizeReport>, String> {
+        self.prizes(payouts, options, None, cancel)
+    }
+
+    /// Single-table [Self::solve_prizes] with the grouping and numerical
+    /// caveats of [Self::solve_grouped]. The budget includes the full input
+    /// order map for [PrizeReport::net]. Multiplayer convergence is not guaranteed.
+    pub fn solve_prizes_grouped(
+        &self,
+        payouts: &[f64],
+        options: PrizeOptions,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Grouped<PrizeReport>>, String> {
+        let mut groups = Groups::default();
+        let result = self.prizes(payouts, options, Some(&mut groups), cancel)?;
+        Ok(result.map(|report| Grouped {
+            stats: groups.stats,
+            report,
+        }))
+    }
+
+    fn prizes(
+        &self,
+        payouts: &[f64],
+        options: PrizeOptions,
+        mut groups: Option<&mut Groups>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<PrizeReport>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -80,7 +107,8 @@ impl Plan<'_> {
         let bytes = (count + indexes) * size_of::<u32>() as u128
             + self.net.len() as u128 * size_of::<f64>() as u128
             + 16 * 1024;
-        let Some(schedule) = self.prepare(limits, work, bytes, cancel)? else {
+        let Some(schedule) = self.prepare(limits, work, bytes, groups.as_deref_mut(), cancel)?
+        else {
             return Ok(None);
         };
 
@@ -89,6 +117,7 @@ impl Plan<'_> {
         };
         let payoffs = Payoffs {
             plan: self,
+            groups: groups.as_deref(),
             prizes: &values,
             unit,
         };
