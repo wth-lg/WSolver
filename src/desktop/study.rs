@@ -4,6 +4,7 @@ mod compare;
 mod deal;
 mod ev_map;
 mod explain;
+mod frequencies;
 mod grid;
 mod lock;
 mod path;
@@ -177,26 +178,25 @@ impl Session {
             if focused {
                 space::board(ui, r.with_min_y(r.top() + 122.), &self.study.board);
             }
-            paragraph(
-                ui,
-                r.with_min_y(r.center().y),
-                if node.line_probability == 0. {
-                    "No live combos reach this decision. Choose an earlier step."
-                } else {
-                    "No action EVs are available here. Check the range weights or choose an earlier step."
-                },
-                MUTED,
-            );
+            let message = if node.line_probability == 0. {
+                "No live combos reach this decision. Choose an earlier step."
+            } else {
+                "No action EVs are available here. Check the range weights or choose an earlier step."
+            };
+            let area = r.with_min_y(r.center().y);
+            paragraph(ui, area, message, MUTED);
+            readout(ui, area, "empty decision", || message.into());
             return;
         }
-        let (top, bottom) = if focused {
-            (112., 68.)
+        let top = if focused {
+            112.
         } else if node.actions.len() > 3 {
-            (176., 92.)
+            176.
         } else {
-            (126., 68.)
+            126.
         };
-        let matrix = r.with_min_y(r.top() + top).with_max_y(r.bottom() - bottom);
+        let bottom = frequencies::legend(ui, r, node);
+        let matrix = r.with_min_y(r.top() + top).with_max_y(bottom);
         let before = self.selected;
         if !reporting
             && node.actions.len() > 1
@@ -209,7 +209,7 @@ impl Session {
         {
             self.ev_map = Some(ev_map::Map::new(self.selected));
         }
-        let hands = &self.chooser.controls(ui);
+        let hands = &mut self.chooser.controls(ui);
         table::controls(
             hands,
             matrix,
@@ -224,12 +224,6 @@ impl Session {
         {
             self.selected = index;
         }
-        legend(
-            ui,
-            r.with_min_y(matrix.bottom() + if focused { 3. } else { 14. }),
-            node,
-            focused,
-        );
         if reporting {
             heading(
                 ui,
@@ -333,56 +327,7 @@ fn reach(weight: impl Into<f64>) -> String {
     }
 }
 
-fn legend(ui: &Ui, r: Rect, node: &Decision, focused: bool) {
-    if node.missing_ev > 0. {
-        let missing = if node.missing_ev > 0.999 {
-            ">99.9%".into()
-        } else {
-            reach(node.missing_ev)
-        };
-        label(
-            ui,
-            r.left_top() + vec2(0., 12.),
-            format!("Mix hidden · {missing} of deals lack EVs and are skipped"),
-            13.,
-            GOLD,
-        );
-    } else {
-        action_mix(ui, r, node, focused);
-    }
-    let narrow = r.width() < 510.;
-    let line = ui.painter().text(
-        r.right_bottom()
-            - if narrow {
-                vec2(0., 21.)
-            } else {
-                vec2(131., 12.)
-            },
-        Align2::RIGHT_CENTER,
-        format!("Line  {}", reach(node.line_probability)),
-        FontId::proportional(13.),
-        MUTED,
-    );
-    ui.interact(line, ui.make_persistent_id("line probability"), Sense::hover())
-        .on_hover_ui(|ui| {
-            ui.label("Chance of reaching this decision from the street start, including both players’ actions and card conflicts.");
-            ui.label(format!("Opponent’s own reach before card removal  {}", reach(node.opponent_reach)));
-        });
-    let count = node.hands.len();
-    right(
-        ui,
-        r.right_bottom() - vec2(0., if narrow { 5. } else { 12. }),
-        if count == 1 {
-            "1 live combo".into()
-        } else {
-            format!("{count} live combos")
-        },
-        13.,
-        MUTED,
-    );
-}
-
-// Lay out the action buttons and their legend in matching rows, in native order.
+// Keep the branch buttons in native order.
 fn action_slot(r: Rect, i: usize, count: usize, height: f32, gap: f32, focused: bool) -> Rect {
     let first = if !focused && count > 3 {
         count.div_ceil(2)
@@ -403,81 +348,8 @@ fn action_slot(r: Rect, i: usize, count: usize, height: f32, gap: f32, focused: 
     )
 }
 
-fn action_mix(ui: &Ui, r: Rect, node: &Decision, focused: bool) {
-    for (i, f) in node.mix.iter().enumerate() {
-        let (name, col) = action(&node.actions[i], i);
-        let area = action_slot(
-            r,
-            i,
-            node.mix.len(),
-            if focused { 32. } else { 24. },
-            0.,
-            focused,
-        );
-        ui.interact(
-            area,
-            ui.make_persistent_id(("range frequency", i)),
-            Sense::hover(),
-        )
-        .on_hover_text(format!(
-            "How often the whole range plays {name} at this decision"
-        ));
-        if focused {
-            ui.painter().rect_filled(area, 6, WELL);
-            let center = area.center_top();
-            ui.painter().text(
-                center + vec2(0., 8.),
-                Align2::CENTER_CENTER,
-                &name,
-                fit(ui, &name, 14., area.width() - 6.),
-                col,
-            );
-            ui.painter().text(
-                center + vec2(0., 24.),
-                Align2::CENTER_CENTER,
-                reach(*f),
-                bold(13.),
-                TEXT,
-            );
-            continue;
-        }
-        let x = area.left();
-        let y = area.center().y;
-        let w = area.width();
-        if node.mix.len() > 3 {
-            ui.painter()
-                .rect_filled(area.shrink2(vec2(0., 1.)), 5, WELL);
-            let share = reach(*f);
-            let bounds = ui.painter().text(
-                area.right_center() - vec2(5., 0.),
-                Align2::RIGHT_CENTER,
-                share,
-                bold(13.),
-                TEXT,
-            );
-            ui.painter().text(
-                area.left_center() + vec2(5., 0.),
-                Align2::LEFT_CENTER,
-                &name,
-                fit(ui, &name, 14., bounds.left() - x - 9.),
-                col,
-            );
-            continue;
-        }
-        ui.painter().rect_filled(rect(x, y - 5., 10., 10.), 3, col);
-        let text = format!("{name}  {}", reach(*f));
-        ui.painter().text(
-            pos2(x + 16., y),
-            Align2::LEFT_CENTER,
-            &text,
-            fit(ui, &text, if w < 136. { 12. } else { 14. }, w - 12.),
-            TEXT,
-        );
-    }
-}
-
 fn details(
-    ui: &Ui,
+    ui: &mut Ui,
     r: Rect,
     node: &Decision,
     selected: &mut usize,
@@ -536,39 +408,45 @@ fn details(
     } else {
         90.
     };
-    right(
-        ui,
-        pos2(r.right(), y + 47. + h * 0.34),
-        format!("{} live", group.len()),
-        14.,
-        MUTED,
-    );
     let w = h * 0.71;
     for (i, c) in hand.cards.iter().enumerate() {
         card(ui, rect(x + i as f32 * (w + 8.), y + 47., w, h), *c);
     }
     let meta = x + 2. * w + 26.;
-    heading(ui, pos2(meta, y + 47. + h * 0.34), class(cell), 28., TEXT);
-    let share = ui.painter().text(
-        pos2(meta, y + 47. + h * 0.72),
+    let mid = y + 47. + h * 0.5;
+    heading(ui, pos2(meta, y + 55.), "Selected hand", 14., MINT);
+    heading(ui, pos2(meta, mid), class(cell), 22., TEXT);
+    right(
+        ui,
+        pos2(r.right(), mid),
+        format!("{} live", group.len()),
+        13.,
+        MUTED,
+    );
+    let share = grid::percent(hand.deal_share);
+    let area = ui.painter().text(
+        pos2(meta, y + 47. + h - 8.),
         Align2::LEFT_CENTER,
-        format!("Deal share  {}", grid::percent(hand.deal_share)),
+        format!("Deal share  {share}"),
         FontId::proportional(13.),
         MUTED,
     );
-    ui.interact(share, ui.make_persistent_id("deal share"), Sense::hover())
-        .on_hover_ui(|ui| {
-            ui.label("Chance of holding these two cards at this decision. It includes both ranges, prior actions and which opposing cards are still possible.");
-            ui.label(format!("This hand’s own reach before card removal  {}", reach(hand.weight)));
-        });
+    frequencies::describe(
+        ui,
+        area,
+        "deal share",
+        format!(
+            "Deal share {share}. Chance of holding these two cards at this decision, including both ranges, prior actions and card conflicts. This hand’s own reach before card removal  {}",
+            reach(hand.weight)
+        ),
+    );
     let table_top = top + group.len().div_ceil(3) as f32 * row + 20.;
     let note = r.with_min_y(r.bottom() - if compact { 106. } else { 128. });
-    action_table(
+    let space = frequencies::hand_table(
         ui,
         r.with_min_y(table_top).with_max_y(note.top() - 8.),
         node,
         hand,
-        |frequency, ev| (reach(frequency), ev_text(ev)),
     );
     ui.painter().rect_filled(note, 10, WELL);
     heading(
@@ -584,9 +462,6 @@ fn details(
         lesson.map_or("Pick a hand, then try Practice. A mix is harder to predict. EV is the average payoff in bb.", |l| l.focus),
         MUTED,
     );
-    let space = r
-        .with_min_y(table_top + 36. + node.actions.len() as f32 * 43.)
-        .with_max_y(note.top() - 8.);
     (note, space)
 }
 
