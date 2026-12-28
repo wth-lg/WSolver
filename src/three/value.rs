@@ -262,7 +262,7 @@ impl Pass<'_, '_> {
                 }
                 self.own = own;
                 if let Some(update) = &mut self.update {
-                    let start = d.rows(&self.profile.game, river).start + self.hand * row.len();
+                    let start = d.column as usize + d.board_column(&self.profile.game, river);
                     update.record(start, own, row, &actions[..row.len()], value.policy)?;
                 }
             }
@@ -344,11 +344,12 @@ impl Workspace {
         profile: &Profile,
         seat: usize,
         cancel: &AtomicBool,
-        mut update: Option<&mut Update<'_>>,
+        mut update: Option<Update<'_>>,
     ) -> Result<Values, String> {
         let g = &profile.game;
         let mut value = Values::default();
         for hand in 0..g.hands[seat].len() {
+            let mut part = update.as_mut().map(|u| u.take(1));
             let mut pass = Pass {
                 profile,
                 ranks: &self.ranks,
@@ -356,7 +357,7 @@ impl Workspace {
                 seat,
                 hand,
                 own: 1.,
-                update: update.as_deref_mut(),
+                update: part.as_mut(),
             };
             let n = pass.deals(&self.reach, &mut self.scratch)?;
             if n == 0 && pass.update.is_none() {
