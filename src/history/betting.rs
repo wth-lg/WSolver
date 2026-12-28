@@ -39,9 +39,35 @@ pub(super) struct Raise {
     pub by: Option<u32>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum AllIns {
+    TwoDealt,
+    HeadsUpStreet,
+}
+
+impl AllIns {
+    // Decide once, before any folds on this street. A called all-in on an
+    // earlier street leaves only a runout, even if two seats are still live.
+    fn allowed(self, players: &[Player]) -> bool {
+        if players.len() == 2 {
+            return true;
+        }
+        if matches!(self, Self::TwoDealt) {
+            return false;
+        }
+        let mut live = players.iter().filter(|p| p.folded_on.is_none());
+        matches!((live.next(), live.next(), live.next()), (Some(a), Some(b), None)
+            if a.invested == b.invested && a.invested < a.stack && b.invested < b.stack)
+    }
+}
+
 impl Hand {
     /// Start with the validated stakes and fresh, seat-sorted players from the reader.
     pub(super) fn play(&mut self, source: &mut impl Source) -> Parsed<()> {
+        self.play_with(source, AllIns::TwoDealt)
+    }
+
+    pub(super) fn play_with(&mut self, source: &mut impl Source, all_ins: AllIns) -> Parsed<()> {
         let mut board = Vec::new();
         let button = self
             .players
@@ -61,6 +87,7 @@ impl Hand {
                 pot_end: self.total_pot,
             };
             let mut round = Round {
+                allow_all_in: all_ins.allowed(&self.players),
                 players: &mut self.players,
                 paid: [0; 10],
                 cursor: button,
@@ -149,6 +176,7 @@ impl Hand {
 }
 
 struct Round<'a> {
+    allow_all_in: bool,
     players: &'a mut [Player],
     paid: [i64; 10],
     cursor: usize,
@@ -215,7 +243,7 @@ impl Round<'_> {
         if marked == Some(true) && !all_in {
             return Err("all-in marker requires exact stack exhaustion");
         }
-        if all_in && self.players.len() != 2 {
+        if all_in && !self.allow_all_in {
             return Err("multiway all-ins and side pots are unsupported");
         }
         let player = &mut self.players[self.cursor];
