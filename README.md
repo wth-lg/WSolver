@@ -18,24 +18,27 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 [Check what gets saved](docs/local-tools.md#save-practice-history)
 before confirming. Range scores stay in memory.
 
-This guide covers 0.20.0. For earlier versions, use the guide in the ZIP.
+This guide covers 0.21.0. For earlier versions, use the guide in the ZIP.
 
 ## Mac quick start
 
 1. On **Home**, keep **Catch a bluff** and choose **Start lesson → Price the call**.
    With 20 big blinds (bb) in the pot, calling costs 10 bb and makes
    a 30 bb pot. You need 10 ÷ 30 to break even. Choose **1 in 3**.
-2. Choose **How to read Study → Solve in Study**. Look for **Call 10**.
-   The model calls about half the time with queens. Compare that frequency
-   with the one-in-three chance of winning needed to break even.
-   To see why always calling can backfire, [preview a change](docs/local-tools.md#try-a-different-move)
-   before Practice.
-3. Try **Practice → Call 10 → Review this answer** to compare calling
-   and folding. Press **Esc**, then **History → Progress** to
-   [track your results](docs/local-tools.md#read-practice-progress).
+2. Choose **How to read Study → Solve in Study**, then **Practice**.
+   The setup and both ranges disappear. You get a fresh hand at the
+   same decision. Press **1** to fold or **2** to call.
+3. Press **R** to [review your answer](docs/local-tools.md#review-this-answer).
+   The model calls about half the time with queens. That frequency differs
+   from the one-in-three chance of winning needed to break even.
+   Press **Esc** to return to your answer. Open **History → Progress**
+   separately to [track your results](docs/local-tools.md#read-practice-progress).
+4. Choose **Done → Study** to return to the same line. In a narrow window, choose
+   **Show setup** to see the ranges. Try a [strategy change](docs/local-tools.md#try-a-different-move).
 
-[Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard)
-or [review a Practice answer](docs/local-tools.md#review-this-answer).
+[Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
+Study’s table and the Practice question expose cards, price and available
+moves to Mac accessibility tools. Practice adds feedback after you answer.
 
 On a fresh launch, **Open example** shows a different solved river.
 Choose **Home** under the WSolver name for [New solve or Open saved work](docs/local-tools.md#local-tools).
@@ -62,18 +65,23 @@ diamonds and green clubs this session.
   the chance of the ace of clubs change after a bet and a call?
 - Which turn bet can you drop? In **Tools → Solver lab → Compare sizes**,
   try [Simplify sizes](docs/local-tools.md#simplify-sizes) from both seats.
+  To remove just one raise, use [Edit lines](docs/local-tools.md#edit-lines).
 - In **Tools → Push / fold → Bounties**, try the
   [KO example](docs/local-tools.md#call-with-ace-king). Does ace-king call
   against queens?
 - In **Tools → Omaha**, choose [Try Omaha](docs/local-tools.md#try-omaha).
   Can you make a flush with four spades on the board? Then [compare chips
-  and prizes](docs/local-tools.md#call-for-chips-or-prizes) on a tournament river.
+  and prizes](docs/local-tools.md#call-for-chips-or-prizes). In **Prize example**,
+  choose **Check → Bet 20 → Practice this decision**. [Switch to Chips
+  and try a short stack](docs/local-tools.md#practice-an-omaha-decision).
 - [Walk the betting tree](docs/local-tools.md#walk-the-betting-tree) and
   [copy each player’s range](docs/local-tools.md#copy-ranges) after a bet.
 - [Review a rare decision](docs/local-tools.md#review-a-rare-decision)
   where the more frequent action costs over 5 bb.
 - [Call for chips or fold for prizes?](docs/local-tools.md#compare-a-holdem-river-call)
-  Try **Tools → Tournament ICM → Hold’em**.
+  Try **Tools → Tournament ICM → Hold’em** or [bring the queens lesson](docs/local-tools.md#fund-a-study-spot).
+- [Suggest boards](docs/local-tools.md#suggest-boards) in **Library → Flop reports**.
+  [Switch decisions](docs/local-tools.md#browse-flops) without another solve.
 - [Price a knockout](docs/local-tools.md#price-a-knockout) in
   **Tools → Tournament ICM → Bounties**. How much pays out right away?
 - In [Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees),
@@ -103,7 +111,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.20.0, build 24).
+The script builds and verifies `target/WSolver.app` (0.21.0, build 25).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
