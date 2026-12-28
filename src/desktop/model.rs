@@ -109,7 +109,7 @@ impl Default for Limits {
 }
 
 impl Limits {
-    fn sharing(&self) -> Mode {
+    pub(super) fn sharing(&self) -> Mode {
         if self.isomorphism {
             Mode::Suits
         } else {

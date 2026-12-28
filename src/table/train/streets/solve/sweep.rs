@@ -1,3 +1,4 @@
+use super::super::Sum;
 use super::{Flow, Job, Metric, Payoffs, SCALE, Schedule, Seat, Step};
 use crate::table::MAX_SIZES;
 use rayon::prelude::*;
@@ -72,23 +73,6 @@ impl Schedule {
     }
 }
 
-// Compensate for rounding across hidden worlds. A tiny positive regret
-// at a tie can turn a uniform policy into a pure one.
-#[derive(Clone, Copy, Default)]
-struct Sum {
-    total: f64,
-    correction: f64,
-}
-
-impl Sum {
-    fn add(&mut self, value: f64) {
-        let x = value - self.correction;
-        let next = self.total + x;
-        self.correction = (next - self.total) - x;
-        self.total = next;
-    }
-}
-
 impl Job {
     fn visit(
         &mut self,
@@ -100,10 +84,19 @@ impl Job {
         cancel: &AtomicBool,
     ) -> Option<()> {
         let plan = payoffs.plan;
-        let n = plan.scenarios.len();
-        for (f, w) in flow.iter_mut().zip(plan.scenarios) {
+        let n = payoffs.worlds();
+        let init = |f: &mut Flow, p: f64| {
             f.own = 1.;
-            f.mass = w.probability * SCALE;
+            f.mass = p * SCALE;
+        };
+        if let Some(groups) = payoffs.groups {
+            for (f, &(_, p)) in flow.iter_mut().zip(&groups.worlds) {
+                init(f, p);
+            }
+        } else {
+            for (f, w) in flow.iter_mut().zip(plan.scenarios) {
+                init(f, w.probability);
+            }
         }
         let mut gain = Sum::default();
         for &step in steps {
@@ -112,7 +105,7 @@ impl Job {
             }
             match step {
                 Step::Edge { node, slot, action } => {
-                    let (b, index) = plan.branch(node).unwrap();
+                    let (b, index) = payoffs.branch(node);
                     let hero = b.slot / 4 == self.seat;
                     let (parent, rest) = flow[slot * n..].split_at_mut(n);
                     let child = &mut rest[action * n..][..n];
@@ -124,7 +117,8 @@ impl Job {
                 }
                 Step::Leaf { node, slot } => {
                     for (w, f) in flow[slot * n..][..n].iter_mut().enumerate() {
-                        let i = plan.payoff(node, w).unwrap().start + self.seat;
+                        let raw = payoffs.groups.map_or(w, |g| g.worlds[w].0 as usize);
+                        let i = plan.payoff(node, raw).unwrap().start + self.seat;
                         let value = if payoffs.prizes.is_empty() {
                             plan.net[i] as f64
                         } else {
@@ -140,7 +134,7 @@ impl Job {
                     row,
                     cell,
                 } => {
-                    let (b, index) = plan.branch(node).unwrap();
+                    let (b, index) = payoffs.branch(node);
                     let (parent, rest) = flow[slot * n..].split_at_mut(n);
                     let children = &rest[..n * b.width];
                     // Opponent probabilities are already in each child's mass.
