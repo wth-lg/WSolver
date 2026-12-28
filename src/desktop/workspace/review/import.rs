@@ -79,14 +79,22 @@ impl Table {
         let multiple = files.len() > 1;
         let imported = self.source.imported() && source.imported();
         let (preview, list) = if imported || multiple || source == Source::Ohh {
-            let current = (imported && self.source == source)
+            // Replaying an older prefix with the table reader can move notes to another hand.
+            let separate = if imported && self.source != source {
+                Some("English and OHH hands need separate lists. Replace this list or keep it.")
+            } else if imported && self.legacy_ohh {
+                Some(
+                    "This older OHH list accepts two seats only. Keep it or open the incoming hands separately by replacing the list.",
+                )
+            } else {
+                None
+            };
+            let current = (imported && separate.is_none())
                 .then_some((self.text.as_str(), self.hands.as_ref()));
             match Preview::prepare(source, files, current) {
                 Ok((mut preview, list)) => {
-                    if imported && self.source != source {
-                        preview.add = Some(Err(
-                            "English and OHH hands need separate lists. Replace this list or keep it.",
-                        ));
+                    if let Some(reason) = separate {
+                        preview.add = Some(Err(reason));
                     }
                     (Some(preview), list)
                 }

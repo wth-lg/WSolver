@@ -48,7 +48,7 @@ impl Source {
 
     fn records(self, text: &str) -> Vec<Record> {
         match self {
-            Self::Ohh => history::ohh::records(text),
+            Self::Ohh => history::ohh::table_records(text),
             _ => history::replay(text),
         }
     }
@@ -61,6 +61,7 @@ pub(super) enum Transfer {
 
 pub struct Table {
     source: Source,
+    legacy_ohh: bool,
     text: String,
     hands: Arc<[Record]>,
     queue: session::Queue,
@@ -82,6 +83,7 @@ impl Table {
     pub fn new() -> Self {
         let mut table = Self {
             source: Source::Examples,
+            legacy_ohh: false,
             text: String::new(),
             hands: Arc::default(),
             queue: session::Queue::default(),
@@ -112,6 +114,7 @@ impl Table {
         self.preflop = None;
         self.fees = None;
         self.source = source;
+        self.legacy_ohh = false;
         self.text = text;
         self.queue.reset();
         self.hands = records.into();

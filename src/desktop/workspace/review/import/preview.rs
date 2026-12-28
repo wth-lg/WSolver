@@ -83,7 +83,7 @@ impl Preview {
             if let Some(rejection) = &self.rejection {
                 rejection
             } else if self.source == Source::Ohh {
-                "One hand per network, site and game ID. Repeats match the first valid export. Conflicts differ. Adding hands keeps your existing copy."
+                "One hand per network, site and game ID. Repeats match the first valid export. Conflicts differ."
             } else if matches!(self.add, Some(Ok(_))) {
                 "Add keeps the first playable hand per ID, starting with your list. Repeats match its text. Conflicts have the same ID but different text."
             } else {
