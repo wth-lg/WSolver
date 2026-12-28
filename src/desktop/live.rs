@@ -11,7 +11,7 @@ use std::{
 };
 use view::{Action, Draft};
 use worker::Worker;
-use wsolver::navigation::Solved;
+use wsolver::{navigation::Solved, postflop::inspect::Revision};
 
 pub(super) struct Analysis {
     worker: Worker,
@@ -24,12 +24,12 @@ enum Phase {
     Running,
     Pausing,
     Paused,
-    Published(Weak<Solved>, Option<Draft>),
+    Published(Weak<Solved>, Revision, Option<Draft>),
 }
 
 impl Analysis {
     pub fn refine(&mut self, setup: &Setup) {
-        if let Phase::Published(_, draft) = &mut self.phase {
+        if let Phase::Published(_, _, draft) = &mut self.phase {
             *draft = Some(Draft::new(setup, self.worker.progress().unwrap()));
         }
     }
@@ -44,7 +44,7 @@ impl Desk {
 
     pub(super) fn check_live_owner(&mut self) {
         if let Some(Analysis {
-            phase: Phase::Published(owner, _),
+            phase: Phase::Published(owner, ..),
             ..
         }) = &self.live
             && !matches!(&self.state, State::Ready(s) if owner.ptr_eq(&Arc::downgrade(&s.study.solved)))
@@ -107,9 +107,11 @@ impl Desk {
                     live.active = done.active;
                     live.bytes = done.bytes;
                     if let Some(study) = done.study {
-                        live.phase = Phase::Published(Arc::downgrade(&study.solved), None);
+                        let owner = Arc::downgrade(&study.solved);
                         self.state = State::Ready(Box::new(Session::new(study, None)));
-                        if done.closed {
+                        if let Some(revision) = done.revision {
+                            live.phase = Phase::Published(owner, revision, None);
+                        } else {
                             self.release_live();
                         }
                         return false;
@@ -119,7 +121,7 @@ impl Desk {
             }
         }
 
-        if matches!(live.phase, Phase::Published(_, None)) {
+        if matches!(live.phase, Phase::Published(_, _, None)) {
             return false;
         }
         match live.draw(ui, &self.setup) {
@@ -135,7 +137,7 @@ impl Desk {
                 self.advance_live();
             }
             Some(Action::Back) => {
-                if let Phase::Published(_, draft) = &mut live.phase {
+                if let Phase::Published(_, _, draft) = &mut live.phase {
                     *draft = None;
                 }
             }

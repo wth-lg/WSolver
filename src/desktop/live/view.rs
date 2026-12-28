@@ -239,7 +239,7 @@ impl Analysis {
             accent,
         );
         let lower = r.with_min_y(y + 202.);
-        if let Phase::Published(_, Some(draft)) = &mut self.phase {
+        if let Phase::Published(_, _, Some(draft)) = &mut self.phase {
             return draft.draw(ui, lower, setup, sample.unwrap());
         }
         let paused = matches!(self.phase, Phase::Paused);
