@@ -32,6 +32,9 @@ Try wsolver session examples/replay.txt examples/session.json for a ranked, no-r
 Session accepts 1-32 requests, up to 8 threads per solve and max_seconds up to 120 (default 30).
 Keep the requests for the ranges. Only the first replayable copy and first request per choice count.
 Use zero-based hand_index and decision_index from replay, with explicit street-start ranges.
+For Open Hand History use replay FILE.ohh (1.4.9 USD NL Holdem cash, two players,
+full blinds, one board and one pot). Separate wrapped hands with a blank line.
+OHH raises are debits. OHH files are for replay only.
 Replay accepts a subset of English USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
 Headers start with 'PokerStars Hand #' or, for PokerCraft, 'Poker Hand #HD' or 'Poker Hand #RC'.
 PokerCraft allows rake. Jackpot, Bingo, Fortune and Tax must be absent or zero.
@@ -66,13 +69,25 @@ fn run_file<T: DeserializeOwned, U: Serialize>(
     serde_json::to_string(&result).map_err(|e| e.to_string())
 }
 
-fn read_history(path: &str) -> Result<Vec<history::Record>, String> {
+fn history_text(path: &str) -> Result<String, String> {
     let input = read_input(path)?;
     if input.len() > MAX_INPUT_BYTES {
         return Err("history exceeds 1 MiB".into());
     }
-    let text = std::str::from_utf8(&input).map_err(|e| e.to_string())?;
-    Ok(history::replay(text))
+    String::from_utf8(input).map_err(|e| e.utf8_error().to_string())
+}
+
+fn is_ohh(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ohh"))
+}
+
+fn read_history(path: &str) -> Result<Vec<history::Record>, String> {
+    if is_ohh(path) {
+        return Err("Open Hand History files are supported only by replay".into());
+    }
+    Ok(history::replay(&history_text(path)?))
 }
 
 fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
@@ -106,6 +121,10 @@ fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
             "estimate" => run_file(path, estimate),
             "preflop" => run_file(path, preflop),
             "three" => run_file(path, three),
+            "replay" if is_ohh(path) => {
+                serde_json::to_string(&history::ohh::replay(&history_text(path)?))
+                    .map_err(|e| e.to_string())
+            }
             "replay" => serde_json::to_string(&read_history(path)?).map_err(|e| e.to_string()),
             _ => Err(usage()),
         },
