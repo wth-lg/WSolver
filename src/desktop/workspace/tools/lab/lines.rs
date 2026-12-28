@@ -5,7 +5,7 @@ mod view;
 use super::*;
 use crate::desktop::model::Storage;
 use compare::Summary;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 use wsolver::navigation::{Decision, Tree};
 
 struct Game {
@@ -77,7 +77,7 @@ enum Reply {
 pub(super) struct Editor {
     focus_back: bool,
     game: Option<Box<Game>>,
-    copied: Option<Setup>,
+    copied: Option<Arc<Setup>>,
     job: Option<Job<Reply>>,
     result: Option<Box<[Summary; 2]>>,
     error: Option<String>,
@@ -97,20 +97,16 @@ impl Editor {
         }
     }
 
-    fn poll(&mut self, ui: &Ui, study: &Setup) {
-        if let Some(job) = &self.job {
-            if let Some(reply) = job.poll() {
-                self.job = None;
-                match reply {
-                    Ok(Reply::Loaded(game)) => self.game = Some(game),
-                    Ok(Reply::Compared(result)) => self.result = Some(result),
-                    Err(error) => self.error = Some(error),
-                }
-            } else {
-                ui.ctx().request_repaint_after(Duration::from_millis(80));
+    fn poll(&mut self, study: &Setup) {
+        if let Some(reply) = self.job.as_ref().and_then(Job::poll) {
+            self.job = None;
+            match reply {
+                Ok(Reply::Loaded(game)) => self.game = Some(game),
+                Ok(Reply::Compared(result)) => self.result = Some(result),
+                Err(error) => self.error = Some(error),
             }
         }
-        if self.copied.as_ref().is_some_and(|old| old != study) {
+        if self.copied.as_deref().is_some_and(|old| old != study) {
             if let Some(job) = &self.job {
                 job.stop();
             } else {
@@ -141,8 +137,43 @@ impl Editor {
         }
     }
 
+    fn sources(&mut self, form: &Ui, r: Rect, lab: &Lab, study: &Setup) {
+        let p = r.min;
+        let step = (r.width() + 6.) / 3.;
+        let active = self.game.as_ref().map(|g| g.draft.source);
+        let source = |i: usize, name, label| {
+            let slot = rect(p.x + i as f32 * step, p.y + 36., step - 6., 33.);
+            button(form, slot, label, (active == Some(name)).then_some(BLUE))
+        };
+        if source(0, "River demo", "River demo") {
+            self.demo();
+        } else if source(1, "Lab setup", "Lab setup") {
+            self.game = None;
+            self.copied = None;
+            self.start(lab.draft.configured().and_then(|spot| {
+                let method = lab.methods.0[0];
+                let share = lab.share;
+                Job::start(form.ctx().clone(), move |_, _| {
+                    let game = Game::new("Lab setup", Tree::new(spot)?, method, share)?;
+                    Ok(Reply::Loaded(Box::new(game)))
+                })
+            }));
+        } else if source(2, "Study draft", "Use Study") {
+            self.game = None;
+            self.copied = None;
+            let job = study.check_size().and_then(|_| {
+                let setup = Arc::new(study.clone());
+                self.copied = Some(setup.clone());
+                Job::start(form.ctx().clone(), move |_, _| {
+                    Ok(Reply::Loaded(Box::new(Game::study(&setup)?)))
+                })
+            });
+            self.start(job);
+        }
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, lab: &Lab, study: &Setup) -> bool {
-        self.poll(ui, study);
+        self.poll(study);
         let left = body.with_max_x(body.left() + body.width() * 0.34);
         panel(ui, left);
         let r = left.shrink(16.);
@@ -175,34 +206,7 @@ impl Editor {
         {
             return false;
         }
-        let step = (r.width() + 6.) / 3.;
-        let source = |i: usize| rect(p.x + i as f32 * step, p.y + 36., step - 6., 33.);
-        if button(&form, source(0), "River demo", None) {
-            self.demo();
-        } else if button(&form, source(1), "Lab setup", None) {
-            self.game = None;
-            self.copied = None;
-            self.start(lab.draft.configured().and_then(|spot| {
-                let method = lab.methods.0[0];
-                let share = lab.share;
-                Job::start(ui.ctx().clone(), move |_, _| {
-                    let game = Game::new("Lab setup", Tree::new(spot)?, method, share)?;
-                    Ok(Reply::Loaded(Box::new(game)))
-                })
-            }));
-        } else if button(&form, source(2), "Use Study", None) {
-            self.game = None;
-            self.copied = None;
-            self.start(study.check_size().and_then(|_| {
-                let setup = study.clone();
-                Job::start(ui.ctx().clone(), move |_, _| {
-                    Ok(Reply::Loaded(Box::new(Game::study(&setup)?)))
-                })
-            }));
-            if self.job.is_some() {
-                self.copied = Some(study.clone());
-            }
-        }
+        self.sources(&form, r, lab, study);
         let run = r.with_min_y(r.bottom() - 42.);
         if let Some(game) = &mut self.game {
             game.draft.preview(&form, r);
@@ -234,11 +238,7 @@ impl Editor {
                 job.stop();
             }
         } else if let Some(game) = &mut self.game {
-            if button(ui, run.with_min_x(run.center().x + 4.), "Reset edits", None) {
-                game.cuts.clear();
-                game.current = 0;
-                self.clear();
-            } else if button(
+            if button(
                 ui,
                 run.with_max_x(run.center().x - 4.),
                 "Compare lines",
@@ -246,7 +246,14 @@ impl Editor {
             ) {
                 let job = game.compare(ui.ctx().clone());
                 self.start(job);
+            } else if button(ui, run.with_min_x(run.center().x + 4.), "Reset edits", None) {
+                game.cuts.clear();
+                game.current = 0;
+                self.clear();
             }
+        }
+        if self.job.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(80));
         }
         self.output(ui, body.with_min_x(left.right() + 14.));
         true

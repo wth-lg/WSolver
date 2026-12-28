@@ -90,10 +90,11 @@ impl Game {
                 "Remove a move for every hand here. Follow a move to edit its replies.",
             ));
         }
-        let width = ui.available_width() - 42.;
+        let spacing = 8.;
+        let width = ui.available_width() - 5. * spacing;
         let columns = [0.22, 0.13, 0.13, 0.14, 0.20, 0.18].map(|w| width * w);
         Grid::new(("line actions", d.index))
-            .spacing([8., 6.])
+            .spacing([spacing, 6.])
             .min_row_height(23.)
             .show(ui, |ui| {
                 for (w, name) in columns.into_iter().zip([
@@ -108,28 +109,21 @@ impl Game {
                 }
                 ui.end_row();
                 for c in &d.choices {
-                    let next = if let Next::Decision(next) = c.next {
-                        Some(next)
-                    } else {
-                        None
+                    let cell = |ui: &mut Ui, col: usize, text: RichText| {
+                        ui.add_sized([columns[col], 30.], Label::new(text).wrap())
                     };
-                    let path = next.map(|i| &self.decisions[i].line);
+                    let path = match c.next {
+                        Next::Decision(i) => Some(&self.decisions[i].line),
+                        _ => None,
+                    };
                     let removed = path.is_some_and(|p| self.cuts.contains(p));
                     let amount = display_chips(c.action.amount);
                     let color = if removed { MUTED } else { TEXT };
                     let name = RichText::new(movement(c)).font(bold(15.)).color(color);
-                    ui.add_sized(
-                        [columns[0], 30.],
-                        Label::new(if removed { name.strikethrough() } else { name }).wrap(),
-                    )
-                    .on_hover_text(format!("Exact action   {}", c.key));
-                    ui.add_sized(
-                        [columns[1], 30.],
-                        Label::new(
-                            RichText::new(display_chips(c.action.amount - paid)).color(color),
-                        )
-                        .wrap(),
-                    );
+                    cell(ui, 0, if removed { name.strikethrough() } else { name })
+                        .on_hover_text(format!("Exact action   {}", c.key));
+                    let cost = display_chips(c.action.amount - paid);
+                    cell(ui, 1, RichText::new(cost).color(color));
                     for i in 0..2 {
                         let mix = if i == 1 && removed {
                             "Removed".into()
@@ -138,36 +132,30 @@ impl Game {
                         } else {
                             "—".into()
                         };
-                        ui.add_sized(
-                            [columns[i + 2], 30.],
-                            Label::new(RichText::new(mix).color(if i == 1 && !removed {
-                                MINT
-                            } else {
-                                color
-                            })),
-                        );
+                        let ink = if i == 1 && !removed { MINT } else { color };
+                        cell(ui, i + 2, RichText::new(mix).color(ink));
                     }
-                    if let Some(p) = path
-                        && c.action.kind != Kind::Check
-                    {
-                        if !removed && self.cuts.iter().any(|cut| cut.starts_with(p)) {
-                            ui.add_sized([columns[4], 30.], Label::new(note("Edits below")))
+                    let cut = path
+                        .filter(|_| matches!(c.action.kind, Kind::Bet | Kind::Raise | Kind::AllIn));
+                    match cut {
+                        None => {
+                            cell(ui, 4, note("Always in"));
+                        }
+                        Some(p) if !removed && self.cuts.iter().any(|cut| cut.starts_with(p)) => {
+                            cell(ui, 4, note("Edits below"))
                                 .on_hover_text("Restore the edits after this move first.");
-                        } else {
+                        }
+                        Some(p) => {
                             let verb = if removed { "Restore" } else { "Remove" };
                             if link(ui, columns[4], format!("{verb} {amount}")) {
-                                if removed {
-                                    self.cuts.remove(p);
-                                } else {
+                                if !self.cuts.remove(p) {
                                     self.cuts.insert(p.clone());
                                 }
                                 changed = true;
                             }
                         }
-                    } else {
-                        ui.add_sized([columns[4], 30.], Label::new(note("Always in")));
                     }
-                    if let Some(next) = next
+                    if let Next::Decision(next) = c.next
                         && !removed
                     {
                         let after = if c.action.kind == Kind::Check {
@@ -179,14 +167,15 @@ impl Game {
                             self.current = next;
                         }
                     } else {
-                        ui.add_sized(
-                            [columns[5], 30.],
-                            Label::new(note(match c.next {
+                        cell(
+                            ui,
+                            5,
+                            note(match c.next {
                                 Next::Deal { .. } => "Next card",
                                 Next::Showdown => "Showdown",
                                 Next::Fold => "End",
                                 Next::Decision(_) => "—",
-                            })),
+                            }),
                         );
                     }
                     ui.end_row();
@@ -206,49 +195,78 @@ impl Editor {
         inner.spacing_mut().item_spacing.y = 7.;
         inner.visuals_mut().widgets.inactive.weak_bg_fill = rgb(34, 44, 60);
         inner.style_mut().override_font_id = Some(FontId::proportional(15.));
-        ScrollArea::vertical().id_salt("line report").show(&mut inner, |ui| {
-            if let Some(game) = &mut self.game {
-                let changed = ui.add_enabled_ui(self.job.is_none(), |ui| game.menu(ui, self.result.as_deref())).inner;
-                if changed {
-                    self.clear();
-                    return;
-                }
-                ui.separator();
-            }
-            if let Some(job) = &self.job {
-                if job.stopping() {
-                    ui.label(title("Stopping…"));
-                } else {
-                    let trace = job.trace.lock().unwrap();
-                    let stage = trace.runs.iter().filter(|run|run.started.is_some()).count();
-                    ui.label(title(["Checking setup and memory…","Training wide menu…","Training edited menu…"][stage]));
-                    for (run, name) in trace.runs.iter().zip(["Wide", "Edited"]) {
-                        if let Some(p) = run.points.last() {
-                            ui.label(format!("{name}   ·   Round {}   ·   Gap {:.4}% of pot   ·   {:.2} s",p.iterations,p.exploitability_pct,p.seconds));
-                        }
-                    }
-                }
-            } else if let Some(error) = &self.error {
-                ui.colored_label(CORAL,error);
-            } else if let Some(game) = &self.game {
-                if let Some(pair) = &self.result {
-                    report(ui, pair, game.draft.spot.pot.into());
-                } else {
-                    ui.label(title("What does a smaller menu cost?"));
-                    if game.draft.source == "River demo" && game.cuts.is_empty() {
-                        ui.label("Try Remove 30 at the start, then Compare lines. To change just one raise, choose After check, then After 5.");
-                    }
-                    ui.label("Wide keeps every move. Edited drops sizes only where you remove them. Both players train again from the street start. No hands are locked.");
-                    ui.label(note("Compact f32   ·   Limits apply per solve. Study and the lab setup stay unchanged."));
-                }
-                if !game.cuts.is_empty() {
-                    ui.collapsing("Removed moves", |ui| {
-                        for path in &game.cuts { ui.label(game.path_name(path)); }
+        ScrollArea::vertical()
+            .id_salt("line report")
+            .show(&mut inner, |ui| {
+                if let Some(game) = &mut self.game {
+                    let changed = ui.add_enabled_ui(self.job.is_none(), |ui| {
+                        game.menu(ui, self.result.as_deref())
                     });
+                    if changed.inner {
+                        self.clear();
+                        return;
+                    }
+                    ui.separator();
                 }
-            }
-        });
+                if let Some(job) = &self.job {
+                    status(ui, job);
+                } else if let Some(error) = &self.error {
+                    ui.colored_label(CORAL, error);
+                } else if let Some(game) = &self.game {
+                    if let Some(pair) = &self.result {
+                        report(ui, pair, game.draft.spot.pot.into());
+                    } else {
+                        guide(ui, game);
+                    }
+                    if !game.cuts.is_empty() {
+                        ui.collapsing("Removed moves", |ui| {
+                            for path in &game.cuts {
+                                ui.label(game.path_name(path));
+                            }
+                        });
+                    }
+                }
+            });
     }
+}
+
+fn status(ui: &mut Ui, job: &Job<Reply>) {
+    if job.stopping() {
+        ui.label(title("Stopping…"));
+        return;
+    }
+    let trace = job.trace.lock().unwrap().clone();
+    let stage = trace
+        .runs
+        .iter()
+        .filter(|run| run.started.is_some())
+        .count();
+    ui.label(title(
+        [
+            "Checking setup and memory…",
+            "Training wide menu…",
+            "Training edited menu…",
+        ][stage],
+    ));
+    for (run, name) in trace.runs.iter().zip(["Wide", "Edited"]) {
+        if let Some(p) = run.points.last() {
+            ui.label(format!(
+                "{name}   ·   Round {}   ·   Gap {:.4}% of pot   ·   {:.2} s",
+                p.iterations, p.exploitability_pct, p.seconds
+            ));
+        }
+    }
+}
+
+fn guide(ui: &mut Ui, game: &Game) {
+    ui.label(title("What does a smaller menu cost?"));
+    if game.draft.source == "River demo" && game.cuts.is_empty() {
+        ui.label("Try Remove 30 at the start, then Compare lines. To change just one raise, choose After check, then After 5.");
+    }
+    ui.label("Wide keeps every move. Edited drops sizes only where you remove them. Both players train again from the street start. No hands are locked.");
+    ui.label(note(
+        "Compact f32   ·   Limits apply per solve. Study and the lab setup stay unchanged.",
+    ));
 }
 
 fn report(ui: &mut Ui, pair: &[Summary; 2], pot: f64) {
@@ -326,7 +344,10 @@ fn report(ui: &mut Ui, pair: &[Summary; 2], pot: f64) {
         "With reports   ·   Wide {}   ·   Edited {}",
         size(wide),
         size(edited)
-    )));
+    )))
+    .on_hover_text(
+        "Physical tree nodes and logical solver bytes including reports. App memory can be higher.",
+    );
 }
 
 fn interval(lo: f64, hi: f64) -> String {
