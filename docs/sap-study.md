@@ -31,6 +31,10 @@ uniformly if all weights vanish. Only λ varies among these three methods.
 
 ## Rounds to target and elapsed milliseconds
 
+We checked the patch on four earlier spots. For Stock, PCFR+ and Half,
+all 12 before-and-after pairs matched exactly on rounds, expected values,
+best-response gains, gap, stopping reason and estimated memory.
+
 We ran seven methods on eight related flop, turn and river triples, then reran
 36 [earlier spots](compact-mac.md) already known to us. The new set had
 839 targets in 840 timed runs. PDCFR+ missed the four-second deadline once on
