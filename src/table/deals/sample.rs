@@ -36,7 +36,7 @@ impl Sample {
         seats: 0,
     };
 
-    fn score(board: [Card; 5], hands: &[[Card; 2]]) -> Self {
+    pub(in crate::table) fn score(board: [Card; 5], hands: &[[Card; 2]]) -> Self {
         let mut combos = [0; MAX_SEATS];
         for (id, &hand) in combos.iter_mut().zip(hands) {
             *id = index(hand);

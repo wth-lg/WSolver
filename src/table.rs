@@ -5,6 +5,7 @@
 pub mod cash;
 pub mod deals;
 pub mod heads_up;
+pub mod late;
 pub mod sampled;
 mod settlement;
 pub mod streets;
