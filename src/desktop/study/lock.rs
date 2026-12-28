@@ -1,5 +1,6 @@
 //! A disposable experiment. Only a cloned spot ever receives a lock.
 mod compare;
+mod presets;
 mod preview;
 mod rules;
 
@@ -28,7 +29,7 @@ pub(super) struct Lab {
     returning: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 enum Scope {
     Hand,
     Class,
@@ -59,6 +60,8 @@ struct Editor {
     node: usize,
     selected: usize,
     listing: bool,
+    saved: Option<presets::Page>,
+    opened: Option<String>,
     initial_focus: Option<&'static str>,
     large: bool,
     scope: Scope,
@@ -178,6 +181,8 @@ impl Lab {
             node,
             selected,
             listing: false,
+            saved: None,
+            opened: None,
             initial_focus: Some(focus),
             large: false,
             scope: Scope::Hand,
@@ -224,6 +229,23 @@ impl Lab {
                 let (_, area) = ui.allocate_space(size);
                 let min = area.min;
                 let scale = editor.scale();
+                if let Some(page) = &mut editor.saved {
+                    if let Some((name, rules)) = page.show(ui, area, study, scale)
+                        && self.pinned.is_empty()
+                    {
+                        self.pinned = rules;
+                        editor.opened = Some(format!("Set {name} opened. Solve again to compare."));
+                        editor.phase = Phase::Draft;
+                        return true;
+                    }
+                    return control(
+                        ui,
+                        rect(area.right() - 160., min.y, 160., 40.),
+                        page.back(),
+                        None,
+                        scale,
+                    );
+                }
                 heading(ui, min + vec2(0., 18.), "What if?", 24. * scale, TEXT);
                 editor.tabs(ui, min, self.pinned.len());
                 if !ui.is_sizing_pass()
@@ -231,7 +253,11 @@ impl Lab {
                 {
                     ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
                 }
-                let subtitle = "Study stays unchanged. Pins apply only to this Study.";
+                let subtitle = if study.board.len() == 5 {
+                    "Study stays unchanged. Save or open sets in Pinned rules."
+                } else {
+                    "Study stays unchanged. Pins apply only to this Study."
+                };
                 label(ui, min + vec2(0., 55.), subtitle, 15. * scale, MUTED);
                 for (i, c) in study.board.iter().enumerate() {
                     card(
@@ -323,6 +349,18 @@ impl Lab {
                 )
             });
         if modal.inner || modal.should_close() {
+            if let Some(page) = &mut editor.saved {
+                if !page.cancel_delete() {
+                    editor.saved = None;
+                    editor.initial_focus = Some(if self.pinned.is_empty() {
+                        "Open rules"
+                    } else {
+                        "Save rules"
+                    });
+                }
+                ui.ctx().request_discard("Return from saved rules");
+                return;
+            }
             self.editor = None;
             self.returning = true;
             ui.ctx().request_discard("Return from What if");
@@ -854,6 +892,7 @@ impl Editor {
         if pin || solve {
             match Rule::new(study, self, mix, pinned) {
                 Ok(rule) if pin => {
+                    self.opened = None;
                     pinned.push(rule);
                     self.listing = true;
                     self.phase = Phase::Draft;
