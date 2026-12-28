@@ -95,16 +95,16 @@ pub(super) fn show(ui: &mut Ui, r: Rect, result: &Analysis, fresh: bool) {
                 }
                 ui.add_space(4.);
                 moves(ui, actions, *observed_index, observed.to_call_bb);
+                ui.add_space(6.);
+                ui.colored_label(
+                    TEXT,
+                    "EV estimates net value from street start, including later play. Winnings can differ. Rare lines are less reliable.",
+                );
             }
         }
         ui.add_space(6.);
         ui.separator();
-        if matches!(result.grade, Grade::Graded { .. }) {
-            ui.colored_label(
-                TEXT,
-                "EV estimates net value from street start, including later play. Actual winnings can differ. Rare lines can mislead.",
-            );
-        }
+        ui.add_space(4.);
         let spot = &result.spot;
         ui.colored_label(
             MUTED,
@@ -180,9 +180,15 @@ fn price_row(ui: &mut Ui, title: &str, value: &str) {
     let w = ui.available_width();
     let amount = format!("EV {value} bb");
     let price = ui.painter().layout_no_wrap(amount.clone(), bold(16.), TEXT);
-    let name = ui
+    let width = w - price.size().x - 8.;
+    let mut name = ui
         .painter()
-        .layout(title.to_owned(), bold(18.), TEXT, w - price.size().x - 12.);
+        .layout(title.to_owned(), bold(18.), TEXT, width);
+    if name.rows.len() > 1 {
+        name = ui
+            .painter()
+            .layout(title.to_owned(), bold(16.), TEXT, width);
+    }
     let (_, row) = ui.allocate_space(vec2(w, name.size().y + 4.));
     ui.painter().galley(row.min + vec2(0., 2.), name, TEXT);
     ui.painter()
