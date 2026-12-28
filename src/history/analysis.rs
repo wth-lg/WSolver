@@ -121,19 +121,61 @@ impl Request {
 /// Check the decision and both starting ranges without running a solve.
 pub(crate) fn check_pair(d: &Decision, oop: &str, ip: &str) -> Result<(), String> {
     validate_hand(d, oop, ip)?;
-    if let Some(reason) = recorded_menu(d).2 {
-        return Err(reason.into());
+    if let Some(reason) = wager_issue(d) {
+        return Err(reason.message().into());
     }
     Ok(())
 }
 
-fn recorded_menu(d: &Decision) -> (Value, usize, Option<&'static str>) {
+pub(crate) enum WagerIssue {
+    OverStack,
+    Precision,
+    Raises,
+}
+
+impl WagerIssue {
+    fn message(self) -> &'static str {
+        match self {
+            Self::OverStack => {
+                "recorded wager exceeds the effective stack and cannot match the solver"
+            }
+            Self::Precision => {
+                "solver precision would change a recorded amount by at least half a cent"
+            }
+            Self::Raises => "analysis supports at most two raises per street",
+        }
+    }
+}
+
+// A covering shove counts as a raise only after an opening bet.
+fn raise_count(d: &Decision) -> usize {
+    let mut steps = d.line.iter().chain([&d.observed]);
+    let raises = steps.clone().filter(|s| s.kind == Kind::Raise).count();
+    let shove = steps.clone().any(|s| s.kind == Kind::AllIn);
+    raises + usize::from(shove && steps.any(|s| s.kind == Kind::Bet))
+}
+
+pub(crate) fn wager_issue(d: &Decision) -> Option<WagerIssue> {
+    if d.line
+        .iter()
+        .chain([&d.observed])
+        .any(|s| s.to_bb > d.stack_start_bb)
+    {
+        Some(WagerIssue::OverStack)
+    } else if !d.fits_solver_precision() {
+        Some(WagerIssue::Precision)
+    } else if raise_count(d) > 2 {
+        Some(WagerIssue::Raises)
+    } else {
+        None
+    }
+}
+
+fn recorded_menu(d: &Decision) -> Value {
     let mut bets = Vec::new();
     let mut raises = Vec::new();
     let mut all_in = false;
-    let mut overbet = false;
     for step in d.line.iter().chain([&d.observed]) {
-        overbet |= step.to_bb > d.stack_start_bb;
         match step.kind {
             Kind::Bet => bets.push(step.to_bb),
             Kind::Raise => raises.push(step.to_bb),
@@ -141,20 +183,9 @@ fn recorded_menu(d: &Decision) -> (Value, usize, Option<&'static str>) {
             _ => {}
         }
     }
-    let raise_count = raises.len() + usize::from(all_in && !bets.is_empty());
-    let current = json!({
+    json!({
         "bet": [50], "bet_chips": bets, "raise": [50], "raise_chips": raises, "allin": all_in
-    });
-    let issue = if overbet {
-        Some("recorded wager exceeds the effective stack and cannot match the solver")
-    } else if !d.fits_solver_precision() {
-        Some("solver precision would change a recorded amount by at least half a cent")
-    } else if raise_count > 2 {
-        Some("analysis supports at most two raises per street")
-    } else {
-        None
-    };
-    (current, raise_count, issue)
+    })
 }
 
 fn validate_hand(d: &Decision, oop: &str, ip: &str) -> Result<(), String> {
@@ -205,13 +236,12 @@ pub(super) fn grade_until(
     if !(1..=20_000).contains(&iterations) || !(1..=64).contains(&threads) {
         return Err("use 1 to 20000 iterations and 1 to 64 threads".into());
     }
-    let (current, raise_count, issue) = recorded_menu(d);
     let later = json!({"bet": [50], "allin": false});
     let mut spot = json!({
         "board": d.board.join(" "), "pot": d.pot_start_bb, "stack": d.stack_start_bb,
         "oop_range": assumptions.oop_range, "ip_range": assumptions.ip_range,
         "lines": d.study_lines().ok_or("unsupported prior action")?,
-        "raise_cap": raise_count.clamp(1, 2), "allin_threshold": 1.0,
+        "raise_cap": raise_count(d).clamp(1, 2), "allin_threshold": 1.0,
         "threads": threads, "target_exploitability": target, "max_iterations": iterations,
         "max_seconds": MAX_SECONDS, "max_memory_mb": 1024, "river": later
     });
@@ -223,10 +253,10 @@ pub(super) fn grade_until(
         Street::Turn => "turn",
         Street::River => "river",
         Street::Preflop => return Err("select a postflop decision".into()),
-    }] = current;
+    }] = recorded_menu(d);
     let mut convergence = None;
-    let solved = if let Some(reason) = issue {
-        Err(reason.into())
+    let solved = if let Some(reason) = wager_issue(d) {
+        Err(reason.message().into())
     } else {
         if let Some(end) = deadline {
             let remaining = end.saturating_duration_since(Instant::now());

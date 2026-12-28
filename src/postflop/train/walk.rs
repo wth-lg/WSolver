@@ -92,22 +92,17 @@ struct Cells<'a> {
 }
 
 impl Cells<'_> {
-    fn split(self, len: usize) -> (Self, Self) {
-        let (r, regret) = self.regret.split_at_mut(len);
-        let (s, sum) = self.sum.split_at_mut(len);
-        let (p, prediction) = self.prediction.map(|cells| cells.split_at_mut(len)).unzip();
-        (
-            Self {
-                regret: r,
-                sum: s,
-                prediction: p,
-            },
-            Self {
-                regret,
-                sum,
-                prediction,
-            },
-        )
+    // Every pass visits cells in layout order, even at zero reach.
+    // Take a decision's own rows here. Only parallel jobs need subtree spans.
+    fn take(&mut self, len: usize) -> Self {
+        Self {
+            regret: self.regret.split_off_mut(..len).unwrap(),
+            sum: self.sum.split_off_mut(..len).unwrap(),
+            prediction: self
+                .prediction
+                .as_mut()
+                .map(|p| p.split_off_mut(..len).unwrap()),
+        }
     }
 }
 
@@ -174,12 +169,12 @@ impl Trainer {
         };
         let reach = self.initial.each_ref().map(Vec::as_slice);
         let (out, work) = self.scratch.split_at_mut(reach[hero].len());
-        let cells = Cells {
+        let mut cells = Cells {
             regret: &mut self.regrets,
             sum: &mut self.sums,
             prediction: self.prediction.as_deref_mut(),
         };
-        let weighted = walk.visit(0, Runouts::ROOT, reach, cells, out, work)?;
+        let weighted = walk.visit(0, Runouts::ROOT, reach, &mut cells, out, work)?;
         Ok((dot(reach[hero], out) / self.mass, weighted / self.mass))
     }
 }
@@ -227,12 +222,14 @@ impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
     // out is a counterfactual value per hero hand. The scalar carries
     // reach-weighted deviation gains on Best or house fees on Profile.
     // Both need the same chance normalization and orbit multiplicities.
+    // Resolve leaves here so only decisions and deals enter a recursive frame.
+    #[inline(always)]
     fn visit(
         &mut self,
         id: usize,
         board: Index,
         reach: [&[f32]; 2],
-        mut cells: Cells<'_>,
+        cells: &mut Cells<'_>,
         out: &mut [f32],
         work: &mut [f32],
     ) -> Result<f64, &'static str> {
@@ -241,8 +238,6 @@ impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
         }
         self.visits += 1;
         let hero = self.hero;
-        let n = out.len();
-        let mut gain = 0.;
         let kind = &self.nodes[id].kind;
         match kind {
             NodeKind::Fold { total, .. } | NodeKind::Showdown { total } => {
@@ -253,8 +248,26 @@ impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
                 self.runouts
                     .board(board)
                     .values(hero, reach[1 - hero], terminal, out)?;
-                return Ok(fee);
+                Ok(fee)
             }
+            _ => self.branch(id, board, reach, cells, out, work),
+        }
+    }
+
+    fn branch(
+        &mut self,
+        id: usize,
+        board: Index,
+        reach: [&[f32]; 2],
+        cells: &mut Cells<'_>,
+        out: &mut [f32],
+        work: &mut [f32],
+    ) -> Result<f64, &'static str> {
+        let hero = self.hero;
+        let n = out.len();
+        let mut gain = 0.;
+        match &self.nodes[id].kind {
+            NodeKind::Fold { .. } | NodeKind::Showdown { .. } => unreachable!(),
             NodeKind::Chance {
                 denominator,
                 child,
@@ -278,24 +291,21 @@ impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
                     *stride,
                     reach[0].len() + reach[1].len(),
                 ) {
-                    gain = self.parallel(id, edges, reach, cells, out, work)?;
+                    let branch = cells.take(self.cells(id));
+                    gain = self.parallel(id, edges, reach, branch, out, work)?;
                 } else if let Some(parent) = self.frame() {
                     let (value, scratch) = work.split_at_mut(n);
                     for edge in parent.edges(id) {
-                        let (branch, tail) = cells.split(edge.span.len());
-                        cells = tail;
                         self.cursor = (edges.len() == MAX_CARDS).then_some(edge.next);
                         let g =
-                            self.deal(*child, &edges[edge.ordinal], reach, branch, value, scratch)?;
+                            self.deal(*child, &edges[edge.ordinal], reach, cells, value, scratch)?;
                         gain += restore(parent, id, hero, &edge, value, out) as f64 * g;
                     }
                     self.cursor = Some(parent);
                 } else {
                     let (value, scratch) = work.split_at_mut(n);
                     for edge in edges {
-                        let (branch, tail) = cells.split(*stride);
-                        cells = tail;
-                        gain += self.deal(*child, edge, reach, branch, value, scratch)?;
+                        gain += self.deal(*child, edge, reach, cells, value, scratch)?;
                         for i in 0..n {
                             out[i] += value[i];
                         }
@@ -326,7 +336,7 @@ impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
                 } else {
                     None
                 };
-                let (own, mut children) = cells.split(*own_cells);
+                let own = cells.take(*own_cells);
                 let source = match self.pass {
                     Pass::Train(_) => &*own.regret,
                     Pass::Predict(_) => own.prediction.as_deref().unwrap(),
@@ -346,11 +356,9 @@ impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
                         .iter()
                         .zip(policy.chunks_exact(reach[*player].len()))
                     {
-                        let (branch, tail) = children.split(self.cells(action.child));
-                        children = tail;
                         let mut next = reach;
                         next[*player] = row;
-                        gain += self.visit(action.child, board, next, branch, value, scratch)?;
+                        gain += self.visit(action.child, board, next, cells, value, scratch)?;
                         for i in 0..n {
                             out[i] += value[i];
                         }
@@ -365,20 +373,16 @@ impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
                 let (values, rest) = rest.split_at_mut(*own_cells);
                 let (row, scratch) = rest.split_at_mut(n);
                 for (column, action) in actions.iter().enumerate() {
-                    let (branch, tail) = children.split(self.cells(action.child));
-                    children = tail;
                     let span = column * n..(column + 1) * n;
-                    update::reach(reach[hero], &policy[span.clone()], row);
                     let mut next = reach;
-                    next[hero] = row;
-                    gain += self.visit(
-                        action.child,
-                        board,
-                        next,
-                        branch,
-                        &mut values[span],
-                        scratch,
-                    )?;
+                    // Without further choices there's no downstream average
+                    // or gain to weight. Profile still needs reach for reports and rake.
+                    if self.nodes[action.child].cells != 0 || matches!(self.pass, Pass::Profile) {
+                        update::reach(reach[hero], &policy[span.clone()], row);
+                        next[hero] = row;
+                    }
+                    gain +=
+                        self.visit(action.child, board, next, cells, &mut values[span], scratch)?;
                 }
                 match self.pass {
                     Pass::Train(d) => {
@@ -440,7 +444,7 @@ impl<'a, const SHARED: bool, const CASH: bool> Walk<'a, SHARED, CASH> {
         child: usize,
         edge: &Child,
         reach: [&[f32]; 2],
-        cells: Cells<'_>,
+        cells: &mut Cells<'_>,
         value: &mut [f32],
         work: &mut [f32],
     ) -> Result<f64, &'static str> {
@@ -525,7 +529,7 @@ struct Batch<'a> {
 
 impl Batch<'_> {
     fn run<const SHARED: bool, const CASH: bool>(
-        self,
+        mut self,
         mut walk: Walk<'_, SHARED, CASH>,
         id: usize,
         reach: [&[f32]; 2],
@@ -537,23 +541,20 @@ impl Batch<'_> {
         };
         let parent = walk.frame();
         if jobs == 1 {
-            let mut cells = self.cells;
             let mut reps = parent.map(|c| c.edges(id).skip(self.first));
             for (i, (value, gain)) in self.values.chunks_exact_mut(n).zip(self.gains).enumerate() {
-                let (ordinal, len) = if let Some(reps) = &mut reps {
+                let ordinal = if let Some(reps) = &mut reps {
                     let edge = reps.next().unwrap();
                     walk.cursor = (self.edges.len() == MAX_CARDS).then_some(edge.next);
-                    (edge.ordinal, edge.span.len())
+                    edge.ordinal
                 } else {
-                    (self.first + i, stride)
+                    self.first + i
                 };
-                let (branch, tail) = cells.split(len);
-                cells = tail;
                 *gain = walk.deal(
                     child,
                     &self.edges[ordinal],
                     reach,
-                    branch,
+                    &mut self.cells,
                     value,
                     self.scratch,
                 )?;
@@ -569,7 +570,7 @@ impl Batch<'_> {
             let start = |index| c.edges(id).nth(index).unwrap().span.start;
             start(self.first + mid) - start(self.first)
         });
-        let (cells, more_cells) = self.cells.split(len);
+        let cells = self.cells.take(len);
         let (scratch, more_scratch) = self.scratch.split_at_mut(self.scratch.len() / jobs * left);
         let first = Self {
             first: self.first,
@@ -584,7 +585,7 @@ impl Batch<'_> {
             edges: self.edges,
             values: more_values,
             gains: more_gains,
-            cells: more_cells,
+            cells: self.cells,
             scratch: more_scratch,
         };
         let other = walk.fork();

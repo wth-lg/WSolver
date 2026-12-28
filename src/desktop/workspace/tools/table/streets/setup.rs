@@ -1,4 +1,4 @@
-use super::{Explorer, Panel, Screen};
+use super::{Explorer, Panel, Screen, Start};
 use crate::desktop::fields;
 use crate::desktop::paint::*;
 use chop_solver::cards::{card_name, parse_board, parse_card};
@@ -216,7 +216,19 @@ impl Draft {
             "betting tree exceeds node budget" => "Over 5,000 nodes. Try 0 for Raise to, Flop bet and Turn bet, or load Six seats for shorter stacks.",
             _ => err,
         })?;
-        Explorer::train(self, game.stacks, tree, deals, rivers, options, cancel)
+        let rivers = rivers
+            .into_iter()
+            .map(|(card, w)| (card, format!("Weight {w}")))
+            .collect();
+        Explorer::train(
+            Start::Blinds(Box::new(self)),
+            game.stacks,
+            tree,
+            deals,
+            rivers,
+            options,
+            cancel,
+        )
     }
 }
 
@@ -505,7 +517,7 @@ impl Panel {
             paragraph(
                 ui,
                 note,
-                if self.saved.as_ref().is_some_and(|s| s.draft.same_game(d)) {
+                if self.saved.as_ref().is_some_and(|s| s.same_game(d)) {
                     "Solve to compare this line. Cancel keeps the last result."
                 } else if d.seats > 3 {
                     "If the game is too large, try shorter stacks or turn off a bet. Solving starts a new line."
