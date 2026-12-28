@@ -15,13 +15,14 @@
 //! average strategy. The reported gap is half NashConv as a percentage of
 //! the starting pot. It measures only this tree and these ranges.
 
+mod direct;
 mod train;
 
 use super::{Combo, best_five, mask, parse_range};
 use crate::Stop;
 pub use crate::postflop::update::Schedule;
 use chop_solver::cards::{Card, parse_board};
-use rayon::prelude::*;
+use direct::Direct;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -123,16 +124,9 @@ pub struct Solution {
     pub exploitability_pct: f64,
 }
 
-struct Pair {
-    index: u16,
-    sign: i8,
-    mass: f64,
-}
-
 struct Hand {
     combo: Combo,
     prior: f64,
-    pairs: Vec<Pair>,
     open: Choice<4>,
     reply: [Choice<2>; 3],
 }
@@ -194,7 +188,7 @@ fn prepare(
     spot: Spot<'_>,
     sizes: usize,
     iterations: u32,
-) -> Result<([Vec<Hand>; 2], usize), String> {
+) -> Result<([Vec<Hand>; 2], Direct), String> {
     let [a, b] = spot.ranges;
     if spot.board.len() + a.len() + b.len() > crate::MAX_INPUT_BYTES {
         return Err("river input exceeds 1 MiB".into());
@@ -216,51 +210,14 @@ fn prepare(
             "need up to {work} pair-size visits, limit is 200000000"
         ));
     }
-    let mut oop: Vec<_> = left
+    let oop: Vec<_> = left
         .iter()
         .map(|h| Hand::new(h.0, if spot.ip_only { 0 } else { sizes }))
         .collect();
-    let mut ip: Vec<_> = right.iter().map(|h| Hand::new(h.0, sizes)).collect();
-    let mut total = 0.;
-    let mut count = 0;
-    for (i, &(a, ma, ra)) in left.iter().enumerate() {
-        for (j, &(b, mb, rb)) in right.iter().enumerate() {
-            if ma & mb != 0 {
-                continue;
-            }
-            let mass = a.weight * b.weight;
-            if !mass.is_normal() {
-                return Err("combined hand weight too small".into());
-            }
-            let sign = ra.cmp(&rb) as i8;
-            oop[i].pairs.push(Pair {
-                index: j as u16,
-                sign,
-                mass,
-            });
-            ip[j].pairs.push(Pair {
-                index: i as u16,
-                sign: -sign,
-                mass,
-            });
-            total += mass;
-            count += 1;
-        }
-    }
-    if count == 0 {
-        return Err("no legal pair of hands on this board".into());
-    }
-    // Condition on the acting hand before multiplying by action probabilities.
-    // Its prior cancels in regret matching and conditional action EVs. Applying
-    // it inside those calculations can underflow for rare hands.
-    for hand in oop.iter_mut().chain(&mut ip) {
-        let mass: f64 = hand.pairs.iter().map(|pair| pair.mass).sum();
-        hand.prior = mass / total;
-        for pair in &mut hand.pairs {
-            pair.mass /= mass;
-        }
-    }
-    Ok(([oop, ip], count))
+    let ip: Vec<_> = right.iter().map(|h| Hand::new(h.0, sizes)).collect();
+    let mut hands = [oop, ip];
+    let direct = Direct::new(&mut hands, [&left, &right])?;
+    Ok((hands, direct))
 }
 
 fn nodes(
@@ -377,7 +334,7 @@ pub fn solve_controlled(
     }
     let amounts = sizes(spot)?;
     let bets: Vec<_> = amounts.iter().map(|x| x / spot.pot).collect();
-    let (mut hands, matchups) = prepare(spot, bets.len(), options.max_iterations)?;
+    let (mut hands, direct) = prepare(spot, bets.len(), options.max_iterations)?;
     let mut values = hands
         .each_ref()
         .map(|side| side.iter().map(|_| Values::default()).collect::<Vec<_>>());
@@ -390,22 +347,14 @@ pub fn solve_controlled(
             }
             iterations += 1;
             let discount = Discount::at(iterations, options.max_iterations, control.schedule)?;
-            let [oop, ip] = &mut hands;
-            let advance = |side: &mut [Hand], opponents: &[Hand], first: bool| {
-                let update = |h: &mut Hand| h.update(opponents, &bets, first, discount);
-                if matchups >= 4096 && options.threads > 1 {
-                    side.par_iter_mut().for_each(update);
-                } else {
-                    side.iter_mut().for_each(update);
+            for seat in 0..2 {
+                direct.evaluate(seat, &hands, &bets, false, &mut values[seat]);
+                for (h, v) in hands[seat].iter_mut().zip(&values[seat]) {
+                    h.update(v, bets.len(), seat == 0, discount);
                 }
-            };
-            advance(oop, ip, true);
-            if cancelled() {
-                return Ok(None);
-            }
-            advance(ip, oop, false);
-            if cancelled() {
-                return Ok(None);
+                if cancelled() {
+                    return Ok(None);
+                }
             }
             let expired = control.time_limit.is_some_and(|d| start.elapsed() >= d);
             if !expired
@@ -421,8 +370,8 @@ pub fn solve_controlled(
             let mut ev = [0.; 2];
             let mut best = [0.; 2];
             for seat in 0..2 {
-                for (v, h) in values[seat].iter_mut().zip(&hands[seat]) {
-                    *v = h.values(&hands[1 - seat], &bets, seat == 0, true);
+                direct.evaluate(seat, &hands, &bets, true, &mut values[seat]);
+                for (v, h) in values[seat].iter().zip(&hands[seat]) {
                     ev[seat] += h.prior * v.ev;
                     best[seat] += h.prior * v.best;
                 }
@@ -449,7 +398,7 @@ pub fn solve_controlled(
                 nodes: nodes(&hands, &values, &amounts, spot.pot),
                 iterations,
                 stopped,
-                matchups,
+                matchups: direct.matchups,
                 exploitability_pct,
                 gain_pct,
                 ev: ev.map(|x| x * spot.pot),
