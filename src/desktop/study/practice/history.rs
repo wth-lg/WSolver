@@ -100,11 +100,19 @@ fn bounds(ui: &mut Ui) -> Rect {
 }
 
 impl Answer {
-    pub(super) fn review(&self, ui: &Ui) -> bool {
+    pub(super) fn review(&self, ui: &Ui, pause: Option<&mut bool>) -> bool {
         let modal = modal(Id::unique("review practice answer")).show(ui.ctx(), |ui| {
             let r = bounds(ui);
             let back = "Back to answer";
             self.snapshot().show(ui, r, self, back);
+            let leave = "Pause to Home";
+            if let Some(pause) = pause {
+                *pause = button(ui, rect(r.right() - 322., r.top(), 152., 35.), leave, None)
+                    && !repeating(ui);
+                if *pause || ui.memory(|m| m.has_focus(ui.make_persistent_id(leave))) {
+                    return;
+                }
+            }
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(back)));
         });
         modal.should_close()

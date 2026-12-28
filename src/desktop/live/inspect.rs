@@ -38,9 +38,17 @@ pub(super) struct Inspector {
     reveal_hand: bool,
     position: Load<Position>,
     prices: Option<Load<Vec<RiverAction>>>,
+    basis: Basis,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Basis {
+    Measured,
+    Improved,
 }
 
 enum Move {
+    Highlight(Basis),
     Leave,
     Undo,
     Follow(Step),
@@ -77,6 +85,7 @@ impl Inspector {
             reveal_hand: true,
             position: Load::Waiting(None),
             prices: None,
+            basis: Basis::Measured,
         }
     }
 
@@ -137,8 +146,12 @@ impl Inspector {
         }
         let next = next?;
         self.reveal_hand = matches!(next, Move::Undo | Move::Follow(_) | Move::Cycle(_));
-        self.prices = None;
+        // Highlighting a column never changes the selection or issues a read.
+        if !matches!(next, Move::Highlight(_)) {
+            self.prices = None;
+        }
         match next {
+            Move::Highlight(basis) => self.basis = basis,
             Move::Leave => return Some(Action::Back),
             Move::Undo => {
                 self.line.pop();
