@@ -17,7 +17,7 @@ impl Draft {
         ui: &mut Ui,
         body: Rect,
         gap: f32,
-        running: bool,
+        progress: Option<u32>,
         error: &mut Option<String>,
     ) -> Command {
         let form = body.with_max_y(body.bottom() - gap - 68.);
@@ -29,7 +29,7 @@ impl Draft {
             panel(ui, panel_rect);
         }
         let mut form_ui = ui.new_child(UiBuilder::new().max_rect(form).id_salt("Omaha fields"));
-        if running {
+        if progress.is_some() {
             form_ui.disable();
         }
         let mut changed = self.cards(&mut form_ui, left.shrink(18.));
@@ -48,11 +48,16 @@ impl Draft {
             return Command::Back;
         }
         let status = foot.shrink2(vec2(18., 12.)).with_max_x(foot.right() - 274.);
-        if running {
+        if let Some(rounds) = progress {
+            let stage = if rounds == 0 {
+                "Preparing exact deals and checking limits…".to_owned()
+            } else {
+                format!("Training · {rounds} / {} rounds", self.rounds)
+            };
             label(
                 ui,
                 status.left_center(),
-                "Solving on this Mac…  Cancel to return to your previous line.",
+                format!("{stage}   ·   Cancel keeps your line."),
                 15.,
                 TEXT,
             );
@@ -71,13 +76,13 @@ impl Draft {
             return Command::Stay;
         }
         match self.spot() {
-            Ok(spot) if submit => return Command::Solve(Box::new(spot)),
-            Ok(spot) => {
+            Ok((spot, _)) if submit => return Command::Solve(Box::new(spot)),
+            Ok((spot, nodes)) => {
                 heading(
                     ui,
                     status.min + vec2(0., 11.),
                     format!(
-                        "{:?}   ·   {}   ·   {}",
+                        "{:?}   ·   {}   ·   {nodes} nodes   ·   {}",
                         spot.game.start,
                         spot.lesson,
                         spot.counts()
@@ -91,7 +96,7 @@ impl Draft {
                     if spot.extended {
                         "Fresh solve · Up to 500M work units · 15 s soft training limit · Cancel keeps your line."
                     } else {
-                        "A successful solve replaces the current hand. Cancel keeps your line."
+                        "Fresh solve · Up to 200M work units · Cancel keeps your line."
                     },
                     14.,
                     MUTED,
@@ -121,14 +126,17 @@ impl Draft {
                 changed = true;
             }
         }
-        label(ui, p(53.), "Synthetic ranges", 13., MUTED);
-        for (i, title) in ["Wider turn", "Wide river"].into_iter().enumerate() {
-            let b = rect(r.right() - 218. + i as f32 * 112., r.top() + 39., 106., 30.);
+        label(ui, p(53.), "Examples", 13., MUTED);
+        for (i, title) in ["Turn & river", "Wider turn", "Wide river"]
+            .into_iter()
+            .enumerate()
+        {
+            let b = rect(r.right() - 330. + i as f32 * 112., r.top() + 39., 106., 30.);
             if button(ui, b, title, None) {
-                *self = if i == 0 {
-                    Draft::wider_turn()
-                } else {
-                    Draft::wide_river()
+                *self = match i {
+                    0 => Draft::turn_river(),
+                    1 => Draft::wider_turn(),
+                    _ => Draft::wide_river(),
                 };
                 self.training = training;
                 ui.ctx().request_discard("Load wider Omaha ranges");
@@ -219,6 +227,21 @@ impl Draft {
         let mut changed = false;
         for (i, street) in STREETS.into_iter().enumerate() {
             let y = y + 32. + i as f32 * (43. + extra * 0.08);
+            if first == 1 && i == 0 {
+                // Use the unused flop row. The two shortcuts edit the same field as typing.
+                label(ui, pos2(x, y), "Turn raise", 14., TEXT);
+                for (j, (name, pct)) in [("No raise", "0"), ("One pot raise", "100")]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let b = rect(x + 95. + j as f32 * 1.5 * col, y - 15., 1.5 * col - 9., 30.);
+                    if button(ui, b, name, (self.sizes[1][2] == pct).then_some(BLUE)) {
+                        self.sizes[1][2] = pct.into();
+                        changed = true;
+                    }
+                }
+                continue;
+            }
             label(
                 ui,
                 pos2(x, y),

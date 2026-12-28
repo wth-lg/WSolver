@@ -107,6 +107,19 @@ impl Draft {
         draft
     }
 
+    pub fn turn_river() -> Self {
+        let mut draft = Self::wider_turn();
+        for hands in &mut draft.hands {
+            *hands = hands.split(',').take(24).collect::<Vec<_>>().join(",");
+        }
+        draft.stacks = ["450".into(), "450".into()];
+        draft.rounds = "160".into();
+        for street in &mut draft.sizes[1..] {
+            *street = ["100".into(), "100".into(), "0".into()];
+        }
+        draft
+    }
+
     pub fn wide_river() -> Self {
         let mut draft = Self::from(&Spot::new(Street::River));
         draft.board = "Ah7h2c3dKc".into();
@@ -132,7 +145,7 @@ impl Draft {
         Err("Use 3, 4 or 5 distinct board cards, like KcTd7h4s.".into())
     }
 
-    pub fn spot(&self) -> Result<Spot, String> {
+    pub fn spot(&self) -> Result<(Spot, usize), String> {
         let board = self.board()?;
         let start = board.len() - 3;
         let oop = range(&self.hands[0], "OOP")?;
@@ -209,6 +222,10 @@ impl Draft {
         )?;
         let worlds = pairs * projection.runouts_per_pair;
         let wide = start == 1 && self.hands == super::wide::HANDS;
+        let both = start == 1
+            && self.sizes[1..].iter().all(|s| s[..2] == ["100", "100"])
+            && self.sizes[2][2] == "0"
+            && matches!(self.sizes[1][2].as_str(), "0" | "100");
         let spot = Spot {
             game: Game {
                 start: STREETS[start],
@@ -229,8 +246,20 @@ impl Draft {
             tournament: None,
             blocked,
             extended: start == 1 && self.extended,
-            title: if wide { "Wider turn" } else { "Custom game" },
-            lesson: if start == 1 {
+            title: if both {
+                "Turn & river"
+            } else if wide {
+                "Wider turn"
+            } else {
+                "Custom game"
+            },
+            lesson: if both {
+                let unit = if pairs == 1 { "pair" } else { "pairs" };
+                format!(
+                    "{pairs} {unit} × {} rivers = {worlds} deals",
+                    projection.runouts_per_pair
+                )
+            } else if start == 1 {
                 format!(
                     "{pairs} of {total} pairs · {} rivers each",
                     projection.runouts_per_pair
@@ -238,7 +267,16 @@ impl Draft {
             } else {
                 format!("{pairs} of {total} pairs fit after card removal.")
             },
-            sizes: if wide
+            sizes: if both {
+                let raises = if self.sizes[1][2] == "100" {
+                    "One pot raise on turn only."
+                } else {
+                    "No raises."
+                };
+                format!(
+                    "Either seat can bet pot, capped at all-in. {raises} All legal rivers included."
+                )
+            } else if wide
                 && stacks == [pot; 2]
                 && self.sizes[1..].iter().all(|row| *row == ["0", "100", "0"])
             {
@@ -249,7 +287,7 @@ impl Draft {
                 sizes.join("\n")
             },
         };
-        spot.check_budget(projection, worlds)?;
-        Ok(spot)
+        let nodes = spot.check_budget(projection, worlds)?;
+        Ok((spot, nodes))
     }
 }
