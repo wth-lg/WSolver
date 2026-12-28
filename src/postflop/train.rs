@@ -2,6 +2,7 @@ mod estimate;
 mod forced;
 pub mod prizes;
 mod report;
+mod restrict;
 mod session;
 mod walk;
 
@@ -24,6 +25,7 @@ use crate::{
         runouts::Runouts,
         sweep::{Board, Payoff},
     },
+    navigation::restrict::Cuts,
     river::Rake,
 };
 use chop_solver::{
@@ -286,12 +288,20 @@ impl Trainer {
     // The v2 reader must reconstruct the same scaled layout and original
     // weights without allocating a trainer or building runout tables.
     pub(crate) fn prepare_layout(
+        spot: Spot,
+        check: impl FnOnce() -> Result<(), &'static str>,
+    ) -> Result<(Layout, [Vec<f32>; 2]), String> {
+        Self::layout_with_cuts(spot, Cuts::NONE, check)
+    }
+
+    fn layout_with_cuts(
         mut spot: Spot,
+        cuts: Cuts,
         check: impl FnOnce() -> Result<(), &'static str>,
     ) -> Result<(Layout, [Vec<f32>; 2]), String> {
         let mut initial = prepare(&mut spot)?;
         check()?;
-        let layout = Layout::new(spot)?;
+        let layout = Layout::with_cuts(spot, cuts)?;
         for (weights, range) in initial.iter_mut().zip(layout.ranges()) {
             if weights.is_empty() {
                 *weights = range.iter().map(|h| h.weight).collect();
@@ -334,6 +344,15 @@ impl Trainer {
     }
 
     fn prepare(spot: Spot, cancel: &AtomicBool, mode: Mode) -> Result<(Preflight, Clock), String> {
+        Self::prepare_with_cuts(spot, cancel, mode, Cuts::NONE)
+    }
+
+    fn prepare_with_cuts(
+        spot: Spot,
+        cancel: &AtomicBool,
+        mode: Mode,
+        cuts: Cuts,
+    ) -> Result<(Preflight, Clock), String> {
         let clock = Clock {
             start: Instant::now(),
             limit: spot.max_seconds.unwrap_or(60.),
@@ -342,7 +361,7 @@ impl Trainer {
             return Err("max_seconds must be positive and at most 3600".into());
         }
         clock.check(cancel)?;
-        let (layout, initial) = Self::prepare_layout(spot, || clock.check(cancel))?;
+        let (layout, initial) = Self::layout_with_cuts(spot, cuts, || clock.check(cancel))?;
         clock.check(cancel)?;
         let sharing = if mode == Mode::Suits && layout.locks.is_empty() && layout.board().len() < 5
         {
