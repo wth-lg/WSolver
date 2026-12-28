@@ -8,6 +8,7 @@
 
 pub mod chart;
 pub mod evaluate;
+pub mod flop;
 mod plan;
 pub mod practice;
 mod runouts;
