@@ -1,5 +1,6 @@
 //! A guided entrance to the six-handed late position preset.
 mod chart;
+mod check;
 mod setup;
 mod spots;
 use spots::Spot;
@@ -7,7 +8,7 @@ use spots::Spot;
 use super::Screen;
 use crate::desktop::paint::*;
 use eframe::egui::*;
-use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, atomic::AtomicBool};
 use wsolver::table::{
     Action,
     late::{
@@ -24,7 +25,8 @@ const LINES: [&str; 3] = [
 ];
 
 struct Study {
-    policy: Profile,
+    policy: Arc<Profile>,
+    check: Screen<late::evaluate::Evaluation>,
     prices: Prices,
     selected: usize,
     spots: Vec<Spot>,
@@ -57,7 +59,8 @@ impl Study {
         Ok(Self {
             spots: Spot::list(&policy),
             node,
-            policy,
+            policy: Arc::new(policy),
+            check: Screen::First,
             prices,
             selected: 13,
         })
@@ -69,13 +72,33 @@ impl Study {
     }
 }
 
+impl Drop for Study {
+    fn drop(&mut self) {
+        self.check.stop();
+    }
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    #[default]
+    Chart,
+    Setup,
+    Overview,
+    Check,
+}
+
+fn can_focus(ui: &Ui) -> bool {
+    ui.is_enabled()
+        && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+        && !ui.input(|i| i.key_down(Key::Enter) || i.key_down(Key::Space))
+}
+
 #[derive(Default)]
 pub(super) struct Lesson {
     pub focus: bool,
     seat: usize,
     result: Screen<Study>,
-    setup: bool,
-    overview: bool,
+    page: Page,
 }
 
 impl Drop for Lesson {
@@ -99,18 +122,25 @@ impl Lesson {
             return;
         }
         let ready = matches!(self.result, Screen::Ready(_));
-        let intro = self.setup || !ready;
-        let focus = self.focus
-            && ui.is_enabled()
-            && ui.memory(|m| m.allows_interaction(ui.layer_id()))
-            && !ui.input(|i| i.key_down(Key::Enter) || i.key_down(Key::Space));
+        if self.page == Page::Check
+            && let Screen::Ready(study) = &mut self.result
+        {
+            if study.show_check(ui, row, area, gap, &mut self.focus) {
+                self.page = Page::Chart;
+                self.focus = true;
+                ui.ctx().request_discard("End strategy review");
+            }
+            return;
+        }
+        let intro = self.page == Page::Setup || !ready;
+        let focus = self.focus && can_focus(ui);
         if focus {
             self.focus = false;
         }
         if intro {
             heading(ui, row.left_center(), "Choose a seat", 18., TEXT);
         } else if let Screen::Ready(study) = &mut self.result {
-            if self.overview {
+            if self.page == Page::Overview {
                 let back = ui.is_enabled()
                     && ui.memory(|m| m.allows_interaction(ui.layer_id()))
                     && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
@@ -118,7 +148,7 @@ impl Lesson {
                     .overview(ui, row, area, gap, focus)
                     .or_else(|| back.then_some(study.node))
                 {
-                    self.overview = false;
+                    self.page = Page::Chart;
                     study.node = node;
                     self.focus = true;
                     ui.ctx().request_discard("Show this decision");
@@ -126,17 +156,22 @@ impl Lesson {
                 return;
             }
             if button(ui, row.with_max_x(row.left() + 134.), "All 14 spots", None) {
-                self.overview = true;
+                self.page = Page::Overview;
                 self.focus = true;
                 ui.ctx().request_discard("List decisions");
                 return;
             }
         }
         for (i, &name) in SEATS.iter().enumerate() {
+            let width = if intro || row.width() > 1110. {
+                112.
+            } else {
+                96.
+            };
             let b = rect(
-                row.left() + 153. + i as f32 * 118.,
+                row.left() + 145. + i as f32 * (width + 6.),
                 row.top(),
-                112.,
+                width,
                 row.height(),
             );
             if focus && intro && i == self.seat {
@@ -171,7 +206,7 @@ impl Lesson {
                 _ => None,
             };
             if setup::start(ui, area, gap, &mut self.seat, ready, error) {
-                self.setup = false;
+                self.page = Page::Chart;
                 self.focus = true;
                 let seat = self.seat;
                 if let Screen::Ready(study) = &mut self.result {
@@ -185,7 +220,7 @@ impl Lesson {
             }
         } else if let Screen::Ready(study) = &mut self.result {
             if button(ui, row.with_min_x(row.right() - 132.), "How it works", None) {
-                self.setup = true;
+                self.page = Page::Setup;
                 self.seat = study.current().seat;
                 self.focus = true;
                 ui.ctx().request_discard("Show the six-seat table");
@@ -195,18 +230,28 @@ impl Lesson {
             let chart = study.prices.chart(spot.node).unwrap();
             let reach = chart::rate(chart.total.weight / f64::from(chart.total.dealt));
             let context = format!("Pot {} bb   ·   {reach} of deals", spot.pot);
-            let pos = row.right_center() - vec2(157., 0.);
+            let pos = row.right_center() - vec2(296., 0.);
             right(ui, pos, &context, 15., MUTED);
             readout(
                 ui,
-                rect(pos.x - 303., row.top(), 303., row.height()),
+                rect(pos.x - 215., row.top(), 215., row.height()),
                 "pot",
                 || context.clone(),
             );
             let mut selected = study.selected;
             let next = chart::show(ui, area, gap, chart, spot, &mut selected, focus);
             study.selected = selected;
-            if let Some(node) = next {
+            if button(
+                ui,
+                rect(row.right() - 274., row.top(), 134., row.height()),
+                "Check strategy",
+                None,
+            ) {
+                self.page = Page::Check;
+                study.start_check();
+                self.focus = true;
+                ui.ctx().request_discard("Check the strategy on new deals");
+            } else if let Some(node) = next {
                 study.node = node;
                 self.focus = true;
                 ui.ctx().request_discard("Follow public action");
