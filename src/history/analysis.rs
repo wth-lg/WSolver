@@ -2,8 +2,9 @@
 //! never receives the rest of the history or the opponent's shown cards.
 use super::{
     Outcome, Record, Street,
-    review::{Decision, Position},
+    review::{Decision, Observed, Position, Prefix},
 };
+use chop_solver::solve::NodeReport;
 use chop_solver::{
     cards::{parse_board, parse_card},
     range::parse_range,
@@ -120,7 +121,7 @@ impl Request {
 
 /// Check the decision and both starting ranges without running a solve.
 pub(crate) fn check_pair(d: &Decision, oop: &str, ip: &str) -> Result<(), String> {
-    validate_hand(d, oop, ip)?;
+    validate_hand(&d.prefix(), oop, ip)?;
     if let Some(reason) = wager_issue(d) {
         return Err(reason.message().into());
     }
@@ -171,11 +172,11 @@ pub(crate) fn wager_issue(d: &Decision) -> Option<WagerIssue> {
     }
 }
 
-fn recorded_menu(d: &Decision) -> Value {
+fn menu<'a>(steps: impl Iterator<Item = &'a Observed>) -> Value {
     let mut bets = Vec::new();
     let mut raises = Vec::new();
     let mut all_in = false;
-    for step in d.line.iter().chain([&d.observed]) {
+    for step in steps {
         match step.kind {
             Kind::Bet => bets.push(step.to_bb),
             Kind::Raise => raises.push(step.to_bb),
@@ -188,7 +189,7 @@ fn recorded_menu(d: &Decision) -> Value {
     })
 }
 
-fn validate_hand(d: &Decision, oop: &str, ip: &str) -> Result<(), String> {
+fn validate_hand(d: &Prefix, oop: &str, ip: &str) -> Result<(), String> {
     let board = parse_board(&d.board.join(" "))?;
     let oop = parse_range(oop, &board).map_err(|e| format!("oop_range: {e}"))?;
     let ip = parse_range(ip, &board).map_err(|e| format!("ip_range: {e}"))?;
@@ -213,17 +214,12 @@ fn validate_hand(d: &Decision, oop: &str, ip: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Solve only the selected street and its possible continuations. The caller
-/// supplies both ranges before any action on the street.
-pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String> {
-    grade_until(d, assumptions, None)
-}
-
-pub(super) fn grade_until(
-    d: &Decision,
+fn model(
+    d: &Prefix,
     assumptions: &Assumptions,
-    deadline: Option<Instant>,
-) -> Result<Analysis, String> {
+    sizes: Value,
+    raise_cap: usize,
+) -> Result<Value, String> {
     validate_hand(d, &assumptions.oop_range, &assumptions.ip_range)?;
     let Limits {
         target_exploitability: target,
@@ -241,7 +237,7 @@ pub(super) fn grade_until(
         "board": d.board.join(" "), "pot": d.pot_start_bb, "stack": d.stack_start_bb,
         "oop_range": assumptions.oop_range, "ip_range": assumptions.ip_range,
         "lines": d.study_lines().ok_or("unsupported prior action")?,
-        "raise_cap": raise_count(d).clamp(1, 2), "allin_threshold": 1.0,
+        "raise_cap": raise_cap, "allin_threshold": 1.0,
         "threads": threads, "target_exploitability": target, "max_iterations": iterations,
         "max_seconds": MAX_SECONDS, "max_memory_mb": 1024, "river": later
     });
@@ -253,7 +249,28 @@ pub(super) fn grade_until(
         Street::Turn => "turn",
         Street::River => "river",
         Street::Preflop => return Err("select a postflop decision".into()),
-    }] = recorded_menu(d);
+    }] = sizes;
+    Ok(spot)
+}
+
+/// Solve only the selected street and its possible continuations. The caller
+/// supplies both ranges before any action on the street.
+pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String> {
+    grade_until(d, assumptions, None)
+}
+
+pub(super) fn grade_until(
+    d: &Decision,
+    assumptions: &Assumptions,
+    deadline: Option<Instant>,
+) -> Result<Analysis, String> {
+    let target = assumptions.limits().target_exploitability;
+    let mut spot = model(
+        &d.prefix(),
+        assumptions,
+        menu(d.line.iter().chain([&d.observed])),
+        raise_count(d).clamp(1, 2),
+    )?;
     let mut convergence = None;
     let solved = if let Some(reason) = wager_issue(d) {
         Err(reason.message().into())
@@ -298,7 +315,24 @@ fn compare(d: &Decision, solution: &Solution, target: f64) -> Result<Grade, &'st
         .matched_action(&solution.nodes)
         .ok_or("recorded line or action is absent from the exact solver menus")?;
     let node = solution.nodes.last().ok_or("missing decision node")?;
-    let [a, b] = &d.hero_cards;
+    let (hero_reach, actions) = action_values(node, &d.hero_cards)?;
+    let best = actions
+        .iter()
+        .map(|a| a.ev_bb)
+        .fold(f32::NEG_INFINITY, f32::max);
+    Ok(Grade::Graded {
+        hero_reach,
+        ev_loss_bb: best - actions[observed_index].ev_bb,
+        observed_index,
+        actions,
+    })
+}
+
+fn action_values(
+    node: &NodeReport,
+    cards: &[String; 2],
+) -> Result<(f32, Vec<ActionValue>), &'static str> {
+    let [a, b] = cards;
     let (ab, ba) = (format!("{a}{b}"), format!("{b}{a}"));
     let hero = node
         .combos
@@ -329,14 +363,36 @@ fn compare(d: &Decision, solution: &Solution, target: f64) -> Result<Grade, &'st
             ev_bb,
         });
     }
-    let best = actions
-        .iter()
-        .map(|a| a.ev_bb)
-        .fold(f32::NEG_INFINITY, f32::max);
-    Ok(Grade::Graded {
-        hero_reach: hero.reach,
-        ev_loss_bb: best - actions[observed_index].ev_bb,
-        observed_index,
-        actions,
-    })
+    Ok((hero.reach, actions))
+}
+
+/// Train a new Native profile from the street start. Only prior wagers can
+/// add exact sizes to the half-pot defaults. No answer enters this function.
+pub fn rehearse(d: &Prefix, ranges: [String; 2]) -> Result<Vec<ActionValue>, String> {
+    if !d.check_prices() {
+        return Err("A price before this decision loses precision in the model.".into());
+    }
+    if d.line.iter().any(|a| a.to_bb > d.stack_start_bb) {
+        return Err("An earlier wager exceeds the effective stack.".into());
+    }
+    let [oop_range, ip_range] = ranges;
+    let assumptions = Assumptions {
+        oop_range,
+        ip_range,
+        target_exploitability: None,
+        threads: None,
+        max_iterations: None,
+    };
+    let spot = model(d, &assumptions, menu(d.line.iter()), 2)?;
+    let solution = wsolver::solve(serde_json::from_value(spot).map_err(|e| e.to_string())?)?;
+    if solution.stopped != Stop::Target
+        || solution.exploitability_pct > assumptions.limits().target_exploitability
+    {
+        return Err("Target missed. Try narrower street-start ranges.".into());
+    }
+    let node = d
+        .decision_node(&solution.nodes)
+        .ok_or("The model could not reproduce the exact prior action sizes and seats.")?;
+    let (_, actions) = action_values(node, &d.hero_cards)?;
+    Ok(actions)
 }

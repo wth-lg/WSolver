@@ -1,4 +1,6 @@
 //! Manual estimates use the same bounded tree as Solve, without training.
+mod compact;
+
 use super::{
     fields,
     model::{Compact, Limits, Setup, Storage, schedule_name},
@@ -6,13 +8,36 @@ use super::{
 };
 use eframe::egui::*;
 use std::{
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
     time::Duration,
 };
 use wsolver::Estimate;
 
-type EstimateResult = Result<Estimate, String>;
+pub(super) enum Report {
+    Native(Estimate),
+    Compact(Box<compact::Quote>),
+}
+
+type EstimateResult = Result<Report, String>;
+
+fn estimate(input: Setup, cancel: &AtomicBool) -> EstimateResult {
+    let tree = input.tree()?;
+    if let Some(method) = input.limits.compact {
+        tree.decision(&input.line)
+            .map_err(|_| super::model::LINE_UNAVAILABLE)?;
+        let plan =
+            wsolver::postflop::Preflight::new(tree.spot().clone(), input.limits.sharing(), cancel)?;
+        let quote = compact::Quote::new(&plan, method)?;
+        Ok(Report::Compact(Box::new(quote)))
+    } else {
+        wsolver::estimate(tree.spot().clone()).map(Report::Native)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -24,8 +49,18 @@ pub(super) struct Panel {
 
 enum Preview {
     Idle,
-    Waiting,
+    Waiting(Arc<AtomicBool>),
     Done(EstimateResult),
+}
+
+// Closing the modal and replacing a draft both cancel pending Compact work.
+// The panel keeps its receiver until the worker drains.
+impl Drop for Preview {
+    fn drop(&mut self) {
+        if let Self::Waiting(cancel) = self {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 struct Draft {
@@ -36,6 +71,7 @@ struct Draft {
     compact: bool,
     schedule: Compact,
     share: bool,
+    threads: Option<usize>,
     preview: Preview,
 }
 
@@ -49,6 +85,7 @@ impl From<Limits> for Draft {
             compact: limits.compact.is_some(),
             schedule: limits.compact.unwrap_or(Compact::Stock),
             share: limits.isomorphism,
+            threads: None,
             preview: Preview::Idle,
         }
     }
@@ -95,7 +132,7 @@ impl Panel {
         };
         self.job = None;
         if let Some(draft) = &mut self.draft
-            && matches!(draft.preview, Preview::Waiting)
+            && matches!(draft.preview, Preview::Waiting(_))
         {
             draft.preview = Preview::Done(result);
         }
@@ -126,9 +163,8 @@ impl Panel {
         }
         match modal.inner {
             Some(Action::Apply(limits)) => {
+                let changed = draft.apply(setup, limits);
                 self.dismiss();
-                let changed = setup.limits != limits;
-                setup.limits = limits;
                 return if changed {
                     Change::Applied
                 } else {
@@ -136,8 +172,8 @@ impl Panel {
                 };
             }
             Some(Action::Start(limits)) => {
+                draft.apply(setup, limits);
                 self.dismiss();
-                setup.limits = limits;
                 return Change::Live;
             }
             Some(Action::Cancel) => self.dismiss(),
@@ -147,13 +183,13 @@ impl Panel {
                     return Change::None;
                 }
                 let mut input = setup.clone();
-                input.limits = limits;
+                draft.apply(&mut input, limits);
+                let cancel = Arc::new(AtomicBool::new(false));
+                let pending = Preview::Waiting(cancel.clone());
                 let ctx = ctx.clone();
                 let (tx, rx) = mpsc::sync_channel(1);
                 let worker = thread::Builder::new().spawn(move || {
-                    let result = input
-                        .tree()
-                        .and_then(|tree| wsolver::estimate(tree.spot().clone()));
+                    let result = estimate(input, &cancel);
                     let _ = tx.send(result);
                     ctx.request_repaint();
                 });
@@ -161,7 +197,7 @@ impl Panel {
                     draft.preview = Preview::Done(Err(format!("Could not start estimate. {e}")));
                 } else {
                     self.job = Some(rx);
-                    draft.preview = Preview::Waiting;
+                    draft.preview = pending;
                 }
             }
             None => {}
@@ -188,6 +224,15 @@ fn choices<T: Copy + Eq>(ui: &Ui, row: Rect, current: &mut T, options: &[(T, &st
 }
 
 impl Draft {
+    fn apply(&self, setup: &mut Setup, limits: Limits) -> bool {
+        let changed = setup.limits != limits || self.threads.is_some();
+        setup.limits = limits;
+        if let Some(threads) = self.threads {
+            setup.threads = threads.to_string();
+        }
+        changed
+    }
+
     fn limits(&self) -> Result<Limits, String> {
         let whole = |s: &str, name: &str| {
             if s.len() > fields::INLINE_BYTES {
@@ -222,6 +267,16 @@ impl Draft {
         blocked: Option<&str>,
         pending: bool,
     ) -> Option<Action> {
+        if self.compact
+            && let Preview::Done(result) = &self.preview
+        {
+            if compact::show(ui, r, result, &mut self.threads) {
+                self.preview = Preview::Idle;
+                ui.ctx().request_discard("Back to solve settings");
+                return None;
+            }
+            return self.footer(ui, r, self.limits(), blocked, false);
+        }
         let x = r.left();
         let y = r.top();
         heading(ui, pos2(x, y + 15.), "Solve settings", 24., TEXT);
@@ -240,17 +295,40 @@ impl Draft {
             &[(false, "Native"), (true, "Compact solver")],
         );
         let compact = self.compact;
-        label(
-            ui,
-            pos2(x, y + 49.),
-            if compact {
-                "Compact uses f32. What if? locks keep runouts separate and can need more memory."
-            } else {
-                "Both solvers support What if? locks. Only the original result can be saved."
-            },
-            14.,
-            MUTED,
-        );
+        if !compact {
+            self.threads = None;
+        }
+        if let Some(threads) = self.threads {
+            heading(
+                ui,
+                pos2(x, y + 54.),
+                format!("{threads} threads selected for Apply or Start live"),
+                15.,
+                MINT,
+            );
+            if button(
+                ui,
+                rect(r.right() - 148., y + 40., 148., 30.),
+                "Undo threads",
+                None,
+            ) {
+                self.threads = None;
+                changed = true;
+                ui.ctx().request_discard("Restored original threads");
+            }
+        } else {
+            label(
+                ui,
+                pos2(x, y + 49.),
+                if compact {
+                    "Compact uses f32. What if? locks keep runouts separate and can need more memory."
+                } else {
+                    "Both solvers support What if? locks. Only the original result can be saved."
+                },
+                14.,
+                MUTED,
+            );
+        }
         for (i, (title, value)) in [
             ("Iterations  ·  1–100,000", &mut self.iterations),
             ("Time  ·  1–60 seconds", &mut self.seconds),
@@ -303,6 +381,7 @@ impl Draft {
                 let buttons = methods.map(|s| (s, schedule_name(s.schedule())));
                 let area = row.translate(vec2(0., offset));
                 if choices(ui, area, &mut self.schedule, &buttons) {
+                    changed = true;
                     ui.ctx()
                         .request_discard("Update selected training schedule");
                 }
@@ -358,6 +437,19 @@ impl Draft {
             .with_min_y(y + if compact { 362. } else { 316. })
             .with_max_y(r.bottom() - 52.);
         let estimate = self.estimate_card(ui, area, &limits, blocked, pending);
+        self.footer(ui, r, limits, blocked, estimate)
+    }
+
+    fn footer(
+        &self,
+        ui: &Ui,
+        r: Rect,
+        limits: Result<Limits, String>,
+        blocked: Option<&str>,
+        estimate: bool,
+    ) -> Option<Action> {
+        let x = r.left();
+        let compact = self.compact;
         let bottom = r.bottom() - 38.;
         label(
             ui,
@@ -419,9 +511,27 @@ impl Draft {
     ) -> bool {
         ui.painter().rect_filled(area, 12, WELL);
         let inner = area.shrink(16.);
+        let calculate = rect(inner.right() - 120., inner.top(), 120., 34.);
+        let can_run = limits.is_ok() && !pending && blocked.is_none();
+        let requested = can_run && button(ui, calculate, "Estimate", None);
+        if !can_run {
+            ui.painter().text(
+                calculate.center(),
+                Align2::CENTER_CENTER,
+                if matches!(self.preview, Preview::Waiting(_)) {
+                    "Estimating…"
+                } else if pending {
+                    "Finishing…"
+                } else {
+                    "Estimate"
+                },
+                bold(14.),
+                MUTED,
+            );
+        }
         if self.compact {
             if let Err(error) = limits {
-                paragraph(ui, inner, error, CORAL);
+                paragraph(ui, inner.with_max_x(calculate.left() - 12.), error, CORAL);
             } else {
                 let (title, detail) = guide(self.schedule);
                 let name = schedule_name(self.schedule.schedule());
@@ -437,15 +547,15 @@ impl Draft {
                 paragraph(ui, left.with_min_y(left.top() + 27.), detail, TEXT);
                 heading(
                     ui,
-                    right.left_top() + vec2(0., 8.),
+                    right.left_top() + vec2(0., 12.),
                     "Live analysis",
                     17.,
                     TEXT,
                 );
                 paragraph(
                     ui,
-                    right.with_min_y(right.top() + 27.),
-                    blocked.unwrap_or("Pause and refine in memory. The limit includes extra result rows. The app can use more. Apply for a regular solve."),
+                    right.with_min_y(right.top() + 39.),
+                    blocked.unwrap_or("Pause and refine in memory. Estimate checks both modes. Apply for a regular solve."),
                     MUTED,
                 );
                 label(
@@ -463,26 +573,14 @@ impl Draft {
                     TEXT,
                 );
             }
-            return false;
-        }
-        let calculate = rect(inner.right() - 120., inner.top(), 120., 34.);
-        let can_run = limits.is_ok() && !pending && blocked.is_none();
-        let requested = can_run && button(ui, calculate, "Estimate", None);
-        if !can_run {
-            ui.painter().text(
-                calculate.center(),
-                Align2::CENTER_CENTER,
-                if pending { "Estimating…" } else { "Estimate" },
-                bold(14.),
-                MUTED,
-            );
+            return requested;
         }
         let info = inner
             .with_max_x(calculate.left() - 12.)
             .with_max_y(inner.bottom() - 28.);
         match (limits, &self.preview) {
             (Err(e), _) | (_, Preview::Done(Err(e))) => paragraph(ui, info, e, CORAL),
-            (Ok(settings), Preview::Done(Ok(estimate))) => {
+            (Ok(settings), Preview::Done(Ok(Report::Native(estimate)))) => {
                 results(ui, inner, estimate, settings.max_memory_mb)
             }
             (_, _) => {
@@ -495,7 +593,7 @@ impl Draft {
                 );
                 let message = if let Some(reason) = blocked {
                     reason
-                } else if matches!(self.preview, Preview::Waiting) {
+                } else if matches!(self.preview, Preview::Waiting(_)) {
                     "Counting nodes and sizing the tables on this Mac…"
                 } else if pending {
                     "Finishing the previous estimate. Estimate again for the new settings."
