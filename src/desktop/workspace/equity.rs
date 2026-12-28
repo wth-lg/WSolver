@@ -69,6 +69,7 @@ impl Job {
 pub struct Calculator {
     drafts: [Setup; 4],
     wager: String,
+    testing: bool,
     table: table::Draft,
     sampling: table::Sampling,
     mode: Mode,
@@ -111,6 +112,7 @@ impl Calculator {
                 call::example(),
             ],
             wager: "100".into(),
+            testing: false,
             table: table::Draft::preflop(),
             sampling: table::Sampling::default(),
             mode: Mode::Pair(Game::Postflop),
@@ -129,6 +131,7 @@ impl Calculator {
 
     fn invalidate(&mut self, run: bool) {
         self.result = None;
+        self.testing = false;
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -181,11 +184,12 @@ impl Calculator {
         let board = setup.board.clone();
         let oop = setup.oop.clone();
         let ip = setup.ip.clone();
+        let testing = self.testing;
         Ok(Job::start(ctx, move |stop| {
             let options = Options::default();
             let ranges = [oop.as_str(), ip.as_str()];
             let report = match game {
-                Game::Call => return call::calculate(&board, ranges, stop),
+                Game::Call => return call::calculate(&board, ranges, stop, testing),
                 Game::Preflop => {
                     equity::preflop::calculate(ranges, options.threads).map(Report::preflop)
                 }
@@ -199,6 +203,9 @@ impl Calculator {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        if self.testing && self.call_practice(ui, body, gap) {
+            return;
+        }
         let width = match self.mode {
             Mode::Pair(_) => (body.width() * 0.255).clamp(266., 332.),
             Mode::Multiway => (body.width() * 0.34).clamp(340., 412.),

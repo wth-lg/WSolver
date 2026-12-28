@@ -1,6 +1,7 @@
 //! Equity owns the job and range edits. Only the price can change in-place.
 mod detail;
 mod list;
+mod quiz;
 mod result;
 
 use super::*;
@@ -11,6 +12,7 @@ pub(super) struct Report {
     selected: usize,
     detail: Option<(usize, engine::Detail)>,
     list: list::List,
+    quiz: Option<quiz::Quiz>,
 }
 
 pub(super) fn example() -> Setup {
@@ -27,9 +29,11 @@ pub(super) fn calculate(
     board: &str,
     ranges: [&str; 2],
     stop: &AtomicBool,
+    testing: bool,
 ) -> Result<Answer, String> {
     Ok(match engine::chart(board, ranges, 4, stop)? {
         Some(chart) => Answer::Call(Report {
+            quiz: testing.then(|| quiz::Quiz::new(&chart)),
             chart,
             selected: 0,
             detail: None,
@@ -127,8 +131,24 @@ impl Calculator {
             if button(ui, action, "Cancel", None) {
                 self.invalidate(false);
             }
-        } else if button(ui, action, "Compare call and fold", Some(MINT)) && self.price().is_ok() {
-            self.invalidate(true);
+        } else {
+            let compare = button(
+                ui,
+                action.with_max_x(action.right() - 86.),
+                "Compare call and fold",
+                Some(MINT),
+            );
+            let test = button(
+                ui,
+                action.with_min_x(action.right() - 78.),
+                "Try blind",
+                None,
+            );
+            if (compare || test) && self.price().is_ok() {
+                self.invalidate(true);
+                self.testing = test;
+                ui.ctx().request_discard("Start call chart or practice");
+            }
         }
     }
 
@@ -157,7 +177,11 @@ impl Calculator {
                 MINT,
             )
         } else {
-            ("Would you call?","Include only hands your opponent bets. Add a frequency after a hand, like QhQd2h3d:0.5 for half the time. Then choose Compare call and fold.".into(),TEXT)
+            (
+                "Would you call?",
+                "Include only hands your opponent bets. QhQd2h3d:0.5 means they bet that hand half the time. Choose Try blind to make a decision before seeing the answer.".into(),
+                TEXT,
+            )
         };
         let r = Rect::from_center_size(main.center(), vec2(440., 126.));
         heading(ui, r.min, title, 24., color);
