@@ -98,6 +98,19 @@ pub(super) fn go(ui: &Ui, focus: &str) {
     ui.ctx().request_discard("Change preflop call view");
 }
 
+/// egui drops focus before dispatching even a repeated Escape.
+pub(super) fn entry(ui: &Ui, area: Rect, name: &str, accent: Option<Color32>) -> bool {
+    let id = ui.make_persistent_id(name);
+    if ui.input(|i| i.key_pressed(Key::Escape)) && !fresh(ui) {
+        ui.memory_mut(|m| {
+            if m.had_focus_last_frame(id) && m.allows_interaction(ui.layer_id()) {
+                m.request_focus(id);
+            }
+        });
+    }
+    button(ui, area, name, accent)
+}
+
 pub(super) fn fresh(ui: &Ui) -> bool {
     ui.is_enabled()
         && ui.input(|i| {
@@ -243,7 +256,7 @@ impl Panel {
         );
         results(ui, b.with_min_y(y + 68. + pad), &self.report);
         let y = a.bottom() - 36.;
-        if button(
+        if entry(
             ui,
             rect(a.left(), y, a.width() * 0.55, 36.),
             "Hand & stacks",
@@ -253,7 +266,7 @@ impl Panel {
             self.page = Page::Stacks(false);
             go(ui, "Back to call");
         }
-        if button(
+        if entry(
             ui,
             rect(
                 a.left() + a.width() * 0.55 + 10.,

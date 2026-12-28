@@ -12,13 +12,13 @@ pub(super) fn stacks(ui: &mut Ui, body: Rect, r: &Report, alt: &mut bool) {
         "Show alternative stacks"
     };
     let area = rect(a.right() - 210., a.top(), 210., 32.);
-    if r.alternative.is_some()
-        && !s.outside.is_empty()
-        && keyed_button(ui, area, toggle, None, "Outside stacks").clicked()
-        && fresh(ui)
-    {
-        *alt = !*alt;
-        ui.ctx().request_discard("Compare outside stacks");
+    if r.alternative.is_some() && !s.outside.is_empty() {
+        let switch = keyed_button(ui, area, toggle, None, "Outside stacks");
+        switch.widget_info(|| WidgetInfo::labeled(Role::Button, switch.enabled(), toggle));
+        if switch.clicked() && fresh(ui) {
+            *alt = !*alt;
+            ui.ctx().request_discard("Compare outside stacks");
+        }
     }
     let o = if *alt {
         r.alternative.as_ref().unwrap()

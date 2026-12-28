@@ -99,7 +99,7 @@ impl Tournament {
             View::Exact => {
                 let entry = rect(strip.left() + 143., strip.top(), 130., strip.height());
                 label(ui, entry.right_center() + vec2(8., 0.), "C", 14., MUTED);
-                let click = button(ui, entry, "Preflop call", Some(GOLD));
+                let click = call::entry(ui, entry, "Preflop call", Some(GOLD));
                 if call::fresh(ui) && (click || holdem::key(ui, Key::C)) {
                     self.view = View::Call;
                     call::go(ui, "Try 50% wins");
