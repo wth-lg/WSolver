@@ -125,7 +125,7 @@ impl Queue {
                 ui,
                 rect(p.x, p.y + 148., 530., 90.),
                 if selected {
-                    "Choose Whole hand to set ranges for each street, or Add matches to use the filtered list. Queue up to 32 decisions in memory."
+                    "Choose Whole hand to set ranges for each street, or Add matches to use the filtered list. Save up to 32 questions and their ranges for another day."
                 } else {
                     "Close Session and choose a hand that replayed successfully. Clear the Review filter if needed."
                 },
@@ -149,7 +149,7 @@ impl Queue {
                 p + vec2(0., 505.),
                 self.error
                     .as_deref()
-                    .unwrap_or("Private on this Mac. Replacing the hand list clears this session."),
+                    .unwrap_or("Save the queue before replacing your hand list. You can reopen it in Saved copies."),
                 14.,
                 MUTED,
             );
@@ -158,6 +158,17 @@ impl Queue {
 
         let count = self.requests.len();
         let y = p.y + 61.;
+        if !self.busy()
+            && button(
+                ui,
+                rect(r.right() - 124., y - 16., 124., 32.),
+                "Save queue",
+                None,
+            )
+            && !repeating(ui)
+        {
+            return Some(Jump::Save);
+        }
         if let Some(report) = &self.report {
             if !report.ranked.is_empty()
                 && button(
@@ -201,7 +212,11 @@ impl Queue {
             label(
                 ui,
                 pos2(p.x + 186., y),
-                "Saved street-start ranges    ·    No rake    ·    0.1% target gap",
+                if self.restored {
+                    "Queue restored   ·   Inspect ranges or grade   ·   No rake   ·   0.1% target gap"
+                } else {
+                    "Street-start ranges    ·    No rake    ·    0.1% target gap"
+                },
                 14.,
                 MUTED,
             );

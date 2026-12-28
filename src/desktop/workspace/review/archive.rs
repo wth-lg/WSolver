@@ -20,6 +20,7 @@ pub(super) struct Copies {
     entries: Vec<Entry>,
     name: String,
     include_queue: bool,
+    from_session: bool,
     focus_name: bool,
     confirm: Option<Choice>,
     recovery: Option<Box<recovery::Recovery>>,
@@ -57,6 +58,9 @@ impl Table {
             ctx.request_discard("Review copies dialog changed");
         }
         if done {
+            if copies.from_session && modal.inner != Ok(true) {
+                self.queue.open = true;
+            }
             TextEdit::store_state(ctx, Id::unique("review copy name"), Default::default());
         } else {
             self.copies = Some(copies);
@@ -81,6 +85,14 @@ fn copy_name(ui: &Ui, p: Pos2, name: &str, width: f32, color: Color32) {
 }
 
 impl Copies {
+    pub fn from_session() -> Self {
+        Self {
+            from_session: true,
+            include_queue: true,
+            ..Self::new()
+        }
+    }
+
     pub fn new() -> Self {
         match files::list() {
             Ok(entries) => Self {
@@ -103,7 +115,12 @@ impl Copies {
         let at = |x, y| r.min + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
         heading(ui, at(0., 16.), "Saved copies", 23., TEXT);
-        if button(ui, area(540., 0., 84., 34.), "Close", None) {
+        let (back, width) = if self.from_session {
+            ("Back to session", 142.)
+        } else {
+            ("Close", 84.)
+        };
+        if button(ui, area(624. - width, 0., width, 34.), back, None) {
             ui.close();
         }
         label(ui, at(0., 56.), "Unencrypted on this Mac", 15., GOLD);

@@ -68,6 +68,7 @@ impl Drop for Job {
 }
 
 enum Jump {
+    Save,
     Request(usize),
     Replay(usize, Cursor),
 }
@@ -80,6 +81,7 @@ enum Preview {
 #[derive(Default)]
 pub(super) struct Queue {
     pub open: bool,
+    restored: bool,
     // Two sample requests target the same choice with different ranges.
     pub inspected: Option<usize>,
     requests: Vec<Request>,
@@ -130,6 +132,7 @@ impl Queue {
     pub fn resume(&mut self, session: Session) {
         self.reset();
         self.requests = session.requests;
+        self.restored = true;
         self.seconds = session.max_seconds;
         self.scroll_to = Some(0);
         self.open = true;
@@ -160,6 +163,7 @@ impl Queue {
     }
 
     pub fn invalidate(&mut self) {
+        self.restored = false;
         self.report = None;
         self.view = breakdown::View::All;
         self.patterns = None;
@@ -320,6 +324,12 @@ impl Table {
             });
         if let Some(jump) = modal.inner {
             let (index, cursor, item) = match jump {
+                Jump::Save => {
+                    q.open = false;
+                    self.copies = Some(archive::Copies::from_session());
+                    ui.ctx().request_discard("Save a session in Review copies");
+                    return;
+                }
                 Jump::Request(i) => {
                     let req = &q.requests[i];
                     let d = self.hands[req.hand_index]
