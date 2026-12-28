@@ -4,7 +4,7 @@ mod filters;
 mod list;
 
 use crate::desktop::{
-    model::{Limits, Setup, chips, menus::Menus},
+    model::{Limits, Setup, Storage, chips, menus::Menus, schedule_name},
     paint::*,
 };
 use chop_solver::cards::card_name;
@@ -53,6 +53,7 @@ struct Data {
     setup: Setup,
     tree: Arc<wsolver::navigation::Tree>,
     copied: bool,
+    method: String,
     catalog: Catalog,
     details: String,
     ranges: [String; 2],
@@ -78,8 +79,19 @@ impl Data {
                 .collect::<Vec<_>>()
                 .join("  ·  "))
         };
+        let limits = setup.limits;
+        let method = match limits.compact {
+            Some(c) => format!("Compact {}", schedule_name(c.schedule())),
+            None if limits.storage == Storage::I16 => "Native i16".into(),
+            None => "Native f32".into(),
+        };
+        let suits = if limits.isomorphism {
+            "Share equivalent suits"
+        } else {
+            "Keep suits separate"
+        };
         let details = format!(
-            "Pot {} bb   ·   Stack {} bb\nOOP   {}\nIP after check   {}\nRaise cap   {}\n{} iterations   ·   {} s   ·   {} MiB\n{} threads   ·   Target {}% pot",
+            "Pot {} bb   ·   Stack {} bb\nOOP   {}\nIP after check   {}\nRaise cap   {}\n{} iterations   ·   {} s   ·   {} MiB\n{} threads   ·   Target {}% pot\n{method}   ·   {suits}",
             chips(s.pot),
             chips(s.stack),
             opening(&[])?,
@@ -108,6 +120,7 @@ impl Data {
             ranges,
             setup,
             copied,
+            method,
             catalog,
             details,
             hits,
