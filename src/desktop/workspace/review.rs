@@ -342,7 +342,12 @@ impl Table {
             &mut self.reveal,
         );
         let moved = next != self.cursor;
-        if !moved && self.cursor.street == Street::River as usize {
+        if !moved
+            && self.cursor.street == Street::River as usize
+            && !review.omissions.iter().any(|o| {
+                o.street == Street::River && o.reason == history::review::Reason::EffectiveAllIn
+            })
+        {
             let entry = rect(center.left() + 82., center.top() + 102., 164., 27.);
             self.fees = fees::entry(ui, entry, hand, self.cursor.action);
             if self.fees.is_some() {
