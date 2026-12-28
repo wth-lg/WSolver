@@ -1,10 +1,16 @@
-use super::training::Training;
+use super::{tournament::Tournament, training::Training};
 use std::sync::atomic::AtomicBool;
 use wsolver::{
     equity::omaha::{
-        deals,
-        postflop::{Betting, Limits, TrainOptions, navigation::Explorer},
+        deals, parse_hand,
+        postflop::{
+            Betting, Limits, PrizeTrainOptions, TrainOptions,
+            navigation::{
+                Explorer, Holding, Next, PrizeExplorer, PrizeNext, PrizeOptions, Step, UpdateOrder,
+            },
+        },
     },
+    icm::postflop::{self, Table},
     pot_limit::{Action, Game, Kind, Menu, Round, Street},
 };
 
@@ -27,7 +33,26 @@ pub(super) struct Spot {
     pub target: f64,
     pub threads: usize,
     pub custom: bool,
+    pub tournament: Option<Tournament>,
     pub blocked: [Vec<bool>; 2],
+}
+
+pub(super) struct Solved {
+    pub chips: Explorer,
+    pub prizes: Option<PrizeExplorer>,
+    pub bluffs: Option<[f64; 2]>,
+}
+
+pub(super) const PRIZE_TARGET: f64 = 0.000001;
+
+// Eights are the only bluff in the lesson. Condition their starting share
+// on the bet, independently for each trained strategy.
+fn bluff_share<M>(actions: &[(Action, f64)], hands: &[Holding<'_, M>]) -> Option<f64> {
+    let bet = actions.iter().position(|(a, _)| *a == Action::Bet(20))?;
+    let weak = parse_hand("8h8d6c5c").ok()?;
+    let hand = hands.iter().find(|h| h.combo.cards == weak)?;
+    let reach = actions[bet].1;
+    (reach > 0.).then(|| hand.share * hand.policy[bet] / reach)
 }
 
 pub(super) fn round(oop: u8, ip: u8, raise: u8) -> Round {
@@ -76,6 +101,7 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 custom: false,
+                tournament: None,
                 blocked: Default::default(),
             },
             Street::Flop => Self {
@@ -95,6 +121,7 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 custom: false,
+                tournament: None,
                 blocked: Default::default(),
             },
             Street::River => Self {
@@ -113,9 +140,31 @@ impl Spot {
                 target: TARGET,
                 threads: 2,
                 custom: false,
+                tournament: None,
                 blocked: Default::default(),
             },
         }
+    }
+
+    pub fn tournament(example: Tournament) -> Self {
+        let ip = match example {
+            Tournament::Weak40 => "9s8s4c5c:0.6,8h8d6c5c:0.4",
+            Tournament::Weak55 => "9s8s4c5c:0.45,8h8d6c5c:0.55",
+        };
+        let mut spot = Self::new(Street::River);
+        spot.tournament = Some(example);
+        spot.game.stacks = [30; 2];
+        spot.game.river = round(0, 100, 0);
+        spot.board = "AsKsQs7s2d".into();
+        spot.hands = ["JsAhAc3d", ip].map(String::from);
+        spot.title = "Call or fold?";
+        spot.lesson =
+            "Choose Check, then Bet 20. Switch between two solves on the same line.".into();
+        spot.sizes = "IP can bet the pot. No raises.".into();
+        spot.rounds = 8192;
+        spot.target = 0.0001;
+        spot.training.order = UpdateOrder::Alternating;
+        spot
     }
 
     pub fn counts(&self) -> String {
@@ -154,7 +203,29 @@ impl Spot {
         Ok(())
     }
 
-    pub fn solve(self, cancel: &AtomicBool) -> Result<Explorer, String> {
+    pub fn solve(self, cancel: &AtomicBool) -> Result<Solved, String> {
+        if self.tournament.is_none() {
+            return self.solve_with(None, cancel);
+        }
+        let table = Table::new(&[40, 40, 20], &[10, 10, 0], &[60., 40., 0.])?;
+        let mut game = self.solve_with(Some(&table), cancel)?;
+        let check = [Step::Play(0, Action::Check)];
+        if let Some(prizes) = &game.prizes
+            && let PrizeNext::Act { actions, hands, .. } = prizes.replay(&check)?.next
+            && let Next::Act {
+                actions: chip_actions,
+                hands: chip_hands,
+                ..
+            } = game.chips.replay(&check)?.next
+            && let Some(prize_share) = bluff_share(&actions, &hands)
+            && let Some(chip_share) = bluff_share(&chip_actions, &chip_hands)
+        {
+            game.bluffs = Some([prize_share, chip_share]);
+        }
+        Ok(game)
+    }
+
+    fn solve_with(&self, ledger: Option<&Table>, cancel: &AtomicBool) -> Result<Solved, String> {
         let tree = self.betting()?;
         // An entered size may be legal on just some lines. Reject it only if
         // it never appears anywhere in the bounded native tree.
@@ -195,13 +266,15 @@ impl Spot {
             threads: self.threads,
             max_bytes: DEAL_BYTES,
         };
-        let plan = deals::exact(
-            &self.board,
-            self.hands.each_ref().map(String::as_str),
-            options,
-            cancel,
-        )?
-        .ok_or("Stopped")?;
+        let plan = || {
+            deals::exact(
+                &self.board,
+                self.hands.each_ref().map(String::as_str),
+                options,
+                cancel,
+            )?
+            .ok_or_else(|| String::from("Stopped"))
+        };
         let limits = Limits {
             threads: self.threads,
             max_bytes: BYTES,
@@ -215,15 +288,45 @@ impl Spot {
             max_bytes: BYTES,
             ..Default::default()
         };
-        Explorer::solve_with_order(
+        let chips = Explorer::solve_with_order(
             tree,
-            plan,
+            plan()?,
             limits,
             train,
             self.training.order,
             cancel,
             |_| {},
         )?
-        .ok_or_else(|| "Stopped".into())
+        .ok_or("Stopped")?;
+        // Only the small lesson keeps two policies. Each owns its exact deal plan.
+        let prizes = if let Some(table) = ledger {
+            let options = PrizeOptions {
+                order: self.training.order,
+                layout: limits,
+                cache: postflop::Limits {
+                    max_bytes: BYTES,
+                    max_work: PREP_WORK,
+                },
+                training: PrizeTrainOptions {
+                    schedule: self.training.schedule,
+                    max_iterations: self.rounds,
+                    target_gain: Some(PRIZE_TARGET),
+                    max_bytes: BYTES,
+                    max_work: TRAIN_WORK,
+                    ..Default::default()
+                },
+            };
+            Some(
+                PrizeExplorer::solve(self.betting()?, plan()?, table, options, cancel, |_| {})?
+                    .ok_or("Stopped")?,
+            )
+        } else {
+            None
+        };
+        Ok(Solved {
+            chips,
+            prizes,
+            bluffs: None,
+        })
     }
 }

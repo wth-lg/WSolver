@@ -1,8 +1,10 @@
+mod estimate;
 mod forced;
 mod report;
 mod session;
 mod walk;
 
+pub use estimate::{ChanceWork, CompactEstimate};
 use forced::{Showdown, Tables};
 pub use report::ReportedOutcome;
 use report::Reports;
@@ -111,6 +113,86 @@ pub struct Trainer {
     root_policy: Vec<f32>,
     estimated_bytes: usize,
     clock: Clock,
+}
+
+/// Reusable Compact layout and optional suit plan. Builds no learned arrays,
+/// traversal buffers, board sweeps, report rows or worker pool.
+///
+/// ```
+/// use wsolver::postflop::{ChanceWork, Preflight, sharing::Mode, update::Predictive};
+/// let spot = wsolver::from_json(wsolver::DEMO.as_bytes())?;
+/// let plan = Preflight::new(spot, Mode::Suits, &false.into())?;
+/// let quote = plan.estimate(Predictive::Half)?;
+/// assert_eq!(quote.chance, ChanceWork::River);
+/// assert_eq!(quote.storage, Mode::Physical);
+/// assert_eq!(quote.live_bytes, quote.with_reports_bytes + quote.result_bytes);
+/// # Ok::<(), String>(())
+/// ```
+pub struct Preflight {
+    requested: Mode,
+    layout: Layout,
+    initial: [Vec<f32>; 2],
+    sharing: Option<Plan>,
+    plans: usize,
+}
+
+struct Sizing {
+    root: usize,
+    scratch: usize,
+    parallel: bool,
+    payload: usize,
+    estimated_bytes: usize,
+}
+
+impl Sizing {
+    fn cells(&self) -> usize {
+        self.payload / (2 * size_of::<f32>())
+    }
+}
+
+impl Preflight {
+    fn sizing(&self, threads: usize) -> Sizing {
+        let layout = &self.layout;
+        let sharing = &self.sharing;
+        let ranges = layout.ranges();
+        let widths = ranges.map(<[_]>::len);
+        let root = widths[0] * layout.tree().decisions()[0].choices.len();
+        let mut parallel = false;
+        let scratch = walk::workspace(layout.nodes(), 0, widths, threads, &mut parallel)
+            + widths[0].max(widths[1]);
+        let size = layout.estimate();
+        let sweep = if parallel {
+            threads.min(walk::MAX_CARDS) * Board::SCRATCH_BYTES
+                + size_of::<[f64; walk::MAX_CARDS]>()
+        } else {
+            Board::SCRATCH_BYTES
+        };
+        let payload = sharing
+            .as_ref()
+            .map_or(size.payload_bytes, Plan::payload_bytes);
+        let estimated_bytes = payload.saturating_add(
+            sharing.as_ref().map_or(0, Plan::retained_bytes)
+                + size.template_bytes
+                + self.plans
+                + sweep
+                + ranges.into_iter().map(size_of_val).sum::<usize>()
+                + (widths[0] + widths[1] + root + scratch) * size_of::<f32>(),
+        );
+        Sizing {
+            root,
+            scratch,
+            parallel,
+            payload,
+            estimated_bytes,
+        }
+    }
+}
+
+fn with_prediction(base: usize, cells: usize, method: Method) -> usize {
+    match method {
+        Method::Standard(_) => base,
+        Method::Predictive(_) => base.saturating_add(cells * size_of::<f32>()),
+    }
 }
 
 struct Clock {
@@ -236,7 +318,7 @@ impl Trainer {
         Self::build(spot, cancel, Mode::Suits)
     }
 
-    fn build(spot: Spot, cancel: &AtomicBool, mode: Mode) -> Result<Self, String> {
+    fn prepare(spot: Spot, cancel: &AtomicBool, mode: Mode) -> Result<(Preflight, Clock), String> {
         let clock = Clock {
             start: Instant::now(),
             limit: spot.max_seconds.unwrap_or(60.),
@@ -262,33 +344,32 @@ impl Trainer {
             None
         };
         clock.check(cancel)?;
+        let plans = Runouts::estimate(layout.board(), layout.ranges())?;
+        Ok((
+            Preflight {
+                requested: mode,
+                layout,
+                initial,
+                sharing,
+                plans,
+            },
+            clock,
+        ))
+    }
+
+    fn build(spot: Spot, cancel: &AtomicBool, mode: Mode) -> Result<Self, String> {
+        let (prepared, clock) = Self::prepare(spot, cancel, mode)?;
+        let size = prepared.sizing(prepared.layout.tree().spot().threads);
+        let estimated_bytes = size.estimated_bytes;
+        let Preflight {
+            layout,
+            initial,
+            sharing,
+            plans,
+            ..
+        } = prepared;
         let ranges = layout.ranges();
-        let widths = ranges.map(<[_]>::len);
-        let root = widths[0] * layout.tree().decisions()[0].choices.len();
-        let mut parallel = false;
-        let threads = layout.tree().spot().threads;
-        let scratch = walk::workspace(layout.nodes(), 0, widths, threads, &mut parallel)
-            + widths[0].max(widths[1]);
-        let plans = Runouts::estimate(layout.board(), ranges)?;
-        let size = layout.estimate();
-        let sweep = if parallel {
-            threads.min(walk::MAX_CARDS) * Board::SCRATCH_BYTES
-                + size_of::<[f64; walk::MAX_CARDS]>()
-        } else {
-            Board::SCRATCH_BYTES
-        };
-        let payload = sharing
-            .as_ref()
-            .map_or(size.payload_bytes, Plan::payload_bytes);
-        let cells = payload / (2 * size_of::<f32>());
-        let estimated_bytes = payload.saturating_add(
-            sharing.as_ref().map_or(0, Plan::retained_bytes)
-                + size.template_bytes
-                + plans
-                + sweep
-                + ranges.into_iter().map(size_of_val).sum::<usize>()
-                + (widths[0] + widths[1] + root + scratch) * size_of::<f32>(),
-        );
+        let cells = size.cells();
         let spot = layout.tree().spot();
         if estimated_bytes > spot.max_memory_mb << 20 {
             return Err(format!(
@@ -306,7 +387,7 @@ impl Trainer {
             let mut seconds = spot.max_seconds;
             let pool = crate::pool(spot.threads, &mut seconds)?;
             let all = Runouts::new(layout.board(), ranges, &pool, plans, cancel)?;
-            (Tables::Full(all), parallel.then_some(pool))
+            (Tables::Full(all), size.parallel.then_some(pool))
         };
         clock.check(cancel)?;
         let trainer = Self {
@@ -322,8 +403,8 @@ impl Trainer {
             regrets: vec![0.; cells],
             prediction: None,
             sums: vec![0.; cells],
-            scratch: vec![0.; scratch],
-            root_policy: vec![0.; root],
+            scratch: vec![0.; size.scratch],
+            root_policy: vec![0.; size.root],
         };
         trainer.clock.check(cancel)?;
         Ok(trainer)
@@ -362,10 +443,7 @@ impl Trainer {
         } else {
             self.estimated_bytes()
         };
-        match method.into() {
-            Method::Standard(_) => base,
-            Method::Predictive(_) => base.saturating_add(size_of_val(self.regrets.as_slice())),
-        }
+        with_prediction(base, self.regrets.len(), method.into())
     }
 
     fn prepare_run(
