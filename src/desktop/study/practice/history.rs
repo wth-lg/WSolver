@@ -5,6 +5,7 @@ mod filters;
 mod progress;
 
 use super::*;
+use crate::desktop::revisit;
 use chop_solver::cards::Card;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -199,12 +200,18 @@ enum Tab {
     Costs,
 }
 
+enum Replay {
+    Open(Box<revisit::Panel>, Id),
+    Returning(Id),
+}
+
 #[derive(Default)]
 pub(super) struct History {
     pub(super) open: bool,
     study: Arc<()>,
     confirm: Option<Confirm>,
     review: Option<usize>,
+    replay: Option<Replay>,
     filters: filters::Filters,
     tab: Tab,
     progress: progress::Progress,
@@ -251,6 +258,25 @@ impl History {
         answer
     }
 
+    // Use History's own modal layer so neither the list nor the paused
+    // deal contributes controls or readouts while the question is open.
+    pub(super) fn replay(&mut self, ui: &Ui) -> bool {
+        let Some(Replay::Open(panel, opener)) = &mut self.replay else {
+            return false;
+        };
+        let dialog = modal(Id::unique("practice history"))
+            .backdrop_color(BG)
+            .show(ui.ctx(), |ui| {
+                let area = bounds(ui);
+                panel.show(ui, area, "Back to history");
+            });
+        if dialog.should_close() {
+            self.replay = Some(Replay::Returning(*opener));
+            ui.ctx().request_discard("Restore the selected history row");
+        }
+        true
+    }
+
     pub(super) fn show(
         &mut self,
         ui: &Ui,
@@ -260,6 +286,16 @@ impl History {
     ) -> Option<usize> {
         let modal = modal(Id::unique("practice history"))
             .show(ui.ctx(), |ui| {
+                // egui clears focus on each Escape repeat. Keep the list open
+                // and restore the same button once the key is released.
+                if let Some(Replay::Returning(id)) = self.replay {
+                    if ui.input(|i| i.key_down(Key::Escape)) {
+                        ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+                    } else {
+                        ui.memory_mut(|m| m.request_focus(id));
+                        self.replay = None;
+                    }
+                }
                 if let Some(i) = self.review {
                     let answer = &journal.answers[i];
                     if let Some(snapshot) = &answer.details {
@@ -310,13 +346,14 @@ impl History {
                 let tip = if journal.error.is_some() {
                     "New answers stay in this window. Reopen WSolver before changing the saved copy."
                 } else if matches!(journal.mode(), Some(Saving::Details)) {
-                    "Saved details reopen for review. Earlier summaries stay summaries. Retry needs the original solve and line."
+                    "Retry a detailed river answer if the solve met its target without locks and the loss exceeded 0.01 bb."
                 } else if journal.saved.is_some() {
-                    "Only summaries are saved. Choose Save details to keep the betting line and action values for later review."
+                    "Summaries have no prices. Choose Save details to retry future river misses over 0.01 bb after closing Study."
                 } else {
-                    "Save on Mac keeps summaries. Save details also keeps the line and action values. Retry needs the original solve and line."
+                    "Save details keeps prices for later retries of unlocked river misses over 0.01 bb. Save on Mac keeps summaries."
                 };
                 label(ui, r.left_bottom() - vec2(0., 9.), tip, 14., MUTED);
+                readout(ui, r.with_min_y(r.bottom() - 20.), "history hint", || tip.into());
                 let table = r.with_min_y(top).with_max_y(r.bottom() - 51.);
                 self.rows(ui, table, &rows[visible], node, index)
             });
@@ -452,7 +489,7 @@ impl History {
                 ui,
                 info,
                 format!(
-                    "Up to {LIMIT} answers. Retries count separately. Reset session keeps history."
+                    "Up to {LIMIT} answers. Live retries add answers. Reset session keeps history."
                 ),
                 14.,
                 MUTED,
@@ -573,11 +610,15 @@ impl History {
                     15.,
                     TEXT,
                 );
-                if a.details.is_none() {
+                let slot = rect(end - 90., y - 16., 90., 32.);
+                let Some(details) = &a.details else {
                     label(ui, pos2(end - 169., y), "Summary", 14., MUTED);
                     right(ui, pos2(end, y), "Review only", 14., MUTED);
+                    readout(ui, slot, ("summary", i), || {
+                        "Summary only. No saved prices to retry.".into()
+                    });
                     continue;
-                }
+                };
                 let child = ui.new_child(UiBuilder::new().id_salt(i).max_rect(row));
                 if button(&child, rect(end - 169., y - 16., 76., 32.), "Details", None)
                     && !repeating(ui)
@@ -598,7 +639,28 @@ impl History {
                         retry = Some(hand);
                     }
                 } else {
-                    right(ui, pos2(end, y), "Review only", 14., MUTED);
+                    match details.retry(a) {
+                        Ok(saved) => {
+                            let open = button_response(&child, slot, "Retry saved", None);
+                            open.widget_info(|| {
+                                WidgetInfo::labeled(Role::Button, open.enabled(), "Retry saved")
+                            });
+                            if open.clicked() && !repeating(ui) {
+                                self.replay = Some(Replay::Open(
+                                    Box::new(revisit::Panel::new(saved)),
+                                    open.id,
+                                ));
+                                ui.ctx().request_discard("Retry a saved decision");
+                            }
+                        }
+                        Err(reason) => {
+                            right(ui, pos2(end, y), "Review only", 14., MUTED);
+                            readout(&child, slot, "review only", || reason.into());
+                            child
+                                .interact(slot, child.make_persistent_id("why"), Sense::hover())
+                                .on_hover_text(reason);
+                        }
+                    }
                 }
             }
         });

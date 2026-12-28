@@ -159,7 +159,7 @@ impl Practice {
         index: usize,
         title: Option<&str>,
     ) {
-        if self.show_forecast(ui, main, study, index) {
+        if self.history.replay(ui) || self.show_forecast(ui, main, study, index) {
             return;
         }
         if let Some(exercise) = &mut self.range {
