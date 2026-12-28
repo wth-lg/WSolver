@@ -1,3 +1,5 @@
+mod checkpoint;
+
 use super::{
     CANCELLED, Layout, Method, Mode, Progress, Rake, RakedProgress, Reports, Spot, Stop, Trainer,
 };
@@ -17,6 +19,25 @@ pub(super) struct Run {
 }
 
 impl Run {
+    fn check_limits(self, horizon: u32, completed: u32) -> Result<(), String> {
+        if !(1..=100_000).contains(&self.cap) || completed > self.cap {
+            return Err(
+                "max_iterations must be 1 to 100000 and cannot undo completed rounds".into(),
+            );
+        }
+        if matches!(
+            self.method,
+            Method::Standard(Schedule::Hs15 | Schedule::Hs30)
+        ) && self.cap != horizon
+        {
+            return Err("HS requires the original max_iterations horizon".into());
+        }
+        if !self.target.is_finite() || self.target < 0. {
+            return Err("target_exploitability must be a finite nonnegative number".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn stop(self, p: RakedProgress) -> Option<Stop> {
         if p.mean_gain_pct <= f64::from(self.target) {
             Some(Stop::Target)
@@ -64,9 +85,11 @@ pub struct Measurement<'a> {
 /// One live Compact training state. Retains the private pool when needed,
 /// all learned rows, scratch and the same two report buffers as
 /// [Trainer::run_with_reports]. Dropping the session releases them.
-/// A saved measurement alone cannot continue training.
+/// Use [Self::write_checkpoint] to continue eligible Stock sessions after a
+/// restart. A saved measurement alone cannot continue training.
 pub struct Session {
     trainer: Trainer,
+    stock_source: Option<u64>,
     reports: Reports,
     requested: Mode,
     run: Run,
@@ -92,14 +115,26 @@ impl Session {
             cap: spot.max_iterations,
             target: spot.target_exploitability,
         };
+        let source = checkpoint::source(&spot, run.method);
         let mut trainer = Trainer::build(spot, cancel, requested)?;
         trainer.rake = rake;
+        Self::start(trainer, source, requested, run, cancel)
+    }
+
+    fn start(
+        mut trainer: Trainer,
+        source: Option<u64>,
+        requested: Mode,
+        run: Run,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
         let reports = trainer.prepare_reports(run.method, cancel)?;
         trainer.normalize_reach()?;
         trainer.clock.check(cancel)?;
         Ok(Self {
             active: trainer.clock.start.elapsed(),
             trainer,
+            stock_source: source,
             reports,
             requested,
             run,
@@ -256,31 +291,13 @@ impl Session {
         if self.closed {
             return Err("compact session is closed".into());
         }
-        if !(1..=100_000).contains(&max_iterations)
-            || self
-                .last
-                .is_some_and(|(_, p)| p.iterations > max_iterations)
-        {
-            return Err(
-                "max_iterations must be 1 to 100000 and cannot undo completed rounds".into(),
-            );
-        }
-        if matches!(
-            self.run.method,
-            Method::Standard(Schedule::Hs15 | Schedule::Hs30)
-        ) && max_iterations != self.run.cap
-        {
-            return Err("HS requires the original max_iterations horizon".into());
-        }
-        if !target_exploitability.is_finite() || target_exploitability < 0. {
-            return Err("target_exploitability must be a finite nonnegative number".into());
-        }
-
-        Ok(Run {
+        let run = Run {
             method: self.run.method,
             cap: max_iterations,
             target: target_exploitability,
-        })
+        };
+        run.check_limits(self.run.cap, self.last.map_or(0, |(_, p)| p.iterations))?;
+        Ok(run)
     }
 
     fn advance_checked(
