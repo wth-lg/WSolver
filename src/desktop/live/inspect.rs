@@ -5,7 +5,7 @@ mod view;
 use super::{Action, Revision, Session, Worker, worker::Read};
 use eframe::egui::*;
 use std::time::Duration;
-use wsolver::postflop::inspect::{Next, Position, RiverPrices, Step};
+use wsolver::postflop::inspect::{Next, Position, RiverAction, Step};
 
 enum Load<T> {
     Waiting(Option<Read<T>>),
@@ -37,7 +37,7 @@ pub(super) struct Inspector {
     selected: Option<usize>,
     reveal_hand: bool,
     position: Load<Position>,
-    prices: Option<Load<RiverPrices>>,
+    prices: Option<Load<Vec<RiverAction>>>,
 }
 
 enum Move {
@@ -90,6 +90,7 @@ impl Inspector {
         });
         if let Load::Done(Ok(Position {
             next: Next::Decision(d),
+            board,
             ..
         })) = &self.position
         {
@@ -106,15 +107,22 @@ impl Inspector {
                     let line = self.line.clone();
                     let player = d.player;
                     let cards = hand.cards;
-                    worker.read(move |live, cancel| {
-                        live.price_river(
-                            &revision,
-                            &line,
-                            player,
-                            cards,
-                            Default::default(),
-                            cancel,
-                        )
+                    let street = board.len();
+                    worker.read(move |live, cancel| match street {
+                        4 => live
+                            .price_turn(&revision, &line, player, cards, Default::default(), cancel)
+                            .map(|v| v.actions),
+                        5 => live
+                            .price_river(
+                                &revision,
+                                &line,
+                                player,
+                                cards,
+                                Default::default(),
+                                cancel,
+                            )
+                            .map(|v| v.actions),
+                        _ => Err("Select a turn or river decision"),
                     })
                 });
             }
