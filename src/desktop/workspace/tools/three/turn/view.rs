@@ -146,8 +146,7 @@ pub(super) fn browse(
         Play::Seat(seat, choices) => {
             let hand = run.selected.map(|i| &page.hands[i]);
             let prices = hand.and_then(|h| h.prices.as_ref());
-            let scope = if let Some(i) = run.selected {
-                let h = &page.hands[i];
+            let scope = if let Some(h) = hand {
                 title(&format!("Seat {}", seat + 1));
                 for (j, &c) in h.cards.iter().enumerate() {
                     card(
@@ -254,13 +253,16 @@ pub(super) fn browse(
                 );
                 let mut desc = format!("{title}. {cost}. {scope} {pct}");
                 let mut freq_end = pos2(r.right(), y + 24.);
-                if hand.is_some() {
+                if let Some(h) = hand {
                     let ev = price
                         .map(|p| super::hand::signed(p.net))
                         .unwrap_or_else(|| "—".into());
                     right(ui, freq_end, &ev, 17., TEXT);
                     freq_end.x -= 115.;
-                    desc.push_str(&format!(". Net EV {ev} bb from turn start"));
+                    desc.push_str(&format!(
+                        ". Net EV {ev} bb from turn start for {}.",
+                        card_names(&h.cards)
+                    ));
                 }
                 right(ui, freq_end, &pct, 17., TEXT);
                 b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), &desc));

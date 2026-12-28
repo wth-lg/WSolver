@@ -42,6 +42,10 @@ pub(super) fn summary(ui: &Ui, r: Rect, prices: Option<&Prices>, error: Option<&
         Some(a) if a.net == p.best => {
             format!("Tied for best   ·   {name} and {}", move_name(a.action))
         }
+        Some(a) if number(a.net) == number(p.best) => format!(
+            "Near tie   ·   {name} leads by {} bb",
+            number(p.best - a.net)
+        ),
         Some(a) => format!(
             "{name} leads {} by {} bb",
             move_name(a.action),
@@ -54,7 +58,7 @@ pub(super) fn summary(ui: &Ui, r: Rect, prices: Option<&Prices>, error: Option<&
     note(
         ui,
         r.with_min_y(r.top() + 30.),
-        "Only this move changes. Later play stays fixed. Seat gain compares whole strategies.",
+        "Later play stays fixed. Seat gain compares whole strategies. Choose a move to follow the full range.",
         MUTED,
     );
 }
@@ -92,7 +96,7 @@ pub(super) fn picker(
                 label(
                     ui,
                     tile.left_center(),
-                    format!("{a}{b}    ·    No reach"),
+                    format!("{a}{b}    ·    No reach or prices"),
                     14.,
                     MUTED,
                 );

@@ -29,6 +29,7 @@ pub(super) struct Turn {
     run: Option<Run>,
     error: Option<String>,
     escaping: bool,
+    restore_detail_focus: bool,
     stage: Option<u64>,
 }
 
@@ -58,6 +59,7 @@ impl Turn {
             run: None,
             error: None,
             escaping: false,
+            restore_detail_focus: false,
             stage: None,
         }
     }
@@ -148,16 +150,28 @@ impl Turn {
             return false;
         }
         if let Some(run) = &mut self.run {
-            if let Some(nav) =
-                view::browse(ui, body, gap, run, escape, first, self.error.as_deref())
-            {
+            let restore = std::mem::take(&mut self.restore_detail_focus);
+            if restore {
+                focus(ui, "Hand detail");
+            }
+            if let Some(nav) = view::browse(
+                ui,
+                body,
+                gap,
+                run,
+                escape,
+                first && !restore,
+                self.error.as_deref(),
+            ) {
                 self.error = None;
                 match nav {
                     Nav::Hand(selected) => {
+                        self.restore_detail_focus = selected.is_none();
                         run.selected = selected;
                         if let Some(i) = selected
                             && run.page().hands[i].prices.is_none()
                         {
+                            // The job slot freezes navigation. Cancellation leaves the profile here for retry.
                             let cards = run.page().hands[i].cards;
                             let trained = run.trained.clone();
                             let line = run.line.clone();
