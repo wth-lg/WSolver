@@ -66,6 +66,11 @@ pub struct Decision {
 impl Decision {
     /// Reject a missing step instead of picking a nearby size.
     pub fn choice(&self, key: &str) -> Result<&Choice, String> {
+        // Even "raise:" plus the decimal expansion of a subnormal f32 fits
+        // in 64 bytes. Never echo an unbounded token into the error.
+        if key.len() > 64 {
+            return Err("off-tree action key is too long".into());
+        }
         self.choices
             .iter()
             .find(|c| c.key == key)

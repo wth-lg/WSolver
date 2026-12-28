@@ -42,28 +42,23 @@ pub struct Restricted<'a> {
     removed: Vec<Removal<'a>>,
 }
 
-// Compare only against bounded canonical keys. Never copy or format
-// caller-supplied tokens, even in an error.
-fn lookup<'a>(tree: &'a Tree, line: &[&str]) -> Result<&'a Decision, String> {
-    tree.decisions()
-        .iter()
-        .find(|d| d.line == line)
-        .ok_or_else(|| "expected an exact starting-street decision".into())
+// Only Tree::restrict can construct a nonempty set. Slots identify the
+// original reply decisions, never a percentage or a projected column.
+pub(crate) struct Cuts([bool; MAX_DECISIONS]);
+
+impl Cuts {
+    pub(crate) const NONE: Self = Self([false; MAX_DECISIONS]);
 }
 
 impl Tree {
     /// Select a bet, raise-to or explicit `allin` key from the actual
     /// menu after merging and stack clipping. OOP is 0, IP is 1.
     pub fn removal(&self, line: &[&str], player: usize, key: &str) -> Result<Removal<'_>, String> {
-        let decision = lookup(self, line)?;
+        let decision = self.decision(line)?;
         if decision.player != player {
             return Err("wrong player for this decision".into());
         }
-        let choice = decision
-            .choices
-            .iter()
-            .find(|c| c.key == key)
-            .ok_or("expected an exact legal action key")?;
+        let choice = decision.choice(key)?;
         if !matches!(choice.action.kind, Kind::Bet | Kind::Raise | Kind::AllIn) {
             return Err("check, fold and call must stay available".into());
         }
@@ -72,7 +67,9 @@ impl Tree {
 
     /// Compile a Compact f32 template without solving. The unrestricted
     /// tree must fit the ordinary decision and builder caps. An empty list
-    /// keeps the original layout. Edits cannot be combined with locks.
+    /// keeps the original layout. Solve the original tree for that case.
+    /// Reject locks with edits, foreign trees (including clones), duplicates
+    /// and any edit below a removed action, regardless of input order.
     pub fn restrict<'a>(&'a self, edits: &[Removal<'a>]) -> Result<Restricted<'a>, String> {
         // Each aggressive action leads to a distinct reply decision.
         if edits.len() >= self.decisions.len() {
@@ -98,7 +95,7 @@ impl Tree {
                 return Err("duplicate removal".into());
             }
         }
-        let layout = Layout::project(self, cut)?;
+        let layout = Layout::project(self, Cuts(cut))?;
         let mut removed = edits.to_vec();
         removed.sort_unstable_by_key(|r| (r.decision.index, r.choice.column));
         Ok(Restricted { layout, removed })
@@ -107,11 +104,7 @@ impl Tree {
     // Trim only the temporary builder's action/child pairs. Navigation and
     // cell accounting then visit the very same template. Native strategy
     // buffers are unused and discarded along with the builder.
-    pub(crate) fn project(
-        &mut self,
-        root: &mut Node,
-        mut cut: [bool; MAX_DECISIONS],
-    ) -> Result<(), String> {
+    pub(crate) fn project(&mut self, root: &mut Node, Cuts(mut cut): Cuts) -> Result<(), String> {
         if !cut.contains(&true) {
             return Ok(());
         }
@@ -173,7 +166,7 @@ impl<'a> Restricted<'a> {
     }
 
     pub fn decision(&self, line: &[&str]) -> Result<&Decision, String> {
-        lookup(self.layout.tree(), line)
+        self.layout.tree().decision(line)
     }
 
     pub fn board(&self) -> &[Card] {
@@ -209,4 +202,24 @@ impl<'a> Restricted<'a> {
         };
         sharing::Plan::new(&self.layout, mode)
     }
+}
+
+#[test]
+fn removals_require_the_original_tree_and_a_surviving_line() -> Result<(), String> {
+    let mut spot: crate::Spot = crate::from_json(crate::DEMO.as_bytes())?;
+    spot.raise_cap = 1;
+    spot.river.raise_chips.push(20.);
+    spot.allin_threshold = 1.;
+    let tree = Tree::new(spot)?;
+    let bet = tree.removal(&[], 0, "bet:10")?;
+    let raise = tree.removal(&["bet:10"], 1, "raise:20")?;
+    assert!(tree.clone().restrict(&[bet]).is_err());
+    assert!(tree.restrict(&[raise, bet]).is_err());
+
+    let view = tree.restrict(&[raise])?;
+    let reply = view.decision(&["bet:10"])?;
+    assert_eq!(reply.choices.len(), 2);
+    assert_eq!(reply.choice("fold")?.column, 0);
+    assert_eq!(reply.choice("call")?.column, 1);
+    Ok(())
 }

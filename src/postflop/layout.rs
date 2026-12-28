@@ -1,7 +1,7 @@
 use super::{Branch, Estimate, Node, NodeKind, Street, locks::Fixed};
 use crate::{
     Spot,
-    navigation::{MAX_DECISIONS, Tree},
+    navigation::{MAX_DECISIONS, Tree, restrict::Cuts},
 };
 use chop_solver::{
     cards::{Card, parse_board},
@@ -32,10 +32,10 @@ impl Layout {
     /// Check [Estimate::fits] before considering any strategy allocation.
     pub fn new(spot: Spot) -> Result<Self, String> {
         Self::check_input(&spot)?;
-        Self::compile(Tree::new(spot)?, [false; MAX_DECISIONS])
+        Self::compile(Tree::new(spot)?, Cuts::NONE)
     }
 
-    pub(crate) fn project(tree: &Tree, cut: [bool; MAX_DECISIONS]) -> Result<Self, String> {
+    pub(crate) fn project(tree: &Tree, cut: Cuts) -> Result<Self, String> {
         Self::check_input(tree.spot())?;
         Self::compile(tree.clone(), cut)
     }
@@ -67,7 +67,7 @@ impl Layout {
         Ok(())
     }
 
-    fn compile(mut tree: Tree, cut: [bool; MAX_DECISIONS]) -> Result<Self, String> {
+    fn compile(mut tree: Tree, cut: Cuts) -> Result<Self, String> {
         let spot = tree.spot();
         let board = parse_board(&spot.board)?;
         let ranges = [
