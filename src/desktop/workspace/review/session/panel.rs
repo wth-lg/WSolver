@@ -9,7 +9,7 @@ impl Queue {
         source: Source,
         busy: bool,
         filter: &filter::Filter,
-        cursor: Cursor,
+        (index, cursor): (usize, Cursor),
     ) -> Option<usize> {
         let (_, r) = ui.allocate_space(vec2(800., 540.));
         if let (Some(drill), Some(report)) = (&mut self.retry, &self.report) {
@@ -28,13 +28,7 @@ impl Queue {
             Source::AllIns => "All-ins",
             Source::Imported => "Imported hands",
         };
-        label(
-            ui,
-            p + vec2(190., 18.),
-            format!("{source_name}   ·   In memory"),
-            14.,
-            MUTED,
-        );
+        label(ui, p + vec2(182., 18.), source_name, 14., MUTED);
         if let Some(job) = &self.job
             && !job.retired
         {
@@ -44,6 +38,26 @@ impl Queue {
         if button(ui, rect(r.right() - 84., p.y, 84., 34.), "Close", None) {
             self.open = false;
         }
+        let selected = filter
+            .hits
+            .binary_search_by_key(&index, |h| h.index)
+            .is_ok()
+            && records[index].review.is_some();
+        if !self.busy()
+            && selected
+            && button(
+                ui,
+                rect(p.x + 296., p.y, 106., 34.),
+                "Whole hand",
+                self.requests.is_empty().then_some(MINT),
+            )
+            && !repeating(ui)
+        {
+            self.preview = Some(Preview::Hand(Box::new(hand::Preview::new(
+                index, records, filter, self, source,
+            ))));
+            return None;
+        }
         if !self.busy()
             && button(
                 ui,
@@ -52,21 +66,31 @@ impl Queue {
                 None,
             )
         {
-            self.preview = Some(selection::Preview::new(records, filter, self, cursor));
+            self.preview = Some(Preview::Matches(Box::new(selection::Preview::new(
+                records, filter, self, cursor,
+            ))));
             return None;
         }
         if self.requests.is_empty() {
             heading(
                 ui,
                 p + vec2(0., 115.),
-                "Compare decisions from this list",
+                if selected {
+                    format!("Review {} across streets", hand_id(&records[index]))
+                } else {
+                    "Select a playable hand in Review".into()
+                },
                 20.,
                 MINT,
             );
             paragraph(
                 ui,
                 rect(p.x, p.y + 148., 530., 90.),
-                "Use Add matches to preview decisions from the filtered list, or Queue decision in Review to add one. Grade up to 32 choices when ready.",
+                if selected {
+                    "Choose Whole hand to set ranges for each street, or Add matches to use the filtered list. Queue up to 32 decisions in memory."
+                } else {
+                    "Close Session and choose a hand that replayed successfully. Clear the Review filter if needed."
+                },
                 TEXT,
             );
             if source == Source::Examples

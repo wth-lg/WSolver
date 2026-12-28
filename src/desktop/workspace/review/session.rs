@@ -1,6 +1,7 @@
 //! Requests identify a record and a review decision within this import.
 //! The worker borrows no editor state. It returns the queue with its report.
 mod breakdown;
+mod hand;
 mod panel;
 pub(super) mod retry;
 mod selection;
@@ -64,6 +65,11 @@ impl Drop for Job {
     }
 }
 
+enum Preview {
+    Matches(Box<selection::Preview>),
+    Hand(Box<hand::Preview>),
+}
+
 #[derive(Default)]
 pub(super) struct Queue {
     pub open: bool,
@@ -75,7 +81,7 @@ pub(super) struct Queue {
     report: Option<Report>,
     view: breakdown::View,
     retry: Option<retry::Drill>,
-    preview: Option<selection::Preview>,
+    preview: Option<Preview>,
     error: Option<String>,
     scroll_to: Option<usize>,
 }
@@ -246,10 +252,21 @@ impl Table {
             })
             .show(ui.ctx(), |ui| {
                 if let Some(mut preview) = q.preview.take() {
-                    match preview.show(ui, &self.hands, &self.filter, q, &self.grade.ranges) {
+                    let outcome = match &mut preview {
+                        Preview::Matches(m) => {
+                            m.show(ui, &self.hands, &self.filter, q, &self.grade.ranges)
+                        }
+                        Preview::Hand(h) => h.show(ui, &self.hands, q),
+                    };
+                    match outcome {
                         Some(true) => {
                             let start = q.requests.len();
-                            q.requests.extend(preview.requests());
+                            match preview {
+                                Preview::Matches(m) => q.requests.extend(m.requests()),
+                                Preview::Hand(h) => {
+                                    q.requests.extend(h.requests().take(CAPACITY - start))
+                                }
+                            }
                             q.invalidate();
                             q.scroll_to = Some(start);
                         }
@@ -264,7 +281,7 @@ impl Table {
                         self.source,
                         self.grade.busy(),
                         &self.filter,
-                        self.cursor,
+                        (self.selected, self.cursor),
                     )
                 }
             });
@@ -298,7 +315,11 @@ impl Table {
             q.open = false;
         } else if modal.should_close() && !q.busy() {
             if let Some(preview) = &mut q.preview {
-                if !preview.back() {
+                let nested = match preview {
+                    Preview::Matches(m) => m.back(),
+                    Preview::Hand(_) => false,
+                };
+                if !nested {
                     q.preview = None;
                 }
             } else {
