@@ -2,7 +2,7 @@
 //! Requests and their optional report must belong to this same immutable import.
 use super::{Record, Report, Request, Status, Street, originals};
 use crate::history::{
-    Kind, Outcome,
+    Hand, Kind, Outcome,
     analysis::{WagerIssue, wager_issue},
     review::Reason,
 };
@@ -30,6 +30,7 @@ pub(crate) struct Group {
     pub blind: i64,
     pub price: i64,
     pub rows: Vec<Choice>,
+    /// A prefix strictly grows after each move, so each grade here is also a distinct hand.
     pub graded: Vec<usize>,
     pub responses: [usize; 5],
     pub total: f64,
@@ -79,6 +80,24 @@ impl Group {
     }
 }
 
+/// One-based postflop action order. Only folds on earlier streets remove a seat.
+pub(crate) fn position(hand: &Hand, street: Street, seat: u8) -> (usize, usize) {
+    let order = |seat| (seat <= hand.button, seat);
+    let mut index = 0;
+    let mut count = 0;
+    for player in &hand.players {
+        if player
+            .folded_on
+            .is_some_and(|fold| (fold as usize) < street as usize)
+        {
+            continue;
+        }
+        count += 1;
+        index += usize::from(order(player.seat) <= order(seat));
+    }
+    (index, count)
+}
+
 impl Patterns {
     pub fn order(&self, rank: Rank) -> Vec<usize> {
         let mut indices: Vec<_> = (0..self.groups.len()).collect();
@@ -119,12 +138,6 @@ impl Patterns {
             };
             let before = out.grades;
             let mut prefix = 0;
-            let mut seats: Vec<_> = hand
-                .players
-                .iter()
-                .filter(|p| p.folded_on != Some(Street::Preflop))
-                .collect();
-            seats.sort_by_key(|p| (p.seat <= hand.button, p.seat));
             for frame in hand.streets.iter().skip(1) {
                 let street = frame.street;
 
@@ -137,11 +150,7 @@ impl Patterns {
                         Kind::Raise { .. } => 4,
                         _ => continue,
                     };
-                    let seat = seats
-                        .iter()
-                        .position(|p| p.seat == a.seat)
-                        .expect("live seat");
-                    let position = (seat + 1, seats.len());
+                    let position = position(hand, street, a.seat);
                     let ours = a.seat == hero;
                     // Intern the ordered public postflop line. Exact payments plus previous
                     // payments determine raise-to amounts. The current response enters only
@@ -204,7 +213,6 @@ impl Patterns {
                     });
                     out.opportunities += 1;
                 }
-                seats.retain(|p| p.folded_on != Some(street));
             }
             out.graded_hands += usize::from(out.grades > before);
         }
