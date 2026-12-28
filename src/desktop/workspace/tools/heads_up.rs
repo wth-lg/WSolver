@@ -1,4 +1,5 @@
 mod decision;
+mod finish;
 mod flop;
 mod grid;
 mod solve;
@@ -6,7 +7,7 @@ mod solve;
 use crate::desktop::{model::Setup, paint::*};
 use eframe::egui::*;
 use solve::{Book, Library, Page, STACKS};
-use wsolver::table::{Action, Node};
+use wsolver::table::Action;
 
 #[derive(Default)]
 pub(super) struct Charts {
@@ -108,43 +109,42 @@ impl Charts {
             }
             return draft;
         }
-        let mut offer = None;
-        let mut next = None;
-        let nav = match &book.pages[index] {
+        let split = body.left() + body.width() * 0.49;
+        let left = body.with_max_x(split);
+        let right = body.with_min_x(split + gap);
+        panel(ui, left);
+        panel(ui, right);
+        let grid = left.shrink(13.);
+        let r = right.shrink(18.);
+        let nav = r.right_top();
+        let mut offer = false;
+        let next = match &book.pages[index] {
             Page::Decision(chart) => {
-                let split = body.left() + body.width() * 0.49;
-                let left = body.with_max_x(split);
-                let right = body.with_min_x(split + gap);
-                panel(ui, left);
-                panel(ui, right);
-                grid::show(ui, left.shrink(13.), chart, cap, &mut self.hand, focus);
+                grid::show(ui, grid, chart, cap, &mut self.hand, focus);
                 focus = false;
-                let r = right.shrink(18.);
-                next = decision::show(ui, r, node, chart, cap, self.hand, &path);
-                r.right_top()
+                decision::show(ui, r, node, chart, cap, self.hand, &path)
             }
             Page::End(reach) => {
-                let eligible = reach.probability > 0.
+                let (&(action, _), prior) = self.line.split_last().expect("terminal action");
+                let parent = prior.last().map_or(0, |&(_, i)| i);
+                let Page::Decision(chart) = &book.pages[parent] else {
+                    unreachable!("every action starts at a decision")
+                };
+                grid::previous(ui, grid, chart, cap, self.hand, action);
+                finish::settlement(ui, r, node, cap, reach.probability, &path);
+                finish::last_move(
+                    ui,
+                    r,
+                    book.tree.node(parent).unwrap(),
+                    chart,
+                    cap,
+                    self.hand,
+                    action,
+                );
+                offer = reach.probability > 0.
                     && node.live_mask().count_ones() == 2
                     && node.bets().iter().all(|&bet| bet < cap);
-                let card = Rect::from_center_size(
-                    body.center(),
-                    vec2(752., if eligible { 312. } else { 250. }),
-                );
-                panel(ui, card);
-                let r = card.shrink(24.);
-                settlement(
-                    ui,
-                    r.with_max_y(r.top() + 202.),
-                    node,
-                    cap,
-                    reach.probability,
-                    &path,
-                );
-                if eligible {
-                    offer = Some(r.left_bottom() - vec2(0., 40.));
-                }
-                r.right_top()
+                None
             }
         };
         if can_focus {
@@ -165,20 +165,7 @@ impl Charts {
             } else if button(ui, rect(nav.x - 68., nav.y, 68., 34.), "Start", None) {
                 self.line.clear();
             } else {
-                let pos = offer?;
-                label(
-                    ui,
-                    pos + vec2(194., 20.),
-                    "Preview a separate Study with both ranges.",
-                    15.,
-                    MUTED,
-                );
-                if button(
-                    ui,
-                    Rect::from_min_size(pos, vec2(170., 40.)),
-                    "Study a flop",
-                    Some(MINT),
-                ) {
+                if offer && finish::study_button(ui, r) {
                     self.flop.open();
                     ui.ctx().request_discard("Preview a chart flop");
                 }
@@ -292,50 +279,9 @@ fn history(book: &Book, line: &[(Action, usize)], cap: u32) -> String {
         labels.push(format!("{who} {name}"));
         node = book.tree.node(child).unwrap();
     }
-    labels.join("   /   ")
-}
-
-fn settlement(ui: &Ui, r: Rect, node: Node<'_>, cap: u32, probability: f64, path: &str) {
-    let bets = node.bets();
-    let (title, summary, detail) = if node.live_mask().count_ones() == 1 {
-        let paid = node.settle(&[0, 0]).unwrap();
-        let winner = node.live_mask().trailing_zeros() as usize;
-        (
-            "Fold",
-            format!(
-                "{} wins {:+} bb net",
-                SEAT[winner],
-                paid.net[winner] as f64 / 2.
-            ),
-            "Uncalled chips return to the winner. No board is dealt.",
-        )
+    labels.join(if node.actor().is_none() {
+        " / "
     } else {
-        let title = if bets[0] == cap {
-            "All-in called"
-        } else {
-            "Checkdown with chips behind"
-        };
-        (
-            title,
-            format!(
-                "Pot {} bb  ·  {} bb left per player",
-                bb(bets.iter().sum()),
-                bb(cap - bets[0])
-            ),
-            "Every possible board counts toward the result. Betting ends here.",
-        )
-    };
-    heading(ui, r.min + vec2(0., 17.), title, 22., TEXT);
-    label(ui, r.min + vec2(0., 65.), path, 16., MUTED);
-    heading(ui, r.min + vec2(0., 112.), &summary, 22., MINT);
-    label(ui, r.min + vec2(0., 151.), detail, 16., TEXT);
-    let frequency = if probability == 0. {
-        "Unreached line  ·  This result is hypothetical.".into()
-    } else {
-        format!("Line frequency  ·  {} of all deals", percent(probability))
-    };
-    label(ui, r.min + vec2(0., 186.), &frequency, 15., MUTED);
-    readout(ui, r, "chart end", || {
-        format!("{title}. {path}. {summary}. {detail} {frequency}")
-    });
+        "   /   "
+    })
 }

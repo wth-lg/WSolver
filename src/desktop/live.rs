@@ -1,6 +1,8 @@
 //! The active screen has no Study to save or grade. A published result owns
 //! the refinement controls only while its exact navigator is still in Study.
 mod inspect;
+#[cfg(target_os = "macos")]
+pub(super) mod progress;
 mod view;
 mod worker;
 
@@ -19,10 +21,14 @@ pub(super) struct Analysis {
     phase: Phase,
     active: f64,
     bytes: usize,
+    #[cfg(target_os = "macos")]
+    can_save: bool,
 }
 
 enum Phase {
     Running,
+    #[cfg(target_os = "macos")]
+    Restoring(Box<Setup>),
     Pausing,
     Paused,
     Published(Weak<Solved>, Revision, Option<Tool>),
@@ -76,6 +82,8 @@ impl Desk {
                     phase: Phase::Running,
                     active: 0.,
                     bytes: 0,
+                    #[cfg(target_os = "macos")]
+                    can_save: false,
                 });
                 self.advance_live();
             }
@@ -101,18 +109,38 @@ impl Desk {
     }
 
     pub(super) fn live_view(&mut self, ui: &mut Ui) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.progress.is_some() {
+            self.progress_view(ui);
+            return true;
+        }
         let Some(live) = &mut self.live else {
             return false;
         };
-        if matches!(live.phase, Phase::Running | Phase::Pausing) {
+        if !matches!(live.phase, Phase::Published(..) | Phase::Paused) {
             match live.worker.poll() {
                 None => ui.ctx().request_repaint_after(Duration::from_millis(50)),
                 Some(Err(error)) => {
+                    #[cfg(target_os = "macos")]
+                    if matches!(live.phase, Phase::Restoring(_)) {
+                        self.release_live();
+                        self.limits.open(self.setup.limits);
+                        self.progress = Some(progress::Panel::failed(error));
+                        ui.ctx().request_discard("Reopen failed");
+                        return true;
+                    }
                     self.release_live();
                     self.state = State::Failed(error);
                     return false;
                 }
                 Some(Ok(done)) => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        if let Phase::Restoring(setup) = &live.phase {
+                            self.setup.clone_from(setup);
+                        }
+                        live.can_save = done.can_save;
+                    }
                     live.active = done.active;
                     live.bytes = done.bytes;
                     if let Some(study) = done.study {
@@ -135,6 +163,8 @@ impl Desk {
         }
         match live.draw(ui, &self.setup) {
             None => return true,
+            #[cfg(target_os = "macos")]
+            Some(Action::Save) => self.progress = Some(progress::Panel::open(true, false)),
             Some(Action::Pause) => {
                 live.worker.pause();
                 live.phase = Phase::Pausing;
@@ -161,7 +191,13 @@ impl Desk {
                     *draft = None;
                 }
             }
-            Some(Action::Release) => self.release_live(),
+            Some(Action::Release) => {
+                #[cfg(target_os = "macos")]
+                if matches!(live.phase, Phase::Restoring(_)) {
+                    self.limits.open(self.setup.limits);
+                }
+                self.release_live();
+            }
         }
         ui.ctx().request_discard("Updated live analysis");
         true

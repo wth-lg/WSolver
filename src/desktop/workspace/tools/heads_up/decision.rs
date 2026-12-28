@@ -32,13 +32,7 @@ pub(super) fn show(
     } else {
         "Big blind to act"
     };
-    let bets = node.bets();
-    let state = format!(
-        "Pot {} bb    ·    {} bb to call    ·    {} bb behind",
-        bb(bets.iter().sum()),
-        bb(bets[1 - actor] - bets[actor]),
-        bb(cap - bets[actor])
-    );
+    let state = pressure(node, actor, cap);
     let rarity = if chart.probability > 0. && chart.probability < 0.0001 {
         "Rare line"
     } else {
@@ -84,22 +78,14 @@ pub(super) fn show(
     let mut next = None;
     for (i, (action, child)) in node.choices().enumerate() {
         let cy = header + 14. + height * (i as f32 + 0.5);
-        let cost = bb(child.bets()[actor] - bets[actor]);
+        let cost = bb(child.bets()[actor] - node.bets()[actor]);
         let text = action_name(action, cap, node.index() == 0);
-        let overall = chart
-            .mix
-            .as_ref()
-            .map_or_else(|| "—".into(), |m| percent(m[i]));
-        let (freq, ev, ink) = if let Some(row) = row {
-            let choice = row.choices()[i];
-            (
-                percent(choice.probability),
-                signed(choice.ev),
-                if choice.ev < 0. { CORAL } else { TEXT },
-            )
-        } else {
-            ("—".into(), "—".into(), MUTED)
-        };
+        let Price {
+            overall,
+            freq,
+            ev,
+            ink,
+        } = price(chart, hand, i);
         let b = keyed_button(
             ui,
             rect(x, cy - 17., r.width() * 0.283, 34.),
@@ -154,4 +140,45 @@ pub(super) fn show(
         notes.join(" ")
     });
     next
+}
+
+pub(super) fn pressure(node: Node<'_>, actor: usize, cap: u32) -> String {
+    let bets = node.bets();
+    format!(
+        "Pot {} bb    ·    {} bb to call    ·    {} bb behind",
+        bb(bets.iter().sum()),
+        bb(bets[1 - actor] - bets[actor]),
+        bb(cap - bets[actor])
+    )
+}
+
+pub(super) struct Price {
+    pub overall: String,
+    pub freq: String,
+    pub ev: String,
+    pub ink: Color32,
+}
+
+pub(super) fn price(chart: &Chart, hand: usize, i: usize) -> Price {
+    let row = chart.classes[hand].as_ref();
+    let overall = chart
+        .mix
+        .as_ref()
+        .map_or_else(|| "—".into(), |m| percent(m[i]));
+    let (freq, ev, ink) = if let Some(row) = row {
+        let choice = row.choices()[i];
+        (
+            percent(choice.probability),
+            signed(choice.ev),
+            if choice.ev < 0. { CORAL } else { TEXT },
+        )
+    } else {
+        ("—".into(), "—".into(), MUTED)
+    };
+    Price {
+        overall,
+        freq,
+        ev,
+        ink,
+    }
 }

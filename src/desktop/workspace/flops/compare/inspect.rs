@@ -249,18 +249,7 @@ fn measured(ui: &mut Ui, data: &Data, row: &Row, actual: Option<Method>) {
     } else {
         "no sharing"
     };
-    let used = match actual {
-        None => "Unavailable".into(),
-        Some(Method::Native) => data.method.clone(),
-        Some(Method::Compact(info)) => {
-            let storage = if info.storage == Mode::Suits {
-                "shared suits"
-            } else {
-                "no sharing"
-            };
-            format!("Compact {} · {storage}", schedule_name(info.schedule))
-        }
-    };
+    let used = used_method(&data.method, actual);
     ui.label(
         RichText::new(format!(
             "Requested {} · {sharing}     /     Used {used}",
@@ -269,4 +258,19 @@ fn measured(ui: &mut Ui, data: &Data, row: &Row, actual: Option<Method>) {
         .color(MUTED)
         .size(14.),
     );
+}
+
+pub(super) fn used_method(native: &str, actual: Option<Method>) -> String {
+    match actual {
+        None => "Unavailable".into(),
+        Some(Method::Native) => native.to_owned(),
+        Some(Method::Compact(info)) => {
+            let storage = if info.storage == Mode::Suits {
+                "shared suits"
+            } else {
+                "no sharing"
+            };
+            format!("Compact {} · {storage}", schedule_name(info.schedule))
+        }
+    }
 }
