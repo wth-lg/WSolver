@@ -1,4 +1,6 @@
-use super::{Disclosure, Hand, Outcome, Parsed, Player, Record, Showdown, Street, pokercraft};
+use super::{
+    Awards, Disclosure, Hand, Outcome, Parsed, Player, Record, Showdown, Street, pokercraft,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Site {
@@ -25,7 +27,7 @@ impl<'a> Lines<'a> {
     }
 }
 
-pub(super) fn record(block: &[(usize, &str)]) -> Record {
+pub(super) fn record(block: &[(usize, &str)], awards: Awards) -> Record {
     let (line, first) = block.first().copied().unwrap_or((1, ""));
     let (site, text) = match first.strip_prefix("Poker Hand #") {
         Some(s) => (Site::PokerCraft, Some(s)),
@@ -55,7 +57,7 @@ pub(super) fn record(block: &[(usize, &str)]) -> Record {
             lines.next()?;
             let mut hand = Hand::start(game.trim_start(), &mut lines)?;
             hand.play(&mut lines)?;
-            hand.settle(&mut lines)?;
+            hand.settle(&mut lines, awards)?;
             Ok(hand)
         });
     Record {
@@ -234,7 +236,7 @@ impl Lines<'_> {
 }
 
 impl Hand {
-    fn settle(&mut self, lines: &mut Lines<'_>) -> Parsed<()> {
+    fn settle(&mut self, lines: &mut Lines<'_>, awards: Awards) -> Parsed<()> {
         let showdown = self
             .players
             .iter()
@@ -244,7 +246,7 @@ impl Hand {
         let collected = self.awards(lines, showdown)?;
         self.summary(lines, collected)?;
         if showdown {
-            self.showdown = super::settlement::showdown(self)?;
+            self.showdown = super::settlement::showdown(self, awards)?;
         }
         self.hero_net = self
             .players

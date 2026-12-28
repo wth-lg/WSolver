@@ -1,8 +1,8 @@
-use super::{Disclosure, Hand, Parsed, Showdown};
+use super::{Awards, Disclosure, Hand, Parsed, Showdown};
 use chop_solver::{cards::parse_card, eval::evaluate};
 
 /// Check a single pot after refunds, rake, collections and disclosures reconcile.
-pub(super) fn showdown(hand: &Hand) -> Parsed<Showdown> {
+pub(super) fn showdown(hand: &Hand, rule: Awards) -> Parsed<Showdown> {
     let live = hand.players.iter().filter(|p| p.folded_on.is_none());
     // A private deal or a known muck can supply cards without a public show.
     if live.clone().any(|p| p.disclosure != Disclosure::Shown) {
@@ -23,6 +23,9 @@ pub(super) fn showdown(hand: &Hand) -> Parsed<Showdown> {
         awards.push((evaluate(&cards), player.collected));
     }
 
+    if matches!(rule, Awards::BeforeShownCheck) {
+        return Ok(Showdown::AllShown);
+    }
     let best = awards
         .iter()
         .map(|&(rank, _)| rank)

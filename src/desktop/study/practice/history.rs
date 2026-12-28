@@ -102,14 +102,32 @@ fn bounds(ui: &mut Ui) -> Rect {
 impl Answer {
     pub(super) fn review(&self, ui: &Ui, pause: Option<&mut bool>) -> bool {
         let modal = modal(Id::unique("review practice answer")).show(ui.ctx(), |ui| {
-            let r = bounds(ui);
             let back = "Back to answer";
-            self.snapshot().show(ui, r, self, back);
+            let r = self.snapshot().show(ui, self, back);
             let leave = "Pause to Home";
             if let Some(pause) = pause {
-                *pause = button(ui, rect(r.right() - 322., r.top(), 152., 35.), leave, None)
+                let clicked = button(ui, rect(r.right() - 322., r.top(), 152., 35.), leave, None)
                     && !repeating(ui);
-                if *pause || ui.memory(|m| m.has_focus(ui.make_persistent_id(leave))) {
+                let id = ui.make_persistent_id(leave);
+                let focused = ui.memory(|m| m.has_focus(id));
+                // Home focuses Resume immediately. Finish a keyboard press here
+                // so its repeats cannot reopen the drill on arrival.
+                let pending = id.with("pause key");
+                let armed = ui.data_mut(|d| d.remove_temp::<bool>(pending)) == Some(true);
+                if focused
+                    && (clicked || armed)
+                    && ui.input(|i| i.key_down(Key::Enter) || i.key_down(Key::Space))
+                {
+                    ui.data_mut(|d| d.insert_temp(pending, true));
+                } else {
+                    *pause = clicked
+                        || (armed
+                            && focused
+                            && ui.input(|i| {
+                                i.key_released(Key::Enter) || i.key_released(Key::Space)
+                            }));
+                }
+                if *pause || focused {
                     return;
                 }
             }
@@ -242,14 +260,16 @@ impl History {
     ) -> Option<usize> {
         let modal = modal(Id::unique("practice history"))
             .show(ui.ctx(), |ui| {
-                let r = bounds(ui);
                 if let Some(i) = self.review {
                     let answer = &journal.answers[i];
                     if let Some(snapshot) = &answer.details {
-                        snapshot.show(ui, r, answer, "Back to history");
+                        let back = "Back to history";
+                        snapshot.show(ui, answer, back);
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(back)));
                         return None;
                     }
                 }
+                let r = bounds(ui);
                 self.controls(ui, r, journal);
                 if self.confirm.is_some() {
                     ui.disable();
