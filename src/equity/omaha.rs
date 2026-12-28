@@ -9,6 +9,7 @@ pub mod deals;
 mod five;
 pub mod postflop;
 pub mod preflop;
+mod ranks;
 pub mod river;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +208,16 @@ pub fn calculate(board: &str, ranges: [&str; 2], options: Options) -> Result<Equ
     let n = boards.len();
     let mut ranks = vec![0u32; (left.len() + right.len()) * n];
     crate::pool(options.threads, &mut None)?.install(|| {
+        // Building all pairs costs about 180 direct scores. Leave a margin
+        // for constructing the table and looking up the six pairs per hand.
+        if n == 1 && ranks.len() >= 384 {
+            let table = ranks::RiverRanks::new(&boards[0]);
+            ranks
+                .par_iter_mut()
+                .zip(left.par_iter().chain(&right))
+                .for_each(|(dst, hand)| *dst = table.score(hand.cards));
+            return;
+        }
         ranks
             .par_chunks_mut(n)
             .zip(left.par_iter().chain(&right))
