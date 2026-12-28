@@ -266,7 +266,7 @@ impl Browser {
         let x = r.left() + 10.;
         let y = r.top() + 30.;
         heading(ui, pos2(x, y), "Flop reports", 27., TEXT);
-        let help = "Compare picks or open a board to solve it in Study.";
+        let help = "Pick flops to compare. Open replaces Study with a new solve.";
         label(ui, pos2(x, y + 29.), help, 14., MUTED);
         let preset = rect(r.right() - 288., y - 10., 146., 38.);
         let copy = rect(r.right() - 132., y - 10., 122., 38.);

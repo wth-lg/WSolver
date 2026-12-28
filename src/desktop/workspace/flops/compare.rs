@@ -423,7 +423,7 @@ pub(super) fn show(
         heading(ui, at + vec2(128., 0.), text, 17., TEXT);
     }
     let note =
-        "EV starts at the flop. Weight = flop chance × line reach. Open solves again in Study.";
+        "EV starts at the flop. Weight = chance × line reach. Open replaces Study and solves.";
     label(ui, q + vec2(0., 69.), note, 14., MUTED);
     if let Some(batch) = batch {
         let elapsed = batch.seconds;
