@@ -84,7 +84,7 @@ impl Play {
             }
         };
         let v = lesson.view();
-        context(ui, left.shrink(20.), &v, line);
+        context(ui, left.shrink(20.), &v, line, source.opening.is_some());
         let stats = game.policy(true).measure(source);
         if let Next::Act(actions) = &v.next {
             // The next decision can reuse exactly the same button bounds.
@@ -124,9 +124,13 @@ impl Play {
     }
 }
 
-fn context(ui: &Ui, r: Rect, v: &View<'_>, prefix: &[Step]) {
+fn context(ui: &Ui, r: Rect, v: &View<'_>, prefix: &[Step], from_blinds: bool) {
     let at = |y| r.min + vec2(0., y);
-    let who = ["OOP · out of position", "IP · in position"][v.seat];
+    let who = if from_blinds {
+        ["BB · OOP · Net from flop", "BTN · IP · Net from flop"][v.seat]
+    } else {
+        ["OOP · out of position", "IP · in position"][v.seat]
+    };
     let title = format!("Omaha  ·  {}", street(v.board.len()));
     heading(ui, at(15.), &title, 20., MINT);
     right(ui, pos2(r.right(), at(15.).y), who, 15., TEXT);

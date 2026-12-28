@@ -24,6 +24,7 @@ const TURN_WORK: u64 = 500_000_000;
 
 #[derive(Clone)]
 pub(super) struct Spot {
+    pub opening: Option<super::blinds::Opening>,
     pub game: Game,
     pub board: String,
     pub hands: [String; 2],
@@ -103,6 +104,7 @@ impl Spot {
                 training: Training::default(),
                 target: TARGET,
                 threads: 2,
+                opening: None,
                 custom: false,
                 extended: false,
                 tournament: None,
@@ -124,6 +126,7 @@ impl Spot {
                 training: Training::default(),
                 target: TARGET,
                 threads: 2,
+                opening: None,
                 custom: false,
                 extended: false,
                 tournament: None,
@@ -144,6 +147,7 @@ impl Spot {
                 training: Training::default(),
                 target: TARGET,
                 threads: 2,
+                opening: None,
                 custom: false,
                 extended: false,
                 tournament: None,
@@ -280,6 +284,12 @@ impl Spot {
             for (seat, menu) in r.open.iter().enumerate() {
                 if !menu.percent.is_empty() && !offered[i][seat] {
                     let who = ["OOP", "IP"][seat];
+                    if self.opening.is_some() {
+                        return Err(format!(
+                            "No legal {street:?} {who} bet. Minimum {} chips unless all-in. Increase the size or enter 0.",
+                            self.game.min_bet
+                        ));
+                    }
                     return Err(format!(
                         "{street:?} {who} bets round to zero on every line. Increase the size or enter 0."
                     ));

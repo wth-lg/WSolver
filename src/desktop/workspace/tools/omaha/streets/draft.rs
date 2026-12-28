@@ -1,4 +1,5 @@
 use super::{
+    blinds::Opening,
     spots::{Spot, round},
     training::Training,
 };
@@ -11,6 +12,7 @@ use wsolver::{
 pub(super) const STREETS: [Street; 3] = [Street::Flop, Street::Turn, Street::River];
 
 pub(super) struct Draft {
+    pub opening: Option<Opening>,
     pub board: String,
     pub pot: String,
     pub stacks: [String; 2],
@@ -28,6 +30,7 @@ impl From<&Spot> for Draft {
     fn from(spot: &Spot) -> Self {
         let g = &spot.game;
         Self {
+            opening: spot.opening,
             board: spot.board.clone(),
             pot: g.pot.to_string(),
             stacks: g.stacks.map(|x| x.to_string()),
@@ -139,8 +142,12 @@ impl Draft {
             && self.board.is_ascii()
             && let Ok(cards) = parse_board(&self.board)
             && (3..=5).contains(&cards.len())
+            && (self.opening.is_none() || cards.len() == 3)
         {
             return Ok(cards);
+        }
+        if self.opening.is_some() {
+            return Err("Use exactly three distinct flop cards, like Kc Td 7h.".into());
         }
         Err("Use 3, 4 or 5 distinct board cards, like KcTd7h4s.".into())
     }
@@ -168,8 +175,6 @@ impl Draft {
                 "No legal pair. Check for cards shared with the board or the other seat.".into(),
             );
         }
-        let pot = chips(&self.pot)?;
-        let stacks = [chips(&self.stacks[0])?, chips(&self.stacks[1])?];
         let mut sizes = Vec::new();
         let mut streets = [Round::default(), Round::default(), Round::default()];
         for i in start..3 {
@@ -192,7 +197,21 @@ impl Draft {
             streets[i] = round(a, b, r);
             sizes.push(format!("{street:?}   {a}% / {b}%   ·   raise {r}%"));
         }
-        let [flop, turn, river] = streets;
+        let game = if let Some(opening) = self.opening {
+            opening.line()[2].flop(streets)?.game
+        } else {
+            let [flop, turn, river] = streets;
+            Game {
+                start: STREETS[start],
+                pot: chips(&self.pot)?,
+                stacks: [chips(&self.stacks[0])?, chips(&self.stacks[1])?],
+                min_bet: 1,
+                flop,
+                turn,
+                river,
+            }
+        };
+        let Game { pot, stacks, .. } = game;
         let rounds = self
             .rounds
             .trim()
@@ -227,15 +246,8 @@ impl Draft {
             && self.sizes[2][2] == "0"
             && matches!(self.sizes[1][2].as_str(), "0" | "100");
         let spot = Spot {
-            game: Game {
-                start: STREETS[start],
-                pot,
-                stacks,
-                min_bet: 1,
-                flop,
-                turn,
-                river,
-            },
+            game,
+            opening: self.opening,
             board: self.board.clone(),
             hands: self.hands.clone(),
             training: self.training,
@@ -246,14 +258,18 @@ impl Draft {
             tournament: None,
             blocked,
             extended: start == 1 && self.extended,
-            title: if both {
+            title: if let Some(opening) = self.opening {
+                opening.title()
+            } else if both {
                 "Turn & river"
             } else if wide {
                 "Wider turn"
             } else {
                 "Custom game"
             },
-            lesson: if both {
+            lesson: if self.opening.is_some() {
+                format!("{pairs} of {total} pairs · {worlds} deals")
+            } else if both {
                 let unit = if pairs == 1 { "pair" } else { "pairs" };
                 format!(
                     "{pairs} {unit} × {} rivers = {worlds} deals",

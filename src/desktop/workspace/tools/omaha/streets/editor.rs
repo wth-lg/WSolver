@@ -127,11 +127,8 @@ impl Draft {
         Command::Stay
     }
 
-    fn cards(&mut self, ui: &mut Ui, r: Rect) -> bool {
-        let x = r.left();
-        let p = |y: f32| pos2(x, r.top() + y);
-        let w = r.width();
-        let extra = (r.height() - 436.).clamp(0., 300.);
+    fn examples(&mut self, ui: &mut Ui, r: Rect) -> bool {
+        let p = |y: f32| pos2(r.left(), r.top() + y);
         heading(ui, p(16.), "Edit game", 21., TEXT);
         let training = self.training;
         let mut changed = false;
@@ -163,8 +160,31 @@ impl Draft {
                 changed = true;
             }
         }
-        let y = r.top() + 80. + extra * 0.15;
-        label(ui, pos2(x, y), "Board  ·  3 to 5 cards", 14., TEXT);
+        changed
+    }
+
+    fn cards(&mut self, ui: &mut Ui, r: Rect) -> bool {
+        let x = r.left();
+        let w = r.width();
+        let extra = (r.height() - 436.).clamp(0., 300.);
+        let linked = self.opening.is_some();
+        let mut changed = if let Some(opening) = &mut self.opening {
+            opening.edit(ui, r)
+        } else {
+            self.examples(ui, r)
+        };
+        let y = r.top()
+            + if linked {
+                153. + extra * 0.3
+            } else {
+                80. + extra * 0.15
+            };
+        let board_label = if linked {
+            "Flop  ·  3 cards"
+        } else {
+            "Board  ·  3 to 5 cards"
+        };
+        label(ui, pos2(x, y), board_label, 14., TEXT);
         changed |= fields::input(
             ui,
             rect(x, y + 14., w - 225., 34.),
@@ -175,25 +195,32 @@ impl Draft {
         if let Ok(board) = self.board() {
             super::cards(ui, pos2(r.right() - 208., y), 36., &board, &[]);
         }
-        let y = y + 73. + extra * 0.15;
-        let col = (w - 20.) / 3.;
-        let [a, b] = &mut self.stacks;
-        for (i, (title, value)) in [
-            ("Pot (chips)", &mut self.pot),
-            ("OOP stack", a),
-            ("IP stack", b),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = x + i as f32 * (col + 10.);
-            label(ui, pos2(x, y), title, 14., TEXT);
-            changed |= fields::input(ui, rect(x, y + 14., col, 34.), title, value, false);
-        }
-        for (i, name) in ["OOP  ·  Acts first", "IP  ·  Acts second"]
+        let y = if linked {
+            y
+        } else {
+            let y = y + 73. + extra * 0.15;
+            let col = (w - 20.) / 3.;
+            let [a, b] = &mut self.stacks;
+            for (i, (title, value)) in [
+                ("Pot (chips)", &mut self.pot),
+                ("OOP stack", a),
+                ("IP stack", b),
+            ]
             .into_iter()
             .enumerate()
-        {
+            {
+                let x = x + i as f32 * (col + 10.);
+                label(ui, pos2(x, y), title, 14., TEXT);
+                changed |= fields::input(ui, rect(x, y + 14., col, 34.), title, value, false);
+            }
+            y
+        };
+        let seats = if linked {
+            ["BB · OOP · Acts first", "BTN · IP · Acts second"]
+        } else {
+            ["OOP  ·  Acts first", "IP  ·  Acts second"]
+        };
+        for (i, name) in seats.into_iter().enumerate() {
             let height = 54. + extra * 0.23;
             let top = y + 68. + i as f32 * (height + 33.);
             label(ui, pos2(x, top), name, 14., TEXT);
@@ -219,7 +246,11 @@ impl Draft {
         paragraph(
             ui,
             r.with_min_y(y + 230. + extra * 0.46),
-            "Paste 1–64 hands per seat, like QhQdJh3s:0.5, AsAh8c7c. Use commas and scroll for longer lists. Weights must be above 0 and at most 1. The default is 1.",
+            if linked {
+                "Enter hands that reached this flop. Only postflop play is solved. Separate hands with commas. Weights like :0.5 must be above 0 and at most 1. Omit for 1."
+            } else {
+                "Paste 1–64 hands per seat, like QhQdJh3s:0.5, AsAh8c7c. Use commas and scroll for longer lists. Weights must be above 0 and at most 1. The default is 1."
+            },
             MUTED,
         );
         changed

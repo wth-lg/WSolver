@@ -1,3 +1,4 @@
+mod blinds;
 mod draft;
 mod editor;
 mod play;
@@ -258,7 +259,26 @@ impl Panel {
         panel(ui, menu);
         let r = menu.shrink(16.);
         let lesson = self.spot.tournament;
-        let example = rect(r.left(), r.top() - 4., r.width() - 132., 31.);
+        let split = lesson.is_none() && ready;
+        let width = if split { (r.width() - 12.) / 3. } else { 124. };
+        if split
+            && button(
+                ui,
+                rect(r.left(), r.top() - 4., width, 31.),
+                "From blinds",
+                None,
+            )
+        {
+            self.editor = Some(Box::new(blinds::Opening::draft()));
+            ui.ctx().request_discard("Start Omaha from blinds");
+            return;
+        }
+        let example = if split {
+            rect(r.left() + width + 6., r.top() - 4., width + 10., 31.)
+        } else {
+            rect(r.left(), r.top() - 4., r.width() - 132., 31.)
+        };
+        let edit_width = if split { width - 10. } else { 124. };
         if lesson.is_some() && ready {
             if button(ui, example, "Why prizes?", None) {
                 self.explain = true;
@@ -274,7 +294,7 @@ impl Panel {
         if ready
             && button(
                 ui,
-                rect(r.right() - 124., r.top() - 4., 124., 31.),
+                rect(r.right() - edit_width, r.top() - 4., edit_width, 31.),
                 if lesson.is_some() {
                     "Edit in chips"
                 } else {
@@ -393,7 +413,16 @@ impl Panel {
             13.,
             MUTED,
         );
-        if s.custom {
+        if s.opening.is_some() {
+            let detail = format!("BB first · Min bet {} · Net from flop", s.game.min_bet);
+            label(ui, p(145.), &detail, 14., MUTED);
+            readout(
+                ui,
+                r.with_min_y(p(title - 10.).y).with_max_y(p(155.).y),
+                "live flop",
+                || format!("{}. {}. {detail}", s.title, s.lesson),
+            );
+        } else if s.custom {
             label(
                 ui,
                 p(145.),
