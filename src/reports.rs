@@ -1,11 +1,13 @@
 //! Hold'em chance reports. See [flops] for preflop ranges.
-//! [runouts] compares turn or river cards after a completed betting line.
+//! [runouts] compares next-card equities and optional Native root solves.
+//! [decisions] compares one next-street decision with the parent engine.
 //!
 //! Probabilities and exact showdown equities condition on the parent reports,
-//! even if the parent missed its target. Optional strategies are fresh solves
-//! at the next street's root. They can differ from the parent's continuation.
+//! even if the parent missed its target. Fresh next-street solves can differ
+//! from the parent's continuation.
 
 mod count;
+pub mod decisions;
 pub mod flops;
 pub mod sizes;
 mod strategy;
@@ -159,7 +161,7 @@ pub fn runouts(
 ) -> Result<Report, String> {
     let start = Instant::now();
     options.validate()?;
-    let deal = count::distribution(parent, line)?;
+    let deal = count::distribution(parent, line, true)?;
     let total = deal.cards.len();
     let mut rows = Vec::with_capacity(total);
     let mut cancelled = false;
