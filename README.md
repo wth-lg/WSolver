@@ -19,27 +19,22 @@ open **Practice → History**. Choose **Save on Mac** for summaries or
 before confirming. Details let you [retry eligible river mistakes](docs/local-tools.md#retry-saved)
 after reopening. Range scores stay in memory.
 
-This guide covers 0.31.0. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.30 or earlier,
+This guide covers 0.32.0. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.31 or earlier,
 keep the original app in a separate folder. Only the same build can resume it.
 
 ## Mac quick start
 
-1. On **Home**, keep **Catch a bluff** and choose **Start lesson → Price the call**.
-   With 20 big blinds (bb) in the pot, calling costs 10 bb and makes
-   a 30 bb pot. You need 10 ÷ 30 to break even. Choose **1 in 3**.
-2. Choose **How to read Study → Solve in Study**. **Line reach** shows
-   that about 75% of deals get to this bet. **Whole range at this decision**
-   combines all hands that got here. **Class mix** covers every pair of
-   queens. **Hand mix** shows how often the model plays each move with
-   your exact suits. Here it calls **49.9%** of the time.
-3. Choose **Practice** for a blind question. Press **1** to fold or **2** to
-   call. Press **R** for [Answer details](docs/local-tools.md#review-this-answer)
-   to compare the call price with the estimated loss.
-
-Press **Esc** and choose **Next hand** to [forecast the mix](docs/local-tools.md#forecast-a-mix).
-Back in **Study**, [choose exact suits](docs/local-tools.md#choose-a-hand-and-read-the-gap)
-or use **What if?** to [try folding every time](docs/local-tools.md#preview-a-class).
+1. On **Home**, keep **Catch a bluff**. Choose **Start lesson → Price the call**.
+   Calling costs 10 big blinds (bb) and makes a 30 bb pot. Choose **1 in 3**.
+2. Choose **Try a new bet**. Would you call 20 bb with the same queens?
+   Pick **Fold** or **Call 20 bb**. One bluff in three falls short of the
+   40% you need now. **Finish lesson** returns home without solving.
+3. To solve the original 10 bb bet instead, choose **How to read Study →
+   Solve in Study → Replace Study**. This discards unsaved edits and ends
+   live training. **Hand mix** calls 49.9% with your queens. Try **Practice**
+   and press **1** to fold or **2** to call, then **R** for
+   [Answer details](docs/local-tools.md#review-this-answer).
 
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
@@ -88,6 +83,12 @@ diamonds and green clubs this session.
 
 ## Try another decision
 
+- In **Tools → Three-way → [Train turn](docs/local-tools.md#train-a-three-way-turn)**,
+  follow a short call and see which pot your aces can win.
+- In **Tools → Table → [Folded cards](docs/local-tools.md#folded-cards)**,
+  see why the same queens can call one bet and fold to the other.
+- In **Study → Advanced sizes**, [save a betting plan](docs/local-tools.md#save-a-betting-plan)
+  and preview what a raise costs on a different stack.
 - In **Study → What if?**, [play against a player who never bluffs](docs/local-tools.md#play-against-these-rules).
   Compare the result of one deal with the average value of your choice.
 - In **Tools → Table → [Blinds to flop](docs/local-tools.md#blinds-to-flop)**,
@@ -105,8 +106,8 @@ diamonds and green clubs this session.
 - In a live **Compact solver → Stock** run, [Save progress](docs/local-tools.md#save-live-progress)
   lets you continue training on this Mac with the same app build.
 - In [Inspect live strategy](docs/local-tools.md#inspect-a-live-strategy),
-  use [Line report](docs/local-tools.md#line-report) to compare play on
-  up to four cards or [price two rivers](docs/local-tools.md#compare-two-live-rivers).
+  use [Line report](docs/local-tools.md#line-report) to compare a few cards
+  or the full grid, or [price two rivers](docs/local-tools.md#compare-two-live-rivers).
 - For a large **Stock** flop, [check the memory estimate](docs/local-tools.md#review-a-wide-flop)
   before approving a one-time solve on Mac.
 - [Review a whole hand](docs/local-tools.md#review-a-whole-hand). Preflop,
@@ -168,7 +169,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.31.0, build 35).
+The script builds and verifies `target/WSolver.app` (0.32.0, build 36).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
