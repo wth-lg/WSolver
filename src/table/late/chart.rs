@@ -20,7 +20,50 @@ use std::{
 };
 
 const DECISIONS_PREFLOP: usize = 14;
-type Sample = [Outcome; DECISIONS_PREFLOP];
+type Sample = [Price; DECISIONS_PREFLOP];
+
+/// Low and high net values, in ticks, for the same conditional sample.
+/// Only subsequent rows with zero counterfactual training support can
+/// change. At each such row allow any legal action, even separately by
+/// hidden deal and player being valued. Real strategies cannot see all
+/// of that information, so the range can be conservative. These endpoints
+/// exclude sampling error, training error on observed rows and all
+/// variation in the likelihood of reaching the priced decision.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Continuation {
+    pub low: f64,
+    pub high: f64,
+}
+
+// Distances from the central, frozen-policy estimate. Keep the exact
+// estimate at both ends whenever the continuation is fully observed.
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+struct Spread {
+    down: f64,
+    up: f64,
+}
+
+impl Spread {
+    fn add(&mut self, other: Self, w: f64) {
+        self.down += w * other.down;
+        self.up += w * other.up;
+    }
+    fn range(self, row: &Row, a: usize) -> Option<Continuation> {
+        let ticks = row.conditional.as_ref()?.values.get(a)?.ticks;
+        Some(Continuation {
+            low: ticks - self.down / row.weight,
+            high: ticks + self.up / row.weight,
+        })
+    }
+}
+
+type Changes = [Spread; 3];
+
+#[derive(Clone, Copy, Default)]
+struct Price {
+    action: Outcome,
+    changes: Changes,
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Chart {
@@ -33,6 +76,23 @@ pub struct Chart {
     pub classes: Vec<Row>,
     /// Divide total.weight by the proposal count for the line probability.
     pub total: Row,
+    changes: Vec<Changes>,
+    all: Changes,
+}
+
+impl Chart {
+    /// Sensitivity of a class price to unseen continuation rows.
+    pub fn continuation(&self, class: usize, action: usize) -> Option<Continuation> {
+        self.changes
+            .get(class)?
+            .get(action)?
+            .range(self.classes.get(class)?, action)
+    }
+
+    /// Sensitivity of a full-range price, with the same prefix weights.
+    pub fn total_continuation(&self, action: usize) -> Option<Continuation> {
+        self.all.get(action)?.range(&self.total, action)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -51,6 +111,8 @@ impl Prices {
 struct Stats {
     classes: Vec<Accumulator>,
     total: Accumulator,
+    changes: Vec<Changes>,
+    all: Changes,
 }
 
 impl Profile {
@@ -81,7 +143,7 @@ impl Profile {
             + 1024 * 1024
             + DECISIONS_PREFLOP
                 * (CLASSES + 1)
-                * (size_of::<Accumulator>() + size_of::<Row>() + 256);
+                * (size_of::<Accumulator>() + size_of::<Row>() + size_of::<Changes>() + 256);
         if bytes > o.max_memory_mb * 1024 * 1024 {
             return Err(format!(
                 "Pricing needs {} MiB beyond the profile.",
@@ -89,7 +151,17 @@ impl Profile {
             ));
         }
         let early: Vec<_> = self.plan.branches.iter().filter(|b| !b.flop).collect();
-        if early.len() != DECISIONS_PREFLOP {
+        if early.len() != DECISIONS_PREFLOP
+            || early.iter().any(|b| {
+                self.tree()
+                    .node(b.node)
+                    .unwrap()
+                    .choices()
+                    .next()
+                    .map(|x| x.0)
+                    != Some(Action::Fold)
+            })
+        {
             return Err("Unexpected preflop decision count.".into());
         }
         let mut stats: Vec<_> = early
@@ -110,7 +182,12 @@ impl Profile {
                         row
                     })
                     .collect();
-                Stats { total, classes }
+                Stats {
+                    total,
+                    classes,
+                    changes: vec![Changes::default(); CLASSES],
+                    all: Changes::default(),
+                }
             })
             .collect();
         let proposals = start..start + count;
@@ -127,10 +204,11 @@ impl Profile {
         let mut invalid = false;
         let complete = pass.draw(
             proposals.clone(),
-            [Outcome::default(); DECISIONS_PREFLOP],
+            [Price::default(); DECISIONS_PREFLOP],
             |out, deal| self.price_deal(deal, out),
             |out| {
-                for ((b, s), c) in early.iter().zip(&mut stats).zip(out) {
+                for ((b, s), price) in early.iter().zip(&mut stats).zip(out) {
+                    let c = &price.action;
                     if c.weight != 0. && !(c.weight * c.weight).is_normal() {
                         invalid = true;
                         continue;
@@ -139,6 +217,12 @@ impl Profile {
                     let fallback = hand.coverage.counterfactual == 0;
                     s.classes[c.hand].record(hand.strategy(), fallback, c);
                     s.total.record(hand.strategy(), fallback, c);
+                    if c.suffix && c.weight > 0. {
+                        for a in 0..b.len {
+                            s.changes[c.hand][a].add(price.changes[a], c.weight);
+                            s.all[a].add(price.changes[a], c.weight);
+                        }
+                    }
                 }
             },
         )?;
@@ -166,6 +250,8 @@ impl Profile {
                         .collect(),
                     classes: s.classes.into_iter().map(finish).collect(),
                     total: finish(s.total),
+                    changes: s.changes,
+                    all: s.all,
                 }
             })
             .collect();
@@ -197,6 +283,7 @@ impl Profile {
         }
         let mut values = [[0.; 3]; NODES];
         let mut fallback = [false; NODES];
+        let mut changes = [Changes::default(); NODES];
         for &(leaf, v) in self.plan.leaves(&deal) {
             values[leaf] = v;
         }
@@ -213,8 +300,26 @@ impl Profile {
             }
             values[b.node] = net;
             fallback[b.node] = missing;
+            if missing {
+                let mut spread = Changes::default();
+                for (a, &p) in hand.strategy().iter().enumerate() {
+                    let j = b.first + a;
+                    for (h, s) in spread.iter_mut().enumerate() {
+                        let z = changes[j][h];
+                        if hand.coverage.counterfactual == 0 {
+                            let shift = values[j][h] - net[h];
+                            s.down = s.down.max(z.down - shift);
+                            s.up = s.up.max(z.up + shift);
+                        } else {
+                            s.add(z, p);
+                        }
+                    }
+                }
+                changes[b.node] = spread;
+            }
         }
-        for (b, c) in early().zip(out) {
+        for (b, price) in early().zip(out) {
+            let c = &mut price.action;
             c.hand = keys[b.actor] % CLASSES;
             c.weight = reach[b.node];
             c.prefix = prefix[b.node];
@@ -222,6 +327,11 @@ impl Profile {
             c.suffix = false;
             for a in 0..b.len {
                 c.ticks[a] = values[b.first + a][b.actor];
+                // A fold fixes this seat's loss even if the other two play on.
+                // Ignore roundoff from averaging that same loss down the line.
+                if a != 0 {
+                    price.changes[a] = changes[b.first + a][b.actor];
+                }
                 c.suffix |= fallback[b.first + a];
             }
         }
