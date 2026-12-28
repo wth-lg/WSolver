@@ -1,17 +1,21 @@
 mod draft;
 mod editor;
 mod spots;
+mod tournament;
 mod training;
 mod view;
 
-use super::report::decimal;
-use super::{Job, report::cards};
+use super::{
+    Job,
+    report::{cards, decimal},
+};
 use crate::desktop::paint::*;
 use draft::{Draft, STREETS};
 use editor::Command;
 use eframe::egui::*;
-use spots::{PRIZE_TARGET, Solved, Spot, Tournament};
+use spots::{PRIZE_TARGET, Solved, Spot};
 use std::sync::atomic::Ordering;
+use tournament::Tournament;
 use view::Policy;
 use wsolver::{
     equity::omaha::{parse_hand, postflop::Stop},
@@ -27,6 +31,7 @@ pub(super) struct Panel {
     error: Option<String>,
     view: view::View,
     start_page: usize,
+    explain: bool,
 }
 
 enum State {
@@ -47,6 +52,7 @@ impl Default for Panel {
             job: None,
             view: Default::default(),
             start_page: 0,
+            explain: false,
         }
     }
 }
@@ -84,7 +90,11 @@ impl Panel {
                 match result {
                     Ok(x) => {
                         self.editor = None;
-                        self.view = Default::default();
+                        // Changing the lesson's starting mix leaves all public steps intact.
+                        if self.view.bluffs.is_none() || x.bluffs.is_none() {
+                            self.view = Default::default();
+                        }
+                        self.view.bluffs = x.bluffs;
                         self.start_page = 0;
                         self.solved = Some(Box::new((self.spot.clone(), x)));
                     }
@@ -129,13 +139,15 @@ impl Panel {
         panel(ui, menu);
         let r = menu.shrink(16.);
         let lesson = self.spot.tournament;
-        if button(
-            ui,
-            rect(r.left(), r.top() - 4., r.width() - 132., 31.),
-            "Prize example",
-            lesson.map(|_| BLUE),
-        ) && lesson.is_none()
-        {
+        let example = rect(r.left(), r.top() - 4., r.width() - 132., 31.);
+        if lesson.is_some() && ready {
+            if button(ui, example, "Why prizes?", None) {
+                self.explain = true;
+            }
+            if self.explain {
+                self.explain = tournament::explain(ui.ctx());
+            }
+        } else if lesson.is_none() && button(ui, example, "Prize example", Some(GOLD)) {
             self.request(Spot::tournament(Tournament::Weak40));
             ui.ctx().request_discard("Open tournament example");
             return;
@@ -149,7 +161,7 @@ impl Panel {
                 } else {
                     "Edit game"
                 },
-                Some(MINT),
+                lesson.is_none().then_some(MINT),
             )
         {
             self.editor = Some(Box::new(Draft::from(&self.spot)));
@@ -172,45 +184,16 @@ impl Panel {
             }
         }
         if let Some((source, game)) = self.solved.as_deref().filter(|_| ready) {
-            let policy = if let Some(prizes) = &game.prizes {
-                label(ui, r.min + vec2(0., 211.), "IP’s weak hand", 14., TEXT);
-                for (i, (name, example)) in
-                    [("40%", Tournament::Weak40), ("55%", Tournament::Weak55)]
-                        .into_iter()
-                        .enumerate()
-                {
-                    let active = lesson == Some(example);
-                    if button(
-                        ui,
-                        rect(r.right() - 142. + 74. * i as f32, r.top() + 197., 68., 28.),
-                        name,
-                        active.then_some(BLUE),
-                    ) && !active
-                    {
-                        self.request(Spot::tournament(example));
-                        ui.ctx().request_discard("Change Omaha range");
-                        return;
-                    }
-                }
-                let w = (r.width() - 8.) / 2.;
-                for (i, name) in ["Prizes", "Chips"].into_iter().enumerate() {
-                    if button(
-                        ui,
-                        rect(r.left() + i as f32 * (w + 8.), r.top() + 81., w, 33.),
-                        name,
-                        (self.view.chips == (i == 1)).then_some(MINT),
-                    ) {
-                        self.view.chips = i == 1;
-                        ui.ctx().request_discard("Compare Omaha strategies");
-                    }
-                }
-                if self.view.chips {
-                    Policy::Chips(&game.chips)
-                } else {
-                    Policy::Prizes(prizes)
-                }
-            } else {
-                Policy::Chips(&game.chips)
+            if let Some(example) = lesson
+                && let Some(next) = example.controls(ui, r, &mut self.view.chips)
+            {
+                self.request(Spot::tournament(next));
+                ui.ctx().request_discard("Change Omaha range");
+                return;
+            }
+            let policy = match &game.prizes {
+                Some(prizes) if !self.view.chips => Policy::Prizes(prizes),
+                _ => Policy::Chips(&game.chips),
             };
             Self::setup(ui, r, source, Some(policy), &mut self.start_page);
             self.view.show(ui, desk, gap, policy);
@@ -264,10 +247,10 @@ impl Panel {
         right(
             ui,
             p(title) + vec2(r.width(), 0.),
-            if s.tournament.is_some() {
-                "Regular ICM"
-            } else {
-                "No rake"
+            match (s.tournament, game) {
+                (Some(_), Some(Policy::Chips(_))) => "Chip strategy",
+                (Some(_), _) => "Regular ICM",
+                _ => "No rake",
             },
             13.,
             MUTED,
@@ -276,7 +259,10 @@ impl Panel {
             label(
                 ui,
                 p(141.),
-                format!("Max rounds {}  ·  Workers {}", s.rounds, s.threads),
+                format!(
+                    "Effective stack  {} chips",
+                    s.game.stacks[0].min(s.game.stacks[1])
+                ),
                 14.,
                 MUTED,
             );
@@ -314,7 +300,12 @@ impl Panel {
             );
             2 * *page
         } else {
-            heading(ui, p(top), "Start  ·  Stacks & hands", 15., TEXT);
+            let title = if s.tournament.is_some() {
+                format!("{} chips effective", a.min(b))
+            } else {
+                "Start  ·  Stacks & hands".into()
+            };
+            heading(ui, p(top), title, 15., TEXT);
             0
         };
         right(
@@ -355,7 +346,7 @@ impl Panel {
             paragraph(
                 ui,
                 Rect::from_min_size(p(rules + 13.), vec2(r.width(), 64.)),
-                "Start 40 / 40 / 20   ·   Paid 10 / 10 / 0\nPrizes 60 / 40 / 0   ·   No bounties",
+                "Start 40 / 40 / 20   ·   Paid 10 / 10 / 0\nPrizes by rank 60 / 40 / 0   ·   No bounties",
                 MUTED,
             );
         } else {
@@ -390,11 +381,20 @@ impl Panel {
         right(
             ui,
             pos2(r.right(), y + 17.),
-            format!("{} workers", s.threads),
+            if s.threads == 1 {
+                "1 worker"
+            } else {
+                "2 workers"
+            },
             13.,
             MUTED,
         );
         if let Some(policy) = game {
+            let details = ui.make_persistent_id("solve details");
+            ui.interact(r.with_min_y(y), details, Sense::hover()).on_hover_text(
+                "Each gain is how much one player can improve against the other’s trained strategy. \
+                 The chip gap is the mean gain divided by the starting pot. The prize goal uses the mean directly.",
+            );
             let (stop, rounds, score, gains, unit) = match policy {
                 Policy::Chips(x) => {
                     let z = x.solution();
@@ -417,7 +417,7 @@ impl Panel {
                         z.iterations,
                         format!(
                             "Mean gain {}  ·  Goal {PRIZE_TARGET}",
-                            decimal(z.mean_gain, 5)
+                            decimal(z.mean_gain, 6)
                         ),
                         z.report.seats.each_ref().map(|s| s.gain),
                         "prizes",
@@ -430,7 +430,7 @@ impl Panel {
                 Stop::Deadline => ("Provisional · time limit", GOLD),
                 Stop::Terminal => ("No betting", TEXT),
             };
-            heading(ui, pos2(x, y + 41.), status, 14., col);
+            heading(ui, pos2(x, y + 41.), status, 13., col);
             right(
                 ui,
                 pos2(r.right(), y + 41.),
@@ -438,7 +438,7 @@ impl Panel {
                 13.,
                 MUTED,
             );
-            label(ui, pos2(x, y + 65.), score, 14., TEXT);
+            label(ui, pos2(x, y + 65.), score, 13., TEXT);
             label(
                 ui,
                 pos2(x, y + 89.),

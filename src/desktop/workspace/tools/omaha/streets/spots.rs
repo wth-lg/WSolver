@@ -1,11 +1,13 @@
-use super::training::Training;
+use super::{tournament::Tournament, training::Training};
 use std::sync::atomic::AtomicBool;
 use wsolver::{
     equity::omaha::{
-        deals,
+        deals, parse_hand,
         postflop::{
             Betting, Limits, PrizeTrainOptions, TrainOptions,
-            navigation::{Explorer, PrizeExplorer, PrizeOptions, UpdateOrder},
+            navigation::{
+                Explorer, Holding, Next, PrizeExplorer, PrizeNext, PrizeOptions, Step, UpdateOrder,
+            },
         },
     },
     icm::postflop::{self, Table},
@@ -35,18 +37,23 @@ pub(super) struct Spot {
     pub blocked: [Vec<bool>; 2],
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Tournament {
-    Weak40,
-    Weak55,
-}
-
 pub(super) struct Solved {
     pub chips: Explorer,
     pub prizes: Option<PrizeExplorer>,
+    pub bluffs: Option<[f64; 2]>,
 }
 
-pub(super) const PRIZE_TARGET: f64 = 0.0001;
+pub(super) const PRIZE_TARGET: f64 = 0.000001;
+
+// Eights are the only bluff in the lesson. Condition their starting share
+// on the bet, independently for each trained strategy.
+fn bluff_share<M>(actions: &[(Action, f64)], hands: &[Holding<'_, M>]) -> Option<f64> {
+    let bet = actions.iter().position(|(a, _)| *a == Action::Bet(20))?;
+    let weak = parse_hand("8h8d6c5c").ok()?;
+    let hand = hands.iter().find(|h| h.combo.cards == weak)?;
+    let reach = actions[bet].1;
+    (reach > 0.).then(|| hand.share * hand.policy[bet] / reach)
+}
 
 pub(super) fn round(oop: u8, ip: u8, raise: u8) -> Round {
     let menu = |pct| Menu {
@@ -151,7 +158,8 @@ impl Spot {
         spot.board = "AsKsQs7s2d".into();
         spot.hands = ["JsAhAc3d", ip].map(String::from);
         spot.title = "Call or fold?";
-        spot.lesson = "Check, then choose Bet 20. Switch units to compare the same line.".into();
+        spot.lesson =
+            "Choose Check, then Bet 20. Switch between two solves on the same line.".into();
         spot.sizes = "IP can bet the pot. No raises.".into();
         spot.rounds = 8192;
         spot.target = 0.0001;
@@ -196,6 +204,28 @@ impl Spot {
     }
 
     pub fn solve(self, cancel: &AtomicBool) -> Result<Solved, String> {
+        if self.tournament.is_none() {
+            return self.solve_with(None, cancel);
+        }
+        let table = Table::new(&[40, 40, 20], &[10, 10, 0], &[60., 40., 0.])?;
+        let mut game = self.solve_with(Some(&table), cancel)?;
+        let check = [Step::Play(0, Action::Check)];
+        if let Some(prizes) = &game.prizes
+            && let PrizeNext::Act { actions, hands, .. } = prizes.replay(&check)?.next
+            && let Next::Act {
+                actions: chip_actions,
+                hands: chip_hands,
+                ..
+            } = game.chips.replay(&check)?.next
+            && let Some(prize_share) = bluff_share(&actions, &hands)
+            && let Some(chip_share) = bluff_share(&chip_actions, &chip_hands)
+        {
+            game.bluffs = Some([prize_share, chip_share]);
+        }
+        Ok(game)
+    }
+
+    fn solve_with(&self, ledger: Option<&Table>, cancel: &AtomicBool) -> Result<Solved, String> {
         let tree = self.betting()?;
         // An entered size may be legal on just some lines. Reject it only if
         // it never appears anywhere in the bounded native tree.
@@ -269,8 +299,7 @@ impl Spot {
         )?
         .ok_or("Stopped")?;
         // Only the small lesson keeps two policies. Each owns its exact deal plan.
-        let prizes = if self.tournament.is_some() {
-            let table = Table::new(&[40, 40, 20], &[10, 10, 0], &[60., 40., 0.])?;
+        let prizes = if let Some(table) = ledger {
             let options = PrizeOptions {
                 order: self.training.order,
                 layout: limits,
@@ -288,12 +317,16 @@ impl Spot {
                 },
             };
             Some(
-                PrizeExplorer::solve(self.betting()?, plan()?, &table, options, cancel, |_| {})?
+                PrizeExplorer::solve(self.betting()?, plan()?, table, options, cancel, |_| {})?
                     .ok_or("Stopped")?,
             )
         } else {
             None
         };
-        Ok(Solved { chips, prizes })
+        Ok(Solved {
+            chips,
+            prizes,
+            bluffs: None,
+        })
     }
 }

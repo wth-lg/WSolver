@@ -40,6 +40,7 @@ pub(super) struct View {
     line: Vec<Step>,
     selected: usize,
     pub chips: bool,
+    pub bluffs: Option<[f64; 2]>,
 }
 
 fn shortcut(ui: &Ui, key: Key) -> bool {
@@ -283,13 +284,28 @@ impl View {
         let first = if wide {
             self.hand_page(ui, r, hands)
         } else {
-            let guide = match (actions.len(), seat, hands.len()) {
-                (1, 0, _) => "Check to pass the action to IP.",
-                (1, _, _) => "Check to close the betting on this street.",
-                (_, _, 1) => {
-                    "Only one hand fits this line. Its frequencies match the entire range."
+            let feedback;
+            let guide = if let Some(bluffs) = self.bluffs {
+                if seat == 1 {
+                    "IP can bet a flush for value or bluff with eights. Switch units to compare betting rates."
+                } else if self.line.is_empty() {
+                    "You have three aces. Check to see which two hands IP can hold."
+                } else {
+                    feedback = format!(
+                        "Eights make up {} of IP’s bets here. Switch units to see how often IP bluffs.",
+                        pct(bluffs[usize::from(self.chips)])
+                    );
+                    &feedback
                 }
-                _ => "Choose a hand to compare actions. The range still plays as a whole.",
+            } else {
+                match (actions.len(), seat, hands.len()) {
+                    (1, 0, _) => "Check to pass the action to IP.",
+                    (1, _, _) => "Check to close the betting on this street.",
+                    (_, _, 1) => {
+                        "Only one hand fits this line. Its frequencies match the entire range."
+                    }
+                    _ => "Choose a hand to compare actions. The range still plays as a whole.",
+                }
             };
             label(ui, pos2(x, y + 50.), guide, 14., MUTED);
             0
@@ -429,7 +445,7 @@ impl View {
             ui,
             pos2(x, r.bottom() - 9.),
             if M::PRIZES {
-                "Expected change in this hand’s prize value since before the hand."
+                "Expected prize change for this hand, measured from before the pot was funded."
             } else {
                 "Net EV is this hand’s expected chips from the start, after bets and calls."
             },
@@ -520,7 +536,7 @@ fn finish<N>(
     } else if pos.board.len() < 5 {
         "Betting is over. The result averages both remaining ranges and every legal runout, weighted by this line."
     } else {
-        "The result averages both ranges after this line. Inspecting a hand leaves both ranges in play."
+        "These are averages over both ranges after this line. Inspecting a hand leaves both ranges in play."
     };
     heading(ui, r.min + vec2(0., 15.), title, 22., MINT);
     paragraph(ui, r.with_min_y(r.top() + 52.), note, TEXT);
@@ -554,7 +570,7 @@ fn finish<N>(
                 "{}  ·  {}",
                 SEAT[i],
                 if change.is_some() {
-                    "Prize change"
+                    "Expected prize change"
                 } else if folder.is_some() {
                     "Net chips"
                 } else {
@@ -576,19 +592,23 @@ fn finish<N>(
             ui,
             b.min + vec2(16., 91.),
             if change.is_some() {
-                format!("Net chips {n:+.4}   ·   Stack {stack:.4}")
+                if folder.is_some() {
+                    format!("Net chips {n:+.0}   ·   Final stack {stack:.0}")
+                } else {
+                    format!("Net chips {n:+.4}  ·  Stack {stack:.4}")
+                }
             } else if folder.is_some() {
                 format!("Final stack  {stack:.4}")
             } else {
                 format!("Expected stack  {stack:.4}")
             },
-            15.,
+            if change.is_some() { 14. } else { 15. },
             TEXT,
         );
     }
     let note = if let Some([oop, ip]) = change {
         format!(
-            "Expected prize change since before the hand. The idle player keeps 20 chips and their prize value changes by {}.",
+            "Net chips start at this spot. Prize changes start before the hand. Idle seats keep their chips. Their combined prize change is {}.",
             signed(-oop - ip)
         )
     } else if pos.committed == [0, 0] {
