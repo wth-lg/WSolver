@@ -29,6 +29,7 @@ pub mod pot_limit;
 pub mod reports;
 pub mod river;
 pub mod table;
+pub mod three;
 
 pub const DEMO: &str = include_str!("../examples/river.json");
 pub const MAX_INPUT_BYTES: usize = 1 << 20;
