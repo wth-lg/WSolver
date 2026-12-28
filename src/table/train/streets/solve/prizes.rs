@@ -160,7 +160,7 @@ impl Plan<'_> {
     ) -> Result<Option<(Vec<f64>, f64)>, String> {
         let stacks = &self.tree.stacks;
         let mut values = vec![0.; self.net.len()];
-        let unit = if let Some(rate) = prices.rate(stacks) {
+        let unit = if let Some(rate) = prices.rate() {
             // Keep the exact chip trajectory when only first pays above
             // the floor. Flat ladders leave every utility exactly zero.
             if rate > 0. {
@@ -185,7 +185,7 @@ impl Plan<'_> {
                 if cancel.load(Ordering::Relaxed) {
                     return Ok(None);
                 }
-                let delta = prices.changes(stacks, chips(&group[0]))?;
+                let delta = prices.changes(chips(&group[0]))?;
                 for &i in group {
                     let out = &mut values[i as usize * n..][..n];
                     for (v, d) in out.iter_mut().zip(delta) {
