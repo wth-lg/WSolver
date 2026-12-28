@@ -14,19 +14,22 @@ pub struct Replacement<'a> {
 pub struct Change {
     pub original: Values,
     pub candidate: Values,
+    profile_delta: f64,
 }
 
 impl Change {
     /// Candidate minus original when this seat adapts. A positive opponent
-    /// delta means that opponent can earn more against the edit.
+    /// delta means that opponent can earn more against the edit. Differences
+    /// below the precision of the two full response values can round to zero.
     pub fn best_response_delta(self) -> f64 {
         self.candidate.best_response - self.original.best_response
     }
 
     /// Candidate minus original when both players follow their assigned mixes.
-    /// At the root prefer [Preview::root_profile_delta] for rare lines.
+    /// At the root this weights the local change by line reach before rounding,
+    /// so it can resolve changes hidden by subtracting two nearly equal EVs.
     pub fn profile_delta(self) -> f64 {
-        self.candidate.profile - self.original.profile
+        self.profile_delta
     }
 }
 
@@ -65,7 +68,6 @@ pub struct Preview {
     pub line: Option<[Change; 2]>,
     /// All opponent hands with positive compatible actor mass, in report order.
     pub opponent: Vec<Continuation>,
-    root_profile_delta: [f64; 2],
 }
 
 impl Preview {
@@ -77,11 +79,11 @@ impl Preview {
             .max_by(|a, b| a.delta().total_cmp(&b.delta()))
     }
 
-    /// Whole-game profile changes in chips per starting deal. Weight the local
-    /// change directly to avoid subtracting nearly equal root values.
-    /// This scaling does not apply to an opponent free to change earlier play.
-    pub fn root_profile_delta(&self) -> [f64; 2] {
-        self.root_profile_delta
+    /// Hand with the largest change by magnitude, in either direction.
+    pub fn largest_change(&self) -> Option<&Continuation> {
+        self.opponent
+            .iter()
+            .max_by(|a, b| a.delta().abs().total_cmp(&b.delta().abs()))
     }
 }
 
@@ -102,7 +104,10 @@ impl<'a> Overlay<'a> {
             let [a, b] = hand.combo.cards;
             by_cards[combo_index(a, b)] = i;
         }
-        let mut rows = vec![None; hands.len()];
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(hands.len())
+            .map_err(|_| "cannot allocate river edits")?;
+        rows.resize(hands.len(), None);
         for edit in edits {
             let [a, b] = edit.cards;
             if a == b || a >= 52 || b >= 52 {
@@ -140,6 +145,8 @@ impl Solved {
     /// Reprices the line and the whole starting river without training or
     /// changing the report. Each best response respects locks and uses only
     /// public history and that player's cards. Run off the UI thread.
+    /// Rejects empty edits, duplicate, absent or locked hands, invalid mixes,
+    /// foreign decisions, incomplete rivers, unrepresentable reach and cancellation.
     ///
     /// ```
     /// # fn example() -> Result<(), String> {
@@ -180,30 +187,33 @@ impl Solved {
         drop(before);
         let (after, mass) = self.evaluate_river(index, cancel, Some(&overlay))?;
         // The edit cannot affect either player's reach before this decision.
-        let opponent = prior
-            .iter()
-            .zip(&after.hands[1 - player])
-            .filter_map(|(h, changed)| {
-                Some(Continuation {
-                    cards: h.combo.cards,
-                    reach: h.reach,
-                    actor_mass: h.opponent_mass,
-                    original: h.values?.best_response,
-                    candidate: changed.values?.best_response,
-                })
-            })
-            .collect();
+        let mut opponent = Vec::new();
+        opponent
+            .try_reserve_exact(prior.len())
+            .map_err(|_| "cannot allocate river continuations")?;
+        opponent.extend(
+            prior
+                .iter()
+                .zip(&after.hands[1 - player])
+                .filter_map(|(h, changed)| {
+                    Some(Continuation {
+                        cards: h.combo.cards,
+                        reach: h.reach,
+                        actor_mass: h.opponent_mass,
+                        original: h.values?.best_response,
+                        candidate: changed.values?.best_response,
+                    })
+                }),
+        );
         drop(prior);
         let pair = |a: [Values; 2], b: [Values; 2]| {
             std::array::from_fn(|i| Change {
                 original: a[i],
                 candidate: b[i],
+                profile_delta: b[i].profile - a[i].profile,
             })
         };
         let line = original.zip(after.aggregate).map(|(a, b)| pair(a, b));
-        let root_profile_delta = line.map_or([0.; 2], |here| {
-            here.map(|c| c.profile_delta() * mass.joint / mass.start)
-        });
         drop(after);
         let root = if index == 0 {
             line.ok_or("missing starting river mass")?
@@ -214,7 +224,14 @@ impl Solved {
                     .aggregate
                     .ok_or_else(|| "missing starting river mass".to_owned())
             };
-            pair(root(None)?, root(Some(&overlay))?)
+            let mut changes = pair(root(None)?, root(Some(&overlay))?);
+            // Only profile play has a fixed prefix. A responding opponent
+            // can change earlier actions, even on a line with zero reach.
+            for (i, change) in changes.iter_mut().enumerate() {
+                change.profile_delta =
+                    line.map_or(0., |here| here[i].profile_delta * mass.joint / mass.start);
+            }
+            changes
         };
         check(cancel)?;
         Ok(Preview {
@@ -223,7 +240,6 @@ impl Solved {
             root,
             line,
             opponent,
-            root_profile_delta,
         })
     }
 }
