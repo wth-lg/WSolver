@@ -73,6 +73,17 @@ struct Measurement {
     unit: &'static str,
 }
 
+fn announce(ui: &Ui, area: Rect, text: impl Fn() -> String) {
+    let status = ui.interact(
+        area,
+        ui.make_persistent_id("Omaha solve status"),
+        Sense::hover(),
+    );
+    status.widget_info(|| WidgetInfo::labeled(Role::Status, true, text()));
+    ui.ctx()
+        .accesskit_node_builder(status.id, |n| n.set_live(accesskit::Live::Polite));
+}
+
 impl Policy<'_> {
     fn measure(self, s: &Spot) -> Measurement {
         let (stop, rounds, score, gains, unit) = match self {
@@ -213,7 +224,21 @@ impl Panel {
                 State::Start { .. } => Some(0),
                 _ => None,
             };
-            match draft.edit(ui, body, gap, progress, &mut self.error) {
+            let retained = self.solved.as_deref().map(|(source, game)| {
+                let last = game.policy(self.view.chips).measure(source);
+                format!(
+                    "Last result · {} ({}) · {} rounds · {} · {}",
+                    source.title, last.unit, last.rounds, last.status, last.score
+                )
+            });
+            match draft.edit(
+                ui,
+                body,
+                gap,
+                progress,
+                retained.as_deref(),
+                &mut self.error,
+            ) {
                 Command::Solve(spot) => self.request(*spot),
                 Command::Back => self.cancel(),
                 Command::Stay => return,
@@ -299,9 +324,9 @@ impl Panel {
                 && game.chips.solution().stopped == Stop::Iterations
                 && button(
                     ui,
-                    rect(r.right() - 130., r.top() + 132., 130., 26.),
-                    "Refine to 160…",
-                    Some(MINT),
+                    rect(r.right() - 148., r.top() + 129., 148., 26.),
+                    "Fresh 160-round solve…",
+                    None,
                 )
             {
                 let mut draft = Draft::from(source);
@@ -329,6 +354,7 @@ impl Panel {
             ),
         };
         heading(ui, p, title, 22., TEXT);
+        announce(ui, desk.with_max_y(p.y + 15.), || title.into());
         paragraph(
             ui,
             Rect::from_min_size(p + vec2(0., 26.), vec2(desk.width() - 56., 80.)),
@@ -518,6 +544,9 @@ impl Panel {
                 gains,
                 unit,
             } = policy.measure(s);
+            announce(ui, r.with_min_y(y + 30.), || {
+                format!("{status}. {rounds} rounds of {}. {score}", s.rounds)
+            });
             heading(ui, pos2(x, y + 41.), status, 13., color);
             right(
                 ui,
