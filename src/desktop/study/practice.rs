@@ -15,7 +15,6 @@ const CLOSE: f32 = 0.01;
 
 #[derive(Default)]
 pub(super) struct Practice {
-    saved: bool,
     pause: bool,
     deal: Option<Deal>,
     play: Option<play::Table>,
@@ -36,9 +35,23 @@ impl Session {
         self.practice.drill.as_ref().map(drill::Drill::position)
     }
 
-    pub(in crate::desktop) fn show_saved(&mut self, ui: &mut Ui, area: Rect) -> bool {
-        self.practice.saved = true;
-        self.show(ui, area, 12., false);
+    pub(in crate::desktop) fn blind_drill(&self) -> bool {
+        self.practice.drill.is_some()
+            && self
+                .practice
+                .deal
+                .as_ref()
+                .is_some_and(|d| d.answer.is_none())
+    }
+
+    pub(in crate::desktop) fn show_saved(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        title: Option<&str>,
+    ) -> bool {
+        self.practice
+            .show_inner(ui, area, &self.study, self.node, title);
         std::mem::take(&mut self.practice.pause)
     }
 }
@@ -121,7 +134,18 @@ impl Practice {
         self.deal = sample(&node.hands, random_unit()).map(Deal::new);
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, main: Rect, study: &Study, index: usize) {
+    pub(super) fn show(&mut self, ui: &mut Ui, main: Rect, study: &Study, index: usize) {
+        self.show_inner(ui, main, study, index, None);
+    }
+
+    fn show_inner(
+        &mut self,
+        ui: &mut Ui,
+        main: Rect,
+        study: &Study,
+        index: usize,
+        title: Option<&str>,
+    ) {
         if let Some(exercise) = &mut self.range {
             if exercise.show(ui, study, index) {
                 self.range = None;
@@ -141,11 +165,19 @@ impl Practice {
         let mut journal = ui
             .data_mut(|data| data.remove_temp::<Journal>(id))
             .unwrap_or_else(Journal::load);
-        self.draw(ui, main, study, index, &mut journal);
+        self.draw(ui, main, study, index, &mut journal, title);
         ui.data_mut(|data| data.insert_temp(id, journal));
     }
 
-    fn draw(&mut self, ui: &Ui, main: Rect, study: &Study, current: usize, journal: &mut Journal) {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        main: Rect,
+        study: &Study,
+        current: usize,
+        journal: &mut Journal,
+        title: Option<&str>,
+    ) {
         let index = self.drill.as_ref().map_or(current, |set| set.node);
         let Some(deal) = &mut self.deal else { return };
         let node = &study.decisions[index];
@@ -169,9 +201,34 @@ impl Practice {
         let history = rect(reset.left() - 88., reset.top(), 80., 32.);
         let control = rect(history.left() - 78., reset.top(), 70., 32.);
         if let Some(set) = &self.drill {
-            set.progress(ui, pos2(r.left(), y));
+            let mut start = r.left();
+            if let Some(title) = title {
+                if ui.max_rect().width() < 1150. {
+                    let room = control.left() - start - 356.;
+                    let area = rect(start, reset.top(), room, 32.);
+                    let text = format!("Saved drill  ·  {title}");
+                    crate::desktop::saved::row_label(
+                        ui,
+                        area,
+                        RichText::new(text).font(bold(16.)).color(MINT),
+                    );
+                    start += room + 16.;
+                }
+                let (number, size) = set.position();
+                readout(
+                    ui,
+                    rect(start, r.top(), 150., 32.),
+                    "saved progress",
+                    || format!("Question {number} of {size}"),
+                );
+            }
+            set.progress(ui, pos2(start, y));
             if button(ui, control, "End drill", None) && !repeating(ui) {
                 self.drill = None;
+                if title.is_some() {
+                    self.pause = true;
+                    return;
+                }
                 self.next(&study.decisions[current]);
                 return;
             }
@@ -245,7 +302,8 @@ impl Practice {
                 AnswerView::Review => {
                     ui.ctx()
                         .accesskit_node_builder(ui.unique_id(), |n| n.set_hidden());
-                    let pause = (self.saved && self.drill.is_some()).then_some(&mut self.pause);
+                    let pause =
+                        (title.is_some() && self.drill.is_some()).then_some(&mut self.pause);
                     if answer.review(ui, pause) {
                         *view = AnswerView::Return;
                     }
@@ -308,6 +366,15 @@ impl Practice {
                 }
                 question
             });
+            if title.is_some() && ui.max_rect().width() < 1150. {
+                right(
+                    ui,
+                    controls.right_bottom() - vec2(0., 18.),
+                    "Switch tabs and resume from Home in this window.",
+                    14.,
+                    MINT,
+                );
+            }
             let Some(choice) = choices(ui, controls, node, key, graded, deal.id) else {
                 return;
             };

@@ -14,7 +14,7 @@ pub(super) struct Home {
     pub(super) opened: bool,
     pub(super) pin: Option<solutions::Shortcut>,
     menu: Option<Menu>,
-    restore: Option<&'static str>,
+    pub(super) restore: Option<&'static str>,
     pub(super) launch: Option<Topic>,
 }
 
@@ -146,11 +146,7 @@ fn paused_card(
     panel(ui, area);
     let r = area.shrink(15.);
     let (number, size) = drill.session.saved_position()?;
-    let badge = format!(
-        "Paused   ·   File {:02}   ·   {}",
-        drill.slot,
-        pin.pin_status(drill)
-    );
+    let badge = format!("Paused · {:02} · {}", drill.slot, pin.pin_status(drill));
     label(ui, r.min + vec2(0., 14.), &badge, 14., MINT);
     readout(ui, r.with_max_y(r.top() + 28.), "paused drill", || {
         badge.clone()

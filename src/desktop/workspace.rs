@@ -111,7 +111,10 @@ impl eframe::App for Desk {
                 if let Some(view) = &mut self.workspace.solutions {
                     if view.show_drill(ui, body) {
                         self.workspace.visit(Page::Home, &mut self.state);
-                        ui.ctx().request_discard("Pause saved drill");
+                        if self.workspace.paused.is_none() {
+                            self.workspace.home.restore = Some("Start lesson");
+                        }
+                        ui.ctx().request_discard("Return to Home from saved drill");
                     }
                 } else {
                     // The header precedes the editor in the tab order.
@@ -324,12 +327,16 @@ impl Workspace {
             }
         }
         if let Some(view) = &mut self.solutions
-            && let Some(study) = view.practice_study()
+            && view.practice_study().is_some()
         {
-            status::solved(ui, status_area, self.page, study);
+            // Check Escape while an open disclosure still owns it.
             if view.back(ui, rect(r.right() - 174., y - 18., 154., 36.)) {
                 self.paused = view.suspend();
                 self.page = Page::Library;
+            } else if !view.blind_status(ui, status_area)
+                && let Some(study) = view.practice_study()
+            {
+                status::solved(ui, status_area, self.page, study);
             }
         } else if self.page == Page::Review {
             right(
