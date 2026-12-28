@@ -35,8 +35,8 @@ pub(super) struct Panel {
 }
 
 enum State {
-    Start,
-    Running,
+    Start { keep_line: bool },
+    Running { keep_line: bool },
     Stopped,
     Idle,
 }
@@ -45,7 +45,7 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             spot: Spot::new(Street::Turn),
-            state: State::Start,
+            state: State::Start { keep_line: false },
             solved: None,
             editor: None,
             error: None,
@@ -62,9 +62,14 @@ impl Panel {
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
         }
+        // Only a mix change within the displayed lesson keeps the same line.
+        let keep_line = matches!(self.state, State::Idle)
+            && self.error.is_none()
+            && self.spot.tournament.is_some()
+            && spot.tournament.is_some();
         self.spot = spot;
         self.error = None;
-        self.state = State::Start;
+        self.state = State::Start { keep_line };
     }
 
     fn cancel(&mut self) {
@@ -85,13 +90,12 @@ impl Panel {
         if let Some(result) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             // A new selection or cancellation supersedes even a queued answer.
-            if matches!(self.state, State::Running) {
+            if let State::Running { keep_line } = self.state {
                 self.state = State::Idle;
                 match result {
                     Ok(x) => {
                         self.editor = None;
-                        // Changing the lesson's starting mix leaves all public steps intact.
-                        if self.view.bluffs.is_none() || x.bluffs.is_none() {
+                        if !keep_line {
                             self.view = Default::default();
                         }
                         self.view.bluffs = x.bluffs;
@@ -102,12 +106,14 @@ impl Panel {
                 }
             }
         }
-        if matches!(self.state, State::Start) && self.job.is_none() {
+        if let State::Start { keep_line } = self.state
+            && self.job.is_none()
+        {
             let spot = self.spot.clone();
             self.state = match Job::spawn(ui.ctx().clone(), move |cancel| spot.solve(cancel)) {
                 Ok(job) => {
                     self.job = Some(job);
-                    State::Running
+                    State::Running { keep_line }
                 }
                 Err(e) => {
                     self.error = Some(e);
@@ -439,14 +445,11 @@ impl Panel {
                 MUTED,
             );
             label(ui, pos2(x, y + 65.), score, 13., TEXT);
+            let gains = gains.map(|n| decimal(n, if n < 0.01 { 6 } else { 4 }));
             label(
                 ui,
                 pos2(x, y + 89.),
-                format!(
-                    "Gains ({unit})   OOP {}   IP {}",
-                    decimal(gains[0], 4),
-                    decimal(gains[1], 4)
-                ),
+                format!("Gains ({unit})   OOP {}   IP {}", gains[0], gains[1]),
                 13.,
                 MUTED,
             );
