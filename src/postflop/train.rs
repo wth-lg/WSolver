@@ -1,3 +1,4 @@
+mod continuation;
 mod estimate;
 mod forced;
 pub mod prizes;
@@ -6,10 +7,11 @@ mod restrict;
 mod session;
 mod walk;
 
+pub use continuation::{Continuation, ContinuationAction, ContinuationValues, Selection};
 pub use estimate::{ChanceWork, CompactEstimate};
 use forced::{Showdown, Tables};
 pub use report::ReportedOutcome;
-use report::Reports;
+use report::{Output, Reports};
 use session::Run;
 pub use session::{Measurement, Session, SessionStop};
 
@@ -573,7 +575,7 @@ impl Trainer {
         method: Method,
         cancel: &AtomicBool,
         mut notify: impl FnMut(RakedProgress),
-        reports: Option<&mut Reports>,
+        reports: Option<Output<'_>>,
     ) -> Result<Outcome<RakedProgress>, String> {
         self.clock.check(cancel)?;
         self.normalize_reach()?;
@@ -611,7 +613,7 @@ impl Trainer {
         last: Option<RakedProgress>,
         cancel: &AtomicBool,
         notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
-        reports: Option<&mut Reports>,
+        reports: Option<Output<'_>>,
     ) -> Result<(SessionStop, RakedProgress), String> {
         if let Some(p) = last
             && let Some(stop) = run.stop(p)
@@ -652,14 +654,14 @@ impl Trainer {
         (method, cap): (Method, u32),
         mut last: Option<(u32, P)>,
         cancel: &AtomicBool,
-        mut reports: Option<&mut Reports>,
+        mut reports: Option<Output<'_>>,
         measure: impl Fn(Values) -> Result<(P, Option<Stop>), &'static str>,
         mut notify: impl FnMut(P) -> ControlFlow<()>,
     ) -> Result<(SessionStop, P), String> {
         let pool = self.pool.take();
         let mut stopped = SessionStop::Paused;
         for t in last.map_or(1, |(t, _)| t + 1)..=cap {
-            let mut round = || self.round(t, method, cap, cancel, reports.as_deref_mut());
+            let mut round = || self.round(t, method, cap, cancel, reports.as_mut());
             let step = match &pool {
                 Some(pool) => pool.install(round),
                 None => round(),
@@ -684,7 +686,7 @@ impl Trainer {
                 if let Some(lock) = Fixed::at(&self.layout.locks, 0) {
                     lock.apply(&mut self.root_policy, &self.initial[0], false)?;
                 }
-                if let Some(staging) = reports.as_deref_mut() {
+                if let Some(staging) = reports.as_mut() {
                     staging.commit();
                 }
                 last = Some((t, progress));
@@ -711,7 +713,7 @@ impl Trainer {
         method: Method,
         cap: u32,
         cancel: &AtomicBool,
-        mut reports: Option<&mut Reports>,
+        mut reports: Option<&mut Output<'_>>,
     ) -> Result<Option<Values>, &'static str> {
         let train = match method {
             Method::Standard(schedule) => Pass::Train(schedule.discount(iterations, cap)?),
@@ -737,7 +739,8 @@ impl Trainer {
             let (value, fee) = self.pass(hero, Pass::Profile, cancel, reports.as_deref_mut())?;
             ev[hero] = value;
             expected_rake += fee;
-            (best_response_ev[hero], gain[hero]) = self.pass(hero, Pass::Best, cancel, None)?;
+            (best_response_ev[hero], gain[hero]) =
+                self.pass(hero, Pass::Best, cancel, reports.as_deref_mut())?;
             let residual = best_response_ev[hero] - ev[hero] - gain[hero];
             if !residual.is_finite() || residual.abs() > tolerance {
                 return Err("best-response and profile values disagree at f32 precision");

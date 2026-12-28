@@ -139,7 +139,9 @@ impl Practice {
         let graded = on_target(study);
         panel(ui, main);
         let compact = main.height() < 660.;
-        let r = main.shrink(if compact { 18. } else { 24. });
+        // Keep the session bar and answer rows aligned with the table on wide displays.
+        let inner = main.shrink(if compact { 18. } else { 24. });
+        let r = Rect::from_center_size(inner.center(), inner.size().min(vec2(1080., 828.)));
         let y = r.top() + 14.;
         let controls = r.with_min_y(r.bottom() - if compact { 200. } else { 222. });
         let felt = r.with_min_y(y + 40.).with_max_y(controls.top() - 12.);

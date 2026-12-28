@@ -100,7 +100,7 @@ impl Trainer {
         self.rake = rake;
         let method = method.into();
         let mut reports = self.prepare_reports(method, cancel)?;
-        let outcome = self.run_inner(method, cancel, notify, Some(&mut reports))?;
+        let outcome = self.run_inner(method, cancel, notify, Some(Output::Street(&mut reports)))?;
         Ok(ReportedOutcome {
             outcome,
             nodes: reports.completed,
@@ -150,9 +150,17 @@ impl Trainer {
     }
 }
 
-impl Reports {
+pub(super) enum Output<'a> {
+    Street(&'a mut Reports),
+    Hand(&'a mut super::continuation::Probe),
+}
+
+impl Output<'_> {
     pub(super) fn commit(&mut self) {
-        std::mem::swap(&mut self.completed, &mut self.pending);
+        match self {
+            Self::Street(r) => std::mem::swap(&mut r.completed, &mut r.pending),
+            Self::Hand(p) => p.commit(),
+        }
     }
 }
 

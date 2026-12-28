@@ -114,9 +114,9 @@ impl Tournament {
         ""
     }
 
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
         let open = match self.view {
-            View::Holdem => return self.holdem.show(ui, body, gap),
+            View::Holdem => return self.holdem.show(ui, body, gap, study),
             View::Exact => return self.exact.show(ui, body, gap, &mut self.view),
             View::Large => self
                 .large

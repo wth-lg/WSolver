@@ -136,7 +136,7 @@ impl Tools {
         }
         let body = body.with_min_y(strip.bottom() + gap);
         match self.active {
-            Tool::Tournament => self.tournament.show(ui, body, gap),
+            Tool::Tournament => self.tournament.show(ui, body, gap, study),
             Tool::Preflop => self.preflop.show(ui, body, gap),
             Tool::Shove => self.shove.show(ui, body, gap),
             Tool::Table => self.table.show(ui, body, gap),
