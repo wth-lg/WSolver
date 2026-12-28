@@ -1,14 +1,16 @@
-//! Chance-sampled linear CFR with one frozen profile per batch.
+//! Chance-sampled CFR with one frozen profile per batch.
 //! Each deal visits every action. The sampled law already includes chance.
 //! Use opponent reach in regret and this player's reach in the average.
 //! No equilibrium certificate follows from three-player self-play.
 
+mod rule;
 use super::{Coverage, Deal, Observation, Options, plan::*};
 use crate::table::{
     deals::sample::{MAX_BATCH, STREAM_END},
     streets::Tree,
 };
 use rayon::prelude::*;
+pub use rule::Rule;
 use std::{
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
@@ -33,6 +35,7 @@ pub struct Profile {
     pub(super) plan: Plan,
     pub(super) rows: Vec<Row>,
     options: Options,
+    rule: Rule,
     memory: usize,
 }
 
@@ -42,6 +45,9 @@ impl Profile {
     }
     pub fn options(&self) -> Options {
         self.options
+    }
+    pub fn rule(&self) -> Rule {
+        self.rule
     }
     pub fn proposals(&self) -> Range<u64> {
         let o = self.options;
@@ -78,7 +84,7 @@ impl Profile {
 #[derive(Default, Clone, Copy)]
 struct Ledger {
     regret: [f64; 3],
-    // For each action, the cumulative linearly weighted realization plan.
+    // For each action, the cumulative weighted realization plan.
     total: [f64; 3],
     accounted: f64,
     stamp: u32,
@@ -155,7 +161,15 @@ fn visit(plan: &Plan, rows: &[Row], deal: Deal, out: &mut [Delta]) {
 // mass rather than scanning every unobserved feature in every batch.
 // Predecessors are always settled first. A preflop predecessor drops
 // the flop code. A seat that has never acted has reach one each round.
-fn accrue(bs: &[Branch], b: Branch, id: usize, mix: [f64; 3], ledger: &mut [Ledger], t: u32) {
+fn accrue(
+    rule: Rule,
+    bs: &[Branch],
+    b: Branch,
+    id: usize,
+    mix: [f64; 3],
+    ledger: &mut [Ledger],
+    t: u32,
+) {
     let reach = match b.prior {
         Some((i, a)) => {
             let prev = bs[i];
@@ -164,7 +178,7 @@ fn accrue(bs: &[Branch], b: Branch, id: usize, mix: [f64; 3], ledger: &mut [Ledg
             debug_assert_eq!(parent.stamp, t);
             parent.total[a]
         }
-        None => f64::from(t) * f64::from(t + 1) * 0.5,
+        None => rule.mass(t),
     };
     let s = &mut ledger[id];
     for (total, p) in s.total.iter_mut().zip(mix) {
@@ -186,6 +200,14 @@ const STACK: usize = 512 * 1024;
 /// excluding the caller, runtime and allocator overhead. Cancellation returns
 /// Ok(None) and never publishes an incomplete profile.
 pub fn train(o: Options, cancel: &AtomicBool) -> Result<Option<Profile>, String> {
+    train_rule(Rule::Linear, o, cancel)
+}
+
+/// Compare an update rule on the same game, card stream and batch schedule
+/// as [train]. All actors update together after each batch, including for
+/// the clipped rules. Only the average strategy is returned. Changing the
+/// rule provides no guarantee of improved three-player play.
+pub fn train_rule(rule: Rule, o: Options, cancel: &AtomicBool) -> Result<Option<Profile>, String> {
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
@@ -203,7 +225,9 @@ pub fn train(o: Options, cancel: &AtomicBool) -> Result<Option<Profile>, String>
         return Err("Use at most 20000000 deals inside the proposal stream.".into());
     }
     let plan = Plan::new()?;
+    let prefix_len = rule.prefix_len(o.batches);
     let memory = 1024 * 1024
+        + prefix_len * size_of::<f64>()
         + o.threads * STACK
         + plan.rows * (size_of::<Ledger>() + size_of::<Row>() + size_of::<usize>())
         + o.batch_size * DECISIONS * size_of::<Delta>();
@@ -218,6 +242,7 @@ pub fn train(o: Options, cancel: &AtomicBool) -> Result<Option<Profile>, String>
         .stack_size(STACK)
         .build()
         .map_err(|e| e.to_string())?;
+    let prefix = rule::discounts(prefix_len);
     let mut rows = Vec::with_capacity(plan.rows);
     for b in &plan.branches {
         rows.resize(
@@ -257,14 +282,16 @@ pub fn train(o: Options, cancel: &AtomicBool) -> Result<Option<Profile>, String>
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let weight = f64::from(t) / o.batch_size as f64;
+        let weight = rule.weight(t) / o.batch_size as f64;
         // Proposal order is fixed, independent of which worker visited it.
         for deal in &batch {
             for (item, &b) in deal.iter().zip(&plan.branches) {
                 let id = item.row as usize;
                 let row = &mut rows[id];
                 if ledger[id].stamp != t {
-                    accrue(&plan.branches, b, id, row.mix, &mut ledger, t);
+                    let slot = &mut ledger[id];
+                    rule::discount(&mut slot.regret, &prefix, slot.stamp, t);
+                    accrue(rule, &plan.branches, b, id, row.mix, &mut ledger, t);
                     touched.push(id);
                 }
                 row.coverage.dealt += 1;
@@ -276,6 +303,11 @@ pub fn train(o: Options, cancel: &AtomicBool) -> Result<Option<Profile>, String>
             }
         }
         for id in touched.drain(..) {
+            if rule.clips() {
+                for r in &mut ledger[id].regret {
+                    *r = r.max(0.);
+                }
+            }
             rows[id].mix = normalize(ledger[id].regret, rows[id].len as usize);
         }
     }
@@ -287,7 +319,7 @@ pub fn train(o: Options, cancel: &AtomicBool) -> Result<Option<Profile>, String>
             let id = b.start + k;
             let row = &mut rows[id];
             if ledger[id].stamp != o.batches {
-                accrue(&plan.branches, b, id, row.mix, &mut ledger, o.batches);
+                accrue(rule, &plan.branches, b, id, row.mix, &mut ledger, o.batches);
             }
             row.mix = normalize(ledger[id].total, b.len);
         }
@@ -296,6 +328,7 @@ pub fn train(o: Options, cancel: &AtomicBool) -> Result<Option<Profile>, String>
         plan,
         rows,
         options: o,
+        rule,
         memory,
     }))
 }
