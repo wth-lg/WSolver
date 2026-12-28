@@ -6,9 +6,13 @@
 //! the flop grouping shares decisions on different physical boards. This
 //! is a deliberate approximation, even with symmetric starting ranges.
 
+mod plan;
+mod train;
+pub use super::sampled::{Coverage, Options};
 use super::{deals::sample::Sample, heads_up::class_index, streets::Street};
 use crate::equity::multiway::sample::Sampler;
 use chop_solver::cards::{Card, rank, suit};
+pub use train::{Profile, Row, train};
 
 /// Bump when the meaning or ordering of an observation changes.
 pub const FEATURE_VERSION: u8 = 1;
