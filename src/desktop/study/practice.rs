@@ -76,7 +76,7 @@ fn weighted<T>(items: impl Iterator<Item = (T, f64)> + Clone, fraction: f64) -> 
     last // Multiplication can round up to the end of the final interval.
 }
 
-fn on_target(study: &Study) -> bool {
+pub(super) fn on_target(study: &Study) -> bool {
     study.stopped == Stop::Target
         && study.gap <= f64::from(study.solved.tree().spot().target_exploitability)
 }
@@ -244,6 +244,9 @@ impl Practice {
                 }
                 _ => {}
             }
+            readout(ui, felt, "answered hand", || {
+                super::table::situation(&study.board, node, &hand.cards)
+            });
             answer.feedback(ui, controls);
             let next = rect(r.right() - 132., r.bottom() - 37., 132., 37.);
             let review = rect(controls.left(), next.top(), 170., next.height());
@@ -278,7 +281,19 @@ impl Practice {
                 self.advance(study, current);
                 ui.ctx().request_discard("Next practice hand");
             }
-        } else if let Some(choice) = choices(ui, controls, node, key, graded, deal.id) {
+        } else {
+            announce(ui, felt, ("question", deal.id), || {
+                let mut question = super::table::situation(&study.board, node, &hand.cards);
+                question.push_str(" What would you play?");
+                for (i, action) in node.actions.iter().enumerate() {
+                    let name = move_label(action, i).0;
+                    question.push_str(&format!(" {} for {name}.", i + 1));
+                }
+                question
+            });
+            let Some(choice) = choices(ui, controls, node, key, graded, deal.id) else {
+                return;
+            };
             let grade = Grade::new(hand, choice, graded);
             let answer = self
                 .history
@@ -309,6 +324,15 @@ impl Practice {
                 self.miss = None;
             }
         }
+    }
+}
+
+fn announce(ui: &Ui, r: Rect, key: impl AsIdSalt + Copy, text: impl Fn() -> String) {
+    readout(ui, r, key, text);
+    let id = ui.make_persistent_id(key);
+    if ui.ctx().has_accesskit_node(id) {
+        ui.ctx()
+            .accesskit_node_builder(id, |node| node.set_live(accesskit::Live::Polite));
     }
 }
 
