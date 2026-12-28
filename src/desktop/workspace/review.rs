@@ -1,6 +1,7 @@
 //! A confirmed handoff sends the public setup and a one-time card selection to Study.
 mod annotations;
 mod archive;
+mod fees;
 mod filter;
 mod grading;
 mod import;
@@ -55,6 +56,7 @@ pub struct Table {
     cursor: Cursor,
     grade: grading::Grader,
     preflop: Option<preflop::Panel>,
+    fees: Option<fees::Panel>,
     draft: Option<import::Draft>,
     editor: Option<annotations::Editor>,
     copies: Option<archive::Copies>,
@@ -75,6 +77,7 @@ impl Table {
             cursor: Cursor::default(),
             grade: grading::Grader::default(),
             preflop: None,
+            fees: None,
             draft: None,
             editor: None,
             copies: None,
@@ -93,6 +96,7 @@ impl Table {
         filter: filter::Filter,
     ) {
         self.preflop = None;
+        self.fees = None;
         self.source = source;
         self.text = text;
         self.queue.reset();
@@ -141,6 +145,13 @@ impl Table {
         bar: Rect,
         study_busy: bool,
     ) -> Option<Transfer> {
+        if let Some(panel) = &mut self.fees {
+            if panel.show(ui.ctx()) {
+                self.fees = None;
+                ui.ctx().request_discard("Return to the river decision");
+            }
+            return None;
+        }
         if let Some(panel) = &mut self.preflop {
             let (close, draft) = panel.show(ui.ctx(), study_busy);
             if close {
@@ -267,6 +278,14 @@ impl Table {
             &mut self.reveal,
         );
         let moved = next != self.cursor;
+        if !moved && self.cursor.street == Street::River as usize {
+            let entry = rect(center.left() + 82., center.top() + 102., 164., 27.);
+            self.fees = fees::entry(ui, entry, hand, self.cursor.action);
+            if self.fees.is_some() {
+                ui.ctx().request_discard("Compare the river call");
+                return None;
+            }
+        }
         if moved {
             self.queue.inspected = None;
             if next.street != self.cursor.street {

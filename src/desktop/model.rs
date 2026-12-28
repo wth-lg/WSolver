@@ -15,6 +15,7 @@ use wsolver::{
     Spot, Stop,
     navigation::{CompactSession, Method, Next, Solved, Tree},
     postflop::{
+        Progress,
         sharing::Mode,
         update::{Method as TrainingMethod, Predictive, Schedule},
     },
@@ -375,7 +376,35 @@ impl Setup {
     }
 
     pub fn solve(&self) -> Result<Study, String> {
-        self.study(None)
+        if self.limits.compact.is_some() {
+            self.run_compact(false, &AtomicBool::new(false), |_| {})
+        } else {
+            self.study(false, Tree::solve)
+        }
+    }
+
+    pub(super) fn run_compact(
+        &self,
+        guarded: bool,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<Study, String> {
+        let method = self
+            .limits
+            .compact
+            .ok_or("Choose Compact solver first.")?
+            .schedule();
+        let sharing = self.limits.sharing();
+        let mut study = self.study(false, |tree| {
+            if guarded {
+                tree.solve_compact_guarded(method, sharing, cancel, notify)
+            } else {
+                tree.solve_compact(method, sharing, cancel, notify)
+            }
+            .map_err(|error| compact_error(error, self.limits.max_memory_mb))
+        })?;
+        study.guarded = guarded;
+        Ok(study)
     }
 
     // Validate against the setup being saved, even when the selected line
@@ -401,29 +430,21 @@ impl Setup {
     }
 
     pub fn restore(&self, bytes: &[u8]) -> Result<Study, String> {
-        self.study(Some(bytes))
+        self.study(true, |tree| self.restore_report(tree, bytes))
     }
 
-    fn study(&self, snapshot: Option<&[u8]>) -> Result<Study, String> {
+    fn study(
+        &self,
+        reopened: bool,
+        solve: impl FnOnce(Tree) -> Result<Solved, String>,
+    ) -> Result<Study, String> {
         let tree = self.tree()?;
         let board = self.cards()?;
         let entry = tree
             .decision(&self.line)
             .map_err(|_| LINE_UNAVAILABLE)?
             .index;
-        let solved = match (snapshot, self.limits.compact) {
-            (Some(bytes), _) => self.restore_report(tree, bytes)?,
-            (None, None) => tree.solve()?,
-            (None, Some(compact)) => tree
-                .solve_compact(
-                    compact.schedule(),
-                    self.limits.sharing(),
-                    &AtomicBool::new(false),
-                    |_| {},
-                )
-                .map_err(|error| compact_error(error, self.limits.max_memory_mb))?,
-        };
-        Study::from_solved(solved, entry, board, snapshot.is_some())
+        Study::from_solved(solve(tree)?, entry, board, reopened)
     }
 }
 
@@ -452,6 +473,7 @@ impl Study {
             .collect::<Result<_, _>>()?;
         Ok(Study {
             reopened,
+            guarded: false,
             entry,
             board,
             decisions,
@@ -490,6 +512,7 @@ pub fn display_chips(value: f32) -> String {
 
 pub struct Study {
     pub reopened: bool,
+    pub(super) guarded: bool,
     pub entry: usize,
     pub solved: Arc<Solved>,
     pub board: Vec<Card>,
