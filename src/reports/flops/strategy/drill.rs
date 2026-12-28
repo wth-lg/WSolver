@@ -148,6 +148,8 @@ impl Set {
             set: self,
             report,
             boards,
+            included: [true; super::MAX_BOARDS],
+            reached_mass: report.reached_mass,
             paid,
         })
     }
@@ -157,6 +159,8 @@ pub struct Line<'a> {
     set: &'a Set,
     report: &'a Report,
     boards: &'a [Board],
+    included: [bool; super::MAX_BOARDS],
+    reached_mass: f64,
     paid: [f32; 2],
 }
 
@@ -189,6 +193,7 @@ pub struct Deal<'a> {
     pub question: Question<'a>,
     line: &'a Report,
     board: &'a Board,
+    board_share: f64,
     entry: &'a Entry,
     method: &'a Method,
 }
@@ -233,18 +238,41 @@ impl<'a> Deal<'a> {
             hand: &self.entry.hand,
             method: self.method,
             measurement: self.line.rows[self.board.index].measurement.as_ref()?,
-            board_share: self.board.mass / self.line.reached_mass,
+            board_share: self.board_share,
             board_index: self.board.index,
         })
     }
 }
 
 impl<'a> Line<'a> {
+    /// Narrow this view to matching physical flops. Each eligible board is
+    /// tested once. Hand shares within a board and the original set are unchanged.
+    pub fn retain_boards(
+        mut self,
+        keep: impl Fn(&super::Flop) -> bool,
+    ) -> Result<Self, Unavailable> {
+        for b in self.boards {
+            if self.included[b.index] {
+                self.included[b.index] = keep(&self.report.rows[b.index].flop);
+            }
+        }
+        let total = self.selected().map(|b| b.mass).sum();
+        if total == 0. {
+            return Err(Unavailable::NoCompleteBoards);
+        }
+        self.reached_mass = total;
+        Ok(self)
+    }
+
+    fn selected(&self) -> impl Iterator<Item = &'a Board> + Clone {
+        self.boards.iter().filter(|b| self.included[b.index])
+    }
+
     pub fn support(&self) -> Support {
         Support {
-            boards: self.boards.len(),
-            hands: self.boards.iter().map(|b| b.hands.len()).sum(),
-            reached_mass: self.report.reached_mass,
+            boards: self.selected().count(),
+            hands: self.selected().map(|b| b.hands.len()).sum(),
+            reached_mass: self.reached_mass,
         }
     }
 
@@ -254,8 +282,8 @@ impl<'a> Line<'a> {
     /// Exact cumulative boundaries belong to the following interval. A
     /// finite-resolution random source can miss very narrow intervals.
     pub fn deal(&self, board_unit: f64, hand_unit: f64) -> Result<Deal<'a>, Unavailable> {
-        let board = pick(self.boards, board_unit, |b| b.mass)?;
-        let entry = pick(&board.hands, hand_unit, |e| e.hand.probability)?;
+        let board = pick(self.selected(), board_unit, |b| b.mass)?;
+        let entry = pick(board.hands.iter(), hand_unit, |e| e.hand.probability)?;
         let run = &self.set.batch.runs[board.index];
         let player = self.report.player;
         let question = Question {
@@ -272,20 +300,24 @@ impl<'a> Line<'a> {
             question,
             line: self.report,
             board,
+            board_share: board.mass / self.reached_mass,
             entry,
             method: run.method.as_ref().expect("complete board has a method"),
         })
     }
 }
 
-fn pick<T>(items: &[T], unit: f64, mass: impl Fn(&T) -> f64) -> Result<&T, Unavailable> {
+fn pick<'a, T: 'a>(
+    mut items: impl Iterator<Item = &'a T> + Clone,
+    unit: f64,
+    mass: impl Fn(&T) -> f64,
+) -> Result<&'a T, Unavailable> {
     if !(0.0..1.).contains(&unit) {
         return Err(Unavailable::InvalidDraw);
     }
-    let total: f64 = items.iter().map(&mass).sum();
+    let total: f64 = items.clone().map(&mass).sum();
     let mut end = 0.;
     items
-        .iter()
         .find(|item| {
             end += mass(item);
             unit < end / total

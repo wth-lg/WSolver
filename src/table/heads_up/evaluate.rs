@@ -241,10 +241,12 @@ impl<'a> Prepared<'a> {
 }
 
 mod chart;
+mod flop;
 mod train;
 mod walk;
 
 pub use chart::{ActionValue, Chart, Reach, ReachedClass};
+pub use flop::{Flop, FlopRange};
 pub use train::{Options, Report};
 
 #[test]
