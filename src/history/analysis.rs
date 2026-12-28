@@ -25,7 +25,7 @@ pub struct Request {
     pub assumptions: Assumptions,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assumptions {
     pub oop_range: String,
