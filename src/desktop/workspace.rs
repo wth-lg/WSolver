@@ -42,6 +42,7 @@ pub struct Workspace {
     find_key: Option<Key>,
     find_opener: Option<Id>,
     shelf: Shelf,
+    cash: library::cash::Book,
     solutions: Option<solutions::View>,
     flops: Option<flops::Browser>,
     browsing: bool,
@@ -65,12 +66,7 @@ impl eframe::App for Desk {
         }
         if let Some(view) = &mut self.workspace.solutions {
             if let Some((setup, study)) = view.poll(ui) {
-                self.release_live();
-                self.parents.clear();
-                self.setup = setup;
-                self.state = State::Ready(Box::new(Session::new(study, None)));
-                self.workspace.solutions = None;
-                self.workspace.page = Page::Study;
+                self.reopen(setup, study);
             } else if self.workspace.page == Page::Library && view.practice_study().is_some() {
                 // Only a successful, explicitly requested load replaces the paused set.
                 self.workspace.paused = None;
@@ -189,8 +185,21 @@ impl eframe::App for Desk {
                         .show(ui, body, gap, &self.setup, busy || self.report.is_some())
                         .map(|setup| (setup, None));
                 } else {
-                    open = library::show(ui, body, &mut self.workspace.shelf, busy)
-                        .map(|(setup, lesson)| (setup, lesson.map(Focus::Lesson)));
+                    open = library::show(
+                        ui,
+                        body,
+                        &mut self.workspace.shelf,
+                        &mut self.workspace.cash,
+                        busy,
+                    )
+                    .map(|(setup, lesson)| (setup, lesson.map(Focus::Lesson)));
+                    let blocked = busy || self.report.is_some() || self.retiring.is_some();
+                    if let Some((setup, study)) =
+                        self.workspace.cash.show(ui, blocked, self.live.is_some())
+                    {
+                        self.reopen(setup, study);
+                        ui.ctx().request_discard("Show the ready cash study");
+                    }
                 }
             }
         }
@@ -221,6 +230,17 @@ impl eframe::App for Desk {
     }
 }
 
+impl Desk {
+    fn reopen(&mut self, setup: super::Setup, study: super::model::Study) {
+        self.release_live();
+        self.parents.clear();
+        self.setup = setup;
+        self.state = State::Ready(Box::new(Session::new(study, None)));
+        self.workspace.solutions = None;
+        self.workspace.page = Page::Study;
+    }
+}
+
 fn playable(state: &State) -> bool {
     matches!(state, State::Ready(s) if !s.current().hands.is_empty())
 }
@@ -234,6 +254,7 @@ impl Workspace {
             self.paused = Some(drill);
         }
         self.page = page;
+        self.cash = Default::default();
         self.solutions = None;
         if page == Page::Library {
             self.shelf.refresh();
