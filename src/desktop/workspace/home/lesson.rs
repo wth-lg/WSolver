@@ -39,71 +39,73 @@ pub(super) fn show(
     r: Rect,
     busy: bool,
     launch: Option<Topic>,
+    primary: bool,
 ) -> Option<&'static library::Lesson> {
     let p = ui.painter();
-    p.rect_filled(r, 18, rgb(19, 38, 46));
-    outline(ui, r, 18, rgb(39, 77, 81));
+    p.rect_filled(r, 18, rgb(18, 35, 44));
+    outline(ui, r, 18, rgb(40, 78, 84));
     let pad = (r.width() * 0.04).min(36.);
     let x = r.left() + pad;
-    let tabs = rect(x + 144., r.top() + 18., r.width() - 2. * pad - 144., 40.);
-    heading(ui, pos2(x, tabs.center().y), "Lesson preview", 17., TEXT);
+    let tabs = rect(x + 142., r.top() + 18., r.width() - 2. * pad - 142., 40.);
+    heading(ui, pos2(x, tabs.center().y), "Guided lessons", 17., TEXT);
     if let Some(topic) = launch {
         ui.data_mut(|d| d.insert_temp(ui.make_persistent_id("home lesson"), topic));
     }
-    readout(ui, rect(x, tabs.top(), 144., 40.), "preview title", || {
-        "Lesson preview".into()
+    readout(ui, rect(x, tabs.top(), 140., 40.), "preview title", || {
+        "Guided lessons".into()
     });
     let topic = select(ui, tabs);
     let area = r
-        .with_min_y(tabs.bottom() + 8.)
-        .with_max_y(r.bottom() - 16.);
+        .with_min_y(tabs.bottom() + 12.)
+        .with_max_y(r.bottom() - 20.);
     let art = area
-        .with_min_x(r.center().x + 4.)
-        .with_max_x(r.right() - 14.);
+        .with_min_x(r.center().x - 6.)
+        .with_max_x(r.right() - 18.);
     table::draw(ui, art, topic.table());
 
     let (step, hand) = match topic {
         Topic::River => (
-            "RIVER   ·   3 steps",
+            "RIVER    /    3 STEPS",
             "You hold two queens. Calling costs 10 big blinds (bb). The pot holds 20 bb including the bet.",
         ),
         Topic::Turn => (
-            "TURN   ·   1 question",
-            "You hold nine-seven. Your opponent bets their last 6 big blinds (bb) with a pair of kings.",
+            "TURN    /    1 QUESTION",
+            "You hold nine-seven. Your opponent has a pair of kings and bets their last 6 big blinds (bb).",
         ),
         Topic::Flop => (
-            "FLOP   ·   1 question",
-            "You hold queen-jack of hearts. Your opponent bets their last 12 big blinds (bb) with three nines.",
+            "FLOP    /    1 QUESTION",
+            "You hold queen-jack of hearts. Your opponent has three nines and bets their last 12 big blinds (bb).",
         ),
     };
-    let width = art.left() - x - 12.;
-    let scale = (area.height() / 320.).clamp(0.88, 1.14).min(width / 312.);
-    let title = p.layout(topic.question().into(), bold(28. * scale), TEXT, width);
-    let copy = p.layout(hand.into(), FontId::proportional(17. * scale), TEXT, width);
-    let height = (area.height() - 32.).min(302.);
-    let gap = (height - 18. - title.size().y - copy.size().y - 44.) / 3.1;
+    let width = art.left() - x - 10.;
+    let wide = width >= 330. && area.height() >= 320.;
+    let title = p.layout(
+        topic.question().into(),
+        bold(if wide { 32. } else { 27. }),
+        TEXT,
+        width,
+    );
+    let body = rgb(198, 215, 222);
+    let copy = p.layout(
+        hand.into(),
+        FontId::proportional(if wide { 18. } else { 16. }),
+        body,
+        width,
+    );
+    let height = area.height().min(328.) - 14.;
+    let space = (height - 18. - title.size().y - copy.size().y - 46.) / 3.;
     let y = area.center().y - height * 0.5;
     heading(ui, pos2(x, y + 9.), step, 14., MINT);
-    let top = y + 18. + gap;
-    p.galley(pos2(x, top + title.size().y + gap * 0.7), copy, TEXT);
+    let top = y + 18. + space * 0.95;
+    p.galley(pos2(x, top + title.size().y + space * 0.85), copy, body);
     p.galley(pos2(x, top), title, TEXT);
     readout(
         ui,
-        area.with_max_x(x + width).with_max_y(y + height - 44.),
+        rect(x, y, width, height - 46.),
         "preview prompt",
         || format!("{step}. {} {hand}", topic.question()),
     );
-    if topic == Topic::River {
-        readout(ui, art, "preview cards", || {
-            let (board, hand) = library::first::cards();
-            format!(
-                "Opponent has two face-down cards. The board shows {}. You hold {}. 10 big blinds to call.",
-                card_names(board),
-                card_names(&hand)
-            )
-        });
-    }
-    let start = start_button(ui, rect(x, y + height - 44., 170., 44.)) || launch.is_some();
+    let start = start_button(ui, rect(x, y + height - 46., 190., 46.), primary) || launch.is_some();
     let solve = match topic {
         Topic::River => library::first::walkthrough(ui, start, busy, "Start lesson"),
         Topic::Turn | Topic::Flop => quiz(ui, topic, start, busy),
@@ -125,45 +127,30 @@ fn select(ui: &Ui, tabs: Rect) -> Topic {
             w,
             34.,
         );
-        let b = hit(ui, bounds, name);
-        if b.clicked() && selected != topic {
+        if option(ui, bounds, name, selected == topic) {
             selected = topic;
             ui.data_mut(|d| d.insert_temp(id, topic));
             ui.ctx().request_discard("Change lesson");
         }
-        let active = selected == topic;
-        b.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, active, name));
-        if active || b.hovered() {
-            p.rect_filled(bounds, 8, if active { rgb(33, 87, 85) } else { PANEL });
-        }
-        if b.has_focus() {
-            outline(ui, bounds, 8, TEXT);
-        }
-        p.text(
-            bounds.center(),
-            Align2::CENTER_CENTER,
-            name,
-            bold(15.),
-            if active { MINT } else { TEXT },
-        );
     }
     selected
 }
 
-fn start_button(ui: &Ui, cta: Rect) -> bool {
+fn start_button(ui: &Ui, cta: Rect, primary: bool) -> bool {
     let p = ui.painter();
-    let action = control(ui, cta, "Start lesson", true);
+    let action = control(ui, cta, "Start lesson", primary);
+    let ink = if primary { INK } else { TEXT };
     heading(
         ui,
         cta.left_center() + vec2(20., 0.),
         "Start lesson",
         16.,
-        INK,
+        ink,
     );
     p.arrow(
         cta.right_center() - vec2(40., 0.),
         vec2(19., 0.),
-        Stroke::new(2., INK),
+        Stroke::new(2., ink),
     );
     action
 }
