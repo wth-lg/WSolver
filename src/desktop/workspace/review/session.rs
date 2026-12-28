@@ -83,6 +83,7 @@ enum Preview {
 pub(super) struct Queue {
     pub open: bool,
     restored: bool,
+    confirming_reset: bool,
     // Two sample requests target the same choice with different ranges.
     pub inspected: Option<usize>,
     requests: Vec<Request>,
@@ -101,6 +102,7 @@ pub(super) struct Queue {
 impl Queue {
     pub fn accepts_drop(&self) -> bool {
         self.open
+            && !self.confirming_reset
             && self.retry.is_none()
             && self.preview.is_none()
             && self.patterns.is_none()
@@ -366,7 +368,9 @@ impl Table {
             q.inspected = item;
             q.open = false;
         } else if modal.should_close() && !q.busy() {
-            if let Some(preview) = &mut q.preview {
+            if std::mem::take(&mut q.confirming_reset) {
+                ui.ctx().request_discard("Keep the session");
+            } else if let Some(preview) = &mut q.preview {
                 let nested = match preview {
                     Preview::Matches(m) => m.back(),
                     Preview::Hand(_) => false,

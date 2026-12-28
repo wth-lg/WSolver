@@ -29,6 +29,10 @@ impl Queue {
         filter: &filter::Filter,
         (index, cursor): (usize, Cursor),
     ) -> Option<Jump> {
+        if self.confirming_reset {
+            self.confirm_reset(ui);
+            return None;
+        }
         let (_, r) = ui.allocate_space(vec2(800., 540.));
         if let (Some(drill), Some(report)) = (&mut self.retry, &self.report) {
             if drill.show(ui, r, report, records) {
@@ -329,6 +333,45 @@ impl Queue {
         (inspect, remove)
     }
 
+    fn confirm_reset(&mut self, ui: &mut Ui) {
+        let (_, r) = ui.allocate_space(vec2(474., 166.));
+        let p = r.min;
+        let count = self.requests.len();
+        let title = if count == 1 {
+            "Clear this question?".to_owned()
+        } else {
+            format!("Clear all {count} questions?")
+        };
+        let detail = if self.report.is_some() {
+            "This clears your queue and its report. Your hand list, notes and saved copies are unchanged."
+        } else {
+            "You’ll lose the queued questions and their ranges. Your hand list, notes and saved copies are unchanged."
+        };
+        readout(ui, r.with_max_y(p.y + 111.), "Reset scope", || {
+            format!("{title} {detail}")
+        });
+        heading(ui, p + vec2(0., 14.), title, 22., TEXT);
+        paragraph(ui, r.with_min_y(p.y + 47.), detail, TEXT);
+        if let Some(id) = self.focus.take() {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let y = r.bottom() - 38.;
+        if button(ui, rect(p.x, y, 141., 38.), "Keep queue", None) && !repeating(ui) {
+            self.confirming_reset = false;
+            ui.ctx().request_discard("Return to the session");
+        } else if button(
+            ui,
+            rect(r.right() - 148., y, 148., 38.),
+            "Clear queue",
+            Some(CORAL),
+        ) && !repeating(ui)
+        {
+            self.reset();
+            self.open = true;
+            ui.ctx().request_discard("Show an empty session");
+        }
+    }
+
     fn footer(&mut self, ui: &Ui, r: Rect, records: &Arc<[Record]>, busy: bool) {
         let p = r.min;
         let y = r.bottom() - 79.;
@@ -357,8 +400,10 @@ impl Queue {
             None,
         ) && !repeating(ui)
         {
-            self.reset();
-            self.open = true;
+            self.confirming_reset = true;
+            self.focus = Some(ui.make_persistent_id("Keep queue"));
+            ui.ctx()
+                .request_discard("Confirm before clearing a session");
         } else if busy || self.busy() {
             right(
                 ui,
