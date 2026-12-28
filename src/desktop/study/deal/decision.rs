@@ -26,6 +26,7 @@ pub(super) struct View {
     input: String,
     selected: Option<Card>,
     column: usize,
+    open_error: Option<String>,
     pub(super) report: Option<State<Report>>,
 }
 
@@ -50,8 +51,31 @@ impl View {
             input: String::new(),
             selected,
             column: 0,
+            open_error: None,
             report: None,
         }
+    }
+
+    pub(super) fn open(
+        &mut self,
+        setup: &Setup,
+        study: &Study,
+        card: Card,
+    ) -> Option<(Setup, Option<Focus>)> {
+        let State::Ready(data) = self.report.as_ref()? else {
+            return None;
+        };
+        let mut child = setup
+            .next_street(study, &data.parent_line, card)
+            .inspect_err(|e| self.open_error = Some(e.clone()))
+            .ok()?;
+        child.line.clone_from(&data.line);
+        let focus = Focus::Decision {
+            card,
+            player: data.player,
+            hand: data.hand,
+        };
+        Some((child, Some(focus)))
     }
 
     pub(super) fn show(
@@ -123,22 +147,22 @@ impl View {
                 State::Failed(msg) => paragraph(ui, r.with_min_y(p.y + 110.), msg, CORAL),
                 State::Ready(data) => {
                     let path = path_label(&self.steps);
-                    results::show(ui, p, &path, data, &mut self.selected, &mut self.column);
-                    if met
-                        && let Some(c) = self.selected
-                        && button(
-                            ui,
-                            rect(r.right() - 145., back.top(), 145., 38.),
-                            &format!("Choose {}", card_name(c)),
-                            Some(MINT),
-                        )
-                    {
-                        return Some(Action::Deck(Some(c)));
+                    if let Some(action) = results::show(
+                        ui,
+                        p,
+                        &path,
+                        data,
+                        &mut self.selected,
+                        &mut self.column,
+                        &mut self.open_error,
+                    ) {
+                        return Some(action);
                     }
                 }
             }
             if button(ui, back, "Edit decision", None) {
                 self.report = None;
+                self.open_error = None;
                 ui.ctx().request_discard("Edit decision");
             }
             return None;
