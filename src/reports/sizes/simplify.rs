@@ -34,7 +34,7 @@ pub enum Suggestion {
     /// Row index of a minimum-size menu within tolerance. Among qualifying
     /// menus of that size, prefer the smallest upper loss, then the first row.
     Smaller(usize),
-    /// Every strict subset exceeds tolerance, or no opening can be removed.
+    /// Every strict subset exceeds tolerance, or no action can be removed.
     KeepOriginal,
     /// A smaller menu could still qualify, or the measurements disagree.
     Inconclusive,
@@ -57,32 +57,40 @@ pub struct Simplification<M = Schedule> {
     pub suggestion: Suggestion,
 }
 
-fn assess(rows: &mut [Reduction], limit: f64, margin: f64) -> Suggestion {
-    let Ok(wide) = rows[0].result else {
+pub(super) fn assess<'a>(
+    mut rows: impl Iterator<Item = (usize, Option<Measurement>, &'a mut Option<Loss>)>,
+    limit: f64,
+    margin: f64,
+) -> Suggestion {
+    let Some((size, Some(wide), loss)) = rows.next() else {
         return Suggestion::Partial;
     };
-    rows[0].loss_bb = Some(Loss {
+    *loss = Some(Loss {
         lower: 0.,
         upper: 0.,
     });
     let mut partial = wide.stopped != Stop::Target;
     // Rank by number of actions, worst estimated loss, then stable row index.
-    let mut best = (rows[0].choices.len(), 0., 0);
-    for (i, row) in rows.iter_mut().enumerate().skip(1) {
-        let Ok(m) = row.result else {
+    let mut best = (size, 0., 0);
+    let mut possible = size;
+    let mut inconsistent = false;
+    for (i, (count, measured, loss)) in rows.enumerate() {
+        let Some(m) = measured else {
             partial = true;
             continue;
         };
         partial |= m.stopped != Stop::Target;
         let upper = wide.upper - m.lower + margin;
         if upper < 0. {
+            inconsistent = true;
             continue;
         }
-        row.loss_bb = Some(Loss {
-            lower: (wide.lower - m.upper - margin).max(0.),
-            upper,
-        });
-        let rank = (row.choices.len(), upper, i);
+        let lower = (wide.lower - m.upper - margin).max(0.);
+        *loss = Some(Loss { lower, upper });
+        if lower <= limit {
+            possible = possible.min(count);
+        }
+        let rank = (count, upper, i + 1);
         if upper <= limit && rank < best {
             best = rank;
         }
@@ -90,10 +98,7 @@ fn assess(rows: &mut [Reduction], limit: f64, margin: f64) -> Suggestion {
     let (size, _, index) = best;
     if partial {
         Suggestion::Partial
-    } else if rows.iter().any(|r| {
-        r.loss_bb
-            .is_none_or(|loss| r.choices.len() < size && loss.lower <= limit)
-    }) {
+    } else if inconsistent || possible < size {
         Suggestion::Inconclusive
     } else if index == 0 {
         Suggestion::KeepOriginal
@@ -208,7 +213,17 @@ pub fn simplify<M: Copy + Into<Method>>(
         });
     }
     let margin_bb = tolerance(template);
-    let suggestion = assess(&mut rows, max_loss_bb, margin_bb);
+    let suggestion = assess(
+        rows.iter_mut().map(|r| {
+            (
+                r.choices.len(),
+                r.result.as_ref().ok().copied(),
+                &mut r.loss_bb,
+            )
+        }),
+        max_loss_bb,
+        margin_bb,
+    );
     Ok(Simplification {
         seat,
         options,
