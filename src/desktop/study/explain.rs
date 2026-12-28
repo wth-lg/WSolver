@@ -2,6 +2,7 @@
 mod check;
 mod comparison;
 mod odds;
+mod response;
 use super::*;
 use odds::Odds;
 use std::{
@@ -22,15 +23,18 @@ pub(super) struct Explanation {
     primary: EquityJob,
     comparison: Option<comparison::View>,
     check: Option<check::View>,
+    response: Option<Job<response::Report>>,
 }
 
-struct EquityJob {
+type EquityJob = Job<Odds>;
+
+struct Job<T> {
     cancel: Arc<AtomicBool>,
-    rx: Receiver<Result<Odds, String>>,
-    answer: Option<Result<Odds, String>>,
+    rx: Receiver<Result<T, String>>,
+    answer: Option<Result<T, String>>,
 }
 
-impl Drop for EquityJob {
+impl<T> Drop for Job<T> {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -41,15 +45,26 @@ impl EquityJob {
         let solved = study.solved.clone();
         let board = study.board.clone();
         let cards = study.decisions[index].hands[selected].cards;
+        Self::launch(ctx, move |stop| {
+            odds::calculate(&solved, index, &board, cards, || {
+                stop.load(Ordering::Relaxed)
+            })
+        })
+    }
+}
+
+impl<T: Send + 'static> Job<T> {
+    fn launch(
+        ctx: &Context,
+        run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+    ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         // Dropping the sender also reports thread startup failure to the view.
         let _ = thread::Builder::new().spawn(move || {
-            let answer = odds::calculate(&solved, index, &board, cards, || {
-                stop.load(Ordering::Relaxed)
-            });
+            let answer = run(&stop);
             if tx.send(answer).is_ok() {
                 ctx.request_repaint();
             }
@@ -65,9 +80,9 @@ impl EquityJob {
         if self.answer.is_none() {
             self.answer = match self.rx.try_recv() {
                 Ok(v) => Some(v),
-                Err(TryRecvError::Disconnected) => Some(Err(
-                    "Could not calculate equity. Close and try again.".into(),
-                )),
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err("Calculation unavailable. Close and try again.".into()))
+                }
                 Err(TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
                     None
@@ -86,6 +101,7 @@ impl Session {
                 primary: EquityJob::start(ui.ctx(), &self.study, self.node, self.selected),
                 comparison: None,
                 check: None,
+                response: None,
             });
         }
         let Some(view) = &mut self.explanation else {
@@ -103,6 +119,9 @@ impl Session {
             .backdrop_color(Color32::from_black_alpha(190))
             .show(ui.ctx(), |ui| {
                 let (_, r) = ui.allocate_space(vec2(846., 578.));
+                if let Some(job) = &mut view.response {
+                    return job.show(ui, r, &self.study, node, hand);
+                }
                 if let Some(check) = &mut view.check {
                     return check.show(
                         ui,
@@ -173,9 +192,31 @@ impl Session {
                 for (i, c) in self.study.board.iter().enumerate() {
                     card(ui, rect(p.x + 458. + 53. * i as f32, p.y, 46., 66.), *c);
                 }
+                let river = self.study.board.len() == 5;
+                let tools = p.x + 728.;
+                if river
+                    && check::control(
+                        ui,
+                        rect(tools, p.y - 1., 118., 31.),
+                        "Best response",
+                        Some(MINT),
+                    )
+                {
+                    let solved = self.study.solved.clone();
+                    let index = self.node;
+                    let cards = hand.cards;
+                    view.response = Some(Job::launch(ui.ctx(), move |stop| {
+                        response::calculate(&solved, index, cards, stop)
+                    }));
+                    ui.ctx().request_discard("Open river response");
+                }
                 if check::control(
                     ui,
-                    rect(p.x + 728., p.y + 14., 118., 38.),
+                    if river {
+                        rect(tools, p.y + 36., 118., 31.)
+                    } else {
+                        rect(tools, p.y + 14., 118., 38.)
+                    },
                     "Check method",
                     Some(GOLD),
                 ) {
@@ -198,7 +239,9 @@ impl Session {
                 false
             });
         if modal.inner || modal.should_close() {
-            if let Some(check) = &view.check {
+            if view.response.is_some() {
+                view.response = None;
+            } else if let Some(check) = &view.check {
                 if check.cancel() {
                     return;
                 }
