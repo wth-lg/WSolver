@@ -1,11 +1,12 @@
 use super::{
     super::report::{cards, decimal, pct},
     Solved, Spot,
+    comparison::{COMPARE, Comparison},
     play::{PLAY, Play},
     practice::Practice,
 };
 use crate::desktop::paint::*;
-use chop_solver::cards::{Card, card_name, rank, suit};
+use chop_solver::cards::{Card, card_name, parse_card, rank, suit};
 use eframe::egui::*;
 use wsolver::{
     equity::omaha::postflop::{
@@ -44,6 +45,7 @@ impl Values for PrizeHand<'_> {
 enum Drill {
     Decision(Box<Practice>),
     Hand(Box<Play>),
+    Calls(Box<Comparison>),
 }
 
 #[derive(Default)]
@@ -104,7 +106,39 @@ pub(super) fn move_name<N>(action: Action, seat: usize, pos: &Position<'_, N>) -
     name
 }
 
+fn action_header(r: Rect) -> (f32, f32, f32) {
+    let extra = (r.height() - 364.).clamp(0., 155.);
+    let height = 78. + extra * 0.18;
+    (r.top() + height + 96. + extra * 0.14, height, extra)
+}
+
 impl View {
+    pub fn aces(ui: &Ui, game: &Explorer) -> Self {
+        let line = vec![Step::Play(0, Action::Check), Step::Play(1, Action::Bet(50))];
+        let mut view = Self {
+            line,
+            ..Default::default()
+        };
+        if let Ok(pos) = game.replay(&view.line)
+            && let Next::Act { hands, .. } = &pos.next
+        {
+            let ace = parse_card("As").expect("valid lesson card");
+            view.selected = hands
+                .iter()
+                .position(|h| h.combo.cards.contains(&ace))
+                .unwrap_or(0);
+            view.compare(ui, game, &pos);
+        }
+        view
+    }
+
+    fn compare(&mut self, ui: &Ui, game: &Explorer, pos: &Position<'_>) {
+        if let Some(compare) = Comparison::start(ui, game, &self.line, pos, self.selected) {
+            self.drill = Some(Drill::Calls(compare));
+            ui.ctx().request_discard("Compare Omaha river calls");
+        }
+    }
+
     // Replace both explorer panes, including the ranges in the accessibility tree.
     pub fn show_drill(
         &mut self,
@@ -120,6 +154,10 @@ impl View {
                 LAUNCH,
             ),
             Some(Drill::Hand(d)) => (d.show(ui, body, gap, game, source, &self.line), PLAY),
+            Some(Drill::Calls(c)) => (
+                c.show(ui, body, gap, &game.chips, &self.line, source),
+                COMPARE,
+            ),
             None => return false,
         };
         if !open {
@@ -177,6 +215,18 @@ impl View {
                                     &self.line,
                                 ))));
                                 ui.ctx().request_discard("Play one Omaha hand");
+                                return None;
+                            }
+                            if Comparison::available(&pos, self.selected)
+                                && button(
+                                    ui,
+                                    rect(r.left() + 150., action_header(r).0 - 14., 130., 28.),
+                                    COMPARE,
+                                    Some(BLUE),
+                                )
+                                && !super::practice::repeated(ui)
+                            {
+                                self.compare(ui, game, &pos);
                                 return None;
                             }
                             b.on_hover_text(
@@ -414,8 +464,7 @@ impl View {
             label(ui, pos2(x, y + 50.), guide, 14., MUTED);
             0
         };
-        let extra = (r.height() - 364.).clamp(0., 155.);
-        let height = 78. + extra * 0.18;
+        let (header, height, extra) = action_header(r);
         let columns = hands.len().min(4) as f32;
         let panel_width = (width + 10.) / columns - 10.;
         for (i, h) in hands.iter().enumerate().skip(first).take(4) {
@@ -490,7 +539,7 @@ impl View {
             right(ui, at + vec2(0., 11.), "of range", 13., MUTED);
         }
         let hand = &hands[self.selected];
-        let y = y + height + 96. + extra * 0.14;
+        let y = header;
         let hand_x = x + width * 0.60;
         let mix = x + width * 0.78;
         label(ui, pos2(x, y), "Play  ·  number keys", 14., MUTED);

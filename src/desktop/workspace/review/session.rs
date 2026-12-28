@@ -242,7 +242,9 @@ impl Table {
         if self.draft.is_some() {
             return;
         }
-        let b = rect(bar.right() - 402., bar.center().y - 18., 116., 36.);
+        let b = bar
+            .with_min_x(bar.right() - 192.)
+            .with_max_x(bar.right() - 116.);
         let q = &mut self.queue;
         if button(ui, b, "Session", q.report.is_some().then_some(MINT)) {
             q.open = true;
