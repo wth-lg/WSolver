@@ -43,9 +43,17 @@ pub struct Cost {
 /// Immutable terminal prices for a specific table and pot-limit tree.
 #[derive(Debug)]
 pub struct Cache<'a> {
-    table: &'a Table,
     tree: &'a Tree,
-    cost: Cost,
+    data: Prices<'a>,
+}
+
+// OOP net ticks identify both stacks. None denotes a fold.
+pub(super) type Key = (i64, u32, Option<Ordering>);
+
+#[derive(Debug)]
+pub(super) struct Prices<'a> {
+    pub table: &'a Table,
+    pub cost: Cost,
     offsets: Vec<[u32; 3]>,
     prices: Vec<Seat>,
 }
@@ -54,21 +62,27 @@ impl Cache<'_> {
     // Move the existing arrays into a replay that owns this exact tree.
     // Each offset points to OOP followed by IP and any idle seats.
     pub(crate) fn into_parts(self) -> (Vec<[u32; 3]>, Vec<Seat>) {
-        (self.offsets, self.prices)
+        (self.data.offsets, self.data.prices)
     }
 
     pub fn cost(&self) -> Cost {
-        self.cost
+        self.data.cost
     }
 
     /// Check identity once before using indices from a prepared game.
     pub fn matches(&self, table: &Table, tree: &Tree) -> bool {
-        ptr::eq(self.table, table) && ptr::eq(self.tree, tree)
+        ptr::eq(self.data.table, table) && ptr::eq(self.tree, tree)
     }
 
     /// Constant-time lookup in the bound tree by node index and OOP's
     /// strength relative to IP. Folds ignore strength. Decisions and unknown
     /// indices return None.
+    pub fn get(&self, index: usize, oop_vs_ip: Ordering) -> Option<&[Seat]> {
+        self.data.get(index, oop_vs_ip)
+    }
+}
+
+impl Prices<'_> {
     pub fn get(&self, index: usize, oop_vs_ip: Ordering) -> Option<&[Seat]> {
         let offset = self.offsets.get(index)?[slot(oop_vs_ip)];
         if offset == u32::MAX {
@@ -113,24 +127,55 @@ impl Table {
             return Ok(None);
         }
 
-        type Key = (i64, u32, Option<Ordering>);
         let nodes = tree.node_count();
-        let n = self.behind.len();
         let settlements: usize = (0..nodes)
             .map(|i| outcomes(tree.node(i).unwrap().kind()).len())
             .sum();
+        let data = self.prices(
+            nodes,
+            settlements,
+            size_of::<Cache>(),
+            limits,
+            cancel,
+            |keys| {
+                for i in 0..nodes {
+                    if stopped() {
+                        return Ok(false);
+                    }
+                    let node = tree.node(i).unwrap();
+                    for &order in outcomes(node.kind()) {
+                        let net = node.net(order.unwrap_or(Ordering::Equal))?;
+                        keys.push((net[0], i as u32, order));
+                    }
+                }
+                Ok(true)
+            },
+        )?;
+        Ok(data.map(|data| Cache { tree, data }))
+    }
+
+    pub(super) fn prices(
+        &self,
+        nodes: usize,
+        settlements: usize,
+        cache_bytes: usize,
+        limits: Limits,
+        cancel: &AtomicBool,
+        collect: impl FnOnce(&mut Vec<Key>) -> Result<bool, String>,
+    ) -> Result<Option<Prices<'_>>, String> {
+        let n = self.behind.len();
+        let stopped = || cancel.load(Relaxed);
         if stopped() {
             return Ok(None);
         }
-        // Tree has at most 2^18 nodes and each has at most three outcomes.
+        // Both adapters allow at most 2^18 nodes and each has at most three outcomes.
         // Even ten seats per outcome fit in a u32 offset and 32-bit byte count.
         let budget = |distinct: usize| -> Result<Cost, String> {
             let work = 2 * nodes as u64
                 + settlements as u64 * (u64::from(settlements.next_power_of_two().ilog2()) + 2)
                 + (distinct * n) as u64 * (1 << n);
-            let retained_bytes = size_of::<Cache>()
-                + nodes * size_of::<[u32; 3]>()
-                + distinct * n * size_of::<Seat>();
+            let retained_bytes =
+                cache_bytes + nodes * size_of::<[u32; 3]>() + distinct * n * size_of::<Seat>();
             let total_bytes = retained_bytes + settlements * size_of::<Key>() + (16 << 10);
             if work > limits.max_work.min(Limits::default().max_work) {
                 return Err(format!(
@@ -152,16 +197,10 @@ impl Table {
         };
         budget(1)?;
         let mut keys = Vec::<Key>::with_capacity(settlements);
-        for i in 0..nodes {
-            if stopped() {
-                return Ok(None);
-            }
-            let node = tree.node(i).unwrap();
-            for &order in outcomes(node.kind()) {
-                let net = node.net(order.unwrap_or(Ordering::Equal))?;
-                keys.push((net[0], i as u32, order));
-            }
+        if !collect(&mut keys)? || stopped() {
+            return Ok(None);
         }
+        debug_assert_eq!(keys.len(), settlements);
         // The net pair sums to the fixed pot. OOP's ticks identify both stacks.
         keys.sort_unstable_by_key(|k| k.0);
         if stopped() {
@@ -186,9 +225,8 @@ impl Table {
                 }
             }
         }
-        Ok((!stopped()).then_some(Cache {
+        Ok((!stopped()).then_some(Prices {
             table: self,
-            tree,
             cost,
             offsets,
             prices,
