@@ -1,9 +1,10 @@
-//! Only navigation targets. Steps inside a page belong in the description.
-use super::{Page, Tool};
+//! Built-in destinations only. Opening a task never starts a solve.
+use super::{Page, Tool, home::Topic};
 
 #[derive(Clone, Copy)]
 pub(super) enum Destination {
     Tab(Page),
+    Lesson(Topic),
     Flops,
     Saved,
     Calculator(Tool),
@@ -13,6 +14,7 @@ impl Destination {
     pub(super) fn page(self) -> Page {
         match self {
             Self::Tab(page) => page,
+            Self::Lesson(_) => Page::Home,
             Self::Flops | Self::Saved => Page::Library,
             Self::Calculator(_) => Page::Tools,
         }
@@ -40,15 +42,15 @@ const fn task(
     }
 }
 
-use Destination::{Calculator, Flops, Saved, Tab};
+use Destination::{Calculator, Flops, Lesson, Saved, Tab};
 
 // The first few entries double as starting points for a new player.
 pub(super) const TASKS: &[Task] = &[
     task(
-        Tab(Page::Home),
-        "Catch a bluff",
-        "Choose Start lesson to learn when a call breaks even.",
-        "call calling price pot odds bluffing catcher queens lesson beginner",
+        Lesson(Topic::River),
+        Topic::River.lesson().title,
+        "Play the river with two queens and learn when a call breaks even.",
+        "call calling price pot odds bluffing catcher queens lesson beginner guided river",
     ),
     task(
         Tab(Page::Study),
@@ -91,6 +93,18 @@ pub(super) const TASKS: &[Task] = &[
         "Hand groups",
         "At a solved decision, choose Hand groups to compare action mixes.",
         "draws made hands pairs sets breakdown",
+    ),
+    task(
+        Lesson(Topic::Turn),
+        Topic::Turn.lesson().title,
+        "Count the river cards that put you ahead.",
+        "guided lesson beginner turn draw straight",
+    ),
+    task(
+        Lesson(Topic::Flop),
+        Topic::Flop.lesson().title,
+        "Count the cards that make a straight or a flush on the turn.",
+        "guided lesson beginner flop outs straight flush",
     ),
     task(
         Tab(Page::Library),

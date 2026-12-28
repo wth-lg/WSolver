@@ -84,6 +84,7 @@ impl Workspace {
             if !close && let Some(target) = modal.inner {
                 self.visit(target.page(), state);
                 match target {
+                    Destination::Lesson(topic) => self.home.launch = Some(topic),
                     Destination::Calculator(tool) => {
                         self.tools.get_or_insert_default().select(tool)
                     }
@@ -309,6 +310,7 @@ impl Task {
             if selected { TEXT } else { MUTED },
         );
         let destination = match page {
+            Page::Home if matches!(self.destination, Destination::Lesson(_)) => "Lesson",
             Page::Home => "Home",
             Page::Library => "Library",
             Page::Study => "Study",
