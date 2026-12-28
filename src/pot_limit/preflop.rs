@@ -1,6 +1,6 @@
 //! Heads-up cash preflop with two full live blinds, no ante or rake.
-//! Arrays stay in the caller's seat order. For a [super::Game] on the flop,
-//! use the big blind first (OOP), then the button (IP).
+//! [Ledger] uses the caller's seat order. [Ledger::flop] switches to
+//! postflop order, big blind first (OOP), then button (IP).
 
 use super::Action;
 
@@ -55,6 +55,16 @@ pub struct Ledger {
     game: Game,
     paid: [u32; 2],
     status: Status,
+}
+
+/// Start of postflop betting. All pairs here are in OOP, IP order.
+#[derive(Clone, Debug)]
+pub struct Flop {
+    /// Original seat indices, also used to reorder private ranges.
+    pub seats: [usize; 2],
+    /// Preflop contributions already included in the pot.
+    pub paid: [u32; 2],
+    pub game: super::Game,
 }
 
 impl Game {
@@ -179,6 +189,29 @@ impl Ledger {
             _ => return Err("action or call amount unavailable at this decision"),
         };
         Ok(self)
+    }
+
+    /// Carry a matched, live pot into the supplied flop, turn and river
+    /// menus (each in OOP, IP order). [super::Tree::new] validates the menus.
+    pub fn flop(self, [flop, turn, river]: [super::Round; 3]) -> Result<Flop, &'static str> {
+        let Status::Flop { first } = self.status else {
+            return Err("finish preflop betting with both players still in and chips behind");
+        };
+        let seats = [first, self.game.button];
+        let behind = self.behind();
+        Ok(Flop {
+            seats,
+            paid: seats.map(|i| self.paid[i]),
+            game: super::Game {
+                start: super::Street::Flop,
+                pot: self.pot(),
+                stacks: seats.map(|i| behind[i]),
+                min_bet: self.game.big_blind,
+                flop,
+                turn,
+                river,
+            },
+        })
     }
 
     /// Available on a fold, called all-in or handoff to a played flop.

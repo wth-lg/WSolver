@@ -102,6 +102,7 @@ impl eframe::App for Desk {
         self.workspace.header(ui, bar, &mut self.state);
         let busy = matches!(self.state, State::Running { .. });
         let mut open = None;
+        let mut draft = None;
         match self.workspace.page {
             Page::Home => {
                 let lesson = self.home(ui, body, gap);
@@ -126,10 +127,13 @@ impl eframe::App for Desk {
                 }
             }
             Page::Tools => {
-                self.workspace
-                    .tools
-                    .get_or_insert_default()
-                    .show(ui, body, gap, &self.setup)
+                draft = self.workspace.tools.get_or_insert_default().show(
+                    ui,
+                    body,
+                    gap,
+                    &self.setup,
+                    busy || self.report.is_some() || self.retiring.is_some(),
+                );
             }
             Page::Review => {
                 let transfer = self
@@ -141,13 +145,7 @@ impl eframe::App for Desk {
                     Some(review::Transfer::Solve(setup, focus)) => {
                         open = Some((setup, Some(focus)))
                     }
-                    Some(review::Transfer::Draft(setup)) => {
-                        self.release_live();
-                        self.parents.clear();
-                        self.setup = setup;
-                        self.state = State::Editing;
-                        self.workspace.page = Page::Study;
-                    }
+                    Some(review::Transfer::Draft(setup)) => draft = Some(setup),
                     None => {}
                 }
             }
@@ -189,7 +187,13 @@ impl eframe::App for Desk {
                 }
             }
         }
-        if let Some((setup, focus)) = open {
+        if let Some(setup) = draft {
+            self.release_live();
+            self.parents.clear();
+            self.setup = setup;
+            self.state = State::Editing;
+            self.workspace.page = Page::Study;
+        } else if let Some((setup, focus)) = open {
             self.setup = setup;
             self.workspace.page = Page::Study;
             self.start(ui.ctx(), focus);

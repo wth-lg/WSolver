@@ -1,10 +1,15 @@
-//! Exact heads-up PLO4 high at a preflop all-in. Each disjoint pair leaves
-//! 44 cards. All unordered five-card boards are equally likely. There are
-//! no known dead cards, later betting or rake.
+//! Heads-up PLO4 high. Use [FlopStudy] when both players have chips left.
+//!
+//! At a preflop all-in, each disjoint pair leaves 44 cards. All unordered
+//! five-card boards are equally likely. There are no known dead cards,
+//! later betting or rake.
 //!
 //! Pass two lists of distinct holdings (e.g. from [super::parse_range]).
 //! Weights may include the likelihood of prior actions. Put BTN first to
 //! read BTN's share against an assumed BB shove range via `overall.equity()`.
+
+mod flop;
+pub use flop::FlopStudy;
 
 use super::{Card, Combo, Outcome, mask, select};
 use rayon::prelude::*;

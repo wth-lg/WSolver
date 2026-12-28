@@ -10,7 +10,7 @@ use wsolver::{
     postflop::update::Schedule,
     table::{
         Game, Menu, Tree,
-        heads_up::{Chart, MAX_NODES, Options, Prepared, Reach},
+        heads_up::{CLASSES, Chart, MAX_NODES, Options, Prepared, Reach},
     },
 };
 
@@ -21,6 +21,9 @@ pub(super) enum Page {
 
 pub(super) struct Book {
     pub tree: Tree,
+    // Charts omit unsupported hands. Preserve every row of the returned
+    // average so a later board is always conditioned on the complete policy.
+    pub rows: Vec<Vec<f64>>,
     pub pages: Vec<Page>,
     pub iterations: u32,
     pub gap_bb: f64,
@@ -50,9 +53,15 @@ fn solve(bb: u32, cancel: &AtomicBool) -> Result<Book, &'static str> {
         target_ticks: None,
     };
     let report = prepared.train(options, cancel)?.ok_or("Cancelled")?;
+    let mut rows = vec![Vec::new(); tree.node_count()];
     let mut pages = Vec::with_capacity(tree.node_count());
-    for index in 0..tree.node_count() {
-        pages.push(if tree.node(index).unwrap().actor().is_some() {
+    for (index, matrix) in rows.iter_mut().enumerate() {
+        let node = tree.node(index).unwrap();
+        pages.push(if node.actor().is_some() {
+            matrix.reserve_exact(CLASSES * node.choices().len());
+            for class in 0..CLASSES {
+                matrix.extend_from_slice(report.policy.row(node, class).expect("trained decision"));
+            }
             Page::Decision(
                 prepared
                     .chart(&report.policy, index, cancel)?
@@ -69,19 +78,60 @@ fn solve(bb: u32, cancel: &AtomicBool) -> Result<Book, &'static str> {
         iterations: report.iterations,
         gap_bb: report.evaluation.mean_gain / 2.,
         pages,
+        rows,
         tree,
     })
 }
 
-struct Job {
-    stack: usize,
+pub(super) struct Job<T> {
     cancel: Arc<AtomicBool>,
-    result: Receiver<Result<Book, &'static str>>,
+    result: Receiver<Result<T, String>>,
 }
 
-impl Drop for Job {
-    fn drop(&mut self) {
+impl<T> Job<T> {
+    pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn start(
+        ctx: &Context,
+        work: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+    ) -> Result<Self, String>
+    where
+        T: Send + 'static,
+    {
+        let (tx, result) = mpsc::sync_channel(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("heads-up charts".into())
+            .spawn(move || {
+                let _ = tx.send(work(&flag));
+                ctx.request_repaint();
+            })
+            .map_err(|_| "Could not start the chart worker.")?;
+        Ok(Self { cancel, result })
+    }
+
+    // Keep the slot until a cancelled worker drains, even if the user
+    // selects the exact same stack or flop in the meantime.
+    pub fn poll(slot: &mut Option<Self>) -> Option<Result<T, String>> {
+        let job = slot.as_ref()?;
+        let result = match job.result.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err("The chart worker stopped.".into()),
+            Ok(reply) => reply,
+        };
+        let publish = !job.cancel.load(Ordering::Relaxed);
+        *slot = None;
+        publish.then_some(result)
+    }
+}
+
+impl<T> Drop for Job<T> {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }
 
@@ -89,55 +139,30 @@ pub(super) const STACKS: [u32; 3] = [8, 12, 20];
 
 #[derive(Default)]
 pub(super) struct Library {
-    books: [Option<Book>; STACKS.len()],
-    job: Option<Job>,
-    pub error: Option<&'static str>,
+    books: [Option<Arc<Book>>; STACKS.len()],
+    job: Option<Job<(usize, Book)>>,
+    pub error: Option<String>,
 }
 
 impl Library {
     pub fn cancel(&mut self) {
         if let Some(job) = &self.job {
-            job.cancel.store(true, Ordering::Relaxed);
+            job.cancel();
         }
         self.error = None;
     }
 
-    // A cancelled worker retains its slot until it replies. A rapid switch
-    // back to the same stack must also discard the cancelled generation.
-    pub fn open(&mut self, ctx: &Context, stack: usize) -> Option<&Book> {
-        if let Some(job) = &self.job {
-            let reply = match job.result.try_recv() {
-                Err(TryRecvError::Empty) => return self.books[stack].as_ref(),
-                Err(TryRecvError::Disconnected) => Err("The chart worker stopped."),
-                Ok(reply) => reply,
-            };
-            if job.stack == stack && !job.cancel.load(Ordering::Relaxed) {
-                match reply {
-                    Ok(book) => self.books[stack] = Some(book),
-                    Err(message) => self.error = Some(message),
-                }
+    pub fn open(&mut self, ctx: &Context, stack: usize) -> Option<&Arc<Book>> {
+        if let Some(reply) = Job::poll(&mut self.job) {
+            match reply {
+                Ok((index, book)) => self.books[index] = Some(Arc::new(book)),
+                Err(message) => self.error = Some(message),
             }
-            self.job = None;
         }
-        if self.books[stack].is_none() && self.error.is_none() {
-            let (tx, result) = mpsc::sync_channel(1);
-            let cancel = Arc::new(AtomicBool::new(false));
-            let flag = cancel.clone();
-            let ctx = ctx.clone();
-            let start = std::thread::Builder::new()
-                .name("heads-up charts".into())
-                .spawn(move || {
-                    let _ = tx.send(solve(STACKS[stack], &flag));
-                    ctx.request_repaint();
-                });
-            if start.is_ok() {
-                self.job = Some(Job {
-                    stack,
-                    cancel,
-                    result,
-                });
-            } else {
-                self.error = Some("Could not start the chart worker.");
+        if self.books[stack].is_none() && self.error.is_none() && self.job.is_none() {
+            match Job::start(ctx, move |stop| Ok((stack, solve(STACKS[stack], stop)?))) {
+                Ok(job) => self.job = Some(job),
+                Err(message) => self.error = Some(message),
             }
         }
         self.books[stack].as_ref()
