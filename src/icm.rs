@@ -3,6 +3,7 @@
 //! The model assumes equal skill and uses no hand or betting information.
 
 pub mod bounty;
+pub mod call;
 pub mod field;
 pub mod postflop;
 pub mod shove;

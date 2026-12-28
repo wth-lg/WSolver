@@ -119,7 +119,10 @@ struct Decision {
     seat: usize,
     actions: Vec<Action>,
     children: Vec<Branch>,
-    base: usize,
+    // Two cell offsets fit in the original 64-bit slot. Admitted
+    // policies are capped at 128 MiB, well below u32::MAX cells.
+    base: u32,
+    column: u32,
 }
 
 fn check(cancel: &AtomicBool) -> Result<(), String> {
@@ -131,48 +134,54 @@ fn check(cancel: &AtomicBool) -> Result<(), String> {
 }
 
 impl Branch {
-    fn index(node: Node, boards: usize, quote: &mut Quote) -> Self {
-        match node {
+    fn index(node: Node, boards: usize, quote: &mut Quote) -> Result<Self, String> {
+        Ok(match node {
             Node::Decision {
                 player,
                 actions,
                 children,
             } => {
-                let base = quote.policy_bytes / size_of::<f64>();
+                let base = u32::try_from(quote.policy_bytes / size_of::<f64>())
+                    .map_err(|_| "three-seat policy index overflow")?;
                 quote.policy_bytes +=
                     boards * quote.combos[player] * actions.len() * size_of::<f64>();
-                let children: Vec<_> = children
-                    .into_iter()
-                    .map(|n| Self::index(n, boards, quote))
-                    .collect();
+                let mut indexed = Vec::with_capacity(children.len());
+                for child in children {
+                    indexed.push(Self::index(child, boards, quote)?);
+                }
                 quote.game_bytes += actions.capacity() * size_of::<Action>()
-                    + children.capacity() * size_of::<Branch>();
+                    + indexed.capacity() * size_of::<Branch>();
                 Self::Decision(Decision {
                     seat: player,
                     actions,
-                    children,
+                    children: indexed,
                     base,
+                    column: 0,
                 })
             }
             Node::River(next) => {
                 quote.game_bytes += size_of::<Branch>();
-                Self::River(Box::new(Self::index(*next, 48, quote)))
+                Self::River(Box::new(Self::index(*next, 48, quote)?))
             }
             Node::End { pots, put, .. } => {
                 quote.game_bytes += pots.capacity() * size_of::<Layer>();
                 Self::End { pots, put }
             }
-        }
+        })
     }
 }
 
 impl Decision {
-    fn rows(&self, game: &Game, river: Option<Card>) -> std::ops::Range<usize> {
-        let width = self.actions.len() * game.hands[self.seat].len();
-        let board = river.map_or(0, |c| {
+    fn board_column(&self, game: &Game, river: Option<Card>) -> usize {
+        river.map_or(0, |c| {
             c as usize - game.board.iter().filter(|&&b| b < c).count()
-        });
-        let start = self.base + board * width;
+        }) * self.actions.len()
+    }
+
+    fn rows(&self, game: &Game, river: Option<Card>) -> std::ops::Range<usize> {
+        let hands = game.hands[self.seat].len();
+        let width = self.actions.len() * hands;
+        let start = self.base as usize + self.board_column(game, river) * hands;
         start..start + width
     }
 }
@@ -225,7 +234,7 @@ impl Game {
                     .map(|v| v.capacity() * size_of::<Combo>())
                     .sum::<usize>(),
         };
-        let tree = Branch::index(root, 1, &mut quote);
+        let tree = Branch::index(root, 1, &mut quote)?;
         let cap = spot.max_memory_mb.unwrap_or(128).min(128) << 20;
         let bytes = quote.game_bytes + quote.workspace_bytes + quote.policy_bytes;
         if bytes > cap {
