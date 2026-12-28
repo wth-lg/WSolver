@@ -1,7 +1,10 @@
 //! Keep the full source so clearing filters and duplicate ownership survive a restart.
 use super::super::{OhhReader, Record, Source, Table, annotations::*, filter};
 use super::recovery::Recovery;
-use crate::{desktop::store, history::batch::draft::Draft};
+use crate::{
+    desktop::store,
+    history::batch::draft::{Draft, Restored},
+};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub(super) const NAME_LIMIT: usize = 24;
@@ -207,34 +210,51 @@ impl Snapshot {
         }
     }
 
-    pub fn restore(self, table: &mut Table) -> Result<Option<Box<Recovery>>, &'static str> {
-        let (source, reader, records) = if let Some((reader, expected)) = self.ohh()? {
+    fn replay(&self) -> Result<(Source, OhhReader, Vec<Record>), &'static str> {
+        if let Some((reader, expected)) = self.ohh()? {
             let records = reader.records(&self.source);
             if !records.iter().any(|r| r.review.is_some()) || *expected != origins(&records) {
                 return Err(INVALID);
             }
-            (Source::Ohh, reader, records)
+            Ok((Source::Ohh, reader, records))
         } else {
             let records = Source::Imported.records(&self.source);
             if unmarked_ohh(&self.source, &records) {
                 return Err(INVALID);
             }
-            (Source::Imported, OhhReader::V3, records)
-        };
+            Ok((Source::Imported, OhhReader::V3, records))
+        }
+    }
+
+    fn original_queue(&self, records: &[Record]) -> Result<Option<Restored>, &'static str> {
+        let restored = self
+            .queue_v1
+            .as_ref()
+            .map(|q| q.resolve(records))
+            .transpose()?;
+        if restored.as_ref().is_some_and(|r| r.moved != 0) {
+            return Err(INVALID);
+        }
+        Ok(restored)
+    }
+
+    pub fn queue_for(&self, current: &[Record]) -> Result<Restored, &'static str> {
+        // A valid current replay must not hide damage to the saved copy.
+        let (_, _, records) = self.replay()?;
+        self.validate(&records)?;
+        self.original_queue(&records)?;
+        self.queue_v1.as_ref().ok_or(INVALID)?.resolve(current)
+    }
+
+    pub fn restore(self, table: &mut Table) -> Result<Option<Box<Recovery>>, &'static str> {
+        let (source, reader, records) = self.replay()?;
         let Ok((filter, selected)) = self.validate(&records) else {
             if source == Source::Ohh || self.queue_v1.is_some() {
                 return Err(INVALID);
             }
             return Recovery::prepare(&self, records).map(Some);
         };
-        let restored = self
-            .queue_v1
-            .as_ref()
-            .map(|q| q.resolve(&records))
-            .transpose()?;
-        if restored.as_ref().is_some_and(|r| r.moved != 0) {
-            return Err(INVALID);
-        }
+        let restored = self.original_queue(&records)?;
         table.install(source, self.source, records, filter);
         table.ohh_reader = reader;
         if let Some(hit) = selected {
