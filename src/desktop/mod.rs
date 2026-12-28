@@ -551,7 +551,13 @@ fn form(
         false,
     );
     y += field_h + dy;
-    changed |= field(ui, rect(x, y, half, field_h), "Pot (bb)", &mut s.pot, false);
+    changed |= field(
+        ui,
+        rect(x, y, half, field_h),
+        "Pot (bb) at start",
+        &mut s.pot,
+        false,
+    );
     changed |= field(
         ui,
         rect(x + half + 12., y, half, field_h),
