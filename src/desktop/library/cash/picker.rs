@@ -1,5 +1,5 @@
 use super::{
-    Index, Item, Setup, Study, parse_board,
+    Index, Item, Setup, Study, flop, parse_board,
     practice::{self, Drill},
 };
 use crate::desktop::paint::*;
@@ -30,6 +30,13 @@ const PRACTICE: &str = "Practice facing a bet";
 enum Loaded {
     Open(Box<(Setup, Study)>),
     Play(Drill),
+    Quote(Box<flop::Preview>),
+}
+
+enum Task {
+    Practice,
+    Open,
+    Quote(flop::Request),
 }
 
 struct Job {
@@ -47,9 +54,23 @@ pub(in crate::desktop) struct Book {
     job: Option<Job>,
     drill: Option<Drill>,
     focus_practice: bool,
+    picker: Option<flop::Picker>,
+    focus_picker: bool,
+}
+
+impl Drop for Book {
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }
 
 impl Book {
+    fn cancel(&self) {
+        if let Some(job) = &self.job {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub(in crate::desktop) const ENTRY: &str = "Ready cash";
 
     pub(in crate::desktop) fn entry(&mut self, ui: &Ui, area: Rect) {
@@ -63,7 +84,7 @@ impl Book {
             entry.request_focus();
         }
         if entry
-            .on_hover_text("Browse 12 solved studies or practice facing a bet on four flops.")
+            .on_hover_text("Browse solved studies, choose your own flop or practice facing a bet.")
             .clicked()
         {
             self.visible = true;
@@ -75,7 +96,7 @@ impl Book {
         ui: &Ui,
         busy: bool,
         live: bool,
-    ) -> Option<(Setup, Study)> {
+    ) -> Option<(Setup, Option<Study>)> {
         if !self.visible {
             if self
                 .job
@@ -94,6 +115,7 @@ impl Book {
                 .job
                 .as_ref()
                 .is_some_and(|j| j.practice && !j.cancel.load(Ordering::Relaxed));
+        let mut accept = false;
         let modal = Modal::new(ui.make_persistent_id("cash picker"))
             .frame(Frame::new().fill(PANEL).inner_margin(26).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(190))
@@ -101,6 +123,26 @@ impl Book {
                 let (_, r) = ui.allocate_space(vec2(890., 596.));
                 if practicing {
                     practice::show(ui, r, POTS[self.selected / SIZE], self.drill.as_mut());
+                    return;
+                }
+                if let Some(picker) = &mut self.picker
+                    && let Ok(index) = index
+                {
+                    let old = picker.request;
+                    accept = picker.show(ui, r, self.error.as_deref());
+                    if old != picker.request {
+                        if let Some(job) = &self.job {
+                            job.cancel.store(true, Ordering::Relaxed);
+                        }
+                        self.error = None;
+                    }
+                    if self.job.is_none()
+                        && self.error.is_none()
+                        && picker.preview.is_none()
+                        && let Some(request) = picker.request
+                    {
+                        self.start(ui, index, Task::Quote(request));
+                    }
                     return;
                 }
                 heading(ui, r.left_top() + vec2(0., 18.), Self::ENTRY, 26., TEXT);
@@ -130,12 +172,14 @@ impl Book {
             .accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
         let close = modal.should_close();
         if close || busy || live {
-            if let Some(job) = &self.job {
-                job.cancel.store(true, Ordering::Relaxed);
-            }
+            self.cancel();
             if practicing {
                 self.drill = None;
                 self.focus_practice = true;
+                ui.ctx().request_repaint();
+            } else if self.picker.take().is_some() {
+                self.error = None;
+                self.focus_picker = true;
                 ui.ctx().request_repaint();
             } else if close {
                 self.visible = false;
@@ -144,6 +188,11 @@ impl Book {
                 ui.ctx().request_repaint();
             }
             return None;
+        }
+        if accept {
+            let result = self.picker.take()?.take()?;
+            self.visible = false;
+            return Some(result);
         }
         let job = self.job.as_ref()?;
         if !job.worker.is_finished() {
@@ -159,7 +208,14 @@ impl Book {
         match result.unwrap_or_else(|_| Err("Couldn’t load Ready cash. Try again.".into())) {
             Ok(Loaded::Open(result)) => {
                 self.visible = false;
-                Some(*result)
+                Some((result.0, Some(result.1)))
+            }
+            Ok(Loaded::Quote(preview)) => {
+                let picker = self.picker.as_mut()?;
+                if picker.request == Some(preview.request) {
+                    picker.preview = Some(preview);
+                }
+                None
             }
             Ok(Loaded::Play(drill)) => {
                 self.drill = Some(drill);
@@ -173,21 +229,24 @@ impl Book {
         }
     }
 
-    fn start(&mut self, ui: &Ui, index: &'static Index, practice: bool) {
+    fn start(&mut self, ui: &Ui, index: &'static Index, task: Task) {
+        let practice = matches!(task, Task::Practice);
         let selected = self.selected;
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         self.error = None;
-        match thread::Builder::new().spawn(move || {
-            if practice {
+        match thread::Builder::new().spawn(move || match task {
+            Task::Quote(request) => request.prepare(index, &flag).map(Loaded::Quote),
+            Task::Practice => {
                 let base = selected / SIZE * SIZE;
                 let boards = std::array::from_fn(|i| base + ROWS[i].0);
                 let seed = RandomState::new().hash_one(());
                 practice::deal(index, boards, seed, &flag).map(Loaded::Play)
-            } else {
-                let study = index.open(selected)?;
-                Ok(Loaded::Open(Box::new(study)))
             }
+            Task::Open => index
+                .open(selected)
+                .map(|s| Loaded::Open(Box::new(s)))
+                .map_err(String::from),
         }) {
             Ok(worker) => {
                 self.job = Some(Job {
@@ -276,15 +335,25 @@ impl Book {
         if !(live || busy || loading) {
             let start = button_response(ui, area(0., 486., 208., 42.), PRACTICE, Some(GOLD));
             start.widget_info(|| WidgetInfo::labeled(Role::Button, true, PRACTICE));
-            let hint = "Face a half-pot bet on each of the four flops. Your Study stays unchanged.";
+            let hint = "Try four flops without changing your Study.";
+            let pick = button_response(ui, area(688., 486., 202., 42.), flop::ENTRY, Some(BLUE));
+            pick.widget_info(|| WidgetInfo::labeled(Role::Button, true, flop::ENTRY));
+            if std::mem::take(&mut self.focus_picker) {
+                pick.request_focus();
+            } else if pick.clicked() && !practice::repeating(ui) {
+                self.picker = Some(flop::Picker::new());
+                self.error = None;
+                ui.ctx().request_discard("Choose a cash flop");
+                return;
+            }
             label(ui, p + vec2(230., 507.), hint, 16., TEXT);
-            readout(ui, area(228., 486., 660., 42.), "practice scope", || {
+            readout(ui, area(228., 486., 440., 42.), "practice scope", || {
                 hint.into()
             });
             if std::mem::take(&mut self.focus_practice) {
                 start.request_focus();
             } else if start.clicked() && !practice::repeating(ui) {
-                self.start(ui, index, true);
+                self.start(ui, index, Task::Practice);
                 return;
             }
         }
@@ -311,7 +380,7 @@ impl Book {
         if !(live || busy || loading || self.error.is_some())
             && button(ui, area(688., 550., 202., 46.), "Open in Study", Some(MINT))
         {
-            self.start(ui, index, false);
+            self.start(ui, index, Task::Open);
         }
     }
 }
