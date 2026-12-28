@@ -8,8 +8,8 @@
 
 mod evaluate;
 pub use evaluate::{
-    ActionValue, Chart, Evaluation, MAX_NODES, Options, Policy, Prepared, Reach, ReachedClass,
-    Report,
+    ActionValue, Chart, Evaluation, Flop, FlopRange, MAX_NODES, Options, Policy, Prepared, Reach,
+    ReachedClass, Report,
 };
 
 use chop_solver::{
