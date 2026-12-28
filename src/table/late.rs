@@ -18,7 +18,7 @@ use super::{deals::sample::Sample, heads_up::class_index, streets::Street};
 use crate::equity::multiway::sample::Sampler;
 use chop_solver::cards::{Card, rank, suit};
 pub use runouts::Runouts;
-pub use train::{Profile, Row, train};
+pub use train::{Profile, Row, Rule, train, train_rule};
 
 /// Bump when the meaning or ordering of an observation changes.
 pub const FEATURE_VERSION: u8 = 1;
