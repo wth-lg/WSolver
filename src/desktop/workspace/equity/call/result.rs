@@ -1,13 +1,40 @@
 use super::*;
 
 impl Report {
-    pub(super) fn show(&mut self, ui: &Ui, r: Rect, gap: f32, price: Price) {
-        let total = self.chart.rows.len();
+    pub(super) fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32, price: Price) {
         let top = r.with_max_y(r.top() + (r.height() * 0.35).min(252.));
+        let mut body = r.with_min_y(top.bottom() + gap);
+        let total = if self.chart.rows.len() > 1 {
+            let width = (r.width() * 0.38).clamp(292., 366.);
+            let table = body.with_min_x(body.right() - width);
+            body.max.x = table.left() - gap;
+            self.hands(ui, table, price)
+        } else {
+            1
+        };
         panel(ui, top);
+        panel(ui, body);
         let a = top.shrink(20.);
         let (x, y) = (a.left(), a.top());
         heading(ui, pos2(x, y + 13.), "Omaha  ·  River call", 20., TEXT);
+        if total == 0 {
+            label(ui, pos2(x, y + 54.), "Board", 14., MUTED);
+            for (i, &c) in self.chart.board.iter().enumerate() {
+                card(ui, rect(x + i as f32 * 72., y + 72., 66., 90.), c);
+            }
+            heading(ui, pos2(x + 386., y + 94.), "No matching hand", 21., GOLD);
+            readout(ui, top, "filter board", || {
+                format!("Board {}. No matching hand.", card_names(&self.chart.board))
+            });
+            paragraph(
+                ui,
+                body.shrink(20.),
+                "Search only your own four cards. A card on the board cannot be in your hand. Clear the search to see the full list.",
+                MUTED,
+            );
+            return;
+        }
+        let before = self.selected;
         if total > 1 {
             right(
                 ui,
@@ -33,7 +60,11 @@ impl Report {
                 self.selected = (self.selected + 1) % total;
             }
         }
-        let row = &self.chart.rows[self.selected];
+        if self.selected != before {
+            self.list.reveal = true;
+            ui.ctx().request_discard("Scroll to current hand");
+        }
+        let row = &self.chart.rows[self.list.row(self.selected)];
         let board = self.chart.board;
         let cards = row.hand.cards;
         let step = ((a.width() - 40.) / 9.).min((a.height() - 70.) * 0.73);
@@ -55,9 +86,7 @@ impl Report {
             )
         });
 
-        let body = r.with_min_y(top.bottom() + gap);
-        panel(ui, body);
-        let b = body.shrink(24.);
+        let b = body.shrink(if body.width() < 510. { 16. } else { 24. });
         let Some(o) = row.outcome else {
             heading(
                 ui,
@@ -101,7 +130,7 @@ impl Report {
                 ui,
                 pos2(x, b.top() + 46.),
                 value,
-                if value.len() > 15 { 22. } else { 29. },
+                (b.width() * 0.052).clamp(18., if value.len() > 15 { 22. } else { 29. }),
                 *color,
             );
         }
@@ -134,7 +163,7 @@ impl Report {
                 ui,
                 pos2(b.left() + b.width() * i as f32 / 3., y + 41.),
                 &s,
-                16.,
+                if b.width() < 470. { 13. } else { 16. },
                 color,
             );
             summary.push_str(&format!("{s}. "));
@@ -145,7 +174,7 @@ impl Report {
             amount(price.pot_if_called())
         );
         paragraph(ui, b.with_min_y(y + 81.), &note, TEXT);
-        let terms = "Both seats cover the bet. No rake. This compares calling with folding only.";
+        let terms = "Both seats cover the bet. No rake. Call or fold only.";
         paragraph(ui, b.with_min_y(b.bottom() - 36.), terms, MUTED);
         readout(ui, b, "call outcome", || {
             format!(
