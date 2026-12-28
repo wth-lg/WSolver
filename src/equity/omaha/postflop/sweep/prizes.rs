@@ -153,7 +153,11 @@ impl Prepared<'_> {
     }
 }
 
-impl PrizeEvaluator<'_> {
+impl<'a> PrizeEvaluator<'a> {
+    pub(in crate::equity::omaha::postflop) fn into_cache(self) -> Cache<'a> {
+        self.cache
+    }
+
     /// Check the exact layout and ledger before reusing this evaluator with a
     /// saved policy. Equal cell counts alone do not identify a betting game.
     pub fn matches(&self, game: &Prepared<'_>, table: &Table) -> bool {
