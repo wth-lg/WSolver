@@ -3,16 +3,43 @@ use crate::desktop::paint::*;
 use chop_solver::cards::{Card, card_name, rank, suit};
 use eframe::egui::*;
 use wsolver::{
-    equity::omaha::postflop::navigation::{Explorer, Holding, Next, Position, Step},
+    equity::omaha::postflop::{
+        Hand, PrizeHand,
+        navigation::{Explorer, Holding, Next, Position, PrizeExplorer, PrizeNext, Step},
+    },
     pot_limit::Action,
 };
 
 const SEAT: [&str; 2] = ["OOP", "IP"];
 
+#[derive(Clone, Copy)]
+pub(super) enum Policy<'a> {
+    Chips(&'a Explorer),
+    Prizes(&'a PrizeExplorer),
+}
+
+trait Values {
+    const PRIZES: bool;
+    fn values(&self) -> Option<&[f64]>;
+}
+impl Values for Hand<'_> {
+    const PRIZES: bool = false;
+    fn values(&self) -> Option<&[f64]> {
+        self.action_ev
+    }
+}
+impl Values for PrizeHand<'_> {
+    const PRIZES: bool = true;
+    fn values(&self) -> Option<&[f64]> {
+        self.action_change
+    }
+}
+
 #[derive(Default)]
 pub(super) struct View {
     line: Vec<Step>,
     selected: usize,
+    pub chips: bool,
 }
 
 fn shortcut(ui: &Ui, key: Key) -> bool {
@@ -34,7 +61,7 @@ fn action_name(action: Action) -> String {
 }
 
 impl View {
-    pub fn show(&mut self, ui: &Ui, desk: Rect, gap: f32, game: &Explorer) {
+    pub fn show(&mut self, ui: &Ui, desk: Rect, gap: f32, game: Policy<'_>) {
         let top = desk.with_max_y(desk.top() + (desk.height() * 0.24).min(176.));
         let main = desk.with_min_y(top.bottom() + gap);
         panel(ui, top);
@@ -52,47 +79,59 @@ impl View {
                 return;
             }
             if button(ui, reset, "Start over", None) || shortcut(ui, Key::Home) {
-                *self = Self::default();
+                self.line.clear();
+                self.selected = 0;
                 ui.ctx().request_discard("Restart Omaha line");
                 return;
             }
         }
-        let pos = match game.replay(&self.line) {
-            Ok(pos) => pos,
+        let step = match game {
+            Policy::Chips(game) => game.replay(&self.line).map(|pos| {
+                let deal = matches!(pos.next, Next::Deal(_));
+                let end = matches!(pos.next, Next::Fold { .. } | Next::Showdown { .. });
+                self.board(ui, top.shrink(16.), &pos, deal, end);
+                match &pos.next {
+                    Next::Act {
+                        seat,
+                        actions,
+                        hands,
+                    } => self.play(ui, r, *seat, actions, hands, &pos),
+                    Next::Deal(cards) => draw(ui, r, pos.board.len(), cards),
+                    Next::Fold { folder, net } => finish(ui, r, &pos, Some(*folder), *net, None),
+                    Next::Showdown { net } => finish(ui, r, &pos, None, *net, None),
+                }
+            }),
+            Policy::Prizes(game) => game.replay(&self.line).map(|pos| {
+                let deal = matches!(pos.next, PrizeNext::Deal(_));
+                let end = matches!(
+                    pos.next,
+                    PrizeNext::Fold { .. } | PrizeNext::Showdown { .. }
+                );
+                self.board(ui, top.shrink(16.), &pos, deal, end);
+                match &pos.next {
+                    PrizeNext::Act {
+                        seat,
+                        actions,
+                        hands,
+                    } => self.play(ui, r, *seat, actions, hands, &pos),
+                    PrizeNext::Deal(cards) => draw(ui, r, pos.board.len(), cards),
+                    PrizeNext::Fold {
+                        folder,
+                        net,
+                        change,
+                    } => finish(ui, r, &pos, Some(*folder), *net, Some(*change)),
+                    PrizeNext::Showdown { net, change } => {
+                        finish(ui, r, &pos, None, *net, Some(*change))
+                    }
+                }
+            }),
+        };
+        let step = match step {
+            Ok(step) => step,
             Err(e) => {
                 heading(ui, top.min + vec2(18., 30.), "Unavailable line", 20., GOLD);
                 paragraph(ui, top.shrink(18.).with_min_y(top.top() + 56.), e, TEXT);
                 return;
-            }
-        };
-        self.board(ui, top.shrink(16.), &pos);
-        let step = match &pos.next {
-            Next::Act {
-                seat,
-                actions,
-                hands,
-            } => self.play(ui, r, *seat, actions, hands, &pos),
-            Next::Deal(cards) => draw(ui, r, pos.board.len(), cards),
-            Next::Fold { folder, net } => {
-                let title = format!("{} wins by fold", SEAT[1 - folder]);
-                finish(
-                    ui,
-                    r,
-                    &title,
-                    "The other seat folded. No more board cards are needed.",
-                    net,
-                    &pos,
-                );
-                None
-            }
-            Next::Showdown { net } => {
-                let text = if pos.board.len() < 5 {
-                    "Betting is over. The result averages both remaining ranges and every legal runout, weighted by this line."
-                } else {
-                    "The result averages both ranges after this line. Inspecting a hand leaves both ranges in play."
-                };
-                finish(ui, r, "Showdown", text, net, &pos);
-                None
             }
         };
         if let Some(step) = step {
@@ -102,7 +141,7 @@ impl View {
         }
     }
 
-    fn board(&self, ui: &Ui, r: Rect, pos: &Position<'_>) {
+    fn board<N>(&self, ui: &Ui, r: Rect, pos: &Position<'_, N>, deal: bool, end: bool) {
         let line = self
             .line
             .iter()
@@ -118,12 +157,12 @@ impl View {
             _ => "River",
         };
         let text = if line.is_empty() {
-            match pos.next {
-                Next::Deal(_) => "No bets on this street. Pick a card to continue.",
-                Next::Showdown { .. } => {
-                    "No bets enabled. Choose Edit game to add an opening size."
-                }
-                _ => "OOP acts first   ·   IP acts second   ·   All amounts in chips",
+            if deal {
+                "No bets on this street. Pick a card to continue."
+            } else if end {
+                "No bets enabled. Choose Edit game to add an opening size."
+            } else {
+                "OOP acts first   ·   IP acts second   ·   Bets and stacks in chips"
             }
         } else {
             &line
@@ -144,11 +183,7 @@ impl View {
             outline(ui, slot, 7, LINE);
         }
         let rest = r.with_min_x(x + 5. * (w + 7.) + 14.);
-        let label_pot = if matches!(pos.next, Next::Fold { .. } | Next::Showdown { .. }) {
-            "Gross pot"
-        } else {
-            "Pot"
-        };
+        let label_pot = if end { "Gross pot" } else { "Pot" };
         for (i, (name, n)) in [
             (label_pot, pos.pot),
             ("OOP behind", pos.behind[0]),
@@ -178,7 +213,7 @@ impl View {
         ui.painter().galley(pos2(x + 52., y), line, TEXT);
     }
 
-    fn hand_page(&mut self, ui: &Ui, r: Rect, hands: &[Holding<'_>]) -> usize {
+    fn hand_page<M>(&mut self, ui: &Ui, r: Rect, hands: &[Holding<'_, M>]) -> usize {
         let (x, y) = (r.left(), r.top());
         let pages = hands.len().div_ceil(4);
         let mut page = self.selected / 4;
@@ -220,14 +255,14 @@ impl View {
         first
     }
 
-    fn play(
+    fn play<M: Values, N>(
         &mut self,
         ui: &Ui,
         r: Rect,
         seat: usize,
         actions: &[(Action, f64)],
-        hands: &[Holding<'_>],
-        pos: &Position<'_>,
+        hands: &[Holding<'_, M>],
+        pos: &Position<'_, N>,
     ) -> Option<Step> {
         let (x, y, width) = (r.left(), r.top(), r.width());
         heading(
@@ -339,7 +374,8 @@ impl View {
         let hand_x = x + width * 0.60;
         let mix = x + width * 0.78;
         label(ui, pos2(x, y), "Play  ·  number keys", 14., MUTED);
-        for (end, name) in [(hand_x, "This hand"), (mix, "Range"), (r.right(), "Net EV")] {
+        let unit = if M::PRIZES { "Prize change" } else { "Net EV" };
+        for (end, name) in [(hand_x, "This hand"), (mix, "Range"), (r.right(), unit)] {
             right(ui, pos2(end, y), name, 14., MUTED);
         }
         let stride = ((r.bottom() - y - 46.) / actions.len() as f32).min(64. + extra * 0.15);
@@ -377,16 +413,26 @@ impl View {
             );
             right(ui, pos2(hand_x, cy), pct(prob), 16., TEXT);
             right(ui, pos2(mix, cy), pct(range), 15., MUTED);
-            let value = hand
-                .metrics
-                .action_ev
-                .map_or_else(|| "Unavailable".into(), |ev| decimal(ev[i], 4));
+            let value = hand.metrics.values().map_or_else(
+                || "Unavailable".into(),
+                |ev| {
+                    if M::PRIZES {
+                        signed(ev[i])
+                    } else {
+                        decimal(ev[i], 4)
+                    }
+                },
+            );
             right(ui, pos2(r.right(), cy), value, 16., TEXT);
         }
         label(
             ui,
             pos2(x, r.bottom() - 9.),
-            "Net EV is this hand’s expected chips from the start, after bets and calls.",
+            if M::PRIZES {
+                "Expected change in this hand’s prize value since before the hand."
+            } else {
+                "Net EV is this hand’s expected chips from the start, after bets and calls."
+            },
             14.,
             MUTED,
         );
@@ -452,7 +498,30 @@ fn draw(ui: &Ui, r: Rect, visible: usize, choices: &[(Card, f64)]) -> Option<Ste
     None
 }
 
-fn finish(ui: &Ui, r: Rect, title: &str, note: &str, net: &[f64; 2], pos: &Position<'_>) {
+fn signed(n: f64) -> String {
+    let amount = decimal(n, 5);
+    if n > 0. { format!("+{amount}") } else { amount }
+}
+
+fn finish<N>(
+    ui: &Ui,
+    r: Rect,
+    pos: &Position<'_, N>,
+    folder: Option<usize>,
+    net: [f64; 2],
+    change: Option<[f64; 2]>,
+) -> Option<Step> {
+    let title = folder.map_or_else(
+        || "Showdown".into(),
+        |seat| format!("{} wins by fold", SEAT[1 - seat]),
+    );
+    let note = if folder.is_some() {
+        "The fold settles the chips. No more board cards are needed."
+    } else if pos.board.len() < 5 {
+        "Betting is over. The result averages both remaining ranges and every legal runout, weighted by this line."
+    } else {
+        "The result averages both ranges after this line. Inspecting a hand leaves both ranges in play."
+    };
     heading(ui, r.min + vec2(0., 15.), title, 22., MINT);
     paragraph(ui, r.with_min_y(r.top() + 52.), note, TEXT);
     let [a, b] = pos.committed;
@@ -481,28 +550,53 @@ fn finish(ui: &Ui, r: Rect, title: &str, note: &str, net: &[f64; 2], pos: &Posit
         label(
             ui,
             b.min + vec2(16., 21.),
-            format!("{}  ·  Expected net chips", SEAT[i]),
+            format!(
+                "{}  ·  {}",
+                SEAT[i],
+                if change.is_some() {
+                    "Prize change"
+                } else if folder.is_some() {
+                    "Net chips"
+                } else {
+                    "Expected net chips"
+                }
+            ),
             14.,
             MUTED,
         );
-        heading(ui, b.min + vec2(16., 57.), format!("{n:+.4}"), 24., TEXT);
+        heading(
+            ui,
+            b.min + vec2(16., 57.),
+            change.map_or_else(|| format!("{n:+.4}"), |v| signed(v[i])),
+            24.,
+            TEXT,
+        );
         let stack = f64::from(pos.behind[i] + pos.committed[i]) + n;
         label(
             ui,
             b.min + vec2(16., 91.),
-            format!("Expected stack  {stack:.4}"),
+            if change.is_some() {
+                format!("Net chips {n:+.4}   ·   Stack {stack:.4}")
+            } else if folder.is_some() {
+                format!("Final stack  {stack:.4}")
+            } else {
+                format!("Expected stack  {stack:.4}")
+            },
             15.,
             TEXT,
         );
     }
-    paragraph(
-        ui,
-        r.with_min_y(r.bottom() - 67.),
-        if pos.committed == [0, 0] {
-            "Neither player put in more chips. Expected net is each player’s share of the starting pot."
-        } else {
-            "Net chips include winnings from the starting pot and deduct bets after refunds. Choose Back to try another action or Start over to replay."
-        },
-        MUTED,
-    );
+    let note = if let Some([oop, ip]) = change {
+        format!(
+            "Expected prize change since before the hand. The idle player keeps 20 chips and their prize value changes by {}.",
+            signed(-oop - ip)
+        )
+    } else if pos.committed == [0, 0] {
+        "Neither player put in more chips. Expected net is each player’s share of the starting pot."
+            .into()
+    } else {
+        "Net chips include winnings from the starting pot and deduct bets after refunds. Choose Back to try another action or Start over to replay.".into()
+    };
+    paragraph(ui, r.with_min_y(r.bottom() - 67.), note, MUTED);
+    None
 }
