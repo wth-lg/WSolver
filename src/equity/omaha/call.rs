@@ -1,0 +1,178 @@
+//! Price a river call against a four-card Omaha high range *after* its bet.
+//! Both seats cover the wager. Folding is worth zero from the decision.
+//! There is no rake or raise. This compares payoffs, without solving a game.
+
+use super::{Combo, Outcome, mask, parse_range, ranks::RiverRanks, select};
+use chop_solver::cards::{Card, parse_board};
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// A matched wager into the pot before the bet. Amounts use one chip unit.
+#[derive(Clone, Copy, Debug)]
+pub struct Price {
+    bet: f64,
+    pot_if_called: f64,
+}
+
+impl Price {
+    pub fn new(pot: f64, bet: f64) -> Result<Self, String> {
+        if !(pot.is_normal() && pot > 0. && pot <= f64::MAX / 4.) {
+            return Err("Enter a positive starting pot.".into());
+        }
+        if !(bet.is_normal() && bet > 0. && bet <= pot && (bet / pot).is_normal()) {
+            return Err("Bet must be positive and at most the starting pot.".into());
+        }
+        Ok(Self {
+            bet,
+            pot_if_called: pot + 2. * bet,
+        })
+    }
+
+    pub fn break_even(self) -> f64 {
+        self.bet / self.pot_if_called
+    }
+
+    pub fn pot_if_called(self) -> f64 {
+        self.pot_if_called
+    }
+
+    /// Additional EV of calling, relative to folding. A tie returns half the pot.
+    pub fn value(self, outcome: Outcome) -> f64 {
+        outcome.equity().mul_add(self.pot_if_called, -self.bet)
+    }
+}
+
+#[derive(Debug)]
+pub struct Row {
+    pub hand: Combo,
+    /// Sum of betting frequencies compatible with this holding.
+    pub mass: f64,
+    /// Conditional on these four cards. None if they block the entire range.
+    pub outcome: Option<Outcome>,
+}
+
+#[derive(Debug)]
+pub struct Chart {
+    pub board: [Card; 5],
+    /// Every live hero holding, strongest showdown equity first. Blocked rows last.
+    pub rows: Vec<Row>,
+    /// Distinct opponent holdings after removing board collisions.
+    pub opponents: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Ranked {
+    hand: Combo,
+    rank: u32,
+    held: u64,
+}
+
+fn direct(hero: &[Ranked], bets: &[Ranked], stop: &AtomicBool) -> Option<Vec<Outcome>> {
+    hero.par_iter()
+        .map(|a| {
+            let mut out = Outcome::default();
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            for b in bets {
+                if a.held & b.held == 0 {
+                    let dst = match a.rank.cmp(&b.rank) {
+                        std::cmp::Ordering::Greater => &mut out.win,
+                        std::cmp::Ordering::Equal => &mut out.tie,
+                        std::cmp::Ordering::Less => &mut out.loss,
+                    };
+                    *dst += b.hand.weight;
+                }
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+/// Compare two explicit weighted ranges, hero first. Hero weights do not
+/// affect conditional EV once a holding is known. Returns None on cancellation.
+/// Use a new [Price] to change the wager without rebuilding this chart.
+pub fn chart(
+    board: &str,
+    ranges: [&str; 2],
+    threads: usize,
+    stop: &AtomicBool,
+) -> Result<Option<Chart>, String> {
+    if board.len() + ranges[0].len() + ranges[1].len() > crate::MAX_INPUT_BYTES {
+        return Err("Omaha call input exceeds 1 MiB.".into());
+    }
+    if stop.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let board: [Card; 5] = parse_board(board)?
+        .try_into()
+        .map_err(|_| "Enter all five board cards to price a river call.")?;
+    let dead = mask(&board);
+    let read = |text, seat| -> Result<Vec<Combo>, String> {
+        let mut hands = parse_range(text).map_err(|e| format!("{seat} range · {e}"))?;
+        hands.retain(|h| mask(&h.cards) & dead == 0);
+        if hands.is_empty() {
+            return Err(format!("{seat} range has no hands clear of the board."));
+        }
+        Ok(hands)
+    };
+    let hero = read(ranges[0], "Your")?;
+    let bets = read(ranges[1], "Betting")?;
+    if hero.len().saturating_mul(bets.len()) > super::Options::default().max_evaluations {
+        return Err("Too many comparisons. Try fewer four-card hands.".into());
+    }
+    let opponents = bets.len();
+    let pool = crate::pool(threads, &mut None)?;
+    let chart = pool.install(move || {
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        let table = (hero.len() + bets.len() >= 384).then(|| RiverRanks::new(&board));
+        let rank = |hands: Vec<Combo>| -> Vec<Ranked> {
+            hands
+                .into_par_iter()
+                .map(|hand| Ranked {
+                    held: mask(&hand.cards),
+                    rank: match &table {
+                        Some(t) => t.score(hand.cards),
+                        None => select(&board, hand.cards).0,
+                    },
+                    hand,
+                })
+                .collect()
+        };
+        let hero = rank(hero);
+        let bets = rank(bets);
+        let counts = direct(&hero, &bets, stop)?;
+        let mut rows: Vec<_> = hero
+            .into_iter()
+            .zip(counts)
+            .map(|(h, out)| {
+                let mass = out.total();
+                Row {
+                    hand: h.hand,
+                    mass,
+                    outcome: (mass > 0.).then(|| out.normalized()),
+                }
+            })
+            .collect();
+        let equity = |r: &Row| r.outcome.map_or(-1., |o| o.equity());
+        rows.par_sort_unstable_by(|a, b| {
+            equity(b)
+                .total_cmp(&equity(a))
+                .then_with(|| a.hand.cards.cmp(&b.hand.cards))
+        });
+        Some(Chart {
+            board,
+            rows,
+            opponents,
+        })
+    });
+    if stop.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    if chart.as_ref().is_some_and(|c| c.rows[0].outcome.is_none()) {
+        return Err("Every hand blocks every bettor. Change one range.".into());
+    }
+    Ok(chart)
+}

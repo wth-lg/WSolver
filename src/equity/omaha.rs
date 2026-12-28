@@ -5,6 +5,7 @@ use chop_solver::cards::{Card, parse_board, parse_card};
 use rayon::prelude::*;
 use std::{cmp::Ordering, collections::BTreeMap};
 
+pub mod call;
 pub mod deals;
 mod five;
 pub mod postflop;
