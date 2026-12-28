@@ -24,9 +24,9 @@ pub(super) fn links(ui: &Ui, r: Rect) -> Option<Menu> {
     panel(ui, r);
     let height = r.height() / 3.;
     for (i, (name, hint)) in [
-        (NEW, "Set up a hand in Study"),
+        (NEW, "Set up a new hand in Study"),
         (SAVED, "Setups and solved hands"),
-        (DRILLS, "Short lessons and practice"),
+        (DRILLS, "Choose a lesson or practice set"),
     ]
     .into_iter()
     .enumerate()
@@ -172,12 +172,12 @@ fn choices(
 }
 
 fn drills(ui: &Ui, r: Rect, state: &State, opened: bool) -> Option<Destination> {
-    let current = if !opened {
-        "Play the river example. Choose Drill to start a set."
-    } else if matches!(state, State::Ready(s) if s.study.stopped != Stop::Target) {
+    let current = if matches!(state, State::Ready(s) if !on_target(s)) {
         "This solve missed its target. Practice without a grade."
+    } else if opened {
+        "Draw a fresh hand at the current Study decision."
     } else {
-        "Play the current decision. Choose Drill to start a set."
+        "Draw a fresh hand from the river example."
     };
     let practice =
         playable(state).then_some(("Practice a decision", current, Destination::Practice));
