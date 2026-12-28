@@ -2,6 +2,7 @@
 mod field;
 mod flops;
 mod practice;
+mod satellite;
 mod setup;
 mod view;
 
@@ -620,6 +621,7 @@ pub(super) struct Panel {
     screen: Screen<Explorer>,
     draft: Draft,
     edit_field: Option<field::Settings>,
+    satellite: Screen<satellite::Lesson>,
     // Keep the last playable line intact until its replacement succeeds.
     saved: Option<Box<Explorer>>,
 }
@@ -634,6 +636,7 @@ impl Panel {
 
     pub(super) fn stop(&self) {
         self.screen.stop();
+        self.satellite.stop();
     }
 
     fn start(&mut self) {
@@ -642,6 +645,10 @@ impl Panel {
     }
 
     pub(super) fn streets(&mut self, ui: &mut Ui, row: Rect, area: Rect, gap: f32) -> bool {
+        if !matches!(self.satellite, Screen::First) {
+            self.satellite(ui, row, area, gap);
+            return false;
+        }
         if self.edit_field.is_some() {
             self.tournament(ui, row, area, gap);
             return false;

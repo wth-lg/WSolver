@@ -693,7 +693,10 @@ impl Panel {
             );
         }
         let y = b.bottom() - 40.;
-        if button(ui, rect(x, y, 110., 40.), "Cancel", None) {
+        if button(ui, rect(x + 120., y, 132., 40.), "Satellite", None) {
+            self.satellite = Screen::launch(super::satellite::compare);
+            ui.ctx().request_discard("Open satellite example");
+        } else if button(ui, rect(x, y, 110., 40.), "Cancel", None) {
             ui.ctx().request_discard("Discard edits");
             if let Some(study) = self.saved.take() {
                 self.screen = Screen::Ready(study);
