@@ -67,8 +67,16 @@ the preflop actions and ranges as given.
 
 ## Switch between Table and Grid
 
-Guided lessons open in **Table**. In **Catch a bluff**, the pot holds
-20 bb after the bet. You have 30 bb behind and need 10 bb to call.
+Guided lessons open in **Table**. In **Catch a bluff**, **Pot now** shows
+20 bb. You have 30 bb behind. Matching the bet costs 10 bb, so **After a
+call** shows 30 bb. You break even with 33.3% of that pot, counting your
+share of splits. **Frequency** shows how often the model plays a move
+with your hand.
+
+When betting can continue, the price alone won’t tell you whether to call.
+Try **Library → Play a draw → Table → Bet 7.92 bb**. Calling makes a
+27.84 bb pot, but either player could still bet on the river.
+
 Use **Next** or **Previous** (**Prev** in a narrow window) to see
 another live hand. Watch **Hand detail** change with your cards.
 
@@ -329,8 +337,9 @@ answers separately. [Saving answers](#save-practice-history) is optional.
 Why can a frequent call cost more than folding? Try this editable river
 with the default **Native** solver and **Target gap (%)** of `0.1`.
 
-1. In **Study**, enter `Kc Td 7h 4s 2c`, **Pot (bb)** `10` and
-   **Effective stack (bb)** `40`. Set **Out of position** to
+1. In **Study**, choose **Show setup** if needed. Enter `Kc Td 7h 4s 2c`,
+   **Pot (bb) at start** `10` and **Effective stack (bb)** `40`.
+   Set **Out of position** to
    `AhAd,KhKs,QcQd,3d3s:0.5,6c6s` and **In position** to `QhQs`.
 2. Open **Advanced sizes**. Enter `33,50,100` under **Bets** for both
    players. Set **Raise cap per street** to **1**. Give each player
@@ -835,6 +844,26 @@ or clear History.
 this window. **Clear history → Clear answers** also clears the list and
 stops saving. Session totals stay the same.
 
+## Review a whole hand
+
+1. In a fresh **Review**, select **#103** in **Examples**. With an empty
+   queue, choose **Session → Whole hand → Use example**. The preflop
+   raise stays ungraded. Five decisions are ready.
+2. Read the ranges from left to right, out of position then in position.
+   The flop and turn each start with `88` against `KJs`. The river starts
+   with `88,77,66,55` against `Q8s,KJs,AJs`. Each street has its own
+   assumptions. Editing the flop leaves the turn and river alone.
+3. Choose **Add to queue → Grade session**. Look for **5 of 5 graded**.
+   Of **11.774 bb** in model EV loss, **2.590 bb** comes from checking
+   the turn and **9.184 bb** from folding to the 9 bb river bet.
+
+Each grade uses recorded sizes and half pot, includes later play in
+that street’s model and excludes rake.
+Rare lines can give unreliable estimates even when the solve meets its
+target. For the [recorded result](#read-recorded-results), choose
+**Close → Reveal result**. You lost $4.50 (9 bb). The hand history lists
+$0.45 in rake for the pot.
+
 ## Review a session
 
 In **Review**, use **Examples** if you have replaced the sample hands.
@@ -996,9 +1025,10 @@ Leave a field blank to check only. Study itself and the `solve` and
 
 ## Save a decision facing a raise
 
-1. Open **Library → Catch a bluff**. Change **Pot (bb)** to `27` and
-   choose **Advanced sizes**. Enter `9bb` in **OOP → Bets** and `40%`
-   in **IP → Raises**. Leave the raise cap at 1 and both all-ins off.
+1. Open **Library → Catch a bluff**. Choose **Show setup** if needed.
+   Change **Pot (bb) at start** to `27` and choose **Advanced sizes**.
+   Enter `9bb` in **OOP → Bets** and `40%` in **IP → Raises**. Leave
+   the raise cap at 1 and both all-ins off.
 2. Choose **Apply → Solve spot → Bet 9 bb → Raise to 27 bb**. Matching
    the bet would make the pot 45 bb. The raise adds 40% of 45, or 18 bb,
    to the 9 bb match. OOP now faces **Call 18 bb** into a 63 bb pot.
@@ -1567,6 +1597,28 @@ and faces an 8-chip call into 13.
 The independent chip model assumes equal skill at one table. Try another
 payout in **Edit setup**. List prizes highest first. Unpaid places default
 to zero.
+
+## Compare a Hold’em river call
+
+Open **Tools → Tournament ICM → Hold’em**. For each example, Compact
+Stock trains separately for chips and for expected prizes. Two players
+act and a third still has chips. The prizes are 60, 40 and 0.
+
+1. In **1   Fixed bet**, keep **OOP** for the extra tick (0.25 bb) on
+   an ICM split. Chip EV splits ties evenly. Your check with queens
+   and your opponent’s 5.25 bb bet into 5.25 bb are fixed.
+   Compared with folding, calling gains **1.050 bb** in chips but costs
+   **1.820 prize units**. Losing to kings leaves you with fewer chips
+   than the inactive player. Both solves met their targets in 40 rounds.
+2. Choose **2   Both adjust**. Neither player has a fixed move. With
+   **Threes**, compare the bluff rate for chips (50.00%) and prizes
+   (62.51%). Select **Queens** to see how often they call a pot-sized bet
+   for chips (50.01%) and prizes (44.91%). Both runs hit the 20,000-round
+   limit above target. Treat these mixes as provisional.
+
+**Back to ICM** returns to the calculator. These examples have their
+own stacks and payouts. For custom games, see the
+[Hold’em prize APIs](#price-holdem-for-prizes).
 
 ## Price a knockout
 
@@ -2246,11 +2298,14 @@ layout alone. Use `shared_solve` above for a training run.
 
 For heads-up Hold’em in Rust only, use `navigation::Tree::removal` with
 the starting-street line, acting seat and exact bet or raise key.
-Pass the removals to `Tree::restrict` to inspect the smaller tree and
-its memory estimate.
-Each removal applies to every hand at that decision. Remove a shove
-explicitly. Checks, folds, calls and later street menus stay intact.
-The view is read-only. You cannot train or save it.
+Pass removals from the same tree to `Tree::restrict`. Each applies to
+every hand at that decision. Remove a shove explicitly. Checks, folds,
+calls and later street menus stay intact. Start without locks.
+
+Use `Restricted::estimate_compact` to check memory with reports, then
+`Restricted::solve_compact` to train both seats from the street start.
+The result stays in memory. Gains cover only the remaining actions.
+Solve the original game separately to compare the two menus.
 
 ### Continue a Compact solve
 
@@ -2359,13 +2414,15 @@ Use `replay` to follow public actions without retraining. The desktop
 
 ### Price Hold’em for prizes
 
-These Rust-only tools cover unraked heads-up Hold’em with regular prizes.
+The [Mac examples](#compare-a-holdem-river-call) use preset rivers.
+In Rust, supply your own unraked heads-up Hold’em game and regular prizes.
 `icm::postflop::Table::holdem_cache` checks the pot and stacks against
 the funded table and prices folds, wins, losses and ties. Specify ticks
 per bb and who gets an odd tick on a split.
 
-- `navigation::Solved::river_prize_response` keeps the chip strategies
-  from a starting river (Native or Compact, including reopened results).
+- `navigation::Solved::river_prize_response` is available only in Rust.
+  It keeps the chip strategies from a starting river (Native or Compact,
+  including reopened results).
   It prices that play and each seat’s best permitted response to the
   fixed opponent, one seat at a time.
 - `postflop::prizes::solve` trains new Compact strategies for prizes

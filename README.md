@@ -23,8 +23,8 @@ This guide covers 0.20.0. For earlier versions, use the guide in the ZIP.
 ## Mac quick start
 
 1. On **Home**, keep **Catch a bluff** and choose **Start lesson → Price the call**.
-   Calling costs 10 big blinds (bb) and makes a 30 bb pot. You need to win
-   10 ÷ 30 of the time. Choose **1 in 3**.
+   With 20 big blinds (bb) in the pot, calling costs 10 bb and makes
+   a 30 bb pot. You need 10 ÷ 30 to break even. Choose **1 in 3**.
 2. Choose **How to read Study → Solve in Study**. Look for **Call 10**.
    The model calls about half the time with queens. Compare that frequency
    with the one-in-three chance of winning needed to break even.
@@ -51,6 +51,8 @@ diamonds and green clubs this session.
 
 - [Refine a live solve](docs/local-tools.md#refine-a-live-solve) without
   starting over, or [compare a call across river cards](docs/local-tools.md#compare-one-decision-across-cards).
+- [Review a whole hand](docs/local-tools.md#review-a-whole-hand). Which cost
+  more in the model, checking the turn or folding the river?
 - [Practice a Review decision](docs/local-tools.md#practice-a-review-decision),
   [combine hand histories](docs/local-tools.md#combine-hand-histories) or
   [reuse a pair of ranges](docs/local-tools.md#reuse-review-ranges).
@@ -70,6 +72,8 @@ diamonds and green clubs this session.
   [copy each player’s range](docs/local-tools.md#copy-ranges) after a bet.
 - [Review a rare decision](docs/local-tools.md#review-a-rare-decision)
   where the more frequent action costs over 5 bb.
+- [Call for chips or fold for prizes?](docs/local-tools.md#compare-a-holdem-river-call)
+  Try **Tools → Tournament ICM → Hold’em**.
 - [Price a knockout](docs/local-tools.md#price-a-knockout) in
   **Tools → Tournament ICM → Bounties**. How much pays out right away?
 - In [Tools → Cash games → From Study](docs/local-tools.md#compare-cash-fees),
