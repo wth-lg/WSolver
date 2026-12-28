@@ -1,14 +1,12 @@
 //! Exact heads-up Omaha high with four private cards per player.
 
 use super::{Options, Outcome, Row, complete};
-use chop_solver::{
-    cards::{Card, parse_board, parse_card},
-    eval::evaluate,
-};
+use chop_solver::cards::{Card, parse_board, parse_card};
 use rayon::prelude::*;
 use std::{cmp::Ordering, collections::BTreeMap};
 
 pub mod deals;
+mod five;
 pub mod postflop;
 pub mod preflop;
 pub mod river;
@@ -97,7 +95,7 @@ fn select(board: &[Card], [a, b, c, d]: [Card; 4]) -> (u32, [Card; 2], [Card; 3]
             for &z in &board[j + 1..] {
                 let (x, y) = (board[i], board[j]);
                 for [p, q] in [[a, b], [a, c], [a, d], [b, c], [b, d], [c, d]] {
-                    let rank = evaluate(&[p, q, x, y, z]);
+                    let rank = five::strength([p, q, x, y, z]);
                     if rank > best.0 {
                         best = (rank, [p, q], [x, y, z]);
                     }
