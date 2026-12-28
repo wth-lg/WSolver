@@ -1,8 +1,10 @@
 use super::{Grouped, Groups, Limits, Payoffs, Plan, Report};
-use crate::table::train::{PrizeOptions, prizes::Prizes, streets::Entry};
+use crate::table::train::{PrizeOptions, TournamentField, prizes::Prizes, streets::Entry};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Single-table ICM results. Only the seats in this game compete for prizes.
+/// Exact ICM on this finite game. For [Plan::solve_field], baseline and
+/// terminal deltas include outside players after all dealt seats. Only the
+/// dealt seats have strategies and unilateral gains in `changes`.
 #[derive(Debug, PartialEq)]
 pub struct PrizeReport {
     /// Gross expected payout per seat before posting blinds or antes.
@@ -35,6 +37,11 @@ impl PrizeReport {
     }
 }
 
+enum Ladder<'a> {
+    Table(&'a [f64]),
+    Field(&'a TournamentField),
+}
+
 impl Plan<'_> {
     /// Train the same finite game as [Plan::solve] in expected prize units.
     /// Supply nonnegative, nonincreasing payouts up to 1e300, omitting trailing
@@ -53,7 +60,7 @@ impl Plan<'_> {
         options: PrizeOptions,
         cancel: &AtomicBool,
     ) -> Result<Option<PrizeReport>, String> {
-        self.prizes(payouts, options, None, cancel)
+        self.prizes(Ladder::Table(payouts), options, None, cancel)
     }
 
     /// Single-table [Self::solve_prizes] with the grouping and numerical
@@ -66,7 +73,47 @@ impl Plan<'_> {
         cancel: &AtomicBool,
     ) -> Result<Option<Grouped<PrizeReport>>, String> {
         let mut groups = Groups::default();
-        let result = self.prizes(payouts, options, Some(&mut groups), cancel)?;
+        let result = self.prizes(Ladder::Table(payouts), options, Some(&mut groups), cancel)?;
+        Ok(result.map(|report| Grouped {
+            stats: groups.stats,
+            report,
+        }))
+    }
+
+    /// Train for expected prizes in an explicit [TournamentField]. Table
+    /// stacks must match in seat order before posts, including folded seats.
+    /// Outside players keep their chips. They receive no cards or actions.
+    /// Each terminal uses the same bust order and survivor ICM as
+    /// [TournamentField::settle_street]. On a ladder of ones and zeros,
+    /// changes are in expected tickets, gains in qualification probability.
+    ///
+    /// The supplied scenarios condition all decisions, even preflop. Gains
+    /// average over dealt seats only. Even two active seats can have a
+    /// nonconstant prize sum. A low gain does not certify equilibrium.
+    ///
+    /// Limits and cancellation follow [Self::solve_prizes]. Each cached
+    /// outcome and the baseline cost `players * 2^players` work units.
+    /// The cache holds one f64 per field player per leaf and rank order.
+    /// Pricing is serial before training. Only table seats need workers.
+    pub fn solve_field(
+        &self,
+        field: &TournamentField,
+        options: PrizeOptions,
+        cancel: &AtomicBool,
+    ) -> Result<Option<PrizeReport>, String> {
+        self.prizes(Ladder::Field(field), options, None, cancel)
+    }
+
+    /// [Self::solve_field] with the same grouping and rounding considerations
+    /// as [Self::solve_grouped]. Terminal lookup keeps every original scenario.
+    pub fn solve_field_grouped(
+        &self,
+        field: &TournamentField,
+        options: PrizeOptions,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Grouped<PrizeReport>>, String> {
+        let mut groups = Groups::default();
+        let result = self.prizes(Ladder::Field(field), options, Some(&mut groups), cancel)?;
         Ok(result.map(|report| Grouped {
             stats: groups.stats,
             report,
@@ -75,7 +122,7 @@ impl Plan<'_> {
 
     fn prizes(
         &self,
-        payouts: &[f64],
+        ladder: Ladder<'_>,
         options: PrizeOptions,
         mut groups: Option<&mut Groups>,
         cancel: &AtomicBool,
@@ -84,9 +131,20 @@ impl Plan<'_> {
             return Ok(None);
         }
         let stacks = &self.tree.stacks;
-        let prices = Prizes::new(stacks, payouts)?;
+        let local;
+        let prices = match ladder {
+            Ladder::Table(payouts) => {
+                local = Prizes::new(stacks, payouts)?;
+                &local
+            }
+            Ladder::Field(field) => {
+                field.check_table(stacks)?;
+                &field.prices
+            }
+        };
         if prices.spread() > 0.
-            && prices.spread() / stacks.iter().map(|&v| v as f64).sum::<f64>() < f64::MIN_POSITIVE
+            && prices.spread() / prices.stacks.iter().map(|&v| v as f64).sum::<f64>()
+                < f64::MIN_POSITIVE
         {
             return Err("Rescale payouts so the prize spread per chip is a normal number.".into());
         }
@@ -97,28 +155,31 @@ impl Plan<'_> {
             max_memory_mb: options.max_memory_mb,
         };
         let seats = stacks.len() as u128;
+        let field = prices.stacks.len() as u128;
         let count = self.stats.payoffs as u128;
         let indexes = self.nodes.len() as u128 + self.order.len() as u128;
-        let work = (count + 1) * seats * (1 << seats)
+        let work = (count + 1) * field * (1 << field)
             + count * seats * (count.next_power_of_two().ilog2() as u128 + 2)
             + indexes;
         // One index per payoff while sorting, then one per node and world
-        // in the report. 16 KiB covers a single ICM field as in preflop.
+        // in the report. The 16 KiB scratch includes a single subset DP
+        // (at most 1024 doubles), finish matrix and small field vectors.
         let bytes = (count + indexes) * size_of::<u32>() as u128
-            + self.net.len() as u128 * size_of::<f64>() as u128
+            + count * field * size_of::<f64>() as u128
             + 16 * 1024;
         let Some(schedule) = self.prepare(limits, work, bytes, groups.as_deref_mut(), cancel)?
         else {
             return Ok(None);
         };
 
-        let Some((mut values, unit)) = self.price_cache(&prices, cancel)? else {
+        let Some((mut values, unit)) = self.price_cache(prices, cancel)? else {
             return Ok(None);
         };
         let payoffs = Payoffs {
             plan: self,
             groups: groups.as_deref(),
             prizes: &values,
+            stride: field as usize,
             unit,
         };
         let Some(changes) = schedule.train(payoffs, limits, cancel)? else {
@@ -146,7 +207,7 @@ impl Plan<'_> {
             baseline: prices.baseline(),
             changes,
             target_prize: options.target_prize,
-            seats: stacks.len(),
+            seats: field as usize,
             leaves,
             orders: self.order.clone(),
             values,
@@ -158,14 +219,20 @@ impl Plan<'_> {
         prices: &Prizes,
         cancel: &AtomicBool,
     ) -> Result<Option<(Vec<f64>, f64)>, String> {
-        let stacks = &self.tree.stacks;
-        let mut values = vec![0.; self.net.len()];
+        let n = self.tree.stacks.len();
+        let field = prices.stacks.len();
+        let mut values = vec![0.; self.stats.payoffs * field];
         let unit = if let Some(rate) = prices.rate() {
             // Keep the exact chip trajectory when only first pays above
             // the floor. Flat ladders leave every utility exactly zero.
             if rate > 0. {
-                for (out, &net) in values.iter_mut().zip(&self.net) {
-                    *out = net as f64;
+                for (out, row) in values.chunks_mut(field).zip(self.net.chunks(n)) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Ok(None);
+                    }
+                    for (v, &net) in out.iter_mut().zip(row) {
+                        *v = net as f64;
+                    }
                 }
                 rate
             } else {
@@ -174,7 +241,6 @@ impl Plan<'_> {
         } else {
             // Distinct leaves and rank orders can settle to identical stacks.
             // Sort indices only, reuse one valuation for each equal run.
-            let n = stacks.len();
             let chips = |&i: &u32| &self.net[i as usize * n..][..n];
             let mut ids: Vec<_> = (0..self.stats.payoffs as u32).collect();
             ids.sort_unstable_by_key(chips);
@@ -187,7 +253,7 @@ impl Plan<'_> {
                 }
                 let delta = prices.changes(chips(&group[0]))?;
                 for &i in group {
-                    let out = &mut values[i as usize * n..][..n];
+                    let out = &mut values[i as usize * field..][..field];
                     for (v, d) in out.iter_mut().zip(delta) {
                         *v = d / unit;
                     }
@@ -238,5 +304,18 @@ fn equal_busts_split_second_place_before_averaging() -> Result<(), String> {
     // Uniform first round. The button's tournament equity rises on a fold, too.
     let values = result.changes.row(0).unwrap().action_ev.unwrap();
     assert!((values[0] - 8.).abs() < 1e-10 && (values[1] - 25.).abs() < 1e-10);
+    // Two tickets, one outside stack. If all call, only two players
+    // survive. If the small blind folds, the button has 5 of 8 chips
+    // and qualifies with probability (5/8) * (1 + 1/7 + 2/6).
+    let field = TournamentField::new(&game.stacks, &[2], &[1., 1.])?;
+    let tickets = plan.solve_field(&field, options, &flag)?.unwrap();
+    assert_eq!(tickets.changes.seats.len(), 3);
+    let net = tickets.net(leaf.index(), 0).unwrap();
+    assert_eq!(net.len(), 4);
+    for (v, expected) in net.iter().zip([0.5, -0.5, -0.5, 0.5]) {
+        assert!((v - expected).abs() < 1e-12);
+    }
+    let call = tickets.changes.row(0).unwrap().action_ev.unwrap()[1];
+    assert!((call - 155. / 336.).abs() < 1e-12);
     Ok(())
 }
