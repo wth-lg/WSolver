@@ -191,7 +191,10 @@ impl Spot {
         let at = |x, y| r.min + vec2(x, y);
         let best = usize::from(self.net[1] > self.net[0]);
         let names = ["Fold", "Call 1 bb"];
-        let delta = self.net[best] - self.mix;
+        // On the ace-high flop the mix is almost pure. Subtracting its
+        // value from the better move loses precision in the per-deal gain.
+        let other_move = 1 - best;
+        let delta = self.frequency[other_move] * (self.net[best] - self.net[other_move]);
         let local = if delta < 0.00001 {
             format!("+{delta:.4e} bb")
         } else {
