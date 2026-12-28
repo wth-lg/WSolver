@@ -10,7 +10,7 @@ impl Queue {
         busy: bool,
         filter: &filter::Filter,
         (index, cursor): (usize, Cursor),
-    ) -> Option<usize> {
+    ) -> Option<Jump> {
         let (_, r) = ui.allocate_space(vec2(800., 540.));
         if let (Some(drill), Some(report)) = (&mut self.retry, &self.report) {
             if drill.show(ui, r, report, records) {
@@ -18,8 +18,14 @@ impl Queue {
             }
             return None;
         }
+        if let Some(id) = self.focus.take() {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        if self.patterns.is_some() {
+            return self.pattern_page(ui, r, records, filter);
+        }
         if !matches!(self.view, breakdown::View::All) {
-            return self.breakdown(ui, r, records);
+            return self.breakdown(ui, r, records).map(Jump::Request);
         }
         let p = r.min;
         heading(ui, p + vec2(0., 17.), "Session review", 23., TEXT);
@@ -74,6 +80,12 @@ impl Queue {
             self.preview = Some(Preview::Matches(Box::new(selection::Preview::new(
                 records, filter, self, cursor,
             ))));
+            return None;
+        }
+        if !self.busy()
+            && self.report.as_ref().is_none_or(|r| r.ranked.is_empty())
+            && self.pattern_button(ui, rect(r.right() - 244., p.y, 148., 34.), records)
+        {
             return None;
         }
         if self.requests.is_empty() {
@@ -190,7 +202,7 @@ impl Queue {
         } else {
             self.footer(ui, r, records, busy);
         }
-        inspect
+        inspect.map(Jump::Request)
     }
 
     pub(super) fn rows(
@@ -318,10 +330,14 @@ impl Queue {
 }
 
 pub(super) fn loss(value: f64) -> String {
+    format!("{} bb", amount(value))
+}
+
+pub(super) fn amount(value: f64) -> String {
     if value > 0. && value < 0.001 {
-        "<0.001 bb".into()
+        "<0.001".into()
     } else {
-        format!("{value:.3} bb")
+        format!("{value:.3}")
     }
 }
 

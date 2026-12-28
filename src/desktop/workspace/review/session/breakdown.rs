@@ -162,7 +162,7 @@ pub(super) fn summary(ui: &Ui, r: Rect, report: &Report) -> View {
         && most.graded > top.graded
     {
         let key = Bucket::Both(most.street, most.action);
-        let text = format!("Most frequent   ·   {} ×{}", key.title(), most.graded);
+        let text = format!("Most graded   ·   {} ×{}", key.title(), most.graded);
         if button(ui, r.with_min_x(r.left() + 516.), &text, None) {
             return View::Detail(key, Metric::Total);
         }
@@ -183,8 +183,13 @@ pub(super) fn summary(ui: &Ui, r: Rect, report: &Report) -> View {
 
 impl Queue {
     pub(super) fn breakdown(&mut self, ui: &mut Ui, r: Rect, records: &[Record]) -> Option<usize> {
-        let report = self.report.as_ref()?;
         let p = r.min;
+        if matches!(self.view, View::Groups(..))
+            && self.pattern_button(ui, rect(p.x + 485., p.y, 162., 34.), records)
+        {
+            return None;
+        }
+        let report = self.report.as_ref()?;
         if button(
             ui,
             rect(r.right() - 143., p.y, 143., 34.),
@@ -270,14 +275,14 @@ fn overview(
     let counts = &report.counts;
     label(
         ui,
-        p + vec2(250., 18.),
+        p + vec2(229., 18.),
         format!(
-            "{} graded   ·   {} skipped   ·   {} EV loss",
+            "{} graded · {} skipped · {}",
             counts.graded,
             counts.requested - counts.graded,
             loss(total)
         ),
-        15.,
+        14.,
         MINT,
     );
     label(ui, p + vec2(0., 69.), "Group by", 15., MUTED);

@@ -1,5 +1,5 @@
 use super::{tournament::Tournament, training::Training};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use wsolver::{
     equity::omaha::{
         deals, parse_hand,
@@ -19,6 +19,7 @@ const BYTES: usize = 48 << 20;
 const DEAL_BYTES: usize = 32 << 20;
 const PREP_WORK: u64 = 10_000_000;
 const TRAIN_WORK: u64 = 200_000_000;
+const TURN_WORK: u64 = 500_000_000;
 
 #[derive(Clone)]
 pub(super) struct Spot {
@@ -184,13 +185,13 @@ impl Spot {
 
     fn work_limit(&self) -> u64 {
         if self.extended && self.game.start == Street::Turn {
-            500_000_000
+            TURN_WORK
         } else {
             TRAIN_WORK
         }
     }
 
-    pub fn check_budget(&self, plan: deals::Estimate, worlds: usize) -> Result<(), String> {
+    pub fn check_budget(&self, plan: deals::Estimate, worlds: usize) -> Result<usize, String> {
         if plan.build_bytes > DEAL_BYTES || plan.world_bound > deals::MAX_WORLDS {
             return Err(
                 "Deals exceed 32 MiB or the runout limit. Use fewer hands or a later street."
@@ -208,21 +209,29 @@ impl Spot {
         if matches!(tree.tree().root().kind(), Kind::Decision(_))
             && visits * u64::from(self.rounds) > limit
         {
+            let help = if self.game.start == Street::Turn
+                && !self.extended
+                && visits * u64::from(self.rounds) <= TURN_WORK
+            {
+                "Choose 500M or cut rounds."
+            } else {
+                "Reduce rounds, hands or sizes."
+            };
             return Err(format!(
-                "{} rounds exceed {}M work units before gap checks. Reduce rounds, hands or sizes.",
+                "{} rounds exceed {}M work units before gap checks. {help}",
                 self.rounds,
                 limit / 1_000_000
             ));
         }
-        Ok(())
+        Ok(tree.tree().node_count())
     }
 
-    pub fn solve(self, cancel: &AtomicBool) -> Result<Solved, String> {
+    pub fn solve(self, cancel: &AtomicBool, rounds: &AtomicU32) -> Result<Solved, String> {
         if self.tournament.is_none() {
-            return self.solve_with(None, cancel);
+            return self.solve_with(None, cancel, rounds);
         }
         let table = Table::new(&[40, 40, 20], &[10, 10, 0], &[60., 40., 0.])?;
-        let mut game = self.solve_with(Some(&table), cancel)?;
+        let mut game = self.solve_with(Some(&table), cancel, rounds)?;
         let check = [Step::Play(0, Action::Check)];
         if let Some(prizes) = &game.prizes
             && let PrizeNext::Act { actions, hands, .. } = prizes.replay(&check)?.next
@@ -239,7 +248,12 @@ impl Spot {
         Ok(game)
     }
 
-    fn solve_with(&self, ledger: Option<&Table>, cancel: &AtomicBool) -> Result<Solved, String> {
+    fn solve_with(
+        &self,
+        ledger: Option<&Table>,
+        cancel: &AtomicBool,
+        rounds: &AtomicU32,
+    ) -> Result<Solved, String> {
         let tree = self.betting()?;
         // An entered size may be legal on just some lines. Reject it only if
         // it never appears anywhere in the bounded native tree.
@@ -309,7 +323,7 @@ impl Spot {
             train,
             self.training.order,
             cancel,
-            |_| {},
+            |p| rounds.store(p.iterations, Ordering::Relaxed),
         )?
         .ok_or("Stopped")?;
         // Only the small lesson keeps two policies. Each owns its exact deal plan.

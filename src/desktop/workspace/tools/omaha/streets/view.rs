@@ -204,7 +204,7 @@ impl View {
             r.width() - 52.,
         );
         let w = ((r.height() - (line.size().y + 5.).max(39.)) / 1.36).min(60.);
-        let y = r.top() + w * 0.68;
+        let y = r.top() + (w * 0.68).max(32.);
         let x = r.left();
         cards(ui, r.min, w, pos.board, &[]);
         for i in pos.board.len()..5 {
@@ -224,19 +224,28 @@ impl View {
         {
             let c = pos2(rest.left() + rest.width() * (i as f32 + 0.5) / 3., y);
             ui.painter().text(
-                c - vec2(0., 15.),
+                c - vec2(0., 23.),
                 Align2::CENTER_CENTER,
                 name,
                 FontId::proportional(14.),
                 MUTED,
             );
             ui.painter().text(
-                c + vec2(0., 11.),
+                c,
                 Align2::CENTER_CENTER,
                 n,
                 bold(23.),
                 if i == 0 { GOLD } else { TEXT },
             );
+            if i > 0 {
+                ui.painter().text(
+                    c + vec2(0., 23.),
+                    Align2::CENTER_CENTER,
+                    format!("{} paid", pos.committed[i - 1]),
+                    FontId::proportional(14.),
+                    MUTED,
+                );
+            }
         }
         let y = r.bottom() - line.size().y;
         heading(ui, pos2(x, y + 9.), format!("{street}  ·"), 14., MINT);
@@ -274,9 +283,10 @@ impl View {
             ui,
             pos2(x, y + 49.),
             format!(
-                "Hand {} of {}   ·   Input weight {:?}   ·   Share on this line",
+                "Hand {} of {}   ·   {} reached   ·   Weight {:?}   ·   Line share",
                 self.selected + 1,
                 hands.len(),
+                hands.iter().filter(|h| h.share > 0.).count(),
                 hands[self.selected].combo.weight
             ),
             14.,
@@ -474,17 +484,15 @@ impl View {
             );
             right(ui, pos2(r.right(), cy), value, 16., TEXT);
         }
-        label(
-            ui,
-            pos2(x, r.bottom() - 9.),
-            if M::PRIZES {
-                "Expected prize change for this hand, measured from before the pot was funded."
-            } else {
-                "Net EV is this hand’s expected chips from the start, after bets and calls."
-            },
-            14.,
-            MUTED,
-        );
+        let note = if M::PRIZES {
+            "Expected prize change for this hand, measured from before the pot was funded."
+                .to_owned()
+        } else {
+            let price = super::practice::price(seat, actions, pos);
+            format!("{price}   ·   Net EV in chips from the start")
+        };
+        label(ui, pos2(x, r.bottom() - 9.), &note, 14., MUTED);
+        readout(ui, r.with_min_y(r.bottom() - 18.), "price", || note.clone());
         None
     }
 }
