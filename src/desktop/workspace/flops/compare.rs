@@ -1,4 +1,5 @@
 //! Edit picks drops the whole batch. Changing decisions only changes the view.
+mod changes;
 mod groups;
 mod inspect;
 mod practice;
@@ -12,6 +13,7 @@ use crate::desktop::{
     model::{Setup, chips, display_chips},
     paint::*,
 };
+pub(super) use changes::Changes;
 use eframe::egui::*;
 use groups::Results;
 use std::{
@@ -32,6 +34,8 @@ const SEAT: [&str; 2] = ["OOP", "IP"];
 const SECONDS: u32 = 60;
 
 pub(super) struct View {
+    pub(super) changes: Option<Box<Changes>>,
+    focus_compare: bool,
     lines: Vec<Line>,
     decision: usize,
     job: Option<Job>,
@@ -209,6 +213,7 @@ impl View {
         results.marker = Some(format!("Reopened · {name}"));
         results.reopened = Some(entry);
         v.decision = index;
+        v.focus_compare = true;
         v.result = Some(Ok(results));
         Ok(v)
     }
@@ -269,6 +274,8 @@ impl View {
             }
         }
         Self {
+            changes: None,
+            focus_compare: false,
             lines,
             decision: 0,
             job: None,
@@ -333,11 +340,18 @@ fn decision(ui: &Ui, r: Rect, v: &mut View) {
     }
     let line = r.shrink2(vec2(12., 0.)).with_max_x(r.right() - 32.);
     table::fit(ui, line, &v.lines[v.decision].title, 16., TEXT);
+    chevron(ui, r, true, MINT);
+}
+
+fn chevron(ui: &Ui, r: Rect, down: bool, color: Color32) {
     let p = r.right_center() - vec2(18., 0.);
-    ui.painter()
-        .line_segment([p - vec2(4., 2.), p + vec2(0., 2.)], Stroke::new(2., MINT));
-    ui.painter()
-        .line_segment([p + vec2(0., 2.), p + vec2(4., -2.)], Stroke::new(2., MINT));
+    let dy = if down { 2. } else { -2. };
+    for dx in [-4., 4.] {
+        ui.painter().line_segment(
+            [p + vec2(dx, -dy), p + vec2(0., dy)],
+            Stroke::new(2., color),
+        );
+    }
 }
 
 fn solve_time(elapsed: f64) -> String {
@@ -358,6 +372,13 @@ pub(super) fn show(
     dialog: &mut Option<Dialog>,
 ) -> Option<Setup> {
     let v = view.as_mut()?;
+    if let Some(changes) = &mut v.changes {
+        if changes.show(ui, r, &v.lines[v.decision]) {
+            v.changes = None;
+            ui.ctx().request_discard("Return to original report");
+        }
+        return None;
+    }
     // Do not draw or register report controls while a question is visible.
     if let Some(Ok(results)) = &mut v.result
         && let Some(practice) = &mut results.practice
@@ -457,7 +478,9 @@ pub(super) fn show(
     panel(ui, top);
     let q = top.min + vec2(16., 29.);
     let previous = v.decision;
-    let selector = rect(q.x + 80., q.y - 18., top.width() - 466., 36.);
+    let reopened = finished.and_then(|s| s.reopened.clone());
+    let space = if reopened.is_some() { 198. } else { 0. };
+    let selector = rect(q.x + 80., q.y - 18., top.width() - 466. - space, 36.);
     decision(ui, selector, v);
     if previous != v.decision {
         if let Some(Ok(s)) = &mut v.result {
@@ -475,7 +498,23 @@ pub(super) fn show(
     );
     let node = &data.tree.decisions()[v.decision];
     let actor = &v.lines[v.decision].actor;
-    let seat = pos2(top.right() - 209., q.y);
+    let seat = pos2(top.right() - 209. - space, q.y);
+    if let Some(entry) = reopened {
+        let area = rect(top.right() - 204., q.y - 18., 188., 36.);
+        let title = "Compare saved report";
+        let pick = button_response(ui, area, title, None);
+        pick.widget_info(|| WidgetInfo::labeled(Role::Button, pick.enabled(), title));
+        if v.focus_compare && pick.enabled() && pick.sense.is_focusable() {
+            pick.request_focus();
+            v.focus_compare = false;
+        }
+        if pick.clicked() {
+            v.focus_compare = true;
+            *dialog = Some(Dialog::compare(ui.ctx(), entry, node.line.clone()));
+            ui.ctx().request_discard("Choose another saved report");
+            return None;
+        }
+    }
     heading(ui, seat, actor, 14., MINT);
     let run = if complete {
         rect(end - 220., p.y - 10., 92., 38.)

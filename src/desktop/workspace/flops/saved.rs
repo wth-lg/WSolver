@@ -21,6 +21,7 @@ use wsolver::reports::flops::strategy::archive;
 
 pub(super) enum Done {
     Close,
+    Compared(Box<compare::Changes>),
     Saved(String),
     Opened(Box<(Data, Vec<usize>, compare::View)>),
 }
@@ -97,6 +98,7 @@ struct Draft {
 #[derive(Default)]
 pub(super) struct Dialog {
     draft: Option<Box<Draft>>,
+    base: Option<(Entry, Vec<String>)>,
     items: Vec<Entry>,
     confirm: Option<usize>,
     job: Option<Job>,
@@ -120,6 +122,13 @@ impl Dialog {
         let mut dialog = Self::default();
         dialog.refresh(ctx);
         dialog
+    }
+
+    pub fn compare(ctx: &Context, entry: Entry, line: Vec<String>) -> Self {
+        Self {
+            base: Some((entry, line)),
+            ..Self::list(ctx)
+        }
     }
 
     fn refresh(&mut self, ctx: &Context) {
@@ -297,24 +306,44 @@ impl Dialog {
     }
 
     fn picker(&mut self, ui: &mut Ui) -> bool {
-        ui.heading("Saved reports");
-        ui.label(format!(
-            "{} of {} on this Mac  ·  Reopen without solving or changing Study.",
-            self.items.len(),
-            reports::CAPACITY
-        ));
-        if self.items.is_empty() && self.error.is_none() {
+        let comparing = self.base.is_some();
+        if let Some((a, _)) = &self.base {
+            ui.heading("Compare saved report");
             ui.label(
-                "Run a comparison, then choose Save report… to keep its decisions and drills.",
+                RichText::new(format!("A  ·  {}", a.name.as_deref().unwrap_or_default()))
+                    .color(MINT),
             );
+            ui.label("Choose B for this decision. Ranges and flops may differ. Pot, stacks and betting rules through the river must match.");
+        } else {
+            ui.heading("Saved reports");
+            ui.label(format!(
+                "{} of {} on this Mac  ·  Reopen without solving or changing Study.",
+                self.items.len(),
+                reports::CAPACITY
+            ));
+            if self.items.is_empty() && self.error.is_none() {
+                ui.label(
+                    "Run a comparison, then choose Save report… to keep its decisions and drills.",
+                );
+            }
         }
         let mut open = None;
+        let mut others = false;
         for (i, entry) in self.items.iter().enumerate() {
+            if self
+                .base
+                .as_ref()
+                .is_some_and(|(a, _)| a.name == entry.name)
+            {
+                continue;
+            }
+            others = true;
             let name = entry.name.as_deref().unwrap_or("Damaged report");
             ui.push_id((i, name), |ui| {
                 ui.horizontal(|ui| {
                     let title = Label::new(RichText::new(name).size(16.).color(TEXT)).truncate();
-                    ui.add_sized([225., 32.], title).on_hover_text(name);
+                    ui.add_sized([if comparing { 325. } else { 225. }, 32.], title)
+                        .on_hover_text(name);
                     let count = match entry.count {
                         0 => String::new(),
                         1 => "1 flop".into(),
@@ -323,10 +352,15 @@ impl Dialog {
                     ui.add_sized([64., 32.], Label::new(count));
                     if entry.name.is_none() {
                         ui.allocate_space(vec2(90., 32.));
-                    } else if row_button(ui, "Reopen", name, Some(MINT)) {
+                    } else if row_button(
+                        ui,
+                        if comparing { "Compare" } else { "Reopen" },
+                        name,
+                        Some(MINT),
+                    ) {
                         open = Some(entry.clone());
                     }
-                    if row_button(ui, "Remove…", name, None) {
+                    if !comparing && row_button(ui, "Remove…", name, None) {
                         self.confirm = Some(i);
                         self.error = None;
                         ui.ctx().request_discard("Confirm removing report");
@@ -334,10 +368,20 @@ impl Dialog {
                 })
             });
         }
+        if comparing && !others && self.error.is_none() {
+            ui.label("Save another flop report to compare it here.");
+        }
         if let Some(entry) = open {
-            self.start(ui.ctx(), "Reading saved report…", true, move |stop| {
-                reopen(entry, stop)
-            });
+            if let Some((a, line)) = self.base.clone() {
+                self.start(ui.ctx(), "Comparing saved decisions…", true, move |stop| {
+                    let changes = compare::Changes::open([a, entry], &line, stop)?;
+                    Ok(Reply::Finish(Done::Compared(Box::new(changes))))
+                });
+            } else {
+                self.start(ui.ctx(), "Reading saved report…", true, move |stop| {
+                    reopen(entry, stop)
+                });
+            }
         }
         ui.horizontal(|ui| {
             let done = ui.add_sized([110., 36.], Button::new("Back")).clicked();
