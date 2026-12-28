@@ -74,6 +74,16 @@ struct Ranked {
     held: u64,
 }
 
+impl Chart {
+    /// Original board-legal betting hands in card order. No outcome or
+    /// ranking information for the current caller is exposed.
+    pub fn betting_hands(&self) -> Vec<Combo> {
+        let mut hands: Vec<_> = self.bets.iter().map(|r| r.hand).collect();
+        hands.sort_unstable_by_key(|h| h.cards);
+        hands
+    }
+}
+
 fn direct(hero: &[Ranked], bets: &[Ranked], stop: &AtomicBool) -> Option<Vec<Outcome>> {
     hero.par_iter()
         .map(|a| {
