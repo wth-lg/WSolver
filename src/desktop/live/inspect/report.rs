@@ -1,4 +1,4 @@
-//! Project one chance read and up to four matching decisions on the same revision.
+//! Project selected cards or every legal last card, one decision at a time on the same revision.
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -10,6 +10,14 @@ use wsolver::{
 
 pub(super) const MAX_CARDS: usize = 4;
 const MOVES: usize = 16; // Live reader column limit.
+
+// Chance lists only positive support. Start from the physical deck so blocked cards stay visible.
+pub(super) fn deck(board: &[u8]) -> Vec<u8> {
+    let mut cards = Vec::with_capacity(53 - board.len());
+    cards.push(*board.last().unwrap());
+    cards.extend((0..52).filter(|c| !board.contains(c)));
+    cards
+}
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Mix {
@@ -152,18 +160,23 @@ pub(super) fn read(
         .iter()
         .rposition(|s| matches!(s, Step::Deal(_)))
         .ok_or("Deal a turn or river first.")?;
-    if !(1..=MAX_CARDS).contains(&cards.len()) || line[deal] != Step::Deal(cards[0]) {
-        return Err("Keep the current card and select up to three others.");
+    if cards.is_empty() || cards.len() > 49 || line[deal] != Step::Deal(cards[0]) {
+        return Err("Keep the current turn or river.");
     }
     let prefix = live.inspect(revision, &line[..deal], budget()?, cancel)?;
     let Next::Chance { cards: chances, .. } = prefix.next else {
         return Err("This line has no matching deal.");
     };
-    let mut rows = Vec::with_capacity(cards.len());
+    if cards.len() > MAX_CARDS && cards.len() + prefix.board.len() != 52 {
+        return Err("Choose up to four cards or the whole street.");
+    }
     for (i, &card) in cards.iter().enumerate() {
         if card >= 52 || prefix.board.contains(&card) || cards[..i].contains(&card) {
             return Err("Choose distinct cards outside the earlier board.");
         }
+    }
+    let mut rows = Vec::with_capacity(cards.len());
+    for &card in cards {
         let chance = chances.iter().find(|(c, _)| *c == card).map_or(0., |x| x.1);
         let mixes = if chance == 0. {
             [Ok(Mix::default()); 2]
