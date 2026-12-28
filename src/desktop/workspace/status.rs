@@ -72,6 +72,7 @@ pub(super) fn solved(ui: &Ui, area: Rect, page: Page, study: &Study) {
     };
     let method = match study.solved.method() {
         Method::Native => "Native".to_owned(),
+        Method::Compact(_) if study.wide => "Wide · Session only".into(),
         Method::Compact(info) => format!("Compact · {}", schedule_name(info.schedule)),
     };
     let (outcome, tag) = if study.stopped == Stop::Target {
@@ -212,11 +213,11 @@ fn details(ui: &mut Ui, study: &Study, method: &str, reason: &str, color: Color3
         });
     });
     if let Method::Compact(info) = study.solved.method() {
-        compact_details(ui, r, info);
+        compact_details(ui, r, info, study.wide);
     }
 }
 
-fn compact_details(ui: &Ui, r: Rect, info: &CompactInfo) {
+fn compact_details(ui: &Ui, r: Rect, info: &CompactInfo, wide: bool) {
     let pos = |y| r.min + vec2(0., y);
     let sharing = match (info.requested, info.storage) {
         (Mode::Physical, _) => "Kept separate as requested",
@@ -246,7 +247,11 @@ fn compact_details(ui: &Ui, r: Rect, info: &CompactInfo) {
             || format!("{name}. {value}"),
         );
     }
-    let note = "Includes reports. The app can use more memory.";
+    let note = if wide {
+        "Stock · Guarded · 240 s · Setup only can be saved"
+    } else {
+        "Includes reports. The app can use more memory."
+    };
     label(ui, pos(224.), note, 14., MUTED);
     readout(ui, r.with_min_y(pos(214.).y), "budget", || note.into());
 }

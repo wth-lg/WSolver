@@ -1,4 +1,4 @@
-//! Quote both Study routes from one bounded layout. Only the numbers leave the worker.
+//! Quote ordinary Study routes and retain an eligible one-shot plan on Mac.
 use super::{Compact, EstimateResult, Limits, Report, memory, schedule_name};
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -10,6 +10,8 @@ pub struct Quote {
     turn_trial: bool,
     // Restore returns to the draft being quoted. Undo returns to Spot setup.
     previous: Option<usize>,
+    #[cfg(target_os = "macos")]
+    pub(super) wide: Option<crate::desktop::wide::Offer>,
 }
 
 pub(super) fn thread_count(n: usize) -> String {
@@ -115,7 +117,42 @@ impl Quote {
             alternative,
             turn_trial,
             previous,
+            #[cfg(target_os = "macos")]
+            wide: None,
         })
+    }
+
+    pub(super) fn over_ceiling(&self) -> bool {
+        self.current.with_reports_bytes > (Limits::COMPACT_MIB as usize) << 20
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn changed_threads(&self, threads: Option<usize>) -> bool {
+        threads.is_some_and(|n| n != self.current.threads)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn with_wide(
+        mut self,
+        tree: wsolver::navigation::Tree,
+        method: Compact,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
+        let mib = self.current.with_reports_bytes.div_ceil(1 << 20);
+        if self.over_ceiling()
+            && mib <= 6144
+            && method == Compact::Stock
+            && self.current.requested == Mode::Physical
+            && tree.spot().flop.is_some()
+            && self.current.threads <= 16
+        {
+            self.wide = Some(crate::desktop::wide::Offer::new(
+                tree,
+                self.current.with_reports_bytes,
+                cancel,
+            )?);
+        }
+        Ok(self)
     }
 }
 
@@ -164,6 +201,17 @@ fn guidance(q: CompactEstimate) -> String {
     let solve = q.with_reports_bytes.div_ceil(1 << 20);
     let live = q.live_bytes.div_ceil(1 << 20);
     if solve > max {
+        #[cfg(target_os = "macos")]
+        if solve > 6144 {
+            return format!(
+                "Reports need {solve} MiB, above the 6144 MiB wide limit. Remove sizes or narrow the ranges."
+            );
+        } else {
+            return format!(
+                "Above {max} MiB. To check a wide flop, select Stock, Keep separate and at most 16 threads."
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
         return format!(
             "Both exceed the {max} MiB maximum. Narrow the ranges or remove bet or raise sizes."
         );
@@ -280,6 +328,13 @@ impl Quote {
         let learned = memory(q.payload_bytes as f64 / 1048576.);
         let extra = memory(q.result_bytes as f64 / 1048576.);
         let mut message = guidance(q);
+        #[cfg(target_os = "macos")]
+        if self.wide.is_some() && !selected {
+            message = format!(
+                "Above the ordinary limit. Review a one-time {} MiB solve with reports, or reduce the sizes.",
+                q.with_reports_bytes.div_ceil(1 << 20)
+            );
+        }
         if larger_pool {
             message.push_str(&format!(
                 "\nLearned tables  ·  {learned}       Extra live result  ·  {extra}"
@@ -363,7 +418,7 @@ impl Quote {
         };
         let area = rect(r.left(), r.top() + 444., 720., 45.);
         let text = format!(
-            "Solver budget up to {} MiB. The app, allocator and system can need more memory.\n{note}",
+            "Ordinary budget up to {} MiB. The app, allocator and system can need more memory.\n{note}",
             Limits::COMPACT_MIB
         );
         paragraph(ui, area, &text, MUTED);

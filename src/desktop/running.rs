@@ -20,10 +20,18 @@ enum Stage {
     Measured { round: u32, seconds: f64, gap: f64 },
 }
 
+pub(super) enum Run {
+    Regular,
+    Guarded,
+    #[cfg(target_os = "macos")]
+    Wide(super::wide::Approved),
+}
+
 pub(super) struct Job {
     pub started: Instant,
     pub rx: Receiver<Result<Study, String>>,
     guarded: bool,
+    wide_mib: Option<usize>,
     cancel: Arc<AtomicBool>,
     latest: Arc<Mutex<Stage>>,
 }
@@ -38,16 +46,23 @@ impl Job {
     pub fn start(
         ctx: Context,
         input: Setup,
-        guarded: bool,
+        run: Run,
         drain: impl FnOnce() + Send + 'static,
     ) -> Self {
         let (tx, rx) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let latest = Arc::new(Mutex::new(Stage::Waiting));
+        let guarded = !matches!(run, Run::Regular);
+        let wide_mib = match &run {
+            #[cfg(target_os = "macos")]
+            Run::Wide(approved) => Some(approved.mib()),
+            _ => None,
+        };
         let job = Self {
             started: Instant::now(),
             rx,
             guarded,
+            wide_mib,
             cancel: cancel.clone(),
             latest: latest.clone(),
         };
@@ -58,13 +73,18 @@ impl Job {
             }
             let result = if guarded || input.limits.compact.is_some() {
                 *latest.lock().unwrap() = Stage::Preparing;
-                input.run_compact(guarded, &cancel, |p| {
+                let notify = |p: wsolver::postflop::Progress| {
                     *latest.lock().unwrap() = Stage::Measured {
                         round: p.iterations,
                         seconds: p.seconds,
                         gap: p.exploitability_pct,
                     };
-                })
+                };
+                match run {
+                    #[cfg(target_os = "macos")]
+                    Run::Wide(approved) => approved.solve(&input.line, &cancel, notify),
+                    _ => input.run_compact(guarded, &cancel, notify),
+                }
             } else {
                 input.solve()
             };
@@ -125,10 +145,17 @@ impl Job {
                 }
             }
         };
-        let budget = format!(
-            "Limits   {} rounds   ·   {} s including setup   ·   {} MiB",
-            limits.max_iterations, limits.max_seconds, limits.max_memory_mb
-        );
+        let budget = if let Some(mib) = self.wide_mib {
+            format!(
+                "This run only   ·   {} rounds   ·   240 s   ·   {mib} MiB",
+                limits.max_iterations
+            )
+        } else {
+            format!(
+                "Limits   {} rounds   ·   {} s including setup   ·   {} MiB",
+                limits.max_iterations, limits.max_seconds, limits.max_memory_mb
+            )
+        };
         let note = if self.guarded {
             "Both seats train every round. Some checks stop early when one seat already rules out the target. Only full checks appear here."
         } else {
