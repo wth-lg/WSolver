@@ -16,6 +16,14 @@ struct Group {
     ev: f64,
 }
 
+// Use all EV-bearing hands once, before any suit or overlapping draw filters.
+pub(super) fn action_total(node: &Decision, column: usize) -> f64 {
+    node.hands
+        .iter()
+        .map(|h| h.deal_share * f64::from(h.frequency[column]))
+        .sum()
+}
+
 fn mix_ev(hand: &Hand) -> f64 {
     hand.frequency
         .iter()
@@ -57,7 +65,13 @@ struct Section {
     groups: Vec<Group>,
 }
 
+enum Command {
+    Close,
+    Compare,
+}
+
 pub(super) struct Breakdown {
+    returning: bool,
     sections: Vec<Section>,
     section: usize,
     range: Option<ActionRange>,
@@ -144,6 +158,7 @@ impl Breakdown {
                 .collect(),
         });
         let mut view = Self {
+            returning: false,
             section: if by_class { sections.len() - 1 } else { 0 },
             sections,
             range: None,
@@ -153,6 +168,15 @@ impl Breakdown {
         };
         view.focus((None, selected));
         view
+    }
+
+    pub(super) fn comparison(&self) -> (String, &[usize], usize, usize) {
+        let group = &self.groups()[self.group];
+        let (title, first) = match &self.range {
+            Some(range) => (range.title(&group.name), range.column),
+            None => (group.name.clone(), 1),
+        };
+        (title, &group.indices, group.indices[self.hand], first)
     }
 
     fn groups(&self) -> &[Group] {
@@ -217,7 +241,11 @@ impl Session {
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(190))
             .show(ui.ctx(), |ui| view.show(ui, self));
-        if modal.inner || modal.should_close() {
+        if matches!(modal.inner, Some(Command::Compare)) {
+            view.returning = true;
+            self.ev_map = Some(ev_map::Map::for_group(self.current(), view));
+            ui.ctx().request_discard("Compare this group");
+        } else if modal.inner.is_some() || modal.should_close() {
             ui.ctx().request_discard("Closed hand groups");
         } else {
             self.breakdown = Some(view);

@@ -1,11 +1,14 @@
 //! A comparison of two columns in the current Study report.
+mod subset;
 use super::*;
 use chop_solver::cards::card_name;
+use subset::Subset;
 use wsolver::Stop;
 
 pub(super) struct Map {
     pair: [usize; 2],
     selected: usize,
+    subset: Option<Box<Subset>>,
 }
 
 impl Session {
@@ -18,6 +21,9 @@ impl Session {
             .backdrop_color(Color32::from_black_alpha(195))
             .show(ui.ctx(), |ui| map.show(ui, self));
         if modal.inner || modal.should_close() {
+            if let Some(group) = map.subset {
+                self.breakdown = Some(group.origin);
+            }
             ui.ctx().request_discard("Closed EV map");
         } else {
             self.ev_map = Some(map);
@@ -30,6 +36,29 @@ impl Map {
         Self {
             pair: [1, 0],
             selected,
+            subset: None,
+        }
+    }
+
+    pub(super) fn for_group(node: &Decision, origin: breakdown::Breakdown) -> Self {
+        let (name, ids, selected, first) = origin.comparison();
+        let classes = subset::classes(node, ids);
+        Self {
+            pair: [first, usize::from(first == 0)],
+            selected,
+            subset: Some(Box::new(Subset {
+                origin,
+                name,
+                classes,
+                focus: true,
+            })),
+        }
+    }
+
+    fn ids<'a>(&'a self, node: &'a Decision, class: usize) -> &'a [usize] {
+        match &self.subset {
+            Some(group) => &group.classes[class],
+            None => &node.cells[class].indices,
         }
     }
 
@@ -40,18 +69,8 @@ impl Map {
 
     fn means(&self, node: &Decision) -> [Option<f64>; 169] {
         std::array::from_fn(|i| {
-            let cell = &node.cells[i];
-            // Study omits unavailable EV rows from both indices and deal_share.
-            (cell.deal_share > 0.).then(|| {
-                cell.indices
-                    .iter()
-                    .map(|&j| {
-                        let hand = &node.hands[j];
-                        hand.deal_share * self.difference(hand)
-                    })
-                    .sum::<f64>()
-                    / cell.deal_share
-            })
+            self.measure(node, self.ids(node, i).iter().copied())
+                .map(|m| m.mean)
         })
     }
 
@@ -67,12 +86,17 @@ impl Map {
         );
         let right_panel = r.with_min_x(grid.right() + 20.);
         header(ui, r, right_panel.left(), session);
-        if button(
-            ui,
-            rect(r.right() - 82., r.top() + 5., 82., 36.),
-            "Close",
-            None,
-        ) {
+        let (back, width) = if let Some(group) = &mut self.subset {
+            if group.focus && ui.memory(|m| m.top_modal_layer() == Some(ui.layer_id())) {
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to group")));
+                group.focus = false;
+            }
+            ("Back to group", 133.)
+        } else {
+            ("Close", 82.)
+        };
+        let close = rect(r.right() - width, r.top() + 5., width, 36.);
+        if button(ui, close, back, None) && !practice::repeating(ui) {
             return true;
         }
 
@@ -84,15 +108,36 @@ impl Map {
             .collect();
         self.choose(ui, rect(r.left(), r.top() + 66., r.width(), 36.), &names);
         let pair = self.pair.map(|i| names[i].as_str());
+        let grid = if let Some(group) = &self.subset {
+            let band = rect(r.left(), r.top() + 114., r.width(), 62.);
+            let stats = self.measure(node, group.classes.iter().flatten().copied());
+            if group.summary(ui, band, node, self.pair[0], pair, stats) {
+                self.subset = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Swap")));
+                ui.ctx().request_discard("Show all live hands");
+                return false;
+            }
+            if stats.is_none() {
+                return false;
+            }
+            grid.with_min_y(band.bottom() + 12.)
+        } else {
+            grid
+        };
         let means = self.means(node);
         self.navigate(ui, node);
         self.grid(ui, grid, node, &means, pair);
         let index = node.hands[self.selected].cell();
         let detail = right_panel.with_min_y(grid.top());
-        let group = &node.cells[index].indices;
+        let group = self.ids(node, index);
         let title = format!("{}   ·   {}", class(index), count(group.len()));
         let mean = means[index].unwrap();
-        let value = format!("Mean  {} bb", signed(mean, 3));
+        let (scope, top, bottom) = if self.subset.is_some() {
+            ("Class mean", 55., 116.)
+        } else {
+            ("Mean", 69., 122.)
+        };
+        let value = format!("{scope}  {} bb", signed(mean, 3));
         heading(ui, detail.min + vec2(0., 13.), title, 19., TEXT);
         ui.painter().text(
             detail.right_top() + vec2(0., 13.),
@@ -111,10 +156,14 @@ impl Map {
             MUTED,
         );
         let rows = detail
-            .with_min_y(grid.top() + 69.)
-            .with_max_y(r.bottom() - 122.);
-        self.rows(ui, rows, node, group, pair);
+            .with_min_y(grid.top() + top)
+            .with_max_y(r.bottom() - bottom);
+        if let Some(selected) = self.rows(ui, rows, node, group, pair) {
+            self.selected = selected;
+            ui.ctx().request_discard("Selected combo");
+        }
         if self.footer(ui, detail, node, pair) {
+            self.subset = None;
             session.selected = self.selected;
             return true;
         }
@@ -126,7 +175,11 @@ impl Map {
         paragraph(
             ui,
             r.with_min_y(r.bottom() - 113.),
-            "Means use deal % after betting and card removal. Hands can favor opposite sides. Blank cells lack EVs. Only this pair is compared.",
+            if self.subset.is_some() {
+                "Means use deal %. Within group shows how often these hands take the first action. Share is their part of all such plays with EVs."
+            } else {
+                "Means use deal % after betting and card removal. Hands can favor opposite sides. Blank cells lack EVs. Only this pair is compared."
+            },
             MUTED,
         );
         let hand = &node.hands[self.selected];
@@ -158,30 +211,23 @@ impl Map {
     }
 
     fn navigate(&mut self, ui: &Ui, node: &Decision) {
-        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        let key = |k| selection_key(ui, k);
         let index = node.hands[self.selected].cell();
-        let ids = &node.cells[index].indices;
+        let first = |i| self.ids(node, i).first().copied();
         if key(Key::ArrowUp) {
-            if let Some(c) = node.cells[..index]
-                .iter()
-                .rev()
-                .find(|c| !c.indices.is_empty())
-            {
-                self.selected = c.indices[0];
+            if let Some(id) = (0..index).rev().find_map(first) {
+                self.selected = id;
             }
         } else if key(Key::ArrowDown) {
-            if let Some(c) = node.cells[index + 1..]
-                .iter()
-                .find(|c| !c.indices.is_empty())
-            {
-                self.selected = c.indices[0];
+            if let Some(id) = (index + 1..node.cells.len()).find_map(first) {
+                self.selected = id;
             }
         } else {
+            let ids = self.ids(node, index);
             let pos = ids.iter().position(|&i| i == self.selected).unwrap();
             if key(Key::ArrowLeft) {
                 self.selected = ids[pos.saturating_sub(1)];
-            }
-            if key(Key::ArrowRight) {
+            } else if key(Key::ArrowRight) {
                 self.selected = ids[(pos + 1).min(ids.len() - 1)];
             }
         }
@@ -193,7 +239,8 @@ impl Map {
             Rect::from_center_size(r.center(), vec2(72., 36.)),
             "Swap",
             None,
-        ) {
+        ) && !practice::repeating(ui)
+        {
             self.pair.swap(0, 1);
         }
         for (side, x, mark, color) in [(0, r.left(), "+", MINT), (1, r.center().x + 48., "−", GOLD)]
@@ -284,7 +331,7 @@ impl Map {
                 ink(v),
             );
             if response.clicked() {
-                self.selected = node.cells[i].indices[0];
+                self.selected = self.ids(node, i)[0];
                 ui.ctx().request_discard("Selected class");
             }
             let active = node.hands[self.selected].cell() == i;
@@ -332,13 +379,14 @@ impl Map {
     }
 
     fn rows(
-        &mut self,
+        &self,
         ui: &Ui,
         r: Rect,
         node: &Decision,
         ids: &[usize],
         [first, second]: [&str; 2],
-    ) {
+    ) -> Option<usize> {
+        let mut selected = None;
         let edge = |i: usize| r.left() + r.width() * [0.16, 0.35, 0.56, 0.77, 1.][i] - 6.;
         let text = |col: usize, y: f32, s: &str, color: Color32| {
             let w = edge(col) - edge(col - 1) - 4.;
@@ -365,17 +413,24 @@ impl Map {
             );
             let response = hit(ui, tile, ("ev hand", id));
             if response.clicked() {
-                self.selected = id;
-                ui.ctx().request_discard("Selected combo");
+                selected = Some(id);
             }
             let active = self.selected == id;
             response.widget_info(|| {
-                WidgetInfo::selected(
-                    Role::Button,
-                    true,
-                    active,
-                    hand.cards.map(card_name).concat(),
-                )
+                let cards = hand.cards.map(card_name).concat();
+                let title = if self.subset.is_some() {
+                    format!(
+                        "{}. Deal share {}. {first} {} bb. {second} {} bb. Difference {} bb.",
+                        cards,
+                        share(hand.deal_share),
+                        ev_text(hand.ev[self.pair[0]]),
+                        ev_text(hand.ev[self.pair[1]]),
+                        signed(self.difference(hand), 3)
+                    )
+                } else {
+                    cards
+                };
+                WidgetInfo::selected(Role::Button, true, active, title)
             });
             ui.painter()
                 .rect_filled(tile, 5, if active { rgb(33, 57, 72) } else { WELL });
@@ -391,6 +446,7 @@ impl Map {
             let v = self.difference(hand);
             text(4, y, &signed(v, 3), ink(v));
         }
+        selected
     }
 }
 
@@ -425,7 +481,10 @@ fn header(ui: &Ui, r: Rect, left: f32, session: &Session) {
     } else {
         (format!("{} with EVs", count(node.hands.len())), MUTED)
     };
-    label(ui, pos2(left, y + 40.), coverage, 14., color);
+    label(ui, pos2(left, y + 40.), &coverage, 14., color);
+    readout(ui, rect(left, y, 255., 54.), "EV coverage", || {
+        format!("{status}. {coverage}.")
+    });
 }
 
 fn count(n: usize) -> String {
@@ -437,7 +496,7 @@ fn count(n: usize) -> String {
 }
 
 fn share(v: f64) -> String {
-    if v < 0.0001 {
+    if v > 0. && v < 0.0001 {
         "<0.01%".into()
     } else if v > 0.9999 && v < 1. {
         ">99.99%".into()

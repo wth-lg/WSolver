@@ -22,6 +22,15 @@ use eframe::egui::*;
 use grid::hand_grid;
 use practice::Practice;
 
+// The group list and EV map use arrows for selection. Keep Tab focus on the control.
+fn selection_key(ui: &Ui, key: Key) -> bool {
+    let pressed = ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+    if pressed {
+        ui.memory_mut(|m| m.move_focus(FocusDirection::None));
+    }
+    pressed
+}
+
 /// Initial display only. Never part of the solver input or a saved spot.
 #[derive(Clone, Copy)]
 pub(super) enum Focus {
