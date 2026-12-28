@@ -318,7 +318,7 @@ impl Basis {
     }
 }
 
-fn ev(x: f64) -> String {
+pub(super) fn ev(x: f64) -> String {
     if x == 0. {
         "0.000".into()
     } else if x.abs() < 0.000001 || x.abs() >= 10000. {
