@@ -90,14 +90,13 @@ pub(super) fn show(ui: &Ui, r: Rect, busy: bool) -> Option<Setup> {
     if busy {
         right(ui, entry.right_center(), "Solve in progress", 14., GOLD);
     } else {
-        right(
-            ui,
-            entry.left_center() - vec2(13., 0.),
-            "Browse by seat",
-            14.,
-            MUTED,
-        );
-        picker.open |= button(ui, entry, "Matchups", None);
+        let edit = button_response(ui, entry, "Matchups", None);
+        edit.widget_info(|| {
+            WidgetInfo::labeled(Role::Button, true, "Matchups · editable cash examples")
+        });
+        picker.open |= edit
+            .on_hover_text("Choose a matchup to edit and solve.")
+            .clicked();
     }
     if !picker.open {
         return None;

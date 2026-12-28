@@ -1,5 +1,9 @@
+mod picker;
+pub(in crate::desktop) use picker::Book;
+
 use super::Setup;
 use crate::desktop::model::{Compact, Study};
+use chop_solver::cards::parse_board;
 use serde::Deserialize;
 use wsolver::{Stop, navigation::Method};
 
@@ -44,6 +48,9 @@ static FILES: [Pair; 12] = [
 struct Index {
     version: u32,
     collection: String,
+    method: String,
+    storage: String,
+    units: String,
     postflop_seats: [String; 2],
     chart_bytes: usize,
     items: [Item; FILES.len()],
@@ -63,13 +70,27 @@ struct Item {
     estimated_bytes: usize,
 }
 
-const INVALID: &str = "This built-in study failed its checks. Your Study is unchanged.";
+const INVALID: &str =
+    "Couldn’t verify this result. Your Study is unchanged. Choose Cancel to return.";
+
+impl Item {
+    fn matches_board(&self) -> bool {
+        let Some((_, key)) = self.id.split_once('-') else {
+            return false;
+        };
+        parse_board(&self.board).is_ok()
+            && key.replace('-', "") == self.board.replace(' ', "").to_ascii_lowercase()
+    }
+}
 
 impl Index {
     fn read() -> Result<Self, &'static str> {
         let index: Self = serde_json::from_slice(asset!("index.json")).map_err(|_| INVALID)?;
         if index.version != 1
             || index.collection != "hu20"
+            || index.method != "Compact Stock"
+            || index.storage != "physical f32"
+            || index.units != "bb"
             || index.postflop_seats != ["BB", "BTN"]
             || index.chart_bytes != asset!("hu20.json").len()
         {
@@ -77,6 +98,7 @@ impl Index {
         }
         for (item, file) in index.items.iter().zip(&FILES) {
             if item.id != file.id
+                || !item.matches_board()
                 || item.setup_bytes != file.setup.len()
                 || item.snapshot_bytes != file.snapshot.len()
                 || item.stop != "target"
@@ -97,6 +119,7 @@ impl Index {
             || setup.pot != item.pot.to_string()
             || setup.stack != item.stack.to_string()
             || setup.limits.compact != Some(Compact::Stock)
+            || setup.limits.isomorphism
             || setup.target != "0.1"
             || !setup.line.is_empty()
         {
@@ -122,7 +145,6 @@ impl Index {
     }
 }
 
-#[cfg(test)]
 #[test]
 fn ready_studies_reopen_at_the_advertised_board_and_gap() {
     let index = Index::read().unwrap();
