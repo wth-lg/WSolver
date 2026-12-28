@@ -232,7 +232,7 @@ pub fn solve(
         (options.method, cap),
         None,
         cancel,
-        Some(&mut reports),
+        Some(super::Output::Street(&mut reports)),
         |v| {
             let p = Progress::measured(v, unit)?;
             let stop = if p.mean_gain <= options.target {

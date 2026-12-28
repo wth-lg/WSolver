@@ -286,9 +286,13 @@ impl Session {
         self.run = run;
         let prior = self.last.take().map(|(_, p)| p);
         self.trainer.clock.start = Instant::now() - self.active;
-        let result = self
-            .trainer
-            .train(self.run, prior, cancel, notify, Some(&mut self.reports));
+        let result = self.trainer.train(
+            self.run,
+            prior,
+            cancel,
+            notify,
+            Some(super::Output::Street(&mut self.reports)),
+        );
         self.active = self.trainer.clock.start.elapsed();
         if cancel.load(Ordering::Relaxed) {
             return Err(CANCELLED.into());
