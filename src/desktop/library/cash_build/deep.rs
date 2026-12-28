@@ -4,7 +4,7 @@ use chop_solver::{
     cards::{card_name, parse_board},
     range::{Combo, parse_range},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
 
 struct Family {
