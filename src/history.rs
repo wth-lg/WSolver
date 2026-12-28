@@ -132,6 +132,21 @@ type Parsed<T> = Result<T, &'static str>;
 
 /// Import independently so an invalid block cannot change a neighboring hand.
 pub fn replay(input: &str) -> Vec<Record> {
+    records(input, Awards::Current)
+}
+
+#[derive(Clone, Copy)]
+enum Awards {
+    Current,
+    BeforeShownCheck,
+}
+
+/// Only for checking saved marks and bookmarks. Review must install a fresh strict replay.
+pub(crate) fn validate_saved_view<T>(input: &str, validate: impl FnOnce(&[Record]) -> T) -> T {
+    validate(&records(input, Awards::BeforeShownCheck))
+}
+
+fn records(input: &str, awards: Awards) -> Vec<Record> {
     if input.len() > wsolver::MAX_INPUT_BYTES {
         return vec![Record {
             line: 1,
@@ -154,12 +169,12 @@ pub fn replay(input: &str) -> Vec<Record> {
         if !block.is_empty()
             && (line.starts_with("PokerStars ") || line.starts_with("Poker Hand #"))
         {
-            records.push(parse::record(&block));
+            records.push(parse::record(&block, awards));
             block.clear();
         }
         block.push((index + 1, line));
     }
-    records.push(parse::record(&block));
+    records.push(parse::record(&block, awards));
     records
 }
 
