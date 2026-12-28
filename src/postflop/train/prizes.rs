@@ -37,6 +37,8 @@ pub struct Progress {
 #[derive(Debug)]
 pub struct Outcome {
     pub options: Options,
+    /// The denomination and odd-chip rule used for every settlement.
+    pub grid: Grid,
     pub storage: Mode,
     pub stopped: Stop,
     pub progress: Progress,
@@ -101,6 +103,7 @@ fn prices(
     let unit = if peak == 0. { 1. } else { peak / MAGNITUDE };
     let scale = |p: &mut f64| {
         let scaled = *p / unit;
+        // Even a minimum positive prescribed reach must retain this price.
         if !scaled.is_finite() || (*p != 0. && (scaled * 1e-24) as f32 == 0.) {
             return Err("prize changes span too wide a range for Compact f32 training");
         }
@@ -144,8 +147,9 @@ impl Progress {
 
 /// Train one unraked street start. The spot's pot and effective stack are
 /// in big blinds and must match the funded table on the given grid.
-/// [Options::target] replaces the spot's chip target. Supply root_values
-/// off. All opening decisions are returned regardless of requested lines.
+/// [Options::target] replaces the spot's chip target. Turn off `root_values`.
+/// All opening decisions are returned regardless of requested lines.
+/// Progress is measured after round one, every ten rounds and at the cap.
 ///
 /// Prices, sweep products and root aggregates use f64. Compact updates,
 /// reach, chance sums and conditional rows use f32. Tiny action paths may
@@ -162,14 +166,19 @@ impl Progress {
 /// ```
 /// use wsolver::{icm::postflop::{Table, holdem::{Grid, OddTick}},
 ///     postflop::{prizes, sharing::Mode, update::Schedule}};
-/// let table = Table::new(&[35,40,20], &[5,5,0], &[60.,40.])?;
+/// let table = Table::new(&[35, 40, 20], &[5, 5, 0], &[60., 40.])?;
 /// let grid = Grid { ticks_per_bb: 1, odd_tick: OddTick::Oop };
 /// let options = prizes::Options {
 ///     method: Schedule::Stock.into(), sharing: Mode::Physical, target: 0.01,
 /// };
 /// let spot = wsolver::from_json(wsolver::DEMO.as_bytes())?;
 /// let result = prizes::solve(spot, &table, grid, options, &false.into(), |_| {})?;
-/// assert!(result.action_ev(0, 0, 0).is_some());
+/// // IP holds queens facing a pot bet. Folding costs about 2.83 prize units
+/// // relative to the pre-hand baseline, including the chips already paid.
+/// let facing = result.layout.tree().decision(&["bet:10"])?;
+/// let fold = result.action_ev(facing.index, 0, facing.choice("fold")?.column).unwrap();
+/// assert!((fold + 2.826156).abs() < 0.00001);
+/// assert!(result.progress.mean_gain <= options.target);
 /// # Ok::<(), String>(())
 /// ```
 pub fn solve(
@@ -187,7 +196,6 @@ pub fn solve(
         return Err("turn off root_values for Compact prize training".into());
     }
     let cap = spot.max_iterations;
-    let limit = spot.max_memory_mb;
     let (prepared, clock) = Trainer::prepare(spot, cancel, options.sharing)?;
     let layout = &prepared.layout;
     let size = prepared.sizing(layout.tree().spot().threads);
@@ -198,7 +206,7 @@ pub fn solve(
             layout.report_bytes(),
         )
         .saturating_add(pay);
-    let limit = limit << 20;
+    let limit = layout.tree().spot().max_memory_mb << 20;
     if training > limit {
         return Err(format!(
             "compact prize training needs {training} bytes, above max_memory_mb"
@@ -254,6 +262,7 @@ pub fn solve(
     }
     Ok(Outcome {
         options,
+        grid,
         storage,
         stopped,
         progress,
