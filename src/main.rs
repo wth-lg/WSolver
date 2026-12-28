@@ -35,8 +35,9 @@ Use zero-based hand_index and decision_index from replay, with explicit street-s
 Replay, analyze and session accept FILE.ohh (Open Hand History 1.4.9 USD NL Holdem cash).
 Use 2-10 dealt seats, an occupied button, full blinds, one board and one pot.
 Separate wrapped hands with a blank line. Only postflop streets starting heads-up can be graded.
-OHH replay and analyze also allow all-ins after a larger table starts a street heads-up.
-Both players need chips left and equal prior contributions. Session and English all-ins require two dealt players.
+OHH also accepts all-ins after a larger table starts a street with two players who
+have chips left and equal prior contributions. Grading an all-in requires two dealt players.
+English all-ins require two dealt players.
 OHH raises are debits. Network, site and exact game number identify each hand.
 Replay accepts a subset of English USD no-limit Hold'em cash hands (UTF-8, up to 1 MiB).
 Headers start with 'PokerStars Hand #' or, for PokerCraft, 'Poker Hand #HD' or 'Poker Hand #RC'.
@@ -86,13 +87,10 @@ fn is_ohh(path: &str) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("ohh"))
 }
 
-fn read_history(
-    path: &str,
-    ohh: fn(&str) -> Vec<history::Record>,
-) -> Result<Vec<history::Record>, String> {
+fn read_history(path: &str) -> Result<Vec<history::Record>, String> {
     let text = history_text(path)?;
     Ok(if is_ohh(path) {
-        ohh(&text)
+        history::ohh::heads_up_finish_records(&text)
     } else {
         history::replay(&text)
     })
@@ -112,12 +110,12 @@ fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
             let input = read_input(request)?;
             if cmd == "session" {
                 let session = history::batch::Session::from_json(&input)?;
-                let records = read_history(file, history::ohh::table_records)?;
+                let records = read_history(file)?;
                 let report = session.analyze(&records, |_| false)?;
                 serde_json::to_string(&report).map_err(|e| e.to_string())
             } else {
                 let request: history::analysis::Request = from_json(&input)?;
-                let records = read_history(file, history::ohh::heads_up_finish_records)?;
+                let records = read_history(file)?;
                 let result = request.analyze(&records)?;
                 serde_json::to_string(&result).map_err(|e| e.to_string())
             }
