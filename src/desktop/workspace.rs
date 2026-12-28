@@ -24,6 +24,7 @@ enum Page {
 #[derive(Default)]
 pub struct Workspace {
     page: Page,
+    home: home::Home,
     find: Option<find::Find>,
     shelf: Shelf,
     solutions: Option<solutions::View>,
@@ -64,18 +65,7 @@ impl eframe::App for Desk {
         let mut open = None;
         match self.workspace.page {
             Page::Home => {
-                let (page, lesson) = home::show(
-                    ui,
-                    body,
-                    gap,
-                    &self.setup,
-                    &self.state,
-                    self.workspace.review.is_some(),
-                );
-                if let Some(page) = page {
-                    self.workspace.visit(page, &mut self.state);
-                    ui.ctx().request_discard("Open workspace");
-                }
+                let lesson = self.home(ui, body, gap);
                 open = lesson.map(|l| (l.setup(), Some(Focus::Lesson(l))));
             }
             Page::Study | Page::Practice => {
@@ -135,6 +125,13 @@ impl eframe::App for Desk {
             self.setup = setup;
             self.workspace.page = Page::Study;
             self.start(ui.ctx(), focus);
+        }
+        // Visiting the actual Study or playing it claims the launch example.
+        // A Library drill owns a separate session and leaves that provenance alone.
+        if matches!(self.workspace.page, Page::Study | Page::Practice)
+            && self.workspace.solutions.is_none()
+        {
+            self.workspace.home.opened = true;
         }
         let study = match &self.state {
             State::Ready(session) => Some(&session.study),

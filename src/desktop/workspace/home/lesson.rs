@@ -2,7 +2,7 @@ use super::*;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Topic {
+pub(super) enum Topic {
     #[default]
     River,
     Turn,
@@ -34,7 +34,12 @@ impl Topic {
     }
 }
 
-pub(super) fn show(ui: &Ui, r: Rect, busy: bool) -> Option<&'static library::Lesson> {
+pub(super) fn show(
+    ui: &Ui,
+    r: Rect,
+    busy: bool,
+    launch: Option<Topic>,
+) -> Option<&'static library::Lesson> {
     let p = ui.painter();
     p.rect_filled(r, 18, rgb(19, 38, 46));
     outline(ui, r, 18, rgb(39, 77, 81));
@@ -42,6 +47,9 @@ pub(super) fn show(ui: &Ui, r: Rect, busy: bool) -> Option<&'static library::Les
     let x = r.left() + pad;
     let tabs = rect(x + 144., r.top() + 18., r.width() - 2. * pad - 144., 40.);
     heading(ui, pos2(x, tabs.center().y), "Lesson preview", 17., TEXT);
+    if let Some(topic) = launch {
+        ui.data_mut(|d| d.insert_temp(ui.make_persistent_id("home lesson"), topic));
+    }
     let topic = select(ui, tabs);
     let area = r
         .with_min_y(tabs.bottom() + 8.)
@@ -76,7 +84,7 @@ pub(super) fn show(ui: &Ui, r: Rect, busy: bool) -> Option<&'static library::Les
     let top = y + 18. + gap;
     p.galley(pos2(x, top + title.size().y + gap * 0.7), copy, TEXT);
     p.galley(pos2(x, top), title, TEXT);
-    let start = start_button(ui, rect(x, y + height - 44., 170., 44.));
+    let start = start_button(ui, rect(x, y + height - 44., 170., 44.)) || launch.is_some();
     let solve = match topic {
         Topic::River => library::first::show(ui, start, busy),
         Topic::Turn | Topic::Flop => quiz(ui, topic, start, busy),
@@ -165,7 +173,7 @@ fn control(ui: &Ui, bounds: Rect, name: &str, accent: bool) -> bool {
     b.clicked()
 }
 
-fn choice(ui: &Ui, bounds: Rect, name: &str, accent: bool) -> bool {
+pub(super) fn choice(ui: &Ui, bounds: Rect, name: &str, accent: bool) -> bool {
     let clicked = control(ui, bounds, name, accent);
     ui.painter().text(
         bounds.center(),
