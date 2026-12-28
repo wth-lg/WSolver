@@ -339,8 +339,9 @@ impl Draft {
                 ui.ctx().request_discard("Back to solve settings");
                 return None;
             }
-            let live =
-                blocked.is_none() && !matches!(result, Ok(Report::Compact(q)) if q.over_ceiling());
+            let live = blocked.is_none();
+            #[cfg(target_os = "macos")]
+            let live = live && !matches!(result, Ok(Report::Compact(q)) if q.wide.is_some());
             return self.footer(ui, r, self.limits(), live, false);
         }
         let x = r.left();

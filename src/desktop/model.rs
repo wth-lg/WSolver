@@ -442,7 +442,8 @@ impl Setup {
         if matches!(solved.method(), Method::Compact(info) if info.estimated_bytes > (Limits::COMPACT_MIB as usize) << 20)
         {
             return Err(
-                "Wide results are for this session only. Use Save spot to keep the setup.".into(),
+                "Wide results are session only. Uncheck Include solved results to save the setup."
+                    .into(),
             );
         }
         const MISMATCH: &str = "These results do not match the setup. Solve this spot again.";

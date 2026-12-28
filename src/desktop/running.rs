@@ -147,7 +147,7 @@ impl Job {
         };
         let budget = if let Some(mib) = self.wide_mib {
             format!(
-                "This run only   ·   {} rounds   ·   240 s   ·   {mib} MiB",
+                "This run only   ·   Round limit {}   ·   240 s   ·   {mib} MiB",
                 limits.max_iterations
             )
         } else {

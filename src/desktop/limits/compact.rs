@@ -122,10 +122,6 @@ impl Quote {
         })
     }
 
-    pub(super) fn over_ceiling(&self) -> bool {
-        self.current.with_reports_bytes > (Limits::COMPACT_MIB as usize) << 20
-    }
-
     #[cfg(target_os = "macos")]
     pub(super) fn changed_threads(&self, threads: Option<usize>) -> bool {
         threads.is_some_and(|n| n != self.current.threads)
@@ -139,7 +135,7 @@ impl Quote {
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Self, String> {
         let mib = self.current.with_reports_bytes.div_ceil(1 << 20);
-        if self.over_ceiling()
+        if mib > Limits::COMPACT_MIB as usize
             && mib <= 6144
             && method == Compact::Stock
             && self.current.requested == Mode::Physical
