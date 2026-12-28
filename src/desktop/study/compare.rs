@@ -1,4 +1,5 @@
 //! Deal shares are the marginals on this line. A group only filters the lists.
+mod blockers;
 mod graph;
 mod view;
 use super::*;
@@ -62,6 +63,8 @@ struct Focus {
 }
 
 pub(super) struct Comparison {
+    pair: Option<blockers::Pair>,
+    return_to_pair: bool,
     graph: graph::Graph,
     show_graph: bool,
     opened_hands: bool,
@@ -132,6 +135,8 @@ impl Comparison {
             .chain(groups.into_values().rev())
             .collect();
         Ok(Self {
+            pair: None,
+            return_to_pair: false,
             graph: graph::Graph::start(ctx, study, index, actor),
             show_graph: true,
             opened_hands: false,
@@ -223,6 +228,20 @@ impl Session {
         let Some(state) = self.comparison.as_mut() else {
             return;
         };
+        // Holding Escape after leaving the blocker details must keep the hand list open.
+        ui.input_mut(|input| {
+            input.events.retain(|e| {
+                !matches!(
+                    e,
+                    Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        repeat: true,
+                        ..
+                    }
+                )
+            });
+        });
         let response = Modal::new(Id::unique("compare ranges"))
             .backdrop_color(Color32::from_black_alpha(184))
             .frame(
