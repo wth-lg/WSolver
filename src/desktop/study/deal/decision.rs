@@ -37,12 +37,20 @@ impl View {
             .as_ref()
             .and_then(|e| e.selected)
             .or(picker.selected);
+        let mut unavailable =
+            "No legal deals reach this line. Try another action in Study.".to_string();
         let tree = (0..52)
             .filter(|c| !study.board.contains(c))
-            .find_map(|c| study.solved.next_spot(&picker.line, c).ok())
-            .ok_or_else(|| {
-                "No legal deals reach this line. Try another action in Study.".to_string()
+            .find_map(|c| match study.solved.next_spot(&picker.line, c) {
+                Ok(spot) => Some(spot),
+                Err(error) => {
+                    if error != NO_HANDS {
+                        unavailable = error;
+                    }
+                    None
+                }
             })
+            .ok_or(unavailable)
             .and_then(Tree::new);
         Self {
             tree,
@@ -186,7 +194,9 @@ impl View {
         let tree = match &self.tree {
             Ok(tree) => tree,
             Err(msg) => {
-                paragraph(ui, r.with_min_y(p.y + 110.), msg, CORAL);
+                let area = r.with_min_y(p.y + 110.).with_max_y(p.y + 178.);
+                paragraph(ui, area, msg, CORAL);
+                readout(ui, area, "decision unavailable", || msg.clone());
                 return None;
             }
         };
