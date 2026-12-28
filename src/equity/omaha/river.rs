@@ -16,6 +16,8 @@
 //! the starting pot. It measures only this tree and these ranges.
 
 mod direct;
+mod plan;
+pub use plan::{Plan, Traversal, plan};
 mod train;
 mod wide;
 
@@ -182,13 +184,12 @@ fn sizes(spot: Spot<'_>) -> Result<Vec<f64>, String> {
 }
 
 struct Deal {
-    wide: bool,
     board: [Card; 5],
     hands: [Vec<Combo>; 2],
     blocked: Vec<Combo>,
 }
 
-fn prepare(spot: Spot<'_>, sizes: usize, iterations: u32) -> Result<Deal, String> {
+fn prepare(spot: Spot<'_>) -> Result<Deal, String> {
     let [a, b] = spot.ranges;
     if spot.board.len() + a.len() + b.len() > crate::MAX_INPUT_BYTES {
         return Err("river input exceeds 1 MiB".into());
@@ -200,9 +201,6 @@ fn prepare(spot: Spot<'_>, sizes: usize, iterations: u32) -> Result<Deal, String
     let mut blocked = Vec::new();
     let mut read = |text: &str| -> Result<Vec<Combo>, String> {
         let mut hands = range::live(text, dead, &mut blocked)?;
-        if hands.len() > 1024 {
-            return Err("limit is 1024 combos per seat after board blockers".into());
-        }
         if text.contains('*') {
             hands.sort_unstable_by_key(|h| h.cards);
         }
@@ -210,24 +208,10 @@ fn prepare(spot: Spot<'_>, sizes: usize, iterations: u32) -> Result<Deal, String
     };
     let left = read(a)?;
     let right = read(b)?;
-    let candidates = left.len() * right.len();
-    if candidates == 0 {
+    if left.is_empty() || right.is_empty() {
         return Err("no legal pair of hands on this board".into());
     }
-    let passes = u64::from(iterations + iterations.div_ceil(CHECK_EVERY));
-    let direct = 2 * candidates as u64 * sizes as u64 * passes;
-    let wide = candidates > 65_536 || direct > 200_000_000;
-    if wide {
-        let lanes = 1 + sizes * if spot.ip_only { 1 } else { 2 };
-        let work = 2 * (left.len() + right.len()) as u64 * lanes as u64 * passes;
-        if work > 200_000_000 {
-            return Err(format!(
-                "need up to {work} hand-action visits, limit is 200000000"
-            ));
-        }
-    }
     Ok(Deal {
-        wide,
         board,
         hands: [left, right],
         blocked,
@@ -239,15 +223,19 @@ fn nodes(
     values: &[Vec<Values>; 2],
     amounts: &[f64],
     pot: f64,
-) -> Vec<Node> {
+    stop: &AtomicBool,
+) -> Option<Vec<Node>> {
     use Action::*;
     let mut result = Vec::new();
     for player in 0..2 {
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
         let line = if player == 0 { vec![] } else { vec![Check] };
         let n = hands[player][0].open.len;
         let mut actions = vec![Check];
         actions.extend(amounts[..n - 1].iter().copied().map(Bet));
-        let mut combos = Vec::new();
+        let mut combos = Vec::with_capacity(hands[player].len());
         for (h, v) in hands[player].iter().zip(&values[player]) {
             if v.open_mass > 0. {
                 combos.push(Row {
@@ -266,9 +254,12 @@ fn nodes(
         });
         let defender = 1 - player;
         for (i, &amount) in amounts[..n - 1].iter().enumerate() {
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
             let mut path = line.clone();
             path.push(Bet(amount));
-            let mut combos = Vec::new();
+            let mut combos = Vec::with_capacity(hands[defender].len());
             for (h, v) in hands[defender].iter().zip(&values[defender]) {
                 let own = if defender == 0 {
                     h.open.policy(true)[0]
@@ -293,14 +284,13 @@ fn nodes(
             });
         }
     }
-    result
+    Some(result)
 }
 
 /// Solve synchronously in a private pool of 1 to 64 workers. Limits are
-/// 1024 board-compatible combos per side and 100000 rounds. Use direct
-/// pairs up to 65536 candidates and 200 million pair-size visits. Wider
-/// games have a 200 million hand-action budget across both seat passes
-/// and gap checks, including checks, bets and calls.
+/// up to 178365 live hands per side and 100000 rounds, subject to [plan].
+/// Small inputs allow 200 million pair-size visits. Larger inputs have
+/// a two billion hand-action budget across seat passes and gap checks.
 pub fn solve(spot: Spot<'_>, options: Options) -> Result<Solution, String> {
     run(spot, options, None)
 }
@@ -349,14 +339,22 @@ pub fn solve_controlled(
     }
     let amounts = sizes(spot)?;
     let bets: Vec<_> = amounts.iter().map(|x| x / spot.pot).collect();
-    let deal = prepare(spot, bets.len(), options.max_iterations)?;
+    let deal = prepare(spot)?;
+    let plan = deal.plan(bets.len(), spot.ip_only, options.max_iterations);
+    if options.max_iterations > plan.max_iterations {
+        return Err(format!(
+            "Choose at most {} rounds for these ranges and bet sizes, or narrow a range.",
+            plan.max_iterations
+        ));
+    }
+    let wide = plan.traversal == Traversal::Sweep;
     let pool = crate::pool(options.threads, &mut None)?;
     pool.install(|| {
         if cancelled() {
             return Ok(None);
         }
         let mut ranked = ranks::both(&deal.board, deal.hands.each_ref().map(Vec::as_slice));
-        if deal.wide {
+        if wide {
             let [left, right] = &mut ranked;
             rayon::join(|| sweep::sort(left), || sweep::sort(right));
         }
@@ -375,7 +373,7 @@ pub fn solve_controlled(
             Direct(Direct),
             Wide(Wide),
         }
-        let (mut engine, matchups) = if deal.wide {
+        let (mut engine, matchups) = if wide {
             let Some(w) = Wide::new(&mut hands, ranked, cancel)? else {
                 return Ok(None);
             };
@@ -459,11 +457,15 @@ pub fn solve_controlled(
             } else {
                 continue;
             };
+            drop(engine);
+            let Some(nodes) = nodes(&hands, &values, &amounts, spot.pot, cancel) else {
+                return Ok(None);
+            };
             let solution = Solution {
                 board: deal.board,
                 hands: deal.hands,
                 blocked: deal.blocked,
-                nodes: nodes(&hands, &values, &amounts, spot.pot),
+                nodes,
                 iterations,
                 stopped,
                 matchups,
