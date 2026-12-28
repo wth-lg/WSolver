@@ -17,6 +17,8 @@
 //! chips, side pots, raise amounts and reopening (2026 rules 21, 23, 45 and 49)
 //! inform these rules. Play is restricted to the menus, with no rake or ICM.
 
+mod button;
+
 use super::{
     Action, Game, MAX_RAISES, MAX_SEATS, Menu, Settlement, State, append_children, check_budget,
 };
@@ -121,13 +123,19 @@ pub struct Node<'a> {
     index: usize,
 }
 
+enum Entry<'a> {
+    Blinds,
+    AfterPreflop(&'a [(usize, Action)]),
+    Button,
+}
+
 impl Tree {
     /// The whole tree, including root and terminals, must fit in 1 through
     /// [super::MAX_NODES] nodes. Preflop uses [Game] unchanged. Each street
     /// has at most nine passes over the seats (initial price plus eight
     /// increases), with at most seven choices per decision.
     pub fn new(game: &Game, post: &Postflop, max_nodes: usize) -> Result<Self, &'static str> {
-        Self::build(game, post, None, max_nodes)
+        Self::build(game, post, Entry::Blinds, max_nodes)
     }
 
     /// Replay a complete preflop line and build only the betting tree that follows.
@@ -160,13 +168,13 @@ impl Tree {
         line: &[(usize, Action)],
         max_nodes: usize,
     ) -> Result<Self, &'static str> {
-        Self::build(game, post, Some(line), max_nodes)
+        Self::build(game, post, Entry::AfterPreflop(line), max_nodes)
     }
 
     fn build(
         game: &Game,
         post: &Postflop,
-        preflop: Option<&[(usize, Action)]>,
+        entry: Entry<'_>,
         max_nodes: usize,
     ) -> Result<Self, &'static str> {
         check_budget(max_nodes)?;
@@ -188,19 +196,24 @@ impl Tree {
         for (i, paid) in root.committed[..seats].iter_mut().enumerate() {
             *paid = game.ante + round.bets[i];
         }
-        if let Some(line) = preflop {
-            for &(seat, action) in line {
-                if root.street != Street::Preflop || root.round.actor.is_none() {
-                    return Err("line continues after preflop betting ended");
-                }
-                if root.round.actor.map(usize::from) != Some(seat) {
-                    return Err("seat is not next to act");
-                }
-                root = root
-                    .children(game, post, seat)
-                    .find(|child| child.round.incoming == Some(action))
-                    .ok_or("action unavailable at this node")?;
+        let line: &[_] = match entry {
+            Entry::Blinds => &[],
+            Entry::AfterPreflop(line) => line,
+            Entry::Button => &button::FOLDS,
+        };
+        for &(seat, action) in line {
+            if root.street != Street::Preflop || root.round.actor.is_none() {
+                return Err("line continues after preflop betting ended");
             }
+            if root.round.actor.map(usize::from) != Some(seat) {
+                return Err("seat is not next to act");
+            }
+            root = root
+                .children(game, post, seat)
+                .find(|child| child.round.incoming == Some(action))
+                .ok_or("action unavailable at this node")?;
+        }
+        if matches!(entry, Entry::AfterPreflop(_)) {
             if root.round.actor.is_none() {
                 return Err("line leaves no postflop decision");
             }
@@ -213,6 +226,16 @@ impl Tree {
         while index < nodes.len() {
             let position = nodes[index];
             if let Some(seat) = position.round.actor {
+                let flop;
+                let post = if matches!(entry, Entry::Button)
+                    && position.street == Street::Flop
+                    && position.round.price == 0
+                {
+                    flop = button::half_pot(&position.committed)?;
+                    &flop
+                } else {
+                    post
+                };
                 let children = position.children(game, post, seat as usize);
                 (nodes[index].round.first, nodes[index].round.count) = append_children(
                     &mut nodes,
