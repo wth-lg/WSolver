@@ -302,9 +302,15 @@ impl Explorer {
                     let g = plan.solve_grouped(options, cancel)?.ok_or("Stopped")?;
                     (Profile::Chips(g.report), g.stats)
                 };
+                let deals = if stats.scenarios == 1 {
+                    "deal"
+                } else {
+                    "deals"
+                };
+                let groups = if stats.groups == 1 { "group" } else { "groups" };
                 (
                     profile,
-                    format!("{} deals · {} groups", stats.scenarios, stats.groups),
+                    format!("{} {deals} · {} {groups}", stats.scenarios, stats.groups),
                 )
             }
         };
@@ -639,22 +645,22 @@ impl Panel {
         if button(ui, row.with_max_x(row.left() + 145.), "Preflop table", None) {
             return true;
         }
-        let (title, offset) = match self.draft.mode {
+        let Start::Blinds(draft) = &study.start else {
+            unreachable!("The editor trains only from the blinds")
+        };
+        let (title, offset) = match draft.mode {
             Mode::Paths => ("Selected paths", 322.),
             Mode::Flops => ("Several flops", 304.),
             Mode::Fixed => ("All streets", 290.),
         };
         heading(ui, row.left_center() + vec2(168., 0.), title, 19., TEXT);
-        let Start::Blinds(draft) = &study.start else {
-            unreachable!("The editor trains only from the blinds")
-        };
         let prizes = draft.prizes;
         let objective = if prizes { "Prize ICM" } else { "Chips" };
         label(
             ui,
             row.left_center() + vec2(offset, 0.),
             format_args!("{objective}   ·   {}", study.summary),
-            if several { 14. } else { 15. },
+            if draft.mode == Mode::Fixed { 15. } else { 14. },
             BLUE,
         );
         let switch = button(

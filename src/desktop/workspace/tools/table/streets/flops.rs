@@ -79,7 +79,7 @@ pub(super) fn build(
     } else {
         (
             3,
-            "Give each flop three distinct cards, like 7c6d2h. Use commas between flops.",
+            "Give each flop three different cards, like 7c6d2h. For five cards, choose Selected paths.",
         )
     };
     for item in text.split(',') {

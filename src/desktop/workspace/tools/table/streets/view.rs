@@ -756,10 +756,10 @@ fn guide(ui: &Ui, r: Rect, study: &Explorer) {
             let [raise, flop, turn, river] = draft.sizes.each_ref().map(|s| s.trim());
             let before = if raise == "0" { "No raises.".to_owned() } else { format!("Raise to {raise}.") };
             [
-            ("Play from the blinds", format!("Stacks {stacks}. Blinds 1 / 2. {before} One bet per street. Flop {flop}, turn {turn}, river {river}. A zero checks that street through.")),
-            ("Only selected paths", "Each weight covers a whole path. Paths with the same board so far share a decision. The next card stays hidden until you deal it.".into()),
-            ("Compare the odds", "Before play uses the board so far. After actions also counts how likely each hand was to play this line. Folded hands still block cards.".into()),
-            ("Value from the start", "Net EV counts from before the blinds. ICM prices this table alone. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
+                ("Play from the blinds", format!("Stacks {stacks}. Blinds 1 / 2. {before} One bet per street. Flop {flop}, turn {turn}, river {river}. A zero checks that street through.")),
+                ("Only selected paths", "Each weight covers a whole path. Paths with the same board so far share a decision. The next card stays hidden until you deal it.".into()),
+                ("Compare the odds", "Before play uses the board so far. After actions also counts how likely each hand was to play this line. Folded hands still block cards.".into()),
+                ("Value from the start", "Net EV counts from before the blinds. ICM prices this table alone. Gain measures the best improvement against the other seats. The target uses the mean.".into()),
             ]
         },
         Start::Blinds(draft) if draft.mode == Mode::Flops => [
