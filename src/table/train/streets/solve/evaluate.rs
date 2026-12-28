@@ -81,7 +81,7 @@ impl Plan<'_> {
     }
 }
 
-fn write_row(
+pub(in crate::table::train) fn write_row(
     target: &mut [f64],
     node: Node<'_>,
     index: usize,

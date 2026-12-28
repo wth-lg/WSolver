@@ -2,6 +2,7 @@ mod evaluate;
 mod prizes;
 mod sweep;
 pub use evaluate::Evaluation;
+pub(in crate::table::train) use evaluate::write_row;
 pub use prizes::PrizeReport;
 
 use super::{Branch, Grouped, Index, Key, MAX_SEATS, MAX_WORK, Node, Plan, STACK, group::Groups};
