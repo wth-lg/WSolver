@@ -1,5 +1,5 @@
-//! A fixed three-seat Hold'em policy from the turn through physical rivers.
-//! Uses the public betting tree, without training, locks, rake or raises.
+//! Fixed and trained three-seat Hold'em policies from the turn through physical rivers.
+//! Uses the public betting tree, without locks, rake or raises.
 //! Seats are zero-based. Amounts use the input chip unit.
 //! Ranges and actions use native f32 precision. Policy rows and sums use f64.
 //!
@@ -51,7 +51,7 @@ pub use chop_solver::{
     tree::{Action, Kind},
 };
 pub use inspect::{Hand, Next, State};
-pub use value::{Price, Prices, ValueQuote, Values};
+pub use value::{Price, Prices, TrainQuote, Trained, ValueQuote, Values};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {

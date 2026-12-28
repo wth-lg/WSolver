@@ -2,6 +2,10 @@
 use super::*;
 use inspect::{probability, product};
 
+mod train;
+use train::Update;
+pub use train::{TrainQuote, Trained};
+
 /// One seat's turn-start net chips against two fixed opponents.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Values {
@@ -154,15 +158,17 @@ impl Plan {
     }
 }
 
-struct Pass<'a> {
+struct Pass<'a, 'u> {
     profile: &'a Profile,
     ranks: &'a Ranks,
     cancel: &'a AtomicBool,
     seat: usize,
     hand: usize,
+    own: f64,
+    update: Option<&'a mut Update<'u>>,
 }
 
-impl Pass<'_> {
+impl Pass<'_, '_> {
     // Fix only the responder's hand. The other two seats retain joint
     // disjoint support, including the cards of a folded or all-in player.
     fn deals(&self, reach: &[Vec<f64>; 3], out: &mut [Deal]) -> Result<usize, String> {
@@ -220,7 +226,7 @@ impl Pass<'_> {
     }
 
     fn walk(
-        &self,
+        &mut self,
         node: &Branch,
         river: Option<Card>,
         deals: &[Deal],
@@ -241,10 +247,23 @@ impl Pass<'_> {
                 // zero-policy child available to the responder.
                 let row = self.profile.rows(d, river).nth(self.hand).unwrap();
                 value.best_response = f64::NEG_INFINITY;
-                for (&prob, child) in row.iter().zip(&d.children) {
+                let own = self.own;
+                // Check, up to two opening sizes and all-in. Facing a bet
+                // there is only fold or call in this no-raise game.
+                let mut actions = [0.; 4];
+                for (i, (&prob, child)) in row.iter().zip(&d.children).enumerate() {
+                    if self.update.is_some() {
+                        self.own = product(own, prob)?;
+                    }
                     let v = self.walk(child, river, deals, scratch)?;
+                    actions[i] = v.policy;
                     value.policy += product(prob, v.policy)?;
                     value.best_response = value.best_response.max(v.best_response);
+                }
+                self.own = own;
+                if let Some(update) = &mut self.update {
+                    let start = d.rows(&self.profile.game, river).start + self.hand * row.len();
+                    update.record(start, own, row, &actions[..row.len()], value.policy)?;
                 }
             }
             Branch::Decision(d) => {
@@ -258,7 +277,7 @@ impl Pass<'_> {
             Branch::River(child) => {
                 let game = &self.profile.game;
                 for card in 0..52 {
-                    if game.board.contains(&card) {
+                    if game.board.contains(&card) || game.hands[self.seat][self.hand].holds(card) {
                         continue;
                     }
                     self.branch(&mut value, child, Some(card), deals, scratch, |deal| {
@@ -275,7 +294,7 @@ impl Pass<'_> {
     }
 
     fn branch(
-        &self,
+        &mut self,
         sum: &mut Values,
         child: &Branch,
         river: Option<Card>,
@@ -293,7 +312,9 @@ impl Pass<'_> {
                 n += 1;
             }
         }
-        if n > 0 {
+        // With no opponent reach the regret increment is zero. Training
+        // still discounts prior regrets and records the player's own mix.
+        if n > 0 || self.update.is_some() {
             let v = self.walk(child, river, &next[..n], rest)?;
             sum.policy += v.policy;
             sum.best_response += v.best_response;
@@ -323,19 +344,22 @@ impl Workspace {
         profile: &Profile,
         seat: usize,
         cancel: &AtomicBool,
+        mut update: Option<&mut Update<'_>>,
     ) -> Result<Values, String> {
         let g = &profile.game;
         let mut value = Values::default();
         for hand in 0..g.hands[seat].len() {
-            let pass = Pass {
+            let mut pass = Pass {
                 profile,
                 ranks: &self.ranks,
                 cancel,
                 seat,
                 hand,
+                own: 1.,
+                update: update.as_deref_mut(),
             };
             let n = pass.deals(&self.reach, &mut self.scratch)?;
-            if n == 0 {
+            if n == 0 && pass.update.is_none() {
                 continue;
             }
             let (deals, rest) = self.scratch.split_at_mut(n);
@@ -351,7 +375,7 @@ impl Workspace {
     fn measure(&mut self, profile: &Profile, cancel: &AtomicBool) -> Result<[Values; 3], String> {
         let mut values = [Values::default(); 3];
         for (seat, value) in values.iter_mut().enumerate() {
-            *value = self.seat(profile, seat, cancel)?;
+            *value = self.seat(profile, seat, cancel, None)?;
         }
         check(cancel)?;
         Ok(values)
@@ -369,7 +393,6 @@ impl Profile {
     /// Evaluate each seat in input order. Each response fixes both other
     /// strategies. These gains measure deviations, without a convergence claim.
     pub fn evaluate(&self, cancel: &AtomicBool) -> Result<[Values; 3], String> {
-        check(cancel)?;
         Workspace::new(&self.game, cancel)?.measure(self, cancel)
     }
 
@@ -410,12 +433,14 @@ impl Profile {
         }
         let mut scratch = g.plan(cursor.node, Some(seat))?.scratch()?;
         let ranks = g.ranks(cursor.river, cancel)?;
-        let pass = Pass {
+        let mut pass = Pass {
             profile: self,
             ranks: &ranks,
             cancel,
             seat,
             hand,
+            own: 1.,
+            update: None,
         };
         let n = pass.deals(&cursor.reach, &mut scratch)?;
         if n == 0 {
