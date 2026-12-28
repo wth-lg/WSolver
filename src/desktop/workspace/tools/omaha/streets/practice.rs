@@ -61,8 +61,12 @@ pub(super) fn unit() -> f64 {
 }
 
 pub(super) fn ready(ui: &Ui, changed: u64) -> bool {
+    ui.ctx().cumulative_frame_nr() != changed && !repeated(ui)
+}
+
+pub(super) fn repeated(ui: &Ui) -> bool {
     // Held Enter/Space can activate egui's newly focused button on the next frame.
-    let repeated = ui.input(|i| {
+    ui.input(|i| {
         i.events.iter().any(|e| {
             matches!(
                 e,
@@ -74,8 +78,7 @@ pub(super) fn ready(ui: &Ui, changed: u64) -> bool {
                 }
             )
         })
-    });
-    ui.ctx().cumulative_frame_nr() != changed && !repeated
+    })
 }
 
 pub(super) fn stacks(ui: &Ui, r: Rect, y: f32, pot: u32, behind: [u32; 2], paid: [u32; 2]) {
@@ -517,7 +520,7 @@ impl Practice {
         let basis = if prizes {
             "ICM estimates prize units gained or lost since the hand began."
         } else {
-            "Net chips include earlier bets and the model’s later play."
+            "Net chips are averages with earlier bets and later strategy included."
         };
         let y = 164. + moves.len() as f32 * step;
         heading(ui, at(y + 13.), &message, 15., TEXT);
