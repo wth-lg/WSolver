@@ -5,8 +5,10 @@
 pub mod lesson;
 mod prizes;
 mod replay;
+mod river;
 
 pub use prizes::{PrizeExplorer, PrizeHolding, PrizeNext, PrizeOptions, PrizePosition};
+pub use river::{RiverComparison, RiverHand};
 
 use super::{Betting, Branch, Hand, Limits, Prepared, Progress, Solution, TrainOptions, deals};
 use crate::{equity::omaha::Combo, pot_limit::Action};

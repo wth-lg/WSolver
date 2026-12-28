@@ -17,7 +17,7 @@ pub(super) struct View<'a, F> {
 pub(super) struct Line<'a> {
     pub node: Node<'a>,
     pub board: &'a [Card],
-    worlds: Range<usize>,
+    pub(super) worlds: Range<usize>,
     last: [Option<(Branch, usize)>; 2],
 }
 
@@ -49,7 +49,7 @@ impl Sum {
     }
 }
 
-fn share(mass: f64, total: f64) -> Result<f64, &'static str> {
+pub(super) fn share(mass: f64, total: f64) -> Result<f64, &'static str> {
     let p = mass / total;
     if p == 0. && mass > 0. {
         return Err(UNDERFLOW);
