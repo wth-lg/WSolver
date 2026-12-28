@@ -160,19 +160,24 @@ fn strategy(ui: &mut Ui, row: &Row, line: &Line) {
     ui.columns(line.actions.len(), |columns| {
         for (i, a) in line.actions.iter().enumerate() {
             let col = &mut columns[i];
+            let narrow = col.available_width() < 160.;
             Frame::new()
                 .fill(WELL)
-                .inner_margin(12)
+                .inner_margin(if narrow { 8 } else { 12 })
                 .corner_radius(8)
                 .show(col, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.label(RichText::new(&a.name).color(a.color).size(15.).strong());
-                    ui.label(RichText::new(&a.payment).size(14.).color(MUTED));
+                    ui.label(
+                        RichText::new(&a.payment)
+                            .size(if narrow { 12. } else { 14. })
+                            .color(MUTED),
+                    );
                     if let Some(s) = mix {
                         ui.label(
                             RichText::new(table::frequency(s.frequencies[i]))
                                 .color(TEXT)
-                                .size(20.)
+                                .size(if narrow { 15. } else { 20. })
                                 .strong(),
                         );
                     }
