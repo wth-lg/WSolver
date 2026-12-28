@@ -55,15 +55,99 @@ fn sample(rows: &[Row], unit: f64) -> usize {
     rows.len() - 1 // rounding at the end of the last positive interval
 }
 
-pub(super) fn price<N>(seat: usize, actions: &[(Action, f64)], pos: &Position<'_, N>) -> String {
+pub(super) fn unit() -> f64 {
+    let bits = RandomState::new().hash_one(()) >> 11;
+    bits as f64 / (1_u64 << 53) as f64
+}
+
+pub(super) fn ready(ui: &Ui, changed: u64) -> bool {
+    // Held Enter/Space can activate egui's newly focused button on the next frame.
+    let repeated = ui.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::Key {
+                    key: Key::Enter | Key::Space,
+                    repeat: true,
+                    pressed: true,
+                    ..
+                }
+            )
+        })
+    });
+    ui.ctx().cumulative_frame_nr() != changed && !repeated
+}
+
+pub(super) fn stacks(ui: &Ui, r: Rect, y: f32, pot: u32, behind: [u32; 2], paid: [u32; 2]) {
+    let names = ["Pot", "OOP behind", "IP behind"];
+    let amounts = [pot, behind[0], behind[1]];
+    for (i, (name, n)) in names.into_iter().zip(amounts).enumerate() {
+        let p = pos2(r.left() + i as f32 * r.width() / 3., y);
+        label(ui, p, name, 14., MUTED);
+        heading(
+            ui,
+            p + vec2(0., 26.),
+            n,
+            21.,
+            if i == 0 { GOLD } else { TEXT },
+        );
+        if i > 0 {
+            label(
+                ui,
+                p + vec2(0., 49.),
+                format!("{} paid", paid[i - 1]),
+                14.,
+                MUTED,
+            );
+        }
+    }
+}
+
+pub(super) fn choices(
+    ui: &Ui,
+    r: Rect,
+    moves: &[String],
+    changed: u64,
+    ready: bool,
+) -> Option<usize> {
+    let top = (r.height() * 0.37).min(220.);
+    let stride = ((r.height() - top - 56.) / moves.len() as f32).min(102.);
+    for (i, name) in moves.iter().enumerate() {
+        let b = rect(
+            r.left() + 36.,
+            r.top() + top + i as f32 * stride,
+            r.width() - 36.,
+            stride - 12.,
+        );
+        heading(ui, pos2(r.left() + 4., b.center().y), i + 1, 16., MUTED);
+        let response = button_response(ui, b, name, None);
+        response
+            .widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}. {name}", i + 1)));
+        if i == 0 && ui.ctx().cumulative_frame_nr() == changed {
+            response.request_focus();
+        }
+        if ready && (response.clicked() || shortcut(ui, [Key::Num1, Key::Num2, Key::Num3][i])) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+pub(super) fn price<T>(
+    seat: usize,
+    actions: &[(Action, T)],
+    bets: [u32; 2],
+    behind: [u32; 2],
+    pot: u32,
+) -> String {
     let Some(cost) = actions.iter().find_map(|&(a, _)| match a {
         Action::Call(n) => Some(n),
         _ => None,
     }) else {
         return "No bet to match. You can check for free".into();
     };
-    let refund = pos.bets[1 - seat] - pos.bets[seat] - cost;
-    let pot = pos.pot + cost - refund;
+    let refund = bets[1 - seat] - bets[seat] - cost;
+    let pot = pot + cost - refund;
     if refund > 0 {
         format!(
             "Call {cost} more  ·  {refund} returned to {}  ·  {pot} contested",
@@ -73,14 +157,14 @@ pub(super) fn price<N>(seat: usize, actions: &[(Action, f64)], pos: &Position<'_
         Action::RaiseTo(n) => Some(n),
         _ => None,
     }) {
-        let extra = total - pos.bets[seat];
+        let extra = total - bets[seat];
         let kind = if extra - cost == pot {
             "Pot raise"
         } else {
             "Raise"
         };
         format!("Call {cost} more  ·  {kind} to {total} total ({extra} now)")
-    } else if pos.behind[1 - seat] == 0 {
+    } else if behind[1 - seat] == 0 {
         format!("Facing all-in  ·  Call {cost} more  ·  Pot after call {pot}")
     } else {
         format!("Call {cost} more  ·  {pot} chips in the pot after calling")
@@ -121,7 +205,7 @@ impl Practice {
             paid: pos.committed,
             pot: pos.pot,
             reach: pos.reach,
-            price: price(seat, actions, pos),
+            price: price(seat, actions, pos.bets, pos.behind, pos.pot),
             moves: actions
                 .iter()
                 .map(|&(a, _)| view::move_name(a, seat, pos))
@@ -137,8 +221,7 @@ impl Practice {
     }
 
     fn draw(&mut self, ui: &Ui) {
-        let bits = RandomState::new().hash_one(()) >> 11;
-        self.hand = sample(&self.rows, bits as f64 / (1_u64 << 53) as f64);
+        self.hand = sample(&self.rows, unit());
         self.answer = None;
         self.changed = ui.ctx().cumulative_frame_nr();
     }
@@ -179,21 +262,7 @@ impl Practice {
         heading(ui, at(17.), title, 23., TEXT);
         let back = rect(r.right() - 151., r.top(), 151., 34.);
         right(ui, back.left_center() - vec2(10., 0.), "Esc", 14., MUTED);
-        // Held Enter/Space can activate egui's newly focused button on the next frame.
-        let repeated = ui.input(|i| {
-            i.events.iter().any(|e| {
-                matches!(
-                    e,
-                    Event::Key {
-                        key: Key::Enter | Key::Space,
-                        repeat: true,
-                        pressed: true,
-                        ..
-                    }
-                )
-            })
-        });
-        let ready = frame != self.changed && !repeated;
+        let ready = ready(ui, self.changed);
         if button(ui, back, "Back to explorer", None) && ready {
             return false;
         }
@@ -227,8 +296,6 @@ impl Practice {
             }
         } else {
             // Keep every choice below the launch button, even on a double click.
-            let top = (r.height() * 0.37).min(220.);
-            let stride = ((r.height() - top - 56.) / self.moves.len() as f32).min(102.);
             let guide = format!(
                 "Click or press 1–{} to choose. Practice stays out of History.",
                 self.moves.len()
@@ -240,32 +307,14 @@ impl Practice {
                 "keys",
                 || guide.clone(),
             );
-            for (i, name) in self.moves.iter().enumerate() {
-                let b = rect(
-                    r.left() + 36.,
-                    at(top + i as f32 * stride).y,
-                    r.width() - 36.,
-                    stride - 12.,
-                );
-                heading(ui, pos2(r.left() + 4., b.center().y), i + 1, 16., MUTED);
-                let response = button_response(ui, b, name, None);
-                response.widget_info(|| {
-                    WidgetInfo::labeled(Role::Button, true, format!("{}. {name}", i + 1))
+
+            if let Some(i) = choices(ui, r, &self.moves, self.changed, ready) {
+                self.answer = Some(Answer {
+                    picked: i,
+                    five: best_five(&self.board, row.cards).ok(),
                 });
-                if i == 0 && frame == self.changed {
-                    response.request_focus();
-                }
-                if ready
-                    && (response.clicked() || shortcut(ui, [Key::Num1, Key::Num2, Key::Num3][i]))
-                {
-                    self.answer = Some(Answer {
-                        picked: i,
-                        five: best_five(&self.board, row.cards).ok(),
-                    });
-                    self.changed = frame;
-                    ui.ctx().request_discard("Review Omaha choice");
-                    break;
-                }
+                self.changed = frame;
+                ui.ctx().request_discard("Review Omaha choice");
             }
             let draw = "Hands are drawn by how often they reach this decision.";
             label(ui, r.left_bottom() - vec2(0., 20.), draw, 14., MUTED);
@@ -313,28 +362,7 @@ impl Practice {
             five.map_or(&[], |f| &f.hole),
         );
         let y = at(50. + 2. * stride).y;
-        let names = ["Pot", "OOP behind", "IP behind"];
-        let amounts = [self.pot, self.behind[0], self.behind[1]];
-        for (i, (name, n)) in names.into_iter().zip(amounts).enumerate() {
-            let p = pos2(r.left() + i as f32 * r.width() / 3., y);
-            label(ui, p, name, 14., MUTED);
-            heading(
-                ui,
-                p + vec2(0., 26.),
-                n,
-                21.,
-                if i == 0 { GOLD } else { TEXT },
-            );
-            if i > 0 {
-                label(
-                    ui,
-                    p + vec2(0., 49.),
-                    format!("{} paid", self.paid[i - 1]),
-                    14.,
-                    MUTED,
-                );
-            }
-        }
+        stacks(ui, r, y, self.pot, self.behind, self.paid);
         let line = if self.line.is_empty() {
             "First action of the street"
         } else {
@@ -378,10 +406,49 @@ impl Practice {
         stats: &Measurement,
         prizes: bool,
     ) {
-        let top = row
-            .ev
-            .as_ref()
-            .and_then(|values| values.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)));
+        Self::comparison(
+            ui,
+            r,
+            &self.moves,
+            &row.mix,
+            row.ev.as_deref(),
+            picked,
+            prizes,
+        );
+        let y = r.bottom() - 112.;
+        let status = format!(
+            "Whole game  ·  {}  ·  {} rounds",
+            stats.status, stats.rounds
+        );
+        heading(ui, pos2(r.left(), y), &status, 14., stats.color);
+        label(ui, pos2(r.left(), y + 23.), &stats.score, 14., MUTED);
+        let shares = format!(
+            "Line reach {}  ·  This hand’s share here {}",
+            pct(self.reach),
+            pct(row.share)
+        );
+        label(ui, pos2(r.left(), y + 46.), &shares, 14., MUTED);
+        let hint = if prizes {
+            "N  ·  Same decision, new draw"
+        } else {
+            "N · Draw again    A small gap can hide rare errors."
+        };
+        label(ui, r.left_bottom() - vec2(0., 20.), hint, 14., MUTED);
+        readout(ui, r.with_min_y(y - 12.), "result", || {
+            format!("{status}. {}. {shares}. {hint}", stats.score)
+        });
+    }
+
+    pub(super) fn comparison(
+        ui: &Ui,
+        r: Rect,
+        moves: &[String],
+        mix: &[f64],
+        ev: Option<&[f64]>,
+        picked: usize,
+        prizes: bool,
+    ) {
+        let top = ev.and_then(|values| values.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)));
         let best = top.map(|(_, &value)| value);
         let unit = if prizes { "prize units" } else { "chips" };
         let at = |y| r.min + vec2(0., y);
@@ -392,7 +459,7 @@ impl Practice {
             right(ui, col(x, 135.), s, 14., MUTED);
         }
         let step = ((r.height() - 345.) / 3.).min(73.);
-        for (i, name) in self.moves.iter().enumerate() {
+        for (i, name) in moves.iter().enumerate() {
             let y = 154. + (i as f32 + 0.5) * step;
             let area = rect(
                 r.left() - 6.,
@@ -400,7 +467,7 @@ impl Practice {
                 r.width() + 12.,
                 step - 2.,
             );
-            let value = row.ev.as_ref().map(|v| v[i]);
+            let value = ev.map(|v| v[i]);
             let high = best.is_some() && value == best;
             let tags = match (i == picked, high) {
                 (true, true) => "Your choice  ·  Highest EV",
@@ -412,7 +479,7 @@ impl Practice {
                 ui.painter().rect_filled(area, 8, rgb(23, 57, 61));
                 outline(ui, area, 8, MINT);
             }
-            let mix = pct(row.mix[i]);
+            let mix = pct(mix[i]);
             let ev = value.map_or_else(|| "—".into(), |v| decimal(v, 5));
             let loss = best
                 .zip(value)
@@ -434,18 +501,15 @@ impl Practice {
                 format!("{name} {tags}. Hand mix {mix}. {ev_label} {ev}. EV loss {loss} {unit}.")
             });
         }
-        let message = match (&row.ev, top) {
+        let message = match (ev, top) {
             (Some(v), Some((_, &b))) if v[picked] == b => {
-                format!(
-                    "Highest measured EV for these cards  ·  {}",
-                    self.moves[picked]
-                )
+                format!("Highest measured EV for these cards  ·  {}", moves[picked])
             }
             (Some(v), Some((top, &b))) => {
                 format!(
                     "{} {unit} more on average with {}.",
                     decimal(b - v[picked], 5),
-                    self.moves[top]
+                    moves[top]
                 )
             }
             _ => "Action values unavailable. No loss comparison.".into(),
@@ -455,38 +519,14 @@ impl Practice {
         } else {
             "Net chips include earlier bets and the model’s later play."
         };
-        let y = 164. + self.moves.len() as f32 * step;
+        let y = 164. + moves.len() as f32 * step;
         heading(ui, at(y + 13.), &message, 15., TEXT);
         label(ui, at(y + 37.), basis, 14., MUTED);
-        let y = r.bottom() - 112.;
-        let status = format!(
-            "Whole game  ·  {}  ·  {} rounds",
-            stats.status, stats.rounds
-        );
-        heading(ui, pos2(r.left(), y), &status, 14., stats.color);
-        label(ui, pos2(r.left(), y + 23.), &stats.score, 14., MUTED);
-        let shares = format!(
-            "Line reach {}  ·  This hand’s share here {}",
-            pct(self.reach),
-            pct(row.share)
-        );
-        label(ui, pos2(r.left(), y + 46.), &shares, 14., MUTED);
-        let hint = if prizes {
-            "N  ·  Same decision, new draw"
-        } else {
-            "N · Draw again    A small gap can hide rare errors."
-        };
-        label(ui, r.left_bottom() - vec2(0., 20.), hint, 14., MUTED);
         readout(
             ui,
-            r.with_min_y(at(154. + self.moves.len() as f32 * step).y),
-            "result",
-            || {
-                format!(
-                    "{message} {basis} {status}. {}. {shares}. {hint}",
-                    stats.score
-                )
-            },
+            r.with_min_y(at(y).y).with_max_y(at(y + 48.).y),
+            "comparison",
+            || format!("{message} {basis}"),
         );
     }
 }

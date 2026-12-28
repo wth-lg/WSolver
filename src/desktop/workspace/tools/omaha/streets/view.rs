@@ -488,7 +488,7 @@ impl View {
             "Expected prize change for this hand, measured from before the pot was funded."
                 .to_owned()
         } else {
-            let price = super::practice::price(seat, actions, pos);
+            let price = super::practice::price(seat, actions, pos.bets, pos.behind, pos.pot);
             format!("{price}   ·   Net EV in chips from the start")
         };
         label(ui, pos2(x, r.bottom() - 9.), &note, 14., MUTED);
