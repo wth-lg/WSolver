@@ -31,8 +31,16 @@ impl Layout {
     /// native tree uses one combo per player and at most 4 MiB of builder budget.
     /// Check [Estimate::fits] before considering any strategy allocation.
     pub fn new(spot: Spot) -> Result<Self, String> {
+        Self::with_cuts(spot, Cuts::NONE)
+    }
+
+    pub(super) fn with_cuts(spot: Spot, cuts: Cuts) -> Result<Self, String> {
         Self::check_input(&spot)?;
-        Self::compile(Tree::new(spot)?, Cuts::NONE)
+        Self::compile(Tree::new(spot)?, cuts)
+    }
+
+    pub(crate) fn into_tree(self) -> Tree {
+        self.tree
     }
 
     pub(crate) fn project(tree: &Tree, cut: Cuts) -> Result<Self, String> {

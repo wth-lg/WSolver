@@ -23,6 +23,7 @@ pub(super) struct Picker {
 enum Action {
     Cancel,
     Solve,
+    SolveAt(Card),
     Explore(Mode),
     Decision,
     Compare(Vec<String>, Option<[Card; 2]>),
@@ -37,7 +38,7 @@ impl Session {
         setup: &Setup,
         worker: &mut Option<JoinHandle<()>>,
         limits: &mut crate::desktop::limits::Panel,
-    ) -> Option<Setup> {
+    ) -> Option<(Setup, Option<Focus>)> {
         let picker = self.picker.as_mut()?;
         let modal = Modal::new(Id::unique("deal next card"))
             .backdrop_color(Color32::from_black_alpha(184))
@@ -90,7 +91,10 @@ impl Session {
                 self.picker = None;
                 None
             }
-            Action::Solve => self.picker.take()?.child,
+            Action::Solve => Some((self.picker.take()?.child?, None)),
+            // Leave the report in the parent session for Back. The next solve
+            // drains the report worker even if its result arrived before exit.
+            Action::SolveAt(card) => picker.decision.as_mut()?.open(setup, &self.study, card),
             Action::Explore(mode) => {
                 picker.explorer = Some(Explorer::start(
                     ctx,

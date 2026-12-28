@@ -24,7 +24,15 @@ use practice::Practice;
 #[derive(Clone, Copy)]
 pub(super) enum Focus {
     Lesson(&'static Lesson),
-    Review { player: usize, cards: [Card; 2] },
+    Review {
+        player: usize,
+        cards: [Card; 2],
+    },
+    Decision {
+        card: Card,
+        player: usize,
+        hand: Option<[Card; 2]>,
+    },
 }
 
 pub struct Session {
@@ -71,22 +79,41 @@ impl Session {
         focus: Option<Focus>,
         line: &[String],
     ) -> Result<Self, String> {
-        let (player, [a, b]) = match focus {
+        let entry = &study.solved.tree().decisions()[study.entry];
+        let matches = |player| entry.player == player && entry.line == line;
+        let hands = &study.decisions[study.entry].hands;
+        let ([a, b], missing) = match focus {
             None => return Ok(Self::new(study, None)),
             Some(Focus::Lesson(lesson)) => return Ok(Self::new(study, Some(lesson))),
-            Some(Focus::Review { player, cards }) => (player, cards),
+            Some(Focus::Review { player, cards }) => {
+                if !matches(player) {
+                    return Err("Study could not match the decision from Review.".into());
+                }
+                (
+                    cards,
+                    "Your cards have no live result here. Choose Solve spot to explore the range.",
+                )
+            }
+            Some(Focus::Decision { card, player, hand }) => {
+                if study.board.last() != Some(&card) || !matches(player) {
+                    return Err("Study could not match the reported card, line and seat.".into());
+                }
+                let Some(cards) = hand else {
+                    if hands.is_empty() {
+                        return Err("No live hands have values at the reported decision.".into());
+                    }
+                    return Ok(Self::new(study, None));
+                };
+                (
+                    cards,
+                    "The reported hand has no live values at this decision.",
+                )
+            }
         };
-        let entry = &study.solved.tree().decisions()[study.entry];
-        if entry.player != player || entry.line != line {
-            return Err("Study could not match the decision from Review.".into());
-        }
-        let selected = study.decisions[study.entry]
-            .hands
+        let selected = hands
             .iter()
             .position(|h| h.cards == [a, b] || h.cards == [b, a])
-            .ok_or(
-                "Your cards have no live result here. Choose Solve spot to explore the range.",
-            )?;
+            .ok_or(missing)?;
         Ok(Self {
             selected,
             ..Self::new(study, None)
