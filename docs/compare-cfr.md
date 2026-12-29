@@ -3,7 +3,7 @@
 For one run of each method in the app, press **Command-K**, type `CFR`
 and open [Compare CFR methods](local-tools.md#compare-all-nine).
 Choose **Run all 9**. Use the commands below for repeated runs or
-a JSON report.
+a JSON report. For WOP-CFR, [compare a delayed average](#compare-a-delayed-average).
 
 Run the same Hold’em spot through Stock, HS-15, HS-30, CFR+, DCFR+ and
 DCFR. Add `--predictive` last to include PCFR+, PDCFR+ and Half.
@@ -18,6 +18,43 @@ cargo run --release --locked -- compare-cfr - --predictive < examples/turn.json
 
 With the app in Applications, use
 `/Applications/WSolver.app/Contents/MacOS/wsolver compare-cfr spot.json 3`.
+
+## Compare a delayed average
+
+Use `--long` to include **WOP-CFR** alongside the nine methods in the app.
+Try the [river example](../examples/river.json) first. It asks how often
+queens should call when the bettor can have three kings or a pair of threes.
+
+```sh
+cargo run --release --locked -- compare-cfr examples/river.json --long
+```
+
+With a 10-chip pot and a 0.01% target, PDCFR+ reached the target at round
+30 on our Mac. WOP-CFR made its first check at **501** and passed. Its
+`averaged_rounds` was **1**. The first 500 rounds taught it how to play,
+but contributed no weight to the displayed result. On other hands the
+first strategy after that delay can still be easy to exploit.
+
+To see where the gap comes from, find `WOP-CFR` in `methods`. Our two
+`gains_chips` were about 0.000000477 and 0.000000894. Their average,
+divided by 10 chips and expressed as a percentage, gives about
+**0.00000685%**. At this scale, small changes to single-precision arithmetic
+can move the last digits. Compare time to your chosen target before ranking
+methods by the final gap.
+
+- Set `max_iterations` to at least **501**. WOP-CFR checks at 501,
+  then 510, 520 and so on, plus the cap. All rounds count against
+  `max_seconds`, including the delay. [See the update](cfr-research.md#what-changes-after-500-rounds).
+- In a long comparison `measured_seconds` ends at the last full check.
+  `wall_seconds` also counts work after that check, up to the return.
+  With a deadline before any check, the row records only the position,
+  stop reason and elapsed time. The method’s median gap stays null if
+  any repeat lacks a measurement.
+- Use `compare-cfr examples/river.json 10 --long` for **110 solves**.
+  There are ten discarded runs to warm the machine, then ten measured
+  runs per method. Each WOP-CFR run starts over and pays its own delay.
+  The command emits summary values. Use `solve-compact` with one of the
+  nine regular methods for individual hands and their actions.
 
 ## Check method in Study
 
@@ -115,7 +152,8 @@ flop, turn or river with empty `after` and `f32` storage. Report lines and
 locks must name exact starting-street decisions. Keep the input file to
 reproduce the `compare-cfr` report’s `fnv1a64` byte checksum.
 
-For `compare-cfr`, choose 1–6 repeats, or 1–9 with `--predictive`. The default is one run per
+For `compare-cfr`, choose 1–6 repeats, 1–9 with `--predictive` or 1–10
+with `--long`. The default is one run per
 method. Multiple repeats add one discarded warmup per eligible method,
 then rotate the order each pass. Six repeats for six methods (42 solves)
 or nine for nine (90 solves) give each method every position once.
@@ -125,8 +163,9 @@ If adding predictions would put the trainer over `max_memory_mb`, the
 command keeps the standard results. Skipped methods report `status: "memory_limit"`,
 `required_bytes`, `allowed_bytes` and `prediction_bytes`. They have no warmup,
 an empty `runs` list and null time and gap summaries. Other methods keep
-their scheduled positions. Invalid inputs and trainer errors stop the
-command without a partial report.
+their scheduled positions. With `--long`, a time limit before the first
+check still leaves a row. Invalid inputs and other trainer errors stop
+the command without a partial report.
 
 ## Try Catch a bluff
 
@@ -159,7 +198,8 @@ For `compare-cfr`, read the measurements on each run.
   the starting pot. `gains_chips` lists OOP then IP. Locks limit deviations.
 - For a fixed round budget, set `target_exploitability` to 0 and check
   `iterations`. An exact zero or a deadline can still stop a solve early.
-  Compact checks after round one, every ten rounds and at the cap.
+  The nine regular methods check after round one, every ten rounds
+  and at the cap. WOP-CFR starts checking at 501.
 - `wall_seconds` spans setup through trainer return. The min, median and
   max include misses. `median_target_seconds` is null unless every measured
   run hit the target. A deadline reports the last complete measurement.

@@ -55,8 +55,8 @@ complete check at round 110 showed 0.158669% against 0.15%.
 
 ## Repeat one held-out flop
 
-Look for `CFR-Mac-20261227.zip`, planned for v0.17.0 on the
-[Releases page](https://github.com/wth-lg/WSolver/releases). From the
+Download [CFR-Mac-20261227.zip](https://github.com/wth-lg/WSolver/releases/download/v0.17.0/CFR-Mac-20261227.zip)
+from the 0.17.0 release. From the
 repository root with Rust and `jq`, try the archive in Downloads.
 
 ```sh
