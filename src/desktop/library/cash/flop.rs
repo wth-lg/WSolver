@@ -35,7 +35,11 @@ pub(super) struct Preview {
 }
 
 impl Request {
-    pub(super) fn prepare(self, stop: &AtomicBool) -> Result<Box<Preview>, String> {
+    pub(super) fn prepare(
+        self,
+        stop: &AtomicBool,
+        destination: Option<wsolver::navigation::Decision>,
+    ) -> Result<Box<Preview>, String> {
         if stop.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
@@ -145,6 +149,23 @@ impl Request {
             None
         };
         let tree = setup.study_tree()?;
+        if let Some(expected) = destination {
+            // Only a missing physical board can arrive from a filter.
+            // Keep the full game at its root and change the initial view.
+            let node = tree.decision(&expected.line).map_err(|_| INVALID)?;
+            if ready.is_some()
+                || node.player != expected.player
+                || node.choices.len() != expected.choices.len()
+                || node
+                    .choices
+                    .iter()
+                    .zip(&expected.choices)
+                    .any(|(a, b)| a.key != b.key || a.action != b.action)
+            {
+                return Err(INVALID.into());
+            }
+            setup.line = expected.line;
+        }
         let estimate = Preflight::new(tree.spot().clone(), setup.limits.sharing(), stop)?
             .estimate(Compact::Stock.schedule())?;
         if !estimate.fits_with_reports() {
