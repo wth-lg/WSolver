@@ -3,12 +3,14 @@ mod board;
 mod export;
 mod filter;
 mod order;
+mod session;
+use crate::desktop::deal;
 mod view;
 use super::{Family, INVALID, Index, Setup, Study, deep};
 use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) use view::show;
 use wsolver::{
-    reports::flops::strategy::{Status, cash::Saved},
+    reports::flops::strategy::{Status, cash::Saved, drill},
     table::heads_up::cash,
 };
 
@@ -16,6 +18,9 @@ pub(super) const ENTRY: &str = "Compare flops";
 
 pub(super) struct Comparison {
     data: Saved,
+    practice: drill::Set,
+    lines: Vec<deal::Line>,
+    session: Option<session::Session>,
     order: order::Order,
     filters: filter::Filters,
     boards: Vec<board::Board>,
@@ -69,26 +74,40 @@ pub(super) fn load_deep(selected: usize, cancel: &AtomicBool) -> Result<Box<Comp
 }
 
 fn build(
-    mut data: Saved,
+    data: Saved,
     pot: f32,
     family: Option<Family>,
     rows: impl IntoIterator<Item = usize>,
     open: impl Fn(usize) -> Result<(Setup, Study), &'static str>,
     cancel: &AtomicBool,
 ) -> Result<Box<Comparison>, String> {
-    let mut boards = vec![];
-    for i in rows {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Cancelled".into());
-        }
-        let (_, study) = open(i)?;
-
-        data.add(&study.solved, cancel).map_err(|_| INVALID)?;
-        boards.push(board::Board {
-            row: i,
-            cards: study.board.try_into().map_err(|_| INVALID)?,
-        });
-    }
+    let rows: Vec<_> = rows.into_iter().collect();
+    let mut boards = Vec::with_capacity(rows.len());
+    let mut stack = None;
+    let (data, practice) = data
+        .practice(rows.len(), drill::MAX_BYTES, cancel, |index| {
+            let i = rows[index];
+            let (_, study) = open(i)?;
+            boards.push(board::Board {
+                row: i,
+                cards: study.board.try_into().map_err(|_| INVALID)?,
+            });
+            stack.get_or_insert(study.solved.tree().spot().stack);
+            Ok(study.solved)
+        })
+        .map_err(|_| {
+            if cancel.load(Ordering::Relaxed) {
+                "Cancelled"
+            } else {
+                INVALID
+            }
+        })?;
+    let blind = if matches!(family, Some(Family::SmallBlind)) {
+        "SB"
+    } else {
+        "BB"
+    };
+    let lines = deal::Line::describe(data.decisions(), pot, stack.ok_or(INVALID)?, [blind, "BTN"]);
     // Button response is first on screen. Use exact action keys, never DFS indices.
     let bet = format!("bet:{}", pot / 2.);
     let path = |line: &[&str], player: usize, choices: [&str; 2]| {
@@ -113,6 +132,9 @@ fn build(
     }
     Ok(Box::new(Comparison {
         data,
+        practice,
+        lines,
+        session: None,
         order: order::Order::default(),
         filters: filter::Filters::new(),
         boards,
