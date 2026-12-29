@@ -177,6 +177,12 @@ impl Desk {
                     self.workspace.solutions = Some(solutions::View::new(ui.ctx()));
                 }
                 Destination::Practice => self.workspace.visit(Page::Practice, &mut self.state),
+                Destination::Five => {
+                    self.workspace.visit(Page::Practice, &mut self.state);
+                    if let State::Ready(session) = &mut self.state {
+                        session.five_hands(ui);
+                    }
+                }
                 Destination::Lesson(topic) => home.launch = Some(topic),
                 Destination::Omaha => {
                     self.workspace.visit(Page::Tools, &mut self.state);
@@ -393,7 +399,7 @@ fn study_actions(
     None
 }
 
-fn on_target(s: &Session) -> bool {
+pub(super) fn on_target(s: &Session) -> bool {
     s.study.stopped == Stop::Target
         && s.study.gap <= f64::from(s.study.solved.tree().spot().target_exploitability)
 }
