@@ -1,4 +1,5 @@
 //! One row per verified physical flop. The table uses original deal order for display.
+mod filter;
 mod view;
 use super::{INVALID, Index};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,7 @@ pub(super) const ENTRY: &str = "Compare flops";
 
 pub(super) struct Comparison {
     data: Saved,
+    filters: filter::Filters,
     boards: Vec<[u8; 3]>,
     pot: f32,
     paths: [usize; 4],
@@ -68,12 +70,22 @@ pub(super) fn load(
     }
     Ok(Box::new(Comparison {
         data,
+        filters: filter::Filters::new(),
         boards,
         pot,
         paths,
         active: 0,
         focus: true,
     }))
+}
+
+impl Comparison {
+    fn board(&self, cards: [u8; 3]) -> &[u8; 3] {
+        self.boards
+            .iter()
+            .find(|b| cards.iter().all(|c| b.contains(c)))
+            .expect("verified saved board")
+    }
 }
 
 fn values(row: &wsolver::reports::flops::strategy::Row) -> Option<(f64, f64)> {

@@ -1,6 +1,6 @@
 //! Quote the frozen chart and the same physical game as the built-in studies.
 mod view;
-pub(super) use view::{ENTRY, Picker};
+pub(super) use view::{ENTRY, Picker, count, grid};
 
 use super::{Index, Setup, Study};
 use crate::desktop::model::{Compact, Limits, chips, menus::Menus};

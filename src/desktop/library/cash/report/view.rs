@@ -11,7 +11,13 @@ const STEPS: [&str; 4] = [
 ];
 const BACK: &str = "Back to Ready cash";
 
-pub(in super::super) fn show(ui: &mut Ui, r: Rect, state: Option<&mut Comparison>) {
+pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Comparison>) {
+    if let Some(state) = state.as_deref_mut()
+        && state.filters.open()
+    {
+        state.edit(ui, r);
+        return;
+    }
     let p = r.min;
     let at = |x, y| p + vec2(x, y);
     let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
@@ -60,7 +66,9 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, state: Option<&mut Comparison
     }
     let report = state
         .data
-        .report(state.paths[state.active], |_| true)
+        .report(state.paths[state.active], |f| {
+            state.filters.current.matches(f)
+        })
         .expect("validated path");
     let (a, ac) = action(&report.actions[0].1, 0);
     let (b, bc) = action(&report.actions[1].1, 1);
@@ -88,7 +96,12 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, state: Option<&mut Comparison
         (format!("{actor} EV"), ev, TEXT),
         (
             "Flop coverage".into(),
-            Some(format!("{:.5}%", report.covered_mass * 100.)),
+            (state.filters.scope.chance > 0.).then(|| {
+                format!(
+                    "{:.5}%",
+                    report.covered_mass / state.filters.scope.chance * 100.
+                )
+            }),
             GOLD,
         ),
     ]
@@ -103,80 +116,86 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, state: Option<&mut Comparison
         heading(ui, at(x + 15., 168.), value, 25., color);
         readout(ui, tile, ("flop stat", i), || format!("{caption}. {value}"));
     }
-    let call = matches!(state.active, 0 | 3);
-    let info = if call {
-        format!(
-            "The bet is {} bb. Reach shows how often play gets here on each flop.",
-            state.pot / 2.
-        )
-    } else if state.active == 1 {
-        "The big blind always acts first. Only the chance of each flop affects its weight here."
-            .into()
-    } else {
-        "Reach shows how often the big blind checks. The button can then check or bet half pot."
-            .into()
-    };
-    label(ui, at(0., 222.), &info, 16., TEXT);
-    readout(ui, area(0., 201., 890., 40.), "cash explanation", || {
+    let info = state.filters.label();
+    state.filters.control(ui, area(754., 207., 136., 34.));
+    label(ui, at(0., 224.), &info, 16., TEXT);
+    readout(ui, area(0., 204., 745., 40.), "cash filter", || {
         info.clone()
     });
-    label(ui, at(14., 261.), "Flop", 14., MUTED);
-    for (x, title, col) in [
-        (220., "Reach", MUTED),
-        (335., "Weight", MUTED),
-        (477., &a, ac),
-        (717., &b, bc),
-        (862., "EV (bb)", MUTED),
-    ] {
-        right(ui, at(x, 261.), title, 14., col);
-    }
-    for (i, row) in report.rows.iter().enumerate() {
-        let y = 279. + 61. * i as f32;
-        let tile = area(0., y, 890., 55.);
-        ui.painter().rect_filled(tile, 8, WELL);
-        let board = &state.boards[i];
-        cards(ui, at(14., y + 8.), board, 28.);
-        let Some((freq, ev)) = values(row) else {
-            let msg = "No measured strategy at this decision";
-            label(ui, at(165., y + 28.), msg, 16., MUTED);
-            readout(ui, tile, ("no row", i), || {
-                format!("{}. {msg}", card_names(board))
-            });
-            continue;
+    if report.rows.is_empty() {
+        let message = if state.filters.scope.chance == 0. {
+            "No possible flops match these filters."
+        } else {
+            "No saved examples match these filters."
         };
-        let reach = row.line_probability.unwrap();
-        let share = row.flop.probability * reach / report.reached_mass;
-        let ev = format!("{ev:.3}");
-        for (x, s, col) in [
-            (220., pct(reach), TEXT),
-            (335., pct(share), TEXT),
-            (477., pct(1. - freq), ac),
-            (717., pct(freq), bc),
-            (862., ev.clone(), TEXT),
-        ] {
-            right(ui, at(x, y + 28.), s, 16., col);
-        }
-        let strip = area(495., y + 22., 135., 11.);
-        ui.painter().rect_filled(strip, 3, ac);
-        if freq > 0. {
-            let split = strip.right() - strip.width() * freq as f32;
-            ui.painter().rect_filled(strip.with_min_x(split), 3, bc);
-        }
-        readout(ui, tile, ("cash strategy", i), || {
-            format!(
-                "{}. Reach {}. Weight {}. {a} {}. {b} {}. EV {ev} big blinds.",
-                card_names(board),
-                pct(reach),
-                pct(share),
-                pct(1. - freq),
-                pct(freq)
-            )
+        heading(ui, at(12., 332.), message, 22., TEXT);
+        let tip = "Change the filters or return to all four examples.";
+        label(ui, at(12., 368.), tip, 16., MUTED);
+        readout(ui, area(0., 306., 700., 96.), "no saved flops", || {
+            format!("{message} {tip}")
         });
+        if button(ui, area(12., 398., 163., 42.), "Clear filters", Some(MINT)) && !repeating(ui) {
+            state.filters.clear(ui);
+        }
+    } else {
+        label(ui, at(14., 261.), "Flop", 14., MUTED);
+        for (x, title, col) in [
+            (220., "Reach", MUTED),
+            (335., "Weight", MUTED),
+            (477., &a, ac),
+            (717., &b, bc),
+            (862., "EV (bb)", MUTED),
+        ] {
+            right(ui, at(x, 261.), title, 14., col);
+        }
+        for (i, row) in report.rows.iter().enumerate() {
+            let y = 279. + 61. * i as f32;
+            let tile = area(0., y, 890., 55.);
+            ui.painter().rect_filled(tile, 8, WELL);
+            let board = state.board(row.flop.cards);
+            cards(ui, at(14., y + 8.), board, 28.);
+            let Some((freq, ev)) = values(row) else {
+                let msg = "No measured strategy at this decision";
+                label(ui, at(165., y + 28.), msg, 16., MUTED);
+                readout(ui, tile, ("no row", i), || {
+                    format!("{}. {msg}", card_names(board))
+                });
+                continue;
+            };
+            let reach = row.line_probability.unwrap();
+            let share = row.flop.probability * reach / report.reached_mass;
+            let ev = format!("{ev:.3}");
+            for (x, s, col) in [
+                (220., pct(reach), TEXT),
+                (335., pct(share), TEXT),
+                (477., pct(1. - freq), ac),
+                (717., pct(freq), bc),
+                (862., ev.clone(), TEXT),
+            ] {
+                right(ui, at(x, y + 28.), s, 16., col);
+            }
+            let strip = area(495., y + 22., 135., 11.);
+            ui.painter().rect_filled(strip, 3, ac);
+            if freq > 0. {
+                let split = strip.right() - strip.width() * freq as f32;
+                ui.painter().rect_filled(strip.with_min_x(split), 3, bc);
+            }
+            readout(ui, tile, ("cash strategy", i), || {
+                format!(
+                    "{}. Reach {}. Weight {}. {a} {}. {b} {}. EV {ev} big blinds.",
+                    card_names(board),
+                    pct(reach),
+                    pct(share),
+                    pct(1. - freq),
+                    pct(freq)
+                )
+            });
+        }
     }
-    let why =
-        "Weight combines flop chance and reach. The equal average counts each measured flop once.";
+    let why = "Reach is how often play gets here. Weight combines reach and flop chance. The equal average counts each flop once.";
     let scope = format!(
-        "{count} of 22,100 flops  ·  Coverage uses the preflop chart. These examples describe only the saved boards."
+        "{}  ·  Coverage is the measured share of that chance.",
+        state.filters.scope.summary(count)
     );
     label(ui, at(0., 548.), why, 15., TEXT);
     label(ui, at(0., 578.), &scope, 15., MUTED);
