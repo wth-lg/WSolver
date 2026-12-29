@@ -2,6 +2,7 @@ mod cfr_bench;
 mod desktop;
 pub mod history;
 mod omaha_calls;
+mod three_study;
 
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -15,6 +16,7 @@ use wsolver::{DEMO, MAX_INPUT_BYTES, estimate, from_json, preflop, solve, three}
 fn usage() -> String {
     format!(
         "usage: wsolver demo | (solve|estimate|preflop|three) FILE
+       wsolver three-study FILE [--estimate | --compare | --at NODE BOARD]
        wsolver solve-compact FILE METHOD
        wsolver solve-frequency FILE METHOD ACTION PERCENT [--mirror]
        wsolver compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT [--mirror]]
@@ -22,6 +24,9 @@ fn usage() -> String {
        wsolver analyze HISTORY REQUEST.json
        wsolver session HISTORY REQUESTS.json
        wsolver omaha-calls FILE
+Try wsolver three-study examples/three-study.json for a three-way flop in big blinds.
+Read an action's child node with --at NODE BOARD. Quote ordered cards, including the start.
+Use --estimate before solving or --compare for nine independent measured profiles.
 Try wsolver omaha-calls examples/omaha-calls.json for four-card Omaha river call values.
 Enter the pot before the bet and the range after the bet. Both players cover the wager.
 No rake or raises. Shares are fractions. A blocked hand has a null result.
@@ -145,6 +150,7 @@ fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
             return cfr_bench::solve(path, method, Some(cfr_bench::opening(options)?), out);
         }
         [cmd, path, options @ ..] if cmd == "compare-cfr" => cfr_bench::compare(path, options),
+        [cmd, path, args @ ..] if cmd == "three-study" => three_study::run(path, args),
         [cmd, path] => match cmd.as_str() {
             "solve" => run_file(path, solve),
             "estimate" => run_file(path, estimate),

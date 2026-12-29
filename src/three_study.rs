@@ -1,0 +1,159 @@
+//! Inspect and compare exact three-way postflop studies locally.
+use chop_solver::cards::{card_name, parse_board};
+use serde_json::{Value, json};
+use std::{sync::atomic::AtomicBool, time::Instant};
+use wsolver::{
+    from_json,
+    postflop::update::METHODS,
+    table::{Action, streets::Node},
+    three::physical::{
+        Measurement, Profile, Solution, Stop,
+        study::{Plan, Study},
+    },
+};
+
+const SCOPE: &str = "Unilateral changes against both fixed opponents in the entered tree. No multiplayer convergence guarantee.";
+
+fn estimate(plan: &Plan) -> Value {
+    let l = &plan.layout;
+    let q = plan.estimate;
+    let stats = l.stats();
+    let error = q.check(plan.options.memory_mib).err();
+    json!({
+        "fits":error.is_none(), "reason":error,
+        "combos":l.cards().hands().each_ref().map(Vec::len), "legal_deals":l.cards().triples(),
+        "nodes":l.tree().node_count(), "public_decisions":stats.decisions,
+        "rows":stats.rows, "strategy_entries":stats.cells,
+        "visits_per_pass":stats.visits, "max_visits":q.solve.visits,
+        "final_boards":q.game.ranks.final_boards,
+        "build_bytes":q.game.build_bytes, "solve_bytes":q.solve.bytes,
+        "peak_bytes":q.peak_bytes(), "solve_workers":q.solve.workers,
+    })
+}
+
+fn reading(x: Measurement) -> Value {
+    json!({
+        "round":x.round, "elapsed_ms":x.elapsed.as_secs_f64()*1000.,
+        "ev_bb":x.values.map(|v|v.policy/100.),
+        "best_response_bb":x.values.map(|v|v.best_response/100.),
+        "gain_bb":x.values.map(|v|v.gain().max(0.)/100.),
+        "worst_gain_pct_pot":x.worst_pct,
+    })
+}
+
+fn summary(x: &Solution, started: Instant) -> Value {
+    json!({
+        "total_ms":started.elapsed().as_secs_f64()*1000.,
+        "workers":x.workers, "checks":x.checks,
+        "stop":match x.stop {Stop::Target=>"target",Stop::Time=>"time",Stop::Rounds=>"rounds"},
+        "kept":reading(x.kept), "last":reading(x.last)
+    })
+}
+
+fn action(node: Node<'_>, seat: usize, (a, child): (Action, Node<'_>)) -> Value {
+    let kind = match a {
+        Action::Call => "call",
+        Action::Check => "check",
+        Action::Fold => "fold",
+        Action::RaiseTo(_) if node.bets().iter().all(|&v| v == 0) => "bet",
+        Action::RaiseTo(_) => "raise",
+    };
+    json!({
+        "action":kind,
+        "cost_bb":f64::from(child.committed()[seat]-node.committed()[seat])/100.,
+        "to_bb":if let Action::RaiseTo(to)=a {Some(f64::from(to)/100.)} else {None},
+        "child":child.index(), "next_seat":child.actor().map(|s|s+1),
+        "board_len":child.board_len(),
+    })
+}
+
+fn decision(
+    p: &Profile,
+    id: usize,
+    board: &[u8],
+    budget: usize,
+    cancel: &AtomicBool,
+) -> Result<Value, String> {
+    let node = p.game().tree().node(id).unwrap();
+    if node.actor().is_none() {
+        return Ok(json!({"node":id,"terminal":true}));
+    }
+    if node.board_len() > board.len() {
+        return Ok(json!({"node":id,"board_len":node.board_len(),"needs_board":true}));
+    }
+    let q = p.analyze(id, board, budget, cancel)?;
+    let d = q.decision;
+    let actions = node
+        .choices()
+        .map(|a| action(node, d.seat, a))
+        .collect::<Vec<_>>();
+    let hands=d.hands.iter().zip(q.prices).map(|(h,price)|{
+        let values=price.map(|v|json!({
+            "after_bb":v.after.iter().map(|u|u/100.).collect::<Vec<_>>(),
+            "best_follow_up_bb":v.best.iter().map(|u|u/100.).collect::<Vec<_>>(),
+            "policy_bb":v.policy/100.,
+        }));
+        json!({"cards":h.cards.map(card_name).concat(),"share":h.share,"policy":h.policy,"prices":values})
+    }).collect::<Vec<_>>();
+    Ok(json!({
+        "node":id, "seat":d.seat+1, "board":board.iter().copied().map(card_name).collect::<Vec<_>>(),
+        "board_chance":d.board_chance, "reach_given_board":d.reach,
+        "actions":actions, "rates":d.rates, "hands":hands,
+    }))
+}
+
+fn compare(mut study: Study, cancel: &AtomicBool) -> Result<Value, String> {
+    // Validate the input's own method too, even though every run replaces it.
+    study.prepare(cancel)?;
+    let mut runs = Vec::new();
+    for &(_, name, key) in METHODS {
+        study.method = key.into();
+        let started = Instant::now();
+        let plan = study.prepare(cancel)?;
+        let mut run = json!({"method":key,"name":name,"estimate":estimate(&plan)});
+        if plan.estimate.check(study.memory_mib).is_ok() {
+            let result = plan.layout.solve(plan.options, cancel, |_| {})?;
+            run["result"] = summary(&result, started);
+        }
+        runs.push(run);
+    }
+    Ok(json!({"runs":runs}))
+}
+
+pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
+    let study: Study = from_json(&super::read_input(path)?)?;
+    let cancel = &AtomicBool::new(false);
+    let mut report = match args {
+        [flag] if flag == "--estimate" => json!({"estimate":estimate(&study.prepare(cancel)?)}),
+        [flag] if flag == "--compare" => compare(study.clone(), cancel)?,
+        _ => {
+            let started = Instant::now();
+            let plan = study.prepare(cancel)?;
+            let (id, board) = match args {
+                [] => (0, plan.layout.cards().start().to_vec()),
+                [flag, id, text] if flag == "--at" => {
+                    let node = id
+                        .parse::<usize>()
+                        .map_err(|_| "use a nonnegative node number")?;
+                    let board = parse_board(text)?;
+                    plan.layout.columns(node,&board).ok_or("choose a decision and the exact ordered board, including the starting cards")?;
+                    (node, board)
+                }
+                _ => {
+                    return Err(
+                        "use three-study FILE [--estimate | --compare | --at NODE BOARD]".into(),
+                    );
+                }
+            };
+            let cost = estimate(&plan);
+            let solution = plan.layout.solve(plan.options, cancel, |_| {})?;
+            let result = summary(&solution, started);
+            let row = decision(&solution.profile, id, &board, study.memory_mib, cancel)?;
+            json!({"estimate":cost,"result":result,"decision":row})
+        }
+    };
+    report["scope"] = json!(SCOPE);
+    report["version"] = json!(env!("CARGO_PKG_VERSION"));
+    report["study"] = json!(study);
+    Ok(report.to_string())
+}
