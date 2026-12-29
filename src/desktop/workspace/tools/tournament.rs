@@ -3,13 +3,13 @@
 mod bounty;
 mod call;
 mod holdem;
+mod import;
 mod large;
 
 use super::*;
 use wsolver::icm;
 
-// Ten nine-digit amounts plus separators fit in two compact lines.
-const LIST_BYTES: usize = 100;
+use icm::sheet::LIST_BYTES;
 
 #[derive(Default)]
 pub(super) struct Tournament {
@@ -25,6 +25,7 @@ pub(super) struct Tournament {
 enum View {
     #[default]
     Exact,
+    Import(Box<import::Panel>),
     Call,
     Large,
     Bounties,
@@ -120,6 +121,7 @@ impl Tournament {
                 }
                 return "";
             }
+            View::Import(_) => return "",
             View::Large | View::Bounties => return "All-in risk is limited to the smaller stack.",
         };
         let tab = strip.with_max_x(strip.left() + 106.);
@@ -134,6 +136,7 @@ impl Tournament {
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
         let open = match self.view {
+            View::Import(ref mut panel) => panel.show(ui, body, gap, &mut self.exact),
             View::Call => return self.call().show(ui, body, gap),
             View::Holdem => return self.holdem.show(ui, body, gap, study),
             View::Exact => return self.exact.show(ui, body, gap, &mut self.view),
@@ -172,13 +175,16 @@ impl Exact {
             *view = View::Large;
             ui.ctx().request_discard("Open large field");
         }
-        label(
+        if button(
             ui,
-            pos2(tools + 6., area.bottom() - h / 2.),
-            "Use commas",
-            14.,
-            MUTED,
-        );
+            rect(tools, area.bottom() - h, 98., h),
+            "Import list",
+            None,
+        ) && call::fresh(ui)
+        {
+            *view = View::Import(Box::default());
+            call::go(ui, import::INPUT);
+        }
         if button(
             ui,
             rect(tools + 104., area.bottom() - h, 110., h),
@@ -191,7 +197,7 @@ impl Exact {
             ui,
             rect(x, y, w, area.height()),
             "Stacks",
-            "All remaining seats · 2–10",
+            "2–10 seats · Use commas",
             &mut self.stacks,
         );
         let prizes = edit(
