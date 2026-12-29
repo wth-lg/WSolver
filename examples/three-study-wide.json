@@ -1,0 +1,25 @@
+{
+  "board": "3h Qc 9d Tc 5s",
+  "pot_bb": "11",
+  "stacks_bb": [
+    "17",
+    "9",
+    "23"
+  ],
+  "button": 3,
+  "min_bet_bb": "1",
+  "ranges": [
+    "all",
+    "all",
+    "all"
+  ],
+  "flop": "",
+  "turn": "",
+  "river": "3bb, all-in / 2.5x, all-in",
+  "method": "pdcfr-plus",
+  "rounds": 600,
+  "check_every": 25,
+  "target_pct": 0.5,
+  "workers": 6,
+  "memory_mib": 128
+}

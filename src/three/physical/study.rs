@@ -1,5 +1,5 @@
 //! Portable three-player postflop study. All amounts use 0.01 bb ticks.
-use super::{Cards, Estimate, Layout, Options, check};
+use super::{Cards, Estimate, Layout, Options, Selection, check};
 use crate::{
     postflop::update::METHODS,
     table::{
@@ -46,6 +46,13 @@ pub struct Plan {
     pub layout: Layout,
     pub options: Options,
     pub estimate: Estimate,
+}
+
+/// An adaptive plan quotes the representation selected for this budget.
+pub struct AutoPlan {
+    pub layout: Layout,
+    pub options: Options,
+    pub selection: Selection,
 }
 
 fn hundredths(s: &str) -> Option<u32> {
@@ -147,7 +154,31 @@ fn street(s: &str, name: &str, past: bool) -> Result<Vec<Level>, String> {
 }
 
 impl Study {
+    /// Quote a study using the original deal table.
     pub fn prepare(&self, cancel: &AtomicBool) -> Result<Plan, String> {
+        let (layout, options) = self.setup(cancel)?;
+        let estimate = layout.estimate(options)?;
+        check(cancel)?;
+        Ok(Plan {
+            layout,
+            options,
+            estimate,
+        })
+    }
+
+    /// Choose and quote an evaluator using the same rules as [Layout::solve_auto].
+    pub fn prepare_auto(&self, cancel: &AtomicBool) -> Result<AutoPlan, String> {
+        let (layout, options) = self.setup(cancel)?;
+        let selection = layout.select(options)?;
+        check(cancel)?;
+        Ok(AutoPlan {
+            layout,
+            options,
+            selection,
+        })
+    }
+
+    fn setup(&self, cancel: &AtomicBool) -> Result<(Layout, Options), String> {
         check(cancel)?;
         let method = METHODS
             .iter()
@@ -199,12 +230,6 @@ impl Study {
             river: street(&self.river, "river", false)?,
         };
         let layout = cards.layout(start, &sizes, MAX_NODES, cancel)?;
-        let estimate = layout.estimate(options)?;
-        check(cancel)?;
-        Ok(Plan {
-            layout,
-            options,
-            estimate,
-        })
+        Ok((layout, options))
     }
 }
