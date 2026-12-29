@@ -9,6 +9,8 @@ use std::sync::atomic::AtomicBool;
 /// Excludes Rust runtime and allocator overhead.
 #[derive(Clone, Copy, Debug)]
 pub struct TrainCost {
+    /// One if the tree has no public card transitions.
+    pub workers: usize,
     pub learned_bytes: usize,
     pub bytes: usize,
     pub visits: u64,
@@ -16,6 +18,17 @@ pub struct TrainCost {
 
 impl Game {
     pub fn training_cost(&self, method: Method, rounds: u32) -> Result<TrainCost, String> {
+        self.training_cost_with_workers(method, rounds, 1)
+    }
+
+    pub fn training_cost_with_workers(
+        &self,
+        method: Method,
+        rounds: u32,
+        workers: usize,
+    ) -> Result<TrainCost, String> {
+        let stop = AtomicBool::new(false);
+        let sweep = Sweep::with_workers(self, &stop, workers)?;
         if !(1..=100_000).contains(&rounds) {
             return Err("use 1–100000 training rounds".into());
         }
@@ -31,8 +44,10 @@ impl Game {
         let bytes = self.retained_bytes
             + learned_bytes
             + size_of::<State>()
-            + Sweep::new(self, &AtomicBool::new(false)).workspace_bytes();
+            + sweep.workspace_bytes()
+            + sweep.stack_bytes();
         Ok(TrainCost {
+            workers: sweep.workers,
             learned_bytes,
             bytes,
             visits: self.stats().visits * u64::from(rounds),
@@ -49,16 +64,32 @@ impl Game {
         memory_mib: usize,
         cancel: &AtomicBool,
     ) -> Result<Profile, String> {
+        self.train_with_workers(method, rounds, 1, memory_mib, cancel)
+    }
+
+    /// One private pool for the run. Each card block is reduced in deck
+    /// order, so changing the worker count preserves the single-worker sums.
+    pub fn train_with_workers(
+        self,
+        method: Method,
+        rounds: u32,
+        workers: usize,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Profile, String> {
         check(cancel)?;
-        let cost = self.training_cost(method, rounds)?;
+        let cost = self.training_cost_with_workers(method, rounds, workers)?;
         cost.check(memory_mib)?;
         let mut state = State::new(self.stats().cells, method);
-        let sweep = Sweep::new(&self, cancel);
+        let sweep = Sweep::with_workers(&self, cancel, cost.workers)?;
         let mut work = sweep.workspace();
-        for round in 1..=rounds {
-            check(cancel)?;
-            sweep.run(state.pass(method, round, rounds)?, &mut work)?;
-        }
+        sweep.install(|| {
+            for round in 1..=rounds {
+                check(cancel)?;
+                sweep.run(state.pass(method, round, rounds)?, &mut work)?;
+            }
+            Ok(())
+        })?;
         normalize(&self, 0, &mut state.sum, cancel)?;
         check(cancel)?;
         Ok(Profile {
