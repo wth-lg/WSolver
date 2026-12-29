@@ -5,8 +5,8 @@ use serde::Serialize;
 use std::io::Write;
 use wsolver::{
     Spot, Stop, from_json,
-    navigation::{Action, Method, Solved, Tree},
-    postflop::sharing::Mode,
+    navigation::{Action, Method, OpeningTarget, Solved, Tree},
+    postflop::{frequency::Update, sharing::Mode},
 };
 
 #[derive(Serialize)]
@@ -43,6 +43,8 @@ struct Opening<'a> {
     key: &'a str,
     target: f64,
     achieved: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -140,7 +142,7 @@ pub(super) fn check_opening(tree: &Tree, action: &str) -> Result<(), String> {
 pub(crate) fn solve(
     path: &str,
     key: &str,
-    frequency: Option<(&str, &str)>,
+    frequency: Option<OpeningTarget<'_>>,
     out: &mut impl Write,
 ) -> Result<(), String> {
     let &(method, name, method_key) =
@@ -163,10 +165,9 @@ pub(crate) fn solve(
     }
     let tree = Tree::new(spot)?;
     let cancel = &false.into();
-    let solved = if let Some((action, input)) = frequency {
-        let target = percent(input)?;
-        check_opening(&tree, action)?;
-        tree.solve_frequency(action, target, method, sharing, cancel, |_| {})?
+    let solved = if let Some(f) = frequency {
+        check_opening(&tree, f.key)?;
+        tree.solve_frequency_with(f, method, sharing, cancel, |_| {})?
     } else {
         tree.solve_compact(method, sharing, cancel, |_| {})?
     };
@@ -192,6 +193,7 @@ pub(crate) fn solve(
             key: &solved.tree().decisions()[0].choices[rule.column].key,
             target: rule.target,
             achieved: rule.achieved,
+            update: (rule.update == Update::Mirror).then_some("mirror"),
         }),
         best_response_scope: if solved.opening_rate().is_some() {
             "opening_frequency"

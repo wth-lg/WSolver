@@ -3,12 +3,14 @@ mod live;
 pub mod local;
 pub use live::{CompactSession, CompactStep};
 
-use super::{Solved, Tree, card_name, parse_board, parse_range};
+use super::{OpeningTarget, Solved, Tree, card_name, parse_board, parse_range};
 #[cfg(test)]
 use crate::postflop::update::Schedule;
 use crate::{
     Estimate, Solution, Stop,
-    postflop::{Progress, Trainer, sharing::Mode, update::Method as TrainingMethod},
+    postflop::{
+        Progress, Trainer, frequency::Update, sharing::Mode, update::Method as TrainingMethod,
+    },
 };
 use chop_solver::{cells::Storage, solve::NodeReport};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,15 +114,46 @@ impl Tree {
         cancel: &AtomicBool,
         notify: impl FnMut(Progress),
     ) -> Result<Solved, String> {
+        self.solve_frequency_with(
+            OpeningTarget {
+                key,
+                target,
+                update: Update::Regret,
+            },
+            schedule,
+            sharing,
+            cancel,
+            notify,
+        )
+    }
+
+    /// As in [Self::solve_frequency], with a choice of update at the root.
+    /// All other decisions continue to use `schedule`.
+    pub fn solve_frequency_with(
+        self,
+        opening: OpeningTarget<'_>,
+        schedule: impl Into<TrainingMethod>,
+        sharing: Mode,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<Solved, String> {
         let trainer = self.compact_trainer(sharing, cancel)?;
         let schedule = schedule.into();
         let storage = trainer.storage_mode();
         let payload = trainer.payload_bytes();
-        let run = trainer.run_frequency(key, target, schedule, cancel, notify)?;
+        let run = trainer.run_frequency_with(
+            opening.key,
+            opening.target,
+            schedule,
+            opening.update,
+            cancel,
+            notify,
+        )?;
         let mut solved =
             self.finish_compact(run.report, schedule, sharing, storage, payload, cancel)?;
         solved.opening = Some(super::OpeningRate {
             column: run.column,
+            update: run.update,
             target: run.target,
             achieved: run.achieved,
         });

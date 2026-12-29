@@ -16,8 +16,8 @@ fn usage() -> String {
     format!(
         "usage: wsolver demo | (solve|estimate|preflop|three) FILE
        wsolver solve-compact FILE METHOD
-       wsolver solve-frequency FILE METHOD ACTION PERCENT
-       wsolver compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT]
+       wsolver solve-frequency FILE METHOD ACTION PERCENT [--mirror]
+       wsolver compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT [--mirror]]
        wsolver replay FILE
        wsolver analyze HISTORY REQUEST.json
        wsolver session HISTORY REQUESTS.json
@@ -38,6 +38,8 @@ With --long, compare all ten including experimental WOP-CFR. Use 1-10 repeats an
 WOP-CFR trains for 500 rounds before averaging. A deadline before the first check has no gap.
 Append --frequency ACTION PERCENT to compare one opening rate, as in solve-frequency.
 Try wsolver compare-cfr examples/river.json 3 --long --frequency bet:10 50
+After the percentage, add --mirror to use experimental mirror descent at the opening only.
+Try wsolver solve-frequency examples/long-river.json stock bet:9 35 --mirror
 Methods over the memory limit after base setup are marked memory_limit and skipped.
 Use - for stdin. Try wsolver replay examples/replay.txt
 For a local no-rake solve, run wsolver analyze examples/replay.txt examples/analyze.json
@@ -139,8 +141,8 @@ fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
         [cmd, path, method] if cmd == "solve-compact" => {
             return cfr_bench::solve(path, method, None, out);
         }
-        [cmd, path, method, action, percent] if cmd == "solve-frequency" => {
-            return cfr_bench::solve(path, method, Some((action, percent)), out);
+        [cmd, path, method, options @ ..] if cmd == "solve-frequency" => {
+            return cfr_bench::solve(path, method, Some(cfr_bench::opening(options)?), out);
         }
         [cmd, path, options @ ..] if cmd == "compare-cfr" => cfr_bench::compare(path, options),
         [cmd, path] => match cmd.as_str() {
