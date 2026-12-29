@@ -1,32 +1,115 @@
 use super::*;
 
+pub(super) struct Stroke {
+    last: usize,
+    brush: u8,
+    pub saved: bool,
+}
+
 impl Draft {
-    pub(super) fn grid(&mut self, ui: &Ui, matrix: &Matrix) {
-        let res = hit(ui, matrix.area(), "paint hands").on_hover_cursor(if self.suits {
-            CursorIcon::PointingHand
-        } else {
-            CursorIcon::Crosshair
+    fn segment(&mut self, to: usize) {
+        let Some(Stroke { last, brush, .. }) = &mut self.stroke else {
+            return;
+        };
+        let from = std::mem::replace(last, to);
+        let brush = *brush;
+        self.selected = to;
+        let (r, c) = ((from / 13) as i32, (from % 13) as i32);
+        let (dr, dc) = ((to / 13) as i32 - r, (to % 13) as i32 - c);
+        let count = dr.abs().max(dc.abs()).max(1);
+        let mut ids = Vec::new();
+        for step in 1..=count {
+            let t = step as f32 / count as f32;
+            let row = r + (dr as f32 * t).round() as i32;
+            let col = c + (dc as f32 * t).round() as i32;
+            ids.extend_from_slice(&self.live[(row * 13 + col) as usize]);
+        }
+        self.update(ids.into_iter(), brush);
+    }
+
+    fn gesture(&mut self, ui: &Ui, matrix: &Matrix, res: &Response, hot: Option<usize>) {
+        let pointer = res.clicked_by(PointerButton::Primary) || res.secondary_clicked();
+        if self.suits {
+            self.stroke = None;
+            if let Some(i) = hot
+                && (pointer || res.is_pointer_button_down_on())
+            {
+                self.selected = i;
+            }
+            return;
+        }
+        let (start, button, position) = ui.input(|i| {
+            (
+                i.pointer.any_pressed(),
+                if i.pointer.secondary_down() || i.pointer.secondary_released() {
+                    0
+                } else {
+                    self.brush
+                },
+                i.pointer.interact_pos(),
+            )
         });
-        let hot = res.hover_pos().and_then(|p| matrix.at(p));
+        let down = res.is_pointer_button_down_on();
+        if self.stroke.is_none() {
+            if (start && down || pointer)
+                && let Some(last) = hot
+            {
+                self.stroke = Some(Stroke {
+                    last,
+                    brush: button,
+                    saved: false,
+                });
+                self.segment(last);
+            } else if res.clicked() && !pointer {
+                self.update(self.live[self.selected].clone().into_iter(), self.brush);
+            }
+        }
+        if let Some(p) = position
+            && matrix.area().contains(p)
+        {
+            if let Some(to) = matrix.at(p)
+                && self.stroke.as_ref().is_some_and(|s| s.last != to)
+            {
+                self.segment(to);
+            }
+        } else {
+            self.stroke = None;
+        }
+        if !down {
+            self.stroke = None;
+        }
+    }
+
+    pub(super) fn grid(&mut self, ui: &Ui, matrix: &Matrix) {
+        let active = ui.memory(|m| m.allows_interaction(ui.layer_id()));
+        let sense = if active {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        };
+        let res = ui
+            .interact(matrix.area(), ui.make_persistent_id("paint hands"), sense)
+            .on_hover_cursor(if self.suits {
+                CursorIcon::PointingHand
+            } else {
+                CursorIcon::Crosshair
+            });
+        let hot = res
+            .interact_pointer_pos()
+            .or_else(|| res.hover_pos())
+            .and_then(|p| matrix.at(p));
         if std::mem::take(&mut self.focus) || res.clicked() {
             res.request_focus();
         }
-        if res.has_focus() && ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+        if res.has_focus() && active {
             Matrix::navigate(ui, &mut self.selected, |i| {
                 self.live[i].iter().any(|&k| self.weights[k] > 0.)
             });
         }
-        if res.clicked()
-            && let Some(i) = if res.clicked_by(PointerButton::Primary) {
-                hot
-            } else {
-                Some(self.selected)
-            }
-        {
-            self.selected = i;
-            if !self.suits {
-                self.update(self.live[i].clone().into_iter(), self.brush);
-            }
+        if active {
+            self.gesture(ui, matrix, &res, hot);
+        } else {
+            self.stroke = None;
         }
         let name = class(self.selected);
         res.widget_info(|| {

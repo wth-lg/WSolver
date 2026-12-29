@@ -27,6 +27,7 @@ pub(super) struct Draft {
     selected: usize,
     focus: bool,
     suits: bool,
+    stroke: Option<grid::Stroke>,
     error: Option<String>,
 }
 
@@ -64,13 +65,14 @@ impl Draft {
             selected,
             focus: true,
             suits: false,
+            stroke: None,
             error: None,
         })
     }
 
     fn update(&mut self, ids: impl Iterator<Item = usize>, percent: u8) {
         let weight = f32::from(percent) / 100.;
-        let mut saved = false;
+        let mut saved = self.stroke.as_ref().is_some_and(|s| s.saved);
         for k in ids {
             if self.weights[k] == weight {
                 continue;
@@ -83,6 +85,9 @@ impl Draft {
                 saved = true;
             }
             self.weights[k] = weight;
+        }
+        if let Some(stroke) = &mut self.stroke {
+            stroke.saved = saved;
         }
         self.error = None;
     }
@@ -100,7 +105,7 @@ impl Draft {
         let hint = if self.suits {
             "Choose a square, then set individual hands on the right."
         } else {
-            "Click a hand or move with the arrows and press Return."
+            "Drag to paint   ·   Right-drag to erase   ·   Arrows and Return"
         };
         label(ui, foot.left_center(), hint, 14., MUTED);
         readout(ui, foot, "instructions", || hint.into());
