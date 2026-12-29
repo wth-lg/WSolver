@@ -166,8 +166,8 @@ impl Browse {
             }
             right(ui, pos2(area.right() - 13., y), text, 15., color);
         }
+        self.row = Some(row);
         if row != prev {
-            self.row = Some(row);
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("drill answer", row))));
             ui.ctx().request_discard("Select drill hand");
         }

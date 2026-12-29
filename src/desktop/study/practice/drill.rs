@@ -189,6 +189,9 @@ impl Practice {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
+        if dialog.browse.review(ui) {
+            return;
+        }
         let modal = panel::show(ui, study, current, dialog, self.drill.as_ref());
         let focus = dialog.focus;
         if modal.inner
