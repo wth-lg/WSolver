@@ -7,7 +7,7 @@ use wsolver::{
     equity::omaha::{
         deals, parse_hand,
         postflop::{
-            Betting, Limits, Method, PrizeTrainOptions, TrainOptions,
+            Betting, Limits, Lock, Method, PrizeTrainOptions, TrainOptions,
             navigation::{
                 Explorer, Holding, Next, PrizeExplorer, PrizeNext, PrizeOptions, Step, UpdateOrder,
             },
@@ -287,11 +287,10 @@ impl Spot {
     }
 
     pub fn solve(self, cancel: &AtomicBool, rounds: &AtomicU32) -> Result<Solved, String> {
+        let mut game = self.solve_locked(&[], cancel, rounds)?;
         if self.tournament.is_none() {
-            return self.solve_with(None, cancel, rounds);
+            return Ok(game);
         }
-        let table = Self::ledger()?;
-        let mut game = self.solve_with(Some(&table), cancel, rounds)?;
         let check = [Step::Play(0, Action::Check)];
         if let Some(prizes) = &game.prizes
             && let PrizeNext::Act { actions, hands, .. } = prizes.replay(&check)?.next
@@ -346,13 +345,13 @@ impl Spot {
         Ok(tree)
     }
 
-    fn solve_with(
+    pub fn solve_locked(
         &self,
-        ledger: Option<&Table>,
+        locks: &[Lock],
         cancel: &AtomicBool,
         rounds: &AtomicU32,
     ) -> Result<Solved, String> {
-        let tree = self.checked_betting()?;
+        let tree = self.checked_betting()?.with_locks(locks.iter().cloned())?;
         let limits = self.limits();
         let chips = Explorer::solve_with_order(
             tree,
@@ -365,13 +364,13 @@ impl Spot {
         )?
         .ok_or("Stopped")?;
         // Only the small lesson keeps two policies. Each owns its exact deal plan.
-        let prizes = if let Some(table) = ledger {
+        let prizes = if self.tournament.is_some() {
             let options = self.prize_options();
             Some(
                 PrizeExplorer::solve(
-                    self.betting()?,
+                    self.betting()?.with_locks(locks.iter().cloned())?,
                     self.plan(cancel)?,
-                    table,
+                    &Self::ledger()?,
                     options,
                     cancel,
                     |_| {},

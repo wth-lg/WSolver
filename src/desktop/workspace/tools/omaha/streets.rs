@@ -4,6 +4,7 @@ mod comparison;
 mod draft;
 mod editor;
 mod library;
+mod locks;
 mod menus;
 mod methods;
 mod play;
