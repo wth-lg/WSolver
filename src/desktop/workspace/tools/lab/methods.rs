@@ -327,12 +327,31 @@ impl Lab {
             GOLD,
         );
         self.preview(ui, chart);
-        openings(
-            ui,
-            r.with_min_y(chart.bottom() + 13.),
-            names,
-            &self.trace.runs,
-        );
+        let area = r.with_min_y(chart.bottom() + 13.);
+        if self.changes.is_some() {
+            let pos = area.min;
+            let shortcut = self.hands.is_none()
+                && self.inspector.is_none()
+                && !self.details
+                && !ui.ctx().text_edit_focused()
+                && !Popup::is_any_open(ui.ctx())
+                && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H));
+            let badge = Rect::from_min_size(pos + vec2(114., 2.), Vec2::splat(20.));
+            outline(ui, badge, 4, LINE);
+            ui.painter()
+                .text(badge.center(), Align2::CENTER_CENTER, "H", bold(13.), MUTED);
+            if button(
+                ui,
+                Rect::from_min_size(pos - vec2(0., 2.), vec2(108., 28.)),
+                "Compare hands",
+                None,
+            ) || shortcut
+            {
+                self.hands = Some(hands::Inspector::default());
+            }
+        }
+        openings(ui, area, names, &self.trace.runs, self.changes.is_some());
     }
 }
 
@@ -534,7 +553,7 @@ fn description(method: Method) -> &'static str {
         }
     }
 }
-fn openings(ui: &mut Ui, r: Rect, names: [&str; 2], runs: &[Run; 2]) {
+fn openings(ui: &mut Ui, r: Rect, names: [&str; 2], runs: &[Run; 2], comparable: bool) {
     let results = runs
         .each_ref()
         .map(|run| run.finished.as_ref()?.1.as_ref().ok());
@@ -543,7 +562,9 @@ fn openings(ui: &mut Ui, r: Rect, names: [&str; 2], runs: &[Run; 2]) {
     };
     let width = (r.width() - 155.) / 2.;
     let y = r.top() + 12.;
-    heading(ui, pos2(r.left(), y), "OOP opening", 16., TEXT);
+    if !comparable {
+        heading(ui, pos2(r.left(), y), "OOP opening", 16., TEXT);
+    }
     for (i, name) in names.into_iter().enumerate() {
         heading(
             ui,
@@ -612,7 +633,7 @@ fn openings(ui: &mut Ui, r: Rect, names: [&str; 2], runs: &[Run; 2]) {
     label(
         ui,
         pos2(r.left(), r.bottom() - 9.),
-        "Weighted by legal deals  ·  Sizes in bb  ·  Missed targets are provisional",
+        "OOP opening  ·  Weighted by legal deals  ·  Sizes in bb  ·  Misses are provisional",
         14.,
         MUTED,
     );
