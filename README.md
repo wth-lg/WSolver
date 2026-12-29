@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.39.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.38 or earlier,
+This guide covers **0.40.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.39 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -66,6 +66,12 @@ installed app.
 What changes if both players decide when to bet? Choose
 **Tools → Omaha → Quick river → All hands**. [Follow the same straight](docs/omaha-river.md)
 through a pot-sized bet, then compare seven methods on your Mac.
+
+To keep your own betting sizes and ranges, press **Command K**, type
+`Omaha setups` and press **Return**. Choose **Back to editor → Wide
+river → My setups**. [Save the river and try a different bet](docs/local-tools.md#save-an-omaha-setup)
+after reopening the app. The saved settings include both ranges in plain
+text on this Mac.
 
 ## Keep a river hand
 
@@ -234,7 +240,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.39.0, build 43).
+The script builds and verifies `target/WSolver.app` (0.40.0, build 44).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
