@@ -7,6 +7,7 @@ mod play;
 mod practice;
 mod recipe;
 mod setups;
+mod sizes;
 mod spots;
 mod tournament;
 mod training;
@@ -40,6 +41,7 @@ pub(super) struct Panel {
     state: State,
     solved: Option<Box<(Spot, Solved)>>,
     editor: Option<Box<Draft>>,
+    sizes: Option<Box<sizes::Study>>,
     setups: Option<setups::Browser>,
     editor_id: u64,
     browsing: bool,
@@ -63,6 +65,7 @@ impl Default for Panel {
             state: State::Start { keep_line: false },
             solved: None,
             editor: None,
+            sizes: None,
             setups: None,
             editor_id: 0,
             browsing: false,
@@ -161,6 +164,7 @@ impl Panel {
         {
             self.state = State::Idle;
         }
+        self.sizes = None;
         self.browsing = true;
     }
 
@@ -287,6 +291,13 @@ impl Panel {
         if self.browsing {
             self.open_library(ui);
         }
+        if let Some(study) = &mut self.sizes {
+            if study.show(ui, body, gap) {
+                self.sizes = None;
+                ui.ctx().request_discard("Return to the editor");
+            }
+            return;
+        }
         if let Some(draft) = &mut self.editor {
             let progress = match self.state {
                 State::Running { .. } => Some(self.rounds.load(Ordering::Relaxed)),
@@ -331,6 +342,9 @@ impl Panel {
             match command {
                 Command::Setups => {
                     self.setups = Some(setups::Browser::new());
+                }
+                Command::Compare(spot) => {
+                    self.sizes = Some(Box::new(sizes::Study::new(*spot)));
                 }
                 Command::Solve(spot) => self.request(*spot),
                 Command::Back => {
