@@ -1,4 +1,4 @@
-use super::{Measurement, Solution, Study};
+use super::{Measurement, Solution, Study, impact};
 use eframe::egui::Context;
 use std::sync::{
     Arc, Mutex,
@@ -73,9 +73,14 @@ pub(super) struct Solved {
     pub solution: Arc<Solution>,
     /// Additional value of freeing each replying player against the same opponents.
     pub extra_bb: Option<[f64; 3]>,
+    pub moves: Option<impact::Point>,
 }
 
-pub(super) fn solve(ctx: Context, study: Study) -> Result<Job<Solved>, String> {
+pub(super) fn solve(
+    ctx: Context,
+    study: Study,
+    query: Option<impact::Query>,
+) -> Result<Job<Solved>, String> {
     Job::start(ctx, move |stop, progress| {
         let p = study.prepare_auto(stop)?;
         let solution = p.layout.solve_auto(p.options, stop, progress)?;
@@ -88,7 +93,9 @@ pub(super) fn solve(ctx: Context, study: Study) -> Result<Job<Solved>, String> {
                 ((free[i].best_response - allowed) / 100.).max(0.)
             }))
         };
+        let moves = query.map(|q| q.after(&solution, stop)).transpose()?;
         Ok(Solved {
+            moves,
             solution: Arc::new(solution),
             extra_bb,
         })
