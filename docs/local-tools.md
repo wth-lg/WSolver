@@ -2606,8 +2606,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.48 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.49 elsewhere and use the original app to
+resume 0.49 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.50 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2996,6 +2996,89 @@ This preset allows one raise on the turn and none on the river.
 Choose **Bet 100 → Raise to 400**. Calling adds 300 chips, making a
 900-chip pot with 50 behind per player. Our run ended at 160 rounds
 with a **1.1423%** gap, above the 0.1% goal. Treat the mix as provisional.
+
+### Study an Omaha group
+
+**Do pairs with a flush draw bet more often?** Press **Command-K** from a
+fresh start, type `omaha groups` and press **Return**. The app solves a
+100-chip turn on A♥ 7♥ 2♣ 3♦. The first player must check, so you start in
+position (IP) with the choice to check or bet 100. Both players have 64
+possible four-card hands before considering which deals are compatible.
+
+If you have an Omaha game open, Find uses your latest reached decision.
+It preserves an editor, setup browser, size comparison or running solve.
+You can also choose **Range mix** or press **G** at a reached decision in
+**Tools → Omaha → Explore streets**. A single legal move has a breakdown
+but no move comparison or practice question.
+
+1. Leave **Bet 100** selected. In **Made hands**, choose **One pair**.
+   The 32 pairs in this example bet 33.33% of the time.
+2. Choose **Keep group** (**K**), then **Draw filters → Any flush**.
+   This leaves ten hands. They bet 51.59% of the time. Press **I** or
+   choose **Guide**. It counts roughly 157 appearances in 1,000 visits
+   to this decision. About 81 of those 157 bet. Across the entire
+   range there are about 473 bets, so these hands supply 17.13% of bets.
+   Rates use unrounded values.
+3. Choose **Back to mix → Move EV** (**V**). The comparison uses the
+   same ten hands. Select a move or use the arrow keys.
+
+| Move | When played | Always | Change |
+| --- | ---: | ---: | ---: |
+| Check | 72.471 | 64.369 | −4.954 |
+| Bet 100 | 66.369 | 67.804 | −1.518 |
+
+The current mix earns **69.323 net chips** on average. **When played**
+counts hands in proportion to how often they actually take that move.
+A dash means the group never makes the move. **Always** gives every
+hand in the group the same move, keeping its original weight. **Change**
+subtracts the current average before rounding. Only the current choice
+changes. The opponent and both players' later decisions stay fixed. In
+the tournament example these values are changes in prize units.
+
+**Practice this group.** Choose **Back to mix → Practice group** (**T**).
+Draws use the relative weights of the selected hands, with replacement.
+Choose a move or press its number. Read the hand mix, value and loss, then
+press **N** to draw again. A group of one offers **Repeat hand**.
+Equally valuable actions can have different frequencies. A tiny loss
+can show up even if two values look equal to five decimal places.
+Only a tie before rounding earns a tie label. **Esc** or
+**Back to group** restores the table. These questions stay out of History.
+
+**Change the selection.** Choosing a row inspects it. Keeping it restricts
+other tabs too. **Undo** or **Backspace** removes the last filter.
+**Clear filters** returns to all reached hands. In **Select cards** (**C**),
+choose up to four cards in any order. Each percentage is the share of
+the currently matching hands containing that card. Every holding has four
+cards, so these shares overlap. **Apply cards** requires all of your
+choices. **Clear cards** leaves group filters in place. **Esc** cancels
+a preview. Neither filtering nor practice changes the game.
+
+**See the cards.** Open **Show hands** (**H**) and move with **N** and **P**.
+The highlighted two cards combine with three on the board. **Open hand**
+returns to that holding in the explorer. **Blockers** counts two-card
+ways to make the highest possible hand on this board. An opponent cannot
+use any of your four cards, so sometimes no opponent can beat you even if
+a higher rank is possible on the bare board. Ties can still occur.
+
+Before the river, **Draws** splits the range into four separate groups.
+**Draw filters** can overlap. For a hand with a new straight or flush
+one card away, choose **Next cards** (**D**). Select a card to compare
+both hands. The strongest reply can use any live private pair, even one
+outside the configured range. This is a deck count. Win rates also depend
+on the opponent and any remaining river. Backdoor draws and higher versions
+of an already made straight or flush are outside these counts.
+
+Try 8♥ 7♥ 3♠ with T♥ 9♥ 6♠ 5♦. Of 25 different turn cards, 20 make a
+straight and nine make a flush. Four do both. The 4♥ makes a straight
+using 6♠ 5♦ and a flush using T♥ 9♥. The opponent could have 6♥ 5♥
+for a straight flush. On the 6♥ your T♥ 9♥ makes the top straight flush.
+
+**Check the solve above the table.** The shortcut uses Stock with alternating
+updates, two workers and a 160-round limit. The measured gap reached 0.0324%
+of the pot after 32 rounds against a 0.1% goal. This score describes the
+whole game. Individual hands can vary. The separate **Wider turn** editor
+preset uses 64 rounds with simultaneous updates and may stop above goal.
+Check the actual method and status before comparing their frequencies.
 
 ### Compare Omaha opening bets
 
