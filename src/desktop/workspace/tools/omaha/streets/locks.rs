@@ -1,4 +1,6 @@
 mod hands;
+mod lesson;
+pub(super) use lesson::Lesson;
 mod mix;
 use chop_solver::cards::Card;
 mod reply;

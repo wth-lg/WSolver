@@ -67,6 +67,11 @@ impl Tools {
         self.omaha.menu_notice()
     }
 
+    pub(super) fn omaha_locks(&mut self) {
+        self.select(Tool::Omaha);
+        self.omaha.open_locks();
+    }
+
     pub(super) fn omaha_menu(&mut self) {
         self.select(Tool::Omaha);
         self.omaha.open_menu();
