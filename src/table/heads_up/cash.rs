@@ -1,7 +1,7 @@
 //! Physical flop ranges from the built-in HU20 v1 checkdown chart.
 //! The button is seat 0. The big blind is seat 1 and acts first on the flop.
 
-use super::{CLASSES, Flop, MAX_NODES, Prepared};
+use super::{CLASSES, Flop, MAX_NODES, Policy, Prepared, Reach};
 use crate::{
     navigation::snapshot::checksum,
     table::{
@@ -44,6 +44,30 @@ pub fn flop(
     board: [Card; 3],
     cancel: &AtomicBool,
 ) -> Result<Option<Flop>, &'static str> {
+    with_chart(line, cancel, |_, prepared, policy| {
+        prepared.flop(policy, line, board, cancel)
+    })
+}
+
+/// Seat likelihoods before conditioning on any public cards.
+pub(crate) fn reach(
+    line: &[(usize, Action)],
+    cancel: &AtomicBool,
+) -> Result<Option<Reach>, &'static str> {
+    with_chart(line, cancel, |tree, prepared, policy| {
+        let mut node = tree.root();
+        for &(seat, action) in line {
+            node = node.play(seat, action)?;
+        }
+        prepared.reach(policy, node.index(), cancel)
+    })
+}
+
+fn with_chart<T>(
+    line: &[(usize, Action)],
+    cancel: &AtomicBool,
+    read: impl FnOnce(&Tree, &mut Prepared<'_>, &Policy<'_>) -> Result<Option<T>, &'static str>,
+) -> Result<Option<T>, &'static str> {
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
@@ -59,7 +83,7 @@ pub fn flop(
         return Ok(None);
     };
     let policy = prepared.policy(|node| &rows[node.index()])?;
-    prepared.flop(&policy, line, board, cancel)
+    read(&tree, &mut prepared, &policy)
 }
 
 #[derive(Deserialize)]
