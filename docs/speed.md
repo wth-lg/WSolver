@@ -19,6 +19,92 @@ For a [four-card Omaha river call](#four-card-omaha-call-charts), a
 change of bet reuses the hands. With both ranges full, a scan at the
 new price takes about 0.14 ms for all callers once the chart is ready.
 
+## What changes in an Omaha solve?
+
+In the [two-bet lesson](local-tools.md#why-two-prices-are-enough-here),
+alternating Stock reached the 0.001% goal in **1,504 rounds** on both builds.
+Training took about **1.58 ms** on the newer build on this M3 Max, down from
+**1.72 ms**. This times one prepared game. Comparing 16 menus also involves
+making those games, solving each one and displaying the answers.
+
+Two changes save work in the local, heads-up Omaha trainer.
+
+1. [Keep the first player's current strategy](https://github.com/wth-lg/WSolver/pull/675).
+   OOP acts first in the betting round. In alternating training, IP sees
+   OOP's updated strategy before making its own update. Only IP has changed
+   since then. Refresh IP alone at the start of the next round. An accuracy
+   check replaces both strategies with averages, so rebuild **both** from
+   regrets before resuming. Simultaneous updates still refresh both.
+2. [Price the last move directly](https://github.com/wth-lg/WSolver/pull/676).
+   When the opponent's move ends the hand, use each deal's probability
+   as soon as it's multiplied by the move's frequency. This saves one write
+   and one read per deal. Keep the existing scratch space for moves with
+   later decisions. This applies to both update orders.
+
+### Timings for nine games
+
+[All 48 comparisons](omaha-sweep.csv) include each game's node, deal and
+action counts, worker budget, solve limit and final gap. The gap is the
+mean chip gain available from switching to a best reply, as a percentage
+of the starting pot. A missed goal means the trainer used its full round
+limit. The two builds agreed on every gap, stop reason and round count.
+
+| Game | Order | Workers | Result | Before (ms) | After (ms) | Paired time change |
+| --- | --- | ---: | --- | ---: | ---: | ---: |
+| menu | Alternating | 1 | 0.001% goal in 1,504 rounds | 1.72 | 1.58 | −8.1% |
+| menu | Simultaneous | 1 | 0.001% missed at 32,768 | 36.40 | 33.46 | −7.9% |
+| raise | Alternating | 1 | 2,048 fixed rounds | 15.85 | 14.46 | −9.0% |
+| shallow | Alternating | 1 | 0.01% goal in 1,408 | 3.98 | 3.70 | −6.9% |
+| both | Alternating | 2 | 0.1% goal in 128 | 24.21 | 22.12 | −8.5% |
+| both | Simultaneous | 2 | 0.1% missed at 768 | 101.64 | 92.79 | −8.9% |
+| flop | Simultaneous | 2 | 0.5% goal in 64 | 24.46 | 25.06 | +2.3% |
+
+Across 576 pairs, the newer build was faster in **503**. The median
+paired ratio favored it in 43 of 48 rows. Taking the median of those
+48 ratios gives **4.6% less time**. The two new cases, `shallow` and
+`deep`, were added after the changes. Eleven of their 12 rows improved.
+All five slower rows used simultaneous updates. The two-worker flop
+took longer in all 12 pairs at both the fixed horizon and the gap goal.
+
+The update order affected accuracy more than these small timing differences.
+Alternating reached 12 of 12 goals and simultaneous reached 3 of 12.
+These counts include repeat games at different worker counts. For
+`both`, two workers finished **192** simultaneous rounds in 22.74 ms
+versus 32.57 ms for alternating. Yet only alternating cleared the
+0.1% goal within 768 rounds. In alternating mode the seat updates run
+one after the other. Two workers can still share the best-reply checks.
+Check the gap in your own game before choosing.
+
+### Repeat the comparison
+
+Run the [example](../examples/omaha_sweep.rs) in release mode. The final
+argument is the number of timed solves per row. Use 1 to 100. Run without
+the argument for one timed solve.
+
+```sh
+cargo run --locked --release --example omaha_sweep -- 3 > sweep.csv
+```
+
+To reproduce the pair, build the same example on [0.52.0](https://github.com/wth-lg/WSolver/tree/ddbfd56d2f768c2399b07ef45587e1b64482eff7)
+and [the updated solver](https://github.com/wth-lg/WSolver/tree/3e49bbd23c28711097e82ad388ab68eab1ba6811).
+Copy `examples/omaha_sweep.rs` into both source trees first. This run
+used rustc 1.99.1 for arm64 with the locked dependencies and default
+release flags. Each process ran all 48 rows. Alternate which binary runs
+first, discard one pair of processes and keep 12 more pairs.
+
+- The clock starts after one warmup solve per row supplies its deterministic
+  gap and stop. `mean_ns` averages three fresh solves including the worker
+  pool, training, scheduled best replies and dropping the results. It
+  excludes game preparation, the work estimate and printing.
+- `before_ns` and `after_ns` in the comparison file are separate medians.
+  `paired_time_ratio` is the median of the 12 ratios of new time to old
+  time. A value below 1 means less time. Each row has equal weight.
+- Blank `goal_pct` runs the stated number of rounds. The goal rows allow
+  four times as many, checking every 32 rounds and at the end. The `bytes`
+  and `work` columns are the unchanged budget estimates at the full
+  horizon. Earlier stops use less work. This experiment measures only
+  Stock on these small Omaha chip games.
+
 ## One pass for two or three choices
 
 On 8♠ 8♥ 3♣ J♦, DCFR+ reached the 0.01% target in 250 rounds with

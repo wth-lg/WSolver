@@ -240,6 +240,24 @@ Learner time includes both averages. Figure 5 adds setup and evaluation. Both cl
 exclude tree preparation. Check game IDs too. [Zhang's endgame 4](https://arxiv.org/html/2404.09097v2#A3.T1)
 corresponds to Libratus subgame 2.
 
+**How fresh should a strategy be?** [Li and Huang's October 2026 preprint](https://arxiv.org/abs/2610.21970)
+tests whether seeing a new opponent strategy is enough to explain
+alternation's behavior. On the games they examine, putting that signal
+in a temporary prediction can give different play from adding it to the
+regret state. Using stale information can also matter. Their analysis
+of alternating regret matching plus does not predict a particular speed
+gain for Stock in poker.
+
+We [timed both orders locally](speed.md#what-changes-in-an-omaha-solve)
+with two implementations of the same updates. Reusing a strategy while
+its regrets stay unchanged saved work. A comparison across 2,784 chip
+and regular-prize solves matched all 4,537,392 final action probabilities
+and the reported action values. The comparison covered six schedules
+and 816 resumptions after a best-reply check in alternating runs. The
+prize checks measure implementation agreement. Prize games with other
+players at the table can be general-sum, so a small measured gap does
+not establish convergence of the method.
+
 **Hardware and order.** [Li and Huang, September 2026 preprint](https://arxiv.org/html/2609.11923v1#S7.T6)
 compared four rules on eight Xeon CPU threads. After 1,000 rounds on their HUNL-style
 turn and river trees, DCFR had the lowest alternating gaps and PCFR+ the lowest simultaneous
