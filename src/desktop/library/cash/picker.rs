@@ -30,7 +30,7 @@ const ROWS: [(usize, &str); SIZE] = [
 
 const FLOPS: [(usize, &str); 3] = [(0, "Ace high"), (1, "Connected"), (2, "Paired")];
 
-fn heads_up() -> Result<&'static Index, &'static str> {
+pub(super) fn heads_up() -> Result<&'static Index, &'static str> {
     static INDEX: OnceLock<Result<Index, &'static str>> = OnceLock::new();
     INDEX.get_or_init(Index::read).as_ref().map_err(|&e| e)
 }
@@ -406,7 +406,7 @@ impl Book {
         self.error = None;
         match thread::Builder::new().spawn(move || match task {
             Task::Compare => river::load(heads_up()?, selected, &flag).map(Loaded::Compare),
-            Task::Quote(request) => request.prepare(heads_up()?, &flag).map(Loaded::Quote),
+            Task::Quote(request) => request.prepare(&flag).map(Loaded::Quote),
             Task::Report | Task::Train | Task::Practice => {
                 let base = selected / SIZE * SIZE;
                 let boards = std::array::from_fn(|i| base + ROWS[i].0);
@@ -554,6 +554,20 @@ impl Book {
         false
     }
 
+    fn other_flop(&mut self, ui: &mut Ui, r: Rect, family: Option<deep::Family>) -> bool {
+        let pick = button_response(ui, r, flop::ENTRY, Some(BLUE));
+        pick.widget_info(|| WidgetInfo::labeled(Role::Button, true, flop::ENTRY));
+        if std::mem::take(&mut self.focus_picker) {
+            pick.request_focus();
+        } else if pick.clicked() && !practice::repeating(ui) {
+            self.picker = Some(flop::Picker::new(family));
+            self.error = None;
+            ui.ctx().request_discard("Choose a cash flop");
+            return true;
+        }
+        false
+    }
+
     fn compare_flops(&mut self, ui: &mut Ui, r: Rect, focus: Option<&str>) -> bool {
         let compare = button_response(ui, r, report::ENTRY, Some(MINT));
         compare.widget_info(|| WidgetInfo::labeled(Role::Button, true, report::ENTRY));
@@ -586,9 +600,15 @@ impl Book {
             }
             deep_details(ui, r, detail, &index.items[self.deep_row]);
             if !(live || busy || loading) {
+                let family = if deep::Family::BigBlind.rows().contains(&self.deep_row) {
+                    deep::Family::BigBlind
+                } else {
+                    deep::Family::SmallBlind
+                };
                 let focus = self.focus_practice.take();
                 if self.compare_flops(ui, area(0., 486., 175., 42.), focus)
                     || self.train(ui, area(188., 486., 181., 42.), focus)
+                    || self.other_flop(ui, area(382., 486., 213., 42.), Some(family))
                 {
                     return Ok(());
                 }
@@ -632,19 +652,7 @@ impl Book {
                 }
             }
             let pick_x = if river { 729. } else { 688. };
-            let pick = button_response(
-                ui,
-                area(pick_x, 486., 890. - pick_x, 42.),
-                flop::ENTRY,
-                Some(BLUE),
-            );
-            pick.widget_info(|| WidgetInfo::labeled(Role::Button, true, flop::ENTRY));
-            if std::mem::take(&mut self.focus_picker) {
-                pick.request_focus();
-            } else if pick.clicked() && !practice::repeating(ui) {
-                self.picker = Some(flop::Picker::new());
-                self.error = None;
-                ui.ctx().request_discard("Choose a cash flop");
+            if self.other_flop(ui, area(pick_x, 486., 890. - pick_x, 42.), None) {
                 return Ok(());
             }
             if focus == Some(PRACTICE) {
@@ -800,11 +808,11 @@ fn deep_details(ui: &Ui, r: Rect, detail: Rect, item: &Item<deep::Line>) {
         )
     });
 
-    let next = "Choose a decision and try five hands.";
-    label(ui, r.min + vec2(402., 508.), next, 15., TEXT);
+    let next = "Choose cards for a new study.";
+    label(ui, r.min + vec2(618., 508.), next, 15., TEXT);
     readout(
         ui,
-        r.with_min_x(r.left() + 402.)
+        r.with_min_x(r.left() + 618.)
             .with_min_y(r.top() + 480.)
             .with_max_y(r.top() + 535.),
         "cash next",

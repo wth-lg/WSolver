@@ -17,7 +17,7 @@ static FILES: [Pair; 6] = [
     pair!("sixmax100-v1", "btn-sb-3bet-call-3"),
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(in crate::desktop) enum Family {
     BigBlind,
     SmallBlind,

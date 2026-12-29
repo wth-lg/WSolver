@@ -1,4 +1,4 @@
-use super::{Preview, Request, Setup, Study, cash};
+use super::{Family, Line, Preview, Request, Setup, Study, cash};
 use crate::desktop::{fields, library::cash::practice, paint::*};
 use chop_solver::cards::{Card, card_name, parse_board};
 use eframe::egui::*;
@@ -8,7 +8,7 @@ const PICK: &str = "Pick cards";
 const FIELD: &str = "Flop cards";
 
 pub(in super::super) struct Picker {
-    line: usize,
+    line: Line,
     board: String,
     focus: bool,
     deck: bool,
@@ -18,9 +18,9 @@ pub(in super::super) struct Picker {
 }
 
 impl Picker {
-    pub(in super::super) fn new() -> Self {
+    pub(in super::super) fn new(family: Option<Family>) -> Self {
         Self {
-            line: 2,
+            line: family.map_or(Line::HeadsUp(2), Line::Six),
             board: "Qc 8h 3s".into(),
             focus: true,
             deck: false,
@@ -39,7 +39,12 @@ impl Picker {
         let p = r.min;
         let area = |x, y, w, h| Rect::from_min_size(p + vec2(x, y), vec2(w, h));
         heading(ui, p + vec2(0., 18.), ENTRY, 25., TEXT);
-        let rules = "20 bb each   ·   Blinds 0.5 / 1 bb   ·   No rake";
+        let six = matches!(self.line, Line::Six(_));
+        let rules = if six {
+            "100 bb each   ·   Blinds 0.5 / 1 bb   ·   No rake"
+        } else {
+            "20 bb each   ·   Blinds 0.5 / 1 bb   ·   No rake"
+        };
         label(ui, p + vec2(255., 18.), rules, 16., MUTED);
         readout(ui, area(0., 0., 660., 36.), "flop title", || {
             format!("{ENTRY}. {rules}")
@@ -57,30 +62,54 @@ impl Picker {
             MUTED,
         );
         let mut changed = false;
-        for (i, line) in cash::LINES.iter().enumerate() {
-            let name = line
-                .iter()
-                .enumerate()
-                .map(|(j, &(seat, action))| {
-                    use wsolver::table::Action::*;
-                    let player = if seat == 0 { "Button" } else { "BB" };
-                    match action {
-                        Call if j == 0 => format!("{player} limps"),
-                        Call => format!("{player} calls"),
-                        Check => format!("{player} checks"),
-                        RaiseTo(n) if line.len() < 4 => {
-                            format!("{player} raises to {}", n as f32 / 2.)
+        if six {
+            let lead = "Three players fold. The button opens to 2.5 bb.";
+            let tail = match self.line {
+                Line::Six(Family::SmallBlind) => "The big blind folds. The button calls 6.5 bb.",
+                _ => "The big blind adds 1.5 bb to match the button.",
+            };
+            label(ui, p + vec2(0., 113.), lead, 16., TEXT);
+            label(ui, p + vec2(0., 245.), tail, 16., TEXT);
+            readout(ui, area(0., 94., 424., 39.), "before raise", || lead.into());
+            readout(ui, area(0., 226., 424., 39.), "after raise", || tail.into());
+        }
+        let lines = if six { 2 } else { cash::LINES.len() };
+        for i in 0..lines {
+            let (choice, name, top) = if six {
+                let (family, name) = if i == 0 {
+                    (Family::BigBlind, "Small blind folds   ·   Big blind calls")
+                } else {
+                    (Family::SmallBlind, "Small blind raises to 9")
+                };
+                (Line::Six(family), name.to_owned(), 137.)
+            } else {
+                let line = cash::LINES[i];
+                let name = line
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &(seat, action))| {
+                        use wsolver::table::Action::*;
+                        let player = if seat == 0 { "Button" } else { "BB" };
+                        match action {
+                            Call if j == 0 => format!("{player} limps"),
+                            Call => format!("{player} calls"),
+                            Check => format!("{player} checks"),
+                            RaiseTo(n) if line.len() < 4 => {
+                                format!("{player} raises to {}", n as f32 / 2.)
+                            }
+                            RaiseTo(n) => format!("{player} to {}", n as f32 / 2.),
+                            Fold => format!("{player} folds"),
                         }
-                        RaiseTo(n) => format!("{player} to {}", n as f32 / 2.),
-                        Fold => format!("{player} folds"),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("  ·  ");
-            let selected = self.line == i;
+                    })
+                    .collect::<Vec<_>>()
+                    .join("  ·  ");
+
+                (Line::HeadsUp(i), name, 96.)
+            };
+            let selected = self.line == choice;
             let response = keyed_button(
                 ui,
-                area(0., 96. + i as f32 * 44., 424., 37.),
+                area(0., top + i as f32 * 44., 424., 37.),
                 &name,
                 selected.then_some(MINT),
                 ("cash line", i),
@@ -98,7 +127,7 @@ impl Picker {
                 )
             });
             if response.clicked() && !selected {
-                self.line = i;
+                self.line = choice;
                 changed = true;
             }
         }
@@ -157,7 +186,11 @@ impl Picker {
         readout(ui, area(0., 420., 200., 79.), "cash cards", || {
             card_names(&cards)
         });
-        let note = "The chart assumes a checkdown after preflop. Study uses the hands that reach this flop.";
+        let note = if six {
+            "Two players see this flop. Their starting ranges are assumptions you can edit in Study."
+        } else {
+            "The chart assumes a checkdown after preflop. Study uses the hands that reach this flop."
+        };
         paragraph(ui, area(210., 425., 214., 80.), note, MUTED);
         readout(ui, area(210., 425., 214., 80.), "chart assumption", || {
             note.into()
@@ -309,20 +342,41 @@ impl Preview {
         let s = &self.setup;
         let pot = format!("Pot {} bb    ·    {} bb behind each", s.pot, s.stack);
         heading(ui, at(20., 32.), &pot, 20., TEXT);
-        let seat = "Big blind (BB) acts first. Button is in position.";
+        let small = matches!(self.request.line, Line::Six(Family::SmallBlind));
+        let seat = if small {
+            "Small blind (SB) acts first. Button is in position."
+        } else {
+            "Big blind (BB) acts first. Button is in position."
+        };
         label(ui, at(20., 63.), seat, 15., MUTED);
-        let given = format!("{:.6}%", self.given * 100.);
-        let prior = format!("{:.6}%", self.prior * 100.);
-        heading(ui, at(20., 114.), "Chance of this line", 17., TEXT);
-        for (y, k, v, col) in [
-            (145., "Given this flop", &given, MINT),
-            (176., "Before the flop", &prior, TEXT),
-        ] {
-            label(ui, at(20., y), k, 16., TEXT);
-            right(ui, at(414., y), v, 18., col);
-        }
+        let detail = if let Some([prior, given]) = self.chance {
+            let given = format!("{:.6}%", given * 100.);
+            let prior = format!("{:.6}%", prior * 100.);
+            heading(ui, at(20., 114.), "Chance of this line", 17., TEXT);
+            for (y, k, v, col) in [
+                (145., "Given this flop", &given, MINT),
+                (176., "Before the flop", &prior, TEXT),
+            ] {
+                label(ui, at(20., y), k, 16., TEXT);
+                right(ui, at(414., y), v, 18., col);
+            }
+            format!("Chance of this line given this flop {given}, before the flop {prior}.")
+        } else {
+            let title = "How the pot adds up";
+            let price = if small {
+                "9 bb each + 1 bb from the big blind"
+            } else {
+                "2.5 bb each + 0.5 bb from the small blind"
+            };
+            let scope = "Assumed ranges. No preflop frequency.";
+            heading(ui, at(20., 114.), title, 17., TEXT);
+            label(ui, at(20., 145.), price, 17., MINT);
+            label(ui, at(20., 176.), scope, 15., TEXT);
+            format!("{title}. {price}. {scope}")
+        };
+        let blind = if small { "SB" } else { "BB" };
         let hands = format!(
-            "{} BB hands   ·   {} button hands",
+            "{} {blind} hands   ·   {} button hands",
             count(self.hands[0]),
             count(self.hands[1])
         );
@@ -344,9 +398,7 @@ impl Preview {
         let method = "Compact Stock   ·   Physical f32   ·   0.1% pot goal";
         label(ui, at(20., 418.), method, 15., MUTED);
         readout(ui, r, "cash quote", || {
-            format!(
-                "{pot}. {seat} Chance of this line given this flop {given}, before the flop {prior}. {hands}. {pairs} {bets} {memory}. {method}"
-            )
+            format!("{pot}. {seat} {detail} {hands}. {pairs} {bets} {memory}. {method}")
         });
     }
 }
