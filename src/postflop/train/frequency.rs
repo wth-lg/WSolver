@@ -1,13 +1,15 @@
 //! A range-wide equality at the first decision, where the deal mass is fixed.
-use super::{Layout, Method, Preflight, Progress, ReportedOutcome, Trainer, walk};
+use super::{Layout, Method, Outcome, Preflight, Progress, ReportedOutcome, Trainer, Trial, walk};
 use crate::postflop::frequency::Opening;
 use std::sync::atomic::AtomicBool;
 
 /// A one-shot chip solve. EVs are chip prices without incentives. Only
 /// deviations that respect this frequency contribute to the reported gap.
 #[derive(Debug)]
-pub struct FrequencyReport {
-    pub report: ReportedOutcome,
+pub struct FrequencyReport<R = ReportedOutcome> {
+    /// A full street report from [Trainer::run_frequency], or the measured
+    /// root alone from [Trial::run_frequency].
+    pub report: R,
     /// Index in the starting decision's actions.
     pub column: usize,
     /// Requested and measured frequencies are fractions in [0, 1].
@@ -64,13 +66,27 @@ impl Trainer {
         cancel: &AtomicBool,
         notify: impl FnMut(Progress),
     ) -> Result<FrequencyReport, String> {
-        self.clock.check(cancel)?;
         let method = method.into();
+        let goal = self.constrain(key, target, method.into(), true, cancel)?;
+        let report = self.run_with_reports(method, cancel, notify)?;
+        goal.finish(report, |r| &r.outcome.root_policy)
+    }
+
+    fn constrain(
+        &mut self,
+        key: &str,
+        target: f64,
+        method: Trial,
+        reports: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Goal, String> {
+        self.clock.check(cancel)?;
         let extra = additional(&self.layout);
-        let bytes = self.estimated_bytes_for(method, true).saturating_add(extra);
+        let bytes = self.estimate_rule(method, reports).saturating_add(extra);
         if bytes > self.limit_bytes {
+            let detail = if reports { " with reports" } else { "" };
             return Err(format!(
-                "compact frequency solve with reports needs {bytes} bytes, above max_memory_mb"
+                "compact frequency solve{detail} needs {bytes} bytes, above max_memory_mb"
             ));
         }
         let rule = Opening::new(&self.layout, key, target)?;
@@ -82,8 +98,56 @@ impl Trainer {
             rule,
             raw: vec![0.; self.root_policy.len()].into_boxed_slice(),
         }));
-        let report = self.run_with_reports(method, cancel, notify)?;
-        let row = &report.outcome.root_policy[column * weights.len()..][..weights.len()];
+        Ok(Goal {
+            column,
+            target,
+            weights,
+        })
+    }
+}
+
+impl Trial {
+    /// Logical peak for [Self::run_frequency]. Includes the projection,
+    /// constrained best response and f64 chance sums, without street reports.
+    pub fn frequency_bytes(self, trainer: &Trainer) -> usize {
+        self.estimated_bytes(trainer)
+            .saturating_add(additional(&trainer.layout))
+    }
+
+    /// Run the same opening constraint as [Trainer::run_frequency] and keep
+    /// just the measured root. WOP-CFR uses its usual delayed average.
+    pub fn run_frequency(
+        self,
+        mut trainer: Trainer,
+        key: &str,
+        target: f64,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<FrequencyReport<Outcome>, String> {
+        let goal = trainer.constrain(key, target, self, false, cancel)?;
+        let report = self.run(trainer, cancel, notify)?;
+        goal.finish(report, |r| &r.root_policy)
+    }
+}
+
+struct Goal {
+    column: usize,
+    target: f64,
+    weights: Vec<f64>,
+}
+
+impl Goal {
+    fn finish<R>(
+        self,
+        report: R,
+        policy: impl FnOnce(&R) -> &[f32],
+    ) -> Result<FrequencyReport<R>, String> {
+        let Self {
+            column,
+            target,
+            weights,
+        } = self;
+        let row = &policy(&report)[column * weights.len()..][..weights.len()];
         let achieved = weights
             .iter()
             .zip(row)

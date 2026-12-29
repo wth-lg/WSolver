@@ -56,12 +56,27 @@ impl Round {
     /// Extract with [super::policy] only after at least 501 rounds.
     pub fn update(
         self,
-        [regret, prediction, sum]: [&mut [f32]; 3],
+        arrays: [&mut [f32]; 3],
         own: &[f32],
         policy: &[f32],
         values: &[f32],
         node: &mut [f32],
     ) {
+        self.update_with_average(arrays, own, policy, policy, values, node)
+    }
+
+    // A constrained opening computes regret against the recommendation
+    // but averages the strategy actually played, with the same delay and t².
+    pub(in crate::postflop) fn update_with_average(
+        self,
+        [regret, prediction, sum]: [&mut [f32]; 3],
+        own: &[f32],
+        policy: &[f32],
+        played: &[f32],
+        values: &[f32],
+        node: &mut [f32],
+    ) {
+        debug_assert_eq!(played.len(), policy.len());
         let n = node.len();
         assert_eq!(own.len(), n);
         assert_eq!(regret.len(), policy.len());
@@ -81,7 +96,7 @@ impl Round {
             }
             if let Some(weight) = self.weight {
                 let s = &mut sum[span.clone()];
-                let p = &policy[span];
+                let p = &played[span];
                 for i in 0..n {
                     s[i] += weight * own[i] * p[i];
                 }

@@ -631,7 +631,18 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                             return Ok(gain);
                         }
                         Pass::Profile => {}
-                        Pass::Wop(_) => unreachable!("one-shot method required"),
+                        Pass::Wop(d) => {
+                            t.adjust(policy, values, reach[hero])?;
+                            d.update_with_average(
+                                [own.regret, own.prediction.unwrap(), own.sum],
+                                reach[hero],
+                                &t.raw,
+                                policy,
+                                values,
+                                out,
+                            );
+                            return Ok(gain);
+                        }
                     }
                 }
                 match backup {
