@@ -19,8 +19,10 @@
 
 mod board;
 mod button;
+mod sizes;
 
 pub use board::Start;
+pub use sizes::{Level, Size, Sizes};
 
 use super::{
     Action, Game, MAX_RAISES, MAX_SEATS, Menu, Settlement, State, append_children, check_budget,
@@ -129,7 +131,7 @@ pub struct Node<'a> {
 
 enum Entry<'a> {
     Blinds,
-    Board(Street, u32),
+    Board(Street, u32, Option<&'a Sizes>),
     AfterPreflop(&'a [(usize, Action)]),
     Button,
 }
@@ -192,7 +194,7 @@ impl Tree {
             }
         }
         let seats = game.stacks.len();
-        let (mut root, starting_pot) = if let Entry::Board(street, pot) = entry {
+        let (mut root, starting_pot) = if let Entry::Board(street, pot, _) = entry {
             (board::root(game, post, street), pot)
         } else {
             let round = game.initial()?;
@@ -234,13 +236,29 @@ impl Tree {
                 return Err("preflop line is incomplete");
             }
         }
+        // Only the current menu changes. The number of levels on each
+        // street determines the transitions and stays fixed across the tree.
+        let mut resolved = if matches!(entry, Entry::Board(_, _, Some(_))) {
+            post.clone()
+        } else {
+            Postflop::default()
+        };
         let mut nodes = vec![root];
         let mut index = 0;
         while index < nodes.len() {
             let position = nodes[index];
             if let Some(seat) = position.round.actor {
                 let flop;
-                let post = if matches!(entry, Entry::Button)
+                let post = if let Entry::Board(_, _, Some(sizes)) = entry {
+                    sizes.resolve(
+                        &mut resolved,
+                        position,
+                        seat as usize,
+                        starting_pot,
+                        game.stacks[seat as usize],
+                    );
+                    &resolved
+                } else if matches!(entry, Entry::Button)
                     && position.street == Street::Flop
                     && position.round.price == 0
                 {

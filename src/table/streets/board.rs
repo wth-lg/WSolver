@@ -1,4 +1,4 @@
-use super::{Entry, Game, MAX_SEATS, Position, Postflop, State, Street, Tree};
+use super::{Entry, Game, MAX_SEATS, Position, Postflop, Sizes, State, Street, Tree};
 
 /// A new betting round with a common pot and no outstanding bets.
 /// All listed seats are eligible for the whole starting pot. A zero stack is
@@ -39,6 +39,15 @@ impl Tree {
         post: &Postflop,
         max_nodes: usize,
     ) -> Result<Self, &'static str> {
+        Self::board(start, post, None, max_nodes)
+    }
+
+    pub(super) fn board(
+        start: Start,
+        post: &Postflop,
+        sizes: Option<&Sizes>,
+        max_nodes: usize,
+    ) -> Result<Self, &'static str> {
         let n = start.stacks.len();
         if !(2..=MAX_SEATS).contains(&n) || start.button >= n {
             return Err("expected 2–9 seats and a button at the table");
@@ -66,7 +75,7 @@ impl Tree {
         Self::build(
             &game,
             post,
-            Entry::Board(start.street, start.pot),
+            Entry::Board(start.street, start.pot, sizes),
             max_nodes,
         )
     }
