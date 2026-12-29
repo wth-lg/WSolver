@@ -1,5 +1,6 @@
 //! A frozen alternative per seat. Separate intervals for training, fitting,
 //! scoring and the chart mean that no estimate is used to choose its own plan.
+mod hands;
 use super::*;
 use wsolver::table::sampled::evaluate::{Evaluation, Options, Seat};
 
@@ -18,6 +19,7 @@ pub(super) struct Check {
     open: bool,
     selected: Option<usize>,
     focus: bool,
+    hands: Option<hands::Hands>,
 }
 
 impl Drop for Check {
@@ -42,6 +44,14 @@ impl Check {
     ) -> bool {
         if !self.open {
             return false;
+        }
+        if let Some(hands) = &mut self.hands {
+            if hands.show(ui, row, area, gap) {
+                self.hands = None;
+                self.focus = true;
+                ui.ctx().request_discard("Close hand comparison");
+            }
+            return true;
         }
         let title = format!(
             "Defend BB   /   Check strategy    ·    {}",
@@ -113,6 +123,11 @@ impl Check {
                 let selected = self.selected.get_or_insert(5);
                 let focus = std::mem::take(&mut self.focus);
                 table(ui, list, seats, selected, focus);
+                let inspect = rect(row.right() - 327., row.top(), 158., row.height());
+                if button(ui, inspect, "Compare hands", Some(MINT)) {
+                    self.hands = Some(hands::Hands::new(profile, test, *selected));
+                    ui.ctx().request_discard("Inspect decisions");
+                }
                 explain(
                     ui,
                     detail,
