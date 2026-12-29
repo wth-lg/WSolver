@@ -74,7 +74,11 @@ pub(super) fn offer(
     let branches = options
         .enumerate()
         .map(|(i, (choice, child))| {
-            if choice.action.amount > 0. && selected.is_none() {
+            let targeted = index == 0
+                && locked
+                    .opening_rate()
+                    .is_some_and(|r| r.column == choice.column);
+            if targeted || (choice.action.amount > 0. && selected.is_none()) {
                 selected = Some(i);
             }
             let (name, _) = action(&choice.action, choice.column);

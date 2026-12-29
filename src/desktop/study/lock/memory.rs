@@ -50,7 +50,7 @@ impl Limit {
             ui,
             run,
             title,
-            editor.listing.then_some(MINT),
+            (editor.tab == Tab::Pins).then_some(MINT),
             editor.scale(),
         )
         .then_some(Self::Study)

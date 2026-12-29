@@ -4,6 +4,7 @@ mod memory;
 mod play;
 mod presets;
 mod preview;
+mod rate;
 mod replies;
 mod rules;
 
@@ -21,6 +22,7 @@ type Job = Receiver<Result<Phase, String>>;
 
 enum Task {
     Solve(Vec<(Lock, Scope)>, memory::Limit),
+    Rate { key: String, target: f64 },
     Preview(preview::Request),
     Estimate(Vec<Lock>),
 }
@@ -62,10 +64,18 @@ impl Drop for Phase {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Draft,
+    Pins,
+    Rate,
+}
+
 struct Editor {
     node: usize,
     selected: usize,
-    listing: bool,
+    tab: Tab,
+    rate: rate::Input,
     saved: Option<presets::Page>,
     opened: Option<String>,
     initial_focus: Option<&'static str>,
@@ -191,7 +201,8 @@ impl Lab {
         self.editor = Some(Editor {
             node,
             selected,
-            listing: false,
+            tab: Tab::Draft,
+            rate: rate::Input::default(),
             saved: None,
             opened: None,
             initial_focus: Some(focus),
@@ -283,7 +294,7 @@ impl Lab {
                     );
                 }
                 heading(ui, min + vec2(0., 18.), "What if?", 24. * scale, TEXT);
-                editor.tabs(ui, min, self.pinned.len());
+                editor.tabs(ui, min, self.pinned.len(), study);
                 if !ui.is_sizing_pass()
                     && let Some(target) = editor.initial_focus.take()
                 {
@@ -298,6 +309,12 @@ impl Lab {
                         || info.into(),
                     );
                     info
+                } else if editor.tab == Tab::Rate {
+                    if self.pinned.is_empty() {
+                        "One opening action. Each hand chooses its own mix."
+                    } else {
+                        "Pins stay in place and sit out this experiment."
+                    }
                 } else if study.board.len() == 5 {
                     "Study stays unchanged. Save or open sets in Pinned rules."
                 } else {
@@ -318,12 +335,15 @@ impl Lab {
                     area.height() - 78.,
                 );
                 let busy = self.job.is_some() || worker_busy(ui);
-                let run = if editor.listing {
-                    editor.list(ui, left, study, &mut self.pinned, busy)
-                } else {
-                    editor.rule(ui, left, study, &mut self.pinned, busy)
+                let run = match editor.tab {
+                    Tab::Pins => editor.list(ui, left, study, &mut self.pinned, busy),
+                    Tab::Draft => editor.rule(ui, left, study, &mut self.pinned, busy),
+                    Tab::Rate => editor.overall(ui, left, study, busy),
                 };
                 if let Some(task) = run {
+                    if matches!(task, Task::Rate { .. }) {
+                        editor.view.at_opening();
+                    }
                     match start(ui.ctx(), study, task) {
                         Ok((job, phase)) => {
                             self.job = Some(job);
@@ -337,7 +357,8 @@ impl Lab {
                 if (measuring
                     || previewing
                     || matches!(editor.phase, Phase::Running(_))
-                        && matches!(study.solved.method(), Method::Compact(_)))
+                        && (editor.tab == Tab::Rate
+                            || matches!(study.solved.method(), Method::Compact(_))))
                     && button(
                         ui,
                         rect(left.right() + 277., left.top(), 126., 34.),
@@ -389,9 +410,14 @@ impl Lab {
                         ui.ctx().request_discard("Return to decisions");
                     }
                 } else {
-                    editor
-                        .view
-                        .show(ui, right, study, &editor.phase, self.pinned.len(), scale);
+                    editor.view.show(
+                        ui,
+                        right,
+                        study,
+                        &editor.phase,
+                        editor.comparison(self.pinned.len()),
+                        scale,
+                    );
                     if let Phase::Ready(candidate) = &mut editor.phase {
                         if let Some(page) = &mut candidate.replies {
                             if control(
@@ -414,7 +440,7 @@ impl Lab {
                                 selected,
                                 scale,
                             );
-                            if study.board.len() == 5 {
+                            if study.board.len() == 5 && editor.tab != Tab::Rate {
                                 candidate.offer(ui, right, scale);
                             }
                         }
@@ -552,7 +578,7 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     let phase = match &task {
-        Task::Solve(..) => Phase::Running(cancel),
+        Task::Solve(..) | Task::Rate { .. } => Phase::Running(cancel),
         Task::Preview(_) => Phase::Previewing(cancel),
         Task::Estimate(_) => Phase::Measuring(cancel),
     };
@@ -569,6 +595,7 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
                 .evaluate(&solved, &stop)
                 .map(|impact| Phase::Preview(Box::new(impact)))
                 .map_err(|e| format!("Preview unavailable · {e}")),
+            Task::Rate { key, target } => rate::solve(&solved, &key, target, &stop),
             Task::Solve(rules, limit) => {
                 let method = *solved.method();
                 let mut spot = solved.tree().spot().clone();
@@ -616,43 +643,62 @@ fn solve(
 }
 
 impl Editor {
-    fn tabs(&mut self, ui: &Ui, min: Pos2, count: usize) {
-        let previous = self.listing;
+    fn tabs(&mut self, ui: &Ui, min: Pos2, count: usize, study: &Study) {
+        let previous = self.tab;
         let scale = self.scale();
-        if control(
-            ui,
-            rect(min.x + 146., min.y, 78., 36.),
-            "Draft",
-            (!self.listing).then_some(MINT),
-            scale,
-        ) {
-            self.listing = false;
+        for (tab, title, left, width) in [
+            (Tab::Draft, "Draft", 129., 62.),
+            (Tab::Pins, &format!("Pinned rules · {count}"), 198., 139.),
+            (Tab::Rate, "Overall rate", 344., 111.),
+        ] {
+            if control(
+                ui,
+                rect(min.x + left, min.y, width, 36.),
+                title,
+                (self.tab == tab).then_some(MINT),
+                scale,
+            ) {
+                self.tab = tab;
+            }
         }
-        if control(
-            ui,
-            rect(min.x + 232., min.y, 164., 36.),
-            &format!("Pinned rules · {count}"),
-            self.listing.then_some(MINT),
-            scale,
-        ) {
-            self.listing = true;
-            if matches!(self.phase, Phase::Previewing(_) | Phase::Preview(_)) {
+        if previous != self.tab {
+            if self.tab == Tab::Rate || previous == Tab::Rate {
+                self.phase = Phase::Draft;
+                if self.tab == Tab::Rate {
+                    self.view.at_opening();
+                } else {
+                    self.view = compare::Selection::new(
+                        study,
+                        self.node,
+                        &study.decisions[self.node].hands[self.selected],
+                    );
+                }
+                ui.ctx().request_discard("Change experiment");
+            } else if matches!(
+                self.phase,
+                Phase::Measuring(_) | Phase::Estimate(_) | Phase::Previewing(_) | Phase::Preview(_)
+            ) {
                 self.phase = Phase::Draft;
             }
         }
-        if previous != self.listing
-            && matches!(self.phase, Phase::Measuring(_) | Phase::Estimate(_))
-        {
-            self.phase = Phase::Draft;
-        }
         if toggle(
             ui,
-            rect(min.x + 410., min.y, 142., 36.),
+            rect(min.x + 462., min.y, 111., 36.),
             ["Larger text", "Normal text"],
             &mut self.large,
             scale,
         ) {
             ui.ctx().request_discard("Resize What if text");
+        }
+    }
+
+    fn comparison(&self, count: usize) -> Tab {
+        if self.tab == Tab::Rate {
+            Tab::Rate
+        } else if count == 0 {
+            Tab::Draft
+        } else {
+            Tab::Pins
         }
     }
 
@@ -669,7 +715,7 @@ impl Editor {
             self.scope = Scope::Hand;
             self.fields = draft(study, &hands[i]);
             self.phase = Phase::Draft;
-            self.listing = false;
+            self.tab = Tab::Draft;
         } else {
             self.phase = Phase::Failed(format!(
                 "{combo} is blocked, unreachable or missing EVs here. Your draft is unchanged."
@@ -1021,7 +1067,7 @@ impl Editor {
         let run = run.with_min_x(x + 122.);
         let solve = if !pinned.is_empty() {
             if control(ui, run, "View pinned rules", None, scale) {
-                self.listing = true;
+                self.tab = Tab::Pins;
             }
             None
         } else if matches!(self.phase, Phase::Ready(_)) {
@@ -1049,7 +1095,7 @@ impl Editor {
                 Ok(rule) if pin => {
                     self.opened = None;
                     pinned.push(rule);
-                    self.listing = true;
+                    self.tab = Tab::Pins;
                     self.phase = Phase::Draft;
                     ui.ctx().request_discard("Show pinned rules");
                 }
