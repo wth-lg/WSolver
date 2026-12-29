@@ -582,6 +582,10 @@ impl Practice {
         let tiny = ev
             .zip(best)
             .is_some_and(|(v, b)| v[picked] < b && b - v[picked] < 0.00001);
+        // Translate the selected probability into a natural frequency only
+        // when rounding to a hundred still represents both alternatives.
+        let times = (mix[picked] * 100.).round() as usize;
+        let mixed = ev.is_some() && !tiny && !tied && (1..100).contains(&times);
         let message = match (ev, top) {
             _ if tiny => format!("Your move trails by less than 0.00001 {unit}."),
             (Some(v), Some((_, &b))) if tied && v[picked] == b => {
@@ -598,6 +602,13 @@ impl Practice {
                 "A top move earns {} {unit} more on average.",
                 decimal(b - v[picked], 5)
             ),
+            (Some(v), Some((top, &b))) if mixed => {
+                format!(
+                    "{} leads by {} {unit} in this solve.",
+                    moves[top],
+                    decimal(b - v[picked], 5)
+                )
+            }
             (Some(v), Some((top, &b))) => {
                 format!(
                     "{} {unit} more on average with {}.",
@@ -607,7 +618,17 @@ impl Practice {
             }
             _ => "Action values unavailable. No loss comparison.".into(),
         };
-        let basis = if tiny {
+        let frequency;
+        let basis = if mixed {
+            let count = if times == 1 {
+                "once".to_owned()
+            } else {
+                format!("{times} times")
+            };
+            frequency =
+                format!("Your move appears about {count} in 100. More rounds can shift EVs.");
+            &frequency
+        } else if tiny {
             "Values are rounded. Such a small lead can change with more rounds."
         } else if tied {
             "Hand mix shows how often the strategy chooses each move."
