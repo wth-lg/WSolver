@@ -121,10 +121,6 @@ fn decision(
         .choices()
         .map(|a| action(node, d.seat, a))
         .collect::<Vec<_>>();
-    let cols = p
-        .game()
-        .columns(id, board)
-        .ok_or("invalid board at this decision")?;
     let hands=d.hands.iter().zip(q.prices).map(|(h,price)|{
         let values=price.map(|v|json!({
             "after_bb":v.after.iter().map(|u|u/100.).collect::<Vec<_>>(),
@@ -132,7 +128,7 @@ fn decision(
             "policy_bb":v.policy/100.,
         }));
         let mut row=json!({"cards":h.cards.map(card_name).concat(),"share":h.share,"policy":h.policy,"prices":values});
-        if let Some(mix)=p.game().locks().get(cols,h.index) {
+        if let Some(mix)=h.lock {
             row["fixed_bp"]=json!(mix.shares().collect::<Vec<_>>());
         }
         row
