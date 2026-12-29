@@ -5,6 +5,69 @@ mod list;
 pub(super) struct Browse {
     row: Option<usize>,
     share: bool,
+    view: View,
+}
+
+const REVIEW_HAND: &str = "Review answer";
+
+#[derive(Default)]
+enum View {
+    #[default]
+    List,
+    Details(Box<history::Answer>),
+    Returning,
+}
+
+impl Browse {
+    pub(super) fn review(&mut self, ui: &Ui) -> bool {
+        let View::Details(answer) = &self.view else {
+            return false;
+        };
+        ui.ctx()
+            .accesskit_node_builder(ui.unique_id(), |n| n.set_hidden());
+        if answer.review(ui, "Back to results", None) {
+            self.view = View::Returning;
+            ui.ctx().request_discard("Return to the selected question");
+        }
+        true
+    }
+
+    fn open_answer(&mut self, ui: &Ui, r: Rect, study: &Study, picks: &[Pick]) {
+        let Some(pick) = self.row.and_then(|row| picks.get(row)) else {
+            return;
+        };
+        let target = rect(r.right() - 326., r.bottom() - 38., 164., 38.);
+        let response = button_response(ui, target, REVIEW_HAND, None);
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), REVIEW_HAND));
+        ui.ctx()
+            .accesskit_node_builder(response.id, |n| n.set_keyboard_shortcut("R"));
+        let clicked = response.clicked();
+        response.on_hover_text(
+            "Press R for the board, betting line and action values. Escape returns to results.",
+        );
+        if matches!(self.view, View::Returning) {
+            // The parent modal would otherwise close on an Escape repeat.
+            ui.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Escape);
+            });
+            if !ui.input(|i| i.key_down(Key::Escape))
+                && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            {
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(REVIEW_HAND)));
+                self.view = View::List;
+            }
+        } else if (clicked && !repeating(ui)) || shortcut(ui) == Some(Key::R) {
+            let hand = &study.decisions[pick.node].hands[pick.hand];
+            self.view = View::Details(Box::new(history::Answer::capture(
+                study,
+                pick.node,
+                hand,
+                pick.action,
+                pick.grade,
+            )));
+            ui.ctx().request_discard("Review the selected question");
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -110,6 +173,7 @@ impl Drill {
             );
             let area = rect(r.left(), r.top() + 171., r.width(), 282.);
             browse.show(ui, area, study, &self.picks);
+            browse.open_answer(ui, r, study, &self.picks);
         }
         let note = "Only first attempts count here. Session and History include retries.";
         label(ui, at(r.height() - 68.), note, 14., MUTED);

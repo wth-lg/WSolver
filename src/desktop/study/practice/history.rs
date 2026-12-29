@@ -101,9 +101,27 @@ fn bounds(ui: &mut Ui) -> Rect {
 }
 
 impl Answer {
-    pub(super) fn review(&self, ui: &Ui, pause: Option<&mut bool>) -> bool {
+    pub(super) fn capture(
+        study: &Study,
+        index: usize,
+        hand: &Hand,
+        choice: usize,
+        grade: Grade,
+    ) -> Self {
+        let node = &study.decisions[index];
+        Self {
+            board: study.board.clone(),
+            hand: hand.cards,
+            ip: study.solved.tree().decisions()[index].player == 1,
+            choice: move_with(&node.actions[choice], choice, chips).0,
+            grade,
+            live: None,
+            details: Some(Box::new(details::Snapshot::new(study, index, hand, choice))),
+        }
+    }
+
+    pub(super) fn review(&self, ui: &Ui, back: &str, pause: Option<&mut bool>) -> bool {
         let modal = modal(Id::unique("review practice answer")).show(ui.ctx(), |ui| {
-            let back = "Back to answer";
             let r = self.snapshot().show(ui, self, back);
             let leave = "Pause to Home";
             if let Some(pause) = pause {
@@ -137,7 +155,7 @@ impl Answer {
         modal.should_close()
     }
 
-    // Only a freshly answered deal uses this view. Loaded summaries stay in History.
+    // Only answers rebuilt from a study use this view. Loaded summaries stay in History.
     fn snapshot(&self) -> &details::Snapshot {
         self.details.as_deref().expect("live answer has details")
     }
@@ -236,19 +254,11 @@ impl History {
         choice: usize,
         grade: Grade,
     ) -> Answer {
-        let node = &study.decisions[index];
-        let answer = Answer {
-            board: study.board.clone(),
-            hand: hand.cards,
-            ip: study.solved.tree().decisions()[index].player == 1,
-            choice: move_with(&node.actions[choice], choice, chips).0,
-            grade,
-            live: Some(Attempt {
-                study: self.study.clone(),
-                node: index,
-            }),
-            details: Some(Box::new(details::Snapshot::new(study, index, hand, choice))),
-        };
+        let mut answer = Answer::capture(study, index, hand, choice, grade);
+        answer.live = Some(Attempt {
+            study: self.study.clone(),
+            node: index,
+        });
         // Keep this deal independent of history clearing, retention and later retries.
         journal.answers.insert(0, answer.clone());
         journal.answers.truncate(LIMIT);

@@ -333,7 +333,7 @@ impl Practice {
                         .accesskit_node_builder(ui.unique_id(), |n| n.set_hidden());
                     let pause =
                         (title.is_some() && self.drill.is_some()).then_some(&mut self.pause);
-                    if answer.review(ui, pause) {
+                    if answer.review(ui, "Back to answer", pause) {
                         *view = AnswerView::Return;
                     }
                     return;
