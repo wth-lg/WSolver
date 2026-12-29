@@ -1,3 +1,4 @@
+mod table;
 use super::{Job, Spot, announce, cards, decimal, spots::NODES};
 use crate::desktop::paint::*;
 use chop_solver::cards::parse_board;
@@ -22,6 +23,7 @@ const SIZES: [u8; 4] = [25, 50, 75, 100];
 pub(super) struct Study {
     spot: Spot,
     seat: Seat,
+    selected: usize,
     job: Option<Job<Report>>,
     plan: Result<Openings, &'static str>,
     progress: Arc<AtomicU64>,
@@ -41,6 +43,7 @@ impl Study {
             plan: Openings::new(&spot.game, seat, &SIZES),
             spot,
             seat,
+            selected: 0,
             job: None,
             progress: Default::default(),
             result: None,
@@ -80,6 +83,12 @@ impl Study {
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> bool {
         if let Some(result) = self.job.as_ref().and_then(Job::poll) {
+            if let Ok(report) = &result {
+                self.selected = match report.verdict() {
+                    Verdict::Best(i) => i,
+                    _ => report.current,
+                };
+            }
             self.result = Some(result);
             self.job = None;
         }
@@ -138,7 +147,7 @@ impl Study {
                     return false;
                 }
                 match &self.result {
-                    Some(Ok(report)) => results(ui, r, report),
+                    Some(Ok(report)) => table::results(ui, r, report, &mut self.selected),
                     Some(Err(msg)) => warning(ui, r, msg),
                     None => preview(ui, r, plan),
                 }
@@ -265,7 +274,9 @@ fn preview(ui: &Ui, r: Rect, p: &Openings) {
         let x = row.left() + 14.;
         let y = row.center().y;
         heading(ui, pos2(x, y), &value, 16., TEXT);
-        label(ui, pos2(x + 115., y), &pct, 14., MUTED);
+        if !pct.is_empty() {
+            label(ui, pos2(x + 115., y), &pct, 14., MUTED);
+        }
         let bar = rect(row.right() - 263., y - 3., 142., 6.);
         ui.painter().rect_filled(bar, 3, LINE);
         if c.chips > 0 {
@@ -275,7 +286,9 @@ fn preview(ui: &Ui, r: Rect, p: &Openings) {
                 BLUE,
             );
         }
-        right(ui, pos2(row.right() - 14., y), tag, 14., MINT);
+        if !tag.is_empty() {
+            right(ui, pos2(row.right() - 14., y), tag, 14., MINT);
+        }
         readout(ui, row, ("menu", i), || format!("{value}. {pct} {tag}"));
     }
     let foot = if p.omitted().is_empty() {
@@ -289,92 +302,4 @@ fn preview(ui: &Ui, r: Rect, p: &Openings) {
     let area = r.with_min_y(r.bottom() - 48.);
     paragraph(ui, area, &foot, MUTED);
     readout(ui, area, "baseline", || foot.clone());
-}
-
-fn results(ui: &Ui, r: Rect, report: &Report) {
-    let best = report.verdict();
-    let (summary, color) = match best {
-        Verdict::Best(i) => (
-            format!("{} leads the tested games", name(&report.rows[i].candidate)),
-            MINT,
-        ),
-        Verdict::Overlap => ("Too close to pick one bet".into(), TEXT),
-        Verdict::Provisional => ("Goal missed · no recommendation".into(), GOLD),
-        Verdict::Incomplete => ("Incomplete · no recommendation".into(), GOLD),
-    };
-    heading(ui, r.min + vec2(0., 14.), &summary, 21., color);
-    let seat = ["OOP", "IP"][report.seat as usize];
-    let detail = format!("{seat} expected chips from the start of each game");
-    label(ui, r.min + vec2(0., 42.), &detail, 15., MUTED);
-    announce(ui, r.with_max_y(r.top() + 57.), || {
-        format!("{summary}. {detail}.")
-    });
-    let x = |f: f32| r.left() + f * r.width();
-    let y = r.top() + 77.;
-    for (pct, text) in [
-        (0.02, "Open"),
-        (0.32, "Bet rate"),
-        (0.49, "EV (chips)"),
-        (0.68, "Gap / pot"),
-        (0.85, "Finish"),
-    ] {
-        label(ui, pos2(x(pct), y), text, 13., MUTED);
-    }
-    let h = ((r.height() - 157.) / report.rows.len() as f32).min(64.);
-    for (i, row) in report.rows.iter().enumerate() {
-        let area = rect(r.left(), y + 15. + i as f32 * h, r.width(), h - 4.);
-        let y = area.center().y;
-        let winner = best == Verdict::Best(i);
-        ui.painter()
-            .rect_filled(area, 7, if winner { rgb(24, 57, 61) } else { WELL });
-        let value = name(&row.candidate);
-        let tag = if i == report.current { "Current" } else { "" };
-        heading(
-            ui,
-            pos2(x(0.02), y),
-            &value,
-            15.,
-            if winner { MINT } else { TEXT },
-        );
-        label(ui, pos2(x(0.19), y), tag, 13., BLUE);
-        let metrics = match &row.result {
-            Ok(m) => {
-                let rate = m
-                    .bet_fraction
-                    .map_or_else(|| "—".into(), super::super::report::pct);
-                let ev = format!("{:.3}", m.seats[report.seat as usize].ev);
-                let gap = format!("{}%", decimal(m.gap_pct, 4));
-                let (stop, ink) = match m.stopped {
-                    Stop::Terminal => ("Fixed", MUTED),
-                    Stop::Target => ("Goal met", MINT),
-                    Stop::Iterations => ("Rounds", GOLD),
-                    Stop::Deadline => ("Time", GOLD),
-                };
-                label(ui, pos2(x(0.32), y), &rate, 14., TEXT);
-                heading(ui, pos2(x(0.49), y), &ev, 15., TEXT);
-                label(ui, pos2(x(0.68), y), &gap, 14., MUTED);
-                label(ui, pos2(x(0.85), y), stop, 14., ink);
-                format!(
-                    "Bet rate {rate}. EV {ev} chips. Gap {gap}. {stop}. {} rounds.",
-                    m.iterations
-                )
-            }
-            Err(e) => {
-                let bounds = area.with_min_x(x(0.32)).shrink(4.);
-                paragraph(ui, bounds, e, GOLD);
-                ui.interact(area, ui.make_persistent_id(("error", i)), Sense::hover())
-                    .on_hover_text(e);
-                e.clone()
-            }
-        };
-        readout(ui, area, ("row", i), || format!("{value}. {tag} {metrics}"));
-    }
-    let foot = if report.seat == Seat::Oop {
-        "Bet rate is how often OOP opens. The gap measures how much each player could gain by changing strategy, averaged over both players."
-    } else {
-        "Bet rate counts only hands after OOP checks. EV includes hands where OOP bets. A dash means there is no bet or the decision is never reached."
-    };
-    let area = r.with_min_y(r.bottom() - 49.);
-    paragraph(ui, area, foot, MUTED);
-    readout(ui, area, "explanation", || foot.into());
 }
