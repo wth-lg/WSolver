@@ -110,9 +110,10 @@ enum Order {
     Alternating,
 }
 
+#[derive(Clone, Copy)]
 enum Profile {
     Current,
-    UpdatedOop,
+    Updated(usize),
     Average,
 }
 
@@ -322,9 +323,10 @@ impl Prepared<'_> {
             } else {
                 1..=options.max_iterations
             };
+            let mut refresh = Profile::Current;
             for t in rounds {
                 if t > 1 {
-                    sweep.freeze(self, &mut strategy, Profile::Current, cancel)?;
+                    sweep.freeze(self, &mut strategy, refresh, cancel)?;
                 }
                 if t > 0 {
                     let discount = Some(options.schedule.coefficients(t, options.max_iterations)?);
@@ -334,8 +336,10 @@ impl Prepared<'_> {
                         }
                         Order::Alternating => {
                             sweep.passes[0].run(&strategy, &mut sweep.buffers[0], discount)?;
-                            sweep.freeze(self, &mut strategy, Profile::UpdatedOop, cancel)?;
+                            sweep.freeze(self, &mut strategy, Profile::Updated(0), cancel)?;
                             sweep.passes[1].run(&strategy, &mut sweep.buffers[1], discount)?;
+                            // IP alone has changed since the mid-round refresh.
+                            refresh = Profile::Updated(1);
                         }
                     }
                 }
@@ -367,6 +371,8 @@ impl Prepared<'_> {
                     } else if deadline {
                         Stop::Deadline
                     } else {
+                        // Measurement replaced both players' live policies with averages.
+                        refresh = Profile::Current;
                         continue;
                     };
                     return Ok((seats, score, t, evaluations, stopped));
@@ -401,7 +407,7 @@ impl<U: Utility> Sweep<'_, U> {
     ) -> Result<(), &'static str> {
         for b in game.nodes.iter().flatten() {
             let seat = b.slot / 3;
-            if matches!(profile, Profile::UpdatedOop) && seat != 0 {
+            if matches!(profile, Profile::Updated(player) if seat != player) {
                 continue;
             }
             let start = b.first.cell;
