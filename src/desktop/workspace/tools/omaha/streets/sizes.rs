@@ -65,7 +65,11 @@ fn actions(ui: &Ui, run: Rect, report: &Report, i: usize, draft: &Draft) -> Resu
     }
     let seat = ["OOP", "IP"][report.seat as usize];
     let mut selection = format!("{seat}   ·   {}", name(&row.candidate));
-    if let Some(pct) = row.candidate.percentages.first() {
+    if row.candidate.amounts.len() > 1 {
+        selection = format!("{seat}   ·   Bet {}", prices(&row.candidate));
+    } else if i == report.current && row.candidate.percentages.len() > 1 {
+        selection.push_str(&format!("   ·   {} sizes", row.candidate.percentages.len()));
+    } else if let Some(pct) = row.candidate.percentages.first() {
         selection.push_str(&format!("   ·   from {pct}%"));
     }
     heading(ui, choose.left_center(), &selection, 15., TEXT);
@@ -98,8 +102,9 @@ pub(super) struct Study {
 
 impl Study {
     pub fn new(spot: Spot) -> Self {
-        let has_bet =
-            |seat| Openings::new(&spot.game, seat, &SIZES).is_ok_and(|p| p.current() != 0);
+        let has_bet = |seat| {
+            Openings::including_menu(&spot.game, seat, &SIZES).is_ok_and(|p| p.current() != 0)
+        };
         let seat = if !has_bet(Seat::Oop) && has_bet(Seat::Ip) {
             Seat::Ip
         } else {
@@ -109,7 +114,7 @@ impl Study {
         Self {
             teaching,
             guide: None,
-            plan: Openings::new(&spot.game, seat, &SIZES),
+            plan: Openings::including_menu(&spot.game, seat, &SIZES),
             spot,
             seat,
             sizes: SIZES.to_vec(),
@@ -123,7 +128,7 @@ impl Study {
     }
 
     fn run(&mut self, ui: &Ui) {
-        let Ok(plan) = Openings::new(&self.spot.game, self.seat, &self.sizes) else {
+        let Ok(plan) = Openings::including_menu(&self.spot.game, self.seat, &self.sizes) else {
             return;
         };
         let spot = self.spot.clone();
@@ -308,12 +313,18 @@ impl Study {
                 self.result = None;
                 self.seat = seat;
                 self.transfer_error = None;
-                self.plan = Openings::new(&self.spot.game, seat, &self.sizes);
+                self.plan = Openings::including_menu(&self.spot.game, seat, &self.sizes);
                 ui.ctx().request_discard("Change Omaha opening");
             }
         }
         self.offer_guide(ui, rect(r.left(), r.top() + 187., 146., 30.));
-        let note = self.transfer_error.as_deref().unwrap_or(if self.teaching {
+        let joint = self
+            .plan
+            .as_ref()
+            .is_ok_and(|p| p.candidates()[p.current()].amounts.len() > 1);
+        let note = self.transfer_error.as_deref().unwrap_or(if joint {
+            "Full menu offers your sizes together. Its bet rate counts all bets. Other rows allow one size or no bet."
+        } else if self.teaching {
             "OOP has three kings or a missed draw, equally often. IP holds a pair of queens."
         } else {
             "Change just this opening bet. Both players learn a fresh strategy from the start of each game."
@@ -352,7 +363,21 @@ fn warning(ui: &Ui, r: Rect, msg: &str) {
     announce(ui, r, || msg.to_owned());
 }
 
+fn prices(c: &Candidate) -> String {
+    let mut chips = c.amounts.iter().map(u32::to_string).collect::<Vec<_>>();
+    let Some(last) = chips.pop() else {
+        return "Check only".into();
+    };
+    if chips.is_empty() {
+        return last;
+    }
+    format!("{} or {last}", chips.join(", "))
+}
+
 fn name(c: &Candidate) -> String {
+    if c.amounts.len() > 1 {
+        return "Full menu".into();
+    }
     match c.chips {
         0 => "Check only".to_owned(),
         chips => format!("Bet {chips}"),
@@ -385,7 +410,12 @@ fn preview(ui: &Ui, r: Rect, p: &Openings, teaching: bool) {
         let row = rect(r.left(), r.top() + 64. + i as f32 * h, r.width(), h - 5.);
         ui.painter().rect_filled(row, 8, WELL);
         let value = name(c);
-        let pct = percentages(&c.percentages);
+        let together = c.amounts.len() > 1;
+        let pct = if together {
+            format!("Bet {} chips", prices(c))
+        } else {
+            percentages(&c.percentages)
+        };
         let tag = if i == p.current() { "Current" } else { "" };
         let x = row.left() + 14.;
         let y = row.center().y;
@@ -394,8 +424,11 @@ fn preview(ui: &Ui, r: Rect, p: &Openings, teaching: bool) {
             label(ui, pos2(x + 103., y), &pct, 14., MUTED);
         }
         let bar = rect(row.right() - 121. - width, y - 3., width, 6.);
-        ui.painter().rect_filled(bar, 3, LINE);
-        if c.chips > 0 {
+        let meter = !together && c.percentages.len() <= 8;
+        if meter {
+            ui.painter().rect_filled(bar, 3, LINE);
+        }
+        if meter && c.chips > 0 {
             ui.painter().rect_filled(
                 bar.with_max_x(bar.left() + bar.width() * c.chips as f32 / c.game.pot as f32),
                 3,

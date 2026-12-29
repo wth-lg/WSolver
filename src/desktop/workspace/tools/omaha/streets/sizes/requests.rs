@@ -66,25 +66,33 @@ impl Study {
                 let (_,r)=ui.allocate_space(vec2(514.,300.));
                 let p=|y| r.min+vec2(0.,y);
                 let title="Test opening sizes";
-                let help="Choose up to eight percentages of the pot. Separate them with commas or spaces. Each size gets a separate game. We include your current choice and the option to check only.";
+                let help="Enter up to eight percentages with commas or spaces. We test each bet separately, plus check only and your original game with all its sizes.";
                 heading(ui,p(13.),title,22.,TEXT);
                 paragraph(ui,r.with_min_y(p(43.).y),help,MUTED);
                 readout(ui,r.with_max_y(p(105.).y),"help",||format!("{title}. {help}"));
                 let field="Test sizes, percent of pot";
-                if editor.focus {
+                if editor.focus && !ui.is_sizing_pass() {
                     ui.memory_mut(|m|m.request_focus(ui.make_persistent_id(field)));
                     editor.focus=false;
                 }
                 let enter=ui.memory(|m| m.has_focus(ui.make_persistent_id(field))) && ui.input(|i|i.key_pressed(Key::Enter));
                 fields::named_input(ui,rect(r.left(),p(113.).y,r.width(),40.),field,field,&mut editor.input,false);
                 let accepted=parse(&editor.input).and_then(|sizes| {
-                    let plan=Openings::new(&self.spot.game,self.seat,&sizes)?;
+                    let plan=Openings::including_menu(&self.spot.game,self.seat,&sizes)?;
                     if plan.candidates().len()==1 {
                         return Err("No bet reaches the minimum. Try larger percentages.");
                     }
                     Ok((sizes,plan))
                 });
                 let (preview,ink)=match &accepted {
+                    Ok((_,plan)) if plan.candidates()[plan.current()].amounts.len()>1 => {
+                        let prices=plan.candidates().iter().filter(|c|c.amounts.len()==1).map(|c|c.chips.to_string()).collect::<Vec<_>>().join(", ");
+                        let mut line=format!("{} games   ·   Full menu and check only\nIndividual bets in chips   ·   {prices}",plan.candidates().len());
+                        if !plan.omitted().is_empty() {
+                            line+=&format!("\nToo small to bet   ·   {}",percentages(plan.omitted()));
+                        }
+                        (line,MINT)
+                    }
                     Ok((_,plan))=>{
                         let mut line=format!("{} games   ·   Check only and bets of {} chips",plan.candidates().len(),
                             plan.candidates()[1..].iter().map(|c|c.chips.to_string()).collect::<Vec<_>>().join(", "));

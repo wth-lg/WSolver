@@ -1,5 +1,5 @@
 use super::super::{super::report::pct, view::shortcut};
-use super::{Report, Stop, Verdict, announce, decimal, name, percentages};
+use super::{Report, Stop, Verdict, announce, decimal, name, percentages, prices};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::equity::omaha::{deals::Seat, postflop::sizing::Interval};
@@ -85,7 +85,7 @@ fn page(ui: &Ui, r: Rect, count: usize, selected: &mut usize) -> std::ops::Range
         );
         return 0..count;
     }
-    // Up to ten distinct games in a window with room for six rows.
+    // Keep the selected row in view, including a joint menu after the singles.
     let split = count.div_ceil(2);
     let first = *selected < split;
     let y = r.top() + 24.;
@@ -133,6 +133,7 @@ pub(super) fn results(ui: &Ui, r: Rect, report: &Report, selected: &mut usize) {
         None
     };
     if let Some(index) = next {
+        ui.memory_mut(|m| m.move_focus(FocusDirection::None));
         *selected = index;
     }
     let rows = page(ui, r, report.rows.len(), selected);
@@ -313,6 +314,13 @@ fn explain(ui: &Ui, r: Rect, report: &Report, i: usize) {
     };
     let terms = if i == 0 {
         "No opening bet".into()
+    } else if row.candidate.amounts.len() > 1 {
+        format!("Bet {} chips", prices(&row.candidate))
+    } else if row.candidate.percentages.len() > 8 {
+        format!(
+            "Pot %   {}",
+            super::super::menus::percentages(&row.candidate.percentages)
+        )
     } else {
         format!("From {}", percentages(&row.candidate.percentages))
     };
