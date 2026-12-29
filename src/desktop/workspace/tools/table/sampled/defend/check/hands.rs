@@ -1,8 +1,10 @@
 //! Inspect a difference in a policy. No evaluation deals enter this view.
+mod line;
 use super::*;
 use crate::desktop::model::{class, class_index};
 use crate::desktop::workspace::tools::table::play::percent;
 use chop_solver::equity::combo_cards;
+use line::Line;
 
 struct Exact {
     combo: u16,
@@ -29,7 +31,7 @@ impl Row {
 }
 
 pub(super) struct Hands {
-    seat: usize,
+    line: Line,
     shared: bool,
     rows: Vec<Row>,
     selected: usize,
@@ -39,12 +41,12 @@ pub(super) struct Hands {
 
 impl Hands {
     pub(super) fn new(profile: &Profile, test: &Evaluation, seat: usize) -> Self {
-        let line = &profile.line[..seat];
-        let node = profile
-            .tree
-            .replay(line)
-            .expect("fixed blind lesson")
-            .index();
+        Self::at(profile, test, Line::initial(seat))
+    }
+
+    fn at(profile: &Profile, test: &Evaluation, line: Line) -> Self {
+        let seat = line.seat;
+        let node = line.node(&profile.tree);
         let d = profile
             .report
             .decisions
@@ -82,7 +84,7 @@ impl Hands {
             .unwrap();
         Self {
             rows,
-            seat,
+            line,
             selected,
             combo: 0,
             focus: true,
@@ -90,9 +92,17 @@ impl Hands {
         }
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect, gap: f32) -> bool {
-        let pos = NAMES[self.seat].0;
-        let title = format!("Check strategy   /   {pos}    ·    {}", method(self.shared));
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        row: Rect,
+        area: Rect,
+        gap: f32,
+        profile: &Profile,
+        test: &Evaluation,
+    ) -> bool {
+        let pos = NAMES[self.line.seat].0;
+        let title = format!("{pos}    /    {}", method(self.shared));
         heading(ui, row.left_center(), title, 17., TEXT);
         if button(
             ui,
@@ -103,11 +113,25 @@ impl Hands {
         {
             return true;
         }
+        let controls = row
+            .with_min_x(row.left() + 188.)
+            .with_max_x(row.right() - 167.);
+        if self.line.toggle(ui, controls) && !self.line.walk() {
+            let mut changed = Self::at(profile, test, self.line);
+            changed.selected = self.selected;
+            changed.combo = self.combo;
+            changed.focus = false;
+            *self = changed;
+        }
+        if self.line.walk() {
+            line::won(ui, area);
+            return false;
+        }
         let left = area.with_max_x(area.left() + (area.width() - gap) * 0.54);
         let right = area.with_min_x(left.right() + gap);
         panel(ui, left);
         panel(ui, right);
-        let play = if self.seat < 4 { "Raise" } else { "Call" };
+        let play = self.line.play();
         self.grid(ui, left.shrink(17.), play);
         self.details(ui, right.shrink(21.), play);
         false
@@ -124,7 +148,11 @@ impl Hands {
         right(
             ui,
             r.right_top() + vec2(0., 12.),
-            "Select a hand or use the arrow keys",
+            if self.line.seat == 0 {
+                "Select a hand or use the arrow keys"
+            } else {
+                "Change who plays above   ·   Arrows for hands"
+            },
             14.,
             MUTED,
         );
@@ -233,19 +261,12 @@ impl Hands {
     }
 
     fn details(&mut self, ui: &mut Ui, r: Rect, play: &str) {
-        let (seat, name) = NAMES[self.seat];
+        let (seat, name) = NAMES[self.line.seat];
         let title = format!("{seat}   /   {name}");
-        let line = match self.seat {
-            0 => "First to act. Fold or raise to 2.5 bb.",
-            1..=3 => "Everyone before you folded. Fold or raise to 2.5 bb.",
-            4 => "Folded to the button, who raises to 2.5 bb. Fold or call 2 bb.",
-            _ => {
-                "Button raises to 2.5 bb after three folds. Small blind folds. Fold or call 1.5 bb."
-            }
-        };
+        let line = self.line.describe();
         let at = |y| r.min + vec2(0., y);
         heading(ui, at(11.), &title, 19., TEXT);
-        paragraph(ui, rect(r.left(), at(35.).y, r.width(), 54.), line, MUTED);
+        paragraph(ui, rect(r.left(), at(35.).y, r.width(), 54.), &line, MUTED);
         let row = &self.rows[self.selected];
         let n = row.cards.len();
         let key = |x, w| rect(r.right() - x, at(95.).y, w, 40.);

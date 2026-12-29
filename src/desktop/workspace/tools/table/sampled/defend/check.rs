@@ -45,8 +45,10 @@ impl Check {
         if !self.open {
             return false;
         }
-        if let Some(hands) = &mut self.hands {
-            if hands.show(ui, row, area, gap) {
+        if let Some(hands) = &mut self.hands
+            && let Screen::Ready(test) = &self.screen
+        {
+            if hands.show(ui, row, area, gap, profile, test) {
                 self.hands = None;
                 self.focus = true;
                 ui.ctx().request_discard("Close hand comparison");
