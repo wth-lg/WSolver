@@ -1,6 +1,7 @@
 use crate::three::physical::{Scan, Storage};
 mod parallel;
 pub(super) mod prices;
+mod restricted;
 mod river;
 
 use super::{Board, Cards, Game, Profile, check, layout::Map};
@@ -14,11 +15,32 @@ impl<T: Storage> Profile<T> {
             + Sweep::new(&self.game, &AtomicBool::new(false)).workspace_bytes()
     }
 
-    /// Expected net ticks and the best unilateral response for each player.
+    /// Expected net ticks and the best permitted reply for each player.
+    /// A replying player must honor their own fixed action probabilities.
     /// Opponents keep their full policies, including on unplayed lines. A
     /// player can react to their own hand and the public history alone.
     /// There is no equilibrium guarantee in a three-player game.
     pub fn evaluate(&self, memory_mib: usize, cancel: &AtomicBool) -> Result<[Values; 3], String> {
+        self.responses(memory_mib, cancel, true)
+    }
+
+    /// Independently free each responding seat. The other two keep their
+    /// original policy, including their locks. This prices a deviation
+    /// outside the restricted game and is never used to stop training.
+    pub fn evaluate_unlocked(
+        &self,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<[Values; 3], String> {
+        self.responses(memory_mib, cancel, false)
+    }
+
+    fn responses(
+        &self,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+        respect: bool,
+    ) -> Result<[Values; 3], String> {
         check(cancel)?;
         self.game.table.work(self.game.stats()).check()?;
         if !(1..=4096).contains(&memory_mib) || self.evaluation_bytes() > memory_mib << 20 {
@@ -29,7 +51,11 @@ impl<T: Storage> Profile<T> {
         }
         let sweep = Sweep::new(&self.game, cancel);
         let mut work = sweep.workspace();
-        sweep.run(self.policy(), &mut work)?;
+        if respect {
+            sweep.run(self.policy(), &mut work)?;
+        } else {
+            sweep.plain(self.policy(), &mut work)?;
+        }
         Ok(sweep.values(&work))
     }
 }
@@ -39,6 +65,9 @@ impl<T: Storage> Profile<T> {
 pub(super) trait Play: Sized + Send {
     const LEARN: bool;
     fn split(self, n: usize) -> (Self, Self);
+    fn restrictions(&self) -> (usize, &[super::lock::Entry]) {
+        (0, &[])
+    }
     fn policy(&self, hands: usize, out: &mut [f64]);
     fn update(self, own: &[f64], policy: &[f64], actions: &[f64], node: &[f64]);
 }
@@ -127,6 +156,22 @@ impl<'a, T: Storage> Sweep<'a, T> {
     }
 
     pub(super) fn run<P: Play>(&self, rows: P, work: &mut Work) -> Result<(), String> {
+        let constraints = self.game.locks();
+        if constraints.is_empty() {
+            self.plain(rows, work)
+        } else {
+            self.plain(
+                restricted::Restricted {
+                    play: rows,
+                    offset: 0,
+                    rows: &constraints.rows,
+                },
+                work,
+            )
+        }
+    }
+
+    fn plain<P: Play>(&self, rows: P, work: &mut Work) -> Result<(), String> {
         let cards = self.game.cards();
         let root = cards.board(cards.start().len(), 0).unwrap();
         let len = if P::LEARN { self.total } else { self.total * 2 };
@@ -268,7 +313,8 @@ impl<'a, T: Storage> Sweep<'a, T> {
         if !P::LEARN {
             out[self.total + base..self.total + base + n].fill(f64::NEG_INFINITY);
         }
-        for (a, policy) in prob.chunks_exact(n).enumerate() {
+        let (offset, locked) = here.restrictions();
+        for (a, policy) in prob.chunks_exact_mut(n).enumerate() {
             let slot = if parallel { a * out.len() } else { 0 };
             let child = &mut children[slot..slot + out.len()];
             if !parallel {
@@ -306,6 +352,20 @@ impl<'a, T: Storage> Sweep<'a, T> {
                 for j in begin..begin + n {
                     out[j] = out[j].max(child[j]);
                 }
+                // No later branch reads this action's probabilities. Reuse
+                // the slots to retain the continuation values of locked hands.
+                for entry in locked {
+                    let h = entry.hand(offset);
+                    policy[h] = child[begin + h];
+                }
+            }
+        }
+        for entry in locked {
+            let h = entry.hand(offset);
+            if P::LEARN {
+                entry.choices(offset, actions, out[base + h])?;
+            } else {
+                out[self.total + base + h] = entry.best(offset, prob)?;
             }
         }
         here.update(reach[actor], prob, actions, &out[base..base + n]);

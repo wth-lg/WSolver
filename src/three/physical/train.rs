@@ -326,5 +326,8 @@ fn normalize<T: Storage>(
             normalize(game, child, &mut block[next.offset..end], cancel)?;
         }
     }
+    if i == 0 {
+        game.locks().distribute(data);
+    }
     Ok(())
 }

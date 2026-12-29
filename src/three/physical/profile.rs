@@ -51,6 +51,8 @@ impl<T: Storage> Game<T> {
     }
 
     /// Supply probabilities in action order. Forced moves are automatic.
+    /// After validation, locks take their fixed shares. The supplied open
+    /// probabilities share the rest, uniformly if their sum is zero.
     /// The callback sees each hand that does not overlap the public cards,
     /// whether or not the opponents' ranges can reach that decision.
     pub fn profile(
@@ -108,6 +110,7 @@ impl<T: Storage> Game<T> {
             }
         }
         check(cancel)?;
+        self.locks().distribute(&mut policy);
         Ok(Profile { game: self, policy })
     }
 }

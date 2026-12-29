@@ -133,6 +133,7 @@ impl Rule {
 #[derive(Debug, Clone, Copy)]
 pub(in crate::three::physical) struct Entry {
     pub first: usize,
+    pub stride: u16,
     pub mix: Mix,
 }
 
@@ -204,6 +205,7 @@ impl Layout {
             for (j, _) in matching {
                 entries.push(Entry {
                     first: cols.cell(j, 0).unwrap(),
+                    stride: cols.hands as u16,
                     mix,
                 });
             }
@@ -215,5 +217,33 @@ impl Layout {
         Ok(Bindings {
             rows: entries.into_boxed_slice(),
         })
+    }
+}
+
+impl Layout {
+    /// Apply constraints before selecting storage and worker counts.
+    /// The budget here is a byte ceiling for the entries alone. The solve
+    /// estimate includes these entries in retained geometry as well.
+    pub fn with_locks(
+        mut self,
+        rules: &[Rule],
+        bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        let bound = self.bind(rules, bytes, cancel)?;
+        self.map.stats.geometry_bytes =
+            self.map.stats.geometry_bytes - self.map.locks.bytes() + bound.bytes();
+        self.map.locks = bound;
+        Ok(self)
+    }
+
+    pub fn locks(&self) -> &Bindings {
+        &self.map.locks
+    }
+}
+
+impl<T: Storage> Game<T> {
+    pub fn locks(&self) -> &Bindings {
+        &self.map.locks
     }
 }

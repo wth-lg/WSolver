@@ -49,6 +49,7 @@ pub struct Layout {
 }
 
 pub(super) struct Map {
+    pub(super) locks: super::lock::Bindings,
     pub(super) tree: Tree,
     pub(super) blocks: Vec<Block>,
     pub(super) stats: Stats,
@@ -161,6 +162,7 @@ impl Cards {
         Ok(Layout {
             cards: self,
             map: Map {
+                locks: Default::default(),
                 tree,
                 blocks,
                 stats,
