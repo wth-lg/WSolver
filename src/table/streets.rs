@@ -1,5 +1,5 @@
-//! Public Hold'em betting from the blinds through the river. All amounts use
-//! one integer tick. The tree contains no cards. A strategy can key a decision
+//! Public Hold'em betting from the blinds or a [Start] through the river.
+//! All amounts use one integer tick. The tree contains no cards. A strategy can key a decision
 //! by [Node::index], the actor's hand and the first [Node::board_len] public
 //! cards. Deal any remaining board cards before ranking a contested showdown.
 //!
@@ -17,7 +17,10 @@
 //! chips, side pots, raise amounts and reopening (2026 rules 21, 23, 45 and 49)
 //! inform these rules. Play is restricted to the menus, with no rake or ICM.
 
+mod board;
 mod button;
+
+pub use board::Start;
 
 use super::{
     Action, Game, MAX_RAISES, MAX_SEATS, Menu, Settlement, State, append_children, check_budget,
@@ -114,6 +117,7 @@ pub struct Tree {
     nodes: Vec<Position>,
     pub(super) stacks: Box<[u32]>,
     button: usize,
+    starting_pot: u32,
 }
 
 /// A cursor with allocation-free navigation and settlement.
@@ -125,6 +129,7 @@ pub struct Node<'a> {
 
 enum Entry<'a> {
     Blinds,
+    Board(Street, u32),
     AfterPreflop(&'a [(usize, Action)]),
     Button,
 }
@@ -178,7 +183,6 @@ impl Tree {
         max_nodes: usize,
     ) -> Result<Self, &'static str> {
         check_budget(max_nodes)?;
-        let round = game.initial()?;
         for (_, menus) in post.rounds() {
             if menus.len() > MAX_RAISES {
                 return Err("at most eight betting levels per postflop street");
@@ -188,16 +192,25 @@ impl Tree {
             }
         }
         let seats = game.stacks.len();
-        let mut root = Position {
-            round,
-            street: Street::Preflop,
-            committed: [0; MAX_SEATS],
+        let (mut root, starting_pot) = if let Entry::Board(street, pot) = entry {
+            (board::root(game, post, street), pot)
+        } else {
+            let round = game.initial()?;
+            let mut committed = [0; MAX_SEATS];
+            for (i, paid) in committed[..seats].iter_mut().enumerate() {
+                *paid = game.ante + round.bets[i];
+            }
+            (
+                Position {
+                    round,
+                    street: Street::Preflop,
+                    committed,
+                },
+                0,
+            )
         };
-        for (i, paid) in root.committed[..seats].iter_mut().enumerate() {
-            *paid = game.ante + round.bets[i];
-        }
         let line: &[_] = match entry {
-            Entry::Blinds => &[],
+            Entry::Blinds | Entry::Board(..) => &[],
             Entry::AfterPreflop(line) => line,
             Entry::Button => &button::FOLDS,
         };
@@ -251,6 +264,7 @@ impl Tree {
             nodes,
             stacks: game.stacks.clone().into_boxed_slice(),
             button: game.button,
+            starting_pot,
         })
     }
 
@@ -349,12 +363,13 @@ impl<'a> Node<'a> {
     /// Supply final strengths in seat order, higher wins. Folded values are
     /// ignored. Split pots separately with odd ticks clockwise left of the
     /// button. Payouts include any uncalled return. Use [Settlement::net] for
-    /// gains relative to the starting stacks.
+    /// gains relative to the starting stacks. These sum to [Tree::starting_pot].
     pub fn settle<T: Ord>(self, strengths: &[T]) -> Result<Settlement, &'static str> {
         Settlement::from_bets(
             &self.position().round,
             self.committed(),
             0,
+            self.tree.starting_pot,
             self.tree.button,
             strengths,
         )

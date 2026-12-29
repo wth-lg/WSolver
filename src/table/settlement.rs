@@ -21,6 +21,7 @@ impl Node<'_> {
             self.state(),
             self.bets(),
             self.tree.ante,
+            0,
             self.tree.button,
             strengths,
         )
@@ -32,6 +33,7 @@ impl Settlement {
         state: &State,
         bets: &[u32],
         ante: u32,
+        starting_pot: u32,
         button: usize,
         strengths: &[T],
     ) -> Result<Self, &'static str> {
@@ -60,6 +62,7 @@ impl Settlement {
 
         // Only live cutoffs create pots. Folded money contributes up to its
         // actual height without creating extra odd-chip decisions.
+        let mut common = u64::from(starting_pot);
         let mut floor = 0;
         let mut eligible = state.live;
         while eligible != 0 {
@@ -72,10 +75,12 @@ impl Settlement {
                     winners |= 1 << i;
                 }
             }
-            let pot: u64 = paid[..n]
-                .iter()
-                .map(|&p| u64::from(p.min(ceiling).saturating_sub(floor)))
-                .sum();
+            let pot = common
+                + paid[..n]
+                    .iter()
+                    .map(|&p| u64::from(p.min(ceiling).saturating_sub(floor)))
+                    .sum::<u64>();
+            common = 0;
             let count = u64::from(winners.count_ones());
             let mut odd = pot % count;
             for offset in 1..=n {
