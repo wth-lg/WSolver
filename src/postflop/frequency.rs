@@ -1,5 +1,7 @@
 //! A frequency across deals lets each hand use a different strategy.
+mod mirror;
 mod opening;
+pub use mirror::Mirror;
 pub use opening::Opening;
 
 /// Move an action-major policy to the nearest one that plays `action` at
