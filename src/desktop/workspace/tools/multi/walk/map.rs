@@ -1,4 +1,5 @@
 mod grid;
+use super::super::matrix::Matrix;
 use super::*;
 use crate::desktop::{
     deal,
@@ -72,32 +73,15 @@ impl Chart {
         let left = left.shrink(16.);
         let r = side.shrink(18.);
         let title = format!("Seat {} range", a.decision.seat + 1);
-        heading(ui, left.left_top() + vec2(0., 14.), &title, 21., TEXT);
-        let guide = "Suited above pairs  ·  Offsuit below";
-        label(ui, left.left_top() + vec2(0., 44.), guide, 14., MUTED);
-        for (i, &c) in step.board.iter().rev().enumerate() {
-            card(
-                ui,
-                rect(left.right() - 36. - i as f32 * 41., left.top(), 36., 49.),
-                c,
-            );
-        }
-        readout(ui, left.with_max_y(left.top() + 59.), "map heading", || {
-            format!("{title}. Board {}. {guide}", card_names(&step.board))
-        });
+        let matrix = Matrix::new(ui, left, &title, &step.board);
         let colors = colors(node);
-        self.grid(
-            ui,
-            left.with_min_y(left.top() + 66.)
-                .with_max_y(left.bottom() - 29.),
-            &colors,
-        );
+        self.grid(ui, &matrix, &colors);
         let foot = left.with_min_y(left.bottom() - 20.);
-        let tip = "Pick a square or use arrow keys";
+        let tip = "PgUp / PgDn skip empty hands";
         label(ui, foot.left_center(), tip, 14., MUTED);
         let path = foot.with_min_x(foot.left() + 232.);
         deal::fit(ui, path, &step.label, 14., BLUE);
-        readout(ui, path, "map line", || step.label.clone());
+        readout(ui, path, "map line", || format!("{tip}. {}", step.label));
 
         if button(
             ui,
