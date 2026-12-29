@@ -248,6 +248,14 @@ fn deck(ui: &Ui, r: Rect, cards: &mut Vec<Card>) -> bool {
     readout(ui, r.with_max_y(r.top() + 30.), "deck instructions", || {
         hint.into()
     });
+    let changed = grid(ui, r, cards);
+    if changed && cards.len() == 3 {
+        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(PICK)));
+    }
+    changed
+}
+
+pub(in super::super) fn grid(ui: &Ui, r: Rect, cards: &mut Vec<Card>) -> bool {
     for i in 0..52 {
         let c = (12 - i % 13) * 4 + i / 13;
         let pos = r.min + vec2(f32::from(12 - c / 4) * 33.5, 54. + f32::from(c % 4) * 58.);
@@ -262,28 +270,23 @@ fn deck(ui: &Ui, r: Rect, cards: &mut Vec<Card>) -> bool {
         let b = hit(ui, slot, ("choose flop", c));
         b.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, selected, card_names(&[c])));
         if selected {
-            ui.painter().rect_filled(slot, 6, MINT);
-            heading(
-                ui,
-                slot.left_center() + vec2(5., 0.),
-                card_name(c),
-                14.,
-                INK,
-            );
-        } else {
-            card(ui, slot, c);
+            ui.painter().rect_filled(slot.expand(2.), 7, MINT);
+        }
+        card(ui, slot, c);
+        if selected {
+            ui.painter()
+                .circle_filled(slot.right_top() + vec2(-3., 3.), 4., MINT);
+            ui.painter()
+                .circle_stroke(slot.right_top() + vec2(-3., 3.), 4., Stroke::new(1., INK));
         }
         if b.hovered() || b.has_focus() {
             outline(ui, slot.expand(2.), 7, TEXT);
         }
-        if b.clicked() {
+        if b.clicked() && !practice::repeating(ui) {
             if selected {
                 cards.retain(|&x| x != c);
             } else {
                 cards.push(c);
-                if cards.len() == 3 {
-                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(PICK)));
-                }
             }
             return true;
         }
@@ -291,7 +294,7 @@ fn deck(ui: &Ui, r: Rect, cards: &mut Vec<Card>) -> bool {
     false
 }
 
-fn count(value: usize) -> String {
+pub(in super::super) fn count(value: usize) -> String {
     let mut s = value.to_string();
     for i in (1..s.len()).rev().skip(2).step_by(3) {
         s.insert(i, ',');
