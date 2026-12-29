@@ -15,6 +15,7 @@ use wsolver::{
     pot_limit::{Action, Game, Kind, Menu, Round, Street},
 };
 
+pub(super) const NODES: usize = 128;
 const TARGET: f64 = 0.1;
 const BYTES: usize = 48 << 20;
 const DEAL_BYTES: usize = 32 << 20;
@@ -208,7 +209,7 @@ impl Spot {
     }
 
     fn betting(&self) -> Result<Betting, String> {
-        Betting::new(&self.game, 128)
+        Betting::new(&self.game, NODES)
             .map_err(|_| "Over 128 betting nodes. Remove a size or raise.".into())
     }
 
@@ -325,6 +326,38 @@ impl Spot {
         Ok(())
     }
 
+    pub fn plan(&self, cancel: &AtomicBool) -> Result<deals::Plan, String> {
+        deals::exact(
+            &self.board,
+            self.hands.each_ref().map(String::as_str),
+            deals::Options {
+                threads: self.threads,
+                max_bytes: DEAL_BYTES,
+            },
+            cancel,
+        )?
+        .ok_or_else(|| String::from("Stopped"))
+    }
+
+    pub fn limits(&self) -> Limits {
+        Limits {
+            threads: self.threads,
+            max_bytes: BYTES,
+            max_work: PREP_WORK,
+        }
+    }
+
+    pub fn train_options(&self) -> TrainOptions {
+        TrainOptions {
+            schedule: self.training.schedule,
+            max_iterations: self.rounds,
+            target_pct: Some(self.target),
+            max_work: self.work_limit(),
+            max_bytes: BYTES,
+            time_limit: self.extended.then(|| std::time::Duration::from_secs(15)),
+        }
+    }
+
     fn solve_with(
         &self,
         ledger: Option<&Table>,
@@ -333,37 +366,12 @@ impl Spot {
     ) -> Result<Solved, String> {
         let tree = self.betting()?;
         self.check_sizes(&tree)?;
-        let options = deals::Options {
-            threads: self.threads,
-            max_bytes: DEAL_BYTES,
-        };
-        let plan = || {
-            deals::exact(
-                &self.board,
-                self.hands.each_ref().map(String::as_str),
-                options,
-                cancel,
-            )?
-            .ok_or_else(|| String::from("Stopped"))
-        };
-        let limits = Limits {
-            threads: self.threads,
-            max_bytes: BYTES,
-            max_work: PREP_WORK,
-        };
-        let train = TrainOptions {
-            schedule: self.training.schedule,
-            max_iterations: self.rounds,
-            target_pct: Some(self.target),
-            max_work: self.work_limit(),
-            max_bytes: BYTES,
-            time_limit: self.extended.then(|| std::time::Duration::from_secs(15)),
-        };
+        let limits = self.limits();
         let chips = Explorer::solve_with_order(
             tree,
-            plan()?,
+            self.plan(cancel)?,
             limits,
-            train,
+            self.train_options(),
             self.training.order,
             cancel,
             |p| rounds.store(p.iterations, Ordering::Relaxed),
@@ -388,8 +396,15 @@ impl Spot {
                 },
             };
             Some(
-                PrizeExplorer::solve(self.betting()?, plan()?, table, options, cancel, |_| {})?
-                    .ok_or("Stopped")?,
+                PrizeExplorer::solve(
+                    self.betting()?,
+                    self.plan(cancel)?,
+                    table,
+                    options,
+                    cancel,
+                    |_| {},
+                )?
+                .ok_or("Stopped")?,
             )
         } else {
             None
