@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.48.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.47 or earlier,
+This guide covers **0.49.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.48 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -33,6 +33,13 @@ can resume it. The old and new apps share one save slot.
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
 moves to Mac accessibility tools. Practice adds feedback after you answer.
+
+**How big should you bet?** On a fresh start, press **Command-K**,
+type `omaha sizes` and press Return. Choose **Run comparison**.
+In this river example offering a pot bet earns about 8.33 chips more
+across your range than offering a half-pot bet. Open **How to read this → Why bluff?**
+to try both prices. Then [practice that decision](docs/local-tools.md#compare-omaha-opening-bets)
+with **Back to bets → Bet 100 → Solve & explore → Practice this decision**.
 
 **Compare a hand.** Press **Command-K**, type `wop` and press Enter.
 Choose **Paired river → Run both → Compare hands**. K♦ Q♦ checks 99.70%
@@ -293,7 +300,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.48.0, build 52).
+The script builds and verifies `target/WSolver.app` (0.49.0, build 53).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
