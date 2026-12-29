@@ -1,5 +1,6 @@
 mod decision;
 mod deck;
+mod hands;
 mod table;
 
 use super::*;
@@ -45,6 +46,7 @@ struct Step {
 }
 
 pub(super) struct Walk {
+    hand: Option<hands::Picker>,
     history: Vec<Step>,
     result: Arc<Solution>,
     budget: usize,
@@ -63,6 +65,7 @@ impl Walk {
             label: "Start of hand".into(),
         };
         let mut w = Self {
+            hand: None,
             history: vec![step],
             result: result.clone(),
             budget,
@@ -77,6 +80,7 @@ impl Walk {
 
     fn refresh(&mut self, ui: &Ui) {
         self.read = None;
+        self.hand = None;
         self.card.clear();
         self.error = None;
         let p = self.history.last().unwrap();
@@ -139,7 +143,29 @@ impl Walk {
             }
         }
         let next = match &self.read {
-            Some(Reading::Act(a)) => decision::show(ui, r, current, node, a),
+            Some(Reading::Act(a)) => {
+                if let Some(pick) = &mut self.hand {
+                    if pick.show(ui, r, node, a) {
+                        self.hand = None;
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("See hands")));
+                        ui.ctx().request_discard("Return to the full range");
+                    }
+                    None
+                } else {
+                    if !a.decision.hands.is_empty()
+                        && button(
+                            ui,
+                            rect(r.right() - 128., r.top(), 128., 35.),
+                            "See hands",
+                            Some(BLUE),
+                        )
+                    {
+                        self.hand = Some(hands::Picker::default());
+                        ui.ctx().request_discard("Inspect a hand");
+                    }
+                    decision::show(ui, r, current, node, a)
+                }
+            }
             Some(Reading::Deal(cards)) => deck::show(ui, r, current, cards, &mut self.card),
             Some(Reading::End(out)) => {
                 table::outcome(ui, r, node, out);
