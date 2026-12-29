@@ -23,7 +23,9 @@ batches cut training time and why these estimates differ from a heads-up gap.
 
 ## Why Compact still has nine methods
 
-Try **Stock** and **DCFR+** in [Compare methods](local-tools.md#compare-training-methods).
+Open **Tools → Solver lab → Compare methods → All 9 methods → Run all 9**.
+Start by checking the rows for **Stock** and **DCFR+**.
+For the two curves, return to [Two methods](local-tools.md#compare-training-methods).
 Keep the same ranges, sizes, workers and gap target. Count missed deadlines
 too. DCFR+ beat Stock on six of eight flops by median time ratio, yet
 ran out of time once on a dry ace-high board.
@@ -209,6 +211,42 @@ versus 9.057 ms for Kim’s GPU implementation. Single-threaded LiteEFG took 0.0
 using vanilla CFR, while the graph ran CFR+. This measures time per round across different updates.
 The [steady-state GPU clock](https://arxiv.org/html/2609.11923v1#S10) excludes warmup, tree construction, graph capture and gap checks.
 Batching work on a fixed tree is worth testing on a CPU.
+
+### Why keep the same learning rule when speeding up a solve?
+
+**All nine methods share the same hand evaluator.** In a
+[reference Rust implementation](https://github.com/b-inary/postflop-solver/blob/main/src/game/evaluation.rs),
+the terminal evaluator has separate paths for folds and showdowns.
+Our [paired river prices](speed.md#one-pass-for-river-folds-and-calls) reuse a
+calculation shared by two leaves. This saved about 5% of the total Stock
+solve time on two held-out flops. It leaves the average strategy, target
+check and sequence of regret updates intact. Compare methods on **your**
+game before deciding which one to use.
+
+Recent papers suggest other ways to save work. Their assumptions affect
+which results you can expect to see in Solver lab.
+
+- **Predict the next update.** [Sullins and Kash](https://arxiv.org/html/2610.19016v1)
+  analyze IR-PCFR+ using previous utilities. Their extensive-form result
+  assumes an equilibrium with full reach. Each player's own earlier
+  actions must leave a positive chance of reaching each of their decisions.
+  A branch nobody plays can break that assumption. We still measure how
+  much either player could gain against the returned profile.
+- **Wait before averaging.** [Li and colleagues, Listing 5](https://arxiv.org/html/2602.16928v3)
+  start collecting the WOP-CFR average after 500 iterations. Both
+  held-out Stock solves finished in under 200. Running the listing with
+  our 300-round cap would leave the average empty. A test of that method
+  needs its own warm-up and a budget that includes the time spent on it.
+- **Sample different cards.** [Correlated chance sampling](https://arxiv.org/abs/2607.27035)
+  changes how Monte Carlo CFR draws chance outcomes. The authors report
+  improvements on Kuhn and Leduc poker. Compact already traverses every
+  legal runout in these tests. A sampled solver needs a separate comparison
+  across multiple seeds at the same time budget.
+- **Parallelize the leaves.** [Parallel CFR](https://arxiv.org/abs/2605.19928)
+  uses batched neural evaluations on an NVIDIA GPU at a depth limit.
+  The CPU measurements here include actual river showdowns and two best
+  responses. A comparison using predicted leaf values would also need to
+  check those predictions against complete continuations.
 
 ## Training, search and reading an opponent
 
