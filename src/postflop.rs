@@ -4,6 +4,7 @@
 //! The input's suit-isomorphism setting is preserved for [crate::navigation]
 //! but never merges cards or strategy rows in this layout.
 
+pub mod frequency;
 mod layout;
 mod locks;
 pub mod sharing;
