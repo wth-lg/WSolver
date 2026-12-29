@@ -8,6 +8,7 @@
 
 mod index;
 pub mod navigation;
+pub mod sizing;
 mod sweep;
 
 pub use crate::postflop::update::Schedule;

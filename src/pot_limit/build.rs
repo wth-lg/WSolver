@@ -1,6 +1,25 @@
 use super::*;
 
 impl Game {
+    // Opening bet by this seat on the first street, including IP after
+    // a check. Use the same cap, rounding and minimum as the tree.
+    pub(crate) fn opening_bet(
+        &self,
+        seat: usize,
+        percent: u8,
+    ) -> Result<Option<u32>, &'static str> {
+        self.validate()?;
+        let stack = *self.stacks.get(seat).ok_or("unknown acting seat")?;
+        if !(1..=100).contains(&percent) {
+            return Err("use whole opening percentages from 1 to 100");
+        }
+        let menu = Menu {
+            percent: vec![percent],
+            all_in: false,
+        };
+        Ok(menu.increments(self.pot, stack, self.min_bet).next())
+    }
+
     fn round(&self, street: Street) -> &Round {
         match street {
             Street::Flop => &self.flop,
