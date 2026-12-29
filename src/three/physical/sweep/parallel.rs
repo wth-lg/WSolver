@@ -1,7 +1,18 @@
 use super::{Play, Sweep};
 use std::sync::atomic::AtomicBool;
 
-const STACK: usize = 2 << 20;
+pub(super) const STACK: usize = 2 << 20;
+
+pub(super) fn effective(map: &super::Map, workers: usize) -> Result<usize, String> {
+    if !(1..=32).contains(&workers) {
+        return Err("use 1–32 card workers".into());
+    }
+    Ok(if workers > 1 && map.blocks.iter().any(|b| b.copies > 1) {
+        workers
+    } else {
+        1
+    })
+}
 
 impl<'a> Sweep<'a> {
     pub(in crate::three::physical) fn with_workers(
@@ -9,22 +20,10 @@ impl<'a> Sweep<'a> {
         cancel: &'a AtomicBool,
         workers: usize,
     ) -> Result<Self, String> {
-        if !(1..=32).contains(&workers) {
-            return Err("use 1–32 card workers".into());
-        }
-        let mut sweep = Self::new(game, cancel);
-        if workers > 1 && game.map.blocks.iter().any(|b| b.copies > 1) {
-            sweep.workers = workers;
-        }
-        Ok(sweep)
-    }
-
-    pub(in crate::three::physical) fn stack_bytes(&self) -> usize {
-        if self.workers > 1 {
-            self.workers * STACK
-        } else {
-            0
-        }
+        Ok(Self {
+            workers: effective(&game.map, workers)?,
+            ..Self::new(game, cancel)
+        })
     }
 
     pub(in crate::three::physical) fn install<T: Send>(
