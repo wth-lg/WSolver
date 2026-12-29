@@ -1,10 +1,12 @@
 mod bets;
+mod limits;
 mod preview;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
     Table,
     Bets,
+    Limits,
 }
 
 use super::*;
@@ -14,6 +16,7 @@ use preview::Preview;
 pub(super) struct Editor {
     draft: Study,
     page: Page,
+    limits: limits::Limits,
     check: Option<Job<Preview>>,
     preview: Option<Preview>,
     error: Option<String>,
@@ -29,6 +32,7 @@ impl Editor {
         Self {
             draft: study.clone(),
             page: Page::Table,
+            limits: limits::Limits::new(study),
             check: None,
             preview: None,
             error: None,
@@ -63,11 +67,15 @@ impl Editor {
         let form = left.shrink(19.);
         heading(ui, form.left_top() + vec2(0., 15.), "Edit setup", 22., TEXT);
         let r = form.with_min_y(form.top() + 54.);
-        for (i, (page, name)) in [(Page::Table, "Players"), (Page::Bets, "Bet sizes")]
-            .into_iter()
-            .enumerate()
+        for (i, (page, name)) in [
+            (Page::Table, "Players"),
+            (Page::Bets, "Bet sizes"),
+            (Page::Limits, "Solver"),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let b = rect(form.right() - 229. + i as f32 * 117., form.top(), 112., 34.);
+            let b = rect(form.right() - 346. + i as f32 * 117., form.top(), 112., 34.);
             let nav = hit(ui, b, ("three-way edit", name));
             let color = nav_tab(ui, &nav, name, page == self.page);
             ui.painter()
@@ -80,6 +88,7 @@ impl Editor {
         let changed = match self.page {
             Page::Table => table(ui, r, &mut self.draft),
             Page::Bets => bets::show(ui, r, &mut self.draft),
+            Page::Limits => self.limits.show(ui, r, &mut self.draft),
         };
         if changed {
             self.clear();
@@ -129,7 +138,11 @@ impl Editor {
             }
         } else if button(ui, go, "Check setup", Some(MINT)) {
             self.clear();
-            match preview::start(ui, self.draft.clone()) {
+            match self
+                .limits
+                .apply(&self.draft)
+                .and_then(|s| preview::start(ui, s))
+            {
                 Ok(job) => self.check = Some(job),
                 Err(e) => self.error = Some(e),
             }

@@ -1,4 +1,20 @@
 use super::*;
+use wsolver::postflop::update::METHODS;
+
+fn count(n: impl std::fmt::Display, noun: &str) -> String {
+    let n = n.to_string();
+    format!("{n} {noun}{}", if n == "1" { "" } else { "s" })
+}
+
+fn goal(value: f64) -> String {
+    if value == 0. {
+        "No gain target".into()
+    } else if !(0.0001..100000.).contains(&value) {
+        format!("{value:.2e}% goal")
+    } else {
+        format!("{value}% goal")
+    }
+}
 
 pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
     let x = r.left();
@@ -48,17 +64,30 @@ pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
     let nr = rect(x, top + 3. * h + 9., r.width(), 68.);
     paragraph(ui, nr, info, MUTED);
     readout(ui, nr, "sizing help", || info.into());
+    let method = METHODS.iter().find(|m| m.2 == s.method).unwrap().1;
     let controls = format!(
-        "PDCFR+   ·   {} rounds   ·   {}% goal   ·   No rake",
-        s.rounds, s.target_pct
+        "{method}   ·   {}   ·   {}   ·   No rake",
+        count(s.rounds, "round"),
+        goal(s.target_pct)
+    );
+    let clock = s.time_ms.map_or_else(
+        || "No time limit".to_owned(),
+        |ms| format!("{} s soft limit", ms as f64 / 1000.),
+    );
+    let budget = format!(
+        "{clock}   ·   Up to {}   ·   {} MiB",
+        count(s.workers, "worker"),
+        s.memory_mib
     );
     let end = r.with_min_y(r.bottom() - 72.);
     if let Some(e) = error {
         paragraph(ui, end, e, CORAL);
         readout(ui, end, "error", || e.to_owned());
     } else {
-        heading(ui, end.left_center(), &controls, 15., BLUE);
-        readout(ui, end, "controls", || controls.clone());
+        let line = |dy| rect(x, end.top() + dy, r.width(), 24.);
+        crate::desktop::deal::fit(ui, line(10.), &controls, 15., BLUE);
+        crate::desktop::deal::fit(ui, line(36.), &budget, 14., MUTED);
+        readout(ui, end, "controls", || format!("{controls}. {budget}"));
     }
 }
 
@@ -101,8 +130,10 @@ pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) {
     right(ui, pos2(r.right(), y + 16.), &value, 20., TEXT);
     let meta = if s.last.round == s.kept.round {
         format!(
-            "Goal   {}% of pot   ·   Kept round {} of {}",
-            study.target_pct, s.kept.round, study.rounds
+            "{}   ·   Kept round {} of {}",
+            goal(study.target_pct),
+            s.kept.round,
+            study.rounds
         )
     } else {
         format!(
@@ -110,7 +141,7 @@ pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) {
             s.kept.round, s.last.round, s.last.worst_pct
         )
     };
-    label(ui, pos2(x, y + 55.), &meta, 15., MUTED);
+    crate::desktop::deal::fit(ui, rect(x, y + 43., r.width(), 24.), &meta, 15., MUTED);
     readout(ui, r.with_max_y(y + 77.), "kept", || {
         format!("{status}. {value} of pot. {meta}")
     });
@@ -141,11 +172,10 @@ pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) {
     paragraph(ui, a, info, MUTED);
     readout(ui, a, "meaning", || info.into());
     let detail = format!(
-        "{} checks   ·   {:.2} s training   ·   {} worker{}",
-        s.checks,
+        "{}   ·   {:.2} s training   ·   {}",
+        count(s.checks, "check"),
         s.last.elapsed.as_secs_f64(),
-        s.workers,
-        if s.workers == 1 { "" } else { "s" }
+        count(s.workers, "worker")
     );
     label(ui, pos2(x, r.bottom() - 17.), &detail, 14., MUTED);
     readout(ui, r.with_min_y(r.bottom() - 35.), "timing", || {
