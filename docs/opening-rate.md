@@ -42,6 +42,10 @@ to compare those rules. The Terminal example fixes one exact pair of
 queens and asks for a smaller gap. All six queen pairs in the lesson
 face the same choices here.
 
+Try **Why mix?** to exchange a bet between kings and threes and see
+the two prices. [Compare Standard and Mirror](opening-mirror.md) to see
+how accurately each method estimates this game's value.
+
 ## Find the bets on a flop
 
 Try **Bluff with ace-high** in the same group of lessons. Open
@@ -111,6 +115,9 @@ Farina, Kroer and Sandholm.
 At the opening decision, the board and two weighted ranges fix the
 relative mass of each legal deal. Later, changing play can change who
 reaches a decision. That is why this particular rule starts at the root.
+
+The following steps describe Standard. [Mirror](opening-mirror.md#what-changes-inside-the-solver)
+uses a different update for the first decision.
 
 1. [Project the opening strategy](../src/postflop/frequency.rs) onto the
    requested rate while keeping every hand's probabilities nonnegative
