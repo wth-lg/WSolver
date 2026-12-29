@@ -1,0 +1,20 @@
+{
+  "board": "Qs 9s 4s",
+  "oop_range": "AKs,JJ,87s",
+  "ip_range": "AQs,TT,KTs,76s",
+  "pot": 10,
+  "stack": 50,
+  "flop": { "bet": [50], "allin": false },
+  "turn": { "bet": [50], "allin": false },
+  "river": { "bet": [50], "allin": false },
+  "raise_cap": 0,
+  "allin_threshold": 0.95,
+  "threads": 4,
+  "max_iterations": 500,
+  "target_exploitability": 0.1,
+  "isomorphism": true,
+  "lines": [[], ["bet:5"]],
+  "locks": [
+    { "line": [], "hands": "AcKc", "strategy": { "bet:5": 1 } }
+  ]
+}
