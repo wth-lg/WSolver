@@ -7,7 +7,8 @@ pub mod strategy;
 
 use chop_solver::{
     cards::{Card, rank, suit},
-    range::{Combo, parse_range},
+    equity::COMBOS,
+    range::parse_range,
 };
 use std::{
     collections::BTreeMap,
@@ -160,7 +161,29 @@ fn permute(c: Card, p: &[u8; 4]) -> Card {
     rank(c) * 4 + p[suit(c) as usize]
 }
 
-fn symmetries(ranges: &[Vec<Combo>; 2]) -> Vec<[u8; 4]> {
+struct Hand {
+    cards: [Card; 2],
+    mask: u64,
+    weight: f64,
+}
+
+impl Hand {
+    // The parser and the built-in charts both supply distinct physical
+    // hands. Keep even the smallest positive f32 weight in the counter.
+    fn new(cards: [Card; 2], weight: f64) -> Result<Self, String> {
+        if !(f64::from(f32::from_bits(1))..=1.).contains(&weight) {
+            return Err("Hand weight outside the supported counting range.".into());
+        }
+        let [a, b] = cards;
+        Ok(Self {
+            cards,
+            weight,
+            mask: (1u64 << a) | (1u64 << b),
+        })
+    }
+}
+
+fn symmetries(ranges: &[Vec<Hand>; 2]) -> Vec<[u8; 4]> {
     let mut permutations = Vec::new();
     for code in 0..256 {
         let p: [u8; 4] = std::array::from_fn(|i| ((code >> (2 * i)) & 3) as u8);
@@ -169,7 +192,7 @@ fn symmetries(ranges: &[Vec<Combo>; 2]) -> Vec<[u8; 4]> {
         }
     }
     for range in ranges {
-        let mut weights = [[0_f32; 52]; 52];
+        let mut weights = [[0_f64; 52]; 52];
         for hand in range {
             let [a, b] = hand.cards.map(usize::from);
             weights[a][b] = hand.weight;
@@ -207,9 +230,29 @@ pub fn calculate(
         if hands.is_empty() {
             return Err(format!("Seat {seat}: no positive-weight hands."));
         }
-        Ok(hands)
+        hands
+            .into_iter()
+            .map(|h| Hand::new(h.cards, f64::from(h.weight)))
+            .collect::<Result<Vec<_>, String>>()
     };
-    let hands = [parse(1, ranges[0])?, parse(2, ranges[1])?];
+    catalog(
+        [parse(1, ranges[0])?, parse(2, ranges[1])?],
+        threads,
+        cancel,
+    )
+}
+
+fn catalog(
+    hands: [Vec<Hand>; 2],
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<Catalog>, String> {
+    if hands
+        .iter()
+        .any(|seat| seat.is_empty() || seat.len() > COMBOS)
+    {
+        return Err("Each seat needs 1 to 1326 weighted hands.".into());
+    }
     let mut cards = Vec::with_capacity(count::FLOPS);
     for c in 2..52 {
         for b in 1..c {

@@ -1,10 +1,12 @@
-use chop_solver::{cards::Card, range::Combo};
+use super::Hand;
+use chop_solver::cards::Card;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) const FLOPS: usize = 22_100;
 
-// A positive f32 weight product is exactly representable in f64, with
+// Count each f64 product exactly after multiplication. The two hand
+// weights lie in [2^-149,1], so even the smallest product is normal, with
 // exponent -298..=0. Bucket 52 adjacent exponents together. In each bucket
 // the 53-bit significand shifts at most 51 bits. Even four copies of every
 // legal deal fit in u128 (104 + 21 + 2 bits). Subtract blockers BEFORE
@@ -25,8 +27,8 @@ fn index(a: usize, b: usize, c: usize) -> usize {
 }
 
 impl Tally {
-    fn record(&mut self, left: &Combo, right: &Combo) {
-        let bits = (f64::from(left.weight) * f64::from(right.weight)).to_bits();
+    fn record(&mut self, left: &Hand, right: &Hand) {
+        let bits = (left.weight * right.weight).to_bits();
         let exponent = (bits >> 52) as usize - (1023 - 298);
         let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
         let units = u128::from(mantissa) << (exponent % 52);
@@ -68,7 +70,7 @@ pub(super) struct Counts {
 }
 
 pub(super) fn count(
-    hands: &[Vec<Combo>; 2],
+    hands: &[Vec<Hand>; 2],
     boards: &[[Card; 3]],
     threads: usize,
     cancel: &AtomicBool,
@@ -85,7 +87,7 @@ pub(super) fn count(
                         return None;
                     }
                     for b in right {
-                        if !a.overlaps(b) {
+                        if a.mask & b.mask == 0 {
                             tally.record(a, b);
                         }
                     }
