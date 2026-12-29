@@ -2606,8 +2606,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.47 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.48 elsewhere and use the original app to
+resume 0.48 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.49 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2996,6 +2996,92 @@ This preset allows one raise on the turn and none on the river.
 Choose **Bet 100 → Raise to 400**. Calling adds 300 chips, making a
 900-chip pot with 50 behind per player. Our run ended at 160 rounds
 with a **1.1423%** gap, above the 0.1% goal. Treat the mix as provisional.
+
+### Compare Omaha opening bets
+
+How much can you earn by offering a bigger bet to your whole range?
+Press **Command-K**, type `omaha sizes`, then press **Return** to open **Compare Omaha sizes**. On a fresh
+start this opens the example below. If you already have an editor open,
+the shortcut keeps that game. To try your own game, choose **Tools →
+Omaha → Explore streets → Edit game → Compare bets**.
+
+#### Try the river with three kings
+
+The pot is 100 chips, both players have 150 left and the board is
+K♣ T♦ 7♥ 4♠ 2♣. The first player (OOP) holds K♥ K♠ 9♥ 8♦ or
+Q♣ J♠ 9♠ 8♣ equally often. The other player (IP) has Q♥ Q♦ J♥ 3♠
+and checks behind. Neither player can raise.
+
+1. Leave **OOP acts first** selected. Choose **Run comparison**. Every row
+   allows checking. Each bet gets a separate game with only that opening
+   size. The current game offers half the pot.
+2. Read **EV** in chips across all hands from the start of the game.
+   Select a row to see how far ahead or behind it could be. On this
+   example **Bet 100** leads. Its gain over **Bet 50** lies between
+   **+8.33 and +8.36 chips** at the displayed precision.
+3. Choose **How to read this → Why bluff?** Switch between **Bet 50**
+   and **Bet 100** to see the price the queens get. This lesson always
+   uses the example river, even if you edited the game.
+4. Choose **Back to bets**. Select **Bet 100 → Solve & explore** to train
+   that game again. Choose **Practice this decision**. With three kings,
+   press **2** to bet 100. Look at the return for these exact cards.
+   Try the missed draw too. It can earn the same on average either way.
+
+| Choice | OOP chips across both hands | Why |
+| --- | ---: | --- |
+| Check only | 50.000 | The kings win 100 and the missed draw earns zero. |
+| Bet 25 | 60.000 | Queens can call often at this price. |
+| Bet 50 | 66.667 | Queens call about two times in three. |
+| Bet 75 | 71.429 | The kings earn more each time queens call. |
+| Bet 100 | 75.000 | Queens call half the time. The kings earn 150 on average. |
+
+The missed draw risks 100 to win 100 on a pot bet. It breaks even if
+queens fold half the time. Queens pay 100 for a final pot of 300, so
+they need one win in three. Bet all the kings and half the missed draws.
+That makes one in three bets a bluff and **75%** of all hands a bet.
+For half pot, queens pay 50 for a final pot of 200. One win in four is
+enough. Bet all the kings and only a third of the draws. The kings earn
+about 133.33 and the missed draw earns zero. Give each hand half the
+weight to get 66.67 chips.
+
+#### What to keep from the comparison
+
+- Choose **Test sizes** to try up to eight whole percentages from 1 to
+  100. Separate them with spaces or commas. Choose **Use defaults**
+  to go back to 25, 50, 75 and 100. **Apply sizes** previews the
+  choices. The current bet and check-only game stay in the list.
+  Fractional chips round down. Bets that reach the same chip amount,
+  including bets capped by the stack, share a row. A bet below the legal
+  minimum may disappear. Read the chip labels before starting.
+- **IP after a check** changes what the second player can do when checked
+  to. The bet rate counts only hands that get that chance. EV includes
+  lines where the first player bets too. In the example the estimates
+  overlap for IP. This can happen even when all rows meet the goal.
+- Use **↑** and **↓** or select a row. **Home** and **End** jump to the
+  first or last choice. On a short screen use **Next** and **Previous**
+  or **Page Down** and **Page Up**. **Use in editor** changes one opening
+  size for one player on the starting street. Both players can adapt
+  their strategies. Later sizes, raises and other settings stay put.
+  **Back to editor** leaves the comparison without applying a row.
+
+For each game, the tested player's best reply gives the high estimate.
+Subtract the opponent's best reply from the starting pot for the low
+estimate. This works because the two chip returns sum to the pot. To
+estimate a gain, subtract the current high from the new low and the
+current low from the new high. The app allows for rounding. These limits
+measure uncertainty from the remaining gap in these games. They say
+nothing about hands or bets outside the model.
+
+A lead requires every game to finish as fixed or meet its goal, and one
+low estimate to exceed every competing high. Look at **Gap / pot** before comparing close values.
+A missed goal or missing
+game prevents a recommendation. The example uses Stock with alternating
+updates, two workers, 4,096 rounds at most and a 0.01% pot goal. The
+comparison shares one deal plan, trains one game at a time and has a
+60-second soft limit for the series after preparing deals. The usual
+per-game limits still apply. This tool covers heads-up four-card Omaha
+high without fees. It tests one opening at a time on the starting street.
+It does not choose a menu of bets on every later card.
 
 ### Save an Omaha setup
 
