@@ -107,11 +107,15 @@ pub(super) fn legend(ui: &Ui, r: Rect, node: &Decision) -> f32 {
     y - 3.
 }
 
+fn near_zero(ev: f32) -> bool {
+    ev != 0. && f64::from(ev).abs() < 0.000005
+}
+
 fn signed(ev: f32) -> String {
     if ev == 0. {
         "0.000".into()
-    } else if ev.abs() < 0.000005 {
-        format!("{ev:+.1e}")
+    } else if near_zero(ev) {
+        "≈ 0".into()
     } else if ev.abs() < 0.0005 {
         format!("{ev:+.5}")
     } else {
@@ -231,6 +235,11 @@ pub(super) fn hand_table(ui: &mut Ui, r: Rect, node: &Decision, hand: &Hand) -> 
             text.push_str(&format!(
                 ". Hand mix {share}. EV {value} big blinds for these cards from the street start."
             ));
+            if near_zero(ev) {
+                text.push_str(&format!(
+                    " Less than 0.000005 bb from zero. Solver value {ev:+.8e} bb. This value alone cannot tell you which move is better."
+                ));
+            }
             let sense = if scroll {
                 Sense::focusable_noninteractive()
             } else {
