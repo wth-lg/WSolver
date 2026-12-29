@@ -3,9 +3,10 @@
 //! offsets and strides. Every decision keeps the full starting hand widths.
 //!
 //! Only use [Mode::Suits] if the rules, initial state, policies, reaches and
-//! any external locks respect the same suit maps. The index verifies the board
-//! and weighted ranges only. Update each representative once, then map values
-//! back for every member before summing. Keep the original chance denominators.
+//! any external locks respect the same suit maps. The index checks the board,
+//! weighted ranges and the starting-street locks in the layout. Update each
+//! representative once, then map values back for every member before summing.
+//! Keep the original chance denominators.
 
 use super::{Layout, NodeKind};
 use crate::equity::symmetry::{Orbit, Permutation, Street, Symmetry};
@@ -16,7 +17,7 @@ use std::ops::Range;
 pub enum Mode {
     /// Independent cells for each ordered public history.
     Physical,
-    /// Share only under exact symmetries of the entire history and both ranges.
+    /// Share only under exact symmetries of the history, both ranges and locks.
     Suits,
 }
 
@@ -44,7 +45,12 @@ impl Plan {
     pub fn new(layout: &Layout, mode: Mode) -> Result<Self, &'static str> {
         let board = layout.board();
         let suits = if mode == Mode::Suits && board.len() < 5 {
-            let s = Symmetry::new(board, layout.ranges())?;
+            let s = Symmetry::preserving(board, layout.ranges(), |p| {
+                layout
+                    .locks
+                    .iter()
+                    .all(|fixed| fixed.preserved_by(layout.nodes(), p))
+            })?;
             (s.permutations().len() > 1).then(|| Box::new(s))
         } else {
             None
