@@ -1,6 +1,8 @@
 mod continuation;
 mod estimate;
 mod forced;
+mod frequency;
+pub use frequency::FrequencyReport;
 pub mod inspect;
 pub mod prizes;
 mod report;
@@ -128,6 +130,7 @@ pub struct Trainer {
     paired: bool,
     // Enabled only by consuming, unraked one-shot entry points.
     guarded: bool,
+    frequency: Option<Box<frequency::Constraint>>,
     root_policy: Vec<f32>,
     estimated_bytes: usize,
     limit_bytes: usize,
@@ -524,6 +527,7 @@ impl Trainer {
             chance_sums: vec![0.; lanes * size.chance_sums],
             paired,
             guarded: false,
+            frequency: None,
             root_policy: vec![0.; size.root],
         };
         trainer.clock.check(cancel)?;
@@ -766,6 +770,9 @@ impl Trainer {
         update::policy(width, &self.sums[..count], &mut self.root_policy);
         if let Some(lock) = Fixed::at(&self.layout.locks, 0) {
             lock.apply(&mut self.root_policy, &self.initial[0], false)?;
+        }
+        if let Some(target) = &self.frequency {
+            target.rule.project(&mut self.root_policy)?;
         }
         if let Some(staging) = reports {
             staging.commit();

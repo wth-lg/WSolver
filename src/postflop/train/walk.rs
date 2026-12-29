@@ -170,6 +170,7 @@ struct Walk<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const P
     cancel: &'a AtomicBool,
     visits: usize,
     capture: Option<Capture<'a>>,
+    frequency: Option<&'a mut super::frequency::Constraint>,
 }
 
 pub(super) struct PassResult {
@@ -229,6 +230,7 @@ impl Trainer {
             clock: &self.clock,
             cancel,
             visits: 0,
+            frequency: self.frequency.as_deref_mut(),
             capture: match (reports, pass) {
                 (Some(Output::Street(reports)), Pass::Profile) => {
                     Some(Capture::Street(report::Capture {
@@ -459,6 +461,8 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                 } else {
                     None
                 };
+                // Only the root can consume the range-wide constraint.
+                let mut target = if id == 0 { self.frequency.take() } else { None };
                 let own = cells.take(*own_cells);
                 let source = match self.pass {
                     Pass::Train(_) => &*own.regret,
@@ -469,7 +473,18 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                 if *player != hero {
                     // The opponent's probability enters terminal values through
                     // reach. Sum the children without weighting a second time.
-                    update::policy_reach(source, reach[*player], policy);
+                    if let Some(t) = target {
+                        let parent = reach[*player];
+                        update::policy(parent.len(), source, policy);
+                        t.rule.project(policy)?;
+                        for column in policy.chunks_exact_mut(parent.len()) {
+                            for (p, r) in column.iter_mut().zip(parent) {
+                                *p *= r;
+                            }
+                        }
+                    } else {
+                        update::policy_reach(source, reach[*player], policy);
+                    }
                     if let Some(lock) = fixed {
                         lock.apply(policy, reach[*player], true)?;
                     }
@@ -497,6 +512,10 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
 
                 let n = reach[hero].len();
                 update::policy(n, source, policy);
+                if let Some(t) = &mut target {
+                    t.raw.copy_from_slice(policy);
+                    t.rule.project(policy)?;
+                }
                 if let Some(lock) = fixed {
                     lock.apply(policy, reach[hero], false)?;
                 }
@@ -570,6 +589,51 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                 } else {
                     (self.pass, values, out)
                 };
+                if let Some(t) = target {
+                    match backup {
+                        Pass::Best => {
+                            // A profitable deviation on one row may require a
+                            // sacrifice elsewhere. Only the total is nonnegative.
+                            t.rule.best_response(values, out)?;
+                            let mut local = 0.;
+                            for (p, q) in policy.chunks_exact(n).zip(values.chunks_exact(n)) {
+                                for i in 0..n {
+                                    local += f64::from(reach[hero][i])
+                                        * f64::from(p[i])
+                                        * (f64::from(out[i]) - f64::from(q[i]));
+                                }
+                            }
+                            return Ok(gain + local.max(0.));
+                        }
+                        Pass::Train(_) | Pass::Predict(_) => {
+                            t.adjust(policy, values, reach[hero])?;
+                            // Keep the kernel's discount but accumulate the
+                            // projected policy instead of the recommendation.
+                            row.fill(0.);
+                            match backup {
+                                Pass::Train(d) => {
+                                    d.update(own.regret, own.sum, row, &t.raw, values, out)
+                                }
+                                Pass::Predict(d) => d.update(
+                                    [own.regret, own.prediction.unwrap(), own.sum],
+                                    row,
+                                    &t.raw,
+                                    values,
+                                    out,
+                                ),
+                                _ => unreachable!(),
+                            }
+                            for (s, p) in own.sum.chunks_exact_mut(n).zip(policy.chunks_exact(n)) {
+                                for i in 0..n {
+                                    s[i] += reach[hero][i] * p[i];
+                                }
+                            }
+                            return Ok(gain);
+                        }
+                        Pass::Profile => {}
+                        Pass::Wop(_) => unreachable!("one-shot method required"),
+                    }
+                }
                 match backup {
                     Pass::Train(d) => {
                         d.update(own.regret, own.sum, reach[hero], policy, values, out)
@@ -655,6 +719,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
             threads: 1,
             visits: 0,
             capture: None,
+            frequency: None,
             ..*self
         }
     }
