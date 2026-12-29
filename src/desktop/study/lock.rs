@@ -1,5 +1,6 @@
 //! A disposable experiment. Only a cloned spot ever receives a lock.
 mod compare;
+mod memory;
 mod play;
 mod presets;
 mod preview;
@@ -20,6 +21,7 @@ type Job = Receiver<Result<Phase, String>>;
 enum Task {
     Solve(Vec<(Lock, Scope)>),
     Preview(preview::Request),
+    Estimate(Vec<Lock>),
 }
 
 #[derive(Default)]
@@ -41,6 +43,8 @@ enum Phase {
     Draft,
     Running(Arc<AtomicBool>),
     Previewing(Arc<AtomicBool>),
+    Measuring(Arc<AtomicBool>),
+    Estimate(Box<wsolver::postflop::CompactEstimate>),
     Preview(Box<preview::Impact>),
     Cancelled,
     Failed(String),
@@ -51,7 +55,7 @@ enum Phase {
 // receiver until the worker returns, so the next run cannot overlap it.
 impl Drop for Phase {
     fn drop(&mut self) {
-        if let Self::Running(cancel) | Self::Previewing(cancel) = self {
+        if let Self::Running(cancel) | Self::Previewing(cancel) | Self::Measuring(cancel) = self {
             cancel.store(true, Ordering::Relaxed);
         }
     }
@@ -145,7 +149,9 @@ impl Session {
             return Some((false, "Wait for the previous What if? job to finish."));
         }
         preview_limit(&self.study, &self.experiment.pinned)?;
-        let hint = if self.study.board.len() != 5 {
+        let hint = if memory::available(&self.study) {
+            "Check memory and solve again with selected hands fixed."
+        } else if self.study.board.len() != 5 {
             "Set a lock here. Preview mix needs a river Study."
         } else {
             "Review locks here. Preview mix needs a draft without pins or locks."
@@ -170,7 +176,10 @@ impl Lab {
         };
         self.job = None;
         if let Some(editor) = &mut self.editor
-            && matches!(editor.phase, Phase::Running(_) | Phase::Previewing(_))
+            && matches!(
+                editor.phase,
+                Phase::Running(_) | Phase::Previewing(_) | Phase::Measuring(_)
+            )
         {
             editor.phase = result.unwrap_or_else(Phase::Failed);
         }
@@ -208,6 +217,10 @@ impl Lab {
             .editor
             .as_ref()
             .is_some_and(|e| matches!(e.phase, Phase::Previewing(_)));
+        let was_measuring = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| matches!(e.phase, Phase::Measuring(_)));
         self.poll();
         let Some(editor) = &mut self.editor else {
             return;
@@ -285,9 +298,7 @@ impl Lab {
                 );
                 let busy = self.job.is_some() || worker_busy(ui);
                 let run = if editor.listing {
-                    editor
-                        .list(ui, left, study, &mut self.pinned, busy)
-                        .map(Task::Solve)
+                    editor.list(ui, left, study, &mut self.pinned, busy)
                 } else {
                     editor.rule(ui, left, study, &mut self.pinned, busy)
                 };
@@ -300,14 +311,18 @@ impl Lab {
                         Err(e) => editor.phase = Phase::Failed(e.to_string()),
                     }
                 }
-                let measuring = matches!(editor.phase, Phase::Previewing(_));
+                let previewing = matches!(editor.phase, Phase::Previewing(_));
+                let measuring = matches!(editor.phase, Phase::Measuring(_));
                 if (measuring
+                    || previewing
                     || matches!(editor.phase, Phase::Running(_))
                         && matches!(study.solved.method(), Method::Compact(_)))
                     && button(
                         ui,
                         rect(left.right() + 277., left.top(), 126., 34.),
                         if measuring {
+                            "Cancel check"
+                        } else if previewing {
                             "Cancel preview"
                         } else {
                             "Cancel solve"
@@ -318,7 +333,23 @@ impl Lab {
                     editor.phase = Phase::Cancelled;
                 }
                 let right = area.with_min_x(left.right() + 20.).with_min_y(left.top());
-                if let Phase::Preview(impact) = &mut editor.phase {
+                if let Phase::Estimate(estimate) = &editor.phase {
+                    if was_measuring
+                        && ui.memory(|m| {
+                            m.focused().is_none_or(|id| {
+                                id == ui.make_persistent_id("Check memory")
+                                    || id == ui.make_persistent_id("Cancel check")
+                            })
+                        })
+                    {
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to hands")));
+                    }
+                    if memory::show(ui, right, study, estimate, scale) {
+                        editor.phase = Phase::Draft;
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Check memory")));
+                        ui.ctx().request_discard("Return from memory check");
+                    }
+                } else if let Phase::Preview(impact) = &mut editor.phase {
                     if was_previewing
                         && ui.memory(|m| {
                             m.focused().is_none_or(|id| {
@@ -467,6 +498,7 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
     let phase = match &task {
         Task::Solve(_) => Phase::Running(cancel),
         Task::Preview(_) => Phase::Previewing(cancel),
+        Task::Estimate(_) => Phase::Measuring(cancel),
     };
     let (tx, rx) = mpsc::channel();
     let worker = Arc::new(());
@@ -475,6 +507,8 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
 
     std::thread::Builder::new().spawn(move || {
         let answer = match task {
+            Task::Estimate(locks) => memory::check(&solved, locks, &stop)
+                .map_err(|e| format!("Memory check unavailable · {e}")),
             Task::Preview(request) => request
                 .evaluate(&solved, &stop)
                 .map(|impact| Phase::Preview(Box::new(impact)))
@@ -517,6 +551,7 @@ fn solve(spot: wsolver::Spot, method: Method, stop: &AtomicBool) -> Result<Solve
 
 impl Editor {
     fn tabs(&mut self, ui: &Ui, min: Pos2, count: usize) {
+        let previous = self.listing;
         let scale = self.scale();
         if control(
             ui,
@@ -538,6 +573,11 @@ impl Editor {
             if matches!(self.phase, Phase::Previewing(_) | Phase::Preview(_)) {
                 self.phase = Phase::Draft;
             }
+        }
+        if previous != self.listing
+            && matches!(self.phase, Phase::Measuring(_) | Phase::Estimate(_))
+        {
+            self.phase = Phase::Draft;
         }
         if toggle(
             ui,
@@ -838,7 +878,28 @@ impl Editor {
         }
         let preview = rect(x, status_y + 25., width, 42.);
         let run = rect(x, status_y + 78., width, 36.);
-        if let Some(reason) = preview_limit(study, pinned) {
+        let mut check = false;
+        if memory::available(study) {
+            if !pinned.is_empty() {
+                note(
+                    ui,
+                    preview,
+                    "Check memory in Pinned rules.",
+                    14. * scale,
+                    MUTED,
+                );
+            } else if valid {
+                check = memory::offer(ui, preview, &self.phase, busy, scale);
+            } else {
+                note(
+                    ui,
+                    preview,
+                    "Set a total of 100% to check memory.",
+                    14. * scale,
+                    MUTED,
+                );
+            }
+        } else if let Some(reason) = preview_limit(study, pinned) {
             note(ui, preview, reason, 14. * scale, GOLD);
         } else if matches!(self.phase, Phase::Preview(_)) {
             if control(ui, preview, "Reset mix", None, scale) {
@@ -917,7 +978,7 @@ impl Editor {
                 MUTED,
             );
         }
-        if pin || solve {
+        if pin || solve || check {
             match Rule::new(study, self, mix, pinned) {
                 Ok(rule) if pin => {
                     self.opened = None;
@@ -926,6 +987,7 @@ impl Editor {
                     self.phase = Phase::Draft;
                     ui.ctx().request_discard("Show pinned rules");
                 }
+                Ok(rule) if check => return Some(Task::Estimate(vec![rule.lock(study)])),
                 Ok(rule) => return Some(Task::Solve(vec![(rule.lock(study), rule.scope)])),
                 Err(e) => self.phase = Phase::Failed(e),
             }
@@ -938,6 +1000,7 @@ impl Editor {
             let caption = match self.phase {
                 Phase::Running(_) => "Solving…",
                 Phase::Previewing(_) => "Previewing…",
+                Phase::Measuring(_) => "Checking memory…",
                 _ => "Finishing prior run…",
             };
             outline(ui, run, 8, LINE);

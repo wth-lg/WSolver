@@ -292,7 +292,10 @@ impl Selection {
         status(ui, bottom, "Original", original);
         let second = bottom + vec2(0., 27.);
         match phase {
-            Phase::Preview(_) => return,
+            Phase::Preview(_) | Phase::Estimate(_) => return,
+            Phase::Measuring(_) => {
+                label(ui, second, "Checking memory for the new solve…", 14., MINT)
+            }
             Phase::Previewing(_) => label(
                 ui,
                 second,

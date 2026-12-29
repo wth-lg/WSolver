@@ -178,7 +178,7 @@ impl Editor {
         study: &Study,
         pinned: &mut Vec<Rule>,
         busy: bool,
-    ) -> Option<Vec<(Lock, Scope)>> {
+    ) -> Option<Task> {
         ui.painter().rect_filled(r, 12, WELL);
         let x = r.left() + 16.;
         let y = r.top();
@@ -186,7 +186,13 @@ impl Editor {
         let scale = self.scale();
         heading(ui, pos2(x, y + 28.), "Pinned rules", 18. * scale, TEXT);
         let river = study.board.len() == 5;
-        let start = y + if river { 106. } else { 60. };
+        let estimate = !pinned.is_empty() && memory::available(study);
+        let start = y + if river || estimate { 106. } else { 60. };
+        if estimate && memory::offer(ui, rect(x, y + 56., width, 36.), &self.phase, busy, scale) {
+            return Some(Task::Estimate(
+                pinned.iter().map(|rule| rule.lock(study)).collect(),
+            ));
+        }
         if river && !busy {
             let label = if pinned.is_empty() {
                 "Open rules"
@@ -274,10 +280,12 @@ impl Editor {
         };
         self.solve_button(ui, rect(x, r.bottom() - 60., width, 44.), busy, &title)
             .then(|| {
-                pinned
-                    .iter()
-                    .map(|rule| (rule.lock(study), rule.scope))
-                    .collect()
+                Task::Solve(
+                    pinned
+                        .iter()
+                        .map(|rule| (rule.lock(study), rule.scope))
+                        .collect(),
+                )
             })
     }
 }
