@@ -13,6 +13,12 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
         state.edit(ui, r);
         return;
     }
+    if let Some(state) = state.as_deref_mut()
+        && state.session.is_some()
+    {
+        state.play(ui, r);
+        return;
+    }
     let p = r.min;
     let at = |x, y| p + vec2(x, y);
     let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
@@ -152,10 +158,12 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
     }
     let info = state.filters.label();
     state.filters.control(ui, area(754., 207., 136., 34.));
-    label(ui, at(0., 224.), &info, 16., TEXT);
-    readout(ui, area(0., 204., 596., 40.), "cash filter", || {
-        info.clone()
-    });
+    let caption = area(0., 204., 444., 40.);
+    super::deal::fit(ui, caption, &info, 16., TEXT);
+    readout(ui, caption, "cash filter", || info.clone());
+    if count > 0 && state.offer(ui, area(455., 207., 141., 34.)) {
+        return;
+    }
     if report.rows.is_empty() {
         let message = if state.filters.scope.chance == 0. {
             "No possible flops match these filters."
