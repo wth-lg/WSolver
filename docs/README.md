@@ -6,7 +6,7 @@ shows how much a strategy depends on the hands and actions you give the solver.
 
 The original engine comparison and [Mac experiment](mac-experiment.md)
 are historical. They used the CLI at `0.1.0-alpha.1` (commit `25de672`).
-The workflow table below covers 0.53.0. Start with the
+The workflow table below covers 0.54.0. Start with the
 [Mac quick start](../README.md#mac-quick-start) or [local tools](local-tools.md).
 To compare the same decision on different boards, try [cash flop reports](cash-reports.md).
 To play first, try [five quick hands](local-tools.md#five-quick-hands). Compare each
@@ -15,6 +15,9 @@ flops, [practice either seat](local-tools.md#practice-cash-decisions)
 and retry exact hands without changing your initial score.
 [Compare all nine Study methods](local-tools.md#compare-all-nine) in the app or see
 [Stock and DCFR+ on Ready cash](cash-methods.md).
+[Compare the same Omaha hand across nine methods](local-tools.md#compare-omaha-training-methods)
+and see [which won on ten games](omaha-methods.md). The exact Omaha
+trainer reuses its action-value storage for forecasts.
 When reading a long trial, check whether the selected point met the goal.
 See [how we measured the latest change to the heads-up solver](speed.md#one-pass-for-two-or-three-choices) for both faster and slower examples.
 
@@ -164,7 +167,7 @@ Compact’s default.
 The [Compact solver in Study](local-tools.md#choose-a-study-solver) offers
 six standard methods (Stock, HS-15, HS-30, CFR+, DCFR+ and reference DCFR)
 and three local predictors (PCFR+, PDCFR+ and Half). The HS schedules
-depend on the planned round limit. Predictors use 50% more memory for
+depend on the planned round limit. Compact predictors use 50% more memory for
 learned tables at the same layout. [Solver lab](local-tools.md#compare-training-methods)
 runs two methods on the same game. [Inspect chart](local-tools.md#inspect-a-gap-checkpoint)
 shows the measured gap and both players’ EVs at a selected check.
@@ -219,7 +222,7 @@ keeps one live Stock run on this Mac for the same app build.
 full grid of 49 turns or 48 rivers. River comparisons keep the turn fixed.
 Each hand counts in proportion to how often it reaches the decision.
 
-| Study task | GTO Wizard documents | WSolver 0.53.0 |
+| Study task | GTO Wizard documents | WSolver 0.54.0 |
 | --- | --- | --- |
 | Inspect a hand | [Single Size Solutions](https://blog.gtowizard.com/single-size-solutions-are-live-new-pricing-50x-more-solutions/) and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | [Ready cash](local-tools.md#ready-cash) opens 12 heads-up studies at 20 bb and [six flops at 100 bb](local-tools.md#six-handed-starts) from Home or Library. [Study another flop](local-tools.md#study-another-flop) uses the 20 bb chart or 100 bb assumed ranges. [Deal a matching flop](cash-reports.md#deal-a-matching-flop) can start a fresh solve at the selected decision. [Matchups](local-tools.md#choose-a-cash-matchup) opens editable cash examples with preset ranges. [Find](local-tools.md#find-a-task) searches tasks. [Tree](local-tools.md#walk-the-betting-tree) shows how often a line occurs. [Copy ranges](local-tools.md#copy-ranges) exports one seat’s exact hands and weights at a time. Switch between [Table and Grid](local-tools.md#switch-between-table-and-grid), [choose exact suits](local-tools.md#choose-a-hand-and-read-the-gap), inspect [hand groups](local-tools.md#compare-hand-groups), compare actions on the [EV map](local-tools.md#read-the-ev-map), [compare two hands](local-tools.md#compare-hands) or [filter and reopen saved solutions](local-tools.md#reopen-a-saved-solution). [Export a copy](local-tools.md#export-a-saved-solution-on-mac) or [keep a shared decision](local-tools.md#keep-a-shared-decision) for private practice. Compare [equity by deal share](local-tools.md#read-the-equity-graph), [blockers](local-tools.md#compare-ranges) or [next cards](local-tools.md#compare-cards). A [Decision report](local-tools.md#compare-one-decision-across-cards) follows one range or holding across cards and opens the selected decision with both ranges. |
 | Reuse a betting tree | [Apply Only Bet Sizes](https://blog.gtowizard.com/introducing-nodelocking/) keeps ranges, pot and stacks in place. | [Betting plans](local-tools.md#save-a-betting-plan) saves street and seat rules locally. Preview the legal amounts at the new stack before applying. |

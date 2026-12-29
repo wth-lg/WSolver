@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.53.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.52 or earlier,
+This guide covers **0.54.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.53 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -39,6 +39,14 @@ Press **R** to review it, **T** to try it again or **M** to
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
 moves to Mac accessibility tools. Practice adds feedback after you answer.
+
+**Why does a solver call more often?** Press **Command-K**, type
+`omaha menu` and press **Return**. Choose **Solve game**, press **3**
+to bet 100 and pick A♠ Q♦ Q♣ 6♣. Open **Stock · Alternating › →
+Compare all 9**. Select **PDCFR+**. The two strategies call 40.14% and
+42.75% of the time. How much is the call worth in each?
+[Read the two columns](docs/local-tools.md#compare-omaha-training-methods)
+or [repeat the ten-game Mac study](docs/omaha-methods.md).
 
 **How many bet sizes do you need?** Press **Command-K**, type
 `omaha menu` and press **Return**. Choose **Compare bets → All menus →
@@ -327,7 +335,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.53.0, build 57).
+The script builds and verifies `target/WSolver.app` (0.54.0, build 58).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

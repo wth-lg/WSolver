@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.52 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.53 elsewhere and use the original app to
+resume 0.53 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.54 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -3229,6 +3229,55 @@ first player can bet three kings and half the missed draws, checking
 the rest. The same defense against 100 gives **62½ chips**. The extra
 size adds **2 1/12 chips** here.
 
+### Compare Omaha training methods
+
+Why would one solver call more often if both reached the goal?
+
+1. Press **Command-K**, type `omaha menu`, press **Return** and choose
+   **Solve game**. In [the two-bet example](#try-two-omaha-bets-together),
+   press **3** to bet 100. Under **IP to act**, select A♠ Q♦ Q♣ 6♣.
+2. Below the starting hands, click **Stock · Alternating ›**. Its
+   accessibility label is **Change method**. Keep **Alternating** and
+   choose **Compare all 9**. Each method learns the same game from
+   scratch. The current result stays available. **Stop comparison** or
+   **Escape** returns to it.
+3. Click **PDCFR+** or press **↑** twice from Stock. Compare **Call 100**
+   in the two columns. **Original** is the result you came from.
+   **Alt** means alternating seat updates and **Sim** means simultaneous.
+   A dash marks missing support. A hand that never takes the line can
+   still have an action value when the opponent reaches the decision.
+4. Choose **Use method** to solve again with the selected rule and seat
+   order, then return to the same hand. **Back to hand** keeps the original
+   result. To try a single method, choose it and press **Re-solve**
+   directly in **Training method**.
+
+| Method | Rounds | Gap as % of pot | Call 100 | Net chip EV of calling |
+| --- | ---: | ---: | ---: | ---: |
+| Stock | 1,504 | 0.000749% | 40.14% | −0.0003 |
+| PDCFR+ | 96 | 0.000210% | 42.75% | +0.0007 |
+
+Folding is worth zero chips here. Both methods put calling within 0.001
+chip of folding. Even a visible change in frequency can have little effect
+on return. The app points this out for two actions whose frequencies move
+at least one percentage point when both runs put the actions within 0.001%
+of the starting pot. This is a reading aid. The goal applies to the whole
+game and cannot certify an individual hand.
+
+Compare the **Result** column first. A time or round limit leaves a
+provisional result. The time column covers training and accuracy checks
+after preparing the deals. It can vary. Under **Possible gains**, OOP and
+IP show how much each player could gain by switching to a best response
+to the other strategy. The pot gap expresses the mean gain as a percentage
+of the starting pot. In the [prize example](#call-for-chips-or-prizes),
+choose **Prizes** to compare mean gains in payout units. Prize changes
+start before the hand. Chip values start at the selected game.
+
+Try **Simultaneous** with the same 8,192-round limit. Only PCFR+ and
+PDCFR+ reached the goal here. With **Alternating**, all nine did.
+[Ten games on this Mac](omaha-methods.md) show how that result changes
+with the game. The command-line study uses a shorter 4,096-round limit
+for this example. That also changes how HS-15 and HS-30 learn.
+
 ### How many Omaha bet sizes do you need?
 
 Press **Command-K** and type `omaha menu`. In a fresh window, choose
@@ -3500,11 +3549,18 @@ weights, sizing, worker count, work limit and training choices. It omits
 results and solver progress. From a prize result, Find offers a cash
 example in chips and keeps the prize result available.
 
-Single-size setups still copy and save in version 1. A setup with a
-list uses version 2, including any list retained on an earlier street.
-Apps before 0.51 cannot open a version 2 library. Copy any older
-setups you need to use separately before adding lists. You can still
-export a single-size game in version 1 from a mixed library.
+Each setup uses the earliest format that preserves all your choices.
+The library uses the highest version among the setups it contains.
+
+| Saved settings | Format | Compatibility |
+| --- | --- | --- |
+| Standard method with a single size per cell | 1 | Original setup format |
+| Standard method with a list, even on an earlier street | 2 | Requires WSolver 0.51 or later |
+| PCFR+, PDCFR+ or Half with any sizes | 3 | Requires WSolver 0.54 or later |
+
+Before saving a predictor, copy any setups you need in an earlier app.
+A version 3 library can still export an individual standard setup in
+version 1 or 2. Choosing a method for a solve leaves saved copies alone.
 
 WSolver saves up to **32 setups in plain text** on this Mac
 in `~/Library/Application Support/WSolver/Omaha setups/setups.json`.
@@ -3592,7 +3648,8 @@ You already paid 6 chips preflop.
    hands face six. Only 33 of the 48 pairs can share the board without
    repeating a card.
 2. Choose **Training method**. Omaha offers the [six standard methods](#choose-a-study-solver)
-   and two seat update orders. The three Compact predictors are for Hold’em.
+   plus [PCFR+, PDCFR+ and Half](#compare-omaha-training-methods).
+   You can use either seat order with all nine.
    With the default **Stock** and **Simultaneous**,
    both players update from the same strategies. With **Alternating**,
    OOP updates first and IP responds to that change in the same round.
@@ -5253,6 +5310,7 @@ cargo run --release --locked --example omaha_runouts
 cargo run --release --locked --example omaha_profile
 cargo run --release --locked --example omaha_train
 cargo run --release --locked --example omaha_orders
+cargo run --release --locked --example omaha_sweep -- --methods 3
 ```
 
 The Rust library and the [Mac explorer](#explore-omaha-streets) train
@@ -5269,6 +5327,9 @@ heads-up pot-limit Omaha high (PLO4) from the flop, turn or river.
   the turn with more betting possible. A separate solve starts on a
   blank river with the original stacks and ranges. Queens call 48.45%.
   The measured gaps were 0.0862% and 0.4782% of the pot respectively.
+- [`omaha_sweep --methods 3`](../examples/omaha_sweep/methods.rs) compares
+  nine methods on ten games with one worker and alternating updates.
+  See [the data and timing protocol](omaha-methods.md).
 - [`omaha_orders`](../examples/omaha_orders.rs) compares simultaneous
   updates with alternating updates where IP sees OOP’s new strategy.
   After 4,096 Stock rounds in this river game, queens called 48.448%
