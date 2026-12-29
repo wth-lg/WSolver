@@ -266,6 +266,16 @@ impl Lab {
                     return candidate.show(ui, area, scale);
                 }
                 if let Phase::Ready(candidate) = &mut editor.phase
+                    && let Some(page) = &mut candidate.hands
+                    && page.visible
+                {
+                    let back = page.show(ui, area, study, scale, &mut editor.view);
+                    if !page.visible {
+                        editor.initial_focus = Some(rate::OPEN);
+                    }
+                    return back;
+                }
+                if let Phase::Ready(candidate) = &mut editor.phase
                     && let Some(page) = &mut candidate.replies
                     && !page.inspecting()
                 {
@@ -465,6 +475,15 @@ impl Lab {
                 )
             });
         if modal.inner || modal.should_close() {
+            if let Phase::Ready(candidate) = &mut editor.phase
+                && let Some(page) = &mut candidate.hands
+                && page.visible
+            {
+                page.visible = false;
+                editor.initial_focus = Some(rate::OPEN);
+                ui.ctx().request_discard("Return from opening hands");
+                return;
+            }
             if let Phase::Ready(candidate) = &mut editor.phase
                 && let Some(page) = &mut candidate.replies
                 && !(modal.inner && page.inspecting())
