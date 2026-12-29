@@ -105,20 +105,28 @@ fn page(ui: &Ui, r: Rect, count: usize, selected: &mut usize) -> std::ops::Range
     range
 }
 
-pub(super) fn results(ui: &Ui, r: Rect, report: &Report, selected: &mut usize) {
+pub(super) fn results(ui: &Ui, r: Rect, report: &Report, selected: &mut usize, all: bool) {
     let best = report.verdict();
     let (summary, color) = match best {
         Verdict::Best(i) => (
-            format!("{} leads the tested games", name(&report.rows[i].candidate)),
+            format!(
+                "{} leads the tested games",
+                name(&report.rows[i].candidate, all)
+            ),
             MINT,
         ),
+        Verdict::Overlap if all => ("Several menus are close".into(), TEXT),
         Verdict::Overlap => ("Too close to pick one bet".into(), TEXT),
         Verdict::Provisional => ("Goal missed · no recommendation".into(), GOLD),
         Verdict::Incomplete => ("Incomplete · no recommendation".into(), GOLD),
     };
     heading(ui, r.min + vec2(0., 14.), &summary, 21., color);
     let seat = ["OOP", "IP"][report.seat as usize];
-    let detail = format!("{seat} expected chips from the start of each game");
+    let detail = if all {
+        format!("{seat} chips from the start  ·  One game per row")
+    } else {
+        format!("{seat} expected chips from the start of each game")
+    };
     label(ui, r.min + vec2(0., 42.), &detail, 15., MUTED);
     let last = report.rows.len() - 1;
     let next = if shortcut(ui, Key::ArrowUp) {
@@ -190,17 +198,17 @@ pub(super) fn results(ui: &Ui, r: Rect, report: &Report, selected: &mut usize) {
         if active || b.has_focus() {
             outline(ui, area, 7, if b.has_focus() { TEXT } else { ink });
         }
-        let value = name(&row.candidate);
+        let value = name(&row.candidate, all);
         let tag = if i == report.current { "Current" } else { "" };
         heading(
             ui,
             pos2(x(0.02), y),
             &value,
-            15.,
+            if value.len() > 10 { 13. } else { 15. },
             if winner { MINT } else { TEXT },
         );
         if !tag.is_empty() {
-            label(ui, pos2(x(0.165), y), tag, 13., BLUE);
+            right(ui, pos2(x(0.264), y), tag, 12., BLUE);
         }
         let metrics = match &row.result {
             Ok(m) => {
@@ -261,12 +269,13 @@ pub(super) fn results(ui: &Ui, r: Rect, report: &Report, selected: &mut usize) {
         r.with_min_y(top + height * rows.len() as f32 + 8.),
         report,
         *selected,
+        all,
     );
 }
 
-fn explain(ui: &Ui, r: Rect, report: &Report, i: usize) {
+fn explain(ui: &Ui, r: Rect, report: &Report, i: usize, all: bool) {
     let row = &report.rows[i];
-    let option = name(&row.candidate);
+    let option = name(&row.candidate, all);
     let m = match &row.result {
         Ok(m) => m,
         Err(reason) => {
@@ -294,7 +303,7 @@ fn explain(ui: &Ui, r: Rect, report: &Report, i: usize) {
         } else {
             TEXT
         };
-        let current = name(&report.rows[report.current].candidate);
+        let current = name(&report.rows[report.current].candidate, all);
         (
             format!(
                 "{option} vs {}   ·   {} chips",
@@ -325,7 +334,13 @@ fn explain(ui: &Ui, r: Rect, report: &Report, i: usize) {
         format!("From {}", percentages(&row.candidate.percentages))
     };
     let detail = format!("Value range   {} chips   ·   {terms}", span(value, false));
-    heading(ui, r.min + vec2(0., 13.), &headline, 17., ink);
+    heading(
+        ui,
+        r.min + vec2(0., 13.),
+        &headline,
+        if headline.len() > 45 { 14. } else { 17. },
+        ink,
+    );
     right(ui, r.right_top() + vec2(0., 13.), &status, 13., MUTED);
     label(ui, r.min + vec2(0., 39.), &detail, 14., TEXT);
     let note = if report.seat == Seat::Oop {

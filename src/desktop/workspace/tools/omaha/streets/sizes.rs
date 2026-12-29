@@ -1,4 +1,5 @@
 mod guide;
+mod menus;
 mod requests;
 mod table;
 use super::{Draft, Street};
@@ -38,9 +39,15 @@ fn transfer(draft: &Draft, report: &Report, i: usize, solve: bool) -> Result<Act
         Street::River => 2,
     };
     let mut next = Box::new(draft.clone());
+    if c.amounts.len() > 3 {
+        return Err("Only menus with up to three bets can be edited.".into());
+    }
     if i != report.current {
-        next.sizes[street][report.seat as usize] =
-            c.percentages.first().copied().unwrap_or(0).to_string();
+        next.sizes[street][report.seat as usize] = match c.amounts.len() {
+            0 => "0".into(),
+            1 => c.percentages[0].to_string(),
+            _ => super::menus::percentages(&c.percentages),
+        };
     }
     let (spot, _) = next.spot()?;
     spot.checked_betting()?;
@@ -63,12 +70,22 @@ fn actions(ui: &Ui, run: Rect, report: &Report, i: usize, draft: &Draft) -> Resu
         });
         return Ok(Action::Stay);
     }
+    if row.candidate.amounts.len() > 3 {
+        let bounds = run.with_min_y(choose.top());
+        let note = "Four bets are for comparison only. Select up to three bets to study or edit.";
+        paragraph(ui, bounds, note, GOLD);
+        readout(ui, bounds, "reference", || note.into());
+        return Ok(Action::Stay);
+    }
     let seat = ["OOP", "IP"][report.seat as usize];
-    let mut selection = format!("{seat}   ·   {}", name(&row.candidate));
+    let mut selection = format!("{seat}   ·   {}", name(&row.candidate, false));
     if row.candidate.amounts.len() > 1 {
         selection = format!("{seat}   ·   Bet {}", prices(&row.candidate));
     } else if i == report.current && row.candidate.percentages.len() > 1 {
-        selection.push_str(&format!("   ·   {} sizes", row.candidate.percentages.len()));
+        selection.push_str(&format!(
+            "   ·   {} inputs",
+            row.candidate.percentages.len()
+        ));
     } else if let Some(pct) = row.candidate.percentages.first() {
         selection.push_str(&format!("   ·   from {pct}%"));
     }
@@ -89,6 +106,7 @@ pub(super) struct Study {
     spot: Spot,
     seat: Seat,
     teaching: bool,
+    all: bool,
     guide: Option<guide::Guide>,
     sizes: Vec<u8>,
     editor: Option<requests::Editor>,
@@ -113,6 +131,7 @@ impl Study {
         let teaching = Draft::is_sizing_example(&spot);
         Self {
             teaching,
+            all: false,
             guide: None,
             plan: Openings::including_menu(&spot.game, seat, &SIZES),
             spot,
@@ -128,7 +147,7 @@ impl Study {
     }
 
     fn run(&mut self, ui: &Ui) {
-        let Ok(plan) = Openings::including_menu(&self.spot.game, self.seat, &self.sizes) else {
+        let Ok(plan) = menus::plan(&self.spot, self.seat, &self.sizes, self.all) else {
             return;
         };
         let spot = self.spot.clone();
@@ -235,7 +254,7 @@ impl Study {
                 match &self.result {
                     Some(Ok(report)) => {
                         let previous = self.selected;
-                        table::results(ui, r, report, &mut self.selected);
+                        table::results(ui, r, report, &mut self.selected, self.all);
                         if self.selected != previous {
                             self.transfer_error = None;
                             ui.ctx().request_discard("Change selection");
@@ -249,6 +268,7 @@ impl Study {
                         }
                     }
                     Some(Err(msg)) => warning(ui, r, msg),
+                    None if self.all => menus::preview(ui, r, plan),
                     None => preview(ui, r, plan, self.teaching),
                 }
             }
@@ -257,6 +277,14 @@ impl Study {
                 r,
                 "No bet reaches the minimum. Check the pot and stacks in the editor.",
             ),
+            Err(msg) if self.all => {
+                if let Some(sizes) = menus::recover(ui, r, &self.spot, self.seat, &self.sizes, msg)
+                {
+                    self.plan = menus::plan(&self.spot, self.seat, &sizes, true);
+                    self.sizes = sizes;
+                    ui.ctx().request_discard("Fit menu search");
+                }
+            }
             Err(msg) => warning(ui, r, msg),
         }
         Action::Stay
@@ -313,16 +341,31 @@ impl Study {
                 self.result = None;
                 self.seat = seat;
                 self.transfer_error = None;
-                self.plan = Openings::including_menu(&self.spot.game, seat, &self.sizes);
+                self.plan = menus::plan(&self.spot, seat, &self.sizes, self.all);
                 ui.ctx().request_discard("Change Omaha opening");
             }
         }
-        self.offer_guide(ui, rect(r.left(), r.top() + 187., 146., 30.));
+        self.offer_guide(ui, rect(r.left(), r.top() + 187., 137., 30.));
+        let switch = rect(r.left() + 144., r.top() + 187., r.width() - 144., 30.);
+        if button(
+            &controls,
+            switch,
+            if self.all { "Single bets" } else { "All menus" },
+            None,
+        ) {
+            self.all = !self.all;
+            self.result = None;
+            self.transfer_error = None;
+            self.plan = menus::plan(&self.spot, self.seat, &self.sizes, self.all);
+            ui.ctx().request_discard("Change the tested menus");
+        }
         let joint = self
             .plan
             .as_ref()
             .is_ok_and(|p| p.candidates()[p.current()].amounts.len() > 1);
-        let note = self.transfer_error.as_deref().unwrap_or(if joint {
+        let note = self.transfer_error.as_deref().unwrap_or(if self.all {
+            "Test every combination of up to four chip prices. Use Test sizes to change the list."
+        } else if joint {
             "Full menu offers your sizes together. Its bet rate counts all bets. Other rows allow one size or no bet."
         } else if self.teaching {
             "OOP has three kings or a missed draw, equally often. IP holds a pair of queens."
@@ -374,7 +417,18 @@ fn prices(c: &Candidate) -> String {
     format!("{} or {last}", chips.join(", "))
 }
 
-fn name(c: &Candidate) -> String {
+fn name(c: &Candidate, all: bool) -> String {
+    if all && c.amounts.len() > 1 {
+        if c.amounts.len() == 4 {
+            return "All four".into();
+        }
+        return c
+            .amounts
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join("/");
+    }
     if c.amounts.len() > 1 {
         return "Full menu".into();
     }
@@ -409,7 +463,7 @@ fn preview(ui: &Ui, r: Rect, p: &Openings, teaching: bool) {
     for (i, c) in p.candidates().iter().enumerate() {
         let row = rect(r.left(), r.top() + 64. + i as f32 * h, r.width(), h - 5.);
         ui.painter().rect_filled(row, 8, WELL);
-        let value = name(c);
+        let value = name(c, false);
         let together = c.amounts.len() > 1;
         let pct = if together {
             format!("Bet {} chips", prices(c))
