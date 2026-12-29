@@ -39,6 +39,8 @@ Both variants stayed experimental.
 [WOP-CFR](#what-changes-after-500-rounds) needs 501 rounds before its
 first measurement. A short solve could finish with no strategy to study.
 Use [the long comparison](compare-cfr.md#compare-a-delayed-average) to test it.
+In [eight repeated Mac trials](long-cfr.md), WOP-CFR beat Stock’s median
+time on two of the seven games where both always reached the target.
 
 ## What a small gap tells you
 

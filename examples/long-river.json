@@ -1,0 +1,16 @@
+{
+  "board": "Jd 7s 5d 2c 2s",
+  "oop_range": "QQ+,77,33,98s,KQs:0.6",
+  "ip_range": "JJ+,99,44,KTs,QJs:0.3",
+  "pot": 10,
+  "stack": 60,
+  "river": { "bet": [30, 90], "allin": false, "raise": [75] },
+  "raise_cap": 2,
+  "target_exploitability": 0.001,
+  "max_iterations": 3000,
+  "max_seconds": 4,
+  "threads": 8,
+  "max_memory_mb": 512,
+  "isomorphism": true,
+  "lines": [[]]
+}
