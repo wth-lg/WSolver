@@ -4,6 +4,7 @@
 
 mod game;
 mod layout;
+mod mass;
 mod orders;
 mod profile;
 mod read;
