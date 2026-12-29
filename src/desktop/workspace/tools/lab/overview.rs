@@ -1,6 +1,19 @@
 use super::{results::number, solve::Run, *};
 use wsolver::Stop;
 
+pub(super) fn outcome(finished: &Result<solve::Opening, String>) -> (&'static str, &'static str) {
+    match finished {
+        Ok(ok) => match ok.stop {
+            Stop::Target => ("Target met", "target"),
+            Stop::Iterations => ("Round cap", "round_limit"),
+            Stop::Deadline => ("Time cap", "time_limit"),
+        },
+        Err(e) if e.contains("max_memory_mb") => ("Memory cap", "memory_limit"),
+        Err(e) if e.contains("time limit") => ("Time cap", "time_limit"),
+        Err(_) => ("Failed", "failed"),
+    }
+}
+
 impl Lab {
     pub(super) fn load_pair(&mut self) {
         self.first_row = None;
@@ -61,6 +74,10 @@ impl Lab {
             paragraph(ui, r.with_min_y(p.y + 50.), error, CORAL);
             return;
         }
+        let ready = self.job.is_none() && self.trace.all.len() == 9;
+        if ready {
+            self.copy_table(ui, rect(r.left() + 342., r.top() - 3., 112., 31.));
+        }
         let all = &self.trace.all;
         let done = all.iter().filter(|(_, run)| run.finished.is_some()).count();
         let met = all
@@ -75,7 +92,6 @@ impl Lab {
             format!("{met} of 9 met target")
         };
         right(ui, r.right_top() + vec2(0., 13.), &progress, 14., MUTED);
-        let ready = self.job.is_none() && !all.is_empty();
         if ready
             && !self.details
             && !ui.ctx().text_edit_focused()
@@ -162,16 +178,10 @@ impl Lab {
                     pick = Some(i);
                 }
             }
-            let status = match &run.finished {
-                Some((_, Ok(o))) => match o.stop {
-                    Stop::Iterations => "Round cap",
-                    Stop::Deadline => "Time cap",
-                    Stop::Target => status,
-                },
-                Some((_, Err(e))) if e.contains("max_memory_mb") => "Memory cap",
-                Some((_, Err(e))) if e.contains("time limit") => "Time cap",
-                _ => status,
-            };
+            let status = run
+                .finished
+                .as_ref()
+                .map_or(status, |(_, done)| outcome(done).0);
             let (rounds, gap) = run.points.last().map_or_else(
                 || ("—".into(), "—".into()),
                 |v| (v.iterations.to_string(), number(v.exploitability_pct, 6)),
