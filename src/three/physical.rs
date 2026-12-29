@@ -5,6 +5,7 @@
 mod game;
 mod layout;
 mod orders;
+mod terminal;
 pub use game::{Game, GameCost};
 pub use layout::{Columns, Layout, Stats};
 pub use orders::{Orders, RankCost};
