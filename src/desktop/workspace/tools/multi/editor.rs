@@ -148,7 +148,7 @@ impl Editor {
         }
         if let Some(request) = open {
             match request {
-                Open::Board => self.picker = Some(board::Picker::new(&self.draft.board)),
+                Open::Board => self.picker = Some(board::Picker::new(&self.draft)),
                 Open::Text(seat) => self.sheet = Some(text::Sheet::new(&self.draft, seat)),
                 Open::Paint(seat) => match paint::Draft::new(&self.draft, seat) {
                     Ok(draft) => self.paint = Some(Box::new(draft)),
