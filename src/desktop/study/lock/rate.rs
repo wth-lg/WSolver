@@ -1,4 +1,6 @@
 //! An experiment at decision zero. Hand pins and the original spot stay intact.
+mod hands;
+pub(super) use hands::{Hands, OPEN};
 mod outcome;
 use super::*;
 use crate::desktop::model::schedule_name;
@@ -70,11 +72,10 @@ pub(super) fn solve(
         stop,
         |_| {},
     )?;
-    Ok(Phase::Ready(Box::new(play::Candidate::new(
-        game,
-        Vec::new(),
-        false,
-    ))))
+    let hands = Hands::new(original, &game, key)?;
+    let mut result = play::Candidate::new(game, Vec::new(), false);
+    result.hands = Some(hands);
+    Ok(Phase::Ready(Box::new(result)))
 }
 
 impl Editor {
@@ -212,11 +213,28 @@ impl Editor {
         };
         let target = f64::from(points) / 10000.;
         let button = rect(x, foot, w, 42.);
-        if let Phase::Ready(c) = &self.phase
-            && c.solved.opening_rate().is_some()
+        if let Phase::Ready(c) = &mut self.phase
+            && let Some(page) = &mut c.hands
         {
             self.rate.outcome(ui, message, study, &c.solved, &action, s);
-            if control(ui, button, "Clear result", None, s) {
+            if control(
+                ui,
+                button.with_max_x(button.center().x - 4.),
+                OPEN,
+                Some(MINT),
+                s,
+            ) {
+                c.replies = None;
+                page.open();
+                ui.ctx().request_discard("Show the hands behind the rate");
+            }
+            if control(
+                ui,
+                button.with_min_x(button.center().x + 4.),
+                "Clear result",
+                None,
+                s,
+            ) {
                 self.phase = Phase::Draft;
                 ui.ctx().request_discard("Clear rate result");
             }
