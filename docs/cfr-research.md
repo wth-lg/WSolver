@@ -9,6 +9,17 @@ disagree on how often to call, compare the values of calling and folding. Near a
 a big change in frequency can cost very little. For a raise where even the
 highest-value action changes, [check a rare river in Study](compare-cfr.md#check-method-in-study).
 
+A [paired Hold’em study](locked-suits.md#reproduce-the-measurements)
+changes which suits can share a calculation. Compact tests every suit
+map against the board, both exact weighted ranges and the final rules
+on each hand. For a locked game, the trainer combines mapped chance
+values in double precision before returning to its single-precision
+tables. Fixing A♣ K♣ on Q♠ 9♠ 4♠ left a useful diamond–heart swap.
+A second, different rule for A♦ K♦ removed it. The four-worker
+single-hand case used 12.84 MiB with Stock and 18.97 MiB with PDCFR+
+including reports. Stock also took fewer rounds here. The right choice
+still depends on the input, accuracy target and cost of a round.
+
 A [60-spot follow-up](sap-study.md) tests how much weight to give a prediction
 and compares it with Stock and DCFR+. The [adaptive study](adaptive-study.md)
 asks whether changing that weight as the solver learns saves time.

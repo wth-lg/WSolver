@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.54 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.55 elsewhere and use the original app to
+resume 0.55 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.56 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2804,12 +2804,36 @@ the first river. Comparing cards adds no training rounds.
    and queens almost always fold. **Back to Study** leaves the original
    result intact.
 
-You can set one rule for a **Hand**, **Class** or **Range**. Both solvers
+Each rule can cover a **Hand**, **Class** or **Range**. Both solvers
 use the open study’s settings, including on
 [reopened solutions](#reopen-a-saved-solution). The constrained gap
 counts only changes the rules allow. With sharing enabled in Compact, two suits can
 share storage only when swapping them preserves the board, both weighted
 ranges and every rule. A rule for one specific hand can increase memory. The experiment leaves saved files unchanged.
+
+### See how the next player responds
+
+Open **Library → Player reads** or press **Command-K** and search for
+`holdem locks`. Choose **Bluff with ace-high → What if?**. Select
+**Bet 5 only → Check memory**. On Compact flops and turns the estimate
+includes results. **Back to hands** lets you edit before training.
+If your rules need more than the current limit, **Solve once** can
+offer the smallest whole MiB that fits, up to the desktop limit.
+The next solve uses your original settings again.
+
+Choose **Solve with lock → See replies**. This opens the next player’s
+decisions on the same street. Choose **After Bet 5**. Compare **All hands**
+with **Holding AcKc** to count only deals where the bettor holds those
+cards. The opponent still responds without knowing them. **Call 5**
+shows each hand’s contribution to the overall change. Select a row to
+see its mix and EV, then use **Back to changes** to resume the list.
+
+Under **Compare decisions**, open the hand name. Search by card, class
+or exact hand. `AKs`, `Kd Ad` and `A♦ K♦` work. Use the arrow keys and
+Return to select a match, then **Use as draft** to edit it. Pin the
+first rule before editing the next one. When there are pins, **Check
+memory** and the solve use the pins without the draft. See the
+[two-rule example](locked-suits.md#why-the-memory-changed).
 
 ### Play against these rules
 
@@ -5134,6 +5158,7 @@ cargo run --release --locked --example compact_solve
 cargo run --release --locked --example compact_reports
 cargo run --release --locked --example compact_study
 cargo run --release --locked --example compact_locks
+cargo run --release --locked --example locked_suits -- 4 3
 cargo run --release --locked --example compare_sizes
 cargo run --release --locked --example suit_orbits
 cargo run --release --locked --example shared_layout
@@ -5174,6 +5199,10 @@ on the starting street. Queens’ call EV falls to −10 bb without bluffs
 and rises to +20 bb without value bets. The gap measures only permitted
 deviations. Locks can reduce the number of interchangeable suits. A locked
 result cannot be saved as a snapshot.
+
+[`locked_suits`](../examples/locked_suits.rs) compares the costs of
+shared and separate runouts for four sets of rules. Run with one or
+four workers and compare the [Mac measurements](locked-suits.md#reproduce-the-measurements).
 
 Compact needs a starting pot of at least `1e-6`. For each range, divide
 its smallest positive weight by its largest. The product of those two
