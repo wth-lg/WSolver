@@ -51,6 +51,7 @@ pub(super) struct Panel {
     view: view::View,
     start_page: usize,
     explain: bool,
+    rerun: Option<training::Training>,
     group_example: bool,
 }
 
@@ -78,6 +79,7 @@ impl Default for Panel {
             view: Default::default(),
             start_page: 0,
             explain: false,
+            rerun: None,
             group_example: false,
         }
     }
@@ -163,7 +165,12 @@ impl Solved {
 
 impl Panel {
     fn study_busy(&self) -> Option<&'static str> {
-        if self.sizes.is_some() || self.editor.is_some() || self.browsing || self.setups.is_some() {
+        if self.rerun.is_some()
+            || self.sizes.is_some()
+            || self.editor.is_some()
+            || self.browsing
+            || self.setups.is_some()
+        {
             Some("Return to your open Omaha setup without changing it.")
         } else if self.job.is_some() || self.group_example {
             Some("Return to the current Omaha solve.")
@@ -225,7 +232,9 @@ impl Panel {
     }
 
     pub fn size_notice(&self) -> Option<&'static str> {
-        if self.sizes.is_some() {
+        if self.rerun.is_some() {
+            Some("Finish choosing the training method first.")
+        } else if self.sizes.is_some() {
             Some("Reopen your current Omaha bet comparison.")
         } else if self.job.is_some() {
             Some("Return to the active Omaha solve to finish or cancel it.")
@@ -237,7 +246,7 @@ impl Panel {
     }
 
     pub fn compare_sizes(&mut self) {
-        if self.sizes.is_some() || self.job.is_some() {
+        if self.rerun.is_some() || self.sizes.is_some() || self.job.is_some() {
             return;
         }
         if self.solved.is_none() && matches!(self.state, State::Start { .. }) {
@@ -254,6 +263,7 @@ impl Panel {
     }
 
     pub fn browse(&mut self) {
+        self.rerun = None;
         // A first visit via Find should not run the demo behind the library.
         if self.job.is_none() && self.solved.is_none() && matches!(self.state, State::Start { .. })
         {
@@ -307,15 +317,20 @@ impl Panel {
     }
 
     fn request(&mut self, spot: Spot) {
-        self.group_example = false;
-        if let Some(job) = &self.job {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
-        // Only a mix change within the displayed lesson keeps the same line.
+        // A mix change in the prize lesson keeps the same public tree.
         let keep_line = matches!(self.state, State::Idle)
             && self.error.is_none()
             && self.spot.tournament.is_some()
             && spot.tournament.is_some();
+        self.start(spot, keep_line);
+    }
+
+    fn start(&mut self, spot: Spot, keep_line: bool) {
+        self.group_example = false;
+        self.rerun = None;
+        if let Some(job) = &self.job {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
         self.spot = spot;
         self.error = None;
         self.state = State::Start { keep_line };
@@ -346,7 +361,7 @@ impl Panel {
                 match result {
                     Ok(x) => {
                         self.editor = None;
-                        if self.spot.origin == Origin::Aces {
+                        if !keep_line && self.spot.origin == Origin::Aces {
                             self.view = view::View::aces(ui, &x);
                         } else if !keep_line {
                             self.view = Default::default();
@@ -386,6 +401,23 @@ impl Panel {
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("Omaha explorer").max_rect(body));
         self.poll(ui);
+        if let Some(choice) = &mut self.rerun {
+            if let Some(run) = choice.dialog(ui.ctx(), true) {
+                if run {
+                    // Rebuild the same game from its starting ranges, then
+                    // replay the public line on the new average strategy.
+                    let mut spot = self.spot.clone();
+                    spot.training = *choice;
+                    self.start(spot, true);
+                } else {
+                    self.rerun = None;
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Change method")));
+                }
+                ui.ctx().request_discard("Close Omaha re-solve");
+                return;
+            }
+            ui.disable();
+        }
         if self.job.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
@@ -548,12 +580,18 @@ impl Panel {
             if let Some(example) = lesson
                 && let Some(next) = example.controls(ui, r, &mut self.view.chips)
             {
-                self.request(Spot::tournament(next));
+                let mut spot = Spot::tournament(next);
+                spot.training = source.training;
+                self.request(spot);
                 ui.ctx().request_discard("Change Omaha range");
                 return;
             }
             let policy = game.policy(self.view.chips);
-            Self::setup(ui, r, source, Some(policy), &mut self.start_page);
+            if Self::setup(ui, r, source, Some(policy), &mut self.start_page) {
+                self.rerun = Some(source.training);
+                ui.ctx().request_discard("Choose another training method");
+                return;
+            }
             if lesson.is_none()
                 && source.origin == Origin::Demo
                 && button(
@@ -666,7 +704,7 @@ impl Panel {
         }
     }
 
-    fn setup(ui: &Ui, r: Rect, s: &Spot, game: Option<Policy<'_>>, page: &mut usize) {
+    fn setup(ui: &Ui, r: Rect, s: &Spot, game: Option<Policy<'_>>, page: &mut usize) -> bool {
         let custom = s.origin != Origin::Demo;
         let x = r.left();
         let extra = (r.height() - 520.).clamp(0., 160.);
@@ -869,13 +907,37 @@ impl Panel {
         }
         let y = r.bottom() - 104.;
         ui.painter().hline(r.x_range(), y, Stroke::new(1., LINE));
-        heading(ui, pos2(x, y + 17.), s.training.summary(), 14., TEXT);
-        readout(
-            ui,
-            rect(x, y + 4., r.width() - 74., 26.),
-            "result method",
-            || s.training.summary(),
-        );
+        let method = s.training.summary();
+        let change = if game.is_some() {
+            let control = keyed_button(
+                ui,
+                rect(x, y + 3., r.width() - 74., 28.),
+                &format!("{method}   ›"),
+                None,
+                "Change method",
+            );
+            control.widget_info(|| {
+                WidgetInfo::labeled(Role::Button, control.enabled(), "Change method")
+            });
+            ui.ctx().accesskit_node_builder(control.id, |node| {
+                node.set_description(format!(
+                    "{method}. Re-solve from the starting ranges and return to this decision."
+                ))
+            });
+            control
+                .on_hover_text("Try another method on the same game. Keep this hand and line.")
+                .clicked()
+                && !practice::repeated(ui)
+        } else {
+            heading(ui, pos2(x, y + 17.), &method, 14., TEXT);
+            readout(
+                ui,
+                rect(x, y + 4., r.width() - 74., 26.),
+                "result method",
+                || method.clone(),
+            );
+            false
+        };
         right(
             ui,
             pos2(r.right(), y + 17.),
@@ -941,5 +1003,6 @@ impl Panel {
                 MUTED,
             );
         }
+        change
     }
 }
