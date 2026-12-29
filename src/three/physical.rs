@@ -8,6 +8,7 @@ mod orders;
 mod profile;
 mod sweep;
 pub use profile::{Decision, Hand, Info, Profile};
+pub use sweep::prices::{Analysis, Prices};
 mod terminal;
 mod train;
 pub use game::{Game, GameCost};
