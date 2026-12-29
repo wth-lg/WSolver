@@ -14,9 +14,9 @@ pub use crate::river::RakedProgress;
 pub use chop_solver::tree::{Action, Street};
 pub use layout::Layout;
 pub use train::{
-    ChanceWork, CompactEstimate, Continuation, ContinuationAction, ContinuationValues, Measurement,
-    Outcome, Preflight, Progress, ReportedOutcome, Selection, Session, SessionStop, Trainer, Trial,
-    WideStockPlan, inspect, prizes,
+    ChanceWork, CompactEstimate, Continuation, ContinuationAction, ContinuationValues,
+    FrequencyReport, Measurement, Outcome, Preflight, Progress, ReportedOutcome, Selection,
+    Session, SessionStop, Trainer, Trial, WideStockPlan, inspect, prizes,
 };
 
 /// An action in native column order and its child in [Layout::nodes].
