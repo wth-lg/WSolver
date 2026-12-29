@@ -3,6 +3,7 @@ use super::{
     Clock, Payoff, Rake, Tables, Trainer,
     continuation::Probe,
     forced::settlement,
+    frequency::Constraint,
     report::{self, Output},
 };
 use crate::{
@@ -27,6 +28,18 @@ pub(super) enum Pass {
     Wop(update::wop::Round),
     Profile,
     Best,
+}
+
+impl Pass {
+    // Weight of the previous strategy sum and the current play.
+    fn average(self) -> Option<(f32, f32)> {
+        match self {
+            Self::Train(d) => Some((d.average, 1.)),
+            Self::Predict(d) => Some((d.average, 1.)),
+            Self::Wop(d) => Some((1., d.weight.unwrap_or(0.))),
+            Self::Profile | Self::Best => None,
+        }
+    }
 }
 
 // Reserve the longest live path. A parallel chance keeps one value per
@@ -170,7 +183,7 @@ struct Walk<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const P
     cancel: &'a AtomicBool,
     visits: usize,
     capture: Option<Capture<'a>>,
-    frequency: Option<&'a mut super::frequency::Constraint>,
+    frequency: Option<&'a mut Constraint>,
 }
 
 pub(super) struct PassResult {
@@ -230,7 +243,7 @@ impl Trainer {
             clock: &self.clock,
             cancel,
             visits: 0,
-            frequency: self.frequency.as_deref_mut(),
+            frequency: self.frequency.as_mut(),
             capture: match (reports, pass) {
                 (Some(Output::Street(reports)), Pass::Profile) => {
                     Some(Capture::Street(report::Capture {
@@ -475,8 +488,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                     // reach. Sum the children without weighting a second time.
                     if let Some(t) = target {
                         let parent = reach[*player];
-                        update::policy(parent.len(), source, policy);
-                        t.rule.project(policy)?;
+                        t.policy(self.pass, parent.len(), source, policy)?;
                         for column in policy.chunks_exact_mut(parent.len()) {
                             for (p, r) in column.iter_mut().zip(parent) {
                                 *p *= r;
@@ -511,10 +523,10 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                 }
 
                 let n = reach[hero].len();
-                update::policy(n, source, policy);
                 if let Some(t) = &mut target {
-                    t.raw.copy_from_slice(policy);
-                    t.rule.project(policy)?;
+                    t.policy(self.pass, n, source, policy)?;
+                } else {
+                    update::policy(n, source, policy);
                 }
                 if let Some(lock) = fixed {
                     lock.apply(policy, reach[hero], false)?;
@@ -590,11 +602,25 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                     (self.pass, values, out)
                 };
                 if let Some(t) = target {
+                    // The coupled learner already provides a feasible next
+                    // strategy. Only accumulate its actual play at this node.
+                    if let Constraint::Mirror(m) = t
+                        && let Some((keep, weight)) = backup.average()
+                    {
+                        update::mix(policy, values, out);
+                        m.observe(values)?;
+                        for (s, p) in own.sum.chunks_exact_mut(n).zip(policy.chunks_exact(n)) {
+                            for i in 0..n {
+                                s[i] = keep * s[i] + weight * reach[hero][i] * p[i];
+                            }
+                        }
+                        return Ok(gain);
+                    }
                     match backup {
                         Pass::Best => {
                             // A profitable deviation on one row may require a
                             // sacrifice elsewhere. Only the total is nonnegative.
-                            t.rule.best_response(values, out)?;
+                            t.best_response(values, out)?;
                             let mut local = 0.;
                             for (p, q) in policy.chunks_exact(n).zip(values.chunks_exact(n)) {
                                 for i in 0..n {
@@ -606,6 +632,9 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                             return Ok(gain + local.max(0.));
                         }
                         Pass::Train(_) | Pass::Predict(_) => {
+                            let Constraint::Regret(t) = t else {
+                                unreachable!()
+                            };
                             t.adjust(policy, values, reach[hero])?;
                             // Keep the kernel's discount but accumulate the
                             // projected policy instead of the recommendation.
@@ -632,6 +661,9 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                         }
                         Pass::Profile => {}
                         Pass::Wop(d) => {
+                            let Constraint::Regret(t) = t else {
+                                unreachable!()
+                            };
                             t.adjust(policy, values, reach[hero])?;
                             d.update_with_average(
                                 [own.regret, own.prediction.unwrap(), own.sum],

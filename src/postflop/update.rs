@@ -52,7 +52,7 @@ pub(crate) enum Regret<T> {
 #[derive(Clone, Copy, Debug)]
 pub struct Discount {
     regret: Regret<f32>,
-    average: f32,
+    pub(super) average: f32,
 }
 
 impl Schedule {
