@@ -20,20 +20,37 @@ struct Holding {
     made: features::Hand,
 }
 
-impl Holding {
-    fn matches(&self, query: &str) -> bool {
-        use crate::desktop::model::class_index;
-        let (first, second) = self.name.split_at(2);
-        match query.len() {
-            0 => true,
-            1 => first.starts_with(query) || second.starts_with(query),
-            2 => {
-                first == query
-                    || second == query
-                    || class(class_index(self.combo.cards)).starts_with(query)
-            }
-            3 => class(class_index(self.combo.cards)) == query,
-            4 => self.name == query || (query.starts_with(second) && query.ends_with(first)),
+/// Same rank, class, single-card and exact-hand search in both comparison views.
+pub(super) struct HandQuery(String);
+
+impl HandQuery {
+    pub(super) fn new(input: &str) -> Self {
+        let text: String = input
+            .chars()
+            .filter(|c| !c.is_whitespace() && !matches!(c, '\u{fe0e}' | '\u{fe0f}'))
+            .map(|c| match c.to_ascii_lowercase() {
+                '♣' => 'c',
+                '♦' => 'd',
+                '♥' => 'h',
+                '♠' => 's',
+                lower @ ('c' | 'd' | 'h' | 's' | 'o') => lower,
+                _ => c.to_ascii_uppercase(),
+            })
+            .collect();
+        Self(text.replace("10", "T"))
+    }
+
+    pub(super) fn matches(&self, name: &str) -> bool {
+        let [r, s, t, u] = *name.as_bytes() else {
+            return false;
+        };
+        let pair = |a: u8, b: u8| (a == r && b == t) || (a == t && b == r);
+        match self.0.as_bytes() {
+            [] => true,
+            &[a] => a == r || a == t,
+            &[a, b] => pair(a, b) || (a == r && b == s) || (a == t && b == u),
+            &[a, b, suffix] => r != t && pair(a, b) && suffix == if s == u { b's' } else { b'o' },
+            &[a, b, c, d] => [a, b, c, d] == [r, s, t, u] || [a, b, c, d] == [t, u, r, s],
             _ => false,
         }
     }
