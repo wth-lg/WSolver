@@ -129,7 +129,7 @@ impl Inspector {
         let hint = r.min + vec2(0., 46.);
         if let Some(pick) = plot::draw(ui, graph, lab, Some(self)) {
             let p = pick.check;
-            let name = method_name(lab.methods.0[pick.run]);
+            let name = trial_name(lab.trials()[pick.run]);
             let message = format!(
                 "Under pointer   ·   {name}   ·   Round {}   ·   {} ms   ·   Gap {}% pot   ·   Click to select",
                 p.iterations,
@@ -154,7 +154,9 @@ impl Inspector {
             );
         }
         self.readout(ui, r.with_min_y(row), lab);
-        let timing = if pair {
+        let timing = if lab.comparison.long() {
+            "Wall time includes the first 500 rounds. WOP-CFR starts averaging on round 501. Only completed checks appear here."
+        } else if pair {
             "Each method has its own clock. Check time includes setup. Wall time continues through solver return."
         } else {
             "Time at a checkpoint includes setup and stops at measurement. The complete run can take longer."
@@ -179,7 +181,7 @@ impl Inspector {
 
     fn method(&mut self, ui: &Ui, card: Rect, lab: &Lab, i: usize) {
         let run = &lab.trace.runs[i];
-        let name = method_name(lab.methods.0[i]);
+        let name = trial_name(lab.trials()[i]);
         let color = COLORS[i];
         ui.painter().rect_filled(card, 9, WELL);
         if !run.points.is_empty() {
@@ -261,14 +263,27 @@ impl Inspector {
         if self.round.is_some() {
             self.round = Some(check.iterations);
         }
-        let name = method_name(lab.methods.0[self.run]);
+        let name = trial_name(lab.trials()[self.run]);
         let mut where_at = format!("{name}   ·   Check {} of {}", index + 1, points.len());
         if run.checks > points.len() {
             where_at.push_str(&format!(" kept   ·   Sampled from {}", run.checks));
         }
         heading(ui, r.min, where_at, 17., COLORS[self.run]);
+        let trial = lab.trials()[self.run];
+        let rounds = if trial == Trial::Wop {
+            (
+                "Round / averaged",
+                format!(
+                    "{} / {}",
+                    check.iterations,
+                    trial.averaged_rounds(check.iterations)
+                ),
+            )
+        } else {
+            ("Round", check.iterations.to_string())
+        };
         let values = [
-            ("Round", check.iterations.to_string()),
+            rounds,
             ("At check (ms)", number(check.seconds * 1000., 5)),
             ("Gap (% pot)", number(check.exploitability_pct, 7)),
             ("OOP EV (bb)", number(check.ev[0], 5)),

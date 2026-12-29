@@ -33,7 +33,12 @@ impl Methods {
         all
     }
 
-    pub fn controls(&mut self, ui: &mut Ui, r: Rect, pair: bool) -> bool {
+    pub fn controls(&mut self, ui: &mut Ui, r: Rect, comparison: Option<&mut Comparison>) -> bool {
+        let pair = comparison.is_some();
+        let delayed = match comparison.as_deref() {
+            Some(Comparison::Long { wop_first }) => Some(usize::from(!*wop_first)),
+            _ => None,
+        };
         let original = self.0;
         let previous = original.map(method_name);
         let count = if pair { 2 } else { 1 };
@@ -50,10 +55,32 @@ impl Methods {
                 None,
             )
         {
+            if let Some(Comparison::Long { wop_first }) = comparison {
+                *wop_first = !*wop_first;
+                return true;
+            }
             self.0.swap(0, 1);
         }
         for i in 0..count {
             let area = rect(r.left() + i as f32 * (width + 64.), r.top(), width, 34.);
+            if delayed == Some(i) {
+                ui.painter().rect_filled(area, 7, WELL);
+                ui.painter().text(
+                    area.center(),
+                    Align2::CENTER_CENTER,
+                    "WOP-CFR",
+                    FontId::proportional(15.),
+                    GOLD,
+                );
+                readout(ui, area, "delayed trial", || {
+                    format!(
+                        "Method {}. WOP-CFR, experimental. First average at round 501.",
+                        i + 1
+                    )
+                });
+                continue;
+            }
+            let i = if delayed.is_some() { 0 } else { i };
             let mut row = ui.new_child(UiBuilder::new().max_rect(area));
             row.visuals_mut().widgets.inactive.weak_bg_fill = WELL;
             row.spacing_mut().interact_size.y = area.height();
@@ -92,6 +119,23 @@ impl Methods {
                 menu.response.request_focus();
             }
         }
+        if delayed.is_some() {
+            label(
+                ui,
+                r.min + vec2(0., 46.),
+                "WOP-CFR starts averaging at round 501.",
+                13.,
+                GOLD,
+            );
+            label(
+                ui,
+                r.min + vec2(0., 63.),
+                "Experimental   ·   Learned tables +50%",
+                13.,
+                MUTED,
+            );
+            return self.0 != original;
+        }
         let active = self.0[..count]
             .iter()
             .any(|m| matches!(m, Method::Predictive(_)));
@@ -122,13 +166,25 @@ impl Lab {
         if self.method_toggle(ui, r) {
             return;
         }
-        if self.all_methods {
+        if self.comparison == Comparison::All {
             self.overview(ui, r);
             return;
         }
         let runs = &self.trace.runs;
-        let names = self.methods.0.map(method_name);
-        heading(ui, p + vec2(0., 12.), "Compare methods", 21., TEXT);
+        let trials = self.trials();
+        let names = trials.map(trial_name);
+        let long = self.comparison.long();
+        heading(
+            ui,
+            p + vec2(0., 12.),
+            if long {
+                "Long trial"
+            } else {
+                "Compare methods"
+            },
+            21.,
+            TEXT,
+        );
         if let Some(error) = &self.error {
             paragraph(ui, r.with_min_y(p.y + 50.), error, CORAL);
             return;
@@ -143,42 +199,74 @@ impl Lab {
             .iter()
             .any(|run| matches!(run.finished, Some((_, Err(_)))))
         {
-            "Comparison incomplete"
+            "Incomplete"
         } else if !self.trace.all.is_empty() {
             "From the last 9 runs"
         } else if runs[1].finished.is_some() {
-            "One run each · times vary"
+            if r.width() < 655. {
+                "One run each"
+            } else {
+                "One run each · times vary"
+            }
         } else {
-            "Same game · independent runs"
+            "Fresh starts"
         };
         right(ui, r.right_top() + vec2(0., 13.), status, 14., MUTED);
         label(
             ui,
             p + vec2(0., 43.),
-            "Average strategy gap  ·  Lower leaves less room to improve  ·  Wall time includes setup",
+            if long {
+                "WOP-CFR learns for 500 rounds before averaging. Wall time includes every round."
+            } else {
+                "Average strategy gap  ·  Lower leaves less room to improve  ·  Wall time includes setup"
+            },
             15.,
             TEXT,
         );
         let width = (r.width() - 12.) / 2.;
         for (i, run) in runs.iter().enumerate() {
             let card = rect(p.x + (width + 12.) * i as f32, p.y + 67., width, 154.);
-            column(ui, card, self.methods.0[i], run, i);
+            column(ui, card, trials[i], run, i);
         }
         if runs[0].started.is_none() {
-            let steps = [
-                (
-                    "Run both in order",
-                    "Each starts fresh with the same round, time and memory limits. Press Enter in a limit field or choose Run both.",
-                ),
-                (
-                    "Check the target",
-                    "The gap averages what each player could gain by responding perfectly to the other’s strategy, as a share of the starting pot.",
-                ),
-                (
-                    "Compare opening play",
-                    "See how often the first player checks or bets across legal deals. Times vary with the load on this Mac.",
-                ),
-            ];
+            let steps = if long {
+                [
+                    if self.short_trial() {
+                        (
+                            "Allow more rounds",
+                            "The current limit ends before the first average. Set 3,000 rounds below or enter at least 501 in Max rounds.",
+                        )
+                    } else {
+                        (
+                            "Try the paired river",
+                            "Choose Paired river, then Run both. For your own setup, choose Copy Study and allow at least 501 rounds.",
+                        )
+                    },
+                    (
+                        "Read the gap",
+                        "A smaller gap leaves less room to improve. Compare times only when both methods reach the target.",
+                    ),
+                    (
+                        "Count the rounds",
+                        "At round 501, WOP-CFR has just one round in its average. At 1,000, it has 500. Try Swap to reverse the order.",
+                    ),
+                ]
+            } else {
+                [
+                    (
+                        "Run both in order",
+                        "Each starts fresh with the same round, time and memory limits. Press Enter in a limit field or choose Run both.",
+                    ),
+                    (
+                        "Check the target",
+                        "The gap averages what each player could gain by responding perfectly to the other’s strategy, as a share of the starting pot.",
+                    ),
+                    (
+                        "Compare opening play",
+                        "See how often the first player checks or bets across legal deals. Times vary with the load on this Mac.",
+                    ),
+                ]
+            };
             for (i, (title, text)) in steps.into_iter().enumerate() {
                 let y = p.y + 251. + (r.height() - 250.) / 3. * i as f32;
                 heading(ui, pos2(p.x, y), title, 16., MINT);
@@ -255,7 +343,7 @@ pub(super) fn status(run: &Run) -> (&'static str, Color32) {
     }
 }
 
-fn column(ui: &Ui, r: Rect, method: Method, run: &Run, i: usize) {
+fn column(ui: &Ui, r: Rect, method: Trial, run: &Run, i: usize) {
     ui.painter().rect_filled(r, 10, WELL);
     let r = r.shrink(13.);
     let p = r.min;
@@ -263,7 +351,7 @@ fn column(ui: &Ui, r: Rect, method: Method, run: &Run, i: usize) {
     heading(
         ui,
         p + vec2(0., 10.),
-        format!("{}  ·  {}", i + 1, method_name(method)),
+        format!("{}  ·  {}", i + 1, trial_name(method)),
         18.,
         color,
     );
@@ -274,30 +362,10 @@ fn column(ui: &Ui, r: Rect, method: Method, run: &Run, i: usize) {
             ui,
             r.with_min_y(p.y + 47.),
             match method {
-                Method::Standard(Schedule::Stock) => {
-                    "The reference method. Later rounds count more in the average strategy."
+                Trial::Wop => {
+                    "Gives more weight to actions that look profitable. Its forecast of the next round gets weaker over time."
                 }
-                Method::Standard(Schedule::Dcfr) => {
-                    "Discounts earlier play using a different weighting curve from Stock."
-                }
-                Method::Standard(Schedule::Hs15 | Schedule::Hs30) => {
-                    "Adjusts the weight of past play as the planned round limit approaches. HS-30 discounts early play more strongly."
-                }
-                Method::Standard(Schedule::CfrPlus) => {
-                    "Resets negative regrets to zero. Each round’s weight grows in proportion to its round number."
-                }
-                Method::Standard(Schedule::DcfrPlus) => {
-                    "Resets negative regrets to zero and discounts earlier positive regrets."
-                }
-                Method::Predictive(Predictive::PcfrPlus) => {
-                    "Uses the latest regret here to forecast the next update. Later rounds carry more weight."
-                }
-                Method::Predictive(Predictive::PdcfrPlus) => {
-                    "Discounts past regrets and forecasts the next update. Recent play gets more weight."
-                }
-                Method::Predictive(Predictive::Half) => {
-                    "Experimental PCFR+ variant. It halves the forecast signal and keeps the same table size as PCFR+."
-                }
+                Trial::Regular(method) => description(method),
             },
             MUTED,
         );
@@ -334,7 +402,17 @@ fn column(ui: &Ui, r: Rect, method: Method, run: &Run, i: usize) {
             TEXT,
         );
     } else {
-        label(ui, at(46.), "No measurement yet", 15., MUTED);
+        label(
+            ui,
+            at(46.),
+            if method == Trial::Wop {
+                "First check at round 501"
+            } else {
+                "No measurement yet"
+            },
+            15.,
+            MUTED,
+        );
     }
     right(
         ui,
@@ -358,11 +436,21 @@ fn column(ui: &Ui, r: Rect, method: Method, run: &Run, i: usize) {
         label(
             ui,
             at(125.),
-            match m.physical {
-                Some(p) if p != m.learned => {
-                    format!("Learned  {} of {} bytes", bytes(m.learned), bytes(p))
+            if method == Trial::Wop
+                && let Some(last) = run.points.last()
+            {
+                format!(
+                    "{} averaged  ·  {} learned bytes",
+                    method.averaged_rounds(last.iterations),
+                    bytes(m.learned)
+                )
+            } else {
+                match m.physical {
+                    Some(p) if p != m.learned => {
+                        format!("Learned  {} of {} bytes", bytes(m.learned), bytes(p))
+                    }
+                    _ => format!("Learned arrays  {} bytes", bytes(m.learned)),
                 }
-                _ => format!("Learned arrays  {} bytes", bytes(m.learned)),
             },
             14.,
             MUTED,
@@ -370,6 +458,34 @@ fn column(ui: &Ui, r: Rect, method: Method, run: &Run, i: usize) {
     }
 }
 
+fn description(method: Method) -> &'static str {
+    match method {
+        Method::Standard(Schedule::Stock) => {
+            "The reference method. Later rounds count more in the average strategy."
+        }
+        Method::Standard(Schedule::Dcfr) => {
+            "Discounts earlier play using a different weighting curve from Stock."
+        }
+        Method::Standard(Schedule::Hs15 | Schedule::Hs30) => {
+            "Adjusts the weight of past play as the planned round limit approaches. HS-30 discounts early play more strongly."
+        }
+        Method::Standard(Schedule::CfrPlus) => {
+            "Resets negative regrets to zero. Each round’s weight grows in proportion to its round number."
+        }
+        Method::Standard(Schedule::DcfrPlus) => {
+            "Resets negative regrets to zero and discounts earlier positive regrets."
+        }
+        Method::Predictive(Predictive::PcfrPlus) => {
+            "Uses the latest regret here to forecast the next update. Later rounds carry more weight."
+        }
+        Method::Predictive(Predictive::PdcfrPlus) => {
+            "Discounts past regrets and forecasts the next update. Recent play gets more weight."
+        }
+        Method::Predictive(Predictive::Half) => {
+            "Experimental PCFR+ variant. It halves the forecast signal and keeps the same table size as PCFR+."
+        }
+    }
+}
 fn openings(ui: &mut Ui, r: Rect, names: [&str; 2], runs: &[Run; 2]) {
     let results = runs
         .each_ref()

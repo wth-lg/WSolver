@@ -43,13 +43,36 @@ enum View {
     Sizes,
 }
 
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Comparison {
+    #[default]
+    Pair,
+    All,
+    Long {
+        wop_first: bool,
+    },
+}
+
+impl Comparison {
+    fn long(self) -> bool {
+        matches!(self, Self::Long { .. })
+    }
+}
+
+fn trial_name(trial: Trial) -> &'static str {
+    match trial {
+        Trial::Regular(method) => method_name(method),
+        Trial::Wop => "WOP-CFR",
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Lab {
     lines: Option<Box<lines::Editor>>,
     draft: Draft,
     view: View,
     sizes: sizes::Comparison,
-    all_methods: bool,
+    comparison: Comparison,
     first_row: Option<usize>,
     copied_until: f64,
     methods: methods::Methods,
@@ -65,6 +88,17 @@ pub(super) struct Lab {
 }
 
 impl Lab {
+    fn trials(&self) -> [Trial; 2] {
+        let mut pair = self.methods.0.map(Trial::from);
+        if let Comparison::Long { wop_first } = self.comparison {
+            pair[1] = Trial::Wop;
+            if wop_first {
+                pair.swap(0, 1);
+            }
+        }
+        pair
+    }
+
     pub(super) fn method_notice(&self) -> Option<(bool, &'static str)> {
         if self.lines.is_some() {
             Some((false, "Return to Solver lab and close Edit lines first."))
@@ -92,7 +126,10 @@ impl Lab {
         if self.view != View::Methods {
             self.switch(ui, View::Methods);
         }
-        self.all_methods = true;
+        if self.comparison.long() {
+            self.clear_result();
+        }
+        self.comparison = Comparison::All;
         self.error = None;
         self.details = false;
         self.inspector = None;
@@ -191,7 +228,9 @@ impl Lab {
             };
             let (start, switch, next) = match self.view {
                 View::Single => ("Run solver", sizes, View::Sizes),
-                View::Methods if self.all_methods => ("Run all 9", sizes, View::Sizes),
+                View::Methods if self.comparison == Comparison::All => {
+                    ("Run all 9", sizes, View::Sizes)
+                }
                 View::Methods => ("Run both", sizes, View::Sizes),
                 View::Sizes if self.sizes.task == Task::Add => {
                     ("Run test", "Single solve", View::Single)
@@ -206,7 +245,14 @@ impl Lab {
                 self.switch(ui, next);
                 return;
             }
-            if button(ui, run.with_max_x(split - 4.), start, Some(MINT)) || enter {
+            let primary = run.with_max_x(split - 4.);
+            if self.short_trial() {
+                if button(ui, primary, "Set 3,000 rounds", Some(GOLD)) {
+                    self.draft.rounds = "3000".into();
+                    self.reset();
+                    ui.ctx().request_discard("Allow time for the first average");
+                }
+            } else if button(ui, primary, start, Some(MINT)) || enter {
                 let [first, _] = self.methods.0;
                 self.start(self.draft.configured().and_then(|spot| {
                     let ctx = ui.ctx().clone();
@@ -215,10 +261,10 @@ impl Lab {
                     } else {
                         let order = if self.view != View::Methods {
                             solve::Order::Single(first)
-                        } else if self.all_methods {
+                        } else if self.comparison == Comparison::All {
                             solve::Order::All(self.methods.lineup())
                         } else {
-                            solve::Order::Pair(self.methods.0.map(Trial::from))
+                            solve::Order::Pair(self.trials())
                         };
                         Job::solve(ctx, spot, order, self.share)
                     }
@@ -246,10 +292,20 @@ impl Lab {
         }
     }
 
+    fn short_trial(&self) -> bool {
+        self.comparison.long()
+            && self
+                .draft
+                .rounds
+                .trim()
+                .parse()
+                .is_ok_and(|n| (1..Trial::Wop.first_average()).contains(&n))
+    }
+
     fn switch(&mut self, ui: &Ui, view: View) {
         self.clear_result();
         self.view = view;
-        self.all_methods = false;
+        self.comparison = Comparison::Pair;
         if view == View::Sizes
             && let Some(original) = self.sizes.original.take()
         {
@@ -294,7 +350,7 @@ impl Lab {
             (
                 if self.job.is_none() && !self.trace.all.is_empty() {
                     "Inspect pair"
-                } else if self.all_methods {
+                } else if self.comparison == Comparison::All {
                     "First two runs"
                 } else {
                     "Run in order"
@@ -322,9 +378,13 @@ impl Lab {
             self.switch(ui, next);
             return;
         }
-        let edit = self
-            .draft
-            .settings(ui, r, &mut self.methods, &mut self.share, pair);
+        let edit = self.draft.settings(
+            ui,
+            r,
+            &mut self.methods,
+            &mut self.share,
+            pair.then_some(&mut self.comparison),
+        );
         if edit.method && !edit.limits && !self.trace.all.is_empty() {
             self.load_pair();
             ui.ctx().request_discard("Inspect a different pair");
@@ -391,14 +451,15 @@ impl Draft {
         r: Rect,
         methods: &mut methods::Methods,
         sharing: &mut bool,
-        pair: bool,
+        mode: Option<&mut Comparison>,
     ) -> SettingsEdit {
         let p = r.min;
         let w = r.width();
         let y = r.bottom() - 277.;
         let step = (w + 6.) / 3.;
         let s = &self.spot;
-        let method = methods.controls(ui, rect(p.x, y + 20., w, 69.), pair);
+        let pair = mode.is_some();
+        let method = methods.controls(ui, rect(p.x, y + 20., w, 69.), mode);
         let mut changed = false;
         let mut oversized = false;
         let half = (w + 6.) / 2.;
@@ -452,11 +513,12 @@ impl Lab {
             ui.label("The solver prepares runouts in a private thread pool. It can reuse those threads to split training across many possible next cards. Small branches and fixed rivers train on one thread.");
             ui.label("Stock and DCFR discount earlier rounds differently. HS uses the planned round limit. CFR+ and DCFR+ reset negative regrets to zero. The lab uses f32, with no locks or rake.");
             ui.label("Suits can share work only if swapping them preserves the board and both weighted ranges. Every card still counts. Grouping changes the order of f32 sums, so strategies and stopping rounds can differ.");
+            if self.comparison.long() { ui.label("WOP-CFR learns for 500 rounds before averaging. Each round still takes time. The first measurement uses only round 501."); }
             ui.label("PCFR+, PDCFR+ and Half forecast the next regret at each decision. They make no prediction about your opponent. Half uses half the signal and is experimental.");
             ui.label("Forecasts add a third array to regrets and average strategies (+50% learned bytes). Estimates also include working buffers. Peak app memory can be higher.");
             ui.separator();
-            ScrollArea::vertical().max_height(305.).show(ui, |ui| {
-                for (run, method) in self.trace.runs.iter().zip(self.methods.0) {
+            ScrollArea::vertical().max_height(if self.comparison.long(){260.}else{305.}).show(ui, |ui| {
+                for (run, method) in self.trace.runs.iter().zip(self.trials()) {
                     if let Some(memory) = run.memory && let Some(physical) = memory.physical {
                         memory_details(ui, method, memory.learned, physical, memory.estimate);
                         ui.separator();
@@ -495,10 +557,16 @@ impl Lab {
     }
 }
 
-fn memory_details(ui: &mut Ui, method: Method, learned: usize, physical: usize, estimate: usize) {
+fn memory_details(
+    ui: &mut Ui,
+    method: impl Into<Trial>,
+    learned: usize,
+    physical: usize,
+    estimate: usize,
+) {
     ui.strong(format!(
         "{}   ·   Learned arrays in bytes",
-        method_name(method)
+        trial_name(method.into())
     ));
     ui.label(format!(
         "Separate suits  {}    This run  {}    Saved  {}",

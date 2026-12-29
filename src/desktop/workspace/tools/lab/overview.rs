@@ -36,7 +36,7 @@ impl Lab {
             Some(first) if first != i => {
                 self.methods.0 = [first, i].map(|index| self.trace.all[index].0);
                 self.load_pair();
-                self.all_methods = false;
+                self.comparison = Comparison::Pair;
             }
             _ => {}
         }
@@ -47,21 +47,42 @@ impl Lab {
         if self.job.is_some() {
             return false;
         }
-        let name = if self.all_methods {
-            "Two methods"
-        } else {
-            "All 9 methods"
-        };
+        let long = self.comparison.long();
+        let pair = self.comparison == Comparison::Pair;
         if button(
             ui,
             rect(r.left() + 202., r.top() - 3., 130., 31.),
-            name,
+            if pair { "All 9 methods" } else { "Two methods" },
             Some(BLUE),
         ) {
+            if long {
+                self.clear_result();
+            }
             self.first_row = None;
-            self.all_methods = !self.all_methods;
+            self.comparison = if pair {
+                Comparison::All
+            } else {
+                Comparison::Pair
+            };
             self.error = None;
             ui.ctx().request_discard("Switch comparison view");
+            return true;
+        }
+        if (pair || long || self.trace.all.is_empty())
+            && button(
+                ui,
+                rect(r.left() + 342., r.top() - 3., 112., 31.),
+                if long { "Paired river" } else { "Long trial" },
+                Some(GOLD),
+            )
+        {
+            self.reset();
+            if long {
+                self.draft = Draft::paired();
+            } else {
+                self.comparison = Comparison::Long { wop_first: false };
+            }
+            ui.ctx().request_discard("Set up a delayed comparison");
             return true;
         }
         false
@@ -85,7 +106,11 @@ impl Lab {
             .filter(|(_, run)| matches!(&run.finished, Some((_,Ok(o))) if o.stop == Stop::Target))
             .count();
         let progress = if all.is_empty() {
-            "Same game · fresh starts".into()
+            if r.width() < 655. {
+                "Fresh starts".into()
+            } else {
+                "Same game · fresh starts".into()
+            }
         } else if done < all.len() {
             format!("{done} of 9 done  ·  {met} met target")
         } else {
