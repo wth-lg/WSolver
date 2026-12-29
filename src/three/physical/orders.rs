@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
 const STACK: usize = 2 << 20;
-const BLOCKED: u8 = u8::MAX;
+const BLOCKED: u8 = ORDERS.len() as u8;
 pub(super) const ORDERS: [[u8; 3]; 13] = [
     [0, 1, 2],
     [0, 2, 1],
@@ -236,7 +236,7 @@ impl Orders {
         ORDERS.get(usize::from(code)).copied()
     }
 
-    fn row(&self, id: usize) -> &[u8] {
+    pub(super) fn row(&self, id: usize) -> &[u8] {
         let n = self.deals.len();
         &self.codes[id * n..(id + 1) * n]
     }
