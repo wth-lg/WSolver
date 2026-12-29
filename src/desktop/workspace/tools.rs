@@ -49,6 +49,11 @@ impl Tools {
         self.lab.as_deref().and_then(lab::Lab::method_notice)
     }
 
+    pub(super) fn import_tournament(&mut self) {
+        self.select(Tool::Tournament);
+        self.tournament.open_import();
+    }
+
     pub(super) fn compare_methods(&mut self, ui: &Ui) {
         self.select(Tool::Lab);
         self.lab.get_or_insert_default().compare_methods(ui);
