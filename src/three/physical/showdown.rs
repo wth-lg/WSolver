@@ -3,12 +3,15 @@ use super::{Card, Cards, check, mass::Pool, orders::ORDERS};
 use crate::table::{deals::rank_on_board, streets::Node};
 use std::{cmp::Ordering, sync::atomic::AtomicBool};
 
-pub(super) struct Pay {
+/// Terminal tick payoffs indexed by each hand's strength relative to both opponents.
+pub struct TerminalPay {
+    fixed: bool,
     coeff: [[[f64; 3]; 3]; 3],
 }
 
-impl Pay {
-    pub(super) fn new(node: Node<'_>) -> Result<Self, String> {
+impl TerminalPay {
+    /// Prepare one leaf for reuse across boards and iterations of a solve.
+    pub fn new(node: Node<'_>) -> Result<Self, String> {
         if node.bets().len() != 3 || node.actor().is_some() {
             return Err("choose a terminal with exactly three seats".into());
         }
@@ -50,7 +53,10 @@ impl Pay {
                 })
             })
         });
-        Ok(Self { coeff })
+        let fixed = coeff
+            .iter()
+            .all(|m| m.iter().flatten().skip(1).all(|&d| d == 0.));
+        Ok(Self { coeff, fixed })
     }
 }
 
@@ -61,9 +67,35 @@ struct Entry {
     index: u16,
 }
 
-pub(super) struct Ranked(Vec<Entry>);
+/// Sorted live combinations on a complete board. Does not hold reaches or private triples.
+pub struct BoardRanks {
+    entries: Vec<Entry>,
+    sizes: [usize; 3],
+}
 
-impl Ranked {
+/// Temporary storage for a single worker. Safe to reuse with different boards and ranges.
+pub struct Scan {
+    all: Pool,
+    weak: Pool,
+    ties: Pool,
+}
+
+impl Default for Scan {
+    fn default() -> Self {
+        Self {
+            all: Pool::new(),
+            weak: Pool::new(),
+            ties: Pool::new(),
+        }
+    }
+}
+
+impl Scan {
+    /// Heap capacity of a worker's nine card-pair matrices, in bytes.
+    pub const HEAP_BYTES: usize = 9 * Pool::MATRIX_BYTES;
+}
+
+impl BoardRanks {
     pub(super) fn new(cards: &Cards, board: &[Card], cancel: &AtomicBool) -> Result<Self, String> {
         let score = rank_on_board(board);
         let mut sorted = Vec::with_capacity(cards.hands.iter().map(Vec::len).sum());
@@ -82,41 +114,75 @@ impl Ranked {
             }
         }
         sorted.sort_unstable_by_key(|e| (e.rank, e.seat, e.index));
-        Ok(Self(sorted))
+        Ok(Self {
+            entries: sorted,
+            sizes: cards.hands.each_ref().map(Vec::len),
+        })
     }
 
-    pub(super) fn values(
+    /// Fill all three counterfactual net tick vectors as in [Cards::showdown_values].
+    /// Each call overwrites all entries. Discard partial outputs on cancellation.
+    pub fn values(
         &self,
-        pay: &Pay,
+        pay: &TerminalPay,
+        scan: &mut Scan,
         reach: [&[f64]; 3],
         mut out: [&mut [f64]; 3],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        let mut all = Pool::new();
-        let mut weak = Pool::new();
-        let mut ties = Pool::new();
+        check(cancel)?;
+        for (i, &n) in self.sizes.iter().enumerate() {
+            if reach[i].len() != n
+                || out[i].len() != n
+                || reach[i].iter().any(|p| !(0.0..=1.0).contains(p))
+            {
+                return Err("use one finite reach in 0–1 and one output per starting hand".into());
+            }
+        }
         for target in &mut out {
             target.fill(0.);
         }
+        self.price(pay, scan, reach, out, cancel)
+    }
+
+    pub(super) fn price(
+        &self,
+        pay: &TerminalPay,
+        scan: &mut Scan,
+        reach: [&[f64]; 3],
+        out: [&mut [f64]; 3],
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let Scan { all, weak, ties } = scan;
+        all.reset();
         let add = |pool: &mut Pool, e: &Entry| {
             let s = usize::from(e.seat);
             pool.add(s, e.cards, reach[s][usize::from(e.index)]);
         };
-        for e in &self.0 {
-            add(&mut all, e);
+        for e in &self.entries {
+            add(all, e);
         }
-        for group in self.0.chunk_by(|x, y| x.rank == y.rank) {
+        if pay.fixed {
+            for e in &self.entries {
+                let s = usize::from(e.seat);
+                out[s][usize::from(e.index)] = pay.coeff[s][0][0] * all.opponents(s, e.cards);
+            }
+            return Ok(());
+        }
+        weak.reset();
+        // A complete tie group is added and cleared between cancellation checks.
+        for group in self.entries.chunk_by(|x, y| x.rank == y.rank) {
             check(cancel)?;
             for e in group {
-                add(&mut ties, e);
+                add(ties, e);
             }
             for e in group {
                 let s = usize::from(e.seat);
                 out[s][usize::from(e.index)] =
-                    Pool::payoff([&all, &weak, &ties], s, e.cards, &pay.coeff[s]);
+                    Pool::payoff([all, weak, ties], s, e.cards, &pay.coeff[s]);
             }
             for e in group {
-                add(&mut weak, e);
+                add(weak, e);
             }
             ties.clear(group.iter().map(|e| (usize::from(e.seat), e.cards)));
         }
@@ -125,6 +191,15 @@ impl Ranked {
 }
 
 impl Cards {
+    /// Prepare one final board once, for use in [BoardRanks::values].
+    pub fn board_ranks(&self, board: &[Card], cancel: &AtomicBool) -> Result<BoardRanks, String> {
+        check(cancel)?;
+        if self.lookup(board).and_then(|b| b.showdown()).is_none() {
+            return Err("supply all five cards in deal order including the starting board".into());
+        }
+        BoardRanks::new(self, board, cancel)
+    }
+
     /// On one complete board, return counterfactual **net ticks** for
     /// each private hand at a three-seat terminal. Provide reaches and
     /// output slices in [Cards::hands] order. A reach is the hand's range
@@ -144,18 +219,8 @@ impl Cards {
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         check(cancel)?;
-        if self.lookup(board).and_then(|b| b.showdown()).is_none() {
-            return Err("supply all five cards in deal order including the starting board".into());
-        }
-        for (i, hands) in self.hands.iter().enumerate() {
-            if reach[i].len() != hands.len()
-                || out[i].len() != hands.len()
-                || reach[i].iter().any(|p| !(0.0..=1.0).contains(p))
-            {
-                return Err("use one finite reach in 0–1 and one output per starting hand".into());
-            }
-        }
-        let pay = Pay::new(node)?;
-        Ranked::new(self, board, cancel)?.values(&pay, reach, out, cancel)
+        let pay = TerminalPay::new(node)?;
+        self.board_ranks(board, cancel)?
+            .values(&pay, &mut Scan::default(), reach, out, cancel)
     }
 }

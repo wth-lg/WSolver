@@ -133,6 +133,14 @@ pub(super) struct Pool {
 }
 
 impl Pool {
+    pub(super) const MATRIX_BYTES: usize = std::mem::size_of::<[[f64; N]; N]>();
+    pub(super) fn reset(&mut self) {
+        for r in &mut self.ranges {
+            r.weight.fill([0.; N]);
+        }
+        self.clear(std::iter::empty());
+    }
+
     pub(super) fn new() -> Self {
         Self {
             ranges: std::array::from_fn(|_| Range::new()),
