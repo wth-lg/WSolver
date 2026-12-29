@@ -40,6 +40,14 @@ pub fn theme(ctx: &Context) {
     fonts
         .families
         .insert(FontFamily::Name("strong".into()), strong);
+    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/Apple Symbols.ttf") {
+        fonts
+            .font_data
+            .insert("Apple Symbols".into(), FontData::from_owned(bytes).into());
+        for family in fonts.families.values_mut() {
+            family.push("Apple Symbols".into());
+        }
+    }
     ctx.set_fonts(fonts);
     ctx.global_style_mut(|style| {
         style.visuals.selection.bg_fill = rgb(29, 102, 101);
