@@ -19,10 +19,26 @@ fn goal(value: f64) -> String {
 pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
     let x = r.left();
     let y = r.top();
-    heading(ui, pos2(x, y + 15.), "Can anyone play better?", 25., TEXT);
-    let note = "See how much each player could gain by changing their play while the other two keep their strategies.";
+    let (title, note) = if s
+        .ranges
+        .iter()
+        .all(|v| v.trim().eq_ignore_ascii_case("all"))
+    {
+        (
+            "Every hand is in play",
+            "Give each player every pair of cards outside the board. See how often they bet, then look up any hand to compare its moves.",
+        )
+    } else {
+        (
+            "Can anyone play better?",
+            "See how much each player could gain by changing their play while the other two keep their strategies.",
+        )
+    };
+    heading(ui, pos2(x, y + 15.), title, 25., TEXT);
     paragraph(ui, rect(x, y + 46., r.width(), 56.), note, MUTED);
-    readout(ui, r.with_max_y(y + 94.), "intro", || note.into());
+    readout(ui, r.with_max_y(y + 94.), "intro", || {
+        format!("{title}. {note}")
+    });
     let top = y + 114.;
     let h = (r.height() - 300.).clamp(156., 255.) / 3.;
     for (i, (name, sizes)) in [("Flop", &s.flop), ("Turn", &s.turn), ("River", &s.river)]

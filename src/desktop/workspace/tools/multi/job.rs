@@ -71,7 +71,7 @@ impl<T: Send + 'static> Job<T> {
 
 pub(super) fn solve(ctx: Context, study: Study) -> Result<Job<Solution>, String> {
     Job::start(ctx, move |stop, progress| {
-        let p = study.prepare(stop)?;
-        p.layout.solve(p.options, stop, progress)
+        let p = study.prepare_auto(stop)?;
+        p.layout.solve_auto(p.options, stop, progress)
     })
 }

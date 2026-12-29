@@ -1,7 +1,7 @@
 use super::*;
 use wsolver::three::physical::Game;
 
-pub(super) fn paint(ui: &Ui, r: Rect, g: &Game, node: Node<'_>, s: &Step) {
+pub(super) fn paint(ui: &Ui, r: Rect, g: &Game<Adaptive>, node: Node<'_>, s: &Step) {
     let x = r.left();
     let y = r.top();
     heading(ui, pos2(x, y + 15.), "Explore hand", 21., TEXT);

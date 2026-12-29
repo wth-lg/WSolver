@@ -20,7 +20,7 @@ pub(super) fn start(ui: &Ui, mut s: Study) -> Result<Job<Preview>, String> {
                 s.turn.clear();
             }
         }
-        let p = s.prepare(stop)?;
+        let p = s.prepare_auto(stop)?;
         fn bb(ticks: u32) -> String {
             (f64::from(ticks) / 100.).to_string()
         }
@@ -30,7 +30,7 @@ pub(super) fn start(ui: &Ui, mut s: Study) -> Result<Job<Preview>, String> {
             counts: p.layout.cards().hands().each_ref().map(Vec::len),
             rows: p.layout.stats().rows,
             deals: p.layout.cards().triples(),
-            estimate: p.estimate,
+            estimate: p.selection.estimate,
             study: s,
         })
     })
