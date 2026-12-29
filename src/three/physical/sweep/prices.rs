@@ -50,12 +50,8 @@ impl<T: Storage> Profile<T> {
         cancel: &AtomicBool,
     ) -> Result<Analysis, String> {
         check(cancel)?;
-        if self.game.stats().visits > 500_000_000 {
-            return Err(
-                "this tree exceeds 500 million visits. Narrow the ranges or reduce the menu."
-                    .into(),
-            );
-        }
+        let load = self.game.table.work(self.game.stats());
+        load.check()?;
         if !(1..=4096).contains(&memory_mib) || self.analysis_bytes() > memory_mib << 20 {
             return Err(format!(
                 "action analysis needs {} MiB. Use 1–4096 MiB or a smaller tree.",
@@ -82,6 +78,7 @@ impl<T: Storage> Profile<T> {
             let reach = self.reaches(node, board);
             let mut result = vec![0.; 2 * sweep.total];
             let mut scratch = vec![0.; sweep.footprint().space(node)];
+            let mut scans = load.buffers(1);
             let first = game.map.blocks[node].first;
             for a in 0..cols.actions {
                 check(cancel)?;
@@ -97,7 +94,10 @@ impl<T: Storage> Profile<T> {
                     reach.each_ref().map(Vec::as_slice),
                     rows,
                     &mut result,
-                    &mut scratch,
+                    super::Scratch {
+                        values: &mut scratch,
+                        scans: &mut scans,
+                    },
                 )?;
                 for (h, p) in decision.hands.iter().zip(&mut prices) {
                     let Some(p) = p else { continue };

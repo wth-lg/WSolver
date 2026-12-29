@@ -1,4 +1,4 @@
-use super::{Play, Sweep};
+use super::{Play, Scratch, Sweep};
 use crate::three::physical::Storage;
 use std::sync::atomic::AtomicBool;
 
@@ -49,10 +49,10 @@ impl<'a, B: Storage> Sweep<'a, B> {
         reach: [&[f64]; 3],
         rows: P,
         out: &mut [f64],
-        tmp: &mut [f64],
+        tmp: Scratch<'_>,
     ) -> Result<(), String> {
         let b = self.game.map.blocks[i];
-        let (results, scratch) = tmp.split_at_mut(b.copies * out.len());
+        let (results, scratch) = tmp.values.split_at_mut(b.copies * out.len());
         // Only split on the first chance node. Flop workers can reuse
         // their whole scratch for each turn and its serial river traversal.
         let batch = Batch {
@@ -64,7 +64,16 @@ impl<'a, B: Storage> Sweep<'a, B> {
             reach,
             stride: out.len(),
         };
-        batch.run(rows, first, self.workers, results, scratch)?;
+        batch.run(
+            rows,
+            first,
+            self.workers,
+            results,
+            Scratch {
+                values: scratch,
+                scans: tmp.scans,
+            },
+        )?;
         for child in results.chunks_exact(out.len()) {
             super::add(out, child);
         }
@@ -86,7 +95,7 @@ impl<B: Storage> Batch<'_, '_, B> {
         first: usize,
         workers: usize,
         results: &mut [f64],
-        scratch: &mut [f64],
+        scratch: Scratch<'_>,
     ) -> Result<(), String> {
         let b = self.serial.game.map.blocks[self.i];
         if workers == 1 {
@@ -94,8 +103,17 @@ impl<B: Storage> Batch<'_, '_, B> {
                 let board = self.serial.game.cards().board(b.len, first + j).unwrap();
                 let (sub, rest) = rows.split(b.span);
                 rows = rest;
-                self.serial
-                    .play(self.i, board, self.reach, sub, out, scratch)?;
+                self.serial.play(
+                    self.i,
+                    board,
+                    self.reach,
+                    sub,
+                    out,
+                    Scratch {
+                        values: scratch.values,
+                        scans: scratch.scans,
+                    },
+                )?;
             }
             return Ok(());
         }
@@ -105,10 +123,37 @@ impl<B: Storage> Batch<'_, '_, B> {
         let cards = (results.len() / self.stride) * left / workers;
         let (a, b) = rows.split(cards * b.span);
         let (x, y) = results.split_at_mut(cards * self.stride);
-        let (p, q) = scratch.split_at_mut((scratch.len() / workers) * left);
+        let (p, q) = scratch
+            .values
+            .split_at_mut((scratch.values.len() / workers) * left);
+        let (low_scans, high_scans) = scratch
+            .scans
+            .split_at_mut((scratch.scans.len() / workers) * left);
         let (low, high) = rayon::join(
-            || self.run(a, first, left, x, p),
-            || self.run(b, first + cards, workers - left, y, q),
+            || {
+                self.run(
+                    a,
+                    first,
+                    left,
+                    x,
+                    Scratch {
+                        values: p,
+                        scans: low_scans,
+                    },
+                )
+            },
+            || {
+                self.run(
+                    b,
+                    first + cards,
+                    workers - left,
+                    y,
+                    Scratch {
+                        values: q,
+                        scans: high_scans,
+                    },
+                )
+            },
         );
         low.and(high)
     }

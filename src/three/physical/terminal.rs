@@ -1,5 +1,5 @@
 use super::{Board, Card, Game, check, game::Dense};
-use crate::three::physical::Storage;
+use crate::three::physical::{Scan, Stats, Storage};
 use std::sync::atomic::AtomicBool;
 
 impl<T: Storage> Game<T> {
@@ -35,16 +35,64 @@ impl<T: Storage> Game<T> {
                 return Err("use one finite reach in 0–1 and one output per starting hand".into());
             }
         }
-        self.table.leaf(block.first, board, reach, out, cancel)
+        let mut areas = self.table.work(self.stats()).buffers(1);
+        self.table
+            .leaf(block.first, board, reach, out, areas.first_mut(), cancel)
     }
 }
+#[derive(Clone, Copy)]
+pub struct Load {
+    pub(super) visits: u64,
+    pub(super) by_hand: bool,
+}
+
+impl Load {
+    pub(super) fn deals(stats: Stats) -> Self {
+        Self {
+            visits: stats.visits,
+            by_hand: false,
+        }
+    }
+
+    pub(super) fn bytes(self, workers: usize) -> usize {
+        if self.by_hand {
+            workers * (size_of::<Scan>() + Scan::HEAP_BYTES)
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn buffers(self, workers: usize) -> Vec<Scan> {
+        let n = if self.by_hand { workers } else { 0 };
+        (0..n).map(|_| Scan::default()).collect()
+    }
+    pub(super) fn check(self) -> Result<(), String> {
+        if self.visits > 500_000_000 {
+            let what = if self.by_hand {
+                "private hand"
+            } else {
+                "terminal deal"
+            };
+            return Err(format!(
+                "one pass exceeds 500 million {what} visits. Narrow the ranges or remove a bet size."
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub trait Leaf {
+    fn work(&self, stats: Stats) -> Load {
+        Load::deals(stats)
+    }
+
     fn leaf(
         &self,
         terminal: usize,
         board: Board,
         reach: [&[f64]; 3],
         out: [&mut [f64]; 3],
+        scan: Option<&mut Scan>,
         cancel: &AtomicBool,
     ) -> Result<(), String>;
 }
@@ -56,6 +104,7 @@ impl Leaf for Dense {
         board: Board,
         reach: [&[f64]; 3],
         out: [&mut [f64]; 3],
+        _: Option<&mut Scan>,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         let end = &self.ends[terminal];
