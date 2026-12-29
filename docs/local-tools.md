@@ -2525,8 +2525,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.44 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.45 elsewhere and use the original app to
+resume 0.45 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.46 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -3479,7 +3479,9 @@ Should you pay another **1.5 bb** to see the board?
    The pot holds **4 bb**. A call makes it **5.5 bb**. You need to get back
    1.5 ÷ 5.5, or **27.3%** of the final pot on average, including your
    share of any ties. Folding gives up your posted blind.
-2. Choose **Try a hand**. Wait for the six players to train locally.
+2. Leave **Shared suits** on and choose **Try a hand**. With this
+   setting all four suited versions of ace-king learn one strategy.
+   Your Mac trains all six seats.
    Only your two cards appear. Press **1** for **Fold** or **2** for
    **Call 1.5 bb**. The estimates appear after you choose.
 3. Read **Net bb** from before the blinds. Fold is −1.000. For example, if calling is
@@ -3492,22 +3494,69 @@ Should you pay another **1.5 bb** to see the board?
    from sampling those deals. It leaves out training error. **Too close
    to call** means that the difference is within two standard errors of
    zero. This rule is a reminder about noise. There is no score.
-5. Choose **Compare suits** or press **S**. Browse with **Up** and
-   **Down**. **Dealt** marks your original hand. There are six ways to
-   hold a pair, four to hold a suited hand and twelve to hold an offsuit
-   hand. Each combination learned from its own deals. A suit with a
-   higher estimate here has no special advantage in a new game.
-   **Esc** returns to your answer. Press **N** for **Next hand**.
+5. Press **G** to see the whole group or **E** for **My cards**.
+   The group combines the original deals with their line weights.
+   The exact cards use a smaller sample. If the estimates point in
+   different directions, start with the group. No suit has a built-in
+   edge in this lesson.
+6. Choose **Compare suits** or press **S**. Use **Up** and **Down**.
+   **Dealt** marks your hand. A pair has six combinations, a suited
+   hand has four and an offsuit hand has twelve. **Esc** brings you
+   back to your answer. Press **N** for **Next hand** when available.
 
-**Check a fixed example.** Choose **Back to lesson → Return to chart**,
-or **Measure hands** from the opening screen. Select **AA**. At the
-original settings, calling earns an estimated **3.104 bb** more than
-folding across all six pairs of aces. The paired standard error is
-**0.087 bb**. Choose **Next** to see A♦ A♣. The estimate for that pair is
-**+3.191 bb** with a larger standard error of **0.199 bb**. Choose
-**Try a hand** here for a fresh question drawn across the eligible hands.
-**Back to chart** brings back your exact aces. **Back to Table** returns
-to your other game, even if you left edits in **Wide ranges**.
+### Try the same hand two ways
+
+Choose **Back to lesson → Return to chart**, or **Measure hands** from
+the opening screen. Select **AA**. Read the extra amount a call earns
+over folding across all six ace pairs. Choose **Next** to see A♦ A♣.
+The first column below is what you should see with the initial
+**Fresh tries** setting of `1048576`. Parentheses give **Paired SE**.
+
+| Call minus fold | Shared suits | Separate suits |
+| --- | ---: | ---: |
+| All six ace pairs | +3.151 bb (0.093 bb) | +3.104 bb (0.087 bb) |
+| A♦ A♣ | +3.192 bb (0.206 bb) | +3.191 bb (0.199 bb) |
+
+For the second column, choose **Back to lesson → Separate suits →
+Measure hands**. Now each pair of cards learns from its own deals.
+The trained mix can vary by suit. A practice answer uses only the exact
+cards. Switching methods preserves each chart for this session.
+
+Choose **Try a hand** from either chart for a question drawn across
+eligible hands. **Back to chart** restores your selection. **Back to Table**
+returns to your other game, even if you left edits in **Wide ranges**.
+
+### Check a six-seat strategy
+
+After measuring a chart, choose **Back to lesson → Check strategy**.
+Each row compares two plans for **one player** over all deals, from
+before posting the blinds. The other five seats keep their original
+strategies. The challenger learns one move per starting hand at each
+decision using 131,072 deals. Both plans then play the same 262,144 new
+deals. None of these deals trained the original strategy or priced the
+practice chart.
+
+* Select **BB** or use **Up** and **Down**. In the shared model the
+  change is **−0.0077 bb** per deal
+  (paired SE **0.0019 bb**). In the separate model it gains **+0.1214 bb**
+  (paired SE **0.0021 bb**). The challenger can make a worse decision.
+  Its failure to improve cannot prove the strategy is optimal.
+* With **Shared suits** and **BB** selected, choose **Compare hands**.
+  The largest change on the button line is **95o**, nine-five offsuit.
+  The trained plan calls **99.58%** of the time. The new plan folds.
+  The change of **−99.58 percentage points** describes how often this
+  hand calls. Only the seat as a whole has an earnings comparison.
+* Select **AA** or use the arrow keys. Choose **Next** to inspect
+  A♦ A♣. **96** of the group's **592** fit deals had these exact
+  cards. **Prev**, **Next** and **All** switch between combinations and
+  the group. The grid gives each combination equal weight. The practice
+  chart weights by how likely the players are to reach the decision.
+* Click **UTG** to let the first player raise. The button now calls.
+  Compare the same two cards against two opponents. Click either player
+  to remove them. When all five players fold you win the small blind,
+  **+0.5 bb**, without acting. Choose **Back to results** and select
+  another seat to explore the rest of the 62 decisions. **Back to lesson**
+  keeps the completed check.
 
 ### Which hands can I practice?
 
@@ -3517,10 +3566,12 @@ one fewer ace for the player on the button. Each draw uses the same measured cha
 hand can repeat.
 
 The default run trains on **491,520** deals and measures **1,048,576**
-other deals. All **1,326** starting hands qualify here. Change **Fresh
-tries** to `262144` and choose **Measure**. Just 18 hands now qualify,
-about **1.65%** of the measured line. Restore `1048576` and measure
-again for the original chart. The seed stays fixed.
+other deals. With **Shared suits**, **1,321** of the **1,326** exact hands
+qualify, covering **99.6549%** of the measured line. Change **Fresh tries**
+to `262144` and choose **Measure**. Just **1 hand** qualifies, covering
+**0.1578%**. With **Separate suits** the same budgets give 1,326 hands
+and 18 hands respectively. Restore `1048576` and measure again for the
+original chart. The seed stays fixed.
 
 A practice hand needs positive training reach, at least 30 training
 deals where the opponents could reach this point and at least 30

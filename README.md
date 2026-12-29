@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.45.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.44 or earlier,
+This guide covers **0.46.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.45 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -151,8 +151,16 @@ In **Tools → Table → [Defend BB](docs/local-tools.md#defend-the-big-blind)**
 three players fold, the button opens to 2.5 big blinds and the small
 blind folds. Choose **Try a hand** to practice the last decision. Press
 **1** to fold or **2** to call. Compare both prices after you choose.
-Press **S** to see other suits of the same hand. This six-seat exercise
-allows one raise and runs out the board after a call.
+**Shared suits** learns one strategy for each starting hand. Compare
+the group (**G**) with your exact cards (**E**) or explore the other
+suits (**S**). This exercise allows one raise and runs out the board
+after a call.
+
+Choose **Back to lesson → [Check strategy](docs/local-tools.md#check-a-six-seat-strategy)**.
+Try a different plan at each seat on the same test deals. Select
+**Compare hands** and change who entered the pot. The grid shows
+how often each hand plays. The results show what the new plan earned
+over all hands at that seat.
 
 Open **Tools → Table → [Button & blinds](docs/button-and-blinds.md)**.
 Choose **Big blind → Train all three seats**. You have ace-king facing
@@ -272,7 +280,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.45.0, build 49).
+The script builds and verifies `target/WSolver.app` (0.46.0, build 50).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
