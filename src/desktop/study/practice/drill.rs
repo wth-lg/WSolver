@@ -9,6 +9,7 @@ use super::*;
 pub(super) struct Dialog {
     focus: Focus,
     presets: presets::Presets,
+    browse: recap::Browse,
 }
 
 impl Dialog {
