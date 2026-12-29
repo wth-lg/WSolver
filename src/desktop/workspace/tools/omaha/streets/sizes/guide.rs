@@ -103,7 +103,7 @@ impl Guide {
                         };
             (focus, message)
         } else {
-            ("What changes between games?".into(),"Keep the hands, pot and other betting rules fixed. Let one player open for one size or just check. Both players learn each game from scratch.".into())
+            ("What changes between games?".into(),"Only the opening options change. Each bet gets its own game. Full menu offers the original sizes together. Both players learn each game from scratch.".into())
         };
         let block = |i: f32| rect(body.left(), body.top() + i * 96., body.width(), 84.);
         note(ui, block(0.), "status", &focus, &message);
@@ -119,7 +119,7 @@ impl Guide {
             block(2.),
             "rate",
             "How often the player bets",
-            "OOP acts first. IP can open only after OOP checks. IP’s bet rate counts just those hands, but EV still counts every line. A dash means the bet was unavailable or never reached.",
+            "Count bets at any price when the player can open. IP can open only after OOP checks. EV still counts every line. A dash means no bet was available or the player never got to choose.",
         );
         note(
             ui,
