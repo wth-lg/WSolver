@@ -55,7 +55,11 @@ pub struct Solution<T = crate::three::physical::Dense> {
 }
 
 impl TrainCost {
-    fn measured(mut self, stats: Stats, o: Options) -> Result<Self, String> {
+    pub(in crate::three::physical) fn measured(
+        mut self,
+        stats: Stats,
+        o: Options,
+    ) -> Result<Self, String> {
         if !o.target_pct.is_finite()
             || o.target_pct < 0.
             || !(1..=100_000).contains(&o.check_every)
@@ -65,7 +69,8 @@ impl TrainCost {
         }
         self.bytes += size_of::<Vec<f64>>() + stats.cells * size_of::<f64>();
         let checks = o.rounds.min(o.rounds / o.check_every + 2);
-        self.visits += u64::from(checks) * stats.visits;
+        let per_pass = self.visits / u64::from(o.rounds);
+        self.visits += u64::from(checks) * per_pass;
         Ok(self)
     }
 }
@@ -112,6 +117,7 @@ impl Layout {
             &self.cards,
             &self.map,
             game.retained_bytes,
+            super::super::terminal::Load::deals(self.stats()),
             o.method,
             o.rounds,
             o.workers,

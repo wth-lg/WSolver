@@ -17,6 +17,7 @@ pub struct TrainCost {
     pub workers: usize,
     pub learned_bytes: usize,
     pub bytes: usize,
+    /// Terminal deal visits for enumerated games, or private hand visits for rank scans.
     pub visits: u64,
 }
 
@@ -35,6 +36,7 @@ impl<T: Storage> Game<T> {
             self.cards(),
             &self.map,
             self.retained_bytes,
+            self.table.work(self.stats()),
             method,
             rounds,
             workers,
@@ -87,10 +89,11 @@ impl<T: Storage> Game<T> {
 }
 
 impl TrainCost {
-    fn quote(
+    pub(super) fn quote(
         cards: &Cards,
         map: &Map,
         retained: usize,
+        load: super::terminal::Load,
         method: Method,
         rounds: u32,
         workers: usize,
@@ -99,21 +102,23 @@ impl TrainCost {
         if !(1..=100_000).contains(&rounds) {
             return Err("use 1–100000 training rounds".into());
         }
-        if map.stats.visits > 500_000_000 {
-            return Err("one round exceeds 500 million terminal deal visits. Narrow the ranges or remove a bet size.".into());
-        }
+        load.check()?;
         let count = if matches!(method, Method::Predictive(_)) {
             3
         } else {
             2
         };
         let learned_bytes = map.stats.cells * count * size_of::<f64>();
-        let bytes = retained + learned_bytes + size_of::<State>() + sweep.bytes();
+        let bytes = retained
+            + learned_bytes
+            + size_of::<State>()
+            + sweep.bytes()
+            + load.bytes(sweep.workers);
         Ok(TrainCost {
             workers: sweep.workers,
             learned_bytes,
             bytes,
-            visits: map.stats.visits * u64::from(rounds),
+            visits: load.visits * u64::from(rounds),
         })
     }
 

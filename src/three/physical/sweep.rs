@@ -1,4 +1,4 @@
-use crate::three::physical::Storage;
+use crate::three::physical::{Scan, Storage};
 mod parallel;
 pub(super) mod prices;
 
@@ -19,9 +19,7 @@ impl<T: Storage> Profile<T> {
     /// There is no equilibrium guarantee in a three-player game.
     pub fn evaluate(&self, memory_mib: usize, cancel: &AtomicBool) -> Result<[Values; 3], String> {
         check(cancel)?;
-        if self.game.stats().visits > 500_000_000 {
-            return Err("one evaluation exceeds 500 million terminal deal visits".into());
-        }
+        self.game.table.work(self.game.stats()).check()?;
         if !(1..=4096).contains(&memory_mib) || self.evaluation_bytes() > memory_mib << 20 {
             return Err(format!(
                 "evaluation needs {} MiB. Use 1–4096 MiB or a smaller tree.",
@@ -68,6 +66,14 @@ pub(super) struct Work {
     weights: [Vec<f64>; 3],
     result: Vec<f64>,
     scratch: Vec<f64>,
+    scans: Vec<Scan>,
+}
+
+// A branch borrows a contiguous region for its strategy traversal and
+// zero (dense) or one rank scratch per active worker.
+struct Scratch<'a> {
+    values: &'a mut [f64],
+    scans: &'a mut [Scan],
 }
 
 impl<'a, T: Storage> Sweep<'a, T> {
@@ -94,6 +100,7 @@ impl<'a, T: Storage> Sweep<'a, T> {
 
     pub(super) fn workspace_bytes(&self) -> usize {
         self.footprint().workspace_bytes()
+            + self.game.table.work(self.game.stats()).bytes(self.workers)
     }
 
     pub(super) fn workspace(&self) -> Work {
@@ -106,6 +113,11 @@ impl<'a, T: Storage> Sweep<'a, T> {
                 .map(|v| v.iter().map(|h| f64::from(h.weight)).collect()),
             result: vec![0.; 2 * self.total],
             scratch: vec![0.; self.footprint().space(0)],
+            scans: self
+                .game
+                .table
+                .work(self.game.stats())
+                .buffers(self.workers),
         }
     }
 
@@ -119,7 +131,10 @@ impl<'a, T: Storage> Sweep<'a, T> {
             work.weights.each_ref().map(Vec::as_slice),
             rows,
             &mut work.result[..len],
-            &mut work.scratch,
+            Scratch {
+                values: &mut work.scratch,
+                scans: &mut work.scans,
+            },
         )
     }
 
@@ -147,7 +162,7 @@ impl<'a, T: Storage> Sweep<'a, T> {
         reach: [&[f64]; 3],
         mut rows: P,
         out: &mut [f64],
-        tmp: &mut [f64],
+        tmp: Scratch<'_>,
     ) -> Result<(), String> {
         let b = self.game.map.blocks[i];
         if b.copies == 1 {
@@ -158,12 +173,22 @@ impl<'a, T: Storage> Sweep<'a, T> {
         if self.workers > 1 {
             self.chance(i, prefix.index() * b.copies, reach, rows, out, tmp)?;
         } else {
-            let (child, tmp) = tmp.split_at_mut(out.len());
+            let (child, floats) = tmp.values.split_at_mut(out.len());
             for j in 0..b.copies {
                 let board = cards.board(b.len, prefix.index() * b.copies + j).unwrap();
                 let (sub, rest) = rows.split(b.span);
                 rows = rest;
-                self.play(i, board, reach, sub, child, tmp)?;
+                self.play(
+                    i,
+                    board,
+                    reach,
+                    sub,
+                    child,
+                    Scratch {
+                        values: floats,
+                        scans: tmp.scans,
+                    },
+                )?;
                 add(out, child);
             }
         }
@@ -183,7 +208,7 @@ impl<'a, T: Storage> Sweep<'a, T> {
         reach: [&[f64]; 3],
         rows: P,
         out: &mut [f64],
-        tmp: &mut [f64],
+        tmp: Scratch<'_>,
     ) -> Result<(), String> {
         let blocks = &self.game.map.blocks;
         let b = blocks[i];
@@ -191,9 +216,14 @@ impl<'a, T: Storage> Sweep<'a, T> {
             let (v, best) = out.split_at_mut(self.total);
             let (one, rest) = v.split_at_mut(self.hands[0]);
             let (two, three) = rest.split_at_mut(self.hands[1]);
-            self.game
-                .table
-                .leaf(b.first, board, reach, [one, two, three], self.cancel)?;
+            self.game.table.leaf(
+                b.first,
+                board,
+                reach,
+                [one, two, three],
+                tmp.scans.first_mut(),
+                self.cancel,
+            )?;
             if !P::LEARN {
                 best.copy_from_slice(v);
             }
@@ -206,6 +236,7 @@ impl<'a, T: Storage> Sweep<'a, T> {
         let n = self.hands[actor];
         let base = self.base[actor];
         let (here, mut rest) = rows.split(b.local);
+        let Scratch { values: tmp, scans } = tmp;
         let (prob, tmp) = tmp.split_at_mut(b.local);
         let (actions, tmp) = tmp.split_at_mut(if P::LEARN { b.local } else { 0 });
         let (next, tmp) = tmp.split_at_mut(n);
@@ -225,7 +256,14 @@ impl<'a, T: Storage> Sweep<'a, T> {
             let successor = blocks[id];
             let (sub, tail) = rest.split(successor.span * successor.copies);
             rest = tail;
-            self.visit(id, board, branch, sub, child, tmp)?;
+            self.visit(
+                id,
+                board,
+                branch,
+                sub,
+                child,
+                Scratch { values: tmp, scans },
+            )?;
             // Opponents already see this action in their counterfactual
             // mass. Only the acting player mixes or chooses here.
             add(&mut out[..base], &child[..base]);
