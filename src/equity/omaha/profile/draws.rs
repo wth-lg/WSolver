@@ -2,7 +2,7 @@
 //! opponent's cards. A completion need not win or even be the best five
 //! available to the holder. There is no probability model here.
 
-use super::{Board, Made, five, mask};
+use super::{Board, Made, Selection, five, mask};
 use crate::equity::omaha::Category::{Flush, Straight, StraightFlush};
 use chop_solver::{
     cards::Card,
@@ -128,15 +128,69 @@ impl DrawTable<'_> {
 #[derive(Clone, Copy, Debug)]
 pub struct Completion {
     pub card: Card,
-    pub straight: bool,
-    pub flush: bool,
+    /// Highest straight or straight flush among new straight completions.
+    pub straight: Option<Selection>,
+    /// Highest flush or straight flush among new flush completions.
+    pub flush: Option<Selection>,
+    /// One set of five for the best legal opposing pair.
+    pub reply: Selection,
     /// Best five and strongest physically possible reply on the new board.
     pub made: Made,
 }
 
+impl Completion {
+    fn new(board: &[Card], hand: [Card; 4], card: Card, made: Made, draws: Draws) -> Self {
+        let straight = draws.straight & (1 << card) != 0;
+        let flush = draws.flush & (1 << card) != 0;
+        let mut s = None;
+        let mut f = None;
+        let mut reply = None;
+        // The best opposing five can already have been made before this card.
+        for i in 2..board.len() {
+            for j in 1..i {
+                for &x in &board[..j] {
+                    let [y, z] = [board[j], board[i]];
+                    let public = [x, y, z];
+                    let [p, q] = made.reply.cards;
+                    let r = five::strength([p, q, x, y, z]);
+                    if reply.is_none() && r == made.reply.rank {
+                        reply = Some(Selection::ranked(r, [p, q], public));
+                    }
+                    if z != card {
+                        continue;
+                    }
+                    for [p, q] in super::super::pairs(hand) {
+                        let rank = five::strength([p, q, x, y, z]);
+                        let five = Selection::ranked(rank, [p, q], public);
+                        if straight
+                            && matches!(five.category, Straight | StraightFlush)
+                            && s.is_none_or(|old: Selection| old.rank < rank)
+                        {
+                            s = Some(five);
+                        }
+                        if flush
+                            && matches!(five.category, Flush | StraightFlush)
+                            && f.is_none_or(|old: Selection| old.rank < rank)
+                        {
+                            f = Some(five);
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            card,
+            straight: s,
+            flush: f,
+            reply: reply.expect("opposing pair ranked on the same board"),
+            made,
+        }
+    }
+}
+
 impl DrawTable<'_> {
     /// Explain a single selected hand after filtering the full range. The
-    /// straight and flush flags may both be true, including when a different
+    /// straight and flush selections may both be present, including when a different
     /// combination of two private cards is needed for each type.
     pub fn completions(&self, hand: [Card; 4]) -> Result<Vec<Completion>, String> {
         let (_, draws) = self.inspect(hand)?;
@@ -145,16 +199,10 @@ impl DrawTable<'_> {
         let mut public = self.board.cards.clone();
         while cards != 0 {
             let card = cards.trailing_zeros() as Card;
-            let bit = 1 << card;
             cards &= cards - 1;
             public.push(card);
             let made = Board::new(&public)?.inspect(hand)?;
-            out.push(Completion {
-                card,
-                straight: draws.straight & bit != 0,
-                flush: draws.flush & bit != 0,
-                made,
-            });
+            out.push(Completion::new(&public, hand, card, made, draws));
             public.pop();
         }
         Ok(out)
