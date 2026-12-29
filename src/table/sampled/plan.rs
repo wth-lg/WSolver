@@ -14,7 +14,7 @@ type Previous = Option<(usize, usize)>;
 #[derive(Clone, Copy)]
 pub(super) enum Task {
     Train(Options, Dealing),
-    Evaluate(evaluate::Options),
+    Evaluate(evaluate::Options, bool),
     Chart(chart::Options, usize),
 }
 
@@ -46,7 +46,10 @@ impl<'a> Plan<'a> {
         // Bounds before products: 2^18 nodes, 1326 hands per seat, 9 seats,
         // 2^16 proposals per batch, 100000 batches. Count all leaves even
         // when folded out. Each internal edge needs one cell per actor hand.
-        let shared = matches!(task, Task::Train(_, Dealing::SharedSuits));
+        let shared = matches!(
+            task,
+            Task::Train(_, Dealing::SharedSuits) | Task::Evaluate(_, true)
+        );
         let policies = |actor: usize| if shared { CLASSES } else { ranges[actor].len() };
         let mut rows = 0u64;
         let mut cells = 0u64;
@@ -69,7 +72,7 @@ impl<'a> Plan<'a> {
         let (batch, threads, mb) = match task {
             Task::Train(o, _) => (o.batch_size, o.threads, o.max_memory_mb),
             Task::Chart(o, _) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
-            Task::Evaluate(o) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
+            Task::Evaluate(o, _) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
         };
         let batch = batch as u64;
         let lanes = batch.div_ceil(64).min(8);
@@ -96,13 +99,14 @@ impl<'a> Plan<'a> {
                     bytes + n * size_of::<usize>() as u64,
                 )
             }
-            Task::Evaluate(o) => {
-                let hands = ranges.iter().map(|r| r.len() as u64).sum::<u64>();
+            Task::Evaluate(o, _) => {
+                let hands = (0..ranges.len()).map(|i| policies(i) as u64).sum::<u64>();
                 // Each lane aggregates by hand and leaf. Test scratch holds
                 // paired values per seat. Count both phases conservatively.
                 let work = (u64::from(o.fit) + u64::from(o.test)) * (visits + n * s)
                     + hands * n * (lanes + 2)
-                    + cells;
+                    + output
+                    + if shared { rows * (lanes + 2) } else { 0 };
                 let bytes = rows * size_of::<evaluate::Choice>() as u64
                     + n * 8
                     + batch * MAX_SEATS as u64 * 16
@@ -131,7 +135,7 @@ impl<'a> Plan<'a> {
         if bytes > (mb as u64) << 20 {
             let phase = match task {
                 Task::Train(..) => "training",
-                Task::Evaluate(_) => "evaluation",
+                Task::Evaluate(..) => "evaluation",
                 Task::Chart(..) => "chart",
             };
             return Err(format!(
@@ -186,6 +190,17 @@ impl<'a> Plan<'a> {
             start += hands * len;
         }
         Ok(plan)
+    }
+
+    pub fn policy_ids(&self, deal: &Sample, physical: [usize; MAX_SEATS]) -> [usize; MAX_SEATS] {
+        let Some(ids) = &self.classes else {
+            return physical;
+        };
+        let mut policy = [0; MAX_SEATS];
+        for (seat, &combo) in deal.combos().iter().enumerate() {
+            policy[seat] = ids[combo as usize] as usize;
+        }
+        policy
     }
 
     pub fn report(

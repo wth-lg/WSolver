@@ -70,12 +70,7 @@ impl Lane {
             for (seat, &combo) in deal.combos().iter().enumerate() {
                 hand[seat] = plan.local[seat][combo as usize];
             }
-            let mut policy = hand;
-            if let Some(classes) = &plan.classes {
-                for (seat, &combo) in deal.combos().iter().enumerate() {
-                    policy[seat] = classes[combo as usize] as usize;
-                }
-            }
+            let policy = plan.policy_ids(deal, hand);
             self.flow[0] = [1.; MAX_SEATS];
             for b in &plan.branches {
                 let reach = self.flow[b.node];

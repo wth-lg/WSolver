@@ -55,7 +55,11 @@ pub struct Choice {
     pub training: Coverage,
     /// Fit deals with this combo and positive reach from all other seats.
     pub fit_samples: u32,
-    /// None keeps the training mix because no fit deal reached this row.
+    /// For a class-constrained fit, total observations across all members
+    /// of this hand's starting class. Repeated on each member, never summed.
+    pub class_samples: Option<u32>,
+    /// None keeps the training mix because no fit deal reached this
+    /// response row (class when grouped, physical combo otherwise).
     pub action: Option<Action>,
 }
 
@@ -98,6 +102,31 @@ impl Report {
         options: Options,
         cancel: &AtomicBool,
     ) -> Result<Option<Evaluation>, String> {
+        self.evaluate_response(tree, options, cancel, false)
+    }
+    /// As [Self::evaluate], fitting one candidate action per starting hand
+    /// class, even when the training strategy distinguished exact suits.
+    /// Opponents and the held-out score still use the original cards. Only
+    /// for full-deck training. Measures a candidate, never the best-response gap.
+    pub fn evaluate_by_class(
+        &self,
+        tree: &Tree,
+        options: Options,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Evaluation>, String> {
+        self.evaluate_response(tree, options, cancel, true)
+    }
+
+    fn evaluate_response(
+        &self,
+        tree: &Tree,
+        options: Options,
+        cancel: &AtomicBool,
+        shared: bool,
+    ) -> Result<Option<Evaluation>, String> {
+        if shared && !self.uses_full_deck() {
+            return Err("Fit by class requires full-deck training.".into());
+        }
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -120,7 +149,7 @@ impl Report {
             return Err("Evaluation requires observed training deals and the same seats.".into());
         }
         let mut source = self.next_sampler()?;
-        let plan = Plan::new(tree, source.ranges(), plan::Task::Evaluate(options))?;
+        let plan = Plan::new(tree, source.ranges(), plan::Task::Evaluate(options, shared))?;
         self.validate(&plan, source.ranges())?;
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(options.threads)

@@ -1,5 +1,5 @@
 use super::{Choice, Plan, Report, Sample};
-use crate::table::MAX_SEATS;
+use crate::table::{MAX_SEATS, heads_up::CLASSES};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -20,7 +20,11 @@ impl Fit {
         let mut offset = [0; MAX_SEATS + 1];
         let mut hands = 0;
         for (seat, r) in ranges.iter().enumerate() {
-            hands += r.len();
+            hands += if plan.classes.is_some() {
+                CLASSES
+            } else {
+                r.len()
+            };
             offset[seat + 1] = hands;
         }
         let lanes = (0..plan.lanes)
@@ -72,9 +76,10 @@ impl Fit {
                             }
                         }
                     }
+                    let policy = plan.policy_ids(deal, hand);
                     for (l, (leaf, net)) in plan.settlements(deal).enumerate() {
                         for i in 0..seats {
-                            let base = (self.offset[i] + hand[i]) * plan.leaves.len();
+                            let base = (self.offset[i] + policy[i]) * plan.leaves.len();
                             lane.payoffs[base + l] += lane.reach[leaf][i] * net[i] as f64;
                         }
                     }
@@ -94,6 +99,7 @@ impl Fit {
                     combo: h.combo,
                     training: h.coverage,
                     fit_samples: self.lanes.iter().map(|lane| lane.samples[row]).sum(),
+                    class_samples: None,
                     action: None,
                 });
             }
@@ -101,7 +107,19 @@ impl Fit {
         let mut value = vec![0.; plan.tree.node_count()];
         for seat in 0..plan.local.len() {
             let hands = self.offset[seat + 1] - self.offset[seat];
+            // Pool only the responder's private hands. Public histories,
+            // opponent actions and settlements retain physical card removal.
+            let mut groups = Vec::new();
+            if let Some(classes) = &plan.classes {
+                groups.resize_with(CLASSES, || Vec::with_capacity(12));
+                for (id, &class) in classes.iter().enumerate() {
+                    groups[class as usize].push(plan.local[seat][id]);
+                }
+            }
             for h in 0..hands {
+                let members = groups
+                    .get(h)
+                    .map_or(std::slice::from_ref(&h), Vec::as_slice);
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
@@ -114,20 +132,24 @@ impl Fit {
                     // Opponent probabilities are already in the leaf sums.
                     value[b.node] = if b.actor != seat {
                         children.iter().sum()
-                    } else if choices[b.row + h].fit_samples == 0 {
-                        children
-                            .iter()
-                            .zip(&d.hands[h].strategy)
-                            .map(|(v, p)| v * p)
-                            .sum()
                     } else {
+                        let samples: u32 = members
+                            .iter()
+                            .map(|&i| choices[b.row + i].fit_samples)
+                            .sum();
                         let mut best = 0;
                         for a in 1..b.len {
                             if children[a] > children[best] {
                                 best = a;
                             }
                         }
-                        choices[b.row + h].action = Some(d.actions[best]);
+                        for &i in members {
+                            let choice = &mut choices[b.row + i];
+                            choice.class_samples = plan.classes.as_ref().map(|_| samples);
+                            choice.action = (samples > 0).then_some(d.actions[best]);
+                        }
+                        // Without opponent reach every child sum is zero.
+                        // Leave the original strategy in place on test deals.
                         children[best]
                     };
                 }
