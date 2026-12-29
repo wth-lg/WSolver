@@ -64,6 +64,12 @@ impl Study {
                 let body = r.with_min_y(r.top() + 61.).with_max_y(r.bottom() - 51.);
                 if guide.example {
                     guide.lesson(ui, body);
+                } else if self.summary.as_ref().is_some_and(|s|s.open) {
+                    let block=|i:f32|rect(body.left(),body.top()+i*96.,body.width(),84.);
+                    note(ui,block(0.),"limit","How much can you give up?","Set Max cost as a share of the starting pot. We suggest the fewest bets we can place within that limit. You can change it without solving again.");
+                    note(ui,block(1.),"example","Why call it an example?","We show the menu with the highest lower estimate at each count. If other menus could be just as good, select the row to see how many are close.");
+                    note(ui,block(2.),"gain","What does one more size buy?","Gain compares the best menus at consecutive counts. They can have different bets. If the range includes zero, we cannot tell whether the extra size helps.");
+                    note(ui,block(3.),"cost","How do we estimate the cost?","We compare the highest value possible with all prices to the lowest for this example, using best replies. All games shows every row. You can study up to three bets.");
                 } else {
                     Guide::read(
                         ui,

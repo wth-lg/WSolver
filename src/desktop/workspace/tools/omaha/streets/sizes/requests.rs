@@ -129,6 +129,7 @@ impl Study {
         if let Some((sizes, plan)) = shown.inner
             && sizes != self.sizes
         {
+            self.summary = None;
             self.result = None;
             self.transfer_error = None;
             self.plan = Ok(plan);
