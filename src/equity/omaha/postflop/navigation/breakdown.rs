@@ -1,7 +1,9 @@
 //! Explore a subset of one player's reached hands without changing the game.
 
 mod filter;
+mod values;
 pub use filter::{Draw, Filter, MadeHand, Strength};
+pub use values::{GroupValue, MoveValue};
 
 use super::{Holding, replay::Sum};
 use crate::equity::omaha::{
