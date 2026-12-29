@@ -122,6 +122,30 @@ impl Draft {
         draft
     }
 
+    const MENU_HANDS: [&'static str; 2] = [
+        "KhKs9h8d,AdAc9d8s,JhJc9s8c,6d5dQh3s",
+        "QdQcAs6c,TcTh2h9c,AhKd3cJd,7c8h5s3d",
+    ];
+
+    pub fn bet_menu() -> Self {
+        let mut draft = Self::sizing();
+        draft.hands = Self::MENU_HANDS.map(String::from);
+        draft.stacks = ["500", "500"].map(String::from);
+        draft.sizes[2][0] = "50,100".into();
+        draft.rounds = "8192".into();
+        draft.target = "0.001".into();
+        draft
+    }
+
+    pub fn is_bet_menu(&self) -> bool {
+        self.opening.is_none()
+            && self.board == Self::BET_BOARD
+            && self.hands == Self::MENU_HANDS
+            && self.stacks == ["500", "500"]
+            && self.pot == "100"
+            && self.sizes[2] == ["50,100", "0", "0"]
+    }
+
     pub fn wider_turn() -> Self {
         let mut draft = Self::from(&Spot::new(Street::Turn));
         draft.board = "Ah7h2c3d".into();
@@ -279,6 +303,8 @@ impl Draft {
             extended: start == 1 && self.extended,
             title: if let Some(opening) = self.opening {
                 opening.title()
+            } else if self.is_bet_menu() {
+                "Two river bets"
             } else if both {
                 "Turn & river"
             } else if wide {

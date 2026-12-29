@@ -15,6 +15,7 @@ pub(super) enum Destination {
     TournamentList,
     OmahaSetups,
     OmahaSizes,
+    OmahaMenu,
     OmahaGroups,
     OmahaCall { practice: bool },
     Calculator(Tool),
@@ -32,6 +33,7 @@ impl Destination {
             Self::Calculator(_)
             | Self::OmahaGroups
             | Self::OmahaSizes
+            | Self::OmahaMenu
             | Self::OmahaSetups
             | Self::CfrMethods { .. }
             | Self::TournamentList => Page::Tools,
@@ -265,6 +267,12 @@ pub(super) const TASKS: &[Task] = &[
         "Compare Omaha sizes",
         "Try one river bet at a time against a pair of queens.",
         "omaha sizes sizing opening plo plo4 bet bets compare dynamic pot half bluff chips river ranges test",
+    ),
+    task(
+        Destination::OmahaMenu,
+        "Omaha bet menu",
+        "Try half pot and full pot together. Which bet do aces prefer?",
+        "omaha plo plo4 menu multi multiple two bets together river opening half pot aces kings",
     ),
     task(
         Destination::OmahaSetups,

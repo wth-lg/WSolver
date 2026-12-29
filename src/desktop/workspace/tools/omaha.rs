@@ -205,6 +205,14 @@ impl Omaha {
         self.streets.size_notice()
     }
 
+    pub(super) fn menu_notice(&self) -> Option<&'static str> {
+        self.streets.menu_notice()
+    }
+
+    pub(super) fn open_menu(&mut self) {
+        self.streets.bet_menu();
+    }
+
     pub(super) fn group_notice(&self) -> Option<&'static str> {
         self.streets.group_notice()
     }

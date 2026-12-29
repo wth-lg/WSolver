@@ -162,7 +162,7 @@ impl Solved {
 }
 
 impl Panel {
-    fn group_blocked(&self) -> Option<&'static str> {
+    fn study_busy(&self) -> Option<&'static str> {
         if self.sizes.is_some() || self.editor.is_some() || self.browsing || self.setups.is_some() {
             Some("Return to your open Omaha setup without changing it.")
         } else if self.job.is_some() || self.group_example {
@@ -174,8 +174,25 @@ impl Panel {
         }
     }
 
+    pub fn menu_notice(&self) -> Option<&'static str> {
+        self.study_busy().or_else(|| {
+            matches!(self.state, State::Start { .. } if self.solved.is_some())
+                .then_some("Return to the current Omaha solve.")
+        })
+    }
+
+    pub fn bet_menu(&mut self) {
+        if self.menu_notice().is_some() {
+            return;
+        }
+        self.state = State::Idle;
+        self.editor_id = self.editor_id.wrapping_add(1);
+        self.editor = Some(Box::new(Draft::bet_menu()));
+        self.error = None;
+    }
+
     pub fn group_notice(&self) -> Option<&'static str> {
-        self.group_blocked().or_else(|| {
+        self.study_busy().or_else(|| {
             self.solved
                 .as_ref()
                 .map(|_| "See the latest reached decision in your current Omaha game.")
@@ -183,7 +200,7 @@ impl Panel {
     }
 
     pub fn groups(&mut self) {
-        if self.group_blocked().is_some() {
+        if self.study_busy().is_some() {
             return;
         }
         if let Some((_, solved)) = self.solved.as_deref() {

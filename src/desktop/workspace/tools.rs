@@ -63,6 +63,15 @@ impl Tools {
         self.omaha.size_notice()
     }
 
+    pub(super) fn omaha_menu_notice(&self) -> Option<&'static str> {
+        self.omaha.menu_notice()
+    }
+
+    pub(super) fn omaha_menu(&mut self) {
+        self.select(Tool::Omaha);
+        self.omaha.open_menu();
+    }
+
     pub(super) fn omaha_group_notice(&self) -> Option<&'static str> {
         self.omaha.group_notice()
     }
