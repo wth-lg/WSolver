@@ -4,6 +4,8 @@ mod draft;
 mod editor;
 mod play;
 mod practice;
+#[expect(dead_code, reason = "Omaha settings codec precedes its local archive")]
+mod recipe;
 mod spots;
 mod tournament;
 mod training;
