@@ -1,3 +1,4 @@
+mod filter;
 use super::*;
 use crate::desktop::model::{class, class_index};
 use chop_solver::cards::card_name;
@@ -6,6 +7,7 @@ use chop_solver::cards::card_name;
 pub(crate) struct Inspector {
     selected: usize,
     opened: bool,
+    filter: filter::Filter,
 }
 
 impl Inspector {
@@ -45,17 +47,23 @@ impl Inspector {
                 }
                 let body = r.with_min_y(p.y + 75.).with_max_y(r.bottom() - 43.);
                 let list = body.with_max_x(p.x + 277.);
-                let previous = self.selected;
+                let previous = self.filter.matches.get(self.selected).copied();
                 self.list(ui, list, pair);
                 let right = body.with_min_x(list.right() + 24.);
-                pair.detail(
-                    ui,
-                    right,
-                    self.selected,
-                    lab.trials().map(trial_name),
-                    !self.opened || previous != self.selected,
-                );
-                self.opened = true;
+                if let Some(&index) = self.filter.matches.get(self.selected) {
+                    pair.detail(ui,right,index,lab.trials().map(trial_name), previous!=Some(index));
+                    let filter=rect(right.right()-114.,right.top()+37.,114.,31.);
+                    if let Some(selected)=self.filter.same_class(ui,filter,pair,index){
+                        self.selected=selected;
+                        self.opened=false;
+                    }else{self.opened=true;}
+                }else{
+                    self.opened=true;
+                    let help="Try a hand like KdQd or a class like KQs. Only hands in the opening range with a possible opponent appear here.";
+                    heading(ui,right.min+vec2(0.,42.),"No playable hands match",20.,GOLD);
+                    paragraph(ui,right.with_min_y(right.top()+70.),help,MUTED);
+                    readout(ui,right,"no hands",||format!("No playable hands match. {help}"));
+                }
                 label(
                     ui,
                     r.left_bottom() - vec2(0., 12.),
@@ -69,11 +77,24 @@ impl Inspector {
     }
 
     fn list(&mut self, ui: &mut Ui, r: Rect, pair: &Pair) {
-        let n = pair.changes.len();
         ui.painter().rect_filled(r, 12, WELL);
         let r = r.shrink(10.);
         let p = r.min;
-        heading(ui, p + vec2(6., 14.), format!("{n} hands"), 16., TEXT);
+        let field = rect(p.x + 3., p.y + 33., r.width() - 6., 32.);
+        if self.filter.field(ui, field) || !self.opened {
+            self.filter.update(pair);
+            if self.opened {
+                self.selected = 0;
+            }
+            self.opened = false;
+        }
+        let n = self.filter.matches.len();
+        let count = if n == 1 {
+            "1 hand".into()
+        } else {
+            format!("{n} hands")
+        };
+        heading(ui, p + vec2(6., 14.), count, 16., TEXT);
         right(
             ui,
             r.right_top() + vec2(-6., 14.),
@@ -81,37 +102,45 @@ impl Inspector {
             14.,
             MUTED,
         );
-        let y = p.y + 48.;
+        if n == 0 {
+            return;
+        }
+        let y = p.y + 85.;
         label(ui, pos2(p.x + 8., y), "Hand", 13., MUTED);
         label(ui, pos2(p.x + 74., y), "Action", 13., MUTED);
         right(ui, pos2(r.right() - 15., y), "Points", 13., MUTED);
         let area = r.with_min_y(y + 17.);
+        let visible = (area.height() / 39.).round().max(1.) as usize;
+        let step = (area.height() / visible as f32).floor();
+        let area = area.with_max_y(area.top() + step * visible as f32);
         let mut rows = ui.new_child(UiBuilder::new().max_rect(area).id_salt("ranked openings"));
         rows.shrink_clip_rect(area);
         rows.spacing_mut().item_spacing.y = 0.;
-        let step = 39.;
         let mut scroll = ScrollArea::vertical();
         let old = self.selected;
         let key = |k| rows.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        let editing = ui.ctx().text_edit_focused();
         if key(Key::ArrowUp) {
             self.selected = old.saturating_sub(1);
         } else if key(Key::ArrowDown) {
             self.selected = (old + 1).min(n - 1);
-        } else if key(Key::Home) {
+        } else if !editing && key(Key::Home) {
             self.selected = 0;
-        } else if key(Key::End) {
+        } else if !editing && key(Key::End) {
             self.selected = n - 1;
         }
         if !self.opened || old != self.selected {
-            scroll = scroll.vertical_scroll_offset(
-                (step * (self.selected as f32 + 0.5) - area.height() * 0.5).max(0.),
-            );
+            let top = self
+                .selected
+                .saturating_sub(visible / 2)
+                .min(n.saturating_sub(visible));
+            scroll = scroll.vertical_scroll_offset(top as f32 * step);
         }
         scroll.show_rows(&mut rows, step, n, |ui, visible| {
             for i in visible {
                 let (_, tile) = ui.allocate_space(vec2(area.width() - 11., step));
                 let tile = tile.shrink2(vec2(0., 2.));
-                let change = &pair.changes[i];
+                let change = &pair.changes[self.filter.matches[i]];
                 let opening = &pair.openings[0];
                 let cards = opening.rows.live[change.row].1;
                 let c = change.column;
@@ -179,13 +208,16 @@ impl Pair {
         right(
             ui,
             r.right_top() + vec2(-2., 19.),
-            format!("{} of {}", selected + 1, self.changes.len()),
+            format!("Rank {} of {}", selected + 1, self.changes.len()),
             14.,
             MUTED,
         );
-        readout(ui, r.with_max_y(p.y + 70.), "selected holding", || {
-            format!("Selected {}. {message}.", card_names(&cards))
-        });
+        readout(
+            ui,
+            r.with_max_y(p.y + 70.).with_max_x(r.right() - 117.),
+            "selected holding",
+            || format!("Selected {}. {message}.", card_names(&cards)),
+        );
         let width = (r.width() - 264.) * 0.5;
         let x = |i: usize| p.x + 138. + width * i as f32;
         let y = p.y + 104.;
