@@ -62,10 +62,17 @@ struct Job {
     worker: thread::JoinHandle<Result<Loaded, String>>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::desktop) enum Start {
+    Gallery,
+    Report,
+    Practice,
+}
+
 #[derive(Default)]
 pub(in crate::desktop) struct Book {
     visible: bool,
-    compare_on_entry: bool,
+    on_entry: Option<Task>,
     selected: usize,
     six_max: bool,
     deep_row: usize,
@@ -101,12 +108,20 @@ impl Book {
         }
     }
 
-    pub(in crate::desktop) fn open_from_find(&mut self, compare: bool) {
+    pub(in crate::desktop) fn open_from_find(&mut self, start: Start) {
         self.visible = true;
-        if !compare {
+        self.on_entry = None;
+        if start == Start::Gallery {
             self.report = None;
+        } else if let Some(report) = &mut self.report {
+            report.training = start == Start::Practice;
+        } else {
+            self.on_entry = Some(if start == Start::Practice {
+                Task::Train
+            } else {
+                Task::Report
+            });
         }
-        self.compare_on_entry = compare && self.report.is_none();
     }
 
     pub(in crate::desktop) const ENTRY: &str = "Ready cash";
@@ -157,8 +172,12 @@ impl Book {
             return None;
         }
         // Resolve the shortcut here, where live and in-flight Study work are known.
-        if std::mem::take(&mut self.compare_on_entry) && !busy && !live && self.job.is_none() {
-            self.start(ui, Task::Report);
+        if let Some(task) = self.on_entry.take()
+            && !busy
+            && !live
+            && self.job.is_none()
+        {
+            self.start(ui, task);
         }
         let entering = ui.memory(|m| m.top_modal_layer().is_none());
         let pending = self

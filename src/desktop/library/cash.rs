@@ -3,7 +3,7 @@ mod picker;
 mod practice;
 mod report;
 mod river;
-pub(in crate::desktop) use picker::Book;
+pub(in crate::desktop) use picker::{Book, Start};
 
 use super::Setup;
 use crate::desktop::model::{Compact, Study};
