@@ -25,6 +25,9 @@ pub struct Study {
     pub button: usize,
     pub min_bet_bb: String,
     pub ranges: [String; 3],
+    /// Conditional action shares, separate from the starting ranges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<super::lock::Rule>,
     #[serde(default)]
     pub flop: String,
     #[serde(default)]
@@ -229,7 +232,11 @@ impl Study {
             turn: street(&self.turn, "turn", n > 4)?,
             river: street(&self.river, "river", false)?,
         };
-        let layout = cards.layout(start, &sizes, MAX_NODES, cancel)?;
+        let layout = cards.layout(start, &sizes, MAX_NODES, cancel)?.with_locks(
+            &self.locks,
+            self.memory_mib << 20,
+            cancel,
+        )?;
         Ok((layout, options))
     }
 }

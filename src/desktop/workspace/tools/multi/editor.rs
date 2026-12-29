@@ -174,6 +174,13 @@ impl Editor {
         }
         let r = info.shrink(18.);
         heading(ui, r.left_top() + vec2(0., 15.), "Study preview", 20., TEXT);
+        if !self.draft.locks.is_empty() {
+            let n = self.draft.locks.len();
+            let title = format!("{} {}", n, if n == 1 { "lock" } else { "locks" });
+            let badge = rect(r.right() - 90., r.top(), 90., 30.);
+            right(ui, badge.right_center(), &title, 15., GOLD);
+            readout(ui, badge, "active locks", || title.clone());
+        }
         preview::board(
             ui,
             rect(r.left(), r.top() + 47., r.width(), 107.),
