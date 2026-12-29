@@ -1,4 +1,5 @@
 mod disk;
+mod share;
 use super::*;
 use crate::desktop::{deal, fields};
 use disk::Book;
@@ -7,8 +8,10 @@ const PAGE: usize = 5;
 pub(super) enum Exit {
     Back,
     Review(usize),
+    Import(Box<Study>),
 }
 pub(super) struct Shelf {
+    share: Option<share::Transfer>,
     book: Option<Book>,
     page: usize,
     name: String,
@@ -23,6 +26,7 @@ impl Shelf {
             Err(e) => (None, Some((e, CORAL))),
         };
         Self {
+            share: None,
             book,
             name: String::new(),
             page: 0,
@@ -36,6 +40,17 @@ impl Shelf {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, s: &Study) -> Option<Exit> {
+        if let Some(t) = &mut self.share {
+            let ui = &mut ui.new_child(UiBuilder::new().id_salt("share").max_rect(body));
+            if let Some(done) = t.show(ui, body, gap, s) {
+                if let Some(study) = done {
+                    return Some(Exit::Import(study));
+                }
+                self.share = None;
+                ui.ctx().request_discard("Back to the setup list");
+            }
+            return None;
+        }
         let left = body.with_max_x(body.left() + (body.width() * 0.37).clamp(336., 434.));
         let right = body.with_min_x(left.right() + gap);
         panel(ui, left);
@@ -59,6 +74,16 @@ impl Shelf {
         });
         if button(ui, rect(x, l.bottom() - 39., 124., 39.), "Close list", None) {
             return Some(Exit::Back);
+        }
+        if button(
+            ui,
+            rect(l.right() - 167., l.bottom() - 39., 167., 39.),
+            "Copy or paste",
+            None,
+        ) {
+            self.remove = None;
+            self.share = Some(share::Transfer::default());
+            ui.ctx().request_discard("Copy or paste a setup");
         }
         if button(
             ui,

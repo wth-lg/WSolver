@@ -74,10 +74,14 @@ impl Workspace {
         }
         if let Some(shelf) = &mut self.shelf {
             if let Some(done) = shelf.show(ui, body, gap, &self.draft) {
-                if let library::Exit::Review(i) = done {
-                    self.editor = Some(editor::Editor::new(shelf.get(i)));
-                } else {
-                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Saved setups")));
+                match done {
+                    library::Exit::Review(i) => {
+                        self.editor = Some(editor::Editor::new(shelf.get(i)))
+                    }
+                    library::Exit::Import(s) => self.editor = Some(editor::Editor::new(&s)),
+                    library::Exit::Back => {
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Saved setups")))
+                    }
                 }
                 self.shelf = None;
                 ui.ctx().request_discard("Return from saved setups");
