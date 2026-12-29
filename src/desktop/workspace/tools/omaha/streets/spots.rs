@@ -1,3 +1,4 @@
+mod wagers;
 use super::{tournament::Tournament, training::Training};
 use chop_solver::cards::{Card, parse_board};
 use std::sync::Arc;
@@ -245,7 +246,7 @@ impl Spot {
         // The worker checks the full cost including cells, scratch and goal checks.
         let tree = self.betting()?;
         if self.opening.is_some() {
-            self.check_sizes(&tree)?;
+            wagers::check(&self.game, tree.tree(), self.opening.is_some())?;
         }
         let visits = 2 * tree.tree().node_count() as u64 * worlds as u64;
         if visits > PREP_WORK {
@@ -294,51 +295,6 @@ impl Spot {
         Ok(game)
     }
 
-    fn check_sizes(&self, tree: &Betting) -> Result<(), String> {
-        // An entered size may be legal on just some lines. Reject it only if
-        // it never appears anywhere in the bounded native tree.
-        let mut offered = [[false; 3]; 3];
-        for i in 0..tree.tree().node_count() {
-            let node = tree.tree().node(i).unwrap();
-            if let Kind::Decision(seat) = node.kind() {
-                let row = &mut offered[node.board_len() - 3];
-                for (action, _) in node.choices() {
-                    match action {
-                        Action::Bet(_) => row[seat] = true,
-                        Action::RaiseTo(_) => row[2] = true,
-                        _ => {}
-                    }
-                }
-            }
-        }
-        for (i, r) in [&self.game.flop, &self.game.turn, &self.game.river]
-            .into_iter()
-            .enumerate()
-        {
-            let street = super::draft::STREETS[i];
-            for (seat, menu) in r.open.iter().enumerate() {
-                if !menu.percent.is_empty() && !offered[i][seat] {
-                    let who = ["OOP", "IP"][seat];
-                    if self.opening.is_some() {
-                        return Err(format!(
-                            "No legal {street:?} {who} bet. Minimum {} chips unless all-in. Increase the size or enter 0.",
-                            self.game.min_bet
-                        ));
-                    }
-                    return Err(format!(
-                        "{street:?} {who} bets round to zero on every line. Increase the size or enter 0."
-                    ));
-                }
-            }
-            if r.max_raises > 0 && !offered[i][2] {
-                return Err(format!(
-                    "No legal raise on the {street:?}. Check the stacks and minimum raise, or enter 0."
-                ));
-            }
-        }
-        Ok(())
-    }
-
     pub fn plan(&self, cancel: &AtomicBool) -> Result<deals::Plan, String> {
         deals::exact(
             &self.board,
@@ -373,7 +329,7 @@ impl Spot {
 
     pub fn checked_betting(&self) -> Result<Betting, String> {
         let tree = self.betting()?;
-        self.check_sizes(&tree)?;
+        wagers::check(&self.game, tree.tree(), self.opening.is_some())?;
         Ok(tree)
     }
 
