@@ -1,3 +1,5 @@
+pub(super) mod progress;
+
 use super::{
     Game, Profile, check,
     sweep::{Play, Sweep},

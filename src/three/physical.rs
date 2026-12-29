@@ -13,7 +13,10 @@ mod train;
 pub use game::{Game, GameCost};
 pub use layout::{Columns, Layout, Stats};
 pub use orders::{Orders, RankCost};
-pub use train::TrainCost;
+pub use train::{
+    TrainCost,
+    progress::{Measurement, Options, Solution, Stop},
+};
 
 use super::{Card, Combo, check, parse_board, parse_range};
 use std::sync::atomic::AtomicBool;
