@@ -1,4 +1,5 @@
 //! An ungraded practice hand, borrowing prices from the active chart.
+mod answer;
 use super::{super::super::late, *};
 use std::hash::{BuildHasher, RandomState};
 use wsolver::table::sampled::chart::Combo;
@@ -10,6 +11,7 @@ pub(super) struct Question {
     shared: bool,
     only: bool,
     coverage: String,
+    answer: answer::View,
     suits: Option<compare::Suits>,
 }
 
@@ -30,6 +32,7 @@ impl Question {
             choice: None,
             shared,
             suits: None,
+            answer: answer::View::new(shared),
             only: pool.count() == 1,
             coverage,
         })
@@ -92,7 +95,7 @@ impl Question {
             })
         });
         if let Some(choice) = self.choice {
-            reveal(ui, r, cards, choice, unit);
+            self.answer.show(ui, r, c, cards, choice, unit);
             let bar = r.with_min_y(r.bottom() - 48.);
             let compare = button(
                 ui,
@@ -227,70 +230,4 @@ fn ask(ui: &Ui, r: Rect, only: bool) -> Option<usize> {
         }
     }
     picked
-}
-
-fn reveal(ui: &Ui, r: Rect, h: &Combo, choice: usize, unit: f64) {
-    let q = h.row.supported_price().expect("hand drawn from calls");
-    let delta = q.difference(1, 0).expect("both actions measured");
-    let d = delta.ticks / unit;
-    let se = delta.standard_error.expect("supported sample") / unit;
-    let close = d.abs() <= 2. * se;
-    let title = if close {
-        "Too close to call"
-    } else if d > 0. {
-        "Call leads in this sample"
-    } else {
-        "Fold leads in this sample"
-    };
-    let names = ["Fold", "Call 1.5 bb"];
-    let at = |dy| r.min + vec2(0., dy);
-    let pick = format!("You chose {}", names[choice]);
-    heading(ui, at(10.), &pick, 15., MUTED);
-    heading(ui, at(48.), title, 24., if close { GOLD } else { MINT });
-    label(ui, at(91.), "Action", 14., MUTED);
-    let x = r.right() - 122.;
-    right(ui, pos2(x, at(91.).y), "Trained mix", 14., MUTED);
-    right(ui, r.right_top() + vec2(-10., 91.), "Net bb", 14., MUTED);
-    let mut speech = format!("{pick}. {title}.");
-    for (i, name) in names.iter().enumerate() {
-        let tile = rect(r.left(), at(110. + 48. * i as f32).y, r.width(), 43.);
-        ui.painter().rect_filled(tile, 7, WELL);
-        if i == choice {
-            outline(ui, tile, 7, BLUE);
-        }
-        let y = tile.center().y;
-        let amount = format!("{:+.3}", q.values[i].ticks / unit);
-        let frequency = play::percent(q.mix.as_ref().unwrap()[i], false);
-        heading(ui, pos2(r.left() + 11., y), name, 16., TEXT);
-        right(ui, pos2(x, y), &frequency, 16., TEXT);
-        right(ui, pos2(r.right() - 11., y), &amount, 16., TEXT);
-        speech.push_str(&format!(
-            " {name}. Trained mix {frequency}. Net {amount} big blinds."
-        ));
-    }
-    let line = format!("Call minus fold   {d:+.3} bb");
-    let error = format!("Paired SE   {se:.3} bb");
-    heading(ui, at(232.), &line, 16., TEXT);
-    right(ui, r.right_top() + vec2(0., 232.), &error, 15., TEXT);
-    let reason = if close {
-        "The gap is within two standard errors. This sample gives no clear preference."
-    } else {
-        "The gap exceeds two standard errors in this sample. It can change with further training."
-    };
-    paragraph(
-        ui,
-        r.with_min_y(at(256.).y).with_max_y(at(309.).y),
-        reason,
-        if close { GOLD } else { TEXT },
-    );
-    let why = "Net includes your posted blind. SE measures sampling error in the difference, with the strategy held fixed.";
-    paragraph(
-        ui,
-        r.with_min_y(at(313.).y).with_max_y(r.bottom() - 62.),
-        why,
-        MUTED,
-    );
-    readout(ui, r.with_max_y(r.bottom() - 60.), "answer", || {
-        format!("{speech} {line}. {error}. {reason} {why}")
-    });
 }

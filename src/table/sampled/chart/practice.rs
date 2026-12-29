@@ -8,9 +8,15 @@ impl Row {
     /// Require support for this exact hand in the training sample and
     /// independent pricing sample, without untrained play along either path.
     pub fn supported_price(&self) -> Option<&Conditional> {
+        if self.combos != 1 {
+            return None;
+        }
+        self.supported()
+    }
+
+    fn supported(&self) -> Option<&Conditional> {
         let v = self.conditional.as_ref()?;
-        (self.combos == 1
-            && self.trained == 1
+        (self.trained == self.combos
             && self.training.reached > 0
             && self.training.counterfactual >= 30
             && self.weight.is_finite()
@@ -29,6 +35,10 @@ fn eligible(hand: &Combo) -> bool {
     let Some(v) = hand.row.supported_price() else {
         return false;
     };
+    valid_pair(v)
+}
+
+fn valid_pair(v: &Conditional) -> bool {
     v.mix
         .as_ref()
         .is_some_and(|m| m.len() == 2 && m.iter().all(|p| (0.0..=1.).contains(p)))
@@ -48,6 +58,26 @@ pub struct Calls<'a> {
 }
 
 impl Chart {
+    /// Call and fold over a complete starting class. The paired moments
+    /// come from the original weighted deals. This is a class average,
+    /// applicable to any individual member only under suit symmetry.
+    /// Suit-specific practice still needs its own [Row::supported_price].
+    pub fn class_call(&self, index: usize) -> Option<&Conditional> {
+        if self.actions != [Action::Fold, Action::Call] {
+            return None;
+        }
+        let row = self.classes.get(index)?;
+        let size = match (index / 13).cmp(&(index % 13)) {
+            std::cmp::Ordering::Less => 4,
+            std::cmp::Ordering::Equal => 6,
+            std::cmp::Ordering::Greater => 12,
+        };
+        if row.combos != size {
+            return None;
+        }
+        row.supported().filter(|q| valid_pair(q))
+    }
+
     /// Available only on a fold-or-call decision. None also covers cases
     /// where no exact hand has sufficient measured support.
     pub fn calls(&self) -> Option<Calls<'_>> {
