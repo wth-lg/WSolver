@@ -291,11 +291,21 @@ impl Panel {
         if self.browsing {
             self.open_library(ui);
         }
-        if let Some(study) = &mut self.sizes {
-            if study.show(ui, body, gap) {
-                self.sizes = None;
-                ui.ctx().request_discard("Return to the editor");
+        if let (Some(study), Some(draft)) = (&mut self.sizes, &self.editor) {
+            match study.show(ui, body, gap, draft) {
+                sizes::Action::Stay => return,
+                sizes::Action::Back => {}
+                sizes::Action::Use(next, solve) => {
+                    self.editor = Some(next);
+                    self.editor_id = self.editor_id.wrapping_add(1);
+                    self.error = None;
+                    if let Some(spot) = solve {
+                        self.request(*spot);
+                    }
+                }
             }
+            self.sizes = None;
+            ui.ctx().request_discard("Return with an Omaha size");
             return;
         }
         if let Some(draft) = &mut self.editor {

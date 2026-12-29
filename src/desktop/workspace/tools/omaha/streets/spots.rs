@@ -358,14 +358,19 @@ impl Spot {
         }
     }
 
+    pub fn checked_betting(&self) -> Result<Betting, String> {
+        let tree = self.betting()?;
+        self.check_sizes(&tree)?;
+        Ok(tree)
+    }
+
     fn solve_with(
         &self,
         ledger: Option<&Table>,
         cancel: &AtomicBool,
         rounds: &AtomicU32,
     ) -> Result<Solved, String> {
-        let tree = self.betting()?;
-        self.check_sizes(&tree)?;
+        let tree = self.checked_betting()?;
         let limits = self.limits();
         let chips = Explorer::solve_with_order(
             tree,

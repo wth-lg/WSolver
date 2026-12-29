@@ -11,6 +11,7 @@ use wsolver::{
 
 pub(super) const STREETS: [Street; 3] = [Street::Flop, Street::Turn, Street::River];
 
+#[derive(Clone)]
 pub(super) struct Draft {
     pub opening: Option<Opening>,
     pub board: String,
