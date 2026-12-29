@@ -27,7 +27,7 @@ impl Selection {
     pub(super) fn active(&self) -> bool {
         !self.kept.is_empty() || !self.cards.is_empty()
     }
-    fn description(&self) -> String {
+    pub(super) fn description(&self) -> String {
         let mut parts = self.kept.iter().map(|v| v.1).collect::<Vec<_>>();
         let names = self
             .cards
