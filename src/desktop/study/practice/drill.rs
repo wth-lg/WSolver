@@ -76,13 +76,20 @@ impl Focus {
     }
 }
 
+struct Paused {
+    original: Deal,
+    node: usize,
+    number: usize,
+    results: Option<Box<Dialog>>,
+}
+
 pub(super) struct Drill {
     focus: Focus,
     pub(super) node: usize,
     number: usize,
     picks: Vec<recap::Pick>,
     // Even a History retry before the answer must restore the original question.
-    paused: Option<Deal>,
+    paused: Option<Paused>,
 }
 
 impl Session {
@@ -127,10 +134,22 @@ impl Drill {
         (self.number, self.focus.size)
     }
 
+    pub(super) fn is_result_retry(&self) -> bool {
+        self.paused.as_ref().is_some_and(|p| p.results.is_some())
+    }
+
     pub(super) fn progress(&self, ui: &Ui, at: Pos2) {
         let text = format!("Question {} of {}", self.number, self.focus.size);
         heading(ui, at, text, 16., TEXT);
-        if self.paused.is_some() {
+        if self.is_result_retry() {
+            heading(
+                ui,
+                at + vec2(160., 0.),
+                "Retry  ·  original score kept",
+                14.,
+                GOLD,
+            );
+        } else if self.paused.is_some() {
             heading(ui, at + vec2(160., 0.), "Retry  ·  drill paused", 14., GOLD);
         } else {
             let step = (190. / self.focus.size as f32).min(30.);
@@ -143,7 +162,9 @@ impl Drill {
     }
 
     pub(super) fn next_label(&self) -> &'static str {
-        if self.paused.is_some() {
+        if self.is_result_retry() {
+            "Back to results"
+        } else if self.paused.is_some() {
             "Back to drill"
         } else if self.number == self.focus.size {
             "See results"
@@ -158,7 +179,12 @@ impl Practice {
         if let Some(drill) = &mut self.drill
             && drill.paused.is_none()
         {
-            drill.paused = self.deal.take();
+            drill.paused = self.deal.take().map(|original| Paused {
+                original,
+                node: drill.node,
+                number: drill.number,
+                results: self.dialog.take().map(Box::new),
+            });
         }
         self.deal = Some(Deal {
             retry: true,
@@ -170,8 +196,11 @@ impl Practice {
         let Some(drill) = &mut self.drill else {
             return self.next(&study.decisions[current]);
         };
-        if let Some(original) = drill.paused.take() {
-            self.deal = Some(original);
+        if let Some(saved) = drill.paused.take() {
+            self.deal = Some(saved.original);
+            drill.node = saved.node;
+            drill.number = saved.number;
+            self.dialog = saved.results.map(|results| *results);
         } else if drill.number == drill.focus.size {
             self.dialog = Some(Dialog {
                 focus: drill.focus,
@@ -193,6 +222,22 @@ impl Practice {
             return;
         }
         let modal = panel::show(ui, study, current, dialog, self.drill.as_ref());
+        if let Some(row) = dialog.browse.take_retry()
+            && let Some(pick) = self
+                .drill
+                .as_ref()
+                .and_then(|set| set.picks.get(row))
+                .copied()
+        {
+            self.retry(pick.hand);
+            if let Some(set) = &mut self.drill {
+                set.node = pick.node;
+                set.number = row + 1;
+            }
+            self.focus_question(ui);
+            ui.ctx().request_discard("Retry the selected hand");
+            return;
+        }
         let focus = dialog.focus;
         if modal.inner
             && let Some((drill, deal)) = Drill::start(focus, study, current)

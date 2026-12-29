@@ -229,6 +229,10 @@ impl Practice {
         let reset = rect(r.right() - 116., r.top() - 2., 116., 32.);
         let history = rect(reset.left() - 88., reset.top(), 80., 32.);
         let control = rect(history.left() - 78., reset.top(), 70., 32.);
+        let returning = self
+            .drill
+            .as_ref()
+            .is_some_and(drill::Drill::is_result_retry);
         if let Some(set) = &self.drill {
             let mut start = r.left();
             if let Some(title) = title {
@@ -252,7 +256,21 @@ impl Practice {
                 );
             }
             set.progress(ui, pos2(start, y));
-            if button(ui, control, "End drill", None) && !repeating(ui) {
+            if returning {
+                if deal.answer.is_none()
+                    && (control_button(
+                        ui,
+                        rect(r.right() - 154., reset.top(), 154., 32.),
+                        "Back to results",
+                        None,
+                        deal.id,
+                    ) || shortcut(ui) == Some(Key::Escape))
+                {
+                    self.advance(study, current);
+                    ui.ctx().request_discard("Cancel the retry");
+                    return;
+                }
+            } else if button(ui, control, "End drill", None) && !repeating(ui) {
                 self.drill = None;
                 if title.is_some() {
                     self.pause = true;
@@ -297,10 +315,13 @@ impl Practice {
                 return;
             }
         }
-        if button(ui, history, "History", journal.error.map(|_| CORAL)) && !repeating(ui) {
+        if !returning
+            && button(ui, history, "History", journal.error.map(|_| CORAL))
+            && !repeating(ui)
+        {
             self.history.open();
         }
-        if button(ui, reset, "Reset session", None) && !repeating(ui) {
+        if !returning && button(ui, reset, "Reset session", None) && !repeating(ui) {
             *self = Self {
                 history: std::mem::take(&mut self.history),
                 ..Self::default()
@@ -390,6 +411,9 @@ impl Practice {
         } else {
             announce(ui, felt, ("question", deal.id), || {
                 let mut question = situation();
+                if returning {
+                    question.push_str(" Retry. Your original drill score stays the same.");
+                }
                 question.push_str(" What would you play?");
                 for (i, action) in node.actions.iter().enumerate() {
                     let name = move_label(action, i).0;

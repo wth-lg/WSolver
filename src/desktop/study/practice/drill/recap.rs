@@ -8,6 +8,7 @@ pub(super) struct Browse {
     view: View,
 }
 
+const RETRY_HAND: &str = "Retry hand";
 const REVIEW_HAND: &str = "Review answer";
 
 #[derive(Default)]
@@ -15,10 +16,19 @@ enum View {
     #[default]
     List,
     Details(Box<history::Answer>),
-    Returning,
+    Retry,
+    Returning(&'static str),
 }
 
 impl Browse {
+    pub(super) fn take_retry(&mut self) -> Option<usize> {
+        if !matches!(self.view, View::Retry) {
+            return None;
+        }
+        self.view = View::Returning(RETRY_HAND);
+        self.row
+    }
+
     pub(super) fn review(&mut self, ui: &Ui) -> bool {
         let View::Details(answer) = &self.view else {
             return false;
@@ -26,7 +36,7 @@ impl Browse {
         ui.ctx()
             .accesskit_node_builder(ui.unique_id(), |n| n.set_hidden());
         if answer.review(ui, "Back to results", None) {
-            self.view = View::Returning;
+            self.view = View::Returning(REVIEW_HAND);
             ui.ctx().request_discard("Return to the selected question");
         }
         true
@@ -36,16 +46,28 @@ impl Browse {
         let Some(pick) = self.row.and_then(|row| picks.get(row)) else {
             return;
         };
-        let target = rect(r.right() - 326., r.bottom() - 38., 164., 38.);
-        let response = button_response(ui, target, REVIEW_HAND, None);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), REVIEW_HAND));
-        ui.ctx()
-            .accesskit_node_builder(response.id, |n| n.set_keyboard_shortcut("R"));
-        let clicked = response.clicked();
-        response.on_hover_text(
+        let control =
+            |name: &'static str, offset: f32, shortcut: &'static str, hint: &'static str| {
+                let target = rect(r.right() - offset, r.bottom() - 38., 164., 38.);
+                let response = button_response(ui, target, name, None);
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
+                ui.ctx()
+                    .accesskit_node_builder(response.id, |n| n.set_keyboard_shortcut(shortcut));
+                response.on_hover_text(hint).clicked() && !repeating(ui)
+            };
+        let details = control(
+            REVIEW_HAND,
+            326.,
+            "R",
             "Press R for the board, betting line and action values. Escape returns to results.",
         );
-        if matches!(self.view, View::Returning) {
+        let retry = control(
+            RETRY_HAND,
+            502.,
+            "T",
+            "Press T to play these cards again. The answer stays hidden until you choose.",
+        );
+        if let View::Returning(focus) = self.view {
             // The parent modal would otherwise close on an Escape repeat.
             ui.input_mut(|i| {
                 i.consume_key(Modifiers::NONE, Key::Escape);
@@ -53,10 +75,12 @@ impl Browse {
             if !ui.input(|i| i.key_down(Key::Escape))
                 && ui.memory(|m| m.allows_interaction(ui.layer_id()))
             {
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(REVIEW_HAND)));
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
                 self.view = View::List;
             }
-        } else if (clicked && !repeating(ui)) || shortcut(ui) == Some(Key::R) {
+        } else if retry || shortcut(ui) == Some(Key::T) {
+            self.view = View::Retry;
+        } else if details || shortcut(ui) == Some(Key::R) {
             let hand = &study.decisions[pick.node].hands[pick.hand];
             self.view = View::Details(Box::new(history::Answer::capture(
                 study,
