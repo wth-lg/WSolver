@@ -3,6 +3,8 @@
 //! Chip counts use whole chips. Prize totals use integer cents.
 
 pub mod layout;
+#[cfg(target_os = "macos")]
+pub mod picture;
 
 pub const MAX_BYTES: usize = 4096;
 pub const MAX_CELL: usize = 32;
