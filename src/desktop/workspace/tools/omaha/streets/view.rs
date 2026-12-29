@@ -676,9 +676,7 @@ impl View {
             let name = move_name(action, seat, pos);
             let b = rect(x + 24., cy - stride * 0.39, 155., stride * 0.78);
             label(ui, pos2(x, cy), i + 1, 15., MUTED);
-            if button(ui, b, &name, Some(color))
-                || shortcut(ui, [Key::Num1, Key::Num2, Key::Num3][i])
-            {
+            if button(ui, b, &name, Some(color)) || super::practice::number(ui, i) {
                 return Some(Step::Play(seat, action));
             }
             let prob = hand.policy[i];
