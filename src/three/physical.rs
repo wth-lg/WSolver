@@ -2,6 +2,9 @@
 //! only revealed cards. Each seat also observes its own hand. Keep folded
 //! hands blocked until the hand is over.
 
+mod orders;
+pub use orders::{Orders, RankCost};
+
 use super::{Card, Combo, check, parse_board, parse_range};
 use std::sync::atomic::AtomicBool;
 
