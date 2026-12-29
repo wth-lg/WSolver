@@ -283,6 +283,9 @@ impl Lab {
                 let (_, area) = ui.allocate_space(size);
                 let min = area.min;
                 let scale = editor.scale();
+                if editor.rate.comparing {
+                    return editor.runs(ui, area, study);
+                }
                 if let Phase::Ready(candidate) = &mut editor.phase
                     && playing
                 {
@@ -502,6 +505,12 @@ impl Lab {
                 )
             });
         if modal.inner || modal.should_close() {
+            if editor.rate.comparing {
+                editor.rate.comparing = false;
+                editor.initial_focus = Some(rate::OPEN_RUNS);
+                ui.ctx().request_discard("Return from comparison");
+                return;
+            }
             if let Phase::Ready(candidate) = &mut editor.phase
                 && let Some(page) = &mut candidate.hands
                 && page.visible

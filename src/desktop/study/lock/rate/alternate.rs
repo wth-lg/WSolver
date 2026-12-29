@@ -49,6 +49,14 @@ impl Editor {
         let caption = r.with_min_x(key.right() + 12.);
         if let Some(other) = &mut self.rate.other {
             let (next, count) = score(other)?;
+            let open = caption.with_min_x(caption.right() - 144.);
+            let caption = caption.with_max_x(open.left() - 10.);
+            if control(ui, open, OPEN_RUNS, None, s) {
+                self.rate.comparing = true;
+                self.initial_focus = Some(runs::BACK);
+                ui.ctx().request_discard("See both measurements");
+                return None;
+            }
             let label = switch(next);
             let unit = |n| if n == 1 { "round" } else { "rounds" };
             let text = format!(
@@ -60,11 +68,12 @@ impl Editor {
                 count,
                 unit(count)
             );
+            let brief = format!("{} {rounds}   ·   {} {count}", name(method), name(next));
             ui.painter().text(
-                caption.left_center(),
-                Align2::LEFT_CENTER,
-                &text,
-                fit(ui, &text, 15. * s, caption.width()),
+                caption.center(),
+                Align2::CENTER_CENTER,
+                &brief,
+                fit(ui, &brief, 14. * s, caption.width()),
                 TEXT,
             );
             readout(ui, caption, "both methods", || text.clone());

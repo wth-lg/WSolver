@@ -3,8 +3,10 @@ mod alternate;
 mod hands;
 pub(super) use hands::{Hands, OPEN};
 mod outcome;
+mod runs;
 use super::*;
 use crate::desktop::model::schedule_name;
+pub(super) use runs::OPEN_RUNS;
 use wsolver::navigation::OpeningTarget;
 use wsolver::postflop::{
     frequency::Update,
@@ -18,6 +20,7 @@ pub(super) struct Input {
     percent: String,
     original: Option<f64>,
     pub(super) other: Option<Phase>,
+    pub(super) comparing: bool,
 }
 
 impl Input {
@@ -28,6 +31,7 @@ impl Input {
             percent: "50".into(),
             original: outcome::original(study),
             other: None,
+            comparing: false,
         }
     }
     fn choose(&mut self, ui: &mut Ui, area: Rect, s: f32, busy: bool) {
