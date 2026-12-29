@@ -98,6 +98,43 @@ one. You can **Clear filters** from either empty report.
   its weight. **Equal average** gives each measured board the same weight.
   A missing or unreachable strategy contributes to neither mean.
 
+## Deal a matching flop
+
+Press **Command-K**, type `cash practice` and open **Practice cash decisions**.
+In **Filter flops**, choose **Trips** and select **Qc** and **Qh** under
+**Must contain**. Choose **Deal a flop**. Only `Qc Qd Qh` and `Qc Qh Qs`
+match. Each has a 50% chance here.
+
+- **Deal again** draws from the same selection. A board can repeat.
+- **Use this flop** selects all three cards. **Apply filters** on its own
+  ignores the proposal and keeps all matching boards.
+- The draw starts with the 22,100 possible physical flops, including
+  unsolved ones. It weights matching boards by compatible preflop hand
+  pairs. How often the later action happens plays no part in the draw.
+
+### Solve at a blind decision
+
+1. Choose **Ready cash → 100 bb · Six-handed → SB vs BTN → Practice a line**.
+   Select **Small blind faces a bet**, then **Filter flops**. Clear any
+   previous restrictions. Select `4s 2d 7c` in that order under **Must contain**.
+2. Choose **Apply filters → Preview this flop**. A three-card filter on an
+   unsolved board also offers this preview in the comparison. You should
+   see 92 SB hands and 115 button hands, with 8,996 legal hand pairs.
+   The pot starts at 19 bb with 91 bb behind each.
+3. **Open draft → Replace Study** discards unsaved Study edits. The new
+   draft has no grades. **Check memory** estimates 137.540 MiB with
+   the original settings. Choose **Cancel** to return.
+4. **Solve spot** calculates the whole game. The answer opens after the
+   small blind checks and the button bets 9.5 bb. There are 28.5 bb in
+   the pot and 9.5 bb to call. Choose **Practice this decision** to try a
+   hand. The gap measures the game as a whole. A rarely reached hand
+   can still have an inaccurate price.
+
+Changing the line or editing the spot can return the result to the start
+of the flop. **Library → Ready cash** takes you back to the collection.
+See [Study another flop](local-tools.md#study-another-flop) for the
+starting ranges and the other blind’s pot.
+
 ## Check the numbers in a spreadsheet
 
 Choose **Copy table** and paste into cell A1. Use tab-separated columns
