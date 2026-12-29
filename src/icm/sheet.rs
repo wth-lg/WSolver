@@ -5,6 +5,8 @@
 pub mod layout;
 #[cfg(target_os = "macos")]
 pub mod picture;
+#[cfg(target_os = "macos")]
+pub mod vision;
 
 pub const MAX_BYTES: usize = 4096;
 pub const MAX_CELL: usize = 32;
