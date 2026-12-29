@@ -1,3 +1,4 @@
+mod cost;
 mod hands;
 mod lesson;
 pub(super) use lesson::Lesson;
@@ -326,6 +327,8 @@ impl Sheet {
         let changed = self.result.as_ref().map(|g| g.policy(!self.prizes));
         let before = returns(first);
         let after = changed.map(returns);
+        let cost = changed.and_then(|locked| cost::estimate(spot, self.seat, first, locked));
+        let unclear = !self.prizes && cost.as_ref().is_none_or(|c| !c.distinct());
         let x = r.left();
         let y = r.top();
         heading(ui, pos2(x, y + 12.), "From the start", 22., TEXT);
@@ -365,7 +368,7 @@ impl Sheet {
                     value,
                     15.,
                     match after {
-                        Some(a) if j == 2 && (a[i] - before[i]).abs() < 1e-5 => MUTED,
+                        Some(a) if j == 2 && (unclear || (a[i] - before[i]).abs() < 1e-5) => MUTED,
                         Some(a) if j == 2 && a[i] < before[i] => CORAL,
                         Some(_) if j == 2 => MINT,
                         _ => TEXT,
@@ -403,6 +406,12 @@ impl Sheet {
                 format!("{name}. {detail}. {}. {gains}.", m.score)
             });
         }
+        let area = r.with_min_y(r.bottom() - 113.).with_max_y(r.bottom() - 51.);
+        let reason = self.reply.as_ref().and_then(|reply| reply.as_ref().err());
+        if let Some(range) = cost {
+            range.show(ui, area, reason.map(String::as_str));
+            return;
+        }
         let (tip, color) = if let Some(e) = &self.error {
             (e.as_str(), CORAL)
         } else if let Some(Err(reason)) = &self.reply {
@@ -420,7 +429,7 @@ impl Sheet {
                 MUTED,
             )
         };
-        let area = r.with_min_y(r.bottom() - 113.).with_max_y(r.bottom() - 51.);
+
         paragraph(ui, area, tip, color);
         announce(ui, area, || tip.to_owned());
     }
