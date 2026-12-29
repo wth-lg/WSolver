@@ -1,4 +1,5 @@
 //! Explain the opening equality over a fixed population of legal deals.
+mod exchange;
 mod filter;
 use super::*;
 use crate::desktop::study::grid::percent;
@@ -20,6 +21,8 @@ pub(in crate::desktop::study::lock) struct Hands {
     page: usize,
     by_change: bool,
     focus: bool,
+    exchange: Option<exchange::Page>,
+    focus_swap: bool,
     last: Option<[Card; 2]>,
 }
 
@@ -62,6 +65,8 @@ impl Hands {
             by_change: false,
             visible: false,
             focus: false,
+            exchange: None,
+            focus_swap: false,
             last: None,
         };
         page.sort(false);
@@ -90,14 +95,31 @@ impl Hands {
         self.focus = true;
     }
 
+    pub(in crate::desktop::study::lock) fn close_exchange(&mut self) -> bool {
+        if self.exchange.take().is_some() {
+            self.focus_swap = true;
+            true
+        } else {
+            false
+        }
+    }
+
     pub(in crate::desktop::study::lock) fn show(
         &mut self,
         ui: &mut Ui,
         r: Rect,
         study: &Study,
+        game: &Solved,
         s: f32,
         view: &mut compare::Selection,
     ) -> bool {
+        if let Some(page) = &mut self.exchange {
+            return page.show(ui, r, study, game, s);
+        }
+        if self.focus_swap && !ui.is_sizing_pass() {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(exchange::OPEN)));
+            self.focus_swap = false;
+        }
         if self.focus && !ui.is_sizing_pass() {
             let id = self.last.map_or_else(
                 || ui.make_persistent_id(BACK),
@@ -114,11 +136,24 @@ impl Hands {
             pos2(x, y + 21.),
             Align2::LEFT_CENTER,
             &title,
-            fit(ui, &title, 24. * s, w - 438.),
+            fit(ui, &title, 24. * s, w - 608.),
             TEXT,
         );
         for (i, c) in study.board.iter().enumerate() {
             card(ui, rect(r.right() - 408. + i as f32 * 42., y, 36., 50.), *c);
+        }
+        if let Some(&i) = self.filter.rows.get(self.page * PAGE)
+            && control(
+                ui,
+                rect(r.right() - 588., y, 164., 42.),
+                exchange::OPEN,
+                None,
+                s,
+            )
+        {
+            self.exchange = Some(exchange::Page::new(game, self.data.hands[i].cards));
+            ui.ctx()
+                .request_discard("Price an exchange between two hands");
         }
         let back = control(ui, rect(r.right() - 176., y, 176., 42.), BACK, None, s);
         let [old, now] = self.data.rates;
@@ -139,7 +174,7 @@ impl Hands {
             fit(ui, &scope, 18. * s, w - 406.),
             MINT,
         );
-        readout(ui, rect(x, y, w - 424., 98.), "source scope", || {
+        readout(ui, rect(x, y + 51., w - 424., 47.), "source scope", || {
             format!("{title}. {scope}")
         });
         for (i, label) in ["Top contributors", "Largest change"].iter().enumerate() {
