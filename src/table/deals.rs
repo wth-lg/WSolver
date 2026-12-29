@@ -20,6 +20,17 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+/// Cache the board masks for repeated, disjoint two-card queries. Each
+/// tiebreak mask uses only the thirteen ranks. Pack in comparison order.
+pub(crate) fn rank_on_board(board: &[Card]) -> impl Fn([Card; 2]) -> u32 + use<> {
+    assert_eq!(board.len(), 5);
+    let base = board.iter().copied().fold(Cards::default(), Cards::add);
+    move |[a, b]| {
+        let (class, high, kickers) = base.add(a).add(b).strength();
+        (u32::from(class) << 26) | (u32::from(high) << 13) | u32::from(kickers)
+    }
+}
+
 /// Candidate private pairs for the heads-up lookup path.
 pub const MAX_PAIRS: usize = 65_536;
 /// Candidate five-card boards across all private deals for three or more seats.
