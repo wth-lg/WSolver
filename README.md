@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.50.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.49 or earlier,
+This guide covers **0.51.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.50 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -33,6 +33,12 @@ can resume it. The old and new apps share one save slot.
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
 moves to Mac accessibility tools. Practice adds feedback after you answer.
+
+**Can a second bet size pay for itself?** Press **Command-K**, type
+`omaha menu` and press **Return**. Choose **Solve game**, select the aces
+and then select three kings. Which hand uses the bigger bet?
+[Try both bets together](docs/local-tools.md#try-two-omaha-bets-together)
+and see why a second size earns about 2.08 extra chips in this game.
 
 **When does a pair bet?** From a fresh start, press **Command-K**, type
 `omaha groups` and press **Return**. Choose **One pair → Keep group →
@@ -306,7 +312,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.50.0, build 54).
+The script builds and verifies `target/WSolver.app` (0.51.0, build 55).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
