@@ -415,7 +415,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                 } else if let Some(parent) = self.frame() {
                     let (value, scratch) = work.split_at_mut(n);
                     for edge in parent.edges(id) {
-                        self.cursor = (edges.len() == MAX_CARDS).then_some(edge.next);
+                        self.cursor = edge.next.shared_rivers();
                         let g = self.deal(
                             *child,
                             &edges[edge.ordinal],
@@ -424,7 +424,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                             value,
                             (scratch, sums),
                         )?;
-                        gain += total.restore(parent, id, hero, &edge, value) as f64 * g;
+                        gain += total.restore(parent, hero, &edge, value) as f64 * g;
                     }
                     self.cursor = Some(parent);
                 } else {
@@ -689,7 +689,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
         let results = values.chunks_exact(out.len()).zip(gains.iter());
         if let Some(parent) = self.frame() {
             for (edge, (row, &gain)) in parent.edges(id).zip(results) {
-                total += out.restore(parent, id, self.hero, &edge, row) as f64 * gain;
+                total += out.restore(parent, self.hero, &edge, row) as f64 * gain;
             }
             return Ok(total);
         }
@@ -731,7 +731,7 @@ impl Batch<'_> {
             for (i, (value, gain)) in self.values.chunks_exact_mut(n).zip(self.gains).enumerate() {
                 let ordinal = if let Some(reps) = &mut reps {
                     let edge = reps.next().unwrap();
-                    walk.cursor = (self.edges.len() == MAX_CARDS).then_some(edge.next);
+                    walk.cursor = edge.next.shared_rivers();
                     edge.ordinal
                 } else {
                     self.first + i

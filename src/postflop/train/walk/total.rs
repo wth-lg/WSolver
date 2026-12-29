@@ -38,15 +38,14 @@ impl<'a> Total<'a> {
     pub fn restore(
         &mut self,
         parent: Cursor<'_>,
-        id: usize,
         hero: usize,
         edge: &Edge<'_>,
         value: &[f32],
     ) -> usize {
         if self.wide.is_empty() {
-            restore(parent, id, hero, edge, value, self.row)
+            restore(parent, hero, edge, value, self.row)
         } else {
-            restore(parent, id, hero, edge, value, self.wide)
+            restore(parent, hero, edge, value, self.wide)
         }
     }
 
@@ -74,29 +73,17 @@ fn add<T: AddAssign + From<f32>>(out: &mut [T], value: &[f32]) {
 // permutation of the private rows cannot perturb the next round's reaches.
 fn restore<T: AddAssign + Add<Output = T> + From<f32>>(
     parent: Cursor<'_>,
-    id: usize,
     hero: usize,
     edge: &Edge<'_>,
     value: &[f32],
     out: &mut [T],
 ) -> usize {
-    let mut maps = edge.members().skip(1).map(|card| {
-        parent
-            .deal(id, card)
-            .unwrap()
-            .next
-            .inverse_rows(hero)
-            .into_iter()
-            .flatten()
-            .next()
-            .unwrap()
-    });
-    match (maps.next(), maps.next()) {
-        (None, _) => {
+    match parent.other_rows(edge, hero) {
+        [None, _] => {
             add(out, value);
             1
         }
-        (Some(a), None) => {
+        [Some(a), None] => {
             // The same hand map applies independently to each value lane.
             for (row, sum) in value.chunks(a.len()).zip(out.chunks_mut(a.len())) {
                 for i in 0..row.len() {
@@ -105,10 +92,8 @@ fn restore<T: AddAssign + Add<Output = T> + From<f32>>(
             }
             2
         }
-        (Some(a), Some(b)) => {
-            // A three-card flop cannot be invariant under a transitive group
-            // of four suits. Sort triples to make the sum invariant too.
-            debug_assert!(maps.next().is_none());
+        [Some(a), Some(b)] => {
+            // Sort triples to make the sum invariant too.
             for (row, sum) in value.chunks(a.len()).zip(out.chunks_mut(a.len())) {
                 for i in 0..row.len() {
                     let mut terms = [row[i], row[a[i] as usize], row[b[i] as usize]];

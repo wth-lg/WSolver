@@ -227,53 +227,80 @@ impl<'a> Cursor<'a> {
             street.map_or(deck.count_ones() as usize, |s| s.orbits().len())
         };
         (0..count).map(move |i| {
-            let card = if let Some(s) = street {
-                s.orbits()[i].representative()
+            if let Some(s) = street {
+                let orbit = &s.orbits()[i];
+                self.edge(id, i, orbit.representative(), Some(orbit))
             } else {
                 let card = deck.trailing_zeros() as Card;
                 deck &= deck - 1;
-                card
-            };
-            self.edge(id, card)
+                self.edge(id, i, card, None)
+            }
         })
     }
 
     /// Follow a physical card in the original suits. The returned span is
     /// shared with its representative. Continue with [Edge::next] to retain
     /// the inverse maps. Returns None for an illegal card or complete board.
-    pub fn deal(self, id: usize, card: Card) -> Option<Edge<'a>> {
+    pub fn deal(mut self, id: usize, card: Card) -> Option<Edge<'a>> {
         if card >= 52 || self.dead.count_ones() == 5 {
             return None;
         }
         let local = self.turn.map_or(card, |t| t.inverse_card(card));
-        (self.dead & (1 << local) == 0).then(|| self.edge(id, local))
+        if self.dead & (1 << local) != 0 {
+            return None;
+        }
+        if let Some(s) = self.street() {
+            let step = s.get(local)?;
+            if step.representative != local {
+                if self.dead.count_ones() == 3 {
+                    self.turn = Some(step.map);
+                } else {
+                    self.river = Some(step.map);
+                }
+            }
+            let orbit = &s.orbits()[step.class];
+            Some(self.edge(id, step.class, step.representative, Some(orbit)))
+        } else {
+            Some(self.edge(id, self.ordinal(local), local, None))
+        }
     }
 
-    fn edge(self, id: usize, card: Card) -> Edge<'a> {
-        let ordinal = |c: Card| c as usize - (self.dead & ((1 << c) - 1)).count_ones() as usize;
-        let mut next = self;
-        let (class, card, orbit) = if let Some(s) = self.street() {
-            let step = s.get(card).unwrap();
-            let map = (step.representative != card).then_some(step.map);
-            if self.dead.count_ones() == 3 {
-                next.turn = map;
-            } else {
-                next.river = map;
-            }
-            (
-                step.class,
-                step.representative,
-                Some(&s.orbits()[step.class]),
-            )
-        } else {
-            (ordinal(card), card, None)
+    // If the turn broke the last symmetry, every river now owns
+    // a full physical span. The trainer can visit them directly.
+    pub(super) fn shared_rivers(self) -> Option<Self> {
+        (self.dead.count_ones() == 4 && self.street()?.orbits().len() < 48).then_some(self)
+    }
+
+    // Training only descends into representatives, so the other cards
+    // in this orbit need one local map and no child cursor or span.
+    pub(super) fn other_rows(self, edge: &Edge<'a>, seat: usize) -> [Option<&'a [u16]>; 2] {
+        debug_assert!(self.turn.is_none() && self.river.is_none());
+        let Some(orbit) = edge.orbit else {
+            return [None, None];
         };
+        let members = &orbit.members()[1..];
+        if members.is_empty() {
+            return [None, None];
+        }
+        // A flop cannot be invariant under a transitive group of four suits.
+        debug_assert!(members.len() <= 2);
+        let street = self.street().unwrap();
+        let rows = |&card| street.get(card).unwrap().map.inverse_rows(seat);
+        [members.first().map(rows), members.get(1).map(rows)]
+    }
+
+    fn ordinal(self, card: Card) -> usize {
+        card as usize - (self.dead & ((1 << card) - 1)).count_ones() as usize
+    }
+
+    fn edge(self, id: usize, class: usize, card: Card, orbit: Option<&'a Orbit>) -> Edge<'a> {
+        let mut next = self;
         next.dead |= 1 << card;
         let c = self.plan.nodes[id];
         let prefix = |n| self.plan.prefix(c, n);
         Edge {
             card,
-            ordinal: ordinal(card),
+            ordinal: self.ordinal(card),
             span: prefix(class)..prefix(class + 1),
             next,
             orbit,
