@@ -7,7 +7,9 @@ On a turn with raises, Stock took less time and used less memory for its tables.
 **For the three-way examples, try PDCFR+ first.** In [243 local runs](three-way.md#why-there-are-nine-choices),
 it met the target on six of nine small games. Stock met it on one. Here
 the target measures the largest gain open to any one player against
-the other two, with a fixed set of bets and no rake.
+the other two, with a fixed set of bets and no rake. On [nine rivers with
+full ranges](three-way.md#which-method-finished-first-on-full-rivers),
+PDCFR+, PCFR+ and Half each met all nine targets.
 
 [Set an overall bet rate](opening-rate.md) to compare how the same methods
 handle a constraint across many hands. In 362 timed solves with four
@@ -343,6 +345,42 @@ which results you can expect to see in Solver lab.
   The CPU measurements here include actual river showdowns and two best
   responses. A comparison using predicted leaf values would also need to
   check those predictions against complete continuations.
+
+### What the three-way river taught us
+
+The [nine full rivers](three-way.md#which-method-finished-first-on-full-rivers)
+hold ranges, stacks, allowed bets and check intervals fixed. A paired
+board and a five-card straight can favor different methods. For a new
+river, start with PDCFR+ and use `three-study FILE --compare` to see if
+PCFR+ or Half reaches the chosen target sooner. Inspect the gain before
+comparing times. A solver stopped by a round limit can finish quickly
+without reaching its target.
+
+Three engineering decisions affect that comparison.
+
+- **Represent the game once.** [Kim and Sandholm](https://arxiv.org/abs/2605.14277)
+  show how to organize several tabular CFR variants as parallel
+  linear algebra. WSolver shares the public betting tree, reach
+  calculation and payoff code. Its [CPU implementation](../src/three/physical/sweep/river.rs)
+  partitions independent actions and restores the original addition
+  order before updating regrets. No GPU timing from the paper is used
+  as a prediction for this Mac.
+- **Keep both ways to price hands.** The [hand scan](three-way.md#how-nearly-a-billion-deals-fit-on-a-mac)
+  includes blockers between the two opponents. Small games can reuse
+  a stored ordering for every legal deal. The [selector](../src/three/physical/adaptive.rs)
+  compares the memory estimates and then the visit counts. When both
+  fit, it favors scans at 25 or more dense visits per hand visit.
+  That threshold came from [paired runs](../examples/three_tables.rs)
+  on this Mac. A small change in hardware, ranges or bet sizes can change
+  the crossover. Use `cargo run --locked --release --example three_tables -- 3`
+  to measure on another machine.
+- **Price the returned policy.** [Deep predictive discounted CFR](https://arxiv.org/abs/2511.08174)
+  estimates updates from samples with learned functions. That is a
+  promising option when public histories exceed available memory.
+  The full river fits exact tabular storage, so all nine methods use
+  the same game and the same exhaustive best-reply calculation. A
+  learned value function would need a separate check against held-out
+  trees, including positions reached rarely or never during training.
 
 ## Dealing six full ranges
 
