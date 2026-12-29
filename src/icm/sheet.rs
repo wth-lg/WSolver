@@ -2,6 +2,8 @@
 //! identifies who each amount belongs to. Every amount still needs review.
 //! Chip counts use whole chips. Prize totals use integer cents.
 
+pub mod layout;
+
 pub const MAX_BYTES: usize = 4096;
 pub const MAX_CELL: usize = 32;
 pub const LIST_BYTES: usize = 100;
