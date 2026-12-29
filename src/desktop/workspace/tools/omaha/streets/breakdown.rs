@@ -1,4 +1,6 @@
+mod groups;
 mod hand;
+use groups::{Kind, Tab};
 mod table;
 
 use super::{
@@ -60,7 +62,8 @@ pub(super) struct Mix {
     book: Breakdown,
     moves: Vec<Move>,
     action: usize,
-    chosen: Option<MadeHand>,
+    chosen: Option<Kind>,
+    tab: Tab,
     hand: Option<usize>,
 }
 
@@ -85,6 +88,7 @@ impl Mix {
             action: moves.len() - 1,
             moves,
             chosen: None,
+            tab: Tab::Made,
             hand: None,
         }))
     }

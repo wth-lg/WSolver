@@ -59,14 +59,10 @@ impl Mix {
     }
 
     pub(super) fn table(&mut self, ui: &Ui, r: Rect, side: Rect) -> Option<usize> {
+        self.tabs(ui, r);
+        let r = r.with_min_y(r.top() + 45.);
         self.actions(ui, r);
-        let mut groups = vec![(None, "All hands", self.book.group(|_| true))];
-        for (made, name) in CLASSES {
-            let group = self.book.group(|row| row.made_hand() == made);
-            if !group.members.is_empty() {
-                groups.push((Some(made), name, group));
-            }
-        }
+        let groups = self.groups();
         let i = groups.iter().position(|g| g.0 == self.chosen).unwrap_or(0);
         let mut selected = if shortcut(ui, Key::ArrowUp) {
             i.saturating_sub(1)
@@ -83,7 +79,13 @@ impl Mix {
         let share = x + w * 0.51;
         let play = x + w * 0.76;
         let part = x + w;
-        label(ui, pos2(x + 13., y), "Made hand", 14., MUTED);
+        let title = match self.tab {
+            Tab::Made => "Made hand",
+            Tab::Draws => "Next card",
+            Tab::Blockers => "Strength",
+            Tab::Inclusive => "Draw filter",
+        };
+        label(ui, pos2(x + 13., y), title, 14., MUTED);
         for (end, title) in [
             (count, "Hands"),
             (share, "Range"),
@@ -96,7 +98,7 @@ impl Mix {
         for (idx, (_, name, g)) in groups.iter().enumerate() {
             let row = rect(x, y + 18. + height * idx as f32, r.width(), height - 3.);
             let cy = row.center().y;
-            let b = hit(ui, row, ("hand category", idx));
+            let b = hit(ui, row, ("hand group", self.tab as u8, idx));
             if b.clicked() {
                 if selected != idx {
                     ui.ctx().request_discard("Inspect a group");
@@ -149,7 +151,14 @@ impl Mix {
                 )
             });
         }
-        let note = "Select a group   ·   Up / Down     Change move   ·   Left / Right";
+        let note = if self.tab == Tab::Inclusive {
+            "These rows overlap. A hand can match more than one filter."
+        } else {
+            "Select a group   ·   Up / Down     Change move   ·   Left / Right"
+        };
+        readout(ui, r.with_min_y(r.bottom() - 25.), "groups caption", || {
+            note.into()
+        });
         label(ui, pos2(x, r.bottom() - 10.), note, 14., MUTED);
         let (kind, name, group) = &groups[selected];
         if self.chosen != *kind && self.hand.is_some() {
@@ -204,7 +213,7 @@ impl Mix {
         .into_iter()
         .enumerate()
         {
-            let y = 78. + i as f32 * 115.;
+            let y = 71. + i as f32 * 103.;
             heading(ui, p(y + 10.), heading_text, 16., TEXT);
             right(ui, pos2(r.right(), p(y + 10.).y), rate(value), 20., color);
             meter(ui, rect(x, p(y + 35.).y, w, 8.), value.unwrap_or(0.), color);
@@ -213,9 +222,9 @@ impl Mix {
                 format!("{name}. {share}. {heading_text} {}. {details}", rate(value))
             });
         }
-        let note = "Hands count by how often they reach this decision.";
+        let note = self.hint();
         let area = r
-            .with_min_y((r.bottom() - 106.).max(p(300.).y))
+            .with_min_y((r.bottom() - 119.).max(p(278.).y))
             .with_max_y(r.bottom() - 47.);
         paragraph(ui, area, note, MUTED);
         readout(ui, area, "conditional", || note.into());
