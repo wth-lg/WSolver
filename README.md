@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.46.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.45 or earlier,
+This guide covers **0.47.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.46 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -176,6 +176,12 @@ against the other two on fresh deals.
 
 ## Try another decision
 
+- [Import a tournament list](docs/local-tools.md#import-a-tournament-list).
+  Press **Command-K**, type `paste payouts`, then press **Return**.
+  Try **Prize example** or **Read image…** with the sample
+  [prizes](examples/tournament-prizes.png) and
+  [stacks](examples/tournament-stacks.png). Check the numbers and the effect
+  on your average prize before applying either list.
 - [Test an extra size](docs/local-tools.md#test-an-extra-size) in Solver lab.
   Is a new 13 bb bet worth more than a 12 bb bet if you can still bet 6?
 - [Compare blockers](docs/local-tools.md#compare-blockers) on a saved river.
@@ -280,7 +286,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.46.0, build 50).
+The script builds and verifies `target/WSolver.app` (0.47.0, build 51).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
