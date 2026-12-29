@@ -12,12 +12,18 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.52.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.51 or earlier,
+This guide covers **0.53.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.52 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
+
+**Want to play first?** Choose **Home → Browse drills → Five quick hands**.
+Pick a move on each hand, then choose **See results**. Switch from
+**Big blinds** to **% of pot** and see which decision stands out.
+Press **R** to review it, **T** to try it again or **M** to
+[retry just the misses](docs/local-tools.md#five-quick-hands) when available.
 
 1. On **Home**, keep **Catch a bluff**. Choose **Start lesson → Price the call**.
    Calling costs 10 big blinds (bb) and makes a 30 bb pot. Choose **1 in 3**.
@@ -39,7 +45,9 @@ moves to Mac accessibility tools. Practice adds feedback after you answer.
 Run comparison**. With the cost limit at **0.1%** the app suggests
 two bets. Try **3%** to see why one size can be enough. Use
 [the worked example](docs/local-tools.md#how-many-omaha-bet-sizes-do-you-need)
-to check the values. **All games** shows the 16 menus.
+to check the values. **All games** shows the 16 menus. See the
+[Omaha timings](docs/speed.md#what-changes-in-an-omaha-solve) for
+how the Rust trainer reuses work between updates.
 
 **Can a second bet size pay for itself?** Press **Command-K**, type
 `omaha menu` and press **Return**. Choose **Solve game**, select the aces
@@ -319,7 +327,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.52.0, build 56).
+The script builds and verifies `target/WSolver.app` (0.53.0, build 57).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

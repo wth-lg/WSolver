@@ -28,7 +28,8 @@ In **Count outs**, choose **4 outs**. Any six wins on the river.
   Opening one starts a fresh solve under ordinary limits. To reuse just
   the sizes, [save a betting plan](#save-a-betting-plan). **Saved solutions** lets you
   [reopen a result](#reopen-a-saved-solution) without solving.
-- **Browse drills → Practice a decision → Drill** lets you
+- **Browse drills → [Five quick hands](#five-quick-hands)** starts a set.
+  **Practice a decision → Drill** lets you
   [start a set](#practice-a-decision). For a favorite, choose **Pin for practice**
   in **Saved solutions**. Look for [Practice 5 questions](#drill-a-saved-decision)
   under **Pinned on this Mac**.
@@ -636,6 +637,65 @@ after the last answer. EV loss is how much expected value you give up
 compared with the best action in that model. The recap counts first
 attempts only. **History** includes retries. If the solve missed its
 target, answers stay ungraded.
+
+### Five quick hands
+
+From **Home → Browse drills**, choose **Five quick hands**. Or press
+**Command-K**, type `five quick` and press **Return**. At launch, this uses
+the example river. After opening a solved spot in Study, you practise
+decisions from its current street. You might face a bet on one hand and
+get the first chance to bet on the next. Read the seat and the pot each
+time. The cards can repeat.
+
+After the fifth choice, choose **See results**. Ask two questions.
+
+1. **Which move cost the most chips?** Start in **Big blinds**. Each
+   bar shows how far your action fell below the highest expected value
+   (EV) for those cards against the model’s strategy. A move can have
+   the best EV even when the model plays it rarely. A positive loss
+   below 0.01% appears as **<0.01%** in percentage view.
+2. **Where did I give up the biggest share of the pot?** Choose
+   **% of pot**. WSolver jumps to the largest loss in the new unit.
+   The divisor is the pot just before your move, including any bet
+   you face. A difference above 100% is possible because EV includes
+   later bets. The bars share one scale across all pages in that unit.
+
+Suppose a choice costs 1 bb in a 5 bb pot and another costs 2 bb in a
+20 bb pot. The second costs more chips. The first gives up 20% of its
+pot, twice the second’s 10%. Over those two choices the average is
+**1.5 bb** and **15% of pot**. Each graded decision counts once in each
+average. A small gap can change as the solve improves.
+
+Select a row or press **Up** or **Down**. Use **Home** and **End** for
+the first and last hands. **Page Up** and **Page Down** move five rows.
+When losses tie, the first tied answer opens.
+
+| From the results | What you can do |
+| --- | --- |
+| **Review answer** or **R** | See the board, prior moves, pot and each action’s EV and frequency. **Back to results** restores your place. Reading a hand adds no answer. |
+| **Retry hand** or **T** | Play these exact cards at this decision with the previous answer hidden. Press **Esc** before choosing to cancel. |
+| **Retry misses** or **M** | Replay just the first attempts more than 0.01 bb below the best EV, in question order. The button appears only when there’s a match. |
+| **Play again** | Draw another set with the same filters. **Free play** leaves the recap. |
+
+**Try a repeatable comparison.** In **Library**, open **Catch a bluff**,
+choose **River start**, then **Practice → Drill → This decision → Start
+drill**. Leave the count at five. Press **1** to check on questions 1,
+3 and 4. Press **2** to bet 10 bb on questions 2 and 5. At the solved
+root of this example, the checks cost more than 0.01 bb. The size of
+the loss depends on whether you drew kings or threes.
+
+Choose **See results → Retry misses**. You’ll get questions 1, 3 and 4
+again. Bet 10 bb each time and use **Next retry** between hands. Choose
+**Retry results**. **First attempts** and **This retry** compare total
+loss across the same three decisions. All three bets finish within
+0.01 bb of the best EV. Try a fresh set to check what you learned.
+
+Only first attempts count in the drill. Live retries add one answer
+to the session and History when you choose a move. Clearing History
+leaves the current set intact. The recap lasts until you leave the set
+or start another one. A [saved drill](#drill-a-saved-decision) can be
+paused in this window. If the solve missed its target, you can play
+without a grade, cost comparison or list of misses.
 
 ### Forecast a mix
 
@@ -2606,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.51 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.52 elsewhere and use the original app to
+resume 0.52 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.53 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
