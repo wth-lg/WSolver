@@ -256,8 +256,14 @@ impl Lab {
                 }
                 if let Phase::Ready(candidate) = &mut editor.phase
                     && let Some(page) = &mut candidate.replies
+                    && !page.inspecting()
                 {
-                    return page.show(ui, area, study, &candidate.solved, scale);
+                    let back = page.show(ui, area, study, &candidate.solved, scale);
+                    if page.inspect(&mut editor.view, study) {
+                        editor.initial_focus = Some(replies::RETURN);
+                        ui.ctx().request_discard("Inspect reply hand");
+                    }
+                    return back;
                 }
                 if let Some(page) = &mut editor.saved {
                     if let Some((name, rules)) = page.show(ui, area, study, scale)
@@ -283,7 +289,16 @@ impl Lab {
                 {
                     ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
                 }
-                let subtitle = if study.board.len() == 5 {
+                let subtitle = if matches!(&editor.phase, Phase::Ready(c) if c.replies.is_some()) {
+                    let info = "Reply EV uses all opposing hands that reach this line.";
+                    readout(
+                        ui,
+                        rect(min.x, min.y + 40., 500., 28.),
+                        "reply pricing",
+                        || info.into(),
+                    );
+                    info
+                } else if study.board.len() == 5 {
                     "Study stays unchanged. Save or open sets in Pinned rules."
                 } else {
                     "Study stays unchanged. Pins apply only to this Study."
@@ -378,11 +393,30 @@ impl Lab {
                         .view
                         .show(ui, right, study, &editor.phase, self.pinned.len(), scale);
                     if let Phase::Ready(candidate) = &mut editor.phase {
-                        let selected = editor.view.selected(study);
-                        candidate.replies =
-                            replies::offer(ui, right, study, &candidate.solved, selected, scale);
-                        if study.board.len() == 5 {
-                            candidate.offer(ui, right, scale);
+                        if let Some(page) = &mut candidate.replies {
+                            if control(
+                                ui,
+                                rect(right.left() + 240., right.top(), 142., 34.),
+                                replies::RETURN,
+                                None,
+                                scale,
+                            ) {
+                                page.resume(&mut editor.view);
+                                ui.ctx().request_discard("Return to hand changes");
+                            }
+                        } else {
+                            let selected = editor.view.selected(study);
+                            candidate.replies = replies::offer(
+                                ui,
+                                right,
+                                study,
+                                &candidate.solved,
+                                selected,
+                                scale,
+                            );
+                            if study.board.len() == 5 {
+                                candidate.offer(ui, right, scale);
+                            }
                         }
                     }
                     if control(
@@ -407,8 +441,11 @@ impl Lab {
         if modal.inner || modal.should_close() {
             if let Phase::Ready(candidate) = &mut editor.phase
                 && let Some(page) = &mut candidate.replies
+                && !(modal.inner && page.inspecting())
             {
-                if !page.close_detail() {
+                if page.inspecting() {
+                    page.resume(&mut editor.view);
+                } else if !page.close_detail() {
                     candidate.replies = None;
                     editor.initial_focus = Some(replies::OPEN);
                 }

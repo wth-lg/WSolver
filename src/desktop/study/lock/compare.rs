@@ -119,18 +119,21 @@ pub(super) struct Selection {
 
 impl Selection {
     pub(super) fn new(study: &Study, decision: usize, hand: &Hand) -> Self {
+        Self::named(study, decision, &cards(hand))
+    }
+
+    pub(super) fn named(study: &Study, decision: usize, name: &str) -> Self {
         let nodes = &study.solved.solution().nodes;
         let mut hands: Vec<_> = nodes
             .iter()
             .map(|n| n.combos.iter().position(live).unwrap_or_default())
             .collect();
-        let name = cards(hand);
         // Study filters unreachable hands, so its indices are not report indices.
         hands[decision] = nodes[decision]
             .combos
             .iter()
             .position(|c| c.cards == name)
-            .expect("Study hands come from this report");
+            .expect("Study and change rows come from this report");
         Self {
             decision,
             hands,
@@ -160,7 +163,13 @@ impl Selection {
             Phase::Ready(result) => Some(result.solved.as_ref()),
             _ => None,
         };
-        heading(ui, pos2(x, y + 17.), "Compare decisions", 20. * scale, TEXT);
+        heading(
+            ui,
+            pos2(x, y + 17.),
+            "Compare decisions",
+            (20. * scale).min(22.),
+            TEXT,
+        );
 
         let cursor = (self.decision, self.hands[self.decision]);
         let mut row = ui.new_child(
@@ -465,16 +474,20 @@ fn table(
             color,
         );
         label(ui, pos2(x, mid + offset), "EV (bb)", 13., MUTED);
-        let pair = |column: usize, mix: String, ev: String| {
+        let mut cells = [None, None, None];
+        let mut pair = |column: usize, mix: String, ev: String| {
             let edge = columns[column];
             right(
                 ui,
                 pos2(edge, mid - offset),
-                mix,
+                &mix,
                 16.,
                 if column == 1 { MINT } else { TEXT },
             );
-            right(ui, pos2(edge, mid + offset), ev, 14., MUTED);
+            right(ui, pos2(edge, mid + offset), &ev, 14., MUTED);
+            if mix != "—" {
+                cells[column] = Some((mix, ev));
+            }
         };
         for (col, c) in [before, after].into_iter().enumerate() {
             if let Some(c) = c {
@@ -516,5 +529,24 @@ fn table(
         } else {
             pair(2, "—".into(), "—".into());
         }
+        readout(
+            ui,
+            rect(x, top, 580., height),
+            ("compare action", i),
+            || {
+                let cell = |n: usize| {
+                    cells[n].as_ref().map_or_else(
+                        || "unavailable".to_owned(),
+                        |(mix, ev)| format!("{mix}, EV {ev} bb"),
+                    )
+                };
+                format!(
+                    "{caption}. Original {}. {heading} {}. Change {}.",
+                    cell(0),
+                    cell(1),
+                    cell(2)
+                )
+            },
+        );
     }
 }

@@ -44,6 +44,7 @@ pub(super) struct Detail {
     data: Option<ActionChange>,
     page: usize,
     focus: bool,
+    pub(super) opened: Option<[Card; 2]>,
 }
 
 fn pp(n: f64) -> String {
@@ -104,6 +105,7 @@ impl Detail {
             data,
             page: 0,
             focus: true,
+            opened: None,
         }
     }
 
@@ -114,6 +116,9 @@ impl Detail {
         if self.focus && !ui.is_sizing_pass() {
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(BACK)));
             self.focus = false;
+        }
+        if let Some(hand) = self.opened.take() {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("Inspect hand", hand))));
         }
         let title = format!("{}   ·   What changed?", self.title);
         ui.painter().text(
@@ -177,7 +182,7 @@ impl Detail {
         caption(0.277, "Action frequency");
         caption(0.511, "Share of deals");
         caption(0.823, "Contribution (pp)");
-        label(ui, pos2(x + 14., y + 225.), "Hand", 14. * s, MUTED);
+        label(ui, pos2(x + 14., y + 225.), "Open hand", 14. * s, MUTED);
         for (f, name) in columns.into_iter().zip([
             "Original",
             "With rules",
@@ -195,7 +200,9 @@ impl Detail {
         let step = (r.height() - 377.) / PAGE as f32;
         for (i, h) in data.hands[start..end].iter().enumerate() {
             let area = rect(x, y + 242. + i as f32 * step, w, step - 2.);
-            row(ui, area, h, columns, s);
+            if row(ui, area, h, columns, s) {
+                self.opened = Some(h.cards);
+            }
         }
         let foot = r.bottom() - 120.;
         let count = format!(
@@ -233,9 +240,15 @@ impl Detail {
     }
 }
 
-fn row(ui: &Ui, r: Rect, h: &HandChange, columns: [f32; 7], s: f32) {
+fn row(ui: &Ui, r: Rect, h: &HandChange, columns: [f32; 7], s: f32) -> bool {
     let name = h.cards.map(card_name).concat();
-    ui.painter().rect_filled(r, 7, WELL);
+    let b = hit(ui, r, ("Inspect hand", h.cards));
+    let active = b.has_focus() || b.hovered();
+    ui.painter()
+        .rect_filled(r, 7, if active { LINE } else { WELL });
+    if b.has_focus() {
+        outline(ui, r.shrink(1.), 7, TEXT);
+    }
     for (i, c) in h.cards.iter().enumerate() {
         card(
             ui,
@@ -243,7 +256,8 @@ fn row(ui: &Ui, r: Rect, h: &HandChange, columns: [f32; 7], s: f32) {
             *c,
         );
     }
-    label(ui, r.left_center() + vec2(71., 0.), &name, 15. * s, TEXT);
+    label(ui, r.left_center() + vec2(71., 0.), &name, 15. * s, MINT);
+    label(ui, r.left_center() + vec2(130., 0.), "›", 20. * s, MINT);
     let played = h.rates.map(|p| p.map_or_else(|| "—".to_owned(), percent));
     let shares = h.shares.map(percent);
     let parts = [pp(h.strategy_pp), pp(h.composition_pp), pp(h.delta_pp())];
@@ -262,8 +276,9 @@ fn row(ui: &Ui, r: Rect, h: &HandChange, columns: [f32; 7], s: f32) {
             color,
         );
     }
-    readout(ui, r, h.cards, || {
-        format!(
+    b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), format!("Inspect {name}")));
+    ui.ctx().accesskit_node_builder(b.id, |node| {
+        node.set_description(format!(
             "{name}, {}. Action frequency {} to {}. Share of deals {} to {}. Contributions in percentage points. Play {}, share {}, total {}.",
             card_names(&h.cards),
             played[0],
@@ -273,6 +288,7 @@ fn row(ui: &Ui, r: Rect, h: &HandChange, columns: [f32; 7], s: f32) {
             parts[0],
             parts[1],
             parts[2]
-        )
+        ));
     });
+    b.clicked()
 }
