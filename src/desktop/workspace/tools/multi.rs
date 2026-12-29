@@ -79,11 +79,22 @@ impl Workspace {
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
-        if let Some(w) = &mut self.walk {
-            if w.show(ui, body, gap) {
-                self.walk = None;
-                ui.memory_mut(|m| m.request_focus(self.challenge.focus(ui)));
-                ui.ctx().request_discard("Return to the three-way result");
+        if self.editor.is_none()
+            && let Some(w) = &mut self.walk
+        {
+            match w.show(ui, body, gap) {
+                Some(walk::Finish::Review(rule)) => {
+                    let mut draft = self.draft.clone();
+                    draft.locks.push(rule);
+                    self.editor = Some(editor::Editor::new(&draft));
+                    ui.ctx().request_discard("Check the new strategy lock");
+                }
+                Some(walk::Finish::Summary) => {
+                    self.walk = None;
+                    ui.memory_mut(|m| m.request_focus(self.challenge.focus(ui)));
+                    ui.ctx().request_discard("Return to the three-way result");
+                }
+                None => {}
             }
             return;
         }
@@ -106,6 +117,8 @@ impl Workspace {
         if let Some(ed) = &mut self.editor {
             if let Some(done) = ed.show(ui, body, gap) {
                 if let editor::Finish::Use(study) = done {
+                    self.walk = None;
+                    self.result = None;
                     self.draft = *study;
                     self.overview = overview::Ranges::new(&self.draft);
                     self.example = None;
@@ -113,7 +126,12 @@ impl Workspace {
                     self.error = None;
                 }
                 self.editor = None;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Edit setup")));
+                let focus = if self.walk.is_some() {
+                    "Lock moves"
+                } else {
+                    "Edit setup"
+                };
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
                 ui.ctx().request_discard("Return to three-way setup");
             }
             return;

@@ -4,7 +4,7 @@ use wsolver::three::physical::{Hand, Prices};
 
 #[derive(Default)]
 pub(super) struct Picker {
-    index: usize,
+    pub(super) index: usize,
     code: String,
 }
 
