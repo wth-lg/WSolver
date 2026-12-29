@@ -7,6 +7,7 @@ use holding::Holding;
 use wsolver::navigation::Next;
 
 pub(super) const OPEN: &str = "See replies";
+pub(super) const RETURN: &str = "Back to changes";
 const BACK: &str = "Back to comparison";
 
 struct Mix {
@@ -42,6 +43,7 @@ pub(super) struct Page {
     selected: usize,
     focus: bool,
     detail: Option<changes::Detail>,
+    previous: Option<compare::Selection>,
     returning: Option<usize>,
     provisional: bool,
 }
@@ -95,12 +97,33 @@ pub(super) fn offer(
         selected: selected.unwrap_or(0),
         focus: true,
         detail: None,
+        previous: None,
         returning: None,
         provisional,
     })
 }
 
 impl Page {
+    pub(super) fn inspecting(&self) -> bool {
+        self.previous.is_some()
+    }
+
+    pub(super) fn inspect(&mut self, view: &mut compare::Selection, study: &Study) -> bool {
+        let Some(cards) = self.detail.as_ref().and_then(|d| d.opened) else {
+            return false;
+        };
+        let index = self.branches[self.selected].index;
+        let child = compare::Selection::named(study, index, &cards.map(card_name).concat());
+        self.previous = Some(std::mem::replace(view, child));
+        true
+    }
+
+    pub(super) fn resume(&mut self, view: &mut compare::Selection) {
+        if let Some(previous) = self.previous.take() {
+            *view = previous;
+        }
+    }
+
     pub(super) fn close_detail(&mut self) -> bool {
         if let Some(detail) = self.detail.take() {
             self.returning = Some(detail.column);
