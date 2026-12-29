@@ -1,6 +1,7 @@
 mod decision;
 mod deck;
 mod hands;
+mod lock;
 mod map;
 mod practice;
 mod table;
@@ -47,7 +48,13 @@ struct Step {
     label: String,
 }
 
+pub(super) enum Finish {
+    Summary,
+    Review(wsolver::three::physical::lock::Rule),
+}
+
 pub(super) struct Walk {
+    edit: Option<lock::Form>,
     initial_hand: Option<usize>,
     map: Option<map::Chart>,
     quiz: Option<practice::Quiz>,
@@ -75,6 +82,7 @@ impl Walk {
             label: "Start of hand".into(),
         };
         let mut w = Self {
+            edit: None,
             initial_hand,
             map: None,
             quiz: None,
@@ -111,7 +119,7 @@ impl Walk {
         ui.ctx().request_discard("Read a three-way decision");
     }
 
-    pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32) -> bool {
+    pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32) -> Option<Finish> {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             match done {
@@ -128,6 +136,20 @@ impl Walk {
                 }
                 Err(e) => self.error = Some(e),
             }
+        }
+        if let Some(form) = &mut self.edit
+            && let Some(Reading::Act(a)) = &self.read
+        {
+            let step = self.history.last().unwrap();
+            if let Some(done) = form.show(ui, r, gap, step, &self.result, a) {
+                self.edit = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Lock moves")));
+                ui.ctx().request_discard("Return from lock editor");
+                if let lock::Exit::Review(rule) = done {
+                    return Some(Finish::Review(rule));
+                }
+            }
+            return None;
         }
         if self.hand.is_none()
             && let (Some(chart), Some(Reading::Act(a))) = (&mut self.map, &self.read)
@@ -147,7 +169,7 @@ impl Walk {
                     ui.ctx().request_discard("Inspect an exact hand");
                 }
             }
-            return false;
+            return None;
         }
         let left = r.with_max_x(r.left() + (r.width() * 0.36).clamp(338., 420.));
         let right = r.with_min_x(left.right() + gap);
@@ -161,7 +183,7 @@ impl Walk {
         table::paint(ui, l, game, node, current);
         let y = l.bottom() - 39.;
         if button(ui, rect(l.left(), y, 108., 39.), "Summary", None) {
-            return true;
+            return Some(Finish::Summary);
         }
         if let Some(job) = &self.job {
             if button(
@@ -184,7 +206,7 @@ impl Walk {
                 self.history
                     .truncate(if restart { 1 } else { self.history.len() - 1 });
                 self.refresh(ui);
-                return false;
+                return None;
             }
         }
         let next = match &self.read {
@@ -205,6 +227,21 @@ impl Walk {
                     }
                     None
                 } else if let Some(pick) = &mut self.hand {
+                    if node.choices().len() > 1
+                        && a.decision
+                            .hands
+                            .get(pick.index)
+                            .is_some_and(|h| h.lock.is_none())
+                        && button(
+                            ui,
+                            rect(r.right() - 267., r.top(), 128., 35.),
+                            "Lock moves",
+                            Some(GOLD),
+                        )
+                    {
+                        self.edit = Some(lock::Form::new(node, pick.index));
+                        ui.ctx().request_discard("Set action rates for this hand");
+                    }
                     if pick.show(ui, r, node, a, self.map.is_some()) {
                         self.hand = None;
                         if let Some(chart) = &mut self.map {
@@ -273,13 +310,13 @@ impl Walk {
                 {
                     self.refresh(ui);
                 }
-                return false;
+                return None;
             }
         };
         if let Some(next) = next {
             self.history.push(next);
             self.refresh(ui);
         }
-        false
+        None
     }
 }
