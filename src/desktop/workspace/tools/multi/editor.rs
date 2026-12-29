@@ -1,10 +1,19 @@
+mod bets;
 mod preview;
+
+#[derive(PartialEq, Clone, Copy)]
+enum Page {
+    Table,
+    Bets,
+}
+
 use super::*;
 use crate::desktop::fields;
 use preview::Preview;
 
 pub(super) struct Editor {
     draft: Study,
+    page: Page,
     check: Option<Job<Preview>>,
     preview: Option<Preview>,
     error: Option<String>,
@@ -19,6 +28,7 @@ impl Editor {
     pub fn new(study: &Study) -> Self {
         Self {
             draft: study.clone(),
+            page: Page::Table,
             check: None,
             preview: None,
             error: None,
@@ -53,7 +63,25 @@ impl Editor {
         let form = left.shrink(19.);
         heading(ui, form.left_top() + vec2(0., 15.), "Edit setup", 22., TEXT);
         let r = form.with_min_y(form.top() + 54.);
-        if table(ui, r, &mut self.draft) {
+        for (i, (page, name)) in [(Page::Table, "Players"), (Page::Bets, "Bet sizes")]
+            .into_iter()
+            .enumerate()
+        {
+            let b = rect(form.right() - 229. + i as f32 * 117., form.top(), 112., 34.);
+            let nav = hit(ui, b, ("three-way edit", name));
+            let color = nav_tab(ui, &nav, name, page == self.page);
+            ui.painter()
+                .text(b.center(), Align2::CENTER_CENTER, name, bold(14.), color);
+            if nav.clicked() && page != self.page {
+                self.page = page;
+                ui.ctx().request_discard("Change setup tab");
+            }
+        }
+        let changed = match self.page {
+            Page::Table => table(ui, r, &mut self.draft),
+            Page::Bets => bets::show(ui, r, &mut self.draft),
+        };
+        if changed {
             self.clear();
         }
         let r = info.shrink(18.);
