@@ -47,7 +47,29 @@ fn labels(name: &str, tag: &str) -> Result<(), String> {
     Ok(())
 }
 
+const FORMAT: &str = "wsolver-omaha-setup-v1";
+const MAX_COPY: usize = 32 * 1024;
+
+#[derive(Serialize)]
+struct Transfer {
+    format: String,
+    setup: Entry,
+}
+
 impl Book {
+    pub fn export(&self, index: usize) -> Result<String, String> {
+        self.open(index)?;
+        let transfer = Transfer {
+            format: FORMAT.into(),
+            setup: self.entries[index].clone(),
+        };
+        let copy = serde_json::to_string(&transfer).map_err(|_| INVALID)?;
+        if copy.len() > MAX_COPY {
+            return Err("A setup must fit in 32 KiB to copy.".into());
+        }
+        Ok(copy)
+    }
+
     pub fn load() -> Result<Self, String> {
         Self::decode(FILE.read()?.as_deref())
     }

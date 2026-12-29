@@ -91,13 +91,17 @@ impl Recipe {
         })
     }
 
+    pub fn opening(&self) -> Option<Opening> {
+        match self.start {
+            Start::Postflop => None,
+            Start::RaiseCall => Some(Opening::Raise),
+            Start::LimpCheck => Some(Opening::Limp),
+        }
+    }
+
     pub fn draft(&self) -> Result<Draft, String> {
         let draft = Draft {
-            opening: match self.start {
-                Start::Postflop => None,
-                Start::RaiseCall => Some(Opening::Raise),
-                Start::LimpCheck => Some(Opening::Limp),
-            },
+            opening: self.opening(),
             board: self.board.clone(),
             pot: self.pot.to_string(),
             stacks: self.stacks.map(|n| n.to_string()),
