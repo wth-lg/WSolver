@@ -8,6 +8,7 @@ mod restrict;
 mod session;
 mod walk;
 mod wide;
+mod wop;
 
 pub use continuation::{Continuation, ContinuationAction, ContinuationValues, Selection};
 pub use estimate::{ChanceWork, CompactEstimate};
@@ -44,6 +45,7 @@ use std::{
 };
 use walk::Pass;
 pub use wide::WideStockPlan;
+use wop::Rule;
 
 #[cfg(test)]
 use update::Schedule;
@@ -214,10 +216,11 @@ impl Preflight {
     }
 }
 
-fn with_prediction(base: usize, cells: usize, method: Method) -> usize {
-    match method {
-        Method::Standard(_) => base,
-        Method::Predictive(_) => base.saturating_add(cells * size_of::<f32>()),
+fn with_prediction(base: usize, cells: usize, method: impl Into<Rule>) -> usize {
+    if method.into().predicts() {
+        base.saturating_add(cells * size_of::<f32>())
+    } else {
+        base
     }
 }
 
@@ -540,22 +543,27 @@ impl Trainer {
     /// A predictive run adds one f32 per stored hand-action cell to the
     /// standard estimate. Same exclusions as [Self::estimated_bytes].
     pub fn estimated_bytes_for(&self, method: impl Into<Method>, reports: bool) -> usize {
+        self.estimate_rule(Rule::Regular(method.into()), reports)
+    }
+
+    fn estimate_rule(&self, method: Rule, reports: bool) -> usize {
         let base = if reports {
             self.estimated_bytes_with_reports()
         } else {
             self.estimated_bytes()
         };
-        with_prediction(base, self.regrets.len(), method.into())
+        with_prediction(base, self.regrets.len(), method)
     }
 
     fn prepare_run(
         &mut self,
-        method: Method,
+        method: impl Into<Rule>,
         reports: bool,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         self.clock.check(cancel)?;
-        let bytes = self.estimated_bytes_for(method, reports);
+        let method = method.into();
+        let bytes = self.estimate_rule(method, reports);
         if bytes > self.limit_bytes {
             let detail = if reports { " with reports" } else { "" };
             return Err(format!(
@@ -563,7 +571,7 @@ impl Trainer {
             ));
         }
         self.estimated_bytes = bytes;
-        if matches!(method, Method::Predictive(_)) {
+        if method.predicts() {
             self.prediction = Some(vec![0.; self.regrets.len()]);
         }
         Ok(())
@@ -654,7 +662,7 @@ impl Trainer {
 
     fn run_inner(
         mut self,
-        method: Method,
+        method: impl Into<Rule> + Copy,
         cancel: &AtomicBool,
         mut notify: impl FnMut(RakedProgress),
         reports: Option<Output<'_>>,
@@ -691,7 +699,7 @@ impl Trainer {
 
     fn train(
         &mut self,
-        run: Run,
+        run: Run<impl Into<Rule> + Copy>,
         last: Option<RakedProgress>,
         cancel: &AtomicBool,
         notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
@@ -754,13 +762,14 @@ impl Trainer {
     // measurement. A timed-out partial pass never replaces the last one.
     fn drive<P: Copy>(
         &mut self,
-        (method, cap): (Method, u32),
+        (method, cap): (impl Into<Rule>, u32),
         mut last: Option<(u32, P)>,
         cancel: &AtomicBool,
         mut reports: Option<Output<'_>>,
         measure: impl Fn(Values) -> Result<(P, Option<Stop>), &'static str>,
         mut notify: impl FnMut(P) -> ControlFlow<()>,
     ) -> Result<(SessionStop, P), String> {
+        let method = method.into();
         let pool = self.pool.take();
         let mut stopped = SessionStop::Paused;
         for t in last.map_or(1, |(t, _)| t + 1)..=cap {
@@ -813,19 +822,19 @@ impl Trainer {
     fn round(
         &mut self,
         iterations: u32,
-        method: Method,
+        method: Rule,
         cap: u32,
         cancel: &AtomicBool,
         reports: Option<&mut Output<'_>>,
     ) -> Result<Option<Values>, &'static str> {
-        let train = match method {
-            Method::Standard(schedule) => Pass::Train(schedule.discount(iterations, cap)?),
-            Method::Predictive(rule) => Pass::Predict(rule.coefficients(iterations)),
-        };
+        let train = method.pass(iterations, cap)?;
         for hero in 0..2 {
             self.pass(hero, train, cancel, None)?;
         }
-        if iterations != 1 && !iterations.is_multiple_of(10) && iterations != cap {
+        let first = method.first_average();
+        if iterations < first
+            || (iterations != first && !iterations.is_multiple_of(10) && iterations != cap)
+        {
             return Ok(None);
         }
         self.measure(iterations, cap, cancel, reports)
