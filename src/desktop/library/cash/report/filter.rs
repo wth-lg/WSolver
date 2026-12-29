@@ -230,7 +230,7 @@ impl Comparison {
         });
         grid(ui, area(455., 56., 435., 310.), &mut draft.cards);
         if *draft != before {
-            *scope = draft.stats(&self.data.chance().catalog);
+            *scope = draft.stats(self.data.catalog());
             ui.ctx().request_discard("Update board coverage");
         }
         let saved = self

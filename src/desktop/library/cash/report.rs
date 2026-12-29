@@ -42,7 +42,7 @@ pub(super) fn load(
         }
         let item = index.items.get(i).ok_or(INVALID)?;
         if item.source.parent != "hu20"
-            || item.source.node != Some(data.chance().node)
+            || item.source.node != Some(data.chart().ok_or(INVALID)?.node)
             || item.pot != pot
         {
             return Err(INVALID.into());
