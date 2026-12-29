@@ -6,21 +6,27 @@ use crate::desktop::{fields, paint::*};
 use eframe::egui::*;
 
 pub(super) enum Command {
+    Setups,
     Back,
     Solve(Box<Spot>),
     Stay,
 }
 
+pub(super) struct Status<'a> {
+    pub progress: Option<u32>,
+    pub retained: Option<&'a str>,
+    pub error: &'a mut Option<String>,
+    pub generation: u64,
+}
+
 impl Draft {
-    pub fn edit(
-        &mut self,
-        ui: &mut Ui,
-        body: Rect,
-        gap: f32,
-        progress: Option<u32>,
-        retained: Option<&str>,
-        error: &mut Option<String>,
-    ) -> Command {
+    pub fn edit(&mut self, ui: &mut Ui, body: Rect, gap: f32, status: Status<'_>) -> Command {
+        let Status {
+            progress,
+            retained,
+            error,
+            generation,
+        } = status;
         let form = body.with_max_y(body.bottom() - gap - 68.);
         let x = form.center().x - gap / 2.;
         let left = form.with_max_x(x);
@@ -29,7 +35,11 @@ impl Draft {
         for panel_rect in [left, right, foot] {
             panel(ui, panel_rect);
         }
-        let mut form_ui = ui.new_child(UiBuilder::new().max_rect(form).id_salt("Omaha fields"));
+        let mut form_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(form)
+                .id_salt(("Omaha fields", generation)),
+        );
         if progress.is_some() {
             form_ui.disable();
         } else if let Some(opening) = self.opening {
@@ -42,8 +52,20 @@ impl Draft {
                 }
             });
         }
+        let size_panel = right.shrink(18.);
+        if progress.is_none()
+            && self.picker.is_none()
+            && button(
+                &form_ui,
+                rect(size_panel.right() - 116., size_panel.top(), 116., 33.),
+                "My setups",
+                None,
+            )
+        {
+            return Command::Setups;
+        }
         let mut changed = self.cards(&mut form_ui, left.shrink(18.));
-        changed |= self.betting(&mut form_ui, right.shrink(18.));
+        changed |= self.betting(&mut form_ui, size_panel);
         changed |= self.pick_training(ui.ctx());
         if changed {
             *error = None;
@@ -277,8 +299,8 @@ impl Draft {
         heading(ui, p(16.), "Pot-limit sizes", 21., TEXT);
         right(
             ui,
-            r.right_top() + vec2(0., 16.),
-            "Whole % of pot  ·  0 turns off",
+            r.right_top() + vec2(-130., 16.),
+            "% of pot · 0 off",
             14.,
             MUTED,
         );
