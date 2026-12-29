@@ -3,6 +3,8 @@
 //! Pass a repeat count after `--` to average more solves per row.
 //! Pass `--methods` before that count for nine rules on the same deals.
 //! For example, `cargo run --locked --release --example omaha_sweep -- --methods 3`.
+#[path = "common/omaha.rs"]
+mod comparison;
 #[path = "omaha_sweep/methods.rs"]
 mod methods;
 use std::{hint::black_box, time::Instant};
