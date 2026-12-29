@@ -15,7 +15,7 @@ use std::{cmp::Ordering::*, ops::ControlFlow, sync::atomic::AtomicBool};
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     pub method: Method,
-    /// Requested runout sharing. Locks force physical storage.
+    /// Requested runout sharing. Only suit maps preserving all locks are eligible.
     pub sharing: Mode,
     /// Stop at or below this absolute mean unilateral gain in prize units.
     pub target: f64,

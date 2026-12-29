@@ -237,13 +237,8 @@ impl<'a> Restricted<'a> {
     }
 
     /// Use this view's node IDs with the resulting chance index.
-    /// Unedited locked trees use physical storage as in Compact training.
+    /// Sharing requires identical play under each starting-street lock.
     pub fn sharing(&self, mode: sharing::Mode) -> Result<sharing::Plan, &'static str> {
-        let mode = if self.layout.tree().spot().locks.is_empty() {
-            mode
-        } else {
-            sharing::Mode::Physical
-        };
         sharing::Plan::new(&self.layout, mode)
     }
 }

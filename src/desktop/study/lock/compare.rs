@@ -47,9 +47,7 @@ fn storage(original: &Solved, locked: Option<&Solved>) -> String {
     };
     let name = schedule_name(info.schedule);
     let Some(result) = locked else {
-        return format!(
-            "Compact · {name}   ·   Locks keep runouts separate and can use more memory."
-        );
+        return format!("Compact · {name}   ·   Only suits with the same rules can share storage.");
     };
     let use_of = |s: &Solved| {
         let kind = match s.method() {

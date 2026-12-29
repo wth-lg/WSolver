@@ -56,8 +56,8 @@ impl Tree {
     /// Sharing is independent of the native `Spot::isomorphism` setting. The
     /// input spot and decision indices stay with the returned solution.
     ///
-    /// Starting-street locks force physical storage and constrain each player's
-    /// best response. The measured gap includes only permitted deviations.
+    /// Starting-street locks restrict which suits can share storage and constrain
+    /// both best responses. The gap measures only permitted deviations.
     /// Locked results cannot be saved as snapshots.
     /// No rake. For fixed-river fees use [crate::river::Trainer::run_raked].
     /// Run off the UI thread. Cancellation discards the run. A deadline can
