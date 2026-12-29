@@ -1,3 +1,4 @@
+mod total;
 use super::{
     Clock, Payoff, Rake, Tables, Trainer,
     continuation::Probe,
@@ -17,6 +18,7 @@ use crate::{
     },
 };
 use std::sync::atomic::AtomicBool;
+use total::Total;
 
 #[derive(Clone, Copy)]
 pub(super) enum Pass {
@@ -85,6 +87,20 @@ pub(super) fn should_split(threads: usize, fanout: usize, stride: usize, rows: u
 // Leave spare tasks for work stealing on mixed-speed cores.
 fn tasks(threads: usize, fanout: usize) -> usize {
     (threads * 3).min(fanout)
+}
+
+// Decision and reach workspace, plus locked chance sums for this task.
+type Scratch<'a> = (&'a mut [f32], &'a mut [f64]);
+
+// Only the outer chance can fork. A flop needs a river accumulator
+// per task in addition to its own turn accumulator.
+pub(super) fn chance_rows(board: usize, threads: usize) -> usize {
+    match board {
+        3 if threads > 1 => 1 + tasks(threads, MAX_CARDS),
+        3 => 2,
+        4 => 1,
+        _ => 0,
+    }
 }
 
 struct Cells<'a> {
@@ -237,7 +253,14 @@ impl Trainer {
             sum: &mut self.sums,
             prediction: self.prediction.as_deref_mut(),
         };
-        let weighted = walk.visit(0, Runouts::ROOT, reach, &mut cells, out, work)?;
+        let weighted = walk.visit(
+            0,
+            Runouts::ROOT,
+            reach,
+            &mut cells,
+            out,
+            (work, &mut self.chance_sums),
+        )?;
         let (value, best) = out.split_at(reach[hero].len());
         Ok(PassResult {
             value: dot(reach[hero], value) / self.mass,
@@ -316,7 +339,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
         reach: [&[f32]; 2],
         cells: &mut Cells<'_>,
         out: &mut [f32],
-        work: &mut [f32],
+        work: Scratch<'_>,
     ) -> Result<f64, &'static str> {
         self.poll()?;
         let hero = self.hero;
@@ -357,7 +380,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
         reach: [&[f32]; 2],
         cells: &mut Cells<'_>,
         out: &mut [f32],
-        work: &mut [f32],
+        (work, sums): Scratch<'_>,
     ) -> Result<f64, &'static str> {
         let hero = self.hero;
         let n = out.len();
@@ -380,7 +403,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                     }
                 };
 
-                out.fill(0.);
+                let (mut total, sums) = Total::new(out, sums);
                 if should_split(
                     self.threads,
                     edges.len(),
@@ -388,28 +411,30 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                     reach[0].len() + reach[1].len(),
                 ) {
                     let branch = cells.take(self.cells(id));
-                    gain = self.parallel(id, edges, reach, branch, out, work)?;
+                    gain = self.parallel(id, edges, reach, branch, &mut total, (work, sums))?;
                 } else if let Some(parent) = self.frame() {
                     let (value, scratch) = work.split_at_mut(n);
                     for edge in parent.edges(id) {
                         self.cursor = (edges.len() == MAX_CARDS).then_some(edge.next);
-                        let g =
-                            self.deal(*child, &edges[edge.ordinal], reach, cells, value, scratch)?;
-                        gain += restore(parent, id, hero, &edge, value, out) as f64 * g;
+                        let g = self.deal(
+                            *child,
+                            &edges[edge.ordinal],
+                            reach,
+                            cells,
+                            value,
+                            (scratch, sums),
+                        )?;
+                        gain += total.restore(parent, id, hero, &edge, value) as f64 * g;
                     }
                     self.cursor = Some(parent);
                 } else {
                     let (value, scratch) = work.split_at_mut(n);
                     for edge in edges {
-                        gain += self.deal(*child, edge, reach, cells, value, scratch)?;
-                        for i in 0..n {
-                            out[i] += value[i];
-                        }
+                        gain += self.deal(*child, edge, reach, cells, value, (scratch, sums))?;
+                        total.add(value);
                     }
                 }
-                for v in out {
-                    *v /= *denominator as f32;
-                }
+                total.finish(*denominator);
                 gain /= *denominator as f64;
             }
             NodeKind::Decision {
@@ -418,7 +443,8 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                 own_cells,
             } => {
                 if *own_cells == 0 {
-                    let gain = self.visit(actions[0].child, board, reach, cells, out, work)?;
+                    let gain =
+                        self.visit(actions[0].child, board, reach, cells, out, (work, sums))?;
                     if *player == hero
                         && board == Runouts::ROOT
                         && let Some(c) = &mut self.capture
@@ -458,7 +484,8 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                         let mut next = reach;
                         next[*player] = row;
                         let target = if index == 0 { &mut *out } else { &mut *value };
-                        gain += self.visit(action.child, board, next, cells, target, scratch)?;
+                        gain +=
+                            self.visit(action.child, board, next, cells, target, (scratch, sums))?;
                         if index > 0 {
                             for i in 0..n {
                                 out[i] += value[i];
@@ -515,7 +542,8 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                     if PAIRED {
                         // The parent output is free until backup. Keep contiguous
                         // action columns for the same capture and mix kernels.
-                        gain += self.visit(action.child, board, next, cells, out, scratch)?;
+                        gain +=
+                            self.visit(action.child, board, next, cells, out, (scratch, sums))?;
                         values[span.clone()].copy_from_slice(&out[..n]);
                         best[span].copy_from_slice(&out[n..]);
                     } else {
@@ -525,7 +553,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                             next,
                             cells,
                             &mut values[span],
-                            scratch,
+                            (scratch, sums),
                         )?;
                     }
                 }
@@ -604,7 +632,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
         reach: [&[f32]; 2],
         cells: &mut Cells<'_>,
         value: &mut [f32],
-        work: &mut [f32],
+        (work, sums): Scratch<'_>,
     ) -> Result<f64, &'static str> {
         let Tables::Full(all) = self.runouts else {
             unreachable!("only a full traversal deals individual cards");
@@ -617,7 +645,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                 row[blocked as usize] = 0.;
             }
         }
-        self.visit(child, edge.index, [oop, ip], cells, value, scratch)
+        self.visit(child, edge.index, [oop, ip], cells, value, (scratch, sums))
     }
 
     // Only descendants of a chance node can fork. Their values return
@@ -638,8 +666,8 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
         edges: &[Child],
         reach: [&[f32]; 2],
         cells: Cells<'_>,
-        out: &mut [f32],
-        work: &mut [f32],
+        out: &mut Total<'_>,
+        (work, sums): Scratch<'_>,
     ) -> Result<f64, &'static str> {
         let count = self.frame().map_or(edges.len(), |c| c.edges(id).len());
         let mut gains = [0.; MAX_CARDS];
@@ -652,6 +680,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
             gains,
             cells,
             scratch,
+            sums,
         };
         // Only the outer chance splits. Each task polls on its first visit.
         batch.run(self.fork(), id, reach, tasks(self.threads, count))?;
@@ -660,15 +689,13 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
         let results = values.chunks_exact(out.len()).zip(gains.iter());
         if let Some(parent) = self.frame() {
             for (edge, (row, &gain)) in parent.edges(id).zip(results) {
-                total += restore(parent, id, self.hero, &edge, row, out) as f64 * gain;
+                total += out.restore(parent, id, self.hero, &edge, row) as f64 * gain;
             }
             return Ok(total);
         }
         for (row, &gain) in results {
             total += gain;
-            for i in 0..out.len() {
-                out[i] += row[i];
-            }
+            out.add(row);
         }
         Ok(total)
     }
@@ -683,6 +710,7 @@ struct Batch<'a> {
     gains: &'a mut [f64],
     cells: Cells<'a>,
     scratch: &'a mut [f32],
+    sums: &'a mut [f64],
 }
 
 impl Batch<'_> {
@@ -714,7 +742,7 @@ impl Batch<'_> {
                     reach,
                     &mut self.cells,
                     value,
-                    self.scratch,
+                    (self.scratch, self.sums),
                 )?;
             }
             return Ok(());
@@ -730,6 +758,7 @@ impl Batch<'_> {
         });
         let cells = self.cells.take(len);
         let (scratch, more_scratch) = self.scratch.split_at_mut(self.scratch.len() / jobs * left);
+        let (sums, more_sums) = self.sums.split_at_mut(self.sums.len() / jobs * left);
         let first = Self {
             first: self.first,
             edges: self.edges,
@@ -737,6 +766,7 @@ impl Batch<'_> {
             gains,
             cells,
             scratch,
+            sums,
         };
         let second = Self {
             first: self.first + mid,
@@ -745,6 +775,7 @@ impl Batch<'_> {
             gains: more_gains,
             cells: self.cells,
             scratch: more_scratch,
+            sums: more_sums,
         };
         let other = walk.fork();
         let (first, second) = rayon::join(
@@ -753,59 +784,5 @@ impl Batch<'_> {
         );
         first?;
         second
-    }
-}
-
-// Recursion only enters representative boards. Thus each member has at most
-// one map here, in the current parent's suits. Add an orbit as a unit so a
-// permutation of the private rows cannot perturb the next round's reaches.
-fn restore(
-    parent: Cursor<'_>,
-    id: usize,
-    hero: usize,
-    edge: &Edge<'_>,
-    value: &[f32],
-    out: &mut [f32],
-) -> usize {
-    let mut maps = edge.members().skip(1).map(|card| {
-        parent
-            .deal(id, card)
-            .unwrap()
-            .next
-            .inverse_rows(hero)
-            .into_iter()
-            .flatten()
-            .next()
-            .unwrap()
-    });
-    match (maps.next(), maps.next()) {
-        (None, _) => {
-            for (dest, v) in out.iter_mut().zip(value) {
-                *dest += v;
-            }
-            1
-        }
-        (Some(a), None) => {
-            // The same hand map applies independently to each value lane.
-            for (row, sum) in value.chunks(a.len()).zip(out.chunks_mut(a.len())) {
-                for i in 0..row.len() {
-                    sum[i] += row[i] + row[a[i] as usize];
-                }
-            }
-            2
-        }
-        (Some(a), Some(b)) => {
-            // A three-card flop cannot be invariant under a transitive group
-            // of four suits. Sort triples to make their f32 sum invariant too.
-            debug_assert!(maps.next().is_none());
-            for (row, sum) in value.chunks(a.len()).zip(out.chunks_mut(a.len())) {
-                for i in 0..row.len() {
-                    let mut terms = [row[i], row[a[i] as usize], row[b[i] as usize]];
-                    terms.sort_unstable_by(f32::total_cmp);
-                    sum[i] += terms[0] + terms[1] + terms[2];
-                }
-            }
-            3
-        }
     }
 }
