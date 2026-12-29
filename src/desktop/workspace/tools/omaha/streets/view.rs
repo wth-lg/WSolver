@@ -586,6 +586,13 @@ impl View {
                     h.combo.cards.map(card_name).concat(),
                 )
             });
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_description(format!(
+                    "{}. {} of the range on this line.",
+                    card_names(&h.combo.cards),
+                    pct(h.share)
+                ));
+            });
             if response.clicked() {
                 self.selected = i;
                 ui.ctx().request_discard("Inspect Omaha hand");
@@ -642,6 +649,22 @@ impl View {
             right(ui, at + vec2(0., 11.), "of range", 13., MUTED);
         }
         let hand = &hands[self.selected];
+        readout(
+            ui,
+            rect(x, y, width - 363., 37.),
+            "decision summary",
+            || {
+                format!(
+                    "{} to act. Line reach {}. Selected hand {} of {}. {}. {} of the range on this line.",
+                    SEAT[seat],
+                    pct(pos.reach),
+                    self.selected + 1,
+                    hands.len(),
+                    card_names(&hand.combo.cards),
+                    pct(hand.share)
+                )
+            },
+        );
         let y = header;
         let hand_x = x + width * 0.60;
         let mix = x + width * 0.78;
@@ -676,7 +699,9 @@ impl View {
             let name = move_name(action, seat, pos);
             let b = rect(x + 24., cy - stride * 0.39, 155., stride * 0.78);
             label(ui, pos2(x, cy), i + 1, 15., MUTED);
-            if button(ui, b, &name, Some(color)) || super::practice::number(ui, i) {
+            let control = button_response(ui, b, &name, Some(color));
+            control.widget_info(|| WidgetInfo::labeled(Role::Button, control.enabled(), &name));
+            if control.clicked() || super::practice::number(ui, i) {
                 return Some(Step::Play(seat, action));
             }
             let prob = hand.policy[i];
@@ -687,8 +712,10 @@ impl View {
                 3,
                 color,
             );
-            right(ui, pos2(hand_x, cy), pct(prob), 16., TEXT);
-            right(ui, pos2(mix, cy), pct(range), 15., MUTED);
+            let frequency = pct(prob);
+            let across = pct(range);
+            right(ui, pos2(hand_x, cy), &frequency, 16., TEXT);
+            right(ui, pos2(mix, cy), &across, 15., MUTED);
             let value = hand.metrics.values().map_or_else(
                 || "Unavailable".into(),
                 |ev| {
@@ -699,7 +726,37 @@ impl View {
                     }
                 },
             );
-            right(ui, pos2(r.right(), cy), value, 16., TEXT);
+            right(ui, pos2(r.right(), cy), &value, 16., TEXT);
+            let metrics = || {
+                let measure = if M::PRIZES {
+                    "Expected prize change"
+                } else {
+                    "Net EV in chips"
+                };
+                let fact = format!("This hand {frequency}. Range {across}. {measure} {value}.");
+                if let Action::RaiseTo(total) = action {
+                    format!(
+                        "{} chips to add for this raise. {fact}",
+                        total - pos.bets[seat]
+                    )
+                } else {
+                    fact
+                }
+            };
+            ui.ctx().accesskit_node_builder(control.id, |node| {
+                node.set_description(format!("Key {}. {}", i + 1, metrics()));
+            });
+            readout(
+                ui,
+                rect(
+                    b.right() + 1.,
+                    b.top(),
+                    r.right() - b.right() - 1.,
+                    b.height(),
+                ),
+                ("move values", i),
+                || format!("{name}. {}", metrics()),
+            );
         }
         let note = if M::PRIZES {
             "Expected prize change for this hand, measured from before the pot was funded."
