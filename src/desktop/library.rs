@@ -3,12 +3,14 @@ pub(super) mod cash;
 mod cash_build;
 pub(super) mod first;
 mod matchups;
+mod reads;
 mod sets;
 
 use super::{model::Setup, paint::*, saved::Shelf};
 use eframe::egui::*;
 
 pub struct Lesson {
+    opening: Option<[&'static str; 2]>,
     pub title: &'static str,
     pub focus: &'static str,
     pub line: &'static [&'static str],
@@ -18,6 +20,12 @@ pub struct Lesson {
 }
 
 impl Lesson {
+    pub(super) fn opening(&self) -> Option<[chop_solver::cards::Card; 2]> {
+        use chop_solver::cards::parse_card;
+        let [a, b] = self.opening?;
+        Some([parse_card(a).ok()?, parse_card(b).ok()?])
+    }
+
     pub(super) fn setup(&self) -> Setup {
         let mut setup = (self.spot)();
         setup.line = self.line.iter().map(|s| s.to_string()).collect();
@@ -26,6 +34,7 @@ impl Lesson {
 }
 
 pub(super) static CATCH: Lesson = Lesson {
+    opening: None,
     title: "Catch a bluff",
     focus: "Face a pot-sized bet with queens. You beat a bluff but lose to a set. Compare calling and folding.",
     line: &["bet:10"],
@@ -47,6 +56,7 @@ pub(super) static HOME_LESSONS: [&Lesson; 3] = [&CATCH, sets::DRAWS[0], sets::DR
 
 static LESSONS: [&Lesson; 4] = [
     &Lesson {
+        opening: None,
         title: "Read a split",
         focus: "Act first on the river. Pick a split square and compare the EV of checking and betting.",
         line: &[],
@@ -56,6 +66,7 @@ static LESSONS: [&Lesson; 4] = [
     },
     &CATCH,
     &Lesson {
+        opening: None,
         title: "Play a draw",
         focus: "The turn checks to you. Compare a heart draw with a made pair. How often does each bet?",
         line: &["check"],
@@ -70,6 +81,7 @@ static LESSONS: [&Lesson; 4] = [
         },
     },
     &Lesson {
+        opening: None,
         title: "Push or check",
         focus: "With one pot left to bet, compare a set of sevens with six-five against top pair.",
         line: &[],
@@ -107,16 +119,27 @@ pub fn show(
         .or_else(|| matchup.or(saved).map(|setup| (setup, None)))
 }
 
-static THEMES: [(&str, &[&Lesson; 4]); 3] = [
+static THEMES: [(&str, &[&Lesson; 4]); 4] = [
     ("Essentials", &LESSONS),
     ("River pressure", &sets::RIVER),
     ("Draws & blockers", &sets::DRAWS),
+    ("Player reads", &reads::LESSONS),
 ];
 
 #[derive(Clone, Copy, Default)]
 struct Place {
     theme: usize,
+    focus_first: bool,
     last: [Option<usize>; THEMES.len()],
+}
+
+pub(super) fn player_reads(ui: &Ui) {
+    let id = ui.make_persistent_id("guided spots");
+    ui.data_mut(|d| {
+        let place = d.get_temp_mut_or_default::<Place>(id);
+        place.theme = THEMES.len() - 1;
+        place.focus_first = true;
+    });
 }
 
 fn selector(ui: &Ui, r: Rect, theme: &mut usize) {
@@ -180,6 +203,7 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
         &mut place.theme,
     );
     if previous != place.theme {
+        place.focus_first = false;
         ui.data_mut(|d| d.insert_temp(id, place));
     }
     let (_, lessons) = THEMES[place.theme];
@@ -190,19 +214,41 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
         let min = grid.min + (tile + Vec2::splat(16.)) * vec2((i % 2) as f32, (i / 2) as f32);
         let outer = Rect::from_min_size(min, tile);
         let open = (!busy).then(|| hit(ui, outer, ("lesson", lesson.title)));
+        let setup = (lesson.spot)();
+        let board = setup.cards().expect("lesson board");
+        let opening = lesson.opening();
+        if i == 0
+            && place.focus_first
+            && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            && !ui.is_sizing_pass()
+        {
+            if let Some(b) = &open {
+                b.request_focus();
+            }
+            place.focus_first = false;
+            ui.data_mut(|d| d.insert_temp(id, place));
+        }
         if let Some(b) = &open {
             b.widget_info(|| {
                 WidgetInfo::labeled(
                     Role::Button,
                     true,
-                    format!("Open study · {} · {}", lesson.title, lesson.focus),
+                    if let Some(h) = opening {
+                        format!(
+                            "Open study · {} · Your hand, {}. Board, {}. {}",
+                            lesson.title,
+                            card_names(&h),
+                            card_names(&board),
+                            lesson.focus
+                        )
+                    } else {
+                        format!("Open study · {} · {}", lesson.title, lesson.focus)
+                    },
                 )
             });
         }
         let hot = open.as_ref().is_some_and(|b| b.hovered() || b.has_focus());
         let color = lesson.color;
-        let setup = (lesson.spot)();
-        let board = setup.cards().expect("lesson board");
         let street = ["FLOP", "TURN", "RIVER"][board.len() - 3];
         let p = ui.painter();
         let tone = PANEL.lerp_to_gamma(color, if hot { 0.13 } else { 0.045 });
@@ -225,18 +271,29 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
                 tone.lerp_to_gamma(color, 0.19)
             },
         );
+        if open.as_ref().is_some_and(|b| b.has_focus()) {
+            outline(ui, outer.expand(2.), 16, TEXT);
+        }
         let body = outer.shrink(if tile.x < 330. { 17. } else { 22. });
         let x = body.left();
         let y = body.top();
         heading(ui, pos2(x, y + 7.), street, 12., color);
         label(ui, pos2(x + 61., y + 7.), lesson.level, 14., MUTED);
+        let tag = if opening.is_some() {
+            pos2(body.right() - 34., body.bottom() - 8.)
+        } else {
+            pos2(body.right(), y + 7.)
+        };
         if last == Some(i) {
-            right(ui, pos2(body.right(), y + 7.), "Last opened", 13., color);
+            right(ui, tag, "Last opened", 13., color);
         } else if last.map(|n| n + 1) == Some(i) {
-            right(ui, pos2(body.right(), y + 7.), "Try next", 13., color);
+            right(ui, tag, "Try next", 13., color);
         }
-        let gap = 7.;
-        let max_width = (body.width() - 4. * gap) / 5.;
+        let (gap, max_width) = if opening.is_some() {
+            (4., (body.width() - 5. * 4. - 20.) / 7.)
+        } else {
+            (7., (body.width() - 4. * 7.) / 5.)
+        };
         let h = (body.height() * 0.26).clamp(48., 70.).min(max_width / 0.72);
         let w = h * 0.72;
         for j in 0..5 {
@@ -245,6 +302,19 @@ fn guides(ui: &Ui, r: Rect, busy: bool) -> Option<&'static Lesson> {
                 card(ui, slot, *c);
             } else {
                 outline(ui, slot, 7, tone.lerp_to_gamma(color, 0.23));
+            }
+        }
+        if let Some(hand) = opening {
+            let start = body.right() - 2. * w - gap;
+            let center = 0.5 * (start + x + 5. * w + 4. * gap);
+            let line = pos2(center, y + 32.);
+            p.line_segment(
+                [line, line + vec2(0., h - 10.)],
+                Stroke::new(1., tone.lerp_to_gamma(color, 0.35)),
+            );
+            right(ui, pos2(body.right(), y + 7.), "Your hand", 13., color);
+            for (index, c) in hand.into_iter().enumerate() {
+                card(ui, rect(start + index as f32 * (w + gap), y + 27., w, h), c);
             }
         }
         heading(ui, pos2(x, y + h + 55.), lesson.title, 22., TEXT);

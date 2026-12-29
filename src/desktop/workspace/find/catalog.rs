@@ -9,6 +9,7 @@ pub(super) enum Destination {
     Personal,
     Five,
     WhatIf,
+    PlayerReads,
     Flops,
     Saved,
     Cash(CashStart),
@@ -30,7 +31,7 @@ impl Destination {
             Self::Lesson(_) => Page::Home,
             Self::Personal | Self::Five => Page::Practice,
             Self::WhatIf => Page::Study,
-            Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
+            Self::PlayerReads | Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
             Self::Calculator(_)
             | Self::OmahaGroups
@@ -152,6 +153,12 @@ pub(super) const TASKS: &[Task] = &[
         "Library",
         "Browse guided spots and saved setups.",
         "guides guided spots saved setups lessons examples draw",
+    ),
+    task(
+        Destination::PlayerReads,
+        "Player reads",
+        "Try four Hold’em spots. Change one hand or a whole class in What if?",
+        "holdem locks suit memory ace king suited what if experiment nodelock bluff study",
     ),
     task(
         Saved,
