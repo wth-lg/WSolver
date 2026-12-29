@@ -4,6 +4,13 @@
 all three predictors reached the target sooner than Stock on a small river.
 On a turn with raises, Stock took less time and used less memory for its tables.
 
+[Set an overall bet rate](opening-rate.md) to compare how the same methods
+handle a constraint across many hands. In 362 timed solves with four
+different rules and trees, all measured strategies met the requested
+frequency to numerical precision. Only 262 met the requested gap.
+[Inspect the misses](opening-rate.md#which-method-finished-first) and
+[repeat the comparison](compare-cfr.md#compare-methods-at-one-rate).
+
 Take [queens facing a pot-sized bet](README.md#why-queens-sometimes-call). If two runs
 disagree on how often to call, compare the values of calling and folding. Near a tie,
 a big change in frequency can cost very little. For a raise where even the
