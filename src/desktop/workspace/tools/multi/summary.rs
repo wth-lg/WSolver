@@ -1,0 +1,141 @@
+use super::*;
+
+pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
+    let x = r.left();
+    let y = r.top();
+    heading(ui, pos2(x, y + 15.), "Can anyone play better?", 25., TEXT);
+    let note = "See how much each player could gain by changing their play while the other two keep their strategies.";
+    paragraph(ui, rect(x, y + 46., r.width(), 56.), note, MUTED);
+    readout(ui, r.with_max_y(y + 94.), "intro", || note.into());
+    let top = y + 114.;
+    let h = (r.height() - 300.).clamp(156., 255.) / 3.;
+    for (i, (name, sizes)) in [("Flop", &s.flop), ("Turn", &s.turn), ("River", &s.river)]
+        .into_iter()
+        .enumerate()
+    {
+        let row = rect(x, top + h * i as f32, r.width(), h - 6.);
+        ui.painter().rect_filled(row, 9, WELL);
+        let at = row.center().y;
+        let value = if sizes.is_empty() {
+            "Already played".into()
+        } else {
+            sizes.replace('/', "  →  ")
+        };
+        heading(ui, pos2(x + 15., at), name, 15., TEXT);
+        right(
+            ui,
+            pos2(row.right() - 15., at),
+            &value,
+            15.,
+            if sizes.is_empty() { MUTED } else { MINT },
+        );
+        readout(ui, row, ("sizes", i), || format!("{name}, {value}"));
+    }
+    let info = "Bets use a share of the pot or a total in big blinds (bb). An arrow leads to the next raise. All-in puts the rest of a stack in play.";
+    let nr = rect(x, top + 3. * h + 9., r.width(), 68.);
+    paragraph(ui, nr, info, MUTED);
+    readout(ui, nr, "sizing help", || info.into());
+    let controls = format!(
+        "PDCFR+   ·   {} rounds   ·   {}% goal   ·   No rake",
+        s.rounds, s.target_pct
+    );
+    let end = r.with_min_y(r.bottom() - 72.);
+    if let Some(e) = error {
+        paragraph(ui, end, e, CORAL);
+        readout(ui, end, "error", || e.to_owned());
+    } else {
+        heading(ui, end.left_center(), &controls, 15., BLUE);
+        readout(ui, end, "controls", || controls.clone());
+    }
+}
+
+pub(super) fn progress(ui: &Ui, r: Rect, job: &Job<Solution>, rounds: u32) {
+    let m = job.progress();
+    let text = m.map_or_else(
+        || "Preparing the game".into(),
+        |m| format!("Round {} of {rounds}", m.round),
+    );
+    heading(ui, r.left_top() + vec2(0., 25.), &text, 24., TEXT);
+    let bar = rect(r.left(), r.top() + 70., r.width(), 9.);
+    ui.painter().rect_filled(bar, 5, WELL);
+    let fraction = m.map_or(0., |m| m.round as f32 / rounds as f32);
+    ui.painter()
+        .rect_filled(bar.with_max_x(bar.left() + bar.width() * fraction), 5, MINT);
+    let info = m.map_or_else(
+        || "Checking all legal deals and future cards.".into(),
+        |m| {
+            format!(
+                "Largest gain at this check   {:.3}% of the pot",
+                m.worst_pct
+            )
+        },
+    );
+    label(ui, bar.left_bottom() + vec2(0., 34.), &info, 16., MUTED);
+    readout(ui, r, "running", || format!("{text}. {info}"));
+}
+
+pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) {
+    let x = r.left();
+    let y = r.top();
+    let status = match s.stop {
+        Stop::Target => "Goal reached",
+        Stop::Rounds => "Round limit reached",
+        Stop::Time => "Time limit reached",
+    };
+    let color = if s.stop == Stop::Target { MINT } else { GOLD };
+    heading(ui, pos2(x, y + 16.), status, 24., color);
+    let value = format!("Largest gain   {:.3}%", s.kept.worst_pct);
+    right(ui, pos2(r.right(), y + 16.), &value, 20., TEXT);
+    let meta = if s.last.round == s.kept.round {
+        format!(
+            "Goal   {}% of pot   ·   Kept round {} of {}",
+            study.target_pct, s.kept.round, study.rounds
+        )
+    } else {
+        format!(
+            "Kept round {}   ·   Last check at {}   ·   {:.3}% of pot",
+            s.kept.round, s.last.round, s.last.worst_pct
+        )
+    };
+    label(ui, pos2(x, y + 55.), &meta, 15., MUTED);
+    readout(ui, r.with_max_y(y + 77.), "kept", || {
+        format!("{status}. {value} of pot. {meta}")
+    });
+    let at = |f: f32, yy| pos2(x + r.width() * f, yy);
+    label(ui, at(0.02, y + 106.), "Player", 14., MUTED);
+    for (f, name) in [(0.46, "Average"), (0.74, "Best reply"), (0.97, "Gain")] {
+        right(ui, at(f, y + 106.), name, 14., MUTED);
+    }
+    let h = (r.height() - 306.).clamp(156., 252.) / 3.;
+    for (i, v) in s.kept.values.iter().enumerate() {
+        let row = rect(x, y + 124. + i as f32 * h, r.width(), h - 7.);
+        let yy = row.center().y;
+        ui.painter().rect_filled(row, 9, WELL);
+        let seat = format!("Seat {}", i + 1);
+        heading(ui, at(0.02, yy), &seat, 15., TEXT);
+        let avg = format!("{:+.3}", v.policy / 100.);
+        let reply = format!("{:+.3}", v.best_response / 100.);
+        let gain = format!("+{:.3}", v.gain().max(0.) / 100.);
+        right(ui, at(0.46, yy), &avg, 16., TEXT);
+        right(ui, at(0.74, yy), &reply, 16., TEXT);
+        right(ui, at(0.97, yy), &gain, 16., MINT);
+        readout(ui, row, ("ev", i), || {
+            format!("{seat}. Average {avg} bb. Best reply {reply} bb. Gain {gain} bb.")
+        });
+    }
+    let info = "Amounts are in big blinds from the start of this study. Best reply changes just one player’s decisions. A smaller gain leaves less room to improve against the other two.";
+    let a = rect(x, y + 3. * h + 140., r.width(), 89.);
+    paragraph(ui, a, info, MUTED);
+    readout(ui, a, "meaning", || info.into());
+    let detail = format!(
+        "{} checks   ·   {:.2} s training   ·   {} worker{}",
+        s.checks,
+        s.last.elapsed.as_secs_f64(),
+        s.workers,
+        if s.workers == 1 { "" } else { "s" }
+    );
+    label(ui, pos2(x, r.bottom() - 17.), &detail, 14., MUTED);
+    readout(ui, r.with_min_y(r.bottom() - 35.), "timing", || {
+        detail.clone()
+    });
+}

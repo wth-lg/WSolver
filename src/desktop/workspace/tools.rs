@@ -1,6 +1,7 @@
 mod cash;
 mod heads_up;
 mod lab;
+mod multi;
 mod omaha;
 mod preflop;
 mod shove;
@@ -23,6 +24,7 @@ pub(super) enum Tool {
     Defend,
     Cash,
     Three,
+    ThreeStudy,
     Omaha,
     OmahaRiver,
     OmahaPreflop,
@@ -40,6 +42,7 @@ pub(super) struct Tools {
     table: table::Table,
     cash: cash::Cash,
     three: three::Three,
+    multi: Option<Box<multi::Workspace>>,
     omaha: omaha::Omaha,
     lab: Option<Box<lab::Lab>>,
 }
@@ -147,6 +150,7 @@ impl Tools {
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool
                 || (tool == Tool::Table && matches!(self.active, Tool::Late | Tool::Defend))
+                || (tool == Tool::Three && self.active == Tool::ThreeStudy)
                 || (tool == Tool::Preflop && self.active == Tool::HeadsUp)
                 || (tool == Tool::Omaha
                     && matches!(
@@ -250,7 +254,33 @@ impl Tools {
                 }
                 ""
             }
-            Tool::Three => "All seats contest the starting pot   ·   No rake or raises.",
+            Tool::Three | Tool::ThreeStudy => {
+                if let Some(mode) = modes(
+                    ui,
+                    strip.with_min_x(x + gap),
+                    self.active,
+                    "Three-way mode",
+                    &[
+                        (
+                            Tool::Three,
+                            "Quick solve",
+                            0.45,
+                            "Turn or river. No rake or raises.",
+                        ),
+                        (
+                            Tool::ThreeStudy,
+                            "Three-way study",
+                            0.55,
+                            "Explore a whole postflop hand with uneven stacks, raises and side pots.",
+                        ),
+                    ],
+                ) {
+                    self.select(mode);
+                    ui.ctx().request_discard("Change three-way mode");
+                    return None;
+                }
+                ""
+            }
             Tool::Cash => {
                 self.cash.modes(ui, strip.with_min_x(x + gap));
                 ""
@@ -280,6 +310,7 @@ impl Tools {
             Tool::Defend => self.table.defend(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),
+            Tool::ThreeStudy => self.multi.get_or_insert_default().show(ui, body, gap),
             Tool::Omaha | Tool::OmahaRiver => {
                 self.omaha.show(ui, body, gap, self.active == Tool::Omaha)
             }
