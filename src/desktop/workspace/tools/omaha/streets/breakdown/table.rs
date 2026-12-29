@@ -1,7 +1,7 @@
 use super::*;
 use MadeHand::*;
 
-const CLASSES: [(MadeHand, &str); 10] = [
+pub(super) const CLASSES: [(MadeHand, &str); 10] = [
     (StraightFlush, "Straight flush"),
     (Quads, "Four of a kind"),
     (FullHouse, "Full house"),
@@ -58,7 +58,7 @@ impl Mix {
         }
     }
 
-    pub(super) fn table(&mut self, ui: &Ui, r: Rect, side: Rect) {
+    pub(super) fn table(&mut self, ui: &Ui, r: Rect, side: Rect) -> Option<usize> {
         self.actions(ui, r);
         let mut groups = vec![(None, "All hands", self.book.group(|_| true))];
         for (made, name) in CLASSES {
@@ -152,8 +152,20 @@ impl Mix {
         let note = "Select a group   ·   Up / Down     Change move   ·   Left / Right";
         label(ui, pos2(x, r.bottom() - 10.), note, 14., MUTED);
         let (kind, name, group) = &groups[selected];
+        if self.chosen != *kind && self.hand.is_some() {
+            self.hand = Some(0);
+        }
         self.chosen = *kind;
+        if self.hand.is_some() {
+            return self.hand(ui, side, name, group);
+        }
         self.detail(ui, side, name, group);
+        let view = rect(side.left(), side.bottom() - 42., side.width(), 42.);
+        if button(ui, view, "Show hands", Some(MINT)) || shortcut(ui, Key::H) {
+            self.hand = Some(0);
+            ui.ctx().request_discard("Browse a group of hands");
+        }
+        None
     }
 
     fn detail(&self, ui: &Ui, r: Rect, name: &str, g: &Group) {
@@ -201,8 +213,10 @@ impl Mix {
                 format!("{name}. {share}. {heading_text} {}. {details}", rate(value))
             });
         }
-        let note = "Hands count in proportion to how often they reach this decision. Exploring a group leaves the strategy unchanged.";
-        let area = r.with_min_y((r.bottom() - 82.).max(p(305.).y));
+        let note = "Hands count by how often they reach this decision.";
+        let area = r
+            .with_min_y((r.bottom() - 106.).max(p(300.).y))
+            .with_max_y(r.bottom() - 47.);
         paragraph(ui, area, note, MUTED);
         readout(ui, area, "conditional", || note.into());
     }

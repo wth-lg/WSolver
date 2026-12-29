@@ -167,7 +167,14 @@ impl View {
                 COMPARE,
             ),
             Some(Drill::Range(book)) => (
-                Mix::show(book, ui, body, gap, game.policy(self.chips).measure(source)),
+                Mix::show(
+                    book,
+                    ui,
+                    body,
+                    gap,
+                    game.policy(self.chips).measure(source),
+                    &mut self.selected,
+                ),
                 RANGE,
             ),
             None => return false,
