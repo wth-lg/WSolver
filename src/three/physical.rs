@@ -6,6 +6,8 @@ mod game;
 mod layout;
 mod orders;
 mod profile;
+mod read;
+pub use read::{Deck, Next, Outcome, Reading};
 pub mod study;
 mod sweep;
 pub use profile::{Decision, Hand, Info, Profile};
