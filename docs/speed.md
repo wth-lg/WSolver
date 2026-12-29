@@ -19,6 +19,72 @@ For a [four-card Omaha river call](#four-card-omaha-call-charts), a
 change of bet reuses the hands. With both ranges full, a scan at the
 new price takes about 0.14 ms for all callers once the chart is ready.
 
+## One pass for two or three choices
+
+On 8♠ 8♥ 3♣ J♦, DCFR+ reached the 0.01% target in 250 rounds with
+both builds. The new build saved about **2 ms** on this four-worker run.
+On other boards the difference can be much smaller or go the other way.
+
+When a hand faces two or three choices, [Compact](https://github.com/wth-lg/WSolver/pull/656)
+now uses the weighted hand value immediately to update the regrets and
+strategy totals. This saves a second read of the action values and policy.
+The order of the arithmetic is unchanged. Stock, both HS schedules, DCFR,
+DCFR+ and CFR+ use this loop. Predictive methods and WOP-CFR have their
+own updates. Larger menus still mix all choices before updating.
+
+| Case | Board | Method | Stop | Before (ms) | After (ms) | Paired change |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| hT1 | 5d 6h 8d 9s | Stock | 240 rounds | 53.26 | 50.00 | −6.25% |
+| hF1 | Ac 8h 3d | Stock | 100 rounds | 190.55 | 182.37 | −4.20% |
+| cT1 | Qs 9h 4d 2c | Stock | 0.01% | 122.72 | 125.61 | +0.53% |
+| hT6 | 8s 8h 3c Jd | DCFR+ | 0.01% | 40.44 | 38.43 | −3.98% |
+| hF4 | 5s 5h Ks | Stock | 0.1% | 1204.92 | 1190.52 | −1.27% |
+| cR3 | 6h 5h 4h 3h 2h | HS-30 | 0.05% | 0.273 | 0.280 | +3.75% |
+
+[All 30 cases](hand-updates.csv) include **420 paired runs**. The change
+was faster in 301 pairs. The median paired time ratio favored the new
+build in 21 cases. All 20 positive targets were met.
+Ten fixed budgets ran to their caps. Each build reported the same
+strategies, values, gaps and stopping rounds as the other.
+
+The time columns are separate medians of the solver's `seconds`.
+For the paired change, divide after by before within each pair, take
+the median ratio for that case, subtract one and multiply by 100. The
+median of all 30 case ratios was 0.994. The last nine cases, starting
+at hT2, were held out of the pilot. Seven improved. Their median ratio
+was 0.996. The CSV also includes whole-process instruction and cycle
+ratios from `/usr/bin/time -lp`. On cT1 fewer instructions still took
+longer. Sub-millisecond differences are especially sensitive to timing
+noise.
+
+[Li and Huang, Table 16](https://arxiv.org/html/2609.11923v1#S14.T16)
+tested combining work on an NVIDIA A100. That prompted a separate test
+of the CPU loops here. One early version lost vector instructions.
+Choosing between signed and clipped regret outside the loop restored
+them on this Mac.
+
+### Repeat the hand update comparison
+
+Build [0.50.0](https://github.com/wth-lg/WSolver/tree/v0.50.0) and
+[the change](https://github.com/wth-lg/WSolver/tree/a50af9c038b7ef5786db3a619b2cae2374824974) with
+`cargo build --release --locked`. Use the public archive and extra
+menus in the [opponent comparison](#repeat-the-comparison). For each
+row set `threads`, `isomorphism`, `max_iterations`, `max_seconds`
+and `target_exploitability` (the CSV's `target_percent`).
+For example, pipe this request to each build.
+
+```sh
+unzip -p "$HOME/Downloads/CFR-Mac-20261227.zip" cases.json |
+  jq -c '.hT6 | .threads = 4 | .isomorphism = true | .max_seconds = 45' |
+  target/release/wsolver solve-compact - dcfr-plus |
+  jq '{seconds, iterations, exploitability_pct, stopped}'
+```
+
+We used an M3 Max, macOS 27.3 and Rust 1.99.1. Alternate which build
+runs first. Discard two warmup pairs. Use 18 measured pairs per fixed
+budget and 12 per positive target. The earlier comparison below used
+different builds.
+
 ## One less array pass at an opponent decision
 
 The chance of an opposing action already scales the weight carried down
