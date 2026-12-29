@@ -1,4 +1,5 @@
 //! An experiment at decision zero. Hand pins and the original spot stay intact.
+mod alternate;
 mod hands;
 pub(super) use hands::{Hands, OPEN};
 mod outcome;
@@ -16,6 +17,7 @@ pub(super) struct Input {
     update: Update,
     percent: String,
     original: Option<f64>,
+    pub(super) other: Option<Phase>,
 }
 
 impl Input {
@@ -25,6 +27,7 @@ impl Input {
             update: Update::Regret,
             percent: "50".into(),
             original: outcome::original(study),
+            other: None,
         }
     }
     fn choose(&mut self, ui: &mut Ui, area: Rect, s: f32, busy: bool) {
@@ -51,6 +54,7 @@ impl Input {
             let selected = self.update == rule;
             if !busy {
                 if control(ui, r, name, selected.then_some(MINT), s) && !selected {
+                    self.other = None;
                     self.update = rule;
                     ui.ctx().request_discard("Show the chosen opening method");
                 }
@@ -253,6 +257,7 @@ impl Editor {
             }
         }
         if changed {
+            self.rate.other = None;
             self.phase = Phase::Draft;
         }
         let foot = r.bottom() - 62.;
@@ -292,6 +297,7 @@ impl Editor {
                 s,
             ) {
                 self.phase = Phase::Draft;
+                self.rate.other = None;
                 ui.ctx().request_discard("Clear rate result");
             }
         } else {
@@ -326,14 +332,22 @@ impl Editor {
             note(ui, message.with_min_y(top + 45.), &guide, 14. * s, MUTED);
             if busy {
                 note(ui, button, "Solving…", 15. * s, MUTED);
-            } else if control(ui, button, "Solve overall rate", Some(MINT), s) {
-                return Some(Task::Rate {
-                    key: study.solved.tree().decisions()[0].choices[index]
-                        .key
-                        .clone(),
-                    target,
-                    update: self.rate.update,
-                });
+            } else {
+                let run = if self.rate.other.is_some() {
+                    self.restore(ui, button.with_min_x(button.center().x + 4.), s);
+                    button.with_max_x(button.center().x - 4.)
+                } else {
+                    button
+                };
+                if control(ui, run, "Solve overall rate", Some(MINT), s) {
+                    return Some(Task::Rate {
+                        key: study.solved.tree().decisions()[0].choices[index]
+                            .key
+                            .clone(),
+                        target,
+                        update: self.rate.update,
+                    });
+                }
             }
         }
         None
