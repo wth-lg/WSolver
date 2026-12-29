@@ -4,20 +4,39 @@ use super::{super::late, *};
 
 #[derive(Default)]
 pub struct Defense {
+    separate: bool,
+    lessons: [Lesson; 2],
+}
+impl Defense {
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        self.lessons[usize::from(self.separate)].show(ui, body, gap, &mut self.separate);
+    }
+}
+
+#[derive(Default)]
+struct Lesson {
     screen: Screen<Profile>,
     chart: Option<chart::Panel>,
     open: bool,
     ask: bool,
 }
 
-impl Drop for Defense {
+impl Drop for Lesson {
     fn drop(&mut self) {
         self.screen.stop();
     }
 }
 
-fn prepare() -> Screen<Profile> {
-    Screen::launch(|stop| {
+pub(super) fn method(shared: bool) -> &'static str {
+    if shared {
+        "Shared suits"
+    } else {
+        "Separate suits"
+    }
+}
+
+fn prepare(shared: bool) -> Screen<Profile> {
+    Screen::launch(move |stop| {
         let game = Draft::six().game()?;
         let tree = Tree::new(&game, 4096)?;
         let line = vec![
@@ -45,14 +64,23 @@ fn prepare() -> Screen<Profile> {
             batch_size: 32_768,
             ..Options::default()
         };
-        let report = sampled::solve_uniform(&tree, budget, stop)?.ok_or("Stopped")?;
+        let solve = if shared {
+            sampled::solve_symmetric
+        } else {
+            sampled::solve_uniform
+        };
+        let report = solve(&tree, budget, stop)?.ok_or("Stopped")?;
         Ok(Profile::new(game, tree, report, line, Example::BigBlind))
     })
 }
 
-impl Defense {
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
-        let ui = &mut ui.new_child(UiBuilder::new().id_salt("defend big blind").max_rect(body));
+impl Lesson {
+    fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, separate: &mut bool) {
+        let ui = &mut ui.new_child(
+            UiBuilder::new()
+                .id_salt(("defend big blind", *separate))
+                .max_rect(body),
+        );
         let row = body.with_max_y(body.top() + 34.);
         let area = body.with_min_y(row.bottom() + gap);
         if self.screen.running(
@@ -122,13 +150,37 @@ impl Defense {
         let rule = "Your blind is already in the pot. To break even against folding, you need to win back the extra 1.5 bb from the 5.5 bb pot on average.";
         paragraph(
             ui,
-            r.with_min_y(at(239.).y).with_max_y(at(302.).y),
+            r.with_min_y(at(228.).y).with_max_y(at(290.).y),
             rule,
             MUTED,
         );
-        readout(ui, r.with_max_y(at(302.).y), "explain the call", || {
+        readout(ui, r.with_max_y(at(290.).y), "explain the call", || {
             format!("Defend the big blind. {blurb} {rule} Required pot share 27.3 percent.")
         });
+        let tabs = rect(r.left(), at(294.).y, r.width(), 40.);
+        ui.painter().rect_filled(tabs, 9, WELL);
+        for split in [false, true] {
+            let tile = if split {
+                tabs.with_min_x(tabs.center().x + 2.)
+            } else {
+                tabs.with_max_x(tabs.center().x - 2.)
+            };
+            let name = method(!split);
+            let tab = hit(ui, tile, name);
+            let color = nav_tab(ui, &tab, name, *separate == split);
+            ui.painter().text(
+                tile.center() - vec2(0., 1.),
+                Align2::CENTER_CENTER,
+                name,
+                bold(15.),
+                color,
+            );
+            if tab.clicked() && *separate != split {
+                *separate = split;
+                ui.ctx().request_discard("Switch the blind lesson");
+                return;
+            }
+        }
         let ready = matches!(self.screen, Screen::Ready(_));
         let eligible = !ready || self.chart.as_ref().is_some_and(chart::Panel::can_ask);
         let (message, tint) = match &self.screen {
@@ -137,17 +189,17 @@ impl Defense {
                 "Return to the chart and measure more fresh deals to make practice hands available.",
                 GOLD,
             ),
-            Screen::Ready(_) => (
-                "Your local result stays here while you use other tools.",
-                MINT,
+            _ if *separate => (
+                "Train each pair of cards separately. Similar hands get fewer examples each, so the mix can vary by suit.",
+                if ready { MINT } else { MUTED },
             ),
             _ => (
-                "Train on this Mac, then compare folding and calling on fresh deals. The estimates apply to this betting menu.",
-                MUTED,
+                "Learn one strategy for each of 169 starting hands. All four suited versions of ace-king learn together.",
+                if ready { MINT } else { MUTED },
             ),
         };
         let action = r.with_min_y(r.bottom() - 49.);
-        let note = r.with_min_y(at(302.).y).with_max_y(action.top() - 6.);
+        let note = r.with_min_y(at(349.).y).with_max_y(action.top() - 6.);
         paragraph(ui, note, message, tint);
         readout(ui, note, "lesson status", || message.into());
         let title = if ready {
@@ -171,7 +223,7 @@ impl Defense {
         if practice || view {
             self.ask = practice;
             if !ready {
-                self.screen = prepare();
+                self.screen = prepare(!*separate);
             }
             self.open = true;
             ui.ctx().request_discard("Open the big blind chart");

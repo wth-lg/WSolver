@@ -7,12 +7,14 @@ pub(super) struct Question {
     hand: usize,
     pub lesson: bool,
     choice: Option<usize>,
+    shared: bool,
+    only: bool,
     coverage: String,
     suits: Option<compare::Suits>,
 }
 
 impl Question {
-    pub fn draw(c: &Chart, lesson: bool) -> Option<Self> {
+    pub fn draw(c: &Chart, lesson: bool, shared: bool) -> Option<Self> {
         let pool = c.calls()?;
         let unit = (RandomState::new().hash_one(()) >> 11) as f64 / (1_u64 << 53) as f64;
         let deal = pool.draw(unit)?;
@@ -20,17 +22,15 @@ impl Question {
         let coverage = if pool.count() == c.combos.len() {
             format!("All {} hands available", pool.count())
         } else {
-            format!(
-                "{} hands   ·   {} of reach",
-                pool.count(),
-                play::percent(pool.share(), true)
-            )
+            available(pool.count(), pool.share())
         };
         Some(Self {
             hand,
             lesson,
             choice: None,
+            shared,
             suits: None,
+            only: pool.count() == 1,
             coverage,
         })
     }
@@ -55,7 +55,7 @@ impl Question {
         heading(
             ui,
             row.left_center() + vec2(164., 0.),
-            "Big blind   /   Practice",
+            format!("Big blind   /   Practice   ·   {}", method(self.shared)),
             18.,
             TEXT,
         );
@@ -64,7 +64,13 @@ impl Question {
             ui,
             row.with_min_x(row.left() + 157.),
             "blind practice",
-            || format!("Big blind practice. {}", self.coverage),
+            || {
+                format!(
+                    "Big blind practice. {}. {}",
+                    method(self.shared),
+                    self.coverage
+                )
+            },
         );
         let left = area.with_max_x(area.center().x - gap * 0.5);
         let right = area.with_min_x(left.right() + gap);
@@ -90,24 +96,29 @@ impl Question {
             let bar = r.with_min_y(r.bottom() - 48.);
             let compare = button(
                 ui,
-                bar.with_max_x(bar.center().x - 5.),
+                if self.only {
+                    bar
+                } else {
+                    bar.with_max_x(bar.center().x - 5.)
+                },
                 "Compare suits   S",
                 None,
             ) || key(ui, Key::S);
-            let next = button(
-                ui,
-                bar.with_min_x(bar.center().x + 5.),
-                "Next hand   N",
-                Some(MINT),
-            ) || key(ui, Key::N);
+            let next = !self.only
+                && (button(
+                    ui,
+                    bar.with_min_x(bar.center().x + 5.),
+                    "Next hand   N",
+                    Some(MINT),
+                ) || key(ui, Key::N));
             if compare && !repeat {
-                self.suits = Some(compare::Suits::new(c, self.hand));
+                self.suits = Some(compare::Suits::new(c, self.hand, self.shared));
                 ui.ctx().request_discard("Compare suits after answering");
             } else if next && !repeat {
-                *self = Self::draw(c, self.lesson).expect("same supported chart");
+                *self = Self::draw(c, self.lesson, self.shared).expect("same supported chart");
                 ui.ctx().request_discard("Draw another big blind hand");
             }
-        } else if let Some(choice) = ask(ui, r)
+        } else if let Some(choice) = ask(ui, r, self.only)
             && !repeat
         {
             self.choice = Some(choice);
@@ -151,7 +162,7 @@ fn situation(ui: &Ui, r: Rect, h: &Combo) {
     });
 }
 
-fn ask(ui: &Ui, r: Rect) -> Option<usize> {
+fn ask(ui: &Ui, r: Rect, only: bool) -> Option<usize> {
     let at = |dy| r.min + vec2(0., dy);
     heading(ui, at(20.), "What would you do?", 26., TEXT);
     let message =
@@ -182,8 +193,11 @@ fn ask(ui: &Ui, r: Rect) -> Option<usize> {
             if i == 2 { GOLD } else { TEXT },
         );
     }
-    let guide =
-        "Hands are drawn by how often they reach this decision. Try a move to see both estimates.";
+    let guide = if only {
+        "Just one hand qualifies. For more hands, increase Fresh tries in the chart and measure again."
+    } else {
+        "Hands are drawn by how often they reach this decision. Try a move to see both estimates."
+    };
     let actions = rect(r.left(), at(238.).y, r.width(), 68.);
     let note = r.with_min_y(at(343.).y);
     paragraph(ui, note, guide, MUTED);

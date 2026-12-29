@@ -4,7 +4,7 @@ mod hands;
 mod prices;
 mod question;
 
-use super::{super::play, Profile, Screen};
+use super::{super::play, Profile, Screen, defend::method};
 use crate::desktop::{fields, model, paint::*};
 use chop_solver::equity::combo_cards;
 use eframe::egui::*;
@@ -25,6 +25,14 @@ pub(super) struct Panel {
     class: usize,
     combo: usize,
     compare: usize,
+}
+
+fn available(count: usize, share: f64) -> String {
+    let label = if count == 1 { "hand" } else { "hands" };
+    format!(
+        "{count} {label}   ·   {} of reach",
+        play::percent(share, true)
+    )
 }
 
 impl Drop for Panel {
@@ -66,7 +74,10 @@ impl Panel {
             step = step.play(seat, action).unwrap();
         }
         if profile.example == super::Example::BigBlind {
-            history = "3 folds  ·  BTN 2.5 bb  ·  SB folds".into();
+            history = format!(
+                "3 folds · BTN 2.5 bb · SB folds · {}",
+                method(profile.report.shares_suits())
+            );
         } else if history.is_empty() {
             history = "Start of hand   ·   Blinds and antes posted".into();
         }
@@ -144,18 +155,11 @@ impl Panel {
                 Some(p) if p.count() == c.combos.len() => {
                     (true, format!("All {} hands   ·   100% of reach", p.count()))
                 }
-                Some(p) => (
-                    true,
-                    format!(
-                        "{} hands   ·   {} of reach",
-                        p.count(),
-                        play::percent(p.share(), true)
-                    ),
-                ),
+                Some(p) => (true, available(p.count(), p.share())),
                 None => (false, "No hands meet sample limits".into()),
             });
             if std::mem::take(&mut self.ask) {
-                self.question = question::Question::draw(c, true);
+                self.question = question::Question::draw(c, true, profile.report.shares_suits());
             }
             if let Some(q) = &mut self.question {
                 if q.show(ui, c, f64::from(profile.game.big_blind), row, area, gap) {
@@ -188,7 +192,7 @@ impl Panel {
                 "Try a hand",
                 Some(MINT),
             ) {
-                self.question = question::Question::draw(c, false);
+                self.question = question::Question::draw(c, false, profile.report.shares_suits());
                 ui.ctx().request_discard("Practice at this decision");
                 return false;
             }
@@ -226,7 +230,9 @@ impl Panel {
             .with_max_x(row.right() - 360.);
         label(ui, scope.left_center(), note, 14., MUTED);
         if blind {
-            readout(ui, scope, "sampled hand support", || note.to_string());
+            readout(ui, scope, "sampled hand support", || {
+                format!("{}. {}", method(profile.report.shares_suits()), note)
+            });
             ui.interact(
                 scope,
                 ui.make_persistent_id("reach details"),

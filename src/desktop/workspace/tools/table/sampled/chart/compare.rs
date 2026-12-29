@@ -7,9 +7,10 @@ pub(super) struct Suits {
     dealt: usize,
     current: usize,
     focus: bool,
+    shared: bool,
 }
 impl Suits {
-    pub(super) fn new(c: &Chart, hand: usize) -> Self {
+    pub(super) fn new(c: &Chart, hand: usize, shared: bool) -> Self {
         let class = c.combos[hand].class;
         let ids: Vec<_> = c
             .combos
@@ -23,6 +24,7 @@ impl Suits {
             dealt,
             current: dealt,
             focus: true,
+            shared,
         }
     }
 
@@ -47,7 +49,10 @@ impl Suits {
         }
         let class = model::class(c.combos[self.ids[self.dealt]].class);
         let n = self.ids.len();
-        let title = format!("{}   /   {} ways to hold this hand", class, n);
+        let title = format!(
+            "{class}   /   {n} ways to hold this hand   ·   {}",
+            method(self.shared)
+        );
         heading(ui, row.left_center() + vec2(174., 0.), &title, 18., TEXT);
         right(
             ui,
@@ -142,6 +147,7 @@ impl Suits {
             detail.shrink(22.),
             &c.combos[self.ids[self.current]],
             self.current == self.dealt,
+            self.shared,
         );
         false
     }
@@ -174,7 +180,7 @@ fn entry(ui: &Ui, r: Rect, x: [f32; 4], h: &Combo, unit: f64, dealt: bool) -> St
     speech
 }
 
-fn details(ui: &Ui, r: Rect, h: &Combo, dealt: bool) {
+fn details(ui: &Ui, r: Rect, h: &Combo, dealt: bool, shared: bool) {
     let r = Rect::from_center_size(r.center(), r.size().min(vec2(508., 435.)));
     let cards = combo_cards(h.combo as usize);
     for (i, &c) in cards.iter().enumerate() {
@@ -214,7 +220,11 @@ fn details(ui: &Ui, r: Rect, h: &Combo, dealt: bool) {
         right(ui, tile.right_center() - vec2(12., 0.), &value, 15., TEXT);
         speech.push_str(&format!(" {name} {value}."));
     }
-    let why = "All four suits play by the same rules. The model learned each combination from different deals. Its mix and the fresh estimates can vary just by chance.";
+    let why = if shared {
+        "The model learned one mix for these hands. Each price uses only fresh deals with those exact cards, so the prices can vary by chance."
+    } else {
+        "All four suits play by the same rules. The model learned each combination from different deals. Its mix and the fresh estimates can vary just by chance."
+    };
     let note = "SE measures noise in call minus fold for one hand. It leaves out training error. A higher estimate here is no reason to prefer one suit.";
     heading(
         ui,
