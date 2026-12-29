@@ -1,6 +1,7 @@
 //! Saving is explicit. Opening produces an editable draft, never a solve.
 mod find;
 mod manage;
+mod preview;
 
 use super::{
     cards,
@@ -26,6 +27,7 @@ pub(super) struct Browser {
     focus: bool,
     message: Option<(String, Color32)>,
     page: Page,
+    copied: bool,
     rename: manage::Rename,
     filter: find::Filter,
 }
@@ -86,6 +88,7 @@ impl Browser {
             focus: true,
             message: None,
             page: Page::List,
+            copied: false,
             rename: manage::Rename::default(),
             filter: find::Filter::default(),
         };
@@ -262,6 +265,7 @@ impl Browser {
                         if let Page::Manage(_) = page {
                             self.rename = manage::Rename::from(entry);
                         }
+                        self.copied = false;
                         self.page = page;
                     }
                 }
@@ -270,84 +274,43 @@ impl Browser {
         Ok(Action::Stay)
     }
 
-    fn confirm(&self, ui: &mut Ui, i: usize) -> Result<Action, String> {
+    fn confirm(&mut self, ui: &mut Ui, i: usize) -> Result<Action, String> {
         let book = self.book.as_ref().expect("selected book");
         let entry = &book.entries()[i];
-        let g = &entry.recipe;
-        let (_, r) = ui.allocate_space(vec2(546., 330.));
+        let (_, r) = ui.allocate_space(vec2(660., 508.));
         let at = |x, y| r.min + vec2(x, y);
+        let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
         heading(ui, at(0., 16.), "Open this setup?", 23., TEXT);
-        text(
-            ui,
-            rect(r.left(), r.top() + 39., r.width(), 28.),
-            &entry.name,
-            18.,
-            MINT,
-        );
-        board(ui, at(0., 85.), entry, 38.);
-        let [a, b] = g.hands.each_ref().map(|s| s.split(',').count());
-        heading(
-            ui,
-            at(248., 98.),
-            format!(
-                "Pot {}    ·    Stacks {} / {}",
-                g.pot, g.stacks[0], g.stacks[1]
-            ),
-            16.,
-            TEXT,
-        );
-        label(
-            ui,
-            at(248., 126.),
-            format!("Hands    {a} first to act   ·   {b} in position"),
-            14.,
-            MUTED,
-        );
-        let training = Training {
-            schedule: g.schedule,
-            order: g.order,
-        }
-        .summary();
-        label(
-            ui,
-            at(0., 174.),
-            format!(
-                "{training}   ·   {} rounds   ·   Goal {}%",
-                g.rounds, g.target
-            ),
-            15.,
-            TEXT,
-        );
-        let warning = "Replaces your unsaved edits. Check the sizes and ranges before choosing Solve game. Your last result stays available until a new solve finishes.";
-        let area = rect(r.left(), r.top() + 212., r.width(), 62.);
-        paragraph(ui, area, warning, GOLD);
-        readout(ui, area, "warning", || warning.to_owned());
-        readout(
-            ui,
-            rect(r.left(), r.top() + 85., r.width(), 105.),
-            "settings",
-            || {
-                format!(
-                    "Pot {} chips. First to act, {} chips, {a} hands. In position, {} chips, {b} hands. {training}. {} rounds. Gap goal {} percent.",
-                    g.pot, g.stacks[0], g.stacks[1], g.rounds, g.target
-                )
-            },
-        );
-        if button(
-            ui,
-            rect(r.left(), r.bottom() - 38., 116., 38.),
-            "Cancel",
-            None,
-        ) {
+        right(ui, at(660., 16.), &entry.tag, 15., MUTED);
+        preview::details(ui, at(0., 40.), entry);
+        let warning = "Opening replaces unsaved edits. Check both ranges in the editor before solving. Your last result stays available until a new solve finishes.";
+        let bounds = area(0., 361., 660., 48.);
+        paragraph(ui, bounds, warning, GOLD);
+        readout(ui, bounds, "warning", || warning.to_owned());
+        let (note, color) = if self.copied {
+            (
+                "Copied one setup, including both ranges. Your clipboard may sync across devices.",
+                MINT,
+            )
+        } else {
+            (
+                "Copy puts both ranges on your clipboard in plain text. Other apps or synced devices may see them.",
+                MUTED,
+            )
+        };
+        let bounds = area(0., 415., 660., 45.);
+        paragraph(ui, bounds, note, color);
+        readout(ui, bounds, "clipboard", || note.to_owned());
+        if button(ui, area(0., 468., 112., 40.), "Cancel", None) {
             ui.close();
+            return Ok(Action::Stay);
         }
-        if button(
-            ui,
-            rect(r.right() - 156., r.bottom() - 38., 156., 38.),
-            "Open setup",
-            Some(MINT),
-        ) && !repeating(ui)
-        {
+        if button(ui, area(332., 468., 152., 40.), "Copy setup", None) && !repeating(ui) {
+            ui.ctx().copy_text(book.export(i)?);
+            self.copied = true;
+            ui.ctx().request_repaint();
+        }
+        if button(ui, area(500., 468., 160., 40.), "Open setup", Some(MINT)) && !repeating(ui) {
             return book.open(i).map(Box::new).map(Action::Edit);
         }
         Ok(Action::Stay)
