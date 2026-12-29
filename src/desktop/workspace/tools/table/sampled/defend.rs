@@ -1,6 +1,7 @@
 //! A dedicated chart with its own frozen profile. No edits to a learner's
 //! current Wide ranges game, even while preparing this example.
 use super::{super::late, *};
+mod check;
 
 #[derive(Default)]
 pub struct Defense {
@@ -19,6 +20,7 @@ struct Lesson {
     chart: Option<chart::Panel>,
     open: bool,
     ask: bool,
+    check: check::Check,
 }
 
 impl Drop for Lesson {
@@ -90,6 +92,11 @@ impl Lesson {
             "Training six seats…",
             "Drawing all twelve hole cards and a common board for each deal",
         ) {
+            return;
+        }
+        if let Screen::Ready(profile) = &self.screen
+            && self.check.show(ui, profile, row, area, gap)
+        {
             return;
         }
         if self.open
@@ -207,19 +214,22 @@ impl Lesson {
         } else {
             "Measure hands"
         };
-        let chart = if eligible {
-            action.with_max_x(action.center().x - 6.)
-        } else {
-            action
+        let count = 1 + usize::from(ready) + usize::from(eligible);
+        let slot = |i: usize| {
+            let w = (action.width() + 8.) / count as f32;
+            rect(
+                action.left() + i as f32 * w,
+                action.top(),
+                w - 8.,
+                action.height(),
+            )
         };
-        let view = button(ui, chart, title, (!eligible).then_some(MINT));
-        let practice = eligible
-            && button(
-                ui,
-                action.with_min_x(action.center().x + 6.),
-                "Try a hand",
-                Some(MINT),
-            );
+        let view = button(ui, slot(0), title, (!eligible).then_some(MINT));
+        if ready && button(ui, slot(1), "Check strategy", None) {
+            self.check.open();
+            ui.ctx().request_discard("Show strategy check");
+        }
+        let practice = eligible && button(ui, slot(count - 1), "Try a hand", Some(MINT));
         if practice || view {
             self.ask = practice;
             if !ready {
