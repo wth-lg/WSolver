@@ -219,6 +219,19 @@ with `--long` and needs at least 501 rounds.
   `median_target_seconds` only for methods that met the same gap target
   on every measured run.
 
+To change the update for the opening decision alone, put `--mirror`
+last. The selected method still controls later actions and averaging.
+
+```sh
+cargo run --release --locked -- solve-frequency examples/river.json stock bet:10 50 --mirror
+cargo run --release --locked -- compare-cfr examples/river.json 10 --long --frequency bet:10 50 --mirror
+```
+
+Look for `"update": "mirror"` inside `opening_frequency`. Omit the flag
+for Standard, whose output omits that field. Keep the same method, goal
+and limits. [See the 168 paired comparisons](opening-mirror.md#when-is-mirror-worth-trying)
+including cases where the opening update took extra time.
+
 ## Set the budget
 
 Use a [Spot JSON file](../examples/turn.json) up to 1 MiB. Start at the
