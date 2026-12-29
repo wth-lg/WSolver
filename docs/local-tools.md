@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.59 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.60 elsewhere and use the original app to
+resume 0.60 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.61 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2913,6 +2913,17 @@ how much memory the solve expects to use and how many workers fit.
 After solving, choose **Explore hand → Range map** from the seat comparison.
 Use the arrow keys to browse hands and select a combination to see
 the price of each move.
+
+Choose **Edit setup → Pick cards**. Use the arrow keys or the pointer
+to preview a card’s effect on each seat. To replace a turn without
+moving the river, select the turn first.
+[Try the blocker exercise](three-way.md#preview-a-blocker).
+
+Use **Paint range** beside a player to select a hand class. **Edit suits**
+opens the exact hands. Choose **Groups** to weight a whole category.
+Use **Full text** to paste, inspect or copy a long range.
+[Change one player’s starting hands](three-way.md#paint-a-range-and-solve-again)
+and solve again to see the effect on a single bet.
 
 For the smaller exercise, choose **Home → More tools → Three-way** and
 select **Quick solve**. To reload the
