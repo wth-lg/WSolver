@@ -1,3 +1,4 @@
+mod reply;
 use super::{
     super::report::pct,
     Job, Solved, Spot, announce, cards, decimal,
@@ -20,6 +21,9 @@ pub(super) struct Sheet {
     seat: usize,
     target: Lock,
     history: String,
+    line: Vec<Step>,
+    reply: Option<Result<reply::Reply, String>>,
+    following: bool,
     original: Option<Vec<f64>>,
     names: Vec<String>,
     prizes: bool,
@@ -58,6 +62,9 @@ impl Sheet {
         };
         Self {
             seat,
+            line: line.to_vec(),
+            reply: None,
+            following: false,
             target,
             history: if line.is_empty() {
                 "First action".into()
@@ -80,6 +87,8 @@ impl Sheet {
     fn choose(&mut self, ui: &Ui, source: &Spot, index: usize) {
         self.selected = Some(index);
         self.result = None;
+        self.reply = None;
+        self.following = false;
         self.error = None;
         let mut lock = self.target.clone();
         lock.strategy[index].1 = 1.;
@@ -284,6 +293,8 @@ impl Sheet {
         }
         let (tip, color) = if let Some(e) = &self.error {
             (e.as_str(), CORAL)
+        } else if let Some(Err(reason)) = &self.reply {
+            (reason.as_str(), MUTED)
         } else if after.is_some() {
             (
                 "Locked gains allow both players to adjust everywhere else. Tiny changes can come from stopping the solver early.",
@@ -312,7 +323,24 @@ impl Sheet {
                 return false;
             }
             match result {
-                Ok(solve) => self.result = Some(solve),
+                Ok(solve) => {
+                    if let Some(i) = self.selected {
+                        let mut line = self.line.clone();
+                        line.push(Step::Play(self.seat, self.target.strategy[i].0));
+                        let policies = [game, &solve].map(|g| g.policy(!self.prizes));
+                        let provisional = policies.iter().any(|p| match p {
+                            Policy::Chips(x) => x.solution().stopped != super::Stop::Target,
+                            Policy::Prizes(x) => x.solution().stopped != super::Stop::Target,
+                        });
+                        self.reply = Some(reply::Reply::new(
+                            &line,
+                            policies,
+                            provisional,
+                            self.names[i].clone(),
+                        ));
+                    }
+                    self.result = Some(solve);
+                }
                 Err(e) => self.error = Some(e),
             }
         }
@@ -324,8 +352,27 @@ impl Sheet {
         ui.add_enabled_ui(self.job.is_none(), |ui| {
             self.choices(ui, left.shrink(20.), spot)
         });
+        let mut footer = r.with_min_y(r.bottom() - 40.);
+        if self.following
+            && let Some(Ok(reply)) = &mut self.reply
+        {
+            reply.show(ui, r);
+            if button(ui, footer, "Back to totals", None) || shortcut(ui, Key::Escape) {
+                self.following = false;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Follow move")));
+                ui.ctx().request_discard("Return to locked results");
+            }
+            return true;
+        }
         self.effect(ui, r, spot, game);
-        let footer = r.with_min_y(r.bottom() - 40.);
+        if matches!(self.reply, Some(Ok(_))) {
+            let follow = footer.with_min_x(footer.center().x + 6.);
+            footer = footer.with_max_x(footer.center().x - 6.);
+            if button(ui, follow, "Follow move", Some(MINT)) && !super::practice::repeated(ui) {
+                self.following = true;
+                ui.ctx().request_discard("Look at the reply");
+            }
+        }
         if let Some(job) = &self.job {
             ui.ctx().request_repaint_after(Duration::from_millis(60));
             if job.cancel.load(Ordering::Relaxed) {
