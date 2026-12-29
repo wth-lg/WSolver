@@ -27,17 +27,15 @@ impl Methods {
     pub(super) fn lineup(&self) -> [Method; 9] {
         let mut all = METHODS;
         for (i, m) in self.0.into_iter().enumerate() {
-            let at = all
-                .iter()
-                .position(|&v| method_name(v) == method_name(m))
-                .unwrap();
+            let at = all.iter().position(|&v| v == m).unwrap();
             all[i..=at].rotate_right(1);
         }
         all
     }
 
     pub fn controls(&mut self, ui: &mut Ui, r: Rect, pair: bool) -> bool {
-        let previous = self.0.map(method_name);
+        let original = self.0;
+        let previous = original.map(method_name);
         let count = if pair { 2 } else { 1 };
         let width = if pair {
             (r.width() - 64.) / 2.
@@ -73,13 +71,13 @@ impl Methods {
                             ui.colored_label(MINT, "Local forecasts");
                         }
                         let name = method_name(method);
-                        let selected = name == previous[i];
+                        let selected = method == original[i];
                         let choice = ui.selectable_label(selected, RichText::new(name).size(15.));
                         if selected && !open {
                             choice.request_focus();
                         }
                         if choice.clicked() {
-                            if name == previous[1 - i] {
+                            if method == original[1 - i] {
                                 self.0.swap(0, 1);
                             } else {
                                 self.0[i] = method;
@@ -112,7 +110,7 @@ impl Methods {
             13.,
             color,
         );
-        self.0.map(method_name) != previous
+        self.0 != original
     }
 }
 
@@ -146,6 +144,8 @@ impl Lab {
             .any(|run| matches!(run.finished, Some((_, Err(_)))))
         {
             "Comparison incomplete"
+        } else if !self.trace.all.is_empty() {
+            "From the last 9 runs"
         } else if runs[1].finished.is_some() {
             "One run each · times vary"
         } else {

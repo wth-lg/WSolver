@@ -46,6 +46,7 @@ pub(super) struct Lab {
     view: View,
     sizes: sizes::Comparison,
     all_methods: bool,
+    first_row: Option<usize>,
     methods: methods::Methods,
     share: bool,
     job: Option<Job>,
@@ -67,6 +68,7 @@ impl Lab {
     fn clear_result(&mut self) {
         self.result = None;
         self.inspector = None;
+        self.first_row = None;
         self.trace = Trace::default();
         self.error = None;
         self.selected = 0;
@@ -102,11 +104,7 @@ impl Lab {
                     Ok(Reply::Copy(draft)) => self.draft = draft,
                     Ok(Reply::Solved(report)) => self.result = Some(report),
                     Ok(Reply::Sizes(report)) => self.sizes.report = Some(report),
-                    Ok(Reply::Methods) => {
-                        if let [a, b, ..] = &self.trace.all[..] {
-                            self.trace.runs = [a.1.clone(), b.1.clone()];
-                        }
-                    }
+                    Ok(Reply::Methods) => self.load_pair(),
                     Err(e) => {
                         self.clear_result();
                         self.error = Some(e);
@@ -255,7 +253,9 @@ impl Lab {
         let pair = self.view == View::Methods;
         let (title, switch, next) = if pair {
             (
-                if self.all_methods {
+                if self.job.is_none() && !self.trace.all.is_empty() {
+                    "Inspect pair"
+                } else if self.all_methods {
                     "First two runs"
                 } else {
                     "Run in order"
@@ -283,22 +283,31 @@ impl Lab {
             self.switch(ui, next);
             return;
         }
-        let (changed, oversized) =
-            self.draft
-                .settings(ui, r, &mut self.methods, &mut self.share, pair);
-        if changed {
+        let edit = self
+            .draft
+            .settings(ui, r, &mut self.methods, &mut self.share, pair);
+        if edit.method && !edit.limits && !self.trace.all.is_empty() {
+            self.load_pair();
+            ui.ctx().request_discard("Inspect a different pair");
+        } else if edit.limits || edit.method {
             if self.sizes.task != Task::Compare {
                 self.sizes.invalidate();
                 self.clear_result();
             } else {
                 self.reset();
             }
-            if oversized {
+            if edit.oversized {
                 self.error = Some("Enter a shorter number. The pasted value was cleared.".into());
             }
             ui.ctx().request_discard("Changed lab settings");
         }
     }
+}
+
+struct SettingsEdit {
+    method: bool,
+    limits: bool,
+    oversized: bool,
 }
 
 impl Draft {
@@ -344,13 +353,14 @@ impl Draft {
         methods: &mut methods::Methods,
         sharing: &mut bool,
         pair: bool,
-    ) -> (bool, bool) {
+    ) -> SettingsEdit {
         let p = r.min;
         let w = r.width();
         let y = r.bottom() - 277.;
         let step = (w + 6.) / 3.;
         let s = &self.spot;
-        let mut changed = methods.controls(ui, rect(p.x, y + 20., w, 69.), pair);
+        let method = methods.controls(ui, rect(p.x, y + 20., w, 69.), pair);
+        let mut changed = false;
         let mut oversized = false;
         let half = (w + 6.) / 2.;
         for (share, name) in [(false, "Separate suits"), (true, "Share suits")] {
@@ -383,7 +393,11 @@ impl Draft {
             s.threads
         );
         label(ui, pos2(p.x, y + 209.), limits, 14., MUTED);
-        (changed, oversized)
+        SettingsEdit {
+            method,
+            limits: changed,
+            oversized,
+        }
     }
 }
 

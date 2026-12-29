@@ -243,12 +243,12 @@ impl Editor {
                 15.,
                 TEXT,
             );
-            let (changed, oversized) =
-                game.draft
-                    .settings(&mut form, r, &mut game.methods, &mut game.share, false);
-            if changed {
+            let edit = game
+                .draft
+                .settings(&mut form, r, &mut game.methods, &mut game.share, false);
+            if edit.limits || edit.method {
                 self.clear();
-                if oversized {
+                if edit.oversized {
                     self.error =
                         Some("Enter a shorter number. The pasted value was cleared.".into());
                 }
