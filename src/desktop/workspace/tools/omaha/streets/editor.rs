@@ -9,6 +9,7 @@ pub(super) enum Command {
     Setups,
     Back,
     Solve(Box<Spot>),
+    Compare(Box<Spot>),
     Stay,
 }
 
@@ -64,6 +65,14 @@ impl Draft {
         {
             return Command::Setups;
         }
+        let compare = progress.is_none()
+            && self.picker.is_none()
+            && button(
+                &form_ui,
+                rect(size_panel.right() - 246., size_panel.top(), 122., 33.),
+                "Compare bets",
+                Some(BLUE),
+            );
         let mut changed = self.cards(&mut form_ui, left.shrink(18.));
         changed |= self.betting(&mut form_ui, size_panel);
         changed |= self.pick_training(ui.ctx());
@@ -123,12 +132,17 @@ impl Draft {
         );
         if let Some(msg) = error.as_ref()
             && !submit
+            && !compare
         {
             paragraph(ui, status, msg, GOLD);
             super::announce(ui, status, || msg.clone());
             return Command::Stay;
         }
         match self.spot() {
+            Ok((spot, _)) if compare => {
+                *error = None;
+                return Command::Compare(Box::new(spot));
+            }
             Ok((spot, _)) if submit => return Command::Solve(Box::new(spot)),
             Ok((spot, nodes)) => {
                 let quote = format!(
@@ -306,13 +320,6 @@ impl Draft {
         let extra = (r.height() - 436.).clamp(0., 300.);
         let p = |y: f32| pos2(x, r.top() + y);
         heading(ui, p(16.), "Pot-limit sizes", 21., TEXT);
-        right(
-            ui,
-            r.right_top() + vec2(-130., 16.),
-            "% of pot · 0 off",
-            14.,
-            MUTED,
-        );
         let col = (w - 95.) / 3.;
         let y = r.top() + 55. + extra * 0.1;
         for (i, title) in ["OOP bet", "IP bet", "Raise"].into_iter().enumerate() {
@@ -374,7 +381,7 @@ impl Draft {
         paragraph(
             ui,
             r.with_min_y(y + 149. + extra * 0.16),
-            "Open for 1–100% of the pot. One raise per street adds a share of the pot after calling. Sizes round down and cap at all-in. Two zero bets skip a street.",
+            "Enter percentages of the pot, from 1 to 100. Use 0 to omit a bet. One raise per street adds a share of the pot after calling. All sizes round down and cap at all-in.",
             MUTED,
         );
         let y = r.bottom() - 154. - extra * 0.25;
