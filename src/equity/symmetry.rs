@@ -177,6 +177,17 @@ impl Symmetry {
     /// individually. Every supplied combo, even if blocked, must map to a row
     /// with the identical weight bits. Input row order can differ by seat.
     pub fn new(board: &[Card], ranges: [&[Combo]; 2]) -> Result<Self, &'static str> {
+        Self::preserving(board, ranges, |_| true)
+    }
+
+    // Keep a subgroup of the board and range symmetries. The additional
+    // condition must preserve identity, composition and inverses. Apply it
+    // before grouping cards so even nested river maps obey it.
+    pub(crate) fn preserving(
+        board: &[Card],
+        ranges: [&[Combo]; 2],
+        keep: impl Fn(&Permutation) -> bool,
+    ) -> Result<Self, &'static str> {
         let dead = board_mask(board)?;
         Rows::new(ranges)?;
         let lookup = ranges.map(|range| {
@@ -201,12 +212,14 @@ impl Symmetry {
                         .all(|&x| board[..3].contains(&image(x, &suits)))
                         && board[3..].iter().all(|&x| image(x, &suits) == x)
                         && let Some(p) = Permutation::build(suits, ranges, &lookup)
+                        && keep(&p)
                     {
                         group.push(p);
                     }
                 }
             }
         }
+        debug_assert!(group.first().is_some_and(|p| p.suits == [0, 1, 2, 3]));
         let root = Table::new(if board.len() == 5 { u64::MAX } else { dead }, None, &group);
         let mut turns = [u8::MAX; 52];
         let mut rivers = Vec::new();

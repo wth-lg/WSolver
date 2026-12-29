@@ -1,5 +1,6 @@
 //! Resolve starting-street constraints once, in exact navigation column order.
-use crate::navigation::Tree;
+use super::{Node, NodeKind};
+use crate::{equity::symmetry::Permutation, navigation::Tree};
 use chop_solver::{
     cards::Card,
     equity::{COMBOS, combo_index},
@@ -77,6 +78,28 @@ impl Fixed {
             });
         }
         Ok(out.into_boxed_slice())
+    }
+
+    // Compare the final policies, since later rules can override earlier
+    // ones and different rules can force the same mix. A free hand must
+    // remain free, even if a fixed mix happens to be uniform.
+    pub(super) fn preserved_by(&self, nodes: &[Node], p: &Permutation) -> bool {
+        let NodeKind::Decision { player, .. } = nodes[self.node].kind else {
+            unreachable!("only decisions have locks")
+        };
+        let map = p.rows(player);
+        debug_assert_eq!(self.rows.len(), map.len());
+        self.rows.iter().zip(map).all(|(&slot, &dest)| {
+            let other = self.rows[usize::from(dest)];
+            if slot == other {
+                return true;
+            }
+            let (Some(a), Some(b)) = (slot, other) else {
+                return false;
+            };
+            let bits = |i: u8| self.mixes[usize::from(i)].iter().map(|v| v.to_bits());
+            bits(a).eq(bits(b))
+        })
     }
 
     pub(super) fn bytes(&self) -> usize {
