@@ -50,6 +50,7 @@ pub(super) struct Panel {
     view: view::View,
     start_page: usize,
     explain: bool,
+    group_example: bool,
 }
 
 enum State {
@@ -76,6 +77,7 @@ impl Default for Panel {
             view: Default::default(),
             start_page: 0,
             explain: false,
+            group_example: false,
         }
     }
 }
@@ -159,6 +161,51 @@ impl Solved {
 }
 
 impl Panel {
+    fn group_blocked(&self) -> Option<&'static str> {
+        if self.sizes.is_some() || self.editor.is_some() || self.browsing || self.setups.is_some() {
+            Some("Return to your open Omaha setup without changing it.")
+        } else if self.job.is_some() || self.group_example {
+            Some("Return to the current Omaha solve.")
+        } else if self.view.in_drill() {
+            Some("Reopen your Omaha study where you left it.")
+        } else {
+            None
+        }
+    }
+
+    pub fn group_notice(&self) -> Option<&'static str> {
+        self.group_blocked().or_else(|| {
+            self.solved
+                .as_ref()
+                .map(|_| "See the latest reached decision in your current Omaha game.")
+        })
+    }
+
+    pub fn groups(&mut self) {
+        if self.group_blocked().is_some() {
+            return;
+        }
+        if let Some((_, solved)) = self.solved.as_deref() {
+            self.view.groups(solved, false);
+            return;
+        }
+        let mut draft = Draft::wider_turn();
+        draft.extended = true;
+        draft.rounds = "160".into();
+        draft.training.order =
+            wsolver::equity::omaha::postflop::navigation::UpdateOrder::Alternating;
+        match draft.spot() {
+            Ok((spot, _)) => {
+                self.request(spot);
+                self.group_example = true;
+            }
+            Err(e) => {
+                self.error = Some(e);
+                self.state = State::Idle;
+            }
+        }
+    }
+
     pub fn size_notice(&self) -> Option<&'static str> {
         if self.sizes.is_some() {
             Some("Reopen your current Omaha bet comparison.")
@@ -242,6 +289,7 @@ impl Panel {
     }
 
     fn request(&mut self, spot: Spot) {
+        self.group_example = false;
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -256,6 +304,7 @@ impl Panel {
     }
 
     fn cancel(&mut self) {
+        self.group_example = false;
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -275,6 +324,7 @@ impl Panel {
             // A new selection or cancellation supersedes even a queued answer.
             if let State::Running { keep_line } = self.state {
                 self.state = State::Idle;
+                let groups = std::mem::take(&mut self.group_example);
                 match result {
                     Ok(x) => {
                         self.editor = None;
@@ -282,6 +332,9 @@ impl Panel {
                             self.view = view::View::aces(ui, &x);
                         } else if !keep_line {
                             self.view = Default::default();
+                        }
+                        if groups {
+                            self.view.groups(&x, true);
                         }
                         self.view.bluffs = x.bluffs;
                         self.start_page = 0;
@@ -304,6 +357,7 @@ impl Panel {
                         State::Running { keep_line }
                     }
                     Err(e) => {
+                        self.group_example = false;
                         self.error = Some(e);
                         State::Idle
                     }
