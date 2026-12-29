@@ -45,12 +45,12 @@ impl Range {
         }
     }
 
-    fn capture(policy: Policy<'_>, line: &[Step]) -> Result<Self, String> {
+    fn capture(version: &str, policy: Policy<'_>, line: &[Step]) -> Result<Self, String> {
         let deal = "The street ends here. The next decision depends on the card dealt.";
         let end = "This action ends the betting. There is no reply.";
         match policy {
             Policy::Chips(x) => {
-                let p = x.replay(line)?;
+                let p = x.replay(line).map_err(|e| format!("{version} · {e}"))?;
                 match &p.next {
                     Next::Act {
                         seat,
@@ -62,7 +62,7 @@ impl Range {
                 }
             }
             Policy::Prizes(x) => {
-                let p = x.replay(line)?;
+                let p = x.replay(line).map_err(|e| format!("{version} · {e}"))?;
                 match &p.next {
                     PrizeNext::Act {
                         seat,
@@ -92,8 +92,8 @@ impl Reply {
         provisional: bool,
         after: String,
     ) -> Result<Self, String> {
-        let a = Range::capture(policies[0], line)?;
-        let b = Range::capture(policies[1], line)?;
+        let a = Range::capture("Original", policies[0], line)?;
+        let b = Range::capture("Locked", policies[1], line)?;
         if a.seat != b.seat
             || a.actions != b.actions
             || a.hands.is_empty()
