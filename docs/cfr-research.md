@@ -21,6 +21,12 @@ For **Button & blinds**, [six rules on the same deals](late-cfr.md)
 favored linear CFR. See which hands dropped out of practice when larger
 batches cut training time and why these estimates differ from a heads-up gap.
 
+For **Omaha**, [ten games on an M3 Max](omaha-methods.md) show where a
+forecast helps. On the two-bet river, PDCFR+ met the goal in 96 rounds
+and Stock needed 1,504. On the larger river with raises, Stock finished in
+160 rounds and PDCFR+ needed 416. The exact Omaha trainer reuses the
+action-value buffer, so the forecasts fit the same training budget.
+
 ## Why Study offers nine methods
 
 Open **Tools → Solver lab → Compare methods → All 9 methods → Run all 9**.
