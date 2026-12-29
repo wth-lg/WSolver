@@ -2,6 +2,8 @@
 //! only revealed cards. Each seat also observes its own hand. Keep folded
 //! hands blocked until the hand is over.
 
+mod adaptive;
+pub use adaptive::{Adaptive, Evaluator, Selection};
 mod game;
 mod layout;
 mod mass;
