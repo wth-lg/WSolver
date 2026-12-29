@@ -14,6 +14,7 @@ use wsolver::{
             Method,
             Predictive::{Half, PcfrPlus, PdcfrPlus},
             Schedule,
+            wop::FIRST_AVERAGE,
         },
     },
 };
@@ -38,19 +39,48 @@ pub(super) fn keys() -> String {
         .join(", ")
 }
 
+#[derive(Clone, Copy)]
+enum Candidate {
+    Regular(Method),
+    Wop,
+}
+
+impl Candidate {
+    fn delay(self) -> u32 {
+        match self {
+            Self::Regular(_) => 0,
+            Self::Wop => FIRST_AVERAGE - 1,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Run {
     position: usize,
     stopped: Stop,
+    wall_seconds: f64,
+    #[serde(flatten)]
+    measured: Option<Measurement>,
+}
+
+#[derive(Serialize)]
+struct Measurement {
     iterations: u32,
+    #[serde(flatten)]
+    window: Option<Window>,
     gap_pct: f64,
     gains_chips: [f64; 2],
-    wall_seconds: f64,
     actual_suit_sharing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     prediction_bytes: Option<usize>,
     payload_bytes: usize,
     estimated_bytes: usize,
+}
+
+#[derive(Serialize)]
+struct Window {
+    averaged_rounds: u32,
+    measured_seconds: f64,
 }
 
 enum Series {
@@ -65,8 +95,10 @@ enum Series {
 fn measure(
     series: &mut Series,
     spot: &Spot,
-    method: Method,
+    method: Candidate,
     position: Option<usize>,
+    long: bool,
+    start: Instant,
 ) -> Result<(), String> {
     // The spot and storage plan are fixed across repeats, including warmup.
     let Series::Runs(runs) = series else {
@@ -75,15 +107,19 @@ fn measure(
     let spot = spot.clone();
     let allowed_bytes = spot.max_memory_mb << 20;
     let cancel = false.into();
-    let start = Instant::now();
     let trainer = if spot.isomorphism {
         Trainer::with_suit_sharing(spot, &cancel)?
     } else {
         Trainer::new(spot, &cancel)?
     };
     let actual_suit_sharing = trainer.storage_mode() == Mode::Suits;
-    let prediction_bytes = if let Method::Predictive(_) = method {
-        let required_bytes = trainer.estimated_bytes_for(method, false);
+    let prediction_bytes = if matches!(method, Candidate::Regular(Method::Standard(_))) {
+        None
+    } else {
+        let required_bytes = match method {
+            Candidate::Regular(m) => trainer.estimated_bytes_for(m, false),
+            Candidate::Wop => trainer.estimated_bytes_for_wop(),
+        };
         let prediction_bytes = required_bytes - trainer.estimated_bytes();
         if required_bytes > allowed_bytes {
             *series = Series::OverBudget {
@@ -94,11 +130,12 @@ fn measure(
             return Ok(());
         }
         Some(prediction_bytes)
-    } else {
-        None
     };
     let payload_bytes = trainer.payload_bytes() + prediction_bytes.unwrap_or(0);
-    let result = trainer.run(method, &cancel, |_| {})?;
+    let result = match method {
+        Candidate::Regular(m) => trainer.run(m, &cancel, |_| {}),
+        Candidate::Wop => trainer.run_wop(&cancel, |_| {}),
+    }?;
     let wall_seconds = start.elapsed().as_secs_f64();
     let Some(position) = position else {
         return Ok(());
@@ -106,14 +143,20 @@ fn measure(
     runs.push(Run {
         position,
         stopped: result.stopped,
-        iterations: result.progress.iterations,
-        gap_pct: result.progress.exploitability_pct,
-        gains_chips: result.progress.gain,
         wall_seconds,
-        actual_suit_sharing,
-        prediction_bytes,
-        payload_bytes,
-        estimated_bytes: result.estimated_bytes,
+        measured: Some(Measurement {
+            iterations: result.progress.iterations,
+            window: long.then(|| Window {
+                averaged_rounds: result.progress.iterations - method.delay(),
+                measured_seconds: result.progress.seconds,
+            }),
+            gap_pct: result.progress.exploitability_pct,
+            gains_chips: result.progress.gain,
+            actual_suit_sharing,
+            prediction_bytes,
+            payload_bytes,
+            estimated_bytes: result.estimated_bytes,
+        }),
     });
     Ok(())
 }
@@ -145,7 +188,10 @@ fn summary(method: &str, series: &Series) -> Value {
     let hits = runs.iter().filter(|r| r.stopped == Stop::Target).count();
     let mut times: Vec<_> = runs.iter().map(|r| r.wall_seconds).collect();
     times.sort_unstable_by(f64::total_cmp);
-    let mut gaps: Vec<_> = runs.iter().map(|r| r.gap_pct).collect();
+    let mut gaps: Vec<_> = runs
+        .iter()
+        .filter_map(|r| r.measured.as_ref().map(|m| m.gap_pct))
+        .collect();
     gaps.sort_unstable_by(f64::total_cmp);
     let n = times.len();
     let median = |values: &[f64]| (values[(n - 1) / 2] + values[n / 2]) / 2.;
@@ -155,27 +201,41 @@ fn summary(method: &str, series: &Series) -> Value {
         "median_target_seconds": (hits == n).then_some(median(&times)),
         "min_wall_seconds": times[0],
         "median_wall_seconds": median(&times),
-        "median_gap_pct": median(&gaps),
+        "median_gap_pct": (gaps.len() == n).then(|| median(&gaps)),
         "max_wall_seconds": times[n - 1],
         "runs": runs,
     })
 }
 
 pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
-    let (args, methods) = match args {
-        [counts @ .., flag] if flag == "--predictive" => (counts, METHODS),
-        _ => (args, &METHODS[..6]),
+    let (args, count, long) = match args {
+        [counts @ .., flag] if flag == "--long" => (counts, METHODS.len(), true),
+        [counts @ .., flag] if flag == "--predictive" => (counts, METHODS.len(), false),
+        _ => (args, 6, false),
     };
+    let mut methods: Vec<_> = METHODS[..count]
+        .iter()
+        .map(|&(m, name, _)| (Candidate::Regular(m), name))
+        .collect();
+    if long {
+        methods.push((Candidate::Wop, "WOP-CFR"));
+    }
     let repeats = match args {
         [] => 1,
         [n] if n.bytes().all(|b| b.is_ascii_digit()) => n.parse::<usize>().unwrap_or(0),
         _ => 0,
     };
     if !(1..=methods.len()).contains(&repeats) {
-        return Err("compare-cfr FILE [REPEATS] [--predictive] expects 1 to 6 repeats, or 1 to 9 with --predictive".into());
+        return Err("compare-cfr FILE [REPEATS] [--predictive|--long] expects 1 to 6 repeats, 1 to 9 with --predictive or 1 to 10 with --long".into());
     }
     let input = super::read_input(path)?;
     let spot: Spot = from_json(&input)?;
+    if long && spot.max_iterations < FIRST_AVERAGE {
+        return Err(format!(
+            "--long needs max_iterations of at least {FIRST_AVERAGE}. WOP-CFR averages after {} rounds.",
+            FIRST_AVERAGE - 1
+        ));
+    }
     let warmups = usize::from(repeats > 1);
     let mut samples: Vec<_> = methods
         .iter()
@@ -185,17 +245,31 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
         let offset = round.saturating_sub(warmups);
         for position in 0..methods.len() {
             let index = (position + offset) % methods.len();
-            let (method, name, _) = methods[index];
+            let (method, name) = methods[index];
             let slot = (round >= warmups).then_some(position + 1);
-            measure(&mut samples[index], &spot, method, slot)
-                .map_err(|e| format!("Compact {name}: {e}"))?;
+            let start = Instant::now();
+            let sample = &mut samples[index];
+            if let Err(e) = measure(sample, &spot, method, slot, long, start) {
+                if !long || e != Trainer::UNMEASURED_DEADLINE {
+                    return Err(format!("Compact {name}: {e}"));
+                }
+                // Keep the full time spent, including any unfinished training.
+                if let (Some(position), Series::Runs(runs)) = (slot, sample) {
+                    runs.push(Run {
+                        position,
+                        stopped: Stop::Deadline,
+                        wall_seconds: start.elapsed().as_secs_f64(),
+                        measured: None,
+                    });
+                }
+            }
         }
     }
 
     let methods: Vec<_> = methods
         .iter()
         .zip(&samples)
-        .map(|((_, name, _), series)| summary(name, series))
+        .map(|((_, name), series)| summary(name, series))
         .collect();
     // Identify the exact supplied bytes without echoing the ranges or locks.
     let checksum = input.iter().fold(0xcbf29ce484222325_u64, |hash, &byte| {

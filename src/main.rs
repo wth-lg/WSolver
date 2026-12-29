@@ -16,7 +16,7 @@ fn usage() -> String {
     format!(
         "usage: wsolver demo | (solve|estimate|preflop|three) FILE
        wsolver solve-compact FILE METHOD
-       wsolver compare-cfr FILE [REPEATS] [--predictive]
+       wsolver compare-cfr FILE [REPEATS] [--predictive|--long]
        wsolver replay FILE
        wsolver analyze HISTORY REQUEST.json
        wsolver session HISTORY REQUESTS.json
@@ -30,6 +30,8 @@ Try wsolver solve-compact examples/river.json pcfr-plus
 The JSON includes private hands and strategies for the requested lines (default root).
 Compare six Compact methods at a street start. Add --predictive for PCFR+, PDCFR+ and Half.
 Use 1-6 repeats (1 by default) or 1-9 with --predictive. Multiple repeats add one warmup per method.
+With --long, compare all ten including experimental WOP-CFR. Use 1-10 repeats and at least 501 rounds.
+WOP-CFR trains for 500 rounds before averaging. A deadline before the first check has no gap.
 Predictors over the memory limit are marked memory_limit and skipped.
 Use - for stdin. Try wsolver replay examples/replay.txt
 For a local no-rake solve, run wsolver analyze examples/replay.txt examples/analyze.json
