@@ -120,8 +120,8 @@ impl Schedule {
     }
 }
 
-/// Choose a compact training rule. Only predictive runs allocate a third
-/// f32 array alongside observed regrets and average strategy sums.
+/// Choose a rule for compact Hold’em or exact heads-up Omaha. Compact
+/// predictions allocate a third f32 array. Omaha reuses its action prices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
     Standard(Schedule),
@@ -129,7 +129,7 @@ pub enum Method {
 }
 
 impl Method {
-    /// Convert the two-array payload from a layout, sharing plan or trainer
+    /// For compact Hold’em, convert the two-array payload from a layout or trainer
     /// to learned bytes for this rule. Predictors add one f32 per stored cell.
     pub fn learned_bytes(self, two_array_bytes: usize) -> Result<usize, &'static str> {
         if !two_array_bytes.is_multiple_of(size_of::<[f32; 2]>()) {
@@ -156,9 +156,9 @@ impl From<Predictive> for Method {
     }
 }
 
-/// Local predictions for the alternating compact trainer. At round `t`,
+/// Local predictions for full-width training. At round `t`,
 /// normalize positive predictions `P` with uniform fallback, then apply locks.
-/// IP sees OOP's new prediction. For `n = t - 1` completed rounds and local
+/// In alternating play IP sees OOP's new prediction. For `n = t - 1` completed rounds and local
 /// counterfactual regret `r = action value - played node value`, update
 /// three initially zero arrays on the acting seat's pass.
 ///

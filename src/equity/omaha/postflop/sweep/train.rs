@@ -1,6 +1,6 @@
-use super::super::Schedule;
+use super::super::{Method, Schedule};
 use super::{Chips, Prepared, Report, Rows, Sweep, Utility, Value, gap, pool};
-use crate::postflop::update::Regret;
+use crate::postflop::update::{Prediction, Regret};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -15,10 +15,10 @@ const MAX_WORK: u64 = 2_000_000_000;
 
 /// Additional controls for a single solve. Workers come from the prepared layout.
 #[derive(Clone, Copy, Debug)]
-pub struct TrainOptions {
+pub struct TrainOptions<M = Schedule> {
     /// Planned horizon, from 1 to 100,000 complete rounds.
     pub max_iterations: u32,
-    pub schedule: Schedule,
+    pub schedule: M,
     /// Mean unilateral gain as a percentage of starting pot. Check every
     /// 32 rounds and at the end. None measures only at the end.
     pub target_pct: Option<f64>,
@@ -27,6 +27,20 @@ pub struct TrainOptions {
     pub time_limit: Option<Duration>,
     pub max_bytes: usize,
     pub max_work: u64,
+}
+
+impl TrainOptions {
+    /// Select a standard or predictive rule without changing the limits, target or deadline.
+    pub fn with_method(self, method: impl Into<Method>) -> TrainOptions<Method> {
+        TrainOptions {
+            max_iterations: self.max_iterations,
+            schedule: method.into(),
+            target_pct: self.target_pct,
+            time_limit: self.time_limit,
+            max_bytes: self.max_bytes,
+            max_work: self.max_work,
+        }
+    }
 }
 
 impl Default for TrainOptions {
@@ -89,10 +103,22 @@ pub(super) struct Cell {
     sum: f64,
 }
 
-pub(super) type Discount = (Regret<f64>, f64);
+#[derive(Clone, Copy)]
+pub(super) enum Discount {
+    Standard((Regret<f64>, f64)),
+    Predictive(Prediction<f64>),
+}
 
 impl Cell {
-    pub(super) fn update(&mut self, (rule, average): Discount, delta: f64, reach: f64) {
+    pub(super) fn update(&mut self, d: Discount, delta: f64, reach: f64) -> Option<f64> {
+        let (rule, average) = match d {
+            Discount::Standard(factors) => factors,
+            Discount::Predictive(w) => {
+                self.regret = (self.regret * w.observed + delta).max(0.);
+                self.sum = self.sum * w.average + reach;
+                return Some((w.next * self.regret + w.lambda * delta).max(0.));
+            }
+        };
         self.regret = match rule {
             Regret::Clipped(keep) => (self.regret * keep + delta).max(0.),
             Regret::Signed { positive, negative } => {
@@ -101,6 +127,7 @@ impl Cell {
             }
         };
         self.sum = self.sum * average + reach;
+        None
     }
 }
 
@@ -124,7 +151,7 @@ struct Plan<U> {
     utility: U,
     order: Order,
     max_iterations: u32,
-    schedule: Schedule,
+    method: Method,
     target: Option<f64>,
     score: fn(&Prepared<'_>, [Value; 2]) -> Result<f64, &'static str>,
     time_limit: Option<Duration>,
@@ -144,13 +171,13 @@ struct Outcome {
     stopped: Stop,
 }
 
-impl TrainOptions {
+impl<M: Into<Method>> TrainOptions<M> {
     fn plan(self, order: Order) -> Plan<Chips> {
         Plan {
             utility: Chips,
             order,
             max_iterations: self.max_iterations,
-            schedule: self.schedule,
+            method: self.schedule.into(),
             target: self.target_pct,
             score: |game, seats| Ok(gap(game, seats)),
             time_limit: self.time_limit,
@@ -164,7 +191,10 @@ impl TrainOptions {
 impl Prepared<'_> {
     /// Project the full horizon before any training allocations, even when
     /// over budget. A terminal start only pays for a single evaluation.
-    pub fn train_estimate(&self, options: TrainOptions) -> Result<TrainEstimate, String> {
+    pub fn train_estimate(
+        &self,
+        options: TrainOptions<impl Into<Method>>,
+    ) -> Result<TrainEstimate, String> {
         self.training_cost(options.plan(Order::Simultaneous))
     }
 
@@ -210,17 +240,20 @@ impl Prepared<'_> {
     /// buffer, charging for an extra node scan and each refreshed OOP cell.
     pub fn train_alternating_estimate(
         &self,
-        options: TrainOptions,
+        options: TrainOptions<impl Into<Method>>,
     ) -> Result<TrainEstimate, String> {
         self.training_cost(options.plan(Order::Alternating))
     }
 
     /// Both seats regret-match the same frozen profile on rounds t=1..=T.
-    /// Apply [Schedule] once per seat, adding own reach times the frozen
+    /// Apply the selected rule once per seat, adding own reach times the frozen
     /// policy once per visible row. Zero totals use uniform play. The
     /// evaluator's common power-of-two chance scale also scales all regrets.
     /// It cancels in regret matching and leaves rare deals intact.
     /// All updates use f64. The measured gap concerns only this finite game.
+    /// [TrainOptions::with_method] also accepts a [super::super::Predictive]
+    /// rule. It replaces positive regret with the last forecast when selecting
+    /// play. The returned strategy still averages actual pre-update play.
     ///
     /// Hard limits are 512 MiB and two billion work units. The callback
     /// runs synchronously on a private worker after each complete round
@@ -228,7 +261,7 @@ impl Prepared<'_> {
     /// Cancellation returns Ok(None) and discards the run.
     pub fn train(
         &self,
-        options: TrainOptions,
+        options: TrainOptions<impl Into<Method>>,
         cancel: &AtomicBool,
         notify: impl FnMut(Progress) + Send,
     ) -> Result<Option<Solution>, String> {
@@ -242,7 +275,7 @@ impl Prepared<'_> {
     /// while average-profile evaluation can still use both workers.
     pub fn train_alternating(
         &self,
-        options: TrainOptions,
+        options: TrainOptions<impl Into<Method>>,
         cancel: &AtomicBool,
         notify: impl FnMut(Progress) + Send,
     ) -> Result<Option<Solution>, String> {
@@ -252,7 +285,7 @@ impl Prepared<'_> {
     fn train_ordered(
         &self,
         order: Order,
-        options: TrainOptions,
+        options: TrainOptions<impl Into<Method>>,
         cancel: &AtomicBool,
         mut notify: impl FnMut(Progress) + Send,
     ) -> Result<Option<Solution>, String> {
@@ -315,6 +348,7 @@ impl Prepared<'_> {
                 .zip([self.split.cell, strategy.len() - self.split.cell])
             {
                 pass.learning = vec![Cell::default(); len];
+                pass.predictive = matches!(options.method, Method::Predictive(_));
             }
             let mut evaluations = 0;
             let terminal = self.stats().rows == 0;
@@ -329,7 +363,12 @@ impl Prepared<'_> {
                     sweep.freeze(self, &mut strategy, refresh, cancel)?;
                 }
                 if t > 0 {
-                    let discount = Some(options.schedule.coefficients(t, options.max_iterations)?);
+                    let discount = Some(match options.method {
+                        Method::Standard(s) => {
+                            Discount::Standard(s.coefficients(t, options.max_iterations)?)
+                        }
+                        Method::Predictive(p) => Discount::Predictive(p.weights(t)),
+                    });
                     match options.order {
                         Order::Simultaneous => {
                             sweep.run(&strategy, discount)?;
@@ -416,21 +455,21 @@ impl<U: Utility> Sweep<'_, U> {
             } else {
                 start - game.split.cell
             };
-            let src = &self.passes[seat].learning[local..];
+            let pass = &self.passes[seat];
             let n = game.indexes[b.slot].groups.len() * b.width;
-            for (row, cells) in policy[start..][..n]
-                .chunks_exact_mut(b.width)
-                .zip(src.chunks_exact(b.width))
-            {
+            for (i, row) in policy[start..][..n].chunks_exact_mut(b.width).enumerate() {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Cancelled.");
                 }
                 let mut sum = 0.;
-                for (p, c) in row.iter_mut().zip(cells) {
+                let first = local + i * b.width;
+                for (a, p) in row.iter_mut().enumerate() {
                     *p = if matches!(profile, Profile::Average) {
-                        c.sum
+                        pass.learning[first + a].sum
+                    } else if pass.predictive {
+                        pass.forecast(first + a)
                     } else {
-                        c.regret.max(0.)
+                        pass.learning[first + a].regret.max(0.)
                     };
                     sum += *p;
                 }
