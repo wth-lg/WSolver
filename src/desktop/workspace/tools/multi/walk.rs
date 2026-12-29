@@ -1,6 +1,7 @@
 mod decision;
 mod deck;
 mod hands;
+mod practice;
 mod table;
 
 use super::*;
@@ -46,6 +47,7 @@ struct Step {
 }
 
 pub(super) struct Walk {
+    quiz: Option<practice::Quiz>,
     hand: Option<hands::Picker>,
     history: Vec<Step>,
     result: Arc<Solution>,
@@ -65,6 +67,7 @@ impl Walk {
             label: "Start of hand".into(),
         };
         let mut w = Self {
+            quiz: None,
             hand: None,
             history: vec![step],
             result: result.clone(),
@@ -81,6 +84,7 @@ impl Walk {
     fn refresh(&mut self, ui: &Ui) {
         self.read = None;
         self.hand = None;
+        self.quiz = None;
         self.card.clear();
         self.error = None;
         let p = self.history.last().unwrap();
@@ -144,7 +148,22 @@ impl Walk {
         }
         let next = match &self.read {
             Some(Reading::Act(a)) => {
-                if let Some(pick) = &mut self.hand {
+                if let Some(q) = &mut self.quiz {
+                    match q.show(ui, r, node, a) {
+                        practice::View::Range => {
+                            self.quiz = None;
+                            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Try a hand")));
+                            ui.ctx().request_discard("Return to the range");
+                        }
+                        practice::View::Inspect(index) => {
+                            self.quiz = None;
+                            self.hand = Some(hands::Picker::at(index));
+                            ui.ctx().request_discard("Review all hand values");
+                        }
+                        practice::View::Stay => {}
+                    }
+                    None
+                } else if let Some(pick) = &mut self.hand {
                     if pick.show(ui, r, node, a) {
                         self.hand = None;
                         ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("See hands")));
@@ -152,6 +171,18 @@ impl Walk {
                     }
                     None
                 } else {
+                    if a.decision.rates.is_some()
+                        && node.choices().len() > 1
+                        && button(
+                            ui,
+                            rect(r.right() - 265., r.top(), 127., 35.),
+                            "Try a hand",
+                            Some(MINT),
+                        )
+                    {
+                        self.quiz = practice::Quiz::draw(a);
+                        ui.ctx().request_discard("Practice at this decision");
+                    }
                     if !a.decision.hands.is_empty()
                         && button(
                             ui,

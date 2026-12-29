@@ -14,6 +14,12 @@ fn matches(h: &Hand, code: &str) -> bool {
 }
 
 impl Picker {
+    pub fn at(index: usize) -> Self {
+        Self {
+            index,
+            ..Self::default()
+        }
+    }
     pub fn show(&mut self, ui: &mut Ui, r: Rect, node: Node<'_>, a: &Analysis) -> bool {
         let d = &a.decision;
         let count = d.hands.len();
