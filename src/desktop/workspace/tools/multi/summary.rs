@@ -16,10 +16,12 @@ fn goal(value: f64) -> String {
     }
 }
 
-pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
+pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>, lesson: Option<&str>) {
     let x = r.left();
     let y = r.top();
-    let (title, note) = if s
+    let (title, note) = if let Some(note) = lesson {
+        ("Starting weights", note)
+    } else if s
         .ranges
         .iter()
         .all(|v| v.trim().eq_ignore_ascii_case("all"))

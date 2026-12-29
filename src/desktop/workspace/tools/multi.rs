@@ -2,6 +2,7 @@ mod editor;
 mod job;
 mod library;
 mod matrix;
+mod overview;
 mod predict;
 mod summary;
 mod walk;
@@ -27,6 +28,7 @@ pub(super) struct Workspace {
     example: Option<usize>,
     editor: Option<editor::Editor>,
     draft: Study,
+    overview: overview::Ranges,
     job: Option<Job<Solution>>,
     result: Option<Arc<Solution>>,
     walk: Option<walk::Walk>,
@@ -47,12 +49,14 @@ fn example(i: usize) -> Study {
 
 impl Default for Workspace {
     fn default() -> Self {
+        let draft = example(0);
         Self {
             challenge: Default::default(),
             shelf: None,
             example: Some(0),
             editor: None,
-            draft: example(0),
+            overview: overview::Ranges::new(&draft),
+            draft,
             job: None,
             result: None,
             walk: None,
@@ -102,6 +106,7 @@ impl Workspace {
             if let Some(done) = ed.show(ui, body, gap) {
                 if let editor::Finish::Use(study) = done {
                     self.draft = *study;
+                    self.overview = overview::Ranges::new(&self.draft);
                     self.example = None;
                     self.challenge = Default::default();
                     self.error = None;
@@ -139,7 +144,13 @@ impl Workspace {
                 self.challenge.ask(ui, r);
                 summary::limits(ui, r, &self.draft, self.error.as_deref());
             } else {
-                summary::intro(ui, r, &self.draft, self.error.as_deref());
+                summary::intro(
+                    ui,
+                    r,
+                    &self.draft,
+                    self.error.as_deref(),
+                    self.overview.lesson.as_deref(),
+                );
             }
             if button(
                 ui,
@@ -188,6 +199,7 @@ impl Workspace {
                 if pick.clicked() && self.example != Some(i) {
                     self.example = Some(i);
                     self.draft = example(i);
+                    self.overview = overview::Ranges::new(&self.draft);
                     self.challenge = Default::default();
                     self.error = None;
                     self.result = None;
@@ -232,22 +244,19 @@ impl Workspace {
             let y = row.center().y;
             heading(ui, pos2(x, y - 11.), &seat, 15., TEXT);
             right(ui, pos2(r.right(), y - 11.), &stack, 15., TEXT);
-            let name = if study.ranges[i].trim().eq_ignore_ascii_case("all") {
-                let n = 52 - board.len();
-                format!("All hands   ·   {} combinations", n * (n - 1) / 2)
-            } else {
-                study.ranges[i]
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
-            crate::desktop::deal::fit(ui, rect(x, y + 1., row.width(), 21.), &name, 14., MUTED);
+            if self
+                .overview
+                .line(ui, row, i, self.result.is_none() && self.job.is_none())
+            {
+                self.editor = Some(editor::Editor::range(study, i));
+                ui.ctx().request_discard("Read the full seat range");
+            }
             if i > 0 {
                 ui.painter()
                     .hline(row.x_range(), row.top(), Stroke::new(1., LINE));
             }
             readout(ui, row, ("seat", i), || {
-                format!("{seat}, {stack}. Range {name}")
+                format!("{seat}, {stack}. Range {}", self.overview.rows[i])
             });
         }
     }

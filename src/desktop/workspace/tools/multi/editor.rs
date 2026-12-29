@@ -39,6 +39,12 @@ pub(super) enum Finish {
     Use(Box<Study>),
 }
 
+pub(super) fn support(text: &str, board: &[chop_solver::cards::Card]) -> Option<(usize, f64)> {
+    let weights = wsolver::three::physical::range::read(text).ok()?;
+    let stats = board::Stats::new(&weights, board);
+    Some((stats.live, stats.mass))
+}
+
 impl Editor {
     pub fn new(study: &Study) -> Self {
         Self {
@@ -52,6 +58,12 @@ impl Editor {
             preview: None,
             error: None,
         }
+    }
+
+    pub(super) fn range(study: &Study, seat: usize) -> Self {
+        let mut edit = Self::new(study);
+        edit.sheet = Some(text::Sheet::new(study, seat));
+        edit
     }
 
     fn clear(&mut self) {

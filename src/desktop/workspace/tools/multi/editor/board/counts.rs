@@ -5,6 +5,7 @@ use wsolver::three::physical::range::{Weights, read};
 pub struct Stats {
     pub total: usize,
     pub live: usize,
+    pub mass: f64,
     blocked: [usize; 52],
 }
 
@@ -13,6 +14,7 @@ impl Stats {
         let mut row = Self {
             total: 0,
             live: 0,
+            mass: 0.,
             blocked: [0; 52],
         };
         for (i, &w) in hands.iter().enumerate() {
@@ -23,6 +25,7 @@ impl Stats {
             let pair = combo_cards(i);
             if pair.iter().all(|c| !cards.contains(c)) {
                 row.live += 1;
+                row.mass += f64::from(w);
                 for c in pair {
                     row.blocked[c as usize] += 1;
                 }
