@@ -1,4 +1,6 @@
 //! Saving is explicit. Opening produces an editable draft, never a solve.
+mod manage;
+
 use super::{
     cards,
     draft::Draft,
@@ -8,13 +10,22 @@ use super::{
 use crate::desktop::{fields, paint::*};
 use eframe::egui::*;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Page {
+    List,
+    Open(usize),
+    Manage(usize),
+    Remove(usize),
+}
+
 pub(super) struct Browser {
     book: Option<Book>,
     name: String,
     tag: String,
     focus: bool,
     message: Option<(String, Color32)>,
-    preview: Option<usize>,
+    page: Page,
+    rename: manage::Rename,
 }
 
 pub(super) enum Action {
@@ -72,7 +83,8 @@ impl Browser {
             tag: String::new(),
             focus: true,
             message: None,
-            preview: None,
+            page: Page::List,
+            rename: manage::Rename::default(),
         };
         browser.reload();
         browser
@@ -86,29 +98,30 @@ impl Browser {
     }
 
     pub fn show(&mut self, ctx: &Context, draft: &Draft) -> Action {
-        let before = self.preview;
+        let before = self.page;
         let modal = Modal::new(Id::unique("Omaha setup library"))
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(185))
             .show(ctx, |ui| match before {
-                Some(i) => self.confirm(ui, i),
-                None => self.list(ui, draft),
+                Page::Open(i) => self.confirm(ui, i),
+                Page::Manage(i) | Page::Remove(i) => self.manage(ui, i),
+                Page::List => self.list(ui, draft),
             });
-        let action = if modal.should_close() {
-            if before.is_some() {
-                self.preview = None;
-                Action::Stay
-            } else {
-                Action::Close
-            }
+        let action = if modal.should_close() && self.page == before {
+            self.page = match before {
+                Page::Remove(i) => Page::Manage(i),
+                Page::List => return Action::Close,
+                _ => Page::List,
+            };
+            Action::Stay
         } else {
             modal.inner.unwrap_or_else(|err| {
-                self.preview = None;
+                self.page = Page::List;
                 self.message = Some((err, CORAL));
                 Action::Stay
             })
         };
-        if before != self.preview || !matches!(action, Action::Stay) {
+        if before != self.page || !matches!(action, Action::Stay) {
             ctx.request_discard("Change the Omaha setup dialog");
         }
         action
@@ -228,7 +241,7 @@ impl Browser {
                     board(&item, p + vec2(13., 18.), entry, 27.);
                     text(
                         &mut item,
-                        rect(p.x + 193., p.y + 8., 365., 27.),
+                        rect(p.x + 193., p.y + 8., 313., 27.),
                         &entry.name,
                         17.,
                         TEXT,
@@ -240,19 +253,28 @@ impl Browser {
                     );
                     text(
                         &mut item,
-                        rect(p.x + 193., p.y + 37., 365., 26.),
+                        rect(p.x + 193., p.y + 37., 313., 26.),
                         detail.trim_end_matches([' ', '·']),
                         14.,
                         MUTED,
                     );
-                    if button(
-                        &item,
-                        rect(row.right() - 113., p.y + 19., 99., 36.),
-                        "Open",
-                        None,
-                    ) && !repeating(&item)
-                    {
-                        self.preview = Some(i);
+                    for (action, page, offset) in [
+                        ("Manage", Page::Manage(i), 187.),
+                        ("Open", Page::Open(i), 96.),
+                    ] {
+                        let region = rect(row.right() - offset, p.y + 19., 83., 36.);
+                        let clicked = button(&item, region, action, None);
+                        item.ctx()
+                            .accesskit_node_builder(item.make_persistent_id(action), |node| {
+                                node.set_description(entry.name.clone())
+                            });
+                        if clicked && !repeating(&item) {
+                            self.message = None;
+                            if let Page::Manage(_) = page {
+                                self.rename = manage::Rename::from(entry);
+                            }
+                            self.page = page;
+                        }
                     }
                 }
             });
