@@ -2,6 +2,34 @@ use super::{results::number, solve::Run, *};
 use wsolver::Stop;
 
 impl Lab {
+    pub(super) fn load_pair(&mut self) {
+        self.first_row = None;
+        if !self.trace.all.is_empty() {
+            self.trace.runs = self.methods.0.map(|m| {
+                self.trace
+                    .all
+                    .iter()
+                    .find(|(saved, _)| *saved == m)
+                    .expect("the comparison contains every method")
+                    .1
+                    .clone()
+            });
+        }
+    }
+
+    fn pick_row(&mut self, ui: &Ui, i: usize) {
+        match self.first_row.take() {
+            None => self.first_row = Some(i),
+            Some(first) if first != i => {
+                self.methods.0 = [first, i].map(|index| self.trace.all[index].0);
+                self.load_pair();
+                self.all_methods = false;
+            }
+            _ => {}
+        }
+        ui.ctx().request_discard("Pick a comparison row");
+    }
+
     pub(super) fn method_toggle(&mut self, ui: &mut Ui, r: Rect) -> bool {
         if self.job.is_some() {
             return false;
@@ -17,6 +45,7 @@ impl Lab {
             name,
             Some(BLUE),
         ) {
+            self.first_row = None;
             self.all_methods = !self.all_methods;
             self.error = None;
             ui.ctx().request_discard("Switch comparison view");
@@ -25,7 +54,7 @@ impl Lab {
         false
     }
 
-    pub(super) fn overview(&self, ui: &mut Ui, r: Rect) {
+    pub(super) fn overview(&mut self, ui: &mut Ui, r: Rect) {
         let p = r.min;
         heading(ui, p + vec2(0., 12.), "All methods", 21., TEXT);
         if let Some(error) = &self.error {
@@ -46,7 +75,28 @@ impl Lab {
             format!("{met} of 9 met target")
         };
         right(ui, r.right_top() + vec2(0., 13.), &progress, 14., MUTED);
-        let hint = if all.is_empty() {
+        let ready = self.job.is_none() && !all.is_empty();
+        if ready
+            && !self.details
+            && !ui.ctx().text_edit_focused()
+            && !Popup::is_any_open(ui.ctx())
+            && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::I))
+        {
+            let row = method_name(all[self.first_row.unwrap_or(0)].0);
+            let id = ui.make_persistent_id(("method row", row));
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let pair_hint;
+        let hint = if let Some(i) = self.first_row {
+            let first = method_name(all[i].0);
+            pair_hint = format!(
+                "{first} selected. Choose another row to compare, or select {first} again to clear."
+            );
+            &pair_hint
+        } else if ready {
+            "Choose two rows to inspect their results. The chart uses the runs you see here."
+        } else if all.is_empty() {
             "Choose the first two on the left. Run all 9 starts each method separately."
         } else {
             "Check the target first. Lower gaps leave less room to improve."
@@ -72,6 +122,7 @@ impl Lab {
             true,
         );
         let waiting = Run::default();
+        let mut pick = None;
         for (i, m) in self.methods.lineup().into_iter().enumerate() {
             let (name, run) = match all.get(i) {
                 Some((m, run)) => (method_name(*m), run),
@@ -82,6 +133,35 @@ impl Lab {
                 ui.painter().rect_filled(tile, 6, WELL);
             }
             let (status, color) = methods::status(run);
+            if ready {
+                let selected = self.first_row == Some(i);
+                let hit =
+                    hit(ui, tile, ("method row", name)).on_hover_cursor(CursorIcon::PointingHand);
+                hit.widget_info(|| {
+                    WidgetInfo::selected(
+                        Role::Button,
+                        hit.enabled(),
+                        selected,
+                        format!("Pick {name}"),
+                    )
+                });
+                if selected || hit.hovered() || hit.has_focus() {
+                    ui.painter().rect_filled(
+                        tile,
+                        6,
+                        WELL.lerp_to_gamma(
+                            if selected { MINT } else { BLUE },
+                            if selected { 0.22 } else { 0.11 },
+                        ),
+                    );
+                }
+                if selected || hit.has_focus() {
+                    outline(ui, tile, 6, if hit.has_focus() { TEXT } else { MINT });
+                }
+                if hit.clicked() {
+                    pick = Some(i);
+                }
+            }
             let status = match &run.finished {
                 Some((_, Ok(o))) => match o.stop {
                     Stop::Iterations => "Round cap",
@@ -138,6 +218,10 @@ impl Lab {
                 )
             });
         }
+        if let Some(i) = pick {
+            self.pick_row(ui, i);
+            return;
+        }
         let foot = p.y + 98. + 9. * stride;
         label(
             ui,
@@ -150,9 +234,9 @@ impl Lab {
             .iter()
             .any(|(_, r)| matches!(r.finished, Some((_, Err(_)))))
         {
-            "Hover over a failed row for details. Check the memory and time limits on the left."
+            "Hover for details or press I, use the arrow keys and pick two rows with Enter."
         } else if done == 9 {
-            "Choose Two methods to see the first pair’s chart. Times include setup and can vary."
+            "Press I to focus   ·   Arrow keys to move   ·   Enter to pick   ·   Times include setup"
         } else {
             "Wall time includes setup. Memory is an estimate for one run at a time."
         };
