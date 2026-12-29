@@ -11,6 +11,13 @@ frequency to numerical precision. Only 262 met the requested gap.
 [Inspect the misses](opening-rate.md#which-method-finished-first) and
 [repeat the comparison](compare-cfr.md#compare-methods-at-one-rate).
 
+[Standard and Mirror](opening-mirror.md#what-changes-inside-the-solver)
+use different updates for the opening decision. On twelve new river
+boards, Mirror met the target in 94 of 120 method and board combinations.
+Standard met it in 16. On the suited flop every method met the target
+with either update, and the median time ratio favored Standard.
+[Inspect the 168 comparisons](opening-mirror.csv), including misses.
+
 Take [queens facing a pot-sized bet](README.md#why-queens-sometimes-call). If two runs
 disagree on how often to call, compare the values of calling and folding. Near a tie,
 a big change in frequency can cost very little. For a raise where even the

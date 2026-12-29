@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.57.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.56 or earlier,
+This guide covers **0.58.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.57 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -46,6 +46,11 @@ Choose **What if? → Overall rate → Solve overall rate → Which hands?**.
 Kings bet about twice as often as threes. When you have your own solved
 spot, search for `bet half`. [See where the 50% comes from](docs/opening-rate.md)
 and what the opponent can still gain.
+
+**Would you bet more kings?** In **Which hands?**, choose **Why mix?**.
+See what you give up by bluffing less. **Choose hands** lets you try
+your own trade. To [compare two solves](docs/opening-mirror.md), go
+back to the rate and choose **Solve Mirror → Compare runs**.
 
 **Will a bluff make them call more?** Press **Command-K**, type
 `holdem locks`, press **Return** and open **Bluff with ace-high**.
@@ -356,7 +361,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.57.0, build 61).
+The script builds and verifies `target/WSolver.app` (0.58.0, build 62).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

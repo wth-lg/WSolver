@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.56 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.57 elsewhere and use the original app to
+resume 0.57 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.58 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2809,6 +2809,25 @@ The experiment starts at the first decision even when you open it from
 a reply. Start without hand locks. Existing pins stay in the editor and
 sit out this experiment. A Native Study uses Compact Stock for this run.
 The result stays in the comparison and leaves the original Study in place.
+
+### Compare two opening solves
+
+Choose **Solve Mirror** after a Standard result or **Solve Standard**
+after Mirror. Both players learn again. The update changes only at
+the opening. **Compare runs** uses both players’ best replies to
+estimate a range for the opening player’s value. Choose
+**Inspect Standard** or **Inspect Mirror** to study that result.
+Changing the requested move or percentage starts a new comparison.
+
+To price one change against the replies already measured, choose
+**Which hands? → Why mix?**. Start with one bet per 100 deals. Trading
+that bet from threes to kings on the river barely moves the total value.
+Use **Choose hands** for a different pair or size. Each search supports
+ranks, classes and exact cards. Click the holding or press Return for
+the first match, then **Use these hands**. Escape cancels your selection.
+
+[Follow the worked example](opening-mirror.md) and
+[compare time to the same target](opening-mirror.md#when-is-mirror-worth-trying).
 
 ### Remove the bluffs
 
