@@ -143,35 +143,7 @@ fn panel(name: &str) -> Result<objc2::rc::Retained<objc2_app_kit::NSSavePanel>, 
 
 #[cfg(target_os = "macos")]
 fn choose(ctx: &Context, name: &str) -> Result<Job<Destination>, String> {
-    Ok(present(ctx, panel(name)?))
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn present(
-    ctx: &Context,
-    picker: objc2::rc::Retained<objc2_app_kit::NSSavePanel>,
-) -> Job<Destination> {
-    use objc2_app_kit::{NSModalResponseCancel, NSModalResponseOK};
-    let source = picker.clone();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let ctx = ctx.clone();
-    picker.beginWithCompletionHandler(&block2::RcBlock::new(move |reply| {
-        let result = if reply == NSModalResponseCancel {
-            Ok(None)
-        } else if reply == NSModalResponseOK {
-            source
-                .URL()
-                .filter(|url| url.isFileURL())
-                .and_then(|url| url.to_file_path())
-                .map(Some)
-                .ok_or_else(|| "Choose a local file on this Mac.".into())
-        } else {
-            Err("The Mac file panel could not open. Try again.".into())
-        };
-        let _ = tx.send(result);
-        ctx.request_repaint();
-    }));
-    Job(rx)
+    Ok(crate::desktop::jobs::picker::present(ctx, panel(name)?))
 }
 
 #[cfg(not(target_os = "macos"))]
