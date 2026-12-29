@@ -12,26 +12,9 @@ use wsolver::{
         Trainer, Trial,
         frequency::Update,
         sharing::Mode,
-        update::{
-            Method,
-            Predictive::{Half, PcfrPlus, PdcfrPlus},
-            Schedule,
-            wop::FIRST_AVERAGE,
-        },
+        update::{METHODS, wop::FIRST_AVERAGE},
     },
 };
-
-const METHODS: &[(Method, &str, &str)] = &[
-    (Method::Standard(Schedule::Stock), "Stock", "stock"),
-    (Method::Standard(Schedule::Hs15), "HS-15", "hs-15"),
-    (Method::Standard(Schedule::Hs30), "HS-30", "hs-30"),
-    (Method::Standard(Schedule::CfrPlus), "CFR+", "cfr-plus"),
-    (Method::Standard(Schedule::DcfrPlus), "DCFR+", "dcfr-plus"),
-    (Method::Standard(Schedule::Dcfr), "DCFR", "dcfr"),
-    (Method::Predictive(PcfrPlus), "PCFR+", "pcfr-plus"),
-    (Method::Predictive(PdcfrPlus), "PDCFR+", "pdcfr-plus"),
-    (Method::Predictive(Half), "Half", "half"),
-];
 
 pub(super) fn keys() -> String {
     METHODS

@@ -6,6 +6,7 @@ mod game;
 mod layout;
 mod orders;
 mod profile;
+pub mod study;
 mod sweep;
 pub use profile::{Decision, Hand, Info, Profile};
 pub use sweep::prices::{Analysis, Prices};
