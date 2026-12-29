@@ -3,8 +3,10 @@
 //! the start, including before IP reaches the decision.
 
 mod subsets;
+mod summary;
 mod trials;
 mod values;
+pub use summary::SizeChoice;
 pub use trials::{Measurement, Options, Report, Row};
 pub use values::{Interval, Verdict};
 
