@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.44.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.43 or earlier,
+This guide covers **0.45.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.44 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -147,6 +147,13 @@ diamonds and green clubs this session.
 
 ## After three folds
 
+In **Tools → Table → [Defend BB](docs/local-tools.md#defend-the-big-blind)**,
+three players fold, the button opens to 2.5 big blinds and the small
+blind folds. Choose **Try a hand** to practice the last decision. Press
+**1** to fold or **2** to call. Compare both prices after you choose.
+Press **S** to see other suits of the same hand. This six-seat exercise
+allows one raise and runs out the board after a call.
+
 Open **Tools → Table → [Button & blinds](docs/button-and-blinds.md)**.
 Choose **Big blind → Train all three seats**. You have ace-king facing
 a 2.5 bb open. You already posted 1 bb. Choose
@@ -265,7 +272,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.44.0, build 48).
+The script builds and verifies `target/WSolver.app` (0.45.0, build 49).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

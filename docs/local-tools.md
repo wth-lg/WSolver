@@ -2525,8 +2525,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.43 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.44 elsewhere and use the original app to
+resume 0.44 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.45 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -3467,6 +3467,76 @@ assurance about one rare decision.
 Check the stop reason below the seats. The chip run met its mean gain
 target in 32 rounds. The prize run stopped at its 64-round limit with
 mean gain of 0.00157 prize units, above the 0.001 target.
+
+## Defend the big blind
+
+You have already posted 1 big blind (bb). Three players fold. The button
+opens to **2.5 bb** and the small blind folds. You have 99 bb behind.
+Should you pay another **1.5 bb** to see the board?
+
+1. Choose **Tools → Table → Defend BB**. Or press **Command K**, type
+   `defend bb` and choose **Defend the big blind**. Check the price first.
+   The pot holds **4 bb**. A call makes it **5.5 bb**. You need to get back
+   1.5 ÷ 5.5, or **27.3%** of the final pot on average, including your
+   share of any ties. Folding gives up your posted blind.
+2. Choose **Try a hand**. Wait for the six players to train locally.
+   Only your two cards appear. Press **1** for **Fold** or **2** for
+   **Call 1.5 bb**. The estimates appear after you choose.
+3. Read **Net bb** from before the blinds. Fold is −1.000. For example, if calling is
+   −0.700, both actions lose chips but calling saves 0.300 bb on average.
+   A positive **Call minus fold** favors the call in this sample.
+   **Trained mix** shows how often the player took each action in the
+   averaged strategy. This is different from the chance to win the pot.
+4. Check **Paired SE**. The solver tried both moves on the same fresh
+   deals. The standard error estimates how much the difference can move
+   from sampling those deals. It leaves out training error. **Too close
+   to call** means that the difference is within two standard errors of
+   zero. This rule is a reminder about noise. There is no score.
+5. Choose **Compare suits** or press **S**. Browse with **Up** and
+   **Down**. **Dealt** marks your original hand. There are six ways to
+   hold a pair, four to hold a suited hand and twelve to hold an offsuit
+   hand. Each combination learned from its own deals. A suit with a
+   higher estimate here has no special advantage in a new game.
+   **Esc** returns to your answer. Press **N** for **Next hand**.
+
+**Check a fixed example.** Choose **Back to lesson → Return to chart**,
+or **Measure hands** from the opening screen. Select **AA**. At the
+original settings, calling earns an estimated **3.104 bb** more than
+folding across all six pairs of aces. The paired standard error is
+**0.087 bb**. Choose **Next** to see A♦ A♣. The estimate for that pair is
+**+3.191 bb** with a larger standard error of **0.199 bb**. Choose
+**Try a hand** here for a fresh question drawn across the eligible hands.
+**Back to chart** brings back your exact aces. **Back to Table** returns
+to your other game, even if you left edits in **Wide ranges**.
+
+### Which hands can I practice?
+
+A hand gets more weight if the other five players are more likely to
+take this line when you hold those cards. Holding an ace leaves
+one fewer ace for the player on the button. Each draw uses the same measured chart, so a
+hand can repeat.
+
+The default run trains on **491,520** deals and measures **1,048,576**
+other deals. All **1,326** starting hands qualify here. Change **Fresh
+tries** to `262144` and choose **Measure**. Just 18 hands now qualify,
+about **1.65%** of the measured line. Restore `1048576` and measure
+again for the original chart. The seed stays fixed.
+
+A practice hand needs positive training reach, at least 30 training
+deals where the opponents could reach this point and at least 30
+effective fresh deals on this line. If a few deals carry most of the
+weight, the effective count falls. An untrained fallback anywhere in
+the comparison also excludes the hand. **Needs more samples** hides
+unsupported estimates in the suit comparison. When no hands qualify,
+the chart remains available and practice closes.
+
+**Scope.** All six players start with 100 bb and can hold any two cards.
+One big blind is two chips. There are no antes, limps, re-raises or rake.
+The only open is to 2.5 bb. A call here ends betting and deals the
+entire board. A move that works in this exercise can cost money if a
+player can bet again. These are [estimates for one trained
+profile](cfr-research.md#dealing-six-full-ranges). To play another
+street, try [Button & blinds](button-and-blinds.md).
 
 ## Train wide preflop ranges
 
