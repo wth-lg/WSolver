@@ -250,6 +250,7 @@ impl Solved {
         cancel: &AtomicBool,
     ) -> Result<Response<'_>, String> {
         check(cancel)?;
+        self.require_free_frequency()?;
         if self.tree().decisions().get(index).is_none() {
             return Err("unknown decision index".into());
         }

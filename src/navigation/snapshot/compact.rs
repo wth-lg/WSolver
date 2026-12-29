@@ -39,6 +39,7 @@ impl Solved {
     /// Keep the spot, schedule and requested sharing for [Tree::restore_compact].
     /// Like [Self::snapshot], this is a bounded local format for trusted data.
     pub fn compact_snapshot(&self) -> Result<Vec<u8>, String> {
+        self.require_free_frequency()?;
         let Method::Compact(info) = self.method() else {
             return Err("Use snapshot() for native solutions.".into());
         };
@@ -121,6 +122,7 @@ impl Tree {
             tree: self,
             solution,
             method: Method::Compact(info),
+            opening: None,
         })
     }
 }

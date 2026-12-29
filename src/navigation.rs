@@ -245,6 +245,7 @@ impl Tree {
             estimate,
             solution,
             method: Method::Native,
+            opening: None,
         })
     }
 
@@ -271,6 +272,15 @@ impl Tree {
 
 const TOO_WIDE: &str = "street exceeds 64 decisions, reduce bet sizes or the raise cap";
 
+/// One constrained starting action. All shares are fractions over legal deals.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpeningRate {
+    /// Column in decision zero of the returned tree.
+    pub column: usize,
+    pub target: f64,
+    pub achieved: f64,
+}
+
 /// A completed solve with exactly one report per decision.
 #[derive(Debug)]
 pub struct Solved {
@@ -278,9 +288,24 @@ pub struct Solved {
     estimate: Estimate,
     solution: Solution,
     method: Method,
+    opening: Option<OpeningRate>,
 }
 
 impl Solved {
+    /// An overall frequency is separate from the input spot's hand locks.
+    /// When present, the reported gap and gains allow only deviations that
+    /// preserve this rate. The original spot alone cannot reproduce this study.
+    pub fn opening_rate(&self) -> Option<OpeningRate> {
+        self.opening
+    }
+
+    pub(crate) fn require_free_frequency(&self) -> Result<(), &'static str> {
+        if self.opening.is_some() {
+            return Err("This tool can't preserve an opening frequency target.");
+        }
+        Ok(())
+    }
+
     pub fn tree(&self) -> &Tree {
         &self.tree
     }
