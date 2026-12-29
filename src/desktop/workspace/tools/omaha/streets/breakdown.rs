@@ -1,6 +1,7 @@
 mod filters;
 mod groups;
 mod hand;
+mod picker;
 use groups::{Kind, Tab};
 mod table;
 
@@ -65,7 +66,9 @@ pub(super) struct Mix {
     action: usize,
     chosen: Option<Kind>,
     tab: Tab,
-    filters: filters::Filters,
+    filters: filters::Selection,
+    undo: Vec<filters::Selection>,
+    picker: Option<Vec<Card>>,
     hand: Option<usize>,
 }
 
@@ -92,6 +95,8 @@ impl Mix {
             chosen: None,
             tab: Tab::Made,
             filters: Default::default(),
+            undo: Vec::new(),
+            picker: None,
             hand: None,
         }))
     }
@@ -113,7 +118,7 @@ impl Mix {
             rect(top.right() - 172., y + 5., 154., 40.),
             "Back to explorer",
             None,
-        ) || shortcut(ui, Key::Escape)
+        ) || (!book.as_ref().is_ok_and(|v| v.picker.is_some()) && shortcut(ui, Key::Escape))
         {
             return false;
         }
@@ -157,6 +162,10 @@ impl Mix {
         let left = area.with_max_x(right.left() - gap);
         panel(ui, left);
         panel(ui, right);
+        if mix.picker.is_some() {
+            mix.choose(ui, left.shrink(16.), right.shrink(18.));
+            return true;
+        }
         if let Some(source) = mix.table(ui, left.shrink(16.), right.shrink(18.)) {
             *selected = source;
             return false;

@@ -29,7 +29,19 @@ impl Kind {
 
 impl Mix {
     pub(super) fn tabs(&mut self, ui: &Ui, r: Rect) {
-        let width = ((r.width() + 6.) / 4.).min(149.);
+        let width = ((r.width() + 6.) / 5.).min(149.);
+        let open = button_response(
+            ui,
+            rect(r.right() - width + 6., r.top(), width - 6., 34.),
+            "Select cards",
+            None,
+        );
+        open.widget_info(|| WidgetInfo::labeled(Role::Button, open.enabled(), "Select cards"));
+        if open.clicked() || shortcut(ui, Key::C) {
+            self.picker = Some(self.filters.cards().to_vec());
+            ui.ctx().request_discard("Choose exact cards");
+        }
+        open.on_hover_text("C · Keep hands that contain specific cards.");
         for (i, (tab, title)) in [
             (Tab::Made, "Made hands"),
             (Tab::Blockers, "Blockers"),
