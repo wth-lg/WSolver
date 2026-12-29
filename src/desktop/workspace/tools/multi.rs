@@ -1,4 +1,5 @@
 mod editor;
+mod impact;
 mod job;
 mod library;
 mod matrix;
@@ -32,6 +33,8 @@ pub(super) struct Workspace {
     overview: overview::Ranges,
     job: Option<Job<job::Solved>>,
     result: Option<job::Solved>,
+    before: Option<impact::Before>,
+    compare: bool,
     walk: Option<walk::Walk>,
     error: Option<String>,
 }
@@ -60,6 +63,8 @@ impl Default for Workspace {
             draft,
             job: None,
             result: None,
+            before: None,
+            compare: false,
             walk: None,
             error: None,
         }
@@ -117,6 +122,10 @@ impl Workspace {
         if let Some(ed) = &mut self.editor {
             if let Some(done) = ed.show(ui, body, gap) {
                 if let editor::Finish::Use(study) = done {
+                    self.before = self.result.as_ref().and_then(|report| {
+                        impact::Before::capture(&self.draft, &study, &report.solution)
+                    });
+                    self.compare = false;
                     self.walk = None;
                     self.result = None;
                     self.draft = *study;
@@ -145,7 +154,11 @@ impl Workspace {
         let r = right.shrink(23.);
         if let Some(report) = &self.result {
             let solution = &report.solution;
-            if self.challenge.showing() {
+            if self.compare
+                && let Some(before) = &self.before
+            {
+                before.show(ui, r, solution, &self.draft);
+            } else if self.challenge.showing() {
                 if let Some(index) = self.challenge.review(ui, r, solution) {
                     self.walk = Some(walk::Walk::new(
                         ui,
@@ -197,8 +210,18 @@ impl Workspace {
             ui.ctx().request_discard("Edit three-way settings");
         }
         if self.result.is_some() {
-            self.challenge
-                .toggle(ui, rect(r.right() - 103., y, 103., 30.));
+            let toggle = rect(r.right() - 103., y, 103., 30.);
+            if self.before.is_some() {
+                let title = if self.compare { "Summary" } else { "Compare" };
+                if button(ui, toggle, title, Some(BLUE)) {
+                    self.compare = !self.compare;
+                    let focus = if self.compare { "Summary" } else { "Compare" };
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
+                    ui.ctx().request_discard("Compare two solves");
+                }
+            } else {
+                self.challenge.toggle(ui, toggle);
+            }
         }
         let w = (r.width() - 18.) / 4.;
         for (i, name) in ["Flop", "Turn", "River", "All hands"]
@@ -223,6 +246,8 @@ impl Workspace {
                     self.challenge = Default::default();
                     self.error = None;
                     self.result = None;
+                    self.before = None;
+                    self.compare = false;
                     ui.ctx().request_discard("Change the example");
                 }
             });
@@ -300,6 +325,7 @@ impl Workspace {
         } else if self.result.is_some() {
             if button(ui, run, "Back to setup", None) {
                 self.result = None;
+                self.compare = false;
                 self.challenge = Default::default();
                 ui.ctx().request_discard("Back to setup");
             }
