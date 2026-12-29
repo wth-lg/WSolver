@@ -1,3 +1,4 @@
+mod mix;
 mod reply;
 use super::{
     super::report::pct,
@@ -28,6 +29,7 @@ pub(super) struct Sheet {
     names: Vec<String>,
     prizes: bool,
     selected: Option<usize>,
+    editor: Option<mix::Editor>,
     job: Option<Job<Solved>>,
     result: Option<Solved>,
     error: Option<String>,
@@ -78,20 +80,23 @@ impl Sheet {
                 .collect(),
             prizes: M::PRIZES,
             selected: None,
+            editor: None,
             job: None,
             result: None,
             error: None,
         }
     }
 
-    fn choose(&mut self, ui: &Ui, source: &Spot, index: usize) {
-        self.selected = Some(index);
+    fn solve(&mut self, ui: &Ui, source: &Spot, weights: &[f64]) {
+        for ((_, p), &w) in self.target.strategy.iter_mut().zip(weights) {
+            *p = w;
+        }
+        self.selected = weights.iter().rposition(|&p| p > 0.);
         self.result = None;
         self.reply = None;
         self.following = false;
         self.error = None;
-        let mut lock = self.target.clone();
-        lock.strategy[index].1 = 1.;
+        let lock = self.target.clone();
         let spot = source.clone();
         match Job::spawn(ui.ctx().clone(), move |cancel| {
             spot.solve_locked(&[lock], cancel, &Default::default())
@@ -158,13 +163,16 @@ impl Sheet {
                 .original
                 .as_ref()
                 .map_or_else(|| "No reach".into(), |m| pct(m[i]));
-            let active = self.selected == Some(i);
-            let fixed = if active {
-                "100%"
-            } else if self.selected.is_some() {
-                "0%"
+            let weight = self.target.strategy[i].1;
+            let active = weight == 1.;
+            let fixed = if self.selected.is_none() {
+                "—".into()
+            } else if active {
+                "100%".into()
+            } else if weight == 0. {
+                "0%".into()
             } else {
-                "—"
+                pct(weight)
             };
             let response = hit(ui, at, ("Always", i));
             response.widget_info(|| {
@@ -180,7 +188,7 @@ impl Sheet {
                     "Original frequency {freq}. Locked {fixed}. Solve with this action fixed."
                 ))
             });
-            let color = if active { MINT } else { TEXT };
+            let color = if weight > 0. { MINT } else { TEXT };
             ui.painter()
                 .rect_filled(at, 9, if active { rgb(23, 57, 61) } else { WELL });
             outline(
@@ -199,11 +207,57 @@ impl Sheet {
             right(ui, pos2(old, at.center().y), freq, 15., MUTED);
             right(ui, at.right_center() - vec2(13., 0.), fixed, 15., color);
             if response.clicked() && !super::practice::repeated(ui) {
-                self.choose(ui, source, i);
+                let mut pure = vec![0.; self.names.len()];
+                pure[i] = 1.;
+                self.solve(ui, source, &pure);
                 return;
             }
         }
-        let hint = "Only this hand on this line is fixed. Both players can adjust everywhere else.";
+        let at = rect(x, y + 206. + self.names.len() as f32 * 48., r.width(), 35.);
+        let edit = at.with_max_x(at.center().x - 5.);
+        if button(ui, edit, "Set percentages", None) && !super::practice::repeated(ui) {
+            let n = self.names.len();
+            let weights = if self.selected.is_some() {
+                self.target.strategy.iter().map(|(_, p)| *p).collect()
+            } else {
+                self.original
+                    .clone()
+                    .unwrap_or_else(|| vec![1. / n as f64; n])
+            };
+            self.editor = Some(mix::Editor::new(&weights));
+            ui.ctx().request_discard("Edit Omaha percentages");
+        }
+        if let Some(selected) = self.selected
+            && self.result.is_some()
+        {
+            let caption = format!("After {}  ›", self.names[selected]);
+            let b = button_response(ui, at.with_min_x(at.center().x + 5.), &caption, Some(BLUE));
+            b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), &caption));
+            Popup::menu(&b)
+                .frame(Frame::popup(ui.style()).fill(PANEL).inner_margin(8))
+                .show(|ui| {
+                    ui.set_width(218.);
+                    for i in 0..self.names.len() {
+                        let (_, a) = ui.allocate_space(vec2(218., 32.));
+                        if button(
+                            ui,
+                            a,
+                            &format!("After {}", self.names[i]),
+                            (i == selected).then_some(MINT),
+                        ) {
+                            self.selected = Some(i);
+                            self.reply = None;
+                            ui.close();
+                            ui.ctx().request_discard("Follow a different Omaha move");
+                        }
+                    }
+                });
+        }
+        let hint = if self.result.is_some() {
+            "Choose the move to follow. Even at 0% for this hand, other hands could play it."
+        } else {
+            "Only this hand on this line is fixed. Both players can adjust everywhere else."
+        };
         let area = r.with_min_y(r.bottom() - 56.);
         paragraph(ui, area, hint, MUTED);
         readout(ui, area, "Lock help", || hint.to_owned());
@@ -323,26 +377,21 @@ impl Sheet {
                 return false;
             }
             match result {
-                Ok(solve) => {
-                    if let Some(i) = self.selected {
-                        let mut line = self.line.clone();
-                        line.push(Step::Play(self.seat, self.target.strategy[i].0));
-                        let policies = [game, &solve].map(|g| g.policy(!self.prizes));
-                        let provisional = policies.iter().any(|p| match p {
-                            Policy::Chips(x) => x.solution().stopped != super::Stop::Target,
-                            Policy::Prizes(x) => x.solution().stopped != super::Stop::Target,
-                        });
-                        self.reply = Some(reply::Reply::new(
-                            &line,
-                            policies,
-                            provisional,
-                            self.names[i].clone(),
-                        ));
-                    }
-                    self.result = Some(solve);
-                }
+                Ok(solve) => self.result = Some(solve),
                 Err(e) => self.error = Some(e),
             }
+        }
+        if let Some(editor) = &mut self.editor {
+            if let Some(action) = editor.show(ui.ctx(), &self.names) {
+                self.editor = None;
+                match action {
+                    mix::Change::Cancel => {}
+                    mix::Change::Apply(mix) => self.solve(ui, spot, &mix),
+                }
+                ui.ctx().request_discard("Close Omaha percentages");
+                return true;
+            }
+            ui.disable();
         }
         let left = body.with_max_x(body.left() + body.width() * 0.46);
         let right = body.with_min_x(left.right() + gap);
@@ -352,6 +401,26 @@ impl Sheet {
         ui.add_enabled_ui(self.job.is_none(), |ui| {
             self.choices(ui, left.shrink(20.), spot)
         });
+        if self.reply.is_none()
+            && let (Some(i), Some(solve)) = (self.selected, self.result.as_ref())
+        {
+            let mut line = self.line.clone();
+            line.push(Step::Play(self.seat, self.target.strategy[i].0));
+            let policies = [game, solve].map(|g| g.policy(!self.prizes));
+            let provisional = policies.iter().any(|p| match p {
+                Policy::Chips(x) => x.solution().stopped != super::Stop::Target,
+                Policy::Prizes(x) => x.solution().stopped != super::Stop::Target,
+            });
+            self.reply = Some(reply::Reply::new(
+                &line,
+                policies,
+                provisional,
+                self.names[i].clone(),
+            ));
+        }
+        if self.reply.as_ref().is_some_and(Result::is_err) {
+            self.following = false;
+        }
         let mut footer = r.with_min_y(r.bottom() - 40.);
         if self.following
             && let Some(Ok(reply)) = &mut self.reply
