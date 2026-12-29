@@ -16,6 +16,8 @@ use std::{
 pub const MAX_BATCH: usize = 65_536;
 /// Exclusive proposal limit per seed. Each proposal reserves 256 random draws.
 pub const STREAM_END: u64 = Draw::END;
+/// Every physical pair exactly once with weight one.
+pub const FULL_RANGE: &str = "22+,32+,42+,52+,62+,72+,82+,92+,T2+,J2+,Q2+,K2+,A2+";
 
 fn index([a, b]: [Card; 2]) -> u16 {
     combo_index(a, b) as u16
@@ -68,9 +70,33 @@ pub struct Batch<'a> {
     pub deals: &'a [Sample],
 }
 
+enum Source {
+    Ranges(Draw),
+    FullDeck(usize),
+}
+
+impl Source {
+    fn sample(&self, seed: u64, proposal: u64) -> Result<Sample, Abort> {
+        match self {
+            Self::Ranges(source) => Ok(source
+                .draw(seed, proposal, Sample::score)?
+                .unwrap_or(Sample::EMPTY)),
+            Self::FullDeck(seats) => {
+                // Every board and set of disjoint seat pairs has the same
+                // 5! × 2^seats orderings. Ignore the unused deck suffix.
+                let deck = Draw::uniform::<{ 5 + 2 * MAX_SEATS }>(seed, proposal)
+                    .map_err(|_| Abort::RetryLimit)?;
+                let (board, rest) = deck.split_first_chunk::<5>().unwrap();
+                let (hands, _) = rest.as_chunks::<2>();
+                Ok(Sample::score(*board, &hands[..*seats]))
+            }
+        }
+    }
+}
+
 /// A cursor over a seeded stream. Retains one reusable batch buffer.
 pub struct Sampler {
-    source: Draw,
+    source: Source,
     ranges: Vec<Vec<(u16, f32)>>,
     seed: u64,
     next: u64,
@@ -78,6 +104,28 @@ pub struct Sampler {
 }
 
 impl Sampler {
+    /// Deal from one shuffled deck with no rejected proposals. Only for
+    /// unrestricted hands at every seat. Resume with this same constructor.
+    pub fn uniform(seats: usize, seed: u64, start: u64) -> Result<Self, String> {
+        if !(2..=MAX_SEATS).contains(&seats) {
+            return Err(format!("Choose between 2 and {MAX_SEATS} seats."));
+        }
+        if start >= STREAM_END {
+            return Err(format!("Start before proposal {STREAM_END}."));
+        }
+        let range = chop_solver::range::parse_range(FULL_RANGE, &[])?
+            .into_iter()
+            .map(|c| (index(c.cards), c.weight))
+            .collect();
+        Ok(Self {
+            source: Source::FullDeck(seats),
+            ranges: vec![range; seats],
+            seed,
+            next: start,
+            slots: Vec::new(),
+        })
+    }
+
     /// Start at zero or resume at a previous batch's exclusive end with the
     /// same seed and ranges. Supply 2–9 ranges of up to 16 KiB each.
     pub fn new(ranges: &[&str], seed: u64, start: u64) -> Result<Self, String> {
@@ -90,7 +138,7 @@ impl Sampler {
             .map(|seat| seat.iter().map(|c| (index(c.cards), c.weight)).collect())
             .collect();
         Ok(Self {
-            source,
+            source: Source::Ranges(source),
             ranges,
             seed,
             next: start,
@@ -144,10 +192,7 @@ impl Sampler {
                     if cancel.load(Ordering::Relaxed) {
                         return Err(Abort::Cancelled);
                     }
-                    *slot = self
-                        .source
-                        .draw(self.seed, start + i as u64, Sample::score)?
-                        .unwrap_or(Sample::EMPTY);
+                    *slot = self.source.sample(self.seed, start + i as u64)?;
                     Ok(())
                 })
         });
