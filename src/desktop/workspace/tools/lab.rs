@@ -81,6 +81,7 @@ pub(super) struct Lab {
     job: Option<Job>,
     trace: Trace,
     changes: Option<hands::Pair>,
+    hands: Option<hands::Inspector>,
     inspector: Option<chart::Inspector>,
     result: Option<Report>,
     error: Option<String>,
@@ -151,6 +152,7 @@ impl Lab {
         self.error = None;
         self.details = false;
         self.inspector = None;
+        self.hands = None;
     }
 
     fn reset(&mut self) {
@@ -161,6 +163,7 @@ impl Lab {
     fn clear_result(&mut self) {
         self.result = None;
         self.inspector = None;
+        self.hands = None;
         self.first_row = None;
         self.copied_until = 0.;
         self.trace = Trace::default();
@@ -220,6 +223,7 @@ impl Lab {
             && !self.details
             && self.sizes.detail.is_none()
             && self.inspector.is_none()
+            && self.hands.is_none()
             && form.memory(|m| {
                 LIMIT_FIELDS
                     .iter()
@@ -308,6 +312,11 @@ impl Lab {
             && inspector.show(ui.ctx(), self)
         {
             self.inspector = Some(inspector);
+        } else if let Some(mut hands) = self.hands.take()
+            && let Some(pair) = &self.changes
+            && hands.show(ui.ctx(), self, pair)
+        {
+            self.hands = Some(hands);
         }
     }
 

@@ -5,6 +5,9 @@ use super::{
 };
 use wsolver::Stop;
 
+mod inspect;
+pub(super) use inspect::Inspector;
+
 struct Change {
     row: usize,
     column: usize,
@@ -22,7 +25,8 @@ impl Pair {
             .each_ref()
             .map(|r| r.finished.as_ref()?.1.as_ref().ok());
         let (a, b) = (a?, b?);
-        if a.rows.live != b.rows.live
+        if a.rows.live.is_empty()
+            || a.rows.live != b.rows.live
             || !a
                 .mix
                 .iter()
