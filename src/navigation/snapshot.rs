@@ -199,6 +199,7 @@ impl Tree {
             estimate,
             solution,
             method: Method::Native,
+            opening: None,
         })
     }
 

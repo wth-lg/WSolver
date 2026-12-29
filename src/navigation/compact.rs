@@ -87,6 +87,55 @@ impl Tree {
         self.solve_compact_inner(schedule, sharing, cancel, notify, true)
     }
 
+    /// Train both players with a deal-weighted target for one opening action.
+    /// `target` is a fraction from 0 to 1. The actor chooses which hands make
+    /// up that share. The original spot stays unchanged. Both the stopping
+    /// gap and callback refer to deviations that maintain the constraint.
+    /// See [Trainer::run_frequency] for the supported games.
+    ///
+    /// ```
+    /// use wsolver::{navigation::Tree, postflop::{sharing::Mode, update::Schedule}};
+    /// let tree = Tree::new(wsolver::from_json(wsolver::DEMO.as_bytes())?)?;
+    /// let game = tree.solve_frequency("bet:10", 0.5, Schedule::Stock, Mode::Physical,
+    ///                                 &false.into(), |_| {})?;
+    /// let rate = game.opening_rate().unwrap();
+    /// assert!((rate.achieved - 0.5).abs() < 1e-6);
+    /// assert!(game.compact_snapshot().is_err());
+    /// # Ok::<(), String>(())
+    /// ```
+    pub fn solve_frequency(
+        self,
+        key: &str,
+        target: f64,
+        schedule: impl Into<TrainingMethod>,
+        sharing: Mode,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<Solved, String> {
+        let trainer = self.compact_trainer(sharing, cancel)?;
+        let schedule = schedule.into();
+        let storage = trainer.storage_mode();
+        let payload = trainer.payload_bytes();
+        let run = trainer.run_frequency(key, target, schedule, cancel, notify)?;
+        let mut solved =
+            self.finish_compact(run.report, schedule, sharing, storage, payload, cancel)?;
+        solved.opening = Some(super::OpeningRate {
+            column: run.column,
+            target: run.target,
+            achieved: run.achieved,
+        });
+        Ok(solved)
+    }
+
+    fn compact_trainer(&self, sharing: Mode, cancel: &AtomicBool) -> Result<Trainer, String> {
+        self.check_compact_input()?;
+        let spot = self.spot().clone();
+        match sharing {
+            Mode::Physical => Trainer::new(spot, cancel),
+            Mode::Suits => Trainer::with_suit_sharing(spot, cancel),
+        }
+    }
+
     fn solve_compact_inner(
         self,
         schedule: impl Into<TrainingMethod>,
@@ -95,12 +144,7 @@ impl Tree {
         notify: impl FnMut(Progress),
         guarded: bool,
     ) -> Result<Solved, String> {
-        self.check_compact_input()?;
-        let spot = self.spot();
-        let trainer = match sharing {
-            Mode::Physical => Trainer::new(spot.clone(), cancel),
-            Mode::Suits => Trainer::with_suit_sharing(spot.clone(), cancel),
-        }?;
+        let trainer = self.compact_trainer(sharing, cancel)?;
         self.run_compact(trainer, schedule.into(), sharing, cancel, notify, guarded)
     }
 
@@ -114,12 +158,25 @@ impl Tree {
         guarded: bool,
     ) -> Result<Solved, String> {
         let storage = trainer.storage_mode();
-        let payload_bytes = schedule.learned_bytes(trainer.payload_bytes())?;
+        let payload = trainer.payload_bytes();
         let result = if guarded {
             trainer.run_guarded_with_reports(schedule, cancel, notify)?
         } else {
             trainer.run_with_reports(schedule, cancel, notify)?
         };
+        self.finish_compact(result, schedule, sharing, storage, payload, cancel)
+    }
+
+    fn finish_compact(
+        self,
+        result: crate::postflop::ReportedOutcome,
+        schedule: TrainingMethod,
+        sharing: Mode,
+        storage: Mode,
+        payload: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Solved, String> {
+        let payload_bytes = schedule.learned_bytes(payload)?;
         let outcome = result.outcome;
         let physical = outcome.layout.estimate();
         let progress = outcome.progress;
@@ -177,6 +234,7 @@ impl Tree {
             solution,
             estimate,
             method: Method::Compact(info),
+            opening: None,
         })
     }
 

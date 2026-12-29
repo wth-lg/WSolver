@@ -94,6 +94,7 @@ pub struct Hand {
 }
 
 fn check_target(solved: &Solved) -> Result<(), &'static str> {
+    solved.require_free_frequency()?;
     let report = solved.solution();
     let target = f64::from(solved.tree().spot().target_exploitability);
     if report.stopped != Stop::Target || !(0.0..=target).contains(&report.exploitability_pct) {

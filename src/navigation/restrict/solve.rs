@@ -92,6 +92,7 @@ impl<'a> Restricted<'a> {
                 solution,
                 estimate,
                 method: Method::Compact(info),
+                opening: None,
             },
         })
     }

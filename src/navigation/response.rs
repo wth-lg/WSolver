@@ -145,6 +145,7 @@ impl Solved {
         overlay: Option<&preview::Overlay<'_>>,
     ) -> Result<(Response<'_>, LineMass), String> {
         check(cancel)?;
+        self.require_free_frequency()?;
         self.tree().check_actions(self.solution())?;
         self.tree()
             .evaluate(&self.solution().nodes, index, cancel, overlay, None, Ok)
