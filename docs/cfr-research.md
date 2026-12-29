@@ -288,7 +288,7 @@ took **158 ms** with rejection and **386 ms** without it. Only the latter
 gave enough training observations to offer any hands under the practice
 limits at this decision.
 
-The lesson uses fifteen batches, or **491,520 deals**. Training took
+With **Separate suits**, the lesson uses fifteen batches, or **491,520 deals**. Training took
 **480 ms** in one run. Another **112 ms** priced all 1,326 hands on
 1,048,576 new deals, skipping 20 million proposals after training to
 keep the evaluation interval separate. The solver weights each deal
@@ -301,6 +301,97 @@ look decisive by chance. This calculation measures fresh-deal noise
 for a fixed strategy and excludes uncertainty from learning the strategy.
 More fresh deals alone cannot fix a poorly trained decision or certify
 an equilibrium for six players.
+
+### What changes when suits share a strategy?
+
+In this exercise, swapping diamonds and spades everywhere in a deal
+preserves the betting history, blockers, hand rankings, side pots and
+payoffs. Every relabeling of the four suits has that property. There
+are 24 relabelings and just **169** distinct starting classes. See
+[Waugh on hand isomorphism](https://cdn.aaai.org/ocs/ws/ws0977/7042-30528-1-PB.pdf)
+and [Gilpin and Sandholm on lossless abstraction under their ordered-game assumptions](https://www.cs.cmu.edu/~gilpin/papers/extensive.JACM.pdf).
+
+The [Rust trainer](../src/table/sampled.rs) starts with a strategy
+that treats all members of a class alike. Under such a strategy all
+24 versions of a deal contribute the same regret changes at the
+corresponding hands. Averaging the relabelings divides each contribution
+by the size of its class. Omitting that fixed positive divisor preserves
+regret matching and the normalized average strategy. The trainer can
+therefore pool the updates while traversing each physical deal once.
+Only the cards actually drawn get credit in the observation counts.
+A policy can learn from another combination while a specific pair of
+cards still lacks enough data for practice.
+
+For two-, three- and six-seat examples, a separate traversal that
+explicitly applied the permutations matched all **371,280** action
+probabilities within **4 × 10⁻¹⁵**. The argument relies on the complete
+deck, uniform initial ranges and no decisions after the board appears.
+A fixed board, suit-specific weights, dead cards or asymmetric locks
+require another symmetry check. The option applies to Defend BB. The
+separate-suits trainer and weighted-range API remain available.
+
+### Compare the two fits
+
+Run both commands from the source folder. The second adds the lesson's
+seat breakdown for seed 42.
+
+```sh
+cargo run --release --locked --example compare_preflop
+cargo run --release --locked --example compare_preflop -- --by-class
+```
+
+Both runs use four workers, fifteen batches of 32,768 deals, 100 bb
+stacks, a 2.5 bb open, no limps or re-raises, no rake and a check-down.
+Seed 41 warms up both methods. Seeds 42–49 use the same deals for both
+methods with alternating run order. Each entry below averages eight
+runs except for the timing medians and frequency shifts. The shifts
+average absolute differences across the 28 pairs of seeds and all
+1,326 big blind hands facing the button open and no callers.
+
+| Measure | Separate suits | Shared suits |
+| --- | ---: | ---: |
+| Heads-up half NashConv, bb per deal | 0.0097605 | 0.0040199 |
+| Heads-up call frequency shift, percentage points | 3.15 | 0.33 |
+| Six-seat call frequency shift, percentage points | 21.84 | 10.54 |
+| Six-seat change with exact-hand fit, bb per player | +0.0012413 | −0.0593811 |
+| Six-seat change with class fit, bb per player | +0.0625318 | +0.0001850 |
+| Heads-up median training time, M3 Max | 23.79 ms | 22.53 ms |
+| Six-seat median training time, M3 Max | 469.47 ms | 432.83 ms |
+
+**Heads-up.** The example computes both best replies, averaging the
+two possible improvements. It integrates 1,624,350 compatible ordered
+pairs of hands and all 1,712,304 boards per pair via the equity table.
+It sums over the unseen hand before choosing an action. The shared
+minus separate difference was −0.0057406 bb with paired SE 0.0001187
+across seeds. This result is exact for the measured policies in the
+small menu. The timing rows are one local comparison at equal deal
+counts and exclude evaluation.
+
+**Six seats.** For each seat, freeze the other five policies. Fit one
+alternative on 131,072 additional deals. The exact-hand fit chooses
+separately for each combination. The class fit sums counterfactual
+payoffs before selecting one action per starting class at each decision.
+It can apply to either training method. The opponents retain their
+actual suit choices and the test uses the actual cards. With no fit
+support the player keeps the trained strategy. A fit count is a count
+of deals with positive opponent reach. Their weights can be very uneven.
+
+Score both the new and original plan on the same 262,144 subsequent
+deals. Average the signed changes over seats and seeds. The class fit
+found a larger weakness in separate training. Its shared minus separate
+difference was −0.0623469 bb, paired SE 0.0004352 across seeds. In the
+app, **Paired SE** instead uses within-deal differences for one seat in
+one test. A negative change means the fitted plan did worse. Neither
+test gives an upper bound on a player's possible gain. Selecting the
+better fit on the test deals would bias the result.
+
+**Practice.** Pooling the measured returns and paired moments across
+equivalent combinations gave 33 close calls among the 169 groups. Of
+1,321 eligible hands, 440 switched between close and clear compared
+with the exact sample, and three switched directly from one clear lead
+to the other. The two-error rule can mislead on a small sample. Use the
+[worked example](local-tools.md#check-a-six-seat-strategy) to see the
+underlying counts and the difference between frequency and value.
 
 ## Training, search and reading an opponent
 
