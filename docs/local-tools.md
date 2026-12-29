@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.60 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.61 elsewhere and use the original app to
+resume 0.61 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.62 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2913,6 +2913,14 @@ how much memory the solve expects to use and how many workers fit.
 After solving, choose **Explore hand → Range map** from the seat comparison.
 Use the arrow keys to browse hands and select a combination to see
 the price of each move.
+
+After solving **All hands**, choose **Try a lock → Solve & compare**.
+Seat 2 must now fold each hand 75% of the time against the 3 bb bet.
+Choose **Moves** to compare the action rates. Choose **Summary** to
+see how much more each player could gain by dropping their own locks.
+[Repeat the experiment](three-way.md#what-if-seat-2-folds-too-often).
+Open **Explore hand → See hands → Lock moves** to set your own rates,
+or use **Lock range** at a decision. Save a copy to keep the rules.
 
 Choose **Edit setup → Pick cards**. Use the arrow keys or the pointer
 to preview a card’s effect on each seat. To replace a turn without
