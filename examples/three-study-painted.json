@@ -1,0 +1,25 @@
+{
+  "board": "3h Qc 9d Tc 5s",
+  "pot_bb": "11",
+  "stacks_bb": [
+    "17",
+    "9",
+    "23"
+  ],
+  "button": 3,
+  "min_bet_bb": "1",
+  "ranges": [
+    "AQs,AcTc,Ad9d,As5s,Ah3h,KQs,KJs:0.5,KcTc,Kd9d,Ks5s,Kh3h,AQo,KQo,QdQc,QhQc,QsQc,QJs,QcTc,Qc9c,Qd9d,Q8s,Q7s,Q6s,Qc5c,Qs5s,Q4s,Qc3c,Qh3h,Q2s,KJo:0.5,QJo,JcTc,Jd9d,J8s:0.5,Js5s,Jh3h,AdTc,AhTc,AsTc,KdTc,KhTc,KsTc,QcTd,QcTh,QcTs,QdTc,QhTc,QsTc,JdTc,JhTc,JsTc,TdTc,ThTc,TsTc,Tc9c,Td9d,Tc8c,Tc7c,Tc6c,Tc5c,Ts5s,Tc4c,Tc3c,Th3h,Tc2c,Ac9d,Ah9d,As9d,Kc9d,Kh9d,Ks9d,Qc9d,Qc9h,Qc9s,Qh9d,Qs9d,Jc9d,Jh9d,Js9d,Tc9d,Tc9h,Tc9s,Th9d,Ts9d,9d9c,9h9d,9s9d,9d8d,9d7d,9d6d,9d5d,9s5s,9d4d,9d3d,9h3h,9d2d,Q8o,J8o:0.5,Tc8d,Tc8h,Tc8s,9d8c,9d8h,9d8s,8s5s,8h3h,Q7o,Tc7d,Tc7h,Tc7s,9d7c,9d7h,9d7s,7s5s,7h3h,Q6o,Tc6d,Tc6h,Tc6s,9d6c,9d6h,9d6s,6s5s,6h3h,Ac5s,Ad5s,Ah5s,Kc5s,Kd5s,Kh5s,Qc5d,Qc5h,Qc5s,Qd5s,Qh5s,Jc5s,Jd5s,Jh5s,Tc5d,Tc5h,Tc5s,Td5s,Th5s,9c5s,9d5c,9d5h,9d5s,9h5s,8c5s,8d5s,8h5s,7c5s,7d5s,7h5s,6c5s,6d5s,6h5s,5s5c,5s5d,5s5h,5s4s,5h3h,5s3s,5s2s,Q4o,Tc4d,Tc4h,Tc4s,9d4c,9d4h,9d4s,5s4c,5s4d,5s4h,4h3h,Ac3h,Ad3h,As3h,Kc3h,Kd3h,Ks3h,Qc3d,Qc3h,Qc3s,Qd3h,Qs3h,Jc3h,Jd3h,Js3h,Tc3d,Tc3h,Tc3s,Td3h,Ts3h,9c3h,9d3c,9d3h,9d3s,9s3h,8c3h,8d3h,8s3h,7c3h,7d3h,7s3h,6c3h,6d3h,6s3h,5c3h,5d3h,5s3c,5s3d,5s3h,4c3h,4d3h,4s3h,3h3c,3h3d,3s3h,3h2h,Q2o,Tc2d,Tc2h,Tc2s,9d2c,9d2h,9d2s,5s2c,5s2d,5s2h,3h2c,3h2d,3h2s",
+    "all",
+    "all"
+  ],
+  "flop": "",
+  "turn": "",
+  "river": "3bb, all-in / 2.5x, all-in",
+  "method": "pdcfr-plus",
+  "rounds": 600,
+  "check_every": 25,
+  "target_pct": 0.5,
+  "workers": 6,
+  "memory_mib": 128
+}

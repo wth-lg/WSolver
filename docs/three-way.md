@@ -49,6 +49,79 @@ is about **0.051 bb** out of the 11 bb starting pot.
    AKo **1.157%** of the time and folds it **92.898%** of the time.
    Each seat sees the same board and a different decision.
 
+## Paint a range and solve again
+
+Keep the **All hands** board and prices from the first exercise. What
+happens to Q♥ J♥ when Seat 1 arrives with top pairs and straights only?
+Give each top pair twice the starting weight of a straight. Leave the
+other two players unchanged.
+
+1. From **All hands**, choose **Edit setup**. If you just solved the
+   example, return to **Summary → Back to setup** first.
+2. Choose **Paint range** beside Seat 1, then **Clear live → Groups**.
+   In **Made**, choose **Straight**, select **50%**, then choose
+   **Set 32 hands to 50%**. Gold outlines mark the matching squares.
+3. Select **Pairs → Top pair → 100% → Set 96 hands to 100%**. Choose
+   **Done**. The painter shows **128 of 1081 live hands**. The 96 pairs
+   plus 32 half-weight straights count like **112** full hands.
+4. Choose **Use range → Check setup**. Look for **114,428,160** legal
+   deals. Choose **Use setup**. The table shows **11.84%** because 128
+   of 1,081 hands are included. The painter shows **10.36%** after
+   weighting. A starting weight describes how often a hand arrives.
+   You still need to solve to learn how often it bets.
+5. Choose **Solve study → Explore hand → Range map → QJs**. Open
+   **Q♥ J♥**. Check the **Frequency** and **As played** columns.
+
+| Seat 1 starts with | Check | Bet 3 bb | Net after checking | Net after betting 3 bb |
+| --- | ---: | ---: | ---: | ---: |
+| Every hand | 12.762% | 86.635% | +7.104 bb | +7.431 bb |
+| Top pairs and half-weight straights | 99.986% | 0.014% | +6.731 bb | +6.348 bb |
+
+With the narrower range, checking Q♥ J♥ earned about 0.38 bb more
+than betting 3 bb against the computed opponents. All three players
+adapted to the new range. The result describes these two games and
+their available bets. It does not give a universal rule for top pair.
+The second study kept round **275**, with the largest single-player
+gain at **0.400%** of the starting pot.
+
+To repeat the example, open **Saved setups → Copy or paste** and paste
+[the exported setup](../examples/three-study-painted.json). Choose
+**Review paste → Check setup → Use setup**. Or run from a checkout.
+
+```sh
+cargo run --release --locked -- three-study examples/three-study-painted.json
+```
+
+### Adjust one hand
+
+Select a square in **Paint range**. Drag to paint several classes or
+choose **Edit suits** to change one exact hand. Choose the weight first,
+then the hand. **Undo** reverses a whole stroke. The keyboard also
+works. Move with the arrows and press Return to paint. A weight of zero
+removes a hand. Where groups overlap, the last change wins.
+
+**Clear live** affects only cards available on this board. In this
+exercise **Full text** shows 373 starting hands, 128 available and 245
+blocked. Those 245 keep their old weights in case you change the board.
+To remove the hidden hands too, clear the seat’s text
+before opening **Paint range**. Use **Full text** for precise decimals
+or a long paste. **Cancel** discards that edit.
+
+### Preview a blocker
+
+Choose the **Flop** example, then **Edit setup → Pick cards**.
+Seat 1 holds either Q♥ J♥ or A♠ 5♠. Choose A♠ as the turn. Point to Q♥
+or use the arrow keys to highlight it. **With Qh** shows zero for Seat 1.
+Both hands would be impossible. Choose Q♥, select A♠ in the turn slot
+and highlight 2♣. This change restores A♠ 5♠ without moving the river.
+Choose 2♣, then **Use board → Check setup**. Look for **4** legal deals.
+
+The deck shows the effect on each seat separately. **Check setup**
+also removes deals in which two players need the same card. Starting
+from a later street removes earlier betting menus when you accept
+the checked setup. **Classic** shows red hearts and diamonds and black
+clubs and spades. **Four colors** is optional.
+
 ## Try one hand
 
 1. Look for **Largest gain**. With the example settings it is about **0.351%**
