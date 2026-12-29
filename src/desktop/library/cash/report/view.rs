@@ -6,7 +6,12 @@ use eframe::egui::*;
 
 const BACK: &str = "Back to Ready cash";
 
-pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Comparison>) {
+pub(in super::super) fn show(
+    ui: &mut Ui,
+    r: Rect,
+    mut state: Option<&mut Comparison>,
+    loading_practice: bool,
+) {
     if let Some(state) = state.as_deref_mut()
         && state.filters.open()
     {
@@ -22,7 +27,12 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
     let p = r.min;
     let at = |x, y| p + vec2(x, y);
     let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
-    heading(ui, at(0., 20.), ENTRY, 26., TEXT);
+    let entry = if loading_practice || state.as_deref().is_some_and(|s| s.training) {
+        "Cash practice"
+    } else {
+        ENTRY
+    };
+    heading(ui, at(0., 20.), entry, 26., TEXT);
     let back = button_response(ui, area(710., 0., 180., 39.), BACK, None);
     back.widget_info(|| WidgetInfo::labeled(Role::Button, true, BACK));
     if back.clicked() && !repeating(ui) {
@@ -57,7 +67,7 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
     };
     label(ui, at(205., 20.), &title, 15., MUTED);
     readout(ui, area(0., 0., 705., 40.), "cash preflop", || {
-        format!("{ENTRY}. {title}")
+        format!("{entry}. {title}")
     });
     let focus = std::mem::take(&mut state.focus);
     let steps = [
@@ -86,6 +96,10 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
             ui.ctx().request_discard("Compare another decision");
             return;
         }
+    }
+    if state.training {
+        state.setup(ui, r);
+        return;
     }
     let mut report = state
         .data
