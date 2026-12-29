@@ -110,6 +110,12 @@ pub(super) fn stacks(ui: &Ui, r: Rect, y: f32, pot: u32, behind: [u32; 2], paid:
     }
 }
 
+pub(super) fn number(ui: &Ui, index: usize) -> bool {
+    [Key::Num1, Key::Num2, Key::Num3, Key::Num4]
+        .get(index)
+        .is_some_and(|&key| shortcut(ui, key))
+}
+
 pub(super) fn choices(
     ui: &Ui,
     r: Rect,
@@ -133,7 +139,7 @@ pub(super) fn choices(
         if i == 0 && ui.ctx().cumulative_frame_nr() == changed {
             response.request_focus();
         }
-        if ready && (response.clicked() || shortcut(ui, [Key::Num1, Key::Num2, Key::Num3][i])) {
+        if ready && (response.clicked() || number(ui, i)) {
             return Some(i);
         }
     }
@@ -155,15 +161,19 @@ pub(super) fn price<T>(
     };
     let refund = bets[1 - seat] - bets[seat] - cost;
     let pot = pot + cost - refund;
+    let mut raises = actions.iter().filter_map(|&(action, _)| match action {
+        Action::RaiseTo(total) => Some(total),
+        _ => None,
+    });
     if refund > 0 {
         format!(
             "Call {cost} more  ·  {refund} returned to {}  ·  {pot} contested",
             SEAT[1 - seat]
         )
-    } else if let Some(total) = actions.iter().find_map(|&(a, _)| match a {
-        Action::RaiseTo(n) => Some(n),
-        _ => None,
-    }) {
+    } else if let Some(total) = raises.next() {
+        if let Some(other) = raises.next() {
+            return format!("Call {cost} more  ·  Raise to {total} or {other} total");
+        }
         let extra = total - bets[seat];
         let kind = if extra - cost == pot {
             "Pot raise"
@@ -521,7 +531,7 @@ impl Practice {
         for (x, s) in [(0.54, "Hand mix"), (0.77, ev_label), (0.98, "EV loss")] {
             right(ui, col(x, 135.), s, 14., MUTED);
         }
-        let step = ((r.height() - 345.) / 3.).min(73.);
+        let step = ((r.height() - 345.) / moves.len().max(3) as f32).min(73.);
         for (i, name) in moves.iter().enumerate() {
             let y = 154. + (i as f32 + 0.5) * step;
             let area = rect(
@@ -585,7 +595,7 @@ impl Practice {
                 format!("Highest measured EV for these cards  ·  {}", moves[picked])
             }
             (Some(v), Some((_, &b))) if tied => format!(
-                "Either top move earns {} {unit} more on average.",
+                "A top move earns {} {unit} more on average.",
                 decimal(b - v[picked], 5)
             ),
             (Some(v), Some((top, &b))) => {
