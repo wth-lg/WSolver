@@ -3,6 +3,7 @@ use super::{
     Solved, Spot,
     breakdown::{Mix, RANGE},
     comparison::{COMPARE, Comparison},
+    locks::{self, LOCK},
     play::{PLAY, Play},
     practice::Practice,
 };
@@ -47,6 +48,7 @@ enum Drill {
     Decision(Box<Practice>),
     Hand(Box<Play>),
     Calls(Box<Comparison>),
+    Lock(Box<locks::Sheet>),
     Range(Result<Box<Mix>, String>),
 }
 
@@ -228,6 +230,7 @@ impl View {
                 d.show(ui, body, gap, &game.policy(self.chips).measure(source)),
                 LAUNCH,
             ),
+            Some(Drill::Lock(sheet)) => (sheet.show(ui, body, gap, source, game), LOCK),
             Some(Drill::Hand(d)) => (d.show(ui, body, gap, game, source, &self.line), PLAY),
             Some(Drill::Calls(c)) => (
                 c.show(ui, body, gap, &game.chips, &self.line, source),
@@ -311,7 +314,7 @@ impl View {
                             if Comparison::available(&pos, self.selected)
                                 && button(
                                     ui,
-                                    rect(r.left() + 150., action_header(r).0 - 14., 130., 28.),
+                                    rect(r.left() + 85., action_header(r).0 - 14., 116., 28.),
                                     COMPARE,
                                     Some(BLUE),
                                 )
@@ -672,7 +675,29 @@ impl View {
         let y = header;
         let hand_x = x + width * 0.60;
         let mix = x + width * 0.78;
-        label(ui, pos2(x, y), "Play  ·  number keys", 14., MUTED);
+        label(
+            ui,
+            pos2(x, y),
+            if actions.len() == 1 {
+                "Play · 1".into()
+            } else {
+                format!("Play · 1–{}", actions.len())
+            },
+            14.,
+            MUTED,
+        );
+        if actions.len() > 1 {
+            let lock = button_response(ui, rect(x + 209., y - 14., 89., 28.), LOCK, None);
+            lock.widget_info(|| WidgetInfo::labeled(Role::Button, lock.enabled(), LOCK));
+            if (lock.clicked() || shortcut(ui, Key::L)) && !super::practice::repeated(ui) {
+                self.drill = Some(Drill::Lock(Box::new(locks::Sheet::new(
+                    &self.line, seat, actions, hand, pos,
+                ))));
+                ui.ctx().request_discard("Try fixed Omaha play");
+                return None;
+            }
+            lock.on_hover_text("L · Change how this exact hand plays and solve again.");
+        }
         let unit = if M::PRIZES { "Prize change" } else { "Net EV" };
         for (end, name) in [(hand_x, "This hand"), (r.right(), unit)] {
             right(ui, pos2(end, y), name, 14., MUTED);
