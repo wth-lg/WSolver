@@ -1,6 +1,7 @@
 use crate::three::physical::{Scan, Storage};
 mod parallel;
 pub(super) mod prices;
+mod river;
 
 use super::{Board, Cards, Game, Profile, check, layout::Map};
 use crate::three::Values;
@@ -239,31 +240,52 @@ impl<'a, T: Storage> Sweep<'a, T> {
         let Scratch { values: tmp, scans } = tmp;
         let (prob, tmp) = tmp.split_at_mut(b.local);
         let (actions, tmp) = tmp.split_at_mut(if P::LEARN { b.local } else { 0 });
-        let (next, tmp) = tmp.split_at_mut(n);
-        let (child, tmp) = tmp.split_at_mut(out.len());
         here.policy(n, prob);
+        let parallel = self.workers > 1 && river::single_board(&self.game.map);
+        let (next, tmp) = tmp.split_at_mut(if parallel { 0 } else { n });
+        let slots = if parallel { b.width } else { 1 };
+        let (children, tmp) = tmp.split_at_mut(slots * out.len());
+        if parallel {
+            // Run complete subtrees first, then mix below in action order.
+            let (sub, tail) = rest.split(b.span - b.local);
+            rest = tail;
+            river::Branches {
+                sweep: self,
+                board,
+                reach,
+                actor,
+                first: b.first,
+                policy: prob,
+                stride: out.len(),
+            }
+            .run(sub, children, Scratch { values: tmp, scans })?;
+        }
         out.fill(0.);
         if !P::LEARN {
             out[self.total + base..self.total + base + n].fill(f64::NEG_INFINITY);
         }
         for (a, policy) in prob.chunks_exact(n).enumerate() {
-            for j in 0..n {
-                next[j] = reach[actor][j] * policy[j];
+            let slot = if parallel { a * out.len() } else { 0 };
+            let child = &mut children[slot..slot + out.len()];
+            if !parallel {
+                for j in 0..n {
+                    next[j] = reach[actor][j] * policy[j];
+                }
+                let mut branch = reach;
+                branch[actor] = next;
+                let id = b.first + a;
+                let successor = blocks[id];
+                let (sub, tail) = rest.split(successor.span * successor.copies);
+                rest = tail;
+                self.visit(
+                    id,
+                    board,
+                    branch,
+                    sub,
+                    child,
+                    Scratch { values: tmp, scans },
+                )?;
             }
-            let mut branch = reach;
-            branch[actor] = next;
-            let id = b.first + a;
-            let successor = blocks[id];
-            let (sub, tail) = rest.split(successor.span * successor.copies);
-            rest = tail;
-            self.visit(
-                id,
-                board,
-                branch,
-                sub,
-                child,
-                Scratch { values: tmp, scans },
-            )?;
             // Opponents already see this action in their counterfactual
             // mass. Only the acting player mixes or chooses here.
             add(&mut out[..base], &child[..base]);
@@ -301,13 +323,18 @@ pub(super) struct Footprint<'a> {
 }
 
 impl<'a> Footprint<'a> {
-    pub(super) fn new(cards: &Cards, map: &'a Map, workers: usize) -> Result<Self, String> {
+    pub(super) fn new(
+        cards: &Cards,
+        map: &'a Map,
+        workers: usize,
+        load: super::terminal::Load,
+    ) -> Result<Self, String> {
         let hands = cards.hands.each_ref().map(Vec::len);
         Ok(Self {
             map,
             hands,
             total: hands.iter().sum(),
-            workers: parallel::effective(map, workers)?,
+            workers: parallel::effective(map, workers, load)?,
         })
     }
 
@@ -324,10 +351,30 @@ impl<'a> Footprint<'a> {
         size_of::<Work>() + (3 * self.total + self.space(0)) * size_of::<f64>()
     }
 
-    // Only one sibling's scratch is live. Charge both the best response
-    // lane and all action columns so the same buffers can serve either pass.
+    // The river split reserves one bounded region per worker. Each must
+    // fit a serial path, plus its share of simultaneous sibling outputs.
+    fn river_lane(&self, i: usize) -> usize {
+        let b = self.map.blocks[i];
+        let here = if b.width > 1 {
+            // Up to two policy-sized arrays. A serial worker holds one
+            // result. A fork shares all results between at least two workers.
+            let serial = 2 * b.local + 2 * self.total;
+            let fork = b.local + b.width * self.total;
+            self.hands[b.actor.unwrap()] + serial.max(fork)
+        } else {
+            0
+        };
+        here + (0..b.width)
+            .map(|a| self.river_lane(b.first + a))
+            .max()
+            .unwrap_or(0)
+    }
+
     fn space(&self, i: usize) -> usize {
         let b = self.map.blocks[i];
+        if self.workers > 1 && i == 0 && river::single_board(self.map) {
+            return self.workers * self.river_lane(i);
+        }
         if b.copies > 1 && self.workers > 1 {
             let serial = Self {
                 workers: 1,
