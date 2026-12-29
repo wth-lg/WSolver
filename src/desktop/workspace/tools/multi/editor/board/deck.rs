@@ -25,7 +25,7 @@ fn arrows(ui: &Ui, cursor: &mut usize) {
 }
 
 impl Picker {
-    pub(super) fn deck(&mut self, ui: &Ui, r: Rect) {
+    pub(super) fn deck(&mut self, ui: &Ui, r: Rect) -> Option<Card> {
         let h = (r.height() / 4. - 8.).min(99.);
         let w = (r.width() / 13. - 7.).min(h * 0.78);
         let pitch = vec2(w + 7., h.min(w * 1.52) + 9.);
@@ -44,9 +44,17 @@ impl Picker {
         if focus || res.clicked() {
             res.request_focus();
         }
-        if res.has_focus() && active {
-            arrows(ui, &mut self.cursor);
+        if ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
+            self.mouse = true;
         }
+        if res.has_focus() && active {
+            let old = self.cursor;
+            arrows(ui, &mut self.cursor);
+            if old != self.cursor {
+                self.mouse = false;
+            }
+        }
+        let hot = hot.filter(|_| self.mouse || res.clicked_by(PointerButton::Primary));
         if res.clicked_by(PointerButton::Primary)
             && let Some(i) = hot
         {
@@ -105,5 +113,9 @@ impl Picker {
                 ),
             )
         });
+        let candidate = hot
+            .map(physical)
+            .or_else(|| res.has_focus().then_some(chosen));
+        candidate.filter(|c| self.target().is_some() && !self.cards.contains(c))
     }
 }

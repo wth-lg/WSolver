@@ -1,6 +1,5 @@
 use super::*;
-use chop_solver::{cards::Card, equity::combo_cards};
-use wsolver::three::physical::range::{self, Weights};
+use wsolver::three::physical::range;
 
 pub(super) enum Done {
     Close,
@@ -13,20 +12,6 @@ pub(super) struct Sheet {
     board: String,
     status: Option<Result<String, String>>,
     copied: bool,
-}
-
-pub(super) fn counts(hands: &Weights, cards: &[Card]) -> (usize, usize) {
-    let mut total = 0;
-    let mut live = 0;
-    for (i, &w) in hands.iter().enumerate() {
-        if w > 0. {
-            total += 1;
-            if combo_cards(i).iter().all(|c| !cards.contains(c)) {
-                live += 1;
-            }
-        }
-    }
-    (total, live)
 }
 
 impl Sheet {
@@ -58,7 +43,8 @@ impl Sheet {
             .then(|| parse_board(&self.board).ok())
             .flatten()
             .filter(|c| (3..=5).contains(&c.len()));
-        let (total, live) = counts(&weights, board.as_deref().unwrap_or_default());
+        let board::Stats { total, live, .. } =
+            board::Stats::new(&weights, board.as_deref().unwrap_or_default());
         if total == 0 {
             return Err("Enter at least one hand with a positive weight. Try AA or a specific hand like AhKh.".into());
         }

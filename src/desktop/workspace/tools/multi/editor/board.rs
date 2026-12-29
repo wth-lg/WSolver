@@ -1,6 +1,8 @@
+mod counts;
 mod deck;
 use super::*;
 use chop_solver::cards::{Card, card_name};
+pub(super) use counts::Stats;
 use std::collections::VecDeque;
 
 pub(super) enum Done {
@@ -14,12 +16,15 @@ pub(super) struct Picker {
     replacement: Option<usize>,
     undo: VecDeque<Vec<Card>>,
     cursor: usize,
+    mouse: bool,
+    ranges: Box<counts::Panel>,
     focus: bool,
     notice: Option<&'static str>,
 }
 
 impl Picker {
-    pub fn new(board: &str) -> Self {
+    pub fn new(study: &Study) -> Self {
+        let board = &study.board;
         let original = (board.len() <= 64)
             .then(|| parse_board(board).ok())
             .flatten()
@@ -30,6 +35,8 @@ impl Picker {
             replacement: None,
             undo: VecDeque::new(),
             cursor: 0,
+            mouse: false,
+            ranges: Box::new(counts::Panel::new(study)),
             focus: true,
             notice: None,
         }
@@ -213,7 +220,7 @@ impl Picker {
             MUTED,
         );
         self.slots(ui, r.with_min_y(r.top() + 48.));
-        self.deck(ui, r.with_min_y(r.top() + 204.));
+        let candidate = self.deck(ui, r.with_min_y(r.top() + 204.));
         let hint = self
             .notice
             .unwrap_or("Use the arrow keys to move between cards and Return to choose.");
@@ -227,6 +234,16 @@ impl Picker {
         );
         readout(ui, line, "deck hint", || hint.to_owned());
         self.tools(ui, tools);
+        let position = self.replacement;
+        self.ranges.show(
+            ui,
+            tools
+                .with_min_y(tools.top() + 219.)
+                .with_max_y(tools.bottom() - 58.),
+            &self.cards,
+            position,
+            candidate,
+        );
         let row = tools.with_min_y(tools.bottom() - 42.);
         if button(ui, row.with_max_x(row.left() + 103.), "Cancel", None)
             || ui.memory(|m| m.allows_interaction(ui.layer_id()))
