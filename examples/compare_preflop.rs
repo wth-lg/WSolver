@@ -1,8 +1,9 @@
 //! Run `cargo run --release --locked --example compare_preflop`.
+//! Append `-- --by-class` for the Defend BB fit and seed 42 seat breakdown.
 //! Small fixed menus, no limps, re-raises, rake or betting after preflop.
 //! The heads-up comparison integrates the whole game. The six-seat
 //! comparison measures one candidate deviation per seat on fresh deals.
-//! Use the same physical response search for both profiles, so only the
+//! Use the same response search for both profiles in a run, so only the
 //! training method changes. A small shift across seeds measures stability.
 use chop_solver::equity::{BOARDS, COMBOS, equities};
 use std::{sync::atomic::AtomicBool, time::Instant};
@@ -60,7 +61,7 @@ struct Run {
     gain: f64,
 }
 
-fn measure(tree: &Tree, seats: usize, seed: u64, shared: bool) -> Run {
+fn measure(tree: &Tree, seats: usize, seed: u64, shared: bool, by_class: bool) -> Run {
     let cancel = AtomicBool::new(false);
     let options = sampled::Options {
         seed,
@@ -94,16 +95,48 @@ fn measure(tree: &Tree, seats: usize, seed: u64, shared: bool) -> Run {
             test: 262144,
             ..Default::default()
         };
-        let result = p.evaluate(tree, fit, &cancel).unwrap().unwrap();
+        let result = if by_class {
+            p.evaluate_by_class(tree, fit, &cancel)
+        } else {
+            p.evaluate(tree, fit, &cancel)
+        }
+        .unwrap()
+        .unwrap();
         assert_eq!(result.fit.proposals, 491520..622592);
         assert_eq!(result.test.proposals, 622592..884736);
         let scores = result.seats.unwrap();
+        if by_class && seed == 42 {
+            let method = if shared { "shared" } else { "separate" };
+            println!(
+                "Seed 42, {method} suits. All amounts in bb per deal. Paired SE covers test deals only."
+            );
+            for (name, s) in ["UTG", "HJ", "CO", "BTN", "SB", "BB"].iter().zip(&scores) {
+                println!(
+                    "{name:3} trained {:+.7} new {:+.7} change {:+.7} paired SE {:.7}",
+                    s.baseline.ticks / 2.,
+                    s.deviation.ticks / 2.,
+                    s.change.ticks / 2.,
+                    s.change.standard_error.unwrap() / 2.
+                );
+            }
+        }
         scores.iter().map(|s| s.change.ticks).sum::<f64>() / (seats as f64 * 2.)
     };
     Run { ms, calls, gain }
 }
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let by_class = match args.next() {
+        None => false,
+        Some(arg) if arg == "--by-class" && args.next().is_none() => true,
+        _ => {
+            eprintln!(
+                "Usage: cargo run --release --locked --example compare_preflop [-- --by-class]"
+            );
+            std::process::exit(2)
+        }
+    };
     for seats in [2, 6] {
         let game = Game {
             stacks: vec![200; seats],
@@ -126,8 +159,13 @@ fn main() {
             assert!(bb.choices().map(|(a, _)| a).eq([Fold, Call]));
             println!("Exact best replies across every compatible pair and board.");
         } else {
+            let method = if by_class {
+                "starting class"
+            } else {
+                "exact hand"
+            };
             println!(
-                "One deviation per seat, fitted by exact hand on 131072 deals and scored on 262144 more."
+                "One deviation per seat, fitted by {method} on 131072 deals and scored on 262144 more."
             );
             println!(
                 "A loss means this candidate did worse. It places no upper bound on the best possible gain."
@@ -138,7 +176,7 @@ fn main() {
         for seed in 41..=49 {
             let first = seed as usize % 2;
             for mode in [first, 1 - first] {
-                let r = measure(&tree, seats, seed, mode == 1);
+                let r = measure(&tree, seats, seed, mode == 1, by_class);
                 // Omit one warm-up run per method.
                 if seed == 41 {
                     continue;
