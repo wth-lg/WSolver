@@ -36,7 +36,7 @@ impl Report {
             .hash(&mut tag);
         for d in &self.decisions {
             for h in &d.hands {
-                (h.combo, h.coverage).hash(&mut tag);
+                (h.combo, h.coverage, h.policy_trained).hash(&mut tag);
                 for p in &h.strategy {
                     p.to_bits().hash(&mut tag);
                 }

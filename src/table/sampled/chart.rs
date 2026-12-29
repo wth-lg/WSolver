@@ -264,7 +264,7 @@ impl<'a> Walk<'a> {
         };
         for &(i, a) in &self.prefix {
             let h = self.hand(i, deal);
-            out.prefix |= h.coverage.counterfactual == 0;
+            out.prefix |= !h.policy_trained;
             let p = h.strategy[a];
             if p == 0. {
                 out.weight = 0.;
@@ -287,7 +287,7 @@ impl<'a> Walk<'a> {
             return node.settle(deal.ranks()).expect("matching seat counts").net[actor] as f64;
         }
         let hand = self.hand(self.branch[node.index()], deal);
-        *fallback |= hand.coverage.counterfactual == 0;
+        *fallback |= !hand.policy_trained;
         node.choices()
             .zip(&hand.strategy)
             .filter(|(_, p)| **p > 0.)

@@ -1,19 +1,9 @@
 use super::{ACTIONS, CLASSES, Chart, Combo, Conditional, Estimate, Outcome, Row};
+use crate::table::heads_up::class_index;
 use crate::table::sampled::{Coverage, Decision, Hand, evaluate::Interval};
-use chop_solver::{
-    cards::{rank, suit},
-    equity::combo_cards,
-};
 
 fn class(id: u16) -> usize {
-    let [a, b] = combo_cards(id as usize);
-    let (x, y) = (12 - rank(a), 12 - rank(b));
-    let (i, j) = (x.min(y) as usize, x.max(y) as usize);
-    if suit(a) == suit(b) {
-        i * 13 + j
-    } else {
-        j * 13 + i
-    }
+    class_index(id as usize).expect("valid private hand")
 }
 
 // The diagonal holds action prices, the lower triangle paired differences.
@@ -101,7 +91,7 @@ impl Accumulator {
     }
 
     fn add(&mut self, h: &Hand, o: &Outcome) {
-        self.record(&h.strategy, h.coverage.counterfactual == 0, o);
+        self.record(&h.strategy, !h.policy_trained, o);
     }
 
     pub(in crate::table) fn weight(&self) -> f64 {
