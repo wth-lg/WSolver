@@ -1,6 +1,8 @@
 //! Compare replies at one exact child of the displayed decision.
+mod holding;
 use super::*;
 use crate::desktop::study::grid::percent;
+use holding::Holding;
 use wsolver::navigation::Next;
 
 pub(super) const OPEN: &str = "See replies";
@@ -11,22 +13,31 @@ struct Mix {
     frequencies: Vec<f64>,
 }
 
-fn measure(solved: &Solved, index: usize) -> Result<Option<Mix>, String> {
+struct Samples {
+    all: Option<Mix>,
+    holding: Option<Mix>,
+}
+
+fn measure(solved: &Solved, index: usize, hand: &Holding) -> Result<Samples, String> {
     let line = solved.distribution(index)?;
-    Ok(line.map(|d| Mix {
-        reach: d.probability,
-        frequencies: d.actions.iter().map(|a| a.probability).collect(),
-    }))
+    Ok(Samples {
+        holding: line.as_ref().and_then(|d| hand.measure(d)),
+        all: line.map(|d| Mix {
+            reach: d.probability,
+            frequencies: d.actions.into_iter().map(|a| a.probability).collect(),
+        }),
+    })
 }
 
 struct Branch {
     index: usize,
     title: String,
-    mixes: Result<[Option<Mix>; 2], String>,
+    mixes: Result<[Samples; 2], String>,
 }
 
 pub(super) struct Page {
     branches: Vec<Branch>,
+    hand: Holding,
     selected: usize,
     focus: bool,
     provisional: bool,
@@ -37,7 +48,7 @@ pub(super) fn offer(
     r: Rect,
     study: &Study,
     locked: &Solved,
-    index: usize,
+    (index, name): (usize, &str),
     s: f32,
 ) -> Option<Page> {
     let node = &study.solved.tree().decisions()[index];
@@ -53,6 +64,7 @@ pub(super) fn offer(
     if !control(ui, rect(r.left() + 240., r.top(), 142., 34.), OPEN, None, s) {
         return None;
     }
+    let hand = Holding::new(study, node.player, name)?;
     let mut selected = None;
     let branches = options
         .enumerate()
@@ -61,8 +73,8 @@ pub(super) fn offer(
                 selected = Some(i);
             }
             let (name, _) = action(&choice.action, choice.column);
-            let mixes = measure(&study.solved, child)
-                .and_then(|before| Ok([before, measure(locked, child)?]));
+            let mixes = measure(&study.solved, child, &hand)
+                .and_then(|before| Ok([before, measure(locked, child, &hand)?]));
             Branch {
                 index: child,
                 title: format!("After {name}"),
@@ -76,6 +88,7 @@ pub(super) fn offer(
         .any(|s| !matches!(s.solution().stopped, wsolver::Stop::Target));
     Some(Page {
         branches,
+        hand,
         selected: selected.unwrap_or(0),
         focus: true,
         provisional,
@@ -108,15 +121,7 @@ impl Page {
         } else {
             ""
         };
-        let info = format!("{path}   ·   Amounts in bb{status}");
-        ui.painter().text(
-            pos2(x, y + 62.),
-            Align2::LEFT_CENTER,
-            &info,
-            fit(ui, &info, 14. * s, w - 12.),
-            if self.provisional { GOLD } else { MUTED },
-        );
-        readout(ui, rect(x, y + 48., w, 28.), "reply path", || info.clone());
+
         let step = ((w + 8.) / self.branches.len() as f32).min(209.);
         if self.focus && !ui.is_sizing_pass() {
             ui.memory_mut(|m| {
@@ -138,7 +143,20 @@ impl Page {
         }
         let branch = &self.branches[self.selected];
         let d = &study.decisions[branch.index];
-        let Ok(mixes) = &branch.mixes else {
+        let info = format!(
+            "{path}   ·   {} to act   ·   Pot {} bb   ·   Amounts in bb{status}",
+            d.position,
+            display_chips(d.pot)
+        );
+        ui.painter().text(
+            pos2(x, y + 62.),
+            Align2::LEFT_CENTER,
+            &info,
+            fit(ui, &info, 14. * s, w - 12.),
+            if self.provisional { GOLD } else { MUTED },
+        );
+        readout(ui, rect(x, y + 48., w, 28.), "reply path", || info.clone());
+        let Ok(samples) = &branch.mixes else {
             note(
                 ui,
                 rect(x, y + 164., w, 110.),
@@ -148,22 +166,37 @@ impl Page {
             );
             return back;
         };
-        let reach = |i: usize| mixes[i].as_ref().map_or(0., |v| v.reach);
-        let context = format!(
-            "{} to act   ·   Pot {} bb",
-            d.position,
-            display_chips(d.pot)
-        );
-        heading(ui, pos2(x, y + 163.), &context, 18. * s, TEXT);
+        self.hand.switch(ui, pos2(x, y + 144.), s);
+        if self.hand.selected && !self.hand.available() {
+            note(
+                ui,
+                rect(x, y + 230., w, 80.),
+                "This hand has no compatible opponent at the street start. Choose All hands.",
+                16. * s,
+                GOLD,
+            );
+            return back;
+        }
+        let mixes = samples.each_ref().map(|sample| {
+            if self.hand.selected {
+                sample.holding.as_ref()
+            } else {
+                sample.all.as_ref()
+            }
+        });
+        let reach = |i: usize| mixes[i].map_or(0., |v| v.reach);
         let rate = format!(
             "Deals here   ·   {} original   ·   {} with rules",
             percent(reach(0)),
             percent(reach(1))
         );
         right(ui, pos2(r.right(), y + 163.), &rate, 15. * s, MUTED);
-        readout(ui, rect(x, y + 140., w, 42.), "reply reach", || {
-            format!("{context}. {rate}")
-        });
+        readout(
+            ui,
+            rect(x + 406., y + 140., w - 406., 42.),
+            "reply reach",
+            || rate.clone(),
+        );
         let panel = rect(x, y + 196., w, 336.);
         ui.painter().rect_filled(panel, 14, WELL);
         let before = x + w * 0.49;
@@ -189,9 +222,7 @@ impl Page {
                 fit(ui, &label, 19. * s, w * 0.235),
                 color,
             );
-            let values = mixes
-                .each_ref()
-                .map(|m| m.as_ref().map(|v| v.frequencies[i]));
+            let values = mixes.map(|m| m.map(|v| v.frequencies[i]));
             let cells = values.map(|v| v.map_or_else(|| "No deals".into(), percent));
             for (j, edge) in [before, after].into_iter().enumerate() {
                 let ink = if values[j].is_none() {
@@ -235,7 +266,21 @@ impl Page {
                 )
             });
         }
-        let help = match mixes {
+        let exact;
+        let help: &str = match mixes {
+            [Some(_), None] if self.hand.selected => {
+                "This hand never takes this line with the rules. Choose All hands to see whether others do."
+            }
+            [None, None] if self.hand.selected => {
+                "This hand never reaches this point in either solve. Try a different action or choose All hands."
+            }
+            [None, Some(_)] if self.hand.selected => {
+                "Only the rules bring this hand here. The original strategy has no reply to compare."
+            }
+            [Some(_), Some(_)] if self.hand.selected => {
+                exact = self.hand.explain();
+                &exact
+            }
             [None, None] => {
                 "This decision never comes up in either solve. Pick another action to compare replies."
             }
