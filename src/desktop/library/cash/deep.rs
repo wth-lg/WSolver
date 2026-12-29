@@ -1,6 +1,9 @@
-//! Six-handed starts with two assumed flop ranges. Only the chosen pair is decoded.
+//! Six-handed starts with two assumed flop ranges. Decode only the selected snapshot.
 use super::{INVALID, Item, Pair, Setup, Study};
+use crate::desktop::model::{class, class_index};
+use chop_solver::{cards::parse_board, range::parse_range};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 const BOARDS: [&str; 3] = ["As 7d 2c", "8h 7h 5c", "Qc Qd 6c"];
@@ -14,6 +17,60 @@ static FILES: [Pair; 6] = [
     pair!("sixmax100-v1", "btn-sb-3bet-call-3"),
 ];
 
+#[derive(Clone, Copy)]
+pub(in crate::desktop) enum Family {
+    BigBlind,
+    SmallBlind,
+}
+
+impl Family {
+    // Recover the original class weights from the physical setups. No pair
+    // can hit all three disjoint boards. Recheck every surviving combination
+    // on each board before offering the shorter, editable notation.
+    pub(in crate::desktop) fn ranges(self) -> Result<[String; 2], String> {
+        let mut classes = [BTreeMap::new(), BTreeMap::new()];
+        let mut seen = Vec::new();
+        let mut samples = Vec::new();
+        Index::get()?;
+        let start = match self {
+            Self::BigBlind => 0,
+            Self::SmallBlind => BOARDS.len(),
+        };
+        for file in &FILES[start..start + BOARDS.len()] {
+            let s: Setup = serde_json::from_slice(file.setup)
+                .map_err(|_| "The reference setup is unavailable.")?;
+            let board = parse_board(&s.board)?;
+            if board.len() != 3 || board.iter().any(|c| seen.contains(c)) {
+                return Err("The reference flops overlap.".into());
+            }
+            seen.extend_from_slice(&board);
+            let hands = [parse_range(&s.oop, &[])?, parse_range(&s.ip, &[])?];
+            for (all, seat) in classes.iter_mut().zip(&hands) {
+                for h in seat {
+                    all.insert(class_index(h.cards), h.weight);
+                }
+            }
+            samples.push((board, hands));
+        }
+        let ranges = classes.map(|seat| {
+            seat.into_iter()
+                .map(|(id, w)| {
+                    let name = class(id);
+                    if w == 1. { name } else { format!("{name}:{w}") }
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        for (board, hands) in samples {
+            for (text, expected) in ranges.iter().zip(hands) {
+                if parse_range(text, &board)? != expected {
+                    return Err("The reference weights do not match.".into());
+                }
+            }
+        }
+        Ok(ranges)
+    }
+}
 #[derive(Deserialize)]
 pub(super) struct Index {
     version: u32,

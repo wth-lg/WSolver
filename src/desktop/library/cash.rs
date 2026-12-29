@@ -46,6 +46,7 @@ macro_rules! pair {
 }
 
 mod deep;
+pub(in crate::desktop) use deep::Family;
 
 static FILES: [Pair; 12] = [
     pair!("raise-as7d2c"),
