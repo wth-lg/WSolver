@@ -144,7 +144,7 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
             (335., "Weight", MUTED),
             (477., &a, ac),
             (717., &b, bc),
-            (862., "EV (bb)", MUTED),
+            (833., "EV (bb)", MUTED),
         ] {
             right(ui, at(x, 261.), title, 14., col);
         }
@@ -152,7 +152,8 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
             let y = 279. + 61. * i as f32;
             let tile = area(0., y, 890., 55.);
             ui.painter().rect_filled(tile, 8, WELL);
-            let board = state.board(row.flop.cards);
+            let target = state.board(row.flop.cards);
+            let board = &target.cards;
             cards(ui, at(14., y + 8.), board, 28.);
             let Some((freq, ev)) = values(row) else {
                 let msg = "No measured strategy at this decision";
@@ -170,7 +171,7 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
                 (335., pct(share), TEXT),
                 (477., pct(1. - freq), ac),
                 (717., pct(freq), bc),
-                (862., ev.clone(), TEXT),
+                (833., ev.clone(), TEXT),
             ] {
                 right(ui, at(x, y + 28.), s, 16., col);
             }
@@ -180,16 +181,35 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
                 let split = strip.right() - strip.width() * freq as f32;
                 ui.painter().rect_filled(strip.with_min_x(split), 3, bc);
             }
-            readout(ui, tile, ("cash strategy", i), || {
-                format!(
-                    "{}. Reach {}. Weight {}. {a} {}. {b} {}. EV {ev} big blinds.",
-                    card_names(board),
-                    pct(reach),
-                    pct(share),
-                    pct(1. - freq),
-                    pct(freq)
-                )
-            });
+            let btn = hit(ui, tile, ("cash strategy", target.row));
+            let title = format!("Inspect {}", card_names(board));
+            let label = format!(
+                "{title}. Reach {}. Weight {}. {a} {}. {b} {}. EV {ev} big blinds.",
+                pct(reach),
+                pct(share),
+                pct(1. - freq),
+                pct(freq)
+            );
+            btn.widget_info(|| WidgetInfo::labeled(Role::Button, true, label.as_str()));
+            let end = tile.right_center() - vec2(21., 0.);
+            let hot = btn.hovered() || btn.has_focus();
+            let stroke = Stroke::new(2., if hot { MINT } else { MUTED });
+            for dy in [-5., 5.] {
+                ui.painter()
+                    .line_segment([end + vec2(-5., dy), end], stroke);
+            }
+            if hot {
+                outline(ui, tile, 8, MINT);
+            }
+            if state.return_to == Some(target.row) {
+                state.return_to = None;
+                btn.request_focus();
+            } else if btn.clicked() && !repeating(ui) {
+                state.detail = Some(target);
+                state.focus = true;
+                ui.ctx().request_discard("Explain a board");
+                return;
+            }
         }
     }
     let why = "Reach is how often play gets here. Weight combines reach and flop chance. The equal average counts each flop once.";
