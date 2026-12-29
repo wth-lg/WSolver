@@ -1,3 +1,4 @@
+mod hands;
 use super::*;
 use crate::desktop::model::schedule_name;
 use chop_solver::solve::ComboReport;
@@ -112,6 +113,7 @@ fn missing(solved: &Solved, index: usize, row: usize) -> &'static str {
 pub(super) struct Selection {
     decision: usize,
     hands: Vec<usize>,
+    picker: hands::Picker,
     unavailable: Option<&'static str>,
 }
 
@@ -132,6 +134,7 @@ impl Selection {
         Self {
             decision,
             hands,
+            picker: hands::Picker::default(),
             unavailable: None,
         }
     }
@@ -190,12 +193,8 @@ impl Selection {
         let node = &study.decisions[self.decision];
         let combos = &original.nodes[self.decision].combos;
         let selected = &mut self.hands[self.decision];
-        ComboBox::from_id_salt(("combo", self.decision))
-            .width(134.)
-            .height(270.)
-            .show_index(&mut row, selected, combos.len(), |i| {
-                RichText::new(&combos[i].cards).size(15. * scale)
-            });
+        self.picker
+            .show(&mut row, self.decision, selected, combos, scale);
 
         // A new solve always passes through Running. Check support only once per selection.
         if locked.is_none() || cursor != (self.decision, *selected) {

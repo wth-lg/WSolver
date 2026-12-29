@@ -162,20 +162,13 @@ impl Comparison {
             }
         }
         if filter_changed {
-            let query: String = self
-                .query
-                .chars()
-                .map(|c| match c.to_ascii_lowercase() {
-                    lower @ ('c' | 'd' | 'h' | 's' | 'o') => lower,
-                    _ => c.to_ascii_uppercase(),
-                })
-                .collect();
+            let query = HandQuery::new(&self.query);
             for seat in [1 - self.actor, self.actor] {
                 let indices = &self.groups[self.group].indices[seat];
                 self.shown[seat] = indices
                     .iter()
                     .copied()
-                    .filter(|&i| self.hands[seat][i].matches(&query))
+                    .filter(|&i| query.matches(&self.hands[seat][i].name))
                     .collect();
                 if pick.is_none()
                     && let Some(&id) = self.shown[seat].first()
@@ -242,7 +235,7 @@ impl Comparison {
                 .frame(Frame::NONE)
                 .margin(0)
                 .hint_text("Find As, KK or AsAd")
-                .char_limit(5)
+                .char_limit(16)
                 .align(Align2::LEFT_CENTER),
         );
         outline(ui, r, 8, if input.has_focus() { MINT } else { LINE });
