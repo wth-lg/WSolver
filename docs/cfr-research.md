@@ -248,6 +248,60 @@ which results you can expect to see in Solver lab.
   responses. A comparison using predicted leaf values would also need to
   check those predictions against complete continuations.
 
+## Dealing six full ranges
+
+In [Defend BB](local-tools.md#defend-the-big-blind), every seat can hold
+every pair of distinct cards with equal weight before the betting starts.
+That lets us draw five board cards and twelve private cards from one deck
+without replacement. Every legal ordered deal has the same probability.
+After ignoring the order inside each hand and the board, every legal
+allocation has the same number of orderings. This gives the same law as
+drawing uniform hands independently and rejecting conflicts. Keep the
+weighted sampler for restricted ranges. Uniform draws would change that
+game.
+
+The training rule stays [chance-sampled CFR](https://proceedings.neurips.cc/paper/2009/hash/00411460f7c92d2124a67ea0f4cb5f85-Abstract.html)
+with [linear weighting](https://arxiv.org/abs/1809.04040). Every nonempty
+batch freezes one profile, computes mean regret changes over the deals
+and updates the average using each player's own reach. Batch 15 gets
+15 times the weight of batch 1. We still draw separate proposals. The
+correlated sampling technique discussed above changes the relationship
+between proposals.
+
+### What got faster?
+
+On an Apple M3 Max with four workers, each measured run drew and ranked
+six batches of 65,536 proposals, seed 42. The table shows valid deals
+per second. We alternated order, dropped one warm-up pair and took the
+median of eleven runs per method. These timings exclude training.
+
+| Seats | Reject conflicts | Deal without replacement |
+| --- | ---: | ---: |
+| 2 | 17.66 million | 37.12 million |
+| 6 | 6.22 million | 18.98 million |
+| 9 | 1.17 million | 8.19 million |
+
+For the six-seat exercise, twelve training batches of 32,768 proposals
+produced 112,248 valid deals with rejection and 393,216 with the full
+deck. The additional valid deals cost time to traverse. One local run
+took **158 ms** with rejection and **386 ms** without it. Only the latter
+gave enough training observations to offer any hands under the practice
+limits at this decision.
+
+The lesson uses fifteen batches, or **491,520 deals**. Training took
+**480 ms** in one run. Another **112 ms** priced all 1,326 hands on
+1,048,576 new deals, skipping 20 million proposals after training to
+keep the evaluation interval separate. The solver weights each deal
+by the probability of the five earlier moves, including the folds. It
+compares calling and folding on the same board and hidden cards.
+
+The call advantage for **451 of 1,326** combinations was within two
+paired standard errors of zero. With many hands, some estimates can
+look decisive by chance. This calculation measures fresh-deal noise
+for a fixed strategy and excludes uncertainty from learning the strategy.
+More fresh deals alone cannot fix a poorly trained decision or certify
+an equilibrium for six players.
+
 ## Training, search and reading an opponent
 
 [Sampling](https://proceedings.neurips.cc/paper_files/paper/2009/file/00411460f7c92d2124a67ea0f4cb5f85-Paper.pdf)
