@@ -1,14 +1,25 @@
 use super::{Play, Scratch, Sweep};
-use crate::three::physical::Storage;
+use crate::three::physical::{Storage, terminal::Load};
 use std::sync::atomic::AtomicBool;
 
 pub(super) const STACK: usize = 2 << 20;
 
-pub(super) fn effective(map: &super::Map, workers: usize) -> Result<usize, String> {
+pub(super) fn effective(map: &super::Map, workers: usize, load: Load) -> Result<usize, String> {
     if !(1..=32).contains(&workers) {
         return Err("use 1–32 card workers".into());
     }
-    Ok(if workers > 1 && map.blocks.iter().any(|b| b.copies > 1) {
+    if workers == 1 {
+        return Ok(1);
+    }
+    if load.by_hand && super::river::single_board(map) {
+        // A tiny rank scan costs less than distributing it. Leave enough
+        // terminal work in each group to amortize the joins.
+        return Ok(workers
+            .min(map.stats.terminals / 2)
+            .min((load.visits / 8_000) as usize)
+            .max(1));
+    }
+    Ok(if map.blocks.iter().any(|b| b.copies > 1) {
         workers
     } else {
         1
@@ -22,7 +33,7 @@ impl<'a, B: Storage> Sweep<'a, B> {
         workers: usize,
     ) -> Result<Self, String> {
         Ok(Self {
-            workers: effective(&game.map, workers)?,
+            workers: effective(&game.map, workers, game.table.work(game.stats()))?,
             ..Self::new(game, cancel)
         })
     }

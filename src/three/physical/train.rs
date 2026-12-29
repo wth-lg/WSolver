@@ -13,7 +13,7 @@ use std::sync::atomic::AtomicBool;
 /// Excludes Rust runtime and allocator overhead.
 #[derive(Clone, Copy, Debug)]
 pub struct TrainCost {
-    /// One if the tree has no public card transitions.
+    /// Active traversal threads. Small river games stay on the caller.
     pub workers: usize,
     pub learned_bytes: usize,
     pub bytes: usize,
@@ -56,8 +56,8 @@ impl<T: Storage> Game<T> {
         self.train_with_workers(method, rounds, 1, memory_mib, cancel)
     }
 
-    /// One private pool for the run. Each card block is reduced in deck
-    /// order, so changing the worker count preserves the single-worker sums.
+    /// One private pool for the run. Card and action reductions use their
+    /// original order, retaining the same sums at different worker counts.
     pub fn train_with_workers(
         self,
         method: Method,
@@ -98,7 +98,7 @@ impl TrainCost {
         rounds: u32,
         workers: usize,
     ) -> Result<Self, String> {
-        let sweep = Footprint::new(cards, map, workers)?;
+        let sweep = Footprint::new(cards, map, workers, load)?;
         if !(1..=100_000).contains(&rounds) {
             return Err("use 1–100000 training rounds".into());
         }
