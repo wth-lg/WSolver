@@ -119,7 +119,7 @@ impl Reply {
         })
     }
 
-    pub fn show(&mut self, ui: &Ui, r: Rect) {
+    pub fn show(&mut self, ui: &Ui, r: Rect, odds: Option<super::lesson::Odds>) {
         let x = r.left();
         let y = r.top();
         let title = format!("After {}", self.after);
@@ -234,6 +234,15 @@ impl Reply {
                     mix[0], self.unit, prices[0], mix[1], self.unit, prices[1]
                 )
             });
+        }
+        if let Some(odds) = odds
+            && let Some(&[fold, call]) = hands[1].prices.as_deref()
+        {
+            let area = r
+                .with_min_y(y + 295.)
+                .with_max_y((r.bottom() - 56.).min(y + 462.));
+            odds.show(ui, area, call - fold);
+            return;
         }
         let hint = if hands.iter().any(|h| h.prices.is_none()) {
             "No support means the opponent never takes this line against this hand. There is no price to compare."

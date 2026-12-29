@@ -27,6 +27,7 @@ pub(super) struct Sheet {
     board: Vec<Card>,
     actions: Vec<Action>,
     hands: hands::Hands,
+    example: Option<lesson::Example>,
     history: String,
     line: Vec<Step>,
     reply: Option<Result<reply::Reply, String>>,
@@ -64,6 +65,7 @@ impl Sheet {
             board: pos.board.to_vec(),
             actions: actions.iter().map(|a| a.0).collect(),
             hands: hands::Hands::new(range, selected),
+            example: None,
             history: if line.is_empty() {
                 "First action".into()
             } else {
@@ -303,6 +305,10 @@ impl Sheet {
                     }
                 });
         }
+        if let Some(example) = self.example {
+            example.controls(self, ui, r, source);
+            return;
+        }
         let hint = if self.result.is_some() && current.fixed.is_none() {
             "This hand can still adjust. Select a move to lock it too. Open Hands to review active locks."
         } else if self.result.is_some() {
@@ -480,10 +486,14 @@ impl Sheet {
             self.following = false;
         }
         let mut footer = r.with_min_y(r.bottom() - 40.);
+        let odds = self
+            .example
+            .filter(|_| self.selected == Some(1))
+            .and_then(|e| e.odds(self));
         if self.following
             && let Some(Ok(reply)) = &mut self.reply
         {
-            reply.show(ui, r);
+            reply.show(ui, r, odds);
             if button(ui, footer, "Back to totals", None) || shortcut(ui, Key::Escape) {
                 self.following = false;
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Follow move")));

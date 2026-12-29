@@ -1,7 +1,9 @@
+mod odds;
 use super::{Job, Sheet, Solved, Spot, Step, announce, cards, shortcut};
 use crate::desktop::paint::*;
 use chop_solver::cards::parse_board;
 use eframe::egui::*;
+pub(super) use odds::Odds;
 use wsolver::{
     equity::omaha::{
         parse_hand,
@@ -84,12 +86,11 @@ impl Lesson {
         }
         let mut sheet = Sheet::new(&line, *seat, actions, hands, draw, &p);
         sheet.board = game.visible(p.board, &mut [0; 5]).to_vec();
-        let rate = f64::from(self.rate) / 100.;
-        sheet.hands.rows[1 - draw].fixed = Some(vec![0., 1.]);
-        sheet.solve(ui, &self.spot, &[1. - rate, rate]);
-        // Even at zero bluffs the strong hand bets. Show the caller.
-        sheet.selected = Some(1);
-        sheet.following = true;
+        Example {
+            draw,
+            rate: self.rate,
+        }
+        .apply(&mut sheet, ui, &self.spot);
         Ok((game, sheet))
     }
 
@@ -103,6 +104,9 @@ impl Lesson {
         }
         if let Some((game, sheet)) = &mut self.active {
             if !sheet.show(ui, body, gap, &self.spot, game) {
+                if let Some(at) = sheet.example {
+                    self.rate = at.rate;
+                }
                 self.active = None;
                 ui.ctx().request_discard("Back to the Omaha example");
             }
@@ -209,24 +213,14 @@ impl Lesson {
             17.,
             TEXT,
         );
-        let size = (r.width() - 32.) / 5.;
-        for (i, n) in [0, 25, 50, 75, 100].into_iter().enumerate() {
-            let area = rect(x + i as f32 * (size + 8.), y + 266., size, 39.);
-            let text = format!("{n}%");
-            let active = self.rate == n;
-            let b = button_response(ui, area, &text, active.then_some(MINT));
-            b.widget_info(|| {
-                WidgetInfo::selected(
-                    Role::Button,
-                    self.job.is_none(),
-                    active,
-                    format!("Bluff {text}"),
-                )
-            });
-            if b.clicked() && self.job.is_none() {
-                self.rate = n;
-                ui.ctx().request_discard("Adjust Omaha bluff rate");
-            }
+        if let Some(n) = rates(
+            ui,
+            rect(x, y + 266., r.width(), 39.),
+            Some(f64::from(self.rate) / 100.),
+            self.job.is_none(),
+        ) {
+            self.rate = n;
+            ui.ctx().request_discard("Adjust Omaha bluff rate");
         }
         let tip=self.error.as_deref().unwrap_or("What share of all bets are bluffs? Solve once with both players free and again with these two hands fixed.");
         let why = rect(x, y + 326., r.width(), 78.);
@@ -272,5 +266,74 @@ impl Lesson {
             }
         }
         true
+    }
+}
+
+fn rates(ui: &Ui, r: Rect, selected: Option<f64>, enabled: bool) -> Option<u8> {
+    let width = (r.width() - 32.) / 5.;
+    let mut choice = None;
+    for (i, n) in [0, 25, 50, 75, 100].into_iter().enumerate() {
+        let at = rect(
+            r.left() + i as f32 * (width + 8.),
+            r.top(),
+            width,
+            r.height(),
+        );
+        let active = selected == Some(f64::from(n) / 100.);
+        let text = format!("{n}%");
+        let b = button_response(ui, at, &text, active.then_some(MINT));
+        b.widget_info(|| {
+            WidgetInfo::selected(
+                Role::Button,
+                b.enabled() && enabled,
+                active,
+                format!("Bluff {text}"),
+            )
+        });
+        ui.ctx()
+            .accesskit_node_builder(b.id, |node| node.set_selected(active));
+        if b.clicked() && enabled {
+            choice = Some(n);
+        }
+    }
+    choice
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Example {
+    draw: usize,
+    rate: u8,
+}
+
+impl Example {
+    fn apply(self, sheet: &mut Sheet, ui: &Ui, source: &Spot) {
+        let rate = f64::from(self.rate) / 100.;
+        sheet.example = Some(self);
+        sheet.hands.at = self.draw;
+        sheet.hands.rows[1 - self.draw].fixed = Some(vec![0., 1.]);
+        sheet.solve(ui, source, &[1. - rate, rate]);
+        // Even at zero bluffs the strong hand bets. Show the caller.
+        sheet.selected = Some(1);
+        sheet.following = true;
+    }
+
+    pub(super) fn controls(self, sheet: &mut Sheet, ui: &Ui, r: Rect, source: &Spot) {
+        let x = r.left();
+        let y = r.top() + 365.;
+        let title = "Bluff with the missed draw";
+        heading(ui, pos2(x, y), title, 17., TEXT);
+        let hint = "Each choice sets kings to bet every time, changes the draw’s bluff rate and shows the call with queens.";
+        readout(
+            ui,
+            rect(x, y - 12., r.width(), 24.),
+            "Try another rate",
+            || format!("{title}. {hint}"),
+        );
+        let active = self.odds(sheet).filter(|o| o.kings == 1.).map(|o| o.draw);
+        let at = rect(x, y + 20., r.width(), 37.);
+        if let Some(rate) = rates(ui, at, active, sheet.job.is_none()) {
+            Self { rate, ..self }.apply(sheet, ui, source);
+        }
+        paragraph(ui, r.with_min_y(at.bottom() + 14.), hint, MUTED);
     }
 }
