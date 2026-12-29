@@ -1,4 +1,5 @@
 //! Saving is explicit. Opening produces an editable draft, never a solve.
+mod find;
 mod manage;
 
 use super::{
@@ -26,6 +27,7 @@ pub(super) struct Browser {
     message: Option<(String, Color32)>,
     page: Page,
     rename: manage::Rename,
+    filter: find::Filter,
 }
 
 pub(super) enum Action {
@@ -85,6 +87,7 @@ impl Browser {
             message: None,
             page: Page::List,
             rename: manage::Rename::default(),
+            filter: find::Filter::default(),
         };
         browser.reload();
         browser
@@ -128,7 +131,7 @@ impl Browser {
     }
 
     fn list(&mut self, ui: &mut Ui, draft: &Draft) -> Result<Action, String> {
-        let (_, r) = ui.allocate_space(vec2(724., 516.));
+        let (_, r) = ui.allocate_space(vec2(724., 532.));
         let at = |x, y| r.min + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
         heading(ui, at(0., 17.), "Omaha setups", 23., TEXT);
@@ -191,6 +194,7 @@ impl Browser {
             book.save(self.name.trim(), self.tag.trim(), draft)?;
             self.name.clear();
             self.tag.clear();
+            self.filter = find::Filter::default();
             self.message = Some((
                 "Setup saved. You can reopen it here after restarting WSolver.".into(),
                 MINT,
@@ -201,22 +205,13 @@ impl Browser {
             paragraph(ui, status, message, *color);
             readout(ui, status, "feedback", || message.clone());
         }
-        if button(ui, area(622., 220., 102., 32.), "Reload", None) {
+        if button(ui, area(470., 0., 102., 34.), "Reload", None) {
             self.reload();
         }
         let Some(book) = &self.book else {
             return Ok(Action::Stay);
         };
-        heading(
-            ui,
-            at(0., 236.),
-            format!(
-                "Saved on this Mac   ·   {} of {CAPACITY}",
-                book.entries().len()
-            ),
-            17.,
-            TEXT,
-        );
+        let visible = self.filter.visible(ui, at(0., 218.), book.entries());
         if book.entries().is_empty() {
             heading(ui, at(0., 305.), "Keep a starting point", 19., TEXT);
             paragraph(
@@ -226,58 +221,51 @@ impl Browser {
                 MUTED,
             );
         } else {
-            let list = area(0., 267., 724., 249.);
-            let mut child = ui.new_child(UiBuilder::new().max_rect(list));
-            child.shrink_clip_rect(list);
-            ScrollArea::vertical().show(&mut child, |ui| {
-                for (i, entry) in book.entries().iter().enumerate() {
-                    let (_, row) = ui.allocate_space(vec2(708., 74.));
-                    if !ui.is_rect_visible(row) {
-                        continue;
-                    }
-                    let mut item = ui.new_child(UiBuilder::new().id_salt(i).max_rect(row));
-                    ui.painter().rect_filled(row, 10, WELL);
-                    let p = row.min;
-                    board(&item, p + vec2(13., 18.), entry, 27.);
-                    text(
-                        &mut item,
-                        rect(p.x + 193., p.y + 8., 313., 27.),
-                        &entry.name,
-                        17.,
-                        TEXT,
-                    );
-                    let game = &entry.recipe;
-                    let detail = format!(
-                        "Pot {}   ·   Stacks {} / {}   ·   {}",
-                        game.pot, game.stacks[0], game.stacks[1], entry.tag
-                    );
-                    text(
-                        &mut item,
-                        rect(p.x + 193., p.y + 37., 313., 26.),
-                        detail.trim_end_matches([' ', '·']),
-                        14.,
-                        MUTED,
-                    );
-                    for (action, page, offset) in [
-                        ("Manage", Page::Manage(i), 187.),
-                        ("Open", Page::Open(i), 96.),
-                    ] {
-                        let region = rect(row.right() - offset, p.y + 19., 83., 36.);
-                        let clicked = button(&item, region, action, None);
-                        item.ctx()
-                            .accesskit_node_builder(item.make_persistent_id(action), |node| {
-                                node.set_description(entry.name.clone())
-                            });
-                        if clicked && !repeating(&item) {
-                            self.message = None;
-                            if let Page::Manage(_) = page {
-                                self.rename = manage::Rename::from(entry);
-                            }
-                            self.page = page;
+            for (slot, i) in visible.into_iter().enumerate() {
+                let row = area(0., 288. + slot as f32 * 84., 724., 74.);
+                let entry = &book.entries()[i];
+                let mut item = ui.new_child(UiBuilder::new().id_salt(i).max_rect(row));
+                ui.painter().rect_filled(row, 10, WELL);
+                let p = row.min;
+                board(&item, p + vec2(13., 18.), entry, 27.);
+                text(
+                    &mut item,
+                    rect(p.x + 193., p.y + 8., 313., 27.),
+                    &entry.name,
+                    17.,
+                    TEXT,
+                );
+                let game = &entry.recipe;
+                let detail = format!(
+                    "Pot {}   ·   Stacks {} / {}   ·   {}",
+                    game.pot, game.stacks[0], game.stacks[1], entry.tag
+                );
+                text(
+                    &mut item,
+                    rect(p.x + 193., p.y + 37., 313., 26.),
+                    detail.trim_end_matches([' ', '·']),
+                    14.,
+                    MUTED,
+                );
+                for (action, page, offset) in [
+                    ("Manage", Page::Manage(i), 187.),
+                    ("Open", Page::Open(i), 96.),
+                ] {
+                    let region = rect(row.right() - offset, p.y + 19., 83., 36.);
+                    let clicked = button(&item, region, action, None);
+                    item.ctx()
+                        .accesskit_node_builder(item.make_persistent_id(action), |node| {
+                            node.set_description(entry.name.clone())
+                        });
+                    if clicked && !repeating(&item) {
+                        self.message = None;
+                        if let Page::Manage(_) = page {
+                            self.rename = manage::Rename::from(entry);
                         }
+                        self.page = page;
                     }
                 }
-            });
+            }
         }
         Ok(Action::Stay)
     }
