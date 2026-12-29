@@ -1,18 +1,9 @@
 use super::*;
 
 impl Chart {
-    pub(super) fn grid(&mut self, ui: &Ui, r: Rect, colors: &[Color32]) {
-        let stride = (r.size() + vec2(2., 2.)) / 13.;
-        let tile = |i: usize| {
-            Rect::from_min_size(
-                r.min + vec2((i % 13) as f32 * stride.x, (i / 13) as f32 * stride.y),
-                stride - vec2(2., 2.),
-            )
-        };
-        let resp = hit(ui, r, "range grid");
-        let hot = resp
-            .hover_pos()
-            .and_then(|p| (0..169).find(|&i| tile(i).contains(p)));
+    pub(super) fn grid(&mut self, ui: &Ui, matrix: &Matrix, colors: &[Color32]) {
+        let resp = hit(ui, matrix.area(), "range grid");
+        let hot = resp.hover_pos().and_then(|p| matrix.at(p));
         if std::mem::take(&mut self.focus) || resp.clicked() {
             resp.request_focus();
         }
@@ -21,31 +12,22 @@ impl Chart {
         {
             self.selected = i;
         }
-        if resp.has_focus() {
-            let (row, col) = (self.selected / 13, self.selected % 13);
-            for (key, next) in [
-                (Key::ArrowUp, row.saturating_sub(1) * 13 + col),
-                (Key::ArrowDown, (row + 1).min(12) * 13 + col),
-                (Key::ArrowLeft, row * 13 + col.saturating_sub(1)),
-                (Key::ArrowRight, row * 13 + (col + 1).min(12)),
-            ] {
-                if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
-                    ui.memory_mut(|m| m.move_focus(FocusDirection::None));
-                    self.selected = next;
-                }
-            }
+        if resp.has_focus() && ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+            Matrix::navigate(ui, &mut self.selected, |i| {
+                !self.cells[i].indices.is_empty()
+            });
         }
         let name = class(self.selected);
         resp.widget_info(|| {
             WidgetInfo::labeled(
                 Role::Button,
                 true,
-                format!("Range grid. {name}. Use the arrow keys to browse."),
+                format!("Range grid. {name}. Use the arrow keys to browse. Page up and down skip empty hands. Home and End jump to the first and last."),
             )
         });
         let p = ui.painter();
         for (i, cell) in self.cells.iter().enumerate() {
-            let b = tile(i);
+            let b = matrix.tile(i);
             let selected = i == self.selected;
             let present = !cell.indices.is_empty();
             let active = cell.deal_share > 0.;

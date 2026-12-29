@@ -1,6 +1,7 @@
 mod editor;
 mod job;
 mod library;
+mod matrix;
 mod predict;
 mod summary;
 mod walk;
