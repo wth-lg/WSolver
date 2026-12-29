@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.54.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.53 or earlier,
+This guide covers **0.55.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.54 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -39,6 +39,12 @@ Press **R** to review it, **T** to try it again or **M** to
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
 moves to Mac accessibility tools. Practice adds feedback after you answer.
+
+**Should you call a pot-sized Omaha bet?** Press **Command-K**, type
+`omaha locks` and press **Return**. Choose **Solve the call**. Your
+opponent bets every set of kings and a quarter of their missed draws.
+Only one in five bets is a bluff. [Change the bluff rate](docs/omaha-locks.md)
+to 50%, then 75%, and watch the call change from a loss to a gain.
 
 **Why does a solver call more often?** Press **Command-K**, type
 `omaha menu` and press **Return**. Choose **Solve game**, press **3**
@@ -335,7 +341,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.54.0, build 58).
+The script builds and verifies `target/WSolver.app` (0.55.0, build 59).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

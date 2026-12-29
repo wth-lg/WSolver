@@ -26,6 +26,9 @@ forecast helps. On the two-bet river, PDCFR+ met the goal in 96 rounds
 and Stock needed 1,504. On the larger river with raises, Stock finished in
 160 rounds and PDCFR+ needed 416. The exact Omaha trainer reuses the
 action-value buffer, so the forecasts fit the same training budget.
+For [a two-hand bluffing game](omaha-locks.md#reproduce-the-method-choice),
+all nine rules met a 0.0001% target with both betting hands fixed.
+Only PCFR+, PDCFR+ and Half met it when the bettor could adjust too.
 
 ## Why Study offers nine methods
 
