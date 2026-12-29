@@ -6,6 +6,7 @@ mod game;
 mod layout;
 mod orders;
 mod profile;
+mod sweep;
 pub use profile::{Decision, Hand, Info, Profile};
 mod terminal;
 pub use game::{Game, GameCost};

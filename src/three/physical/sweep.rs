@@ -1,0 +1,259 @@
+use super::{Board, Game, Profile, check};
+use crate::three::Values;
+use std::sync::atomic::AtomicBool;
+
+impl Profile {
+    /// Includes the retained game, fixed profile and traversal buffers.
+    pub fn evaluation_bytes(&self) -> usize {
+        self.game.profile_bytes()
+            + Sweep::new(&self.game, &AtomicBool::new(false)).workspace_bytes()
+    }
+
+    /// Expected net ticks and the best unilateral response for each player.
+    /// Opponents keep their full policies, including on unplayed lines. A
+    /// player can react to their own hand and the public history alone.
+    /// There is no equilibrium guarantee in a three-player game.
+    pub fn evaluate(&self, memory_mib: usize, cancel: &AtomicBool) -> Result<[Values; 3], String> {
+        check(cancel)?;
+        if self.game.stats().visits > 500_000_000 {
+            return Err("one evaluation exceeds 500 million terminal deal visits".into());
+        }
+        if !(1..=4096).contains(&memory_mib) || self.evaluation_bytes() > memory_mib << 20 {
+            return Err(format!(
+                "evaluation needs {} MiB. Use 1–4096 MiB or a smaller tree.",
+                self.evaluation_bytes().div_ceil(1 << 20)
+            ));
+        }
+        let sweep = Sweep::new(&self.game, cancel);
+        let mut work = sweep.workspace();
+        sweep.run(self.policy(), &mut work)?;
+        Ok(sweep.values(&work))
+    }
+}
+
+// The same walk can either measure both policy and best reply or retain
+// action values for one simultaneous regret update.
+pub(super) trait Play: Sized + Send {
+    const LEARN: bool;
+    fn split(self, n: usize) -> (Self, Self);
+    fn policy(&self, hands: usize, out: &mut [f64]);
+    fn update(self, own: &[f64], policy: &[f64], actions: &[f64], node: &[f64]);
+}
+
+impl Play for &[f64] {
+    const LEARN: bool = false;
+    fn split(self, n: usize) -> (Self, Self) {
+        self.split_at(n)
+    }
+    fn policy(&self, _: usize, out: &mut [f64]) {
+        out.copy_from_slice(self)
+    }
+    fn update(self, _: &[f64], _: &[f64], _: &[f64], _: &[f64]) {}
+}
+
+pub(super) struct Sweep<'a> {
+    pub(super) game: &'a Game,
+    pub(super) cancel: &'a AtomicBool,
+    hands: [usize; 3],
+    base: [usize; 3],
+    total: usize,
+}
+
+pub(super) struct Work {
+    weights: [Vec<f64>; 3],
+    result: Vec<f64>,
+    scratch: Vec<f64>,
+}
+
+impl<'a> Sweep<'a> {
+    pub(super) fn new(game: &'a Game, cancel: &'a AtomicBool) -> Self {
+        let hands = game.cards().hands.each_ref().map(Vec::len);
+        Self {
+            game,
+            cancel,
+            hands,
+            base: [0, hands[0], hands[0] + hands[1]],
+            total: hands.iter().sum(),
+        }
+    }
+
+    pub(super) fn workspace_bytes(&self) -> usize {
+        size_of::<Work>() + (3 * self.total + self.space(0)) * size_of::<f64>()
+    }
+
+    // Only one sibling's scratch is live. Charge both the best response
+    // lane and all action columns so the same buffers can serve either pass.
+    fn space(&self, i: usize) -> usize {
+        let b = self.game.map.blocks[i];
+        let chance = if b.copies > 1 { 2 * self.total } else { 0 };
+        let local = if b.width > 1 {
+            2 * b.local + self.hands[b.actor.unwrap()] + 2 * self.total
+        } else {
+            0
+        };
+        chance
+            + local
+            + (0..b.width)
+                .map(|a| self.space(b.first + a))
+                .max()
+                .unwrap_or(0)
+    }
+
+    pub(super) fn workspace(&self) -> Work {
+        Work {
+            weights: self
+                .game
+                .cards()
+                .hands
+                .each_ref()
+                .map(|v| v.iter().map(|h| f64::from(h.weight)).collect()),
+            result: vec![0.; 2 * self.total],
+            scratch: vec![0.; self.space(0)],
+        }
+    }
+
+    pub(super) fn run<P: Play>(&self, rows: P, work: &mut Work) -> Result<(), String> {
+        let cards = self.game.cards();
+        let root = cards.board(cards.start().len(), 0).unwrap();
+        let len = if P::LEARN { self.total } else { self.total * 2 };
+        self.visit(
+            0,
+            root,
+            work.weights.each_ref().map(Vec::as_slice),
+            rows,
+            &mut work.result[..len],
+            &mut work.scratch,
+        )
+    }
+
+    pub(super) fn values(&self, work: &Work) -> [Values; 3] {
+        [0, 1, 2].map(|s| {
+            let dot = |offset: usize| {
+                work.weights[s]
+                    .iter()
+                    .zip(&work.result[offset + self.base[s]..])
+                    .map(|(&p, &v)| p * v)
+                    .sum::<f64>()
+                    / self.game.orders().mass()
+            };
+            Values {
+                policy: dot(0),
+                best_response: dot(self.total),
+            }
+        })
+    }
+
+    fn visit<P: Play>(
+        &self,
+        i: usize,
+        prefix: Board,
+        reach: [&[f64]; 3],
+        mut rows: P,
+        out: &mut [f64],
+        tmp: &mut [f64],
+    ) -> Result<(), String> {
+        let b = self.game.map.blocks[i];
+        if b.copies == 1 {
+            return self.play(i, prefix, reach, rows, out, tmp);
+        }
+        let cards = self.game.cards();
+        let (child, tmp) = tmp.split_at_mut(out.len());
+        out.fill(0.);
+        for j in 0..b.copies {
+            let board = cards.board(b.len, prefix.index() * b.copies + j).unwrap();
+            let (sub, rest) = rows.split(b.span);
+            rows = rest;
+            self.play(i, board, reach, sub, child, tmp)?;
+            add(out, child);
+        }
+        // Invalid board/deal pairs contributed zero at the leaves. Each
+        // legal triple has the same number of available continuations.
+        let legal = cards.paths_per_deal(b.len) / cards.paths_per_deal(prefix.cards().len());
+        for v in out {
+            *v /= legal as f64;
+        }
+        Ok(())
+    }
+
+    fn play<P: Play>(
+        &self,
+        i: usize,
+        board: Board,
+        reach: [&[f64]; 3],
+        rows: P,
+        out: &mut [f64],
+        tmp: &mut [f64],
+    ) -> Result<(), String> {
+        let blocks = &self.game.map.blocks;
+        let b = blocks[i];
+        let Some(actor) = b.actor else {
+            let (v, best) = out.split_at_mut(self.total);
+            let (one, rest) = v.split_at_mut(self.hands[0]);
+            let (two, three) = rest.split_at_mut(self.hands[1]);
+            self.game.leaf(
+                &self.game.ends[b.first],
+                board,
+                reach,
+                [one, two, three],
+                self.cancel,
+            )?;
+            if !P::LEARN {
+                best.copy_from_slice(v);
+            }
+            return Ok(());
+        };
+        if b.width == 1 {
+            return self.visit(b.first, board, reach, rows, out, tmp);
+        }
+
+        let n = self.hands[actor];
+        let base = self.base[actor];
+        let (here, mut rest) = rows.split(b.local);
+        let (prob, tmp) = tmp.split_at_mut(b.local);
+        let (actions, tmp) = tmp.split_at_mut(if P::LEARN { b.local } else { 0 });
+        let (next, tmp) = tmp.split_at_mut(n);
+        let (child, tmp) = tmp.split_at_mut(out.len());
+        here.policy(n, prob);
+        out.fill(0.);
+        if !P::LEARN {
+            out[self.total + base..self.total + base + n].fill(f64::NEG_INFINITY);
+        }
+        for (a, policy) in prob.chunks_exact(n).enumerate() {
+            for j in 0..n {
+                next[j] = reach[actor][j] * policy[j];
+            }
+            let mut branch = reach;
+            branch[actor] = next;
+            let id = b.first + a;
+            let successor = blocks[id];
+            let (sub, tail) = rest.split(successor.span * successor.copies);
+            rest = tail;
+            self.visit(id, board, branch, sub, child, tmp)?;
+            // Opponents already see this action in their counterfactual
+            // mass. Only the acting player mixes or chooses here.
+            add(&mut out[..base], &child[..base]);
+            add(&mut out[base + n..self.total], &child[base + n..self.total]);
+            for j in 0..n {
+                out[base + j] += policy[j] * child[base + j];
+            }
+            if P::LEARN {
+                actions[a * n..(a + 1) * n].copy_from_slice(&child[base..base + n]);
+            } else {
+                let begin = self.total + base;
+                add(&mut out[self.total..begin], &child[self.total..begin]);
+                add(&mut out[begin + n..], &child[begin + n..]);
+                for j in begin..begin + n {
+                    out[j] = out[j].max(child[j]);
+                }
+            }
+        }
+        here.update(reach[actor], prob, actions, &out[base..base + n]);
+        Ok(())
+    }
+}
+
+fn add(sum: &mut [f64], data: &[f64]) {
+    for (x, v) in sum.iter_mut().zip(data) {
+        *x += v;
+    }
+}
