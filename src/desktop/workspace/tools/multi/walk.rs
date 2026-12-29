@@ -143,7 +143,12 @@ impl Walk {
             let step = self.history.last().unwrap();
             if let Some(done) = form.show(ui, r, gap, step, &self.result, a) {
                 self.edit = None;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Lock moves")));
+                let focus = if self.hand.is_some() {
+                    "Lock moves"
+                } else {
+                    "Lock range"
+                };
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
                 ui.ctx().request_discard("Return from lock editor");
                 if let lock::Exit::Review(rule) = done {
                     return Some(Finish::Review(rule));
@@ -239,7 +244,7 @@ impl Walk {
                             Some(GOLD),
                         )
                     {
-                        self.edit = Some(lock::Form::new(node, pick.index));
+                        self.edit = Some(lock::Form::new(node, current, a, Some(pick.index)));
                         ui.ctx().request_discard("Set action rates for this hand");
                     }
                     if pick.show(ui, r, node, a, self.map.is_some()) {
@@ -287,6 +292,18 @@ impl Walk {
                     {
                         self.hand = Some(hands::Picker::default());
                         ui.ctx().request_discard("Inspect a hand");
+                    }
+                    if decision::can_lock(a, node)
+                        && button(
+                            ui,
+                            rect(r.right() - 130., r.bottom() - 49., 130., 39.),
+                            "Lock range",
+                            Some(GOLD),
+                        )
+                    {
+                        self.edit = Some(lock::Form::new(node, current, a, None));
+                        ui.ctx()
+                            .request_discard("Set rates on the rest of this range");
                     }
                     decision::show(ui, r, current, node, a)
                 }
