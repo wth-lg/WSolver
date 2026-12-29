@@ -221,8 +221,8 @@ impl Prepared<'_> {
         };
         // Prepared bounds one sweep to at most 500 million node-world
         // visits and cells. Widen before multiplying by the horizon.
-        let per_sweep =
-            2 * (self.tree.node_count() as u64 * self.deals.worlds().len() as u64 + s.cells as u64);
+        let per_sweep = 2
+            * (self.tree().node_count() as u64 * self.deals.worlds().len() as u64 + s.cells as u64);
         let mut work = per_sweep * u64::from(rounds + evaluations);
         if matches!(options.order, Order::Alternating) {
             let refresh = self.nodes.len() as u64 + self.split.cell as u64;
@@ -444,7 +444,25 @@ impl<U: Utility> Sweep<'_, U> {
         profile: Profile,
         cancel: &AtomicBool,
     ) -> Result<(), &'static str> {
+        if game.betting.locks.is_empty() {
+            self.fill::<false>(game, policy, profile, cancel)
+        } else {
+            self.fill::<true>(game, policy, profile, cancel)
+        }
+    }
+
+    fn fill<const LOCKS: bool>(
+        &self,
+        game: &Prepared<'_>,
+        policy: &mut [f64],
+        profile: Profile,
+        cancel: &AtomicBool,
+    ) -> Result<(), &'static str> {
         for b in game.nodes.iter().flatten() {
+            // Forced checks always keep their initial probability of one.
+            if b.width == 1 {
+                continue;
+            }
             let seat = b.slot / 3;
             if matches!(profile, Profile::Updated(player) if seat != player) {
                 continue;
@@ -460,6 +478,11 @@ impl<U: Utility> Sweep<'_, U> {
             for (i, row) in policy[start..][..n].chunks_exact_mut(b.width).enumerate() {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Cancelled.");
+                }
+                // A lock applies to both current and average strategy,
+                // even at a row with zero accumulated reach.
+                if LOCKS && pass.fixed(b.first.row + i) {
+                    continue;
                 }
                 let mut sum = 0.;
                 let first = local + i * b.width;

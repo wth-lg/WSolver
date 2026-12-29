@@ -236,13 +236,24 @@ impl<'a> Prepared<'a> {
                 next.cell += counts[slot] * width;
             }
         }
-        Ok(Some(Self {
-            tree,
+        let prepared = Self {
+            betting,
             deals: plan,
             nodes,
             indexes,
             split,
             estimate: stats,
-        }))
+        };
+        for lock in &betting.locks {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            if lock.row(&prepared).is_none() {
+                return Err(
+                    "This locked hand or board is impossible in the supplied ranges.".to_owned(),
+                );
+            }
+        }
+        Ok(Some(prepared))
     }
 }

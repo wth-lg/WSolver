@@ -121,6 +121,10 @@ impl<'a, U: Utility> Pass<'a, U> {
         }
     }
 
+    pub(super) fn fixed(&self, index: usize) -> bool {
+        self.rows[index - self.base.row].locked()
+    }
+
     pub(super) fn run(
         &mut self,
         policy: &[f64],
@@ -141,7 +145,7 @@ impl<'a, U: Utility> Pass<'a, U> {
         for (m, w) in mass.iter_mut().zip(worlds) {
             *m = w.probability * SCALE;
         }
-        self.visit(policy, self.game.tree.root(), None, mass, scratch)
+        self.visit(policy, self.game.tree().root(), None, mass, scratch)
     }
 
     // Only a measured profile needs to fit in the caller's units. A transient
@@ -240,20 +244,27 @@ impl<'a, U: Utility> Pass<'a, U> {
                     sum.add(mass[w as usize]);
                 }
             }
-            self.rows[b.first.row - self.base.row + i] = Metric {
-                first: b.first.cell + i * b.width,
-                own,
-                mass: sum.total(),
-                best: 0,
-            };
+            let row = &mut self.rows[b.first.row - self.base.row + i];
+            row.first = b.first.cell + i * b.width;
+            row.own = own;
+            row.mass = sum.total();
         }
         for (a, (_, child)) in node.choices().enumerate() {
             self.visit(policy, child, Some((b, a)), mass, scratch)?;
         }
-        self.reduce(b, prev, policy)
+        if self.game.betting.locks.is_empty() {
+            self.reduce::<false>(b, prev, policy)
+        } else {
+            self.reduce::<true>(b, prev, policy)
+        }
     }
 
-    fn reduce(&mut self, b: Branch, prev: Previous, policy: &[f64]) -> Result<(), &'static str> {
+    fn reduce<const LOCKS: bool>(
+        &mut self,
+        b: Branch,
+        prev: Previous,
+        policy: &[f64],
+    ) -> Result<(), &'static str> {
         let index = &self.game.indexes[b.slot];
         // All continuations now contribute to the same action cells.
         // Optimize once per visible row before returning to the prior action.
@@ -266,6 +277,7 @@ impl<'a, U: Utility> Pass<'a, U> {
             let q = &mut self.cells[start..][..b.width];
             let p = &policy[row.first..][..b.width];
             let mut value = Sum::default();
+            let locked = LOCKS && row.locked();
             let mut best = f64::NEG_INFINITY;
             for (a, cell) in q.iter_mut().enumerate() {
                 let v = cell.profile.total();
@@ -279,13 +291,29 @@ impl<'a, U: Utility> Pass<'a, U> {
                     } else {
                         0.
                     };
-                    if cell.response.total() > best {
+                    if !locked && cell.response.total() > best {
                         best = cell.response.total();
                         row.best = a;
                     }
                 }
             }
             let value = value.total();
+            if locked {
+                // The actor cannot improve at this decision, but may
+                // still respond optimally after any forced action.
+                let mut response = Sum::default();
+                if self.discount.is_some() {
+                    for cell in q {
+                        cell.profile = Sum::default();
+                    }
+                } else {
+                    for (cell, &prob) in q.iter().zip(p) {
+                        response.add(self.utility.weight(cell.response.total(), prob)?);
+                    }
+                }
+                self.credit(prev, g.worlds[0] as usize, value, response.total());
+                continue;
+            }
             if let Some(d) = self.discount {
                 // This seat still uses its own pre-update policy. The action
                 // totals already contain chance and all opposing reach.

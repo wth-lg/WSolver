@@ -11,7 +11,7 @@ use pass::{Chips, Pass, Payoff, Utility};
 pub struct Value {
     pub ev: f64,
     pub best_response_ev: f64,
-    /// Improvement from switching alone to the best response.
+    /// Improvement from switching alone to the best response allowed by the locks.
     pub gain: f64,
 }
 
@@ -42,7 +42,7 @@ pub struct Hand<'a> {
     /// with zero profile probability. None with zero counterfactual reach.
     pub action_ev: Option<&'a [f64]>,
     /// Index of the first optimal action given optimal future responses.
-    /// None with zero counterfactual reach.
+    /// None at a locked decision or with zero counterfactual reach.
     pub best_response: Option<usize>,
 }
 
@@ -67,7 +67,7 @@ fn hand<'a>(rows: &[Metric], values: &'a [f64], index: usize) -> Option<Hand<'a>
         own_reach: row.own,
         counterfactual_reach: row.mass / SCALE,
         action_ev: (row.mass > 0.).then(|| &values[row.first..end]),
-        best_response: (row.mass > 0.).then_some(row.best),
+        best_response: (row.mass > 0. && !row.locked()).then_some(row.best),
     })
 }
 
@@ -81,6 +81,15 @@ struct Metric {
     own: f64,
     mass: f64,
     best: usize,
+}
+
+impl Metric {
+    // No legal pure action index can equal this sentinel. Reuse the
+    // response slot so the unlocked layout costs exactly the same.
+    const LOCKED: usize = usize::MAX;
+    fn locked(&self) -> bool {
+        self.best == Self::LOCKED
+    }
 }
 
 pub(super) fn bytes(stats: &Estimate, worlds: usize) -> u64 {
@@ -132,6 +141,11 @@ fn measure(
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
+    for (row, fixed) in game.locked() {
+        if policy[row.cells] != *fixed {
+            return Err("The supplied strategy changes a locked hand.".to_owned());
+        }
+    }
     let mut data = Rows::empty(stats);
     let result =
         pool(stats)?.install(|| Sweep::new(game, &mut data, cancel, utility).measure(policy));
@@ -150,7 +164,7 @@ fn pool(stats: Estimate) -> Result<rayon::ThreadPool, String> {
 }
 
 fn gap(game: &Prepared<'_>, seats: [Value; 2]) -> f64 {
-    50. * (seats[0].gain + seats[1].gain) / f64::from(game.tree.root().pot())
+    50. * (seats[0].gain + seats[1].gain) / f64::from(game.tree().root().pot())
 }
 
 impl Rows {
@@ -185,6 +199,9 @@ impl<'a, U: Utility> Sweep<'a, U> {
         cancel: &'a AtomicBool,
         utility: U,
     ) -> Self {
+        for (row, _) in game.locked() {
+            report.rows[row.index].best = Metric::LOCKED;
+        }
         let (left, right) = report.rows.split_at_mut(game.split.row);
         let (a, b) = report.values.split_at_mut(game.split.cell);
         Self {
