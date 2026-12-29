@@ -549,31 +549,68 @@ fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, multi: bool) -> b
     fields::input(ui, r, name, value, multi)
 }
 
-// Cache only the current text for each seat. A count before card removal stays
-// valid across board edits and uses the parser's overlap and zero-weight rules.
-fn range_button(ui: &Ui, area: Rect, name: &str, text: &str, origin: Option<&str>) -> bool {
+#[derive(Clone, Default)]
+struct RangeCount {
+    source: String,
+    board: Option<Vec<chop_solver::cards::Card>>,
+    counts: Option<(usize, Option<usize>)>,
+}
+
+fn range_count(
+    ui: &Ui,
+    name: &str,
+    text: &str,
+    board: Option<&[chop_solver::cards::Card]>,
+) -> Option<(usize, Option<usize>)> {
     let id = ui.make_persistent_id(name);
-    let count = ui.data_mut(|data| {
-        let (source, count) = data.get_temp_mut_or_default::<(String, Option<usize>)>(id);
-        if source != text {
-            text.clone_into(source);
-            *count = chop_solver::range::parse_range(text, &[])
-                .ok()
-                .map(|c| c.len());
+    ui.data_mut(|data| {
+        let cache = data.get_temp_mut_or_default::<RangeCount>(id);
+        if cache.source != text || cache.board.as_deref() != board {
+            text.clone_into(&mut cache.source);
+            cache.board = board.map(<[_]>::to_vec);
+            cache.counts = fields::Weights::counts(text, board).ok();
         }
-        *count
-    });
+        cache.counts
+    })
+}
+
+fn range_button(
+    ui: &Ui,
+    area: Rect,
+    name: &str,
+    text: &str,
+    board: Option<&[chop_solver::cards::Card]>,
+    origin: Option<&str>,
+) -> bool {
+    let count = range_count(ui, name, text, board);
     let (title, detail, color) = match count {
         None => ("Invalid range".into(), "Check the format", CORAL),
-        Some(0) => ("Empty range".into(), "Use positive weights", GOLD),
-        Some(n) => {
+        Some((0, _)) => ("Empty range".into(), "Use positive weights", GOLD),
+        Some((n, Some(0))) => (format!("0 of {n}"), "All hands blocked", CORAL),
+        Some((n, Some(live))) if live < n => (
+            format!("{live} of {n}"),
+            origin.unwrap_or("Available hands"),
+            TEXT,
+        ),
+        Some((n, live)) => {
             let unit = if n == 1 { "combo" } else { "combos" };
-            (
-                format!("{n} {unit}"),
-                origin.unwrap_or("Before card removal"),
-                TEXT,
-            )
+            let state = if live.is_some() {
+                origin.unwrap_or("All available")
+            } else {
+                "Check the board"
+            };
+            (format!("{n} {unit}"), state, TEXT)
         }
+    };
+    let explain = match count {
+        Some((n, Some(live))) if n > 0 => format!(
+            "{live} of {n} combos available on this board. {} blocked. Each hand with positive weight counts once.",
+            n - live
+        ),
+        Some((n, None)) if n > 0 => {
+            "This count includes all hands with positive weight. Fix the board to see how many remain.".into()
+        }
+        _ => format!("{title}. {detail}."),
     };
     let open = hit(ui, area, ("Edit weights", name));
     fields::Weights::restore_focus(ui, name, open.id);
@@ -585,7 +622,10 @@ fn range_button(ui: &Ui, area: Rect, name: &str, text: &str, origin: Option<&str
         )
     });
     ui.ctx().accesskit_node_builder(open.id, |node| {
-        node.set_description(format!("{title}. {detail}."))
+        node.set_description(match origin {
+            Some(source) => format!("{source}. {explain}"),
+            None => explain.clone(),
+        });
     });
     ui.painter().rect_filled(area, 7, WELL);
     let focused = open.has_focus();
@@ -616,7 +656,7 @@ fn range_button(ui: &Ui, area: Rect, name: &str, text: &str, origin: Option<&str
                 && focused
                 && ui.input(|i| i.key_released(Key::Enter) || i.key_released(Key::Space)))
     };
-    open.on_hover_text("Each hand with positive weight counts once, before removing board cards.");
+    open.on_hover_text(explain);
     activate
 }
 
@@ -643,7 +683,8 @@ fn form(
     if editor_link(ui, pos2(r.right(), y), "Pick cards", "board") || open.clicked() {
         *editor = Some(Editor::board(s));
     }
-    if let Ok(cards) = s.cards() {
+    let mut board = s.cards().ok();
+    if let Some(cards) = &board {
         label(
             ui,
             pos2(x, y),
@@ -679,6 +720,9 @@ fn form(
         &mut s.board,
         false,
     );
+    if changed {
+        board = s.cards().ok();
+    }
     y += field_h + dy;
     changed |= field(
         ui,
@@ -703,7 +747,7 @@ fn form(
         let id = ui.make_persistent_id(name);
         if (96..=fields::INLINE_BYTES).contains(&text.len()) && !ui.memory(|m| m.has_focus(id)) {
             label(ui, area.left_top() - vec2(0., 15.), name, 13., MUTED);
-            if range_button(ui, area, name, text, range_summary) {
+            if range_button(ui, area, name, text, board.as_deref(), range_summary) {
                 *editor = Some(Editor::Weights(Box::new(fields::Weights::new(seat, s))));
             }
         } else {

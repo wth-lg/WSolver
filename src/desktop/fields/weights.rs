@@ -92,32 +92,38 @@ impl Weights {
         }
     }
 
+    pub(in crate::desktop) fn counts(
+        text: &str,
+        board: Option<&[Card]>,
+    ) -> Result<(usize, Option<usize>), String> {
+        let hands = parse_range(text, &[])?;
+        let live = board.map(|board| {
+            hands
+                .iter()
+                .filter(|h| !board.iter().any(|&c| h.holds(c)))
+                .count()
+        });
+        Ok((hands.len(), live))
+    }
+
     fn validate(&mut self, board: Option<&[Card]>) -> Result<String, String> {
         self.draft.check_size()?;
         let text = self.seat.text(&mut self.draft);
-        let hands = parse_range(text, &[]).map_err(|error| problem(text, error))?;
-        if hands.is_empty() {
+        let (total, live) = Self::counts(text, board).map_err(|error| problem(text, error))?;
+        if total == 0 {
             return Err("Enter at least one hand with a positive weight.".into());
         }
-        let Some(board) = board else {
+        let Some(live) = live else {
             return Ok(format!(
-                "{} combos before card removal. Check the board in setup.",
-                hands.len()
+                "{total} combos before card removal. Check the board in setup."
             ));
         };
-        let live = hands
-            .iter()
-            .filter(|h| !board.iter().any(|&c| h.holds(c)))
-            .count();
         if live == 0 {
             return Err(
                 "The board blocks every hand. Add a hand that uses different cards.".into(),
             );
         }
-        Ok(format!(
-            "{live} of {} combos available on this board",
-            hands.len()
-        ))
+        Ok(format!("{live} of {total} combos available on this board"))
     }
 }
 
