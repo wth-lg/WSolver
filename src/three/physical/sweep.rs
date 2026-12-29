@@ -1,4 +1,5 @@
 mod parallel;
+pub(super) mod prices;
 
 use super::{Board, Cards, Game, Profile, check, layout::Map};
 use crate::three::Values;

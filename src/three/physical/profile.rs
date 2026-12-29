@@ -186,7 +186,7 @@ impl Profile {
             .map(|(&v, &w)| v * w)
             .sum::<f64>();
         let mut rates = vec![0.; cols.actions];
-        let mut hands = Vec::new();
+        let mut hands = Vec::with_capacity(cols.hands);
         for (index, c) in ranges[seat].iter().enumerate() {
             if !possible[index] {
                 continue;

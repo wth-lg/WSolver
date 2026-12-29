@@ -27,7 +27,7 @@ pub struct Columns {
     pub seat: usize,
     pub hands: usize,
     pub actions: usize,
-    start: usize,
+    pub(super) start: usize,
 }
 
 impl Columns {
