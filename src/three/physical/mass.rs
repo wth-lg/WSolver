@@ -210,3 +210,50 @@ impl Cards {
         Ok(())
     }
 }
+
+impl Pool {
+    // Every member in the specified group has the same strength. All
+    // insertions for a tie are undone together before the next strength.
+    pub(super) fn clear(&mut self, cards: impl Iterator<Item = (usize, [Card; 2])>) {
+        for (seat, h) in cards {
+            let [i, j] = h.map(usize::from);
+            let rows = &mut self.ranges[seat].weight;
+            rows[i][j] = 0.;
+            rows[j][i] = 0.;
+        }
+        for r in &mut self.ranges {
+            r.count = 0;
+            r.neighbors = [0; N];
+            r.sums = Sums::ZERO;
+        }
+        self.common = [const { Sums::ZERO }; 3];
+    }
+
+    // All three pools see the same reach per card pair. A hand common
+    // to two ranges lies in their more restrictive strength class. The
+    // strictly weaker and tied groups are disjoint.
+    pub(super) fn payoff(
+        pools: [&Self; 3],
+        seat: usize,
+        h: [Card; 2],
+        coeff: &[[f64; 3]; 3],
+    ) -> f64 {
+        let mut value = 0.;
+        for (x, row) in coeff.iter().enumerate() {
+            for (y, &price) in row.iter().enumerate() {
+                if price == 0. {
+                    continue;
+                }
+                let a = &pools[x].ranges[(seat + 1) % 3];
+                let b = &pools[y].ranges[(seat + 2) % 3];
+                let same = if x == 0 || y == 0 || x == y {
+                    &pools[x.max(y)].common[seat]
+                } else {
+                    &Sums::ZERO
+                };
+                value += price * joint(a, b, same, h);
+            }
+        }
+        value
+    }
+}

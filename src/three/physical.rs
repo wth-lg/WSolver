@@ -8,6 +8,7 @@ mod mass;
 mod orders;
 mod profile;
 mod read;
+mod showdown;
 pub use read::{Deck, Next, Outcome, Reading};
 pub mod study;
 mod sweep;
