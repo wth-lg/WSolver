@@ -22,7 +22,11 @@ type Job = Receiver<Result<Phase, String>>;
 
 enum Task {
     Solve(Vec<(Lock, Scope)>, memory::Limit),
-    Rate { key: String, target: f64 },
+    Rate {
+        key: String,
+        target: f64,
+        update: wsolver::postflop::frequency::Update,
+    },
     Preview(preview::Request),
     Estimate(Vec<Lock>),
 }
@@ -439,7 +443,7 @@ impl Lab {
                         right,
                         study,
                         &editor.phase,
-                        editor.comparison(self.pinned.len()),
+                        (editor.comparison(self.pinned.len()), &editor.rate),
                         scale,
                     );
                     if let Phase::Ready(candidate) = &mut editor.phase {
@@ -628,7 +632,11 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
                 .evaluate(&solved, &stop)
                 .map(|impact| Phase::Preview(Box::new(impact)))
                 .map_err(|e| format!("Preview unavailable · {e}")),
-            Task::Rate { key, target } => rate::solve(&solved, &key, target, &stop),
+            Task::Rate {
+                key,
+                target,
+                update,
+            } => rate::solve(&solved, &key, target, update, &stop),
             Task::Solve(rules, limit) => {
                 let method = *solved.method();
                 let mut spot = solved.tree().spot().clone();

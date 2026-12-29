@@ -165,7 +165,7 @@ impl Selection {
         r: Rect,
         study: &Study,
         phase: &Phase,
-        source: Tab,
+        (source, rate): (Tab, &rate::Input),
         scale: f32,
     ) {
         let x = r.left();
@@ -293,7 +293,7 @@ impl Selection {
         }
 
         let detail = if source == Tab::Rate {
-            rate::storage(&study.solved, locked)
+            rate.storage(&study.solved, locked)
         } else {
             storage(&study.solved, locked)
         };
