@@ -5,7 +5,7 @@
 
 mod stats;
 
-use super::{Action, Coverage, Hand, Plan, Report, STREAM_END, Sampler, Tree, evaluate, plan};
+use super::{Action, Coverage, Hand, Plan, Report, STREAM_END, Tree, evaluate, plan};
 use crate::table::{MAX_RAISES, MAX_SEATS, MAX_SIZES, Node, deals::sample::Sample};
 use rayon::prelude::*;
 pub(in crate::table) use stats::Accumulator;
@@ -163,8 +163,7 @@ impl Report {
             .node(node)
             .filter(|n| n.actor().is_some())
             .ok_or("Select a preflop decision on this tree.")?;
-        let ranges: Vec<_> = self.ranges.iter().map(String::as_str).collect();
-        let mut sampler = Sampler::new(&ranges, self.seed, start)?;
+        let mut sampler = self.sampler_at(start)?;
         let plan = Plan::new(tree, sampler.ranges(), plan::Task::Chart(o, node))?;
         self.validate_profile(tree, sampler.ranges())?;
         let d = self.decision(node).expect("validated decision");

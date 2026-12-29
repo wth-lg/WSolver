@@ -15,7 +15,7 @@ mod sweep;
 
 use super::{
     Action, Tree,
-    deals::sample::{MAX_BATCH, STREAM_END, Sampler},
+    deals::sample::{FULL_RANGE, MAX_BATCH, STREAM_END, Sampler},
 };
 pub use condition::Posterior;
 use plan::Plan;
@@ -86,10 +86,29 @@ pub struct Decision {
     pub hands: Vec<Hand>,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+enum Dealing {
+    Ranges,
+    FullDeck,
+}
+
+impl Dealing {
+    fn sampler(self, ranges: &[&str], seed: u64, start: u64) -> Result<Sampler, String> {
+        match self {
+            Self::Ranges => Sampler::new(ranges, seed, start),
+            Self::FullDeck if ranges.iter().all(|&r| r == FULL_RANGE) => {
+                Sampler::uniform(ranges.len(), seed, start)
+            }
+            Self::FullDeck => Err("The full-deck training ranges have changed.".into()),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Report {
     // Binds evaluation to this training run, including terminal contributions.
     identity: u64,
+    dealing: Dealing,
     pub seed: u64,
     /// Original inputs in seat order. Keep the supplied tree with this report.
     pub ranges: Vec<String>,
@@ -118,11 +137,32 @@ impl Report {
         Some(&self.decisions[i])
     }
 
-    /// Continue drawing fresh deals without reusing any training proposal.
-    pub fn next_sampler(&self) -> Result<Sampler, String> {
-        let ranges: Vec<_> = self.ranges.iter().map(String::as_str).collect();
-        Sampler::new(&ranges, self.seed, self.proposals.end)
+    /// True when a single shuffled deck supplies all hands and the board.
+    pub fn uses_full_deck(&self) -> bool {
+        self.dealing == Dealing::FullDeck
     }
+
+    fn sampler_at(&self, start: u64) -> Result<Sampler, String> {
+        let ranges: Vec<_> = self.ranges.iter().map(String::as_str).collect();
+        self.dealing.sampler(&ranges, self.seed, start)
+    }
+
+    /// Continue on the original stream without reusing training proposals.
+    pub fn next_sampler(&self) -> Result<Sampler, String> {
+        self.sampler_at(self.proposals.end)
+    }
+}
+
+/// Train with every hand equally likely at every seat. Deal without
+/// replacement so each proposal trains once. The limits and CFR updates
+/// are those of [solve], with a different sequence for the same seed.
+pub fn solve_uniform(
+    tree: &Tree,
+    o: Options,
+    cancel: &AtomicBool,
+) -> Result<Option<Report>, String> {
+    let ranges = &[FULL_RANGE; super::MAX_SEATS][..tree.seats];
+    train(tree, ranges, Dealing::FullDeck, o, cancel)
 }
 
 /// Train all seats simultaneously. A cancellation returns `Ok(None)`, never a
@@ -132,6 +172,16 @@ impl Report {
 pub fn solve(
     tree: &Tree,
     ranges: &[&str],
+    o: Options,
+    cancel: &AtomicBool,
+) -> Result<Option<Report>, String> {
+    train(tree, ranges, Dealing::Ranges, o, cancel)
+}
+
+fn train(
+    tree: &Tree,
+    ranges: &[&str],
+    dealing: Dealing,
     o: Options,
     cancel: &AtomicBool,
 ) -> Result<Option<Report>, String> {
@@ -163,7 +213,7 @@ pub fn solve(
         return Err("Forced posts already closed betting. There are no decisions to train.".into());
     }
 
-    let mut sampler = Sampler::new(ranges, o.seed, o.start)?;
+    let mut sampler = dealing.sampler(ranges, o.seed, o.start)?;
     let plan = Plan::new(tree, sampler.ranges(), plan::Task::Train(o))?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(o.threads)
@@ -208,6 +258,7 @@ pub fn solve(
     };
     let mut report = Report {
         identity: 0,
+        dealing,
         seed: o.seed,
         ranges: ranges.iter().map(|s| s.to_string()).collect(),
         proposals: o.start..sampler.position(),
