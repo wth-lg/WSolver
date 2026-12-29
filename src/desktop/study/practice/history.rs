@@ -101,6 +101,10 @@ fn bounds(ui: &mut Ui) -> Rect {
 }
 
 impl Answer {
+    pub(super) fn loss(&self) -> Option<f32> {
+        self.grade.loss()
+    }
+
     pub(super) fn capture(
         study: &Study,
         index: usize,
