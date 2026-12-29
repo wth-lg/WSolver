@@ -378,9 +378,9 @@ impl Lab {
                         .view
                         .show(ui, right, study, &editor.phase, self.pinned.len(), scale);
                     if let Phase::Ready(candidate) = &mut editor.phase {
-                        let (index, _) = editor.view.selected(study);
+                        let selected = editor.view.selected(study);
                         candidate.replies =
-                            replies::offer(ui, right, study, &candidate.solved, index, scale);
+                            replies::offer(ui, right, study, &candidate.solved, selected, scale);
                         if study.board.len() == 5 {
                             candidate.offer(ui, right, scale);
                         }
