@@ -151,6 +151,27 @@ pub(super) struct Run {
 pub(super) struct Opening {
     pub stop: Stop,
     pub mix: Vec<(Action, f64)>,
+    pub rows: Arc<Rows>,
+}
+
+pub(super) struct Rows {
+    pub live: Vec<(usize, [Card; 2])>,
+    stride: usize,
+    policy: Vec<f32>,
+}
+
+impl Rows {
+    pub fn frequency(&self, index: usize, column: usize) -> f64 {
+        f64::from(self.policy[column * self.stride + index])
+    }
+}
+
+fn live_hands(outcome: &Outcome) -> impl Iterator<Item = (usize, [Card; 2])> + '_ {
+    let [oop, ip] = outcome.layout.ranges();
+    oop.iter()
+        .enumerate()
+        .filter(move |(_, h)| ip.iter().any(|other| !h.overlaps(other)))
+        .map(|(i, h)| (i, h.cards))
 }
 
 impl Opening {
@@ -158,6 +179,11 @@ impl Opening {
         Self {
             stop: outcome.stopped,
             mix: sizes::root_mix(&outcome),
+            rows: Arc::new(Rows {
+                live: live_hands(&outcome).collect(),
+                stride: outcome.layout.ranges()[0].len(),
+                policy: outcome.root_policy,
+            }),
         }
     }
 }
@@ -169,14 +195,10 @@ pub(super) struct Report {
 
 impl Report {
     fn new(outcome: Outcome) -> Self {
-        let [oop, ip] = outcome.layout.ranges();
-        let live = oop
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| ip.iter().any(|other| !h.overlaps(other)))
-            .map(|(i, h)| {
-                let [a, b] = h.cards.map(card_name);
-                let label = class(class_index(h.cards));
+        let live = live_hands(&outcome)
+            .map(|(i, cards)| {
+                let [a, b] = cards.map(card_name);
+                let label = class(class_index(cards));
                 let keys = format!("{a}{b} {b}{a} {label}").to_ascii_lowercase();
                 (i, format!("{a}{b}"), keys)
             })
