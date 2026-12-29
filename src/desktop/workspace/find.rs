@@ -10,6 +10,12 @@ const GAP: f32 = 6.;
 const STEP: f32 = ROW + GAP;
 const VISIBLE: usize = 6;
 
+enum Experiment {
+    Blocked(&'static str),
+    NoStudy,
+    Ready(Option<&'static str>),
+}
+
 pub(super) struct Find {
     query: String,
     matches: Vec<&'static Task>,
@@ -156,15 +162,18 @@ impl Workspace {
         };
         let what_if = match state {
             _ if self.page == Page::Practice => {
-                Some((false, "Return to Study and select a hand first."))
+                Experiment::Blocked("Return to Study and select a hand first.")
             }
             _ if busy || !ui.is_enabled() || matches!(state, State::Running { .. }) => {
-                Some((false, "Wait for the current Study job to finish."))
+                Experiment::Blocked("Wait for the current Study job to finish.")
             }
             State::Ready(session) if !session.current().hands.is_empty() => {
-                session.experiment_notice(ui)
+                match session.experiment_notice(ui) {
+                    Some((false, why)) => Experiment::Blocked(why),
+                    notice => Experiment::Ready(notice.map(|(_, hint)| hint)),
+                }
             }
-            _ => Some((false, NEED_STUDY)),
+            _ => Experiment::NoStudy,
         };
         let cash = if live {
             Some("Open Refine live in Study, then choose End live.")
@@ -216,6 +225,11 @@ impl Workspace {
                     Destination::WhatIf => {
                         if let State::Ready(session) = state {
                             session.open_experiment();
+                        }
+                    }
+                    Destination::OpeningRate => {
+                        if let State::Ready(session) = state {
+                            session.open_overall_rate();
                         }
                     }
                     Destination::Lesson(topic) => self.home.launch = Some(topic),
@@ -274,7 +288,7 @@ impl Find {
         ui: &mut Ui,
         can_practice: bool,
         quick: (bool, &str),
-        what_if: Option<(bool, &str)>,
+        what_if: Experiment,
         tools: Option<&tools::Tools>,
         cash: Option<&str>,
     ) -> Option<Destination> {
@@ -393,10 +407,26 @@ impl Find {
         let mut chosen = None;
         let shown = scroll.show_rows(&mut child, ROW, n, |ui, range| {
             for index in range {
-                let item = self.matches[index];
+                let mut item = *self.matches[index];
+                if matches!(item.destination, Destination::OpeningRate)
+                    && matches!(what_if, Experiment::NoStudy)
+                {
+                    item.destination = Destination::PlayerReads;
+                    item.hint =
+                        "Try Remove a bluff. After it solves, open What if? → Overall rate.";
+                }
                 let (enabled, hint) = match item.destination {
                     Destination::Five => quick,
-                    Destination::WhatIf => what_if.unwrap_or((true, item.hint)),
+                    Destination::WhatIf | Destination::OpeningRate => match what_if {
+                        Experiment::Blocked(why) => (false, why),
+                        Experiment::NoStudy => (false, NEED_STUDY),
+                        Experiment::Ready(Some(hint))
+                            if matches!(item.destination, Destination::WhatIf) =>
+                        {
+                            (true, hint)
+                        }
+                        Experiment::Ready(_) => (true, item.hint),
+                    },
                     Destination::OmahaGroups => (
                         true,
                         tools
