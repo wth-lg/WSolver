@@ -264,34 +264,14 @@ fn contents(ui: &mut Ui, file: &Document) {
 }
 
 #[cfg(target_os = "macos")]
-fn panel() -> Result<objc2::rc::Retained<objc2_app_kit::NSOpenPanel>, String> {
-    use objc2_foundation::{NSArray, NSString};
-    let main = objc2::MainThreadMarker::new().ok_or("Open the file panel from Library.")?;
-    let p = objc2_app_kit::NSOpenPanel::openPanel(main);
-    p.setTitle(Some(&NSString::from_str("Review solution file")));
-    p.setPrompt(Some(&NSString::from_str("Review")));
-    p.setMessage(Some(&NSString::from_str(
-        "Choose a local .wsol export. Review supports up to 64 KiB of setup, 8 MiB of results and 8 Native threads. Review before adding to Library.",
-    )));
-    #[expect(
-        deprecated,
-        reason = "UTType requires an extra binding. The reader also checks the extension."
-    )]
-    p.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str(
-        "wsol",
-    )])));
-    p.setAllowsOtherFileTypes(false);
-    p.setCanChooseFiles(true);
-    p.setCanChooseDirectories(false);
-    p.setAllowsMultipleSelection(false);
-    p.setResolvesAliases(false);
-    p.setCanDownloadUbiquitousContents(false);
-    Ok(p)
-}
-
-#[cfg(target_os = "macos")]
 fn choose(ctx: &Context) -> Result<Job<Option<PathBuf>>, String> {
-    Ok(export::present(ctx, panel()?.into_super()))
+    crate::desktop::jobs::picker::open(
+        ctx,
+        "Review solution file",
+        "Review",
+        "Choose a local .wsol export. Review supports up to 64 KiB of setup, 8 MiB of results and 8 Native threads. Review before adding to Library.",
+        &["wsol"],
+    )
 }
 
 #[cfg(not(target_os = "macos"))]

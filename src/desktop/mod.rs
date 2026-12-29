@@ -2,6 +2,7 @@ mod deal;
 mod draft;
 mod editor;
 mod fields;
+mod jobs;
 mod library;
 mod limits;
 mod live;
