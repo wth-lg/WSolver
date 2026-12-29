@@ -1,7 +1,7 @@
 //! One reached decision, separate from the hand selected in the explorer.
 use super::{
     super::report::pct,
-    view::{self, Policy, SEAT, Values, shortcut},
+    view::{self, SEAT, Values, shortcut},
     *,
 };
 use chop_solver::cards::Card;
@@ -38,21 +38,25 @@ pub(super) struct Practice {
     price: String,
     moves: Vec<String>,
     rows: Vec<Row>,
+    group: Vec<usize>,
+    prizes: bool,
     hand: usize,
     answer: Option<Answer>,
     changed: u64,
     last_frame: u64,
 }
 
-fn sample(rows: &[Row], unit: f64) -> usize {
-    let mut point = unit * rows.iter().map(|h| h.share).sum::<f64>();
-    for (i, h) in rows.iter().enumerate() {
-        if point < h.share {
+fn sample(rows: &[Row], pool: impl Iterator<Item = usize> + Clone, unit: f64) -> usize {
+    let mut point = unit * pool.clone().map(|i| rows[i].share).sum::<f64>();
+    let mut last = 0;
+    for i in pool {
+        last = i;
+        if point < rows[i].share {
             return i;
         }
-        point -= h.share;
+        point -= rows[i].share;
     }
-    rows.len() - 1 // rounding at the end of the last positive interval
+    last // rounding at the end of the last positive interval
 }
 
 pub(super) fn unit() -> f64 {
@@ -183,6 +187,22 @@ impl Practice {
         hands: &[Holding<'_, M>],
         pos: &Position<'_, N>,
     ) -> Option<Box<Self>> {
+        let mut game = Self::prepare(line, seat, actions, hands, pos)?;
+        game.draw(ui);
+        Some(game)
+    }
+
+    pub(super) fn prepare<M: Values, N>(
+        line: &[Step],
+        seat: usize,
+        actions: &[(Action, f64)],
+        hands: &[Holding<'_, M>],
+        pos: &Position<'_, N>,
+    ) -> Option<Box<Self>> {
+        if actions.len() < 2 {
+            return None;
+        }
+        // The breakdown traverses the same holdings in source order and skips zero share.
         let rows: Vec<_> = hands
             .iter()
             .filter(|h| h.share > 0.)
@@ -200,7 +220,9 @@ impl Practice {
         if rows.is_empty() || pos.reach <= 0. {
             return None;
         }
-        let mut game = Box::new(Self {
+        Some(Box::new(Self {
+            group: Vec::new(),
+            prizes: M::PRIZES,
             board: pos.board.to_vec(),
             line: view::line_text(line),
             seat,
@@ -217,26 +239,37 @@ impl Practice {
             hand: 0,
             answer: None,
             changed: 0,
-            last_frame: ui.ctx().cumulative_frame_nr(),
-        });
-        game.draw(ui);
-        Some(game)
+            last_frame: 0,
+        }))
+    }
+
+    pub(super) fn start_group(&mut self, ui: &Ui, members: &[usize]) {
+        self.group.clear();
+        self.group.extend_from_slice(members);
+        self.draw(ui);
+    }
+
+    pub(super) fn in_group(&self) -> bool {
+        !self.group.is_empty()
+    }
+
+    pub(super) fn leave_group(&mut self) {
+        self.group.clear();
+        self.answer = None;
     }
 
     fn draw(&mut self, ui: &Ui) {
-        self.hand = sample(&self.rows, unit());
+        self.hand = if self.in_group() {
+            sample(&self.rows, self.group.iter().copied(), unit())
+        } else {
+            sample(&self.rows, 0..self.rows.len(), unit())
+        };
+        self.last_frame = ui.ctx().cumulative_frame_nr();
         self.answer = None;
         self.changed = ui.ctx().cumulative_frame_nr();
     }
 
-    pub(super) fn show(
-        &mut self,
-        ui: &mut Ui,
-        body: Rect,
-        gap: f32,
-        policy: Policy<'_>,
-        source: &Spot,
-    ) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, stats: &Measurement) -> bool {
         let frame = ui.ctx().cumulative_frame_nr();
         // Leaving Tools or changing tabs ends this drill. A discarded pass is still the same frame.
         if frame > self.last_frame + 1 || shortcut(ui, Key::Escape) {
@@ -248,7 +281,7 @@ impl Practice {
                 .id_salt(("Omaha practice", self.changed))
                 .max_rect(body),
         );
-        let prizes = matches!(policy, Policy::Prizes(_));
+        let prizes = self.prizes;
         let left = body.with_max_x(body.left() + body.width() * 0.44);
         let right_pane = body.with_min_x(left.right() + gap);
         panel(ui, left);
@@ -266,7 +299,12 @@ impl Practice {
         let back = rect(r.right() - 151., r.top(), 151., 34.);
         right(ui, back.left_center() - vec2(10., 0.), "Esc", 14., MUTED);
         let ready = ready(ui, self.changed);
-        if button(ui, back, "Back to explorer", None) && ready {
+        let exit = if self.in_group() {
+            "Back to group"
+        } else {
+            "Back to explorer"
+        };
+        if button(ui, back, exit, None) && ready {
             return false;
         }
         heading(ui, at(66.), &self.price, 16., GOLD);
@@ -282,7 +320,7 @@ impl Practice {
             format!("{title}. {}. {info}", self.price)
         });
         if let Some(answer) = &self.answer {
-            self.feedback(ui, r, row, answer.picked, &policy.measure(source), prizes);
+            self.feedback(ui, r, row, answer.picked, stats, prizes);
             let again = button_response(
                 ui,
                 rect(r.right() - 153., r.bottom() - 40., 153., 40.),
@@ -319,9 +357,13 @@ impl Practice {
                 self.changed = frame;
                 ui.ctx().request_discard("Review Omaha choice");
             }
-            let draw = "Hands are drawn by how often they reach this decision.";
-            label(ui, r.left_bottom() - vec2(0., 20.), draw, 14., MUTED);
-            readout(ui, r.with_min_y(r.bottom() - 40.), "draw", || draw.into());
+            let draw = match self.group.len() {
+                0 => "Hands are drawn by how often they reach this decision.".to_owned(),
+                1 => "This group has one hand. Draw again repeats it.".to_owned(),
+                n => format!("Drawn from {n} hands in this group, weighted by reach."),
+            };
+            label(ui, r.left_bottom() - vec2(0., 20.), &draw, 14., MUTED);
+            readout(ui, r.with_min_y(r.bottom() - 40.), "draw", || draw.clone());
         }
         true
     }
@@ -426,7 +468,7 @@ impl Practice {
         heading(ui, pos2(r.left(), y), &status, 14., stats.color);
         label(ui, pos2(r.left(), y + 23.), &stats.score, 14., MUTED);
         let shares = format!(
-            "Line reach {}  ·  This hand’s share here {}",
+            "Line reach {}  ·  Hand share of full range {}",
             pct(self.reach),
             pct(row.share)
         );
