@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.47.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.46 or earlier,
+This guide covers **0.48.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.47 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -33,6 +33,13 @@ can resume it. The old and new apps share one save slot.
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
 moves to Mac accessibility tools. Practice adds feedback after you answer.
+
+**Compare a hand.** Press **Command-K**, type `wop` and press Enter.
+Choose **Paired river → Run both → Compare hands**. K♦ Q♦ checks 99.70%
+with Stock and 98.29% with WOP-CFR. Select **Show KQs** to see what changes
+when you hold the same ranks in a different suit.
+Then [try two targets for J♠ T♠](docs/local-tools.md#try-a-tighter-target)
+on a suited flop.
 
 In **Review → Import hands**, choose [Try an ACR hand](docs/local-tools.md#try-an-acr-hand)
 before pasting a file. Can you call with three kings? Press **1** to fold
@@ -263,7 +270,7 @@ or [call your last chip in the Six-seat lesson](docs/local-tools.md#call-your-la
 You can also [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs),
 [compare two suits](docs/local-tools.md#compare-hand-groups),
 [read an EV map](docs/local-tools.md#read-the-ev-map) or
-[compare all nine learning methods](docs/local-tools.md#compare-all-nine).
+[compare the nine Study methods](docs/local-tools.md#compare-all-nine).
 
 Open [Find](docs/local-tools.md#find-a-task) with **Command-K**.
 Type `CFR` and choose **Compare CFR methods**.
@@ -286,7 +293,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.47.0, build 51).
+The script builds and verifies `target/WSolver.app` (0.48.0, build 52).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

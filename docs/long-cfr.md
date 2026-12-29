@@ -7,6 +7,10 @@ it missed the same target ten times. [See all ten methods](long-cfr.csv).
 
 ## Try the paired river
 
+On Mac, press **Command-K**, type `wop` and press Enter. Choose **Paired
+river → Share suits → Run both**. Press **H** to [compare the two
+strategies for a hand](local-tools.md#compare-one-hand-across-methods).
+
 On **J♦ 7♠ 5♦ 2♣ 2♠**, the pot is 10 chips. Each player has 60 behind.
 The first player can check, bet 3 or bet 9. The tree allows up to two
 raises after the opening bet. Run the [same game](../examples/long-river.json)

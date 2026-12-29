@@ -38,7 +38,10 @@ Both variants stayed experimental.
 
 [WOP-CFR](#what-changes-after-500-rounds) needs 501 rounds before its
 first measurement. A short solve could finish with no strategy to study.
-Use [the long comparison](compare-cfr.md#compare-a-delayed-average) to test it.
+Try [the long trial on Mac](local-tools.md#compare-one-hand-across-methods)
+or [repeat the comparison in Terminal](compare-cfr.md#compare-a-delayed-average).
+Changing the target in [a suited-flop example](local-tools.md#try-a-tighter-target)
+brings the two shove frequencies much closer for one hand.
 In [eight repeated Mac trials](long-cfr.md), WOP-CFR beat Stock’s median
 time on two of the seven games where both always reached the target.
 
