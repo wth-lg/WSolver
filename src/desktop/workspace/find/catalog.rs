@@ -12,6 +12,7 @@ pub(super) enum Destination {
     Saved,
     Cash(CashStart),
     CfrMethods,
+    TournamentList,
     OmahaSetups,
     OmahaCall { practice: bool },
     Calculator(Tool),
@@ -26,7 +27,9 @@ impl Destination {
             Self::WhatIf => Page::Study,
             Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
-            Self::Calculator(_) | Self::OmahaSetups | Self::CfrMethods => Page::Tools,
+            Self::Calculator(_) | Self::OmahaSetups | Self::CfrMethods | Self::TournamentList => {
+                Page::Tools
+            }
         }
     }
 }
@@ -169,6 +172,16 @@ pub(super) const TASKS: &[Task] = &[
         "Tournament ICM",
         "See how stacks and payouts change the risk of going all in.",
         "risk prize equity prizes bubble factor payouts stacks",
+    ),
+    task(
+        Destination::TournamentList,
+        "Tournament list",
+        "Import prizes or chip stacks and check the amounts in Exact ICM.",
+        if cfg!(target_os = "macos") {
+            "paste payouts prizes pool stacks chips amounts image png jpeg screenshot crop photo ocr table icm import"
+        } else {
+            "paste payouts prizes pool stacks chips amounts table icm import"
+        },
     ),
     task(
         Calculator(Tool::Preflop),

@@ -203,6 +203,9 @@ impl Workspace {
                     Destination::CfrMethods => {
                         self.tools.get_or_insert_default().compare_methods(ui)
                     }
+                    Destination::TournamentList => {
+                        self.tools.get_or_insert_default().import_tournament()
+                    }
                     Destination::OmahaSetups => self.tools.get_or_insert_default().omaha_setups(),
                     Destination::Calculator(tool) => {
                         self.tools.get_or_insert_default().select(tool)

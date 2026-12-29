@@ -19,6 +19,7 @@ pub(super) struct Tournament {
     bounty: Option<bounty::Panel>,
     holdem: holdem::Panel,
     view: View,
+    focus_import: bool,
 }
 
 #[derive(Default)]
@@ -90,6 +91,13 @@ fn calculate(stacks: &str, prizes: &str, seats: &mut [usize; 2]) -> Result<Table
 }
 
 impl Tournament {
+    pub(super) fn open_import(&mut self) {
+        if !matches!(self.view, View::Import(_)) {
+            self.view = View::Import(Box::default());
+            self.focus_import = true;
+        }
+    }
+
     fn call(&mut self) -> &mut call::Panel {
         self.call
             .get_or_insert_with(|| Box::new(call::Panel::new()))
@@ -135,6 +143,14 @@ impl Tournament {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, study: &Setup) {
+        // Find closes in a disabled pass. Wait until the editor can take focus.
+        if self.focus_import
+            && ui.is_enabled()
+            && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+        {
+            self.focus_import = false;
+            call::go(ui, import::INPUT);
+        }
         let open = match self.view {
             View::Import(ref mut panel) => panel.show(ui, body, gap, &mut self.exact),
             View::Call => return self.call().show(ui, body, gap),
