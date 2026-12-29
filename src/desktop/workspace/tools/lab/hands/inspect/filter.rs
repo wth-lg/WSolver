@@ -7,17 +7,25 @@ pub(super) struct Filter {
     pub matches: Vec<usize>,
 }
 
-fn normalized(query: &str) -> String {
+fn suit_letters(query: &str) -> String {
     query
         .chars()
-        .filter(|&c| !c.is_whitespace() && !matches!(c, '\u{fe0e}' | '\u{fe0f}'))
+        .filter(|&c| !matches!(c, '\u{fe0e}' | '\u{fe0f}'))
         .map(|c| match c {
             '♣' => 'c',
             '♦' => 'd',
             '♥' => 'h',
             '♠' => 's',
-            _ => c.to_ascii_lowercase(),
+            _ => c,
         })
+        .collect()
+}
+
+fn normalized(query: &str) -> String {
+    query
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| c.to_ascii_lowercase())
         .collect::<String>()
         .replace("10", "t")
 }
@@ -70,6 +78,10 @@ impl Filter {
             self.query.clear();
             ui.ctx().request_discard("Clear hand search");
             return true;
+        }
+        if response.changed() && !self.query.is_ascii() {
+            self.query = suit_letters(&self.query);
+            ui.ctx().request_discard("Show pasted suit letters");
         }
         response.changed()
     }
