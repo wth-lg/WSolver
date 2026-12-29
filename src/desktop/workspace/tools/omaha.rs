@@ -205,6 +205,14 @@ impl Omaha {
         self.streets.size_notice()
     }
 
+    pub(super) fn group_notice(&self) -> Option<&'static str> {
+        self.streets.group_notice()
+    }
+
+    pub(super) fn open_groups(&mut self) {
+        self.streets.groups();
+    }
+
     pub(super) fn open_sizes(&mut self) {
         self.streets.compare_sizes();
     }

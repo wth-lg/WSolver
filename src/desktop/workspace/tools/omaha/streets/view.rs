@@ -115,6 +115,69 @@ fn action_header(r: Rect) -> (f32, f32, f32) {
 }
 
 impl View {
+    pub fn in_drill(&self) -> bool {
+        self.drill.is_some()
+    }
+
+    pub fn groups(&mut self, solved: &Solved, example: bool) {
+        // Only the lesson skips an opening check. For a custom game prefer
+        // the current decision, then the latest reachable one on its line.
+        let mut line = if example {
+            vec![Step::Play(0, Action::Check)]
+        } else {
+            self.line.clone()
+        };
+        loop {
+            let mut board = [0; 5];
+            let book = match solved.policy(self.chips) {
+                Policy::Chips(game) => game.replay(&line).ok().and_then(|p| {
+                    let p = Position {
+                        board: solved.visible(p.board, &mut board),
+                        ..p
+                    };
+                    if let Next::Act {
+                        seat,
+                        actions,
+                        hands,
+                    } = &p.next
+                        && p.reach > 0.
+                    {
+                        Some(Mix::open(&line, *seat, actions, hands, &p))
+                    } else {
+                        None
+                    }
+                }),
+                Policy::Prizes(game) => game.replay(&line).ok().and_then(|p| {
+                    let p = Position {
+                        board: solved.visible(p.board, &mut board),
+                        ..p
+                    };
+                    if let PrizeNext::Act {
+                        seat,
+                        actions,
+                        hands,
+                    } = &p.next
+                        && p.reach > 0.
+                    {
+                        Some(Mix::open(&line, *seat, actions, hands, &p))
+                    } else {
+                        None
+                    }
+                }),
+            };
+            if let Some(book) = book {
+                if self.line.len() != line.len() {
+                    self.selected = 0;
+                }
+                self.line = line;
+                self.drill = Some(Drill::Range(book));
+                return;
+            }
+            if line.pop().is_none() {
+                return;
+            }
+        }
+    }
     pub fn aces(ui: &Ui, solved: &Solved) -> Self {
         let game = &solved.chips;
         let line = vec![Step::Play(0, Action::Check), Step::Play(1, Action::Bet(50))];
