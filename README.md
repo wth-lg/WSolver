@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.42.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.41 or earlier,
+This guide covers **0.43.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.42 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -87,6 +87,18 @@ Ordinary **Practice → History** stays in memory by default. Choose
 [Save on Mac or Save details](docs/local-tools.md#save-practice-history)
 to keep up to 200 answers. Details let you [retry eligible river mistakes](docs/local-tools.md#retry-saved).
 Range scores stay in memory.
+
+## Play five hands before looking at the chart
+
+Press **Command-K** and type `cash practice`. Open **Practice cash
+decisions**. Choose **Big blind faces a bet**, then **Start 5 deals**.
+Play with **1** or **2**. Press **N** after an answer. At the end, retry
+the most expensive choice by number. **Study hand** previews your
+cards beside the whole range. **Replace Study** overwrites unsaved edits.
+
+Try [Rotate flops](docs/local-tools.md#practice-cash-decisions) to see
+each matching board before it repeats. **By reach** follows how often
+the decision occurs on each board.
 
 ## Face a flop bet
 
@@ -252,7 +264,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.42.0, build 46).
+The script builds and verifies `target/WSolver.app` (0.43.0, build 47).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

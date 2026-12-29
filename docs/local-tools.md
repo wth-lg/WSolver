@@ -89,6 +89,7 @@ under **20 bb · Heads-up** or six flops under
 [100 bb · Six-handed](#six-handed-starts). Both groups use blinds of
 0.5 and 1 big blind (bb), with no ante or rake.
 
+Choose **Practice a line** to [play before seeing the chart](#practice-cash-decisions).
 Choose **Compare flops** for a [side-by-side strategy report](cash-reports.md)
 at either depth. Compare the same decision by reach or give each flop
 equal weight. Filter the examples, copy the table, or open the exact
@@ -155,6 +156,73 @@ without inferring preflop play or folded hands. Each game allows half-pot
 bets on the flop and turn and 75% on the river, with no raises. Bets at
 95% of the stack or more go all-in. Later play affects EV. The saved decisions
 cover only the flop. All six met the 0.1% starting-pot gap target.
+
+### Practice cash decisions
+
+Press **Command-K**, type `cash practice` and open **Practice cash
+decisions**. Or choose **Ready cash → Practice a line**. You can practice
+the blind’s first move, the button’s reply to a check or either player's
+response to a bet. The top row tells you who acts. No solve starts.
+
+1. In the 20 bb raised pot choose **Big blind faces a bet**. You checked
+   and the button bet 2.5 bb. There’s 7.5 bb in the pot. A call makes it
+   10 bb. The modeled turn and river still affect what the call is worth.
+2. Choose **Filter flops → One pair → Apply filters**. Look for `9s 9d 4c`
+   and **1,176 board–hand pairs**. Each pair here is a legal holding on a
+   particular board. Both players’ cards and their earlier decisions
+   affect how often you see each hand.
+3. Choose **Start 5 deals**. Press **1** to fold or **2** to call. A
+   choice reveals both expected values (EVs) in big blinds and how often
+   the solver takes each action with your cards. When you play a free
+   decision, **1** checks and **2** bets. **N** advances after an answer.
+4. Try **Study hand** or press **S** after answering. Compare the **Whole
+   range** with **Your exact hand**. On the paired board the full big
+   blind range calls **36.85%** of the time. Your two cards may call much
+   more or less often. **Back to answer** keeps your Study intact.
+   **Replace Study** discards unsaved changes and opens those exact suits.
+   Choose **Library → Ready cash** to return to your answer.
+5. Choose **See results** after deal five. The cost of a choice is the
+   best measured action EV minus your chosen action EV. The total adds
+   the first five costs before rounding. Look for the largest cost.
+   Press its number or choose **Retry** to play the same cards again.
+   **Esc** returns to results. Changing an answer leaves your first
+   score intact. **New set** draws five more hands. **Finish** exits.
+   During a set choose **Back to setup** to stop early.
+
+Try **100 bb · Six-handed → SB vs BTN → Practice a line → Small blind
+acts first**. There are **249 board–hand pairs** across three saved flops.
+You can check or bet 9.5 bb into 19 bb. Only two players remain, and
+the starting ranges in this game are assumptions.
+
+#### How often should a flop appear?
+
+**By reach** is the default. A board’s weight depends on its chance
+of being dealt and how often the selected action sequence occurs there.
+On **Button faces a bet** in the 20 bb raised pot, `Jh Th 8c` accounts
+for [88.60% of the bets](cash-reports.md#start-with-four-flops).
+Seeing it several times in a row is normal. The four saved flops
+cover just **0.01812%** of flop deals in that game.
+
+**Rotate flops** shuffles the eligible flops once per set. It cycles
+through that order until you've played five deals. With four flops, the
+first appears again on deal five. The cards in your hand are still drawn
+from the player's conditional range on each flop. They can repeat. The
+feedback shows how many deals in the set use this board and how often
+this hand occurs on it. Use rotation for variety. Its scores reflect
+the chosen rotation. With only one matching board there’s no rotation
+control. With no saved matches, clear or change your filters.
+
+From [Compare cash flops](cash-reports.md), **Practice line** keeps the
+chosen decision and filters. It always deals by reach, even when the
+report displays equal averages. To change how boards are dealt,
+choose **Practice a line** in the gallery. You can switch between that
+setup and the report with the current selection. Opening **Ready cash**
+directly in Find clears it.
+
+These sets stay in memory and do not add to Practice history. Only the
+saved flops take part. The target gap applies to the game as a whole.
+Rare decisions can have uncertain values. A small EV difference between
+two moves can be difficult to distinguish from solver error.
 
 ### Practice facing a bet
 
@@ -2430,8 +2498,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.41 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.42 elsewhere and use the original app to
+resume 0.42 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.43 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 

@@ -3,6 +3,12 @@
 How often does the button call a half-pot bet? The answer depends on
 which flops you include and how often the bet actually happens.
 
+Want to play before seeing the answer? Press **Command-K** and type
+`cash practice`. [Practice cash decisions](local-tools.md#practice-cash-decisions)
+lets you choose a seat and try five hands. Inside the report, **Practice
+line** deals by reach from the active filter. **Equal average** changes
+the comparison only.
+
 ## Start with four flops
 
 1. Press **Command-K**, type **Compare cash flops** and press **Return**.
