@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.55.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.54 or earlier,
+This guide covers **0.56.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.55 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -39,6 +39,14 @@ Press **R** to review it, **T** to try it again or **M** to
 [Take the lesson by keyboard](docs/local-tools.md#take-the-lesson-by-keyboard).
 Study’s table and the Practice question expose cards, price and available
 moves to Mac accessibility tools. Practice adds feedback after you answer.
+
+**Will a bluff make them call more?** Press **Command-K**, type
+`holdem locks`, press **Return** and open **Bluff with ace-high**.
+Choose **What if? → Bet 5 only → Solve with lock → See replies**.
+The call rate rises from 61.06% to 62.86%. Open **Call 5** and
+pick K♣ T♣. It blocks the bluff and calls less often.
+[Try the same study with two rules](docs/locked-suits.md) and
+check how much memory it will need before solving.
 
 **Should you call a pot-sized Omaha bet?** Press **Command-K**, type
 `omaha locks` and press **Return**. Choose **Solve the call**. Your
@@ -341,7 +349,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.55.0, build 59).
+The script builds and verifies `target/WSolver.app` (0.56.0, build 60).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
