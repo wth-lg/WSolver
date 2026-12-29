@@ -201,6 +201,10 @@ impl Draft {
 }
 
 impl Omaha {
+    pub(super) fn open_setups(&mut self) {
+        self.streets.browse();
+    }
+
     fn start(&mut self, ctx: Context, compare: bool) {
         self.settings = false;
         let draft = self.draft.clone();

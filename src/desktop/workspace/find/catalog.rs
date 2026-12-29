@@ -9,6 +9,7 @@ pub(super) enum Destination {
     WhatIf,
     Flops,
     Saved,
+    OmahaSetups,
     OmahaCall { practice: bool },
     Calculator(Tool),
 }
@@ -22,7 +23,7 @@ impl Destination {
             Self::WhatIf => Page::Study,
             Self::Flops | Self::Saved => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
-            Self::Calculator(_) => Page::Tools,
+            Self::Calculator(_) | Self::OmahaSetups => Page::Tools,
         }
     }
 }
@@ -207,6 +208,12 @@ pub(super) const TASKS: &[Task] = &[
         "Omaha explorer",
         "Play both seats and deal cards from the flop or turn.",
         "omaha plo plo4 pot limit four cards flop turn river raise explore streets multistreet postflop",
+    ),
+    task(
+        Destination::OmahaSetups,
+        "Omaha setups",
+        "Open, paste or save a cash game with four-card ranges.",
+        "omaha plo plo4 setup setups saved game open custom ranges edit library paste copy import export",
     ),
     task(
         Calculator(Tool::OmahaLesson),
