@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.40.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.39 or earlier,
+This guide covers **0.41.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.40 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -104,6 +104,11 @@ for 12 examples or **100 bb · Six-handed** for
 3. Choose **Back to Ready cash → Limped pot → After the turn →
    [Compare two river hands](docs/local-tools.md#compare-two-river-hands)**.
    Answer both before checking how one suit changes the call.
+
+To [compare the same decision across flops](docs/cash-reports.md), press
+**Command-K → Compare cash flops**. See how the button's call rate changes
+when each board counts equally. Filter by cards, open a row in Study
+or use **Copy table** for a spreadsheet.
 
 Want to choose the cards? Under **20 bb · Heads-up**, [Study another flop](docs/local-tools.md#study-another-flop)
 pairs one of five preflop lines with your flop. Check the preview before
@@ -240,7 +245,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.40.0, build 44).
+The script builds and verifies `target/WSolver.app` (0.41.0, build 45).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
