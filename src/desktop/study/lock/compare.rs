@@ -38,8 +38,14 @@ pub(super) fn status_text(name: &str, result: &Solution) -> (String, String, Col
 
 fn status(ui: &Ui, at: Pos2, name: &str, result: &Solution) {
     let (gap, stop, color) = status_text(name, result);
-    label(ui, at, gap, 14., TEXT);
-    label(ui, at + vec2(258., 0.), stop, 14., color);
+    label(ui, at, &gap, 14., TEXT);
+    label(ui, at + vec2(258., 0.), &stop, 14., color);
+    readout(
+        ui,
+        rect(at.x, at.y - 11., 578., 22.),
+        ("solve status", name),
+        || format!("{gap}. {stop}"),
+    );
 }
 
 fn storage(original: &Solved, locked: Option<&Solved>) -> String {
@@ -227,17 +233,15 @@ impl Selection {
                 .find(|(_, c)| c.cards == current.cards)
         });
         let after = changed.map(|(_, hand)| hand).filter(|c| live(c));
-        label(
-            ui,
-            pos2(x, y + 100.),
-            format!(
-                "{} to act   ·   Pot {} bb",
-                node.position,
-                display_chips(node.pot)
-            ),
-            14.,
-            MUTED,
+        let seat = format!(
+            "{} to act   ·   Pot {} bb",
+            node.position,
+            display_chips(node.pot)
         );
+        label(ui, pos2(x, y + 100.), &seat, 14., MUTED);
+        readout(ui, rect(x, y + 90., 200., 20.), "comparison seat", || {
+            seat.clone()
+        });
         let notice = match (locked, changed, after) {
             (Some(s), Some((row, _)), None) => *self
                 .unavailable
@@ -250,16 +254,22 @@ impl Selection {
         let edge = pos2(r.right() - 9., y + 100.);
         if !notice.is_empty() {
             right(ui, edge, notice, 14., GOLD);
-            readout(ui, rect(x, y + 90., r.width(), 20.), "availability", || {
-                notice.into()
-            });
+            readout(
+                ui,
+                rect(x + 200., y + 90., r.width() - 200., 20.),
+                "availability",
+                || notice.into(),
+            );
         } else if let (Some(result), Some(hand)) = (locked, after)
             && let Some(cost) = forced_cost(result, self.decision, hand)
         {
             right(ui, edge, &cost, 14. * scale, TEXT);
-            readout(ui, rect(x, y + 90., r.width(), 20.), "forced cost", || {
-                cost.clone()
-            });
+            readout(
+                ui,
+                rect(x + 200., y + 90., r.width() - 200., 20.),
+                "forced cost",
+                || cost.clone(),
+            );
         }
         let heading = if count == 0 { "With lock" } else { "With pins" };
         if locked.is_none()
@@ -272,12 +282,19 @@ impl Selection {
             table(ui, pos2(x, y + 126.), node, before, after, heading);
         }
 
-        label(
-            ui,
+        let detail = storage(&study.solved, locked);
+        ui.painter().text(
             pos2(x, y + 355.),
-            storage(&study.solved, locked),
-            14.,
+            Align2::LEFT_CENTER,
+            &detail,
+            fit(ui, &detail, 14., r.width()),
             TEXT,
+        );
+        readout(
+            ui,
+            rect(x, y + 344., r.width(), 22.),
+            "comparison storage",
+            || detail.clone(),
         );
         let spot = study.solved.tree().spot();
         let time = spot
@@ -314,45 +331,36 @@ impl Selection {
         let bottom = pos2(x, y + 404.);
         status(ui, bottom, "Original", original);
         let second = bottom + vec2(0., 27.);
+        let message = |text: &str, col| {
+            label(ui, second, text, 14., col);
+            readout(
+                ui,
+                rect(second.x, second.y - 11., r.width(), 22.),
+                "experiment progress",
+                || text.into(),
+            );
+        };
         match phase {
             Phase::Preview(_) | Phase::Estimate(_) => return,
-            Phase::Measuring(_) => {
-                label(ui, second, "Checking memory for the new solve…", 14., MINT)
+            Phase::Measuring(_) => message("Checking memory for the new solve…", MINT),
+            Phase::Previewing(_) => {
+                message("Pricing the draft against the original strategies…", MINT)
             }
-            Phase::Previewing(_) => label(
-                ui,
-                second,
-                "Pricing the draft against the original strategies…",
-                14.,
-                MINT,
-            ),
-            Phase::Draft => label(
-                ui,
-                second,
+            Phase::Draft => message(
                 if count == 0 {
                     "Solve with lock trains both seats again while keeping your rule fixed."
                 } else {
                     "Pending   ·   Solve pinned rules together. The draft is excluded."
                 },
-                14.,
                 GOLD,
             ),
-            Phase::Cancelled => label(
-                ui,
-                second,
-                "Cancelled   ·   Edit or solve again.",
-                14.,
-                MUTED,
-            ),
-            Phase::Running(_) => label(
-                ui,
-                second,
+            Phase::Cancelled => message("Cancelled   ·   Edit or solve again.", MUTED),
+            Phase::Running(_) => message(
                 if count == 0 {
                     "Solving the draft…"
                 } else {
                     "Solving pinned rules…"
                 },
-                14.,
                 MINT,
             ),
             Phase::Failed(message) => note(
