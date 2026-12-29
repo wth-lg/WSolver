@@ -4,6 +4,17 @@ mod opening;
 pub use mirror::Mirror;
 pub use opening::Opening;
 
+/// Update at the constrained root. The rest of the tree keeps the
+/// selected CFR method, as does the averaging schedule at the root.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Update {
+    /// Project the selected method's recommendation and correct its feedback.
+    #[default]
+    Regret,
+    /// Use [Mirror] at this decision. Experimental.
+    Mirror,
+}
+
 /// Move an action-major policy to the nearest one that plays `action` at
 /// `target` across the range. The distance is squared Euclidean distance
 /// weighted by deal mass. Rates are fractions in [0, 1]. Each entry of

@@ -130,7 +130,7 @@ pub struct Trainer {
     paired: bool,
     // Enabled only by consuming, unraked one-shot entry points.
     guarded: bool,
-    frequency: Option<Box<frequency::Constraint>>,
+    frequency: Option<frequency::Constraint>,
     root_policy: Vec<f32>,
     estimated_bytes: usize,
     limit_bytes: usize,
@@ -772,7 +772,7 @@ impl Trainer {
             lock.apply(&mut self.root_policy, &self.initial[0], false)?;
         }
         if let Some(target) = &self.frequency {
-            target.rule.project(&mut self.root_policy)?;
+            target.opening().project(&mut self.root_policy)?;
         }
         if let Some(staging) = reports {
             staging.commit();

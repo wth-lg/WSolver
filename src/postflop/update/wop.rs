@@ -13,7 +13,7 @@ pub struct Round {
     positive: f32,
     negative: f32,
     optimism: f32,
-    weight: Option<f32>,
+    pub(in crate::postflop) weight: Option<f32>,
 }
 
 impl Round {
