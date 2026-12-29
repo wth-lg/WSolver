@@ -1316,6 +1316,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3503,6 +3505,7 @@ dependencies = [
  "block2 0.6.2",
  "chop-solver",
  "eframe",
+ "image",
  "libc",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
