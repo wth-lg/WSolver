@@ -9,6 +9,7 @@ mod layout;
 mod mass;
 mod orders;
 mod profile;
+pub mod range;
 mod read;
 mod runouts;
 mod scanned;
@@ -75,7 +76,7 @@ impl Cards {
     /// Later entries override weights, e.g. `all, 22:0, KQo:0.5`.
     pub fn new(board: &str, ranges: [&str; 3], cancel: &AtomicBool) -> Result<Self, String> {
         check(cancel)?;
-        if board.len() > 64 || ranges.iter().any(|r| r.len() > 16384) {
+        if board.len() > 64 || ranges.iter().any(|r| r.len() > range::MAX_BYTES) {
             return Err("use at most 64 board bytes and 16384 bytes per range".into());
         }
         let root = parse_board(board)?;
@@ -86,15 +87,7 @@ impl Cards {
         let mut hands = [Vec::new(), Vec::new(), Vec::new()];
         for (i, range) in ranges.into_iter().enumerate() {
             check(cancel)?;
-            let (first, rest) = range.split_at(range.find(',').unwrap_or(range.len()));
-            let expanded;
-            let input = if first.trim().eq_ignore_ascii_case("all") {
-                expanded = format!("{}{}", crate::table::deals::sample::FULL_RANGE, rest);
-                expanded.as_str()
-            } else {
-                range
-            };
-            hands[i] = parse_range(input, &root).map_err(|e| format!("seat {}: {e}", i + 1))?;
+            hands[i] = range::parse(range, &root).map_err(|e| format!("seat {}: {e}", i + 1))?;
             if hands[i].is_empty() {
                 return Err(format!("seat {} has no hands on this board", i + 1));
             }
