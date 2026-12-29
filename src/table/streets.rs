@@ -293,6 +293,10 @@ impl Tree {
         }
     }
 
+    pub(crate) fn storage_bytes(&self) -> usize {
+        self.nodes.capacity() * size_of::<Position>() + size_of_val(&*self.stacks)
+    }
+
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }
