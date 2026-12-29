@@ -2,6 +2,7 @@
 //! original ranges. The summary conditions on coverage and reaching the line.
 
 pub mod archive;
+pub mod cash;
 pub mod delta;
 pub mod drill;
 pub mod resume;
@@ -48,7 +49,7 @@ pub enum Status {
     Failed(String),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Measurement {
     pub stopped: Stop,
     pub iterations: u32,
@@ -56,7 +57,7 @@ pub struct Measurement {
     pub gap_pct: f64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Row {
     pub flop: Flop,
     pub status: Status,
