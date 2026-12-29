@@ -2606,8 +2606,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.50 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.51 elsewhere and use the original app to
+resume 0.51 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.52 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -3103,7 +3103,15 @@ There is no fee. All 16 pairs of hands are possible and equally likely.
    The missed draw checks about 16.67%, bets 50 about 33.33% and bets 100
    about 50.00%. A slight lead in your feedback can disappear as the gap
    shrinks. In one exact equilibrium all three choices tie for
-   this hand.
+   this hand. After **Check**, look for **Your move appears about 17
+   times in 100**. This count comes from the current strategy. More
+   rounds can shift the reported lead.
+
+On the explorer, Mac accessibility tools can read the selected
+cards, their share of the range and the individual move values.
+Use **Tab** to focus a hand, then **Return** to select it.
+Each action includes a shortcut, two frequencies and its expected
+return. A raise reports the total and how many more chips to add.
 
 #### Price the extra choice
 
@@ -3160,6 +3168,145 @@ The four payoffs average **64 7/12 chips**. With just the pot bet, the
 first player can bet three kings and half the missed draws, checking
 the rest. The same defense against 100 gives **62½ chips**. The extra
 size adds **2 1/12 chips** here.
+
+### How many Omaha bet sizes do you need?
+
+Press **Command-K** and type `omaha menu`. In a fresh window, choose
+**Omaha bet menu → Compare bets → All menus**. The bet sizes are 25, 50,
+75 and 100 chips. Blue outlines show which bets you started with. The
+other player can call or fold against each size.
+
+**Run comparison** plays sixteen games. One allows only a check.
+Four add one bet each. Six offer two bet sizes, four offer three and
+one offers all four. Checking remains available every time. A slash
+separates choices in the same game, so **50/100** lets you bet either
+50 or 100. Each hand can use the two sizes at different rates.
+
+#### Read the cost and gain
+
+1. Leave **Max cost** at **0.1%** of the pot. With 100 chips in the
+   middle, you allow up to 0.1 chips per hand. The app suggests two
+   sizes. The pair **50/100** gives up at most an estimated **0.002**
+   chips compared with all four prices.
+2. Select the row for three bets or press **↓**. The app shows one
+   example, and reports **2 menus too close to separate**. The extra
+   price might add as little as zero. The exact values below explain
+   why.
+3. Choose **3%**. You now allow 3 chips per hand. **Bet 100** alone
+   costs at most an estimated **2.087** chips, so one size fits. This
+   change only reads the finished results.
+4. Choose **All games** to see each menu. **How many?** brings back the
+   summary. Open **How to read this** on either page to check what the
+   numbers mean.
+
+**Gain over one fewer** compares the best value at this count with the
+best at the previous count. The two menus can have different prices.
+Here the second size adds **2.082 to 2.086 chips** across the range.
+**Max cost** belongs to the actual menu shown. It compares that example
+with the game offering every price. A smaller menu is easier to practice
+and may keep almost all the value.
+
+The cost limit and the **gap goal** answer different questions. The
+first is how much you are willing to give up. The second controls how
+closely the solver must train each game. The summary appears only when
+every game finishes at its goal or has no choice to train. Otherwise,
+read the individual results and the reason each stopped.
+
+#### Compare the exact values
+
+| Sizes you keep | Best choices in this game | Exact expected chips | Gain over one fewer |
+| ---: | --- | ---: | ---: |
+| 0 | Check only | 50 | — |
+| 1 | 100 | 62 1/2 | 12 1/2 |
+| 2 | 50/100 | 64 7/12 | 2 1/12 |
+| 3 | 25/50/100 or 50/75/100 | 64 7/12 | 0 |
+| 4 | 25/50/75/100 | 64 7/12 | 0 |
+
+Keep 50 and 100 if you want the smallest menu that gets all the value
+in this example. To try a close alternative, open **All games** and pick **25/100**, which earns
+64 3/8. Choose **Solve & explore**, select the aces, and compare their
+play. The four-size game is a reference. You can open any of the other
+completed games in the editor or solve it again for study.
+
+#### Choose your own sizes
+
+- Use **Test sizes**. Enter whole percentages of the pot. The comparison
+  always includes the original bets in the pool. If you have more than
+  four distinct prices, **Use suggested list** keeps the first requests
+  that fit. **Test sizes → Use defaults** tries full pot, half, a quarter
+  and three quarters, keeping a size when it still fits.
+  Or switch back to **Single bets** to compare up to eight requested
+  percentages with the original game.
+- A bet rounded down to zero or below the minimum is skipped unless
+  it puts the bettor all-in. Two percentages can reach the same stack.
+  The comparison counts that as a single price. Reopening your current
+  game keeps the original percentages.
+- **IP after a check** changes the second player's first bet. The
+  first player gets to respond by changing how often they check.
+  The value includes hands where they bet first. The bet rate counts
+  only hands that reach the decision.
+- Keep the number of games in mind for large ranges. The games in a run
+  share one 60-second soft limit. The app trains one game at a time
+  using the same exact deals. Each begins with fresh strategies.
+  Changing the player or the comparison mode clears these results.
+
+The pool covers one player's opening on the starting street. All
+later choices stay in the tree. [GTO Wizard's description of dynamic
+sizing](https://blog.gtowizard.com/introducing_dynamic_sizing_2/)
+uses short trees to consider options at different decisions.
+WSolver follows the configured game through the river. No conclusion
+applies to prices outside your pool or to another board or range.
+
+#### How the estimates work
+
+For each menu the solver [uses both best replies](#what-to-keep-from-the-comparison)
+to bound the opening player's expected chips. Giving that same player
+one more bet cannot reduce their optimal value. They can ignore the new
+action. So each smaller menu can raise a larger menu's lower estimate,
+and each larger menu can lower a smaller menu's upper estimate.
+
+For a given count, take the largest lower estimate and the largest
+upper estimate among the menus. They bound the best value attainable
+at that count. The app shows an example with the highest lower estimate.
+It counts as possible leaders all menus whose upper estimate still reaches
+that lower estimate.
+
+Subtract the example's lower estimate from the full game's upper estimate
+to bound the cost. For gain, subtract the previous count's upper estimate
+from the new lower one, and the previous lower from the new upper one.
+Clip the lower estimate at zero. The display rounds the bounds outwards.
+The comparison uses unrounded values and floating-point arithmetic.
+These estimates concern the whole range. A particular hand can change
+how it plays even when the total value is unchanged.
+
+#### Why two prices are enough here
+
+The [strategy for 50 and 100](#check-the-result-by-hand) still works
+if 25 and 75 are available. Keep betting 50 and 100 exactly as before.
+That gives OOP at least 64 7/12 chips. To check whether an added price
+could earn more, give IP a defense against the two new bets too.
+
+| Bet | Pair of sevens calls | Queens call | Kings call | Three tens call |
+| ---: | ---: | ---: | ---: | ---: |
+| 25 | 1/5 | Always | Always | Always |
+| 75 | Never | 2/7 | Always | Always |
+
+With the missed draw, a bet of 25 wins 100 one time in five and loses
+25 the other four times. A bet of 75 wins 100 three times in seven and
+loses 75 the other four times. Both average zero.
+
+| OOP holding | Existing payoff | If it bets 25 | If it bets 75 |
+| --- | ---: | ---: | ---: |
+| Three kings | 150 | 120 | 142 6/7 |
+| Aces | 83 1/3 | 82 1/2 | 80 5/14 |
+| Jacks | 25 | 7 1/2 | 0 |
+| Missed draw | 0 | 0 | 0 |
+
+No hand improves by choosing either new bet. The defense keeps OOP
+at or below 64 7/12 chips, so the two-size and four-size games have
+exactly the same value. The same reasoning covers both triples that
+contain 50 and 100. This proof uses the four hands on each side, their
+equal weights, no raises and this particular river.
 
 ### Compare Omaha opening bets
 
@@ -3224,8 +3371,8 @@ weight to get 66.67 chips.
   overlap for IP. This can happen even when all rows meet the goal.
 - Use **↑** and **↓** or select a row. **Home** and **End** jump to the
   first or last choice. On a short screen use **Next** and **Previous**
-  or **Page Down** and **Page Up**. **Use in editor** changes one opening
-  size for one player on the starting street. Both players can adapt
+  or **Page Down** and **Page Up**. **Use in editor** changes the opening
+  menu for one player on the starting street. Both players can adapt
   their strategies. Later sizes, raises and other settings stay put.
   **Back to editor** leaves the comparison without applying a row.
 
