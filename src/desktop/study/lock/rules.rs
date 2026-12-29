@@ -252,7 +252,11 @@ impl Editor {
             } else {
                 pinned.clear();
             }
-            self.listing = !pinned.is_empty();
+            self.tab = if pinned.is_empty() {
+                Tab::Draft
+            } else {
+                Tab::Pins
+            };
             self.opened = None;
             self.phase = Phase::Draft;
             ui.ctx().request_discard("Update pins");

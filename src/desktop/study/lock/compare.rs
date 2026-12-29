@@ -124,6 +124,12 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    pub(super) fn at_opening(&mut self) {
+        self.decision = 0;
+        self.unavailable = None;
+        self.picker = hands::Picker::default();
+    }
+
     pub(super) fn new(study: &Study, decision: usize, hand: &Hand) -> Self {
         Self::named(study, decision, &cards(hand))
     }
@@ -159,7 +165,7 @@ impl Selection {
         r: Rect,
         study: &Study,
         phase: &Phase,
-        count: usize,
+        source: Tab,
         scale: f32,
     ) {
         let x = r.left();
@@ -271,9 +277,13 @@ impl Selection {
                 || cost.clone(),
             );
         }
-        let heading = if count == 0 { "With lock" } else { "With pins" };
+        let heading = match source {
+            Tab::Draft => "With lock",
+            Tab::Pins => "With pins",
+            Tab::Rate => "With rate",
+        };
         if locked.is_none()
-            && count == 0
+            && source == Tab::Draft
             && study.board.len() == 5
             && study.solved.tree().spot().locks.is_empty()
         {
@@ -282,7 +292,11 @@ impl Selection {
             table(ui, pos2(x, y + 126.), node, before, after, heading);
         }
 
-        let detail = storage(&study.solved, locked);
+        let detail = if source == Tab::Rate {
+            rate::storage(&study.solved, locked)
+        } else {
+            storage(&study.solved, locked)
+        };
         ui.painter().text(
             pos2(x, y + 355.),
             Align2::LEFT_CENTER,
@@ -347,7 +361,9 @@ impl Selection {
                 message("Pricing the draft against the original strategies…", MINT)
             }
             Phase::Draft => message(
-                if count == 0 {
+                if source == Tab::Rate {
+                    "Choose an opening action and its overall frequency."
+                } else if source == Tab::Draft {
                     "Solve with lock trains both seats again while keeping your rule fixed."
                 } else {
                     "Pending   ·   Solve pinned rules together. The draft is excluded."
@@ -356,7 +372,9 @@ impl Selection {
             ),
             Phase::Cancelled => message("Cancelled   ·   Edit or solve again.", MUTED),
             Phase::Running(_) => message(
-                if count == 0 {
+                if source == Tab::Rate {
+                    "Training both seats with the opening target…"
+                } else if source == Tab::Draft {
                     "Solving the draft…"
                 } else {
                     "Solving pinned rules…"
@@ -375,6 +393,12 @@ impl Selection {
         if !matches!(phase, Phase::Failed(_)) {
             let help = if after.is_none() && changed.is_some() {
                 "Both hands must reach this line without sharing a card. A dash means there is no value to compare. Try an earlier decision."
+            } else if source == Tab::Rate {
+                if locked.is_some() {
+                    "The gap allows only changes that keep the overall rate. EV shows each choice in bb. Change shows percentage points (pp)."
+                } else {
+                    "The table follows one hand. Across the whole range, some hands may bet more and others less."
+                }
             } else if locked.is_some() {
                 "The gap counts only changes your rules allow. EV estimates each choice here, even a forbidden one. pp = percentage points."
             } else {
