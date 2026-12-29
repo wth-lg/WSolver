@@ -1,14 +1,14 @@
 use super::super::prizes::{PrizeEvaluator, PrizeReport};
-use super::{Order, Plan, Report, Schedule, Stop, TrainEstimate, TrainOptions};
+use super::{Method, Order, Plan, Report, Schedule, Stop, TrainEstimate, TrainOptions};
 use std::{sync::atomic::AtomicBool, time::Duration};
 
 /// Controls for a single solve in regular tournament prizes.
 /// Defaults to a fixed horizon since the payout scale is game-specific.
 #[derive(Clone, Copy, Debug)]
-pub struct PrizeTrainOptions {
+pub struct PrizeTrainOptions<M = Schedule> {
     /// From 1 to 100,000 complete rounds.
     pub max_iterations: u32,
-    pub schedule: Schedule,
+    pub schedule: M,
     /// Absolute mean unilateral gain in payout units, finite and nonnegative.
     /// Some checks every 32 rounds and at the end. None measures only at the end.
     pub target_gain: Option<f64>,
@@ -18,6 +18,20 @@ pub struct PrizeTrainOptions {
     pub max_bytes: usize,
     /// Training and measurements only, capped at two billion work units.
     pub max_work: u64,
+}
+
+impl PrizeTrainOptions {
+    /// Select a standard or predictive rule without changing the limits, target or deadline.
+    pub fn with_method(self, method: impl Into<Method>) -> PrizeTrainOptions<Method> {
+        PrizeTrainOptions {
+            max_iterations: self.max_iterations,
+            schedule: method.into(),
+            target_gain: self.target_gain,
+            time_limit: self.time_limit,
+            max_bytes: self.max_bytes,
+            max_work: self.max_work,
+        }
+    }
 }
 
 impl Default for PrizeTrainOptions {
@@ -59,12 +73,12 @@ pub struct PrizeSolution {
 }
 
 impl PrizeEvaluator<'_> {
-    fn plan(&self, options: PrizeTrainOptions, order: Order) -> Plan<&Self> {
+    fn plan(&self, options: PrizeTrainOptions<impl Into<Method>>, order: Order) -> Plan<&Self> {
         Plan {
             utility: self,
             order,
             max_iterations: options.max_iterations,
-            schedule: options.schedule,
+            method: options.schedule.into(),
             target: options.target_gain,
             score: |_, seats| {
                 let sum = seats[0].gain + seats[1].gain;
@@ -83,7 +97,10 @@ impl PrizeEvaluator<'_> {
 
     /// Full cost of [Self::train] including retained prices. Preparation and
     /// cache construction are budgeted once by the caller before training.
-    pub fn train_estimate(&self, options: PrizeTrainOptions) -> Result<TrainEstimate, String> {
+    pub fn train_estimate(
+        &self,
+        options: PrizeTrainOptions<impl Into<Method>>,
+    ) -> Result<TrainEstimate, String> {
         self.game
             .training_cost(self.plan(options, Order::Simultaneous))
     }
@@ -91,7 +108,7 @@ impl PrizeEvaluator<'_> {
     /// Full cost of [Self::train_alternating] including the OOP refresh.
     pub fn train_alternating_estimate(
         &self,
-        options: PrizeTrainOptions,
+        options: PrizeTrainOptions<impl Into<Method>>,
     ) -> Result<TrainEstimate, String> {
         self.game
             .training_cost(self.plan(options, Order::Alternating))
@@ -99,7 +116,8 @@ impl PrizeEvaluator<'_> {
 
     /// Both seats update against the same frozen profile. Regrets use each
     /// seat's cached terminal prize changes with the common binary scales of
-    /// [Self::evaluate]. Zero positive regret or average mass gives uniform play.
+    /// [Self::evaluate]. Zero positive regret, prediction or average mass
+    /// gives uniform play. Use [PrizeTrainOptions::with_method] for forecasts.
     /// The measured gains describe separate deviations in a general-sum game.
     /// Training does not guarantee convergence.
     ///
@@ -113,7 +131,7 @@ impl PrizeEvaluator<'_> {
     /// final measurement is in the solution without a second notification.
     pub fn train(
         &self,
-        options: PrizeTrainOptions,
+        options: PrizeTrainOptions<impl Into<Method>>,
         cancel: &AtomicBool,
         notify: impl FnMut(PrizeProgress) + Send,
     ) -> Result<Option<PrizeSolution>, String> {
@@ -124,7 +142,7 @@ impl PrizeEvaluator<'_> {
     /// Each seat averages its own pre-update play once per complete round.
     pub fn train_alternating(
         &self,
-        options: PrizeTrainOptions,
+        options: PrizeTrainOptions<impl Into<Method>>,
         cancel: &AtomicBool,
         notify: impl FnMut(PrizeProgress) + Send,
     ) -> Result<Option<PrizeSolution>, String> {

@@ -76,6 +76,7 @@ pub(super) struct Pass<'a, U> {
     cancel: &'a AtomicBool,
     cells: Vec<Payoff>,
     pub(super) learning: Vec<Cell>,
+    pub(super) predictive: bool,
     discount: Option<Discount>,
     root: Payoff,
     gain: Sum,
@@ -99,11 +100,24 @@ impl<'a, U: Utility> Pass<'a, U> {
             rows,
             cells: Vec::with_capacity(values.len()),
             learning: Vec::new(),
+            predictive: false,
             discount: None,
             values,
             cancel,
             root: Payoff::default(),
             gain: Sum::default(),
+        }
+    }
+
+    // Training borrows the action-price buffer. A measurement returns it
+    // to the report and keeps the forecasts in the consumed profile sums.
+    // Freeze reads them before the next run clears this seat's cells.
+    pub(super) fn forecast(&self, i: usize) -> f64 {
+        debug_assert!(self.predictive);
+        if self.discount.is_some() {
+            self.values[i]
+        } else {
+            self.cells[i].profile.0
         }
     }
 
@@ -113,11 +127,15 @@ impl<'a, U: Utility> Pass<'a, U> {
         buffer: &mut [f64],
         discount: Option<Discount>,
     ) -> Result<(), &'static str> {
+        // Updates consume every profile sum, leaving fresh cells. Only
+        // the first pass and a preceding measurement need a full reset.
+        if self.discount.is_none() {
+            self.cells.clear();
+            self.cells.resize(self.values.len(), Payoff::default());
+        }
         self.discount = discount;
         self.root = Payoff::default();
         self.gain = Sum::default();
-        self.cells.clear();
-        self.cells.resize(self.values.len(), Payoff::default());
         let worlds = self.game.deals.worlds();
         let (mass, scratch) = buffer.split_at_mut(worlds.len());
         for (m, w) in mass.iter_mut().zip(worlds) {
@@ -245,19 +263,24 @@ impl<'a, U: Utility> Pass<'a, U> {
             }
             let row = &mut self.rows[b.first.row - self.base.row + i];
             let start = row.first - self.base.cell;
-            let q = &self.cells[start..][..b.width];
+            let q = &mut self.cells[start..][..b.width];
             let p = &policy[row.first..][..b.width];
             let mut value = Sum::default();
-            for (a, cell) in q.iter().enumerate() {
+            let mut best = f64::NEG_INFINITY;
+            for (a, cell) in q.iter_mut().enumerate() {
                 let v = cell.profile.total();
                 value.add(self.utility.weight(v, p[a])?);
                 if self.discount.is_none() {
+                    if self.predictive {
+                        cell.profile = Sum(self.values[start + a], 0.);
+                    }
                     self.values[start + a] = if row.mass > 0. {
                         self.utility.amount(v, row.mass)?
                     } else {
                         0.
                     };
-                    if cell.response.total() > q[row.best].response.total() {
+                    if cell.response.total() > best {
+                        best = cell.response.total();
                         row.best = a;
                     }
                 }
@@ -266,17 +289,18 @@ impl<'a, U: Utility> Pass<'a, U> {
             if let Some(d) = self.discount {
                 // This seat still uses its own pre-update policy. The action
                 // totals already contain chance and all opposing reach.
-                for (a, cell) in q.iter().enumerate() {
-                    self.learning[start + a].update(
+                for (a, cell) in q.iter_mut().enumerate() {
+                    if let Some(next) = self.learning[start + a].update(
                         d,
-                        cell.profile.total() - value,
+                        std::mem::take(&mut cell.profile).total() - value,
                         row.own * p[a],
-                    );
+                    ) {
+                        self.values[start + a] = next;
+                    }
                 }
                 self.credit(prev, g.worlds[0] as usize, value, 0.);
                 continue;
             }
-            let best = q[row.best].response.total();
             // The reach-weighted local gains telescope to BR minus profile EV.
             for (cell, &prob) in q.iter().zip(p) {
                 let delta = best - cell.response.total();

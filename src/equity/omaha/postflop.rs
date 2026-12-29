@@ -11,7 +11,7 @@ pub mod navigation;
 pub mod sizing;
 mod sweep;
 
-pub use crate::postflop::update::Schedule;
+pub use crate::postflop::update::{Method, Predictive, Schedule};
 pub use sweep::train::{
     PrizeProgress, PrizeSolution, PrizeTrainOptions, Progress, Solution, Stop, TrainEstimate,
     TrainOptions,
