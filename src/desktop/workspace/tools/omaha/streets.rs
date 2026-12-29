@@ -5,6 +5,7 @@ mod draft;
 mod editor;
 mod library;
 mod menus;
+mod methods;
 mod play;
 mod practice;
 mod recipe;
@@ -52,6 +53,7 @@ pub(super) struct Panel {
     start_page: usize,
     explain: bool,
     rerun: Option<training::Training>,
+    methods: Option<Box<methods::Sheet>>,
     group_example: bool,
 }
 
@@ -80,6 +82,7 @@ impl Default for Panel {
             start_page: 0,
             explain: false,
             rerun: None,
+            methods: None,
             group_example: false,
         }
     }
@@ -166,6 +169,7 @@ impl Solved {
 impl Panel {
     fn study_busy(&self) -> Option<&'static str> {
         if self.rerun.is_some()
+            || self.methods.is_some()
             || self.sizes.is_some()
             || self.editor.is_some()
             || self.browsing
@@ -232,7 +236,9 @@ impl Panel {
     }
 
     pub fn size_notice(&self) -> Option<&'static str> {
-        if self.rerun.is_some() {
+        if self.methods.is_some() {
+            Some("Reopen your Omaha method comparison.")
+        } else if self.rerun.is_some() {
             Some("Finish choosing the training method first.")
         } else if self.sizes.is_some() {
             Some("Reopen your current Omaha bet comparison.")
@@ -246,7 +252,11 @@ impl Panel {
     }
 
     pub fn compare_sizes(&mut self) {
-        if self.rerun.is_some() || self.sizes.is_some() || self.job.is_some() {
+        if self.rerun.is_some()
+            || self.methods.is_some()
+            || self.sizes.is_some()
+            || self.job.is_some()
+        {
             return;
         }
         if self.solved.is_none() && matches!(self.state, State::Start { .. }) {
@@ -263,6 +273,9 @@ impl Panel {
     }
 
     pub fn browse(&mut self) {
+        if self.methods.is_some() {
+            return;
+        }
         self.rerun = None;
         // A first visit via Find should not run the demo behind the library.
         if self.job.is_none() && self.solved.is_none() && matches!(self.state, State::Start { .. })
@@ -401,17 +414,36 @@ impl Panel {
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("Omaha explorer").max_rect(body));
         self.poll(ui);
+        if let Some(sheet) = &mut self.methods {
+            match sheet.show(ui, body, gap, &self.spot) {
+                methods::Action::Stay => return,
+                methods::Action::Back => {
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Change method")))
+                }
+                methods::Action::Use(next) => {
+                    let mut spot = self.spot.clone();
+                    spot.training = next;
+                    self.start(spot, true);
+                }
+            }
+            self.methods = None;
+            ui.ctx().request_discard("Return to Omaha decision");
+            return;
+        }
         if let Some(choice) = &mut self.rerun {
             if let Some(run) = choice.dialog(ui.ctx(), true) {
-                if run {
-                    // Rebuild the same game from its starting ranges, then
-                    // replay the public line on the new average strategy.
-                    let mut spot = self.spot.clone();
-                    spot.training = *choice;
-                    self.start(spot, true);
-                } else {
-                    self.rerun = None;
-                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Change method")));
+                let mut spot = self.spot.clone();
+                spot.training = *choice;
+                self.rerun = None;
+                match run {
+                    training::Choice::Apply => self.start(spot, true),
+                    training::Choice::Discard => {
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Change method")))
+                    }
+                    training::Choice::Compare => {
+                        let prizes = spot.tournament.is_some() && !self.view.chips;
+                        self.methods = Some(Box::new(methods::Sheet::new(ui.ctx(), spot, prizes)));
+                    }
                 }
                 ui.ctx().request_discard("Close Omaha re-solve");
                 return;
