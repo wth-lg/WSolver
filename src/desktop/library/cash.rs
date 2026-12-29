@@ -1,6 +1,7 @@
 mod flop;
 mod picker;
 mod practice;
+mod report;
 mod river;
 pub(in crate::desktop) use picker::Book;
 
