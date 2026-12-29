@@ -263,6 +263,12 @@ pub(super) const TASKS: &[Task] = &[
         "3 way threeway players seats multiway postflop",
     ),
     task(
+        Calculator(Tool::ThreeStudy),
+        "Three-way study",
+        "Solve a three-player hand from the flop, turn or river.",
+        "threeway 3 way players seats multiway postflop raises side pots pdcfr",
+    ),
+    task(
         Destination::OmahaCall { practice: true },
         "Practice Omaha calls",
         "Choose call or fold on the river before seeing your hand’s value.",
