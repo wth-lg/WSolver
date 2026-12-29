@@ -1,4 +1,5 @@
 mod grid;
+mod suits;
 
 use super::super::matrix::Matrix;
 use super::*;
@@ -25,6 +26,7 @@ pub(super) struct Draft {
     brush: u8,
     selected: usize,
     focus: bool,
+    suits: bool,
     error: Option<String>,
 }
 
@@ -61,6 +63,7 @@ impl Draft {
             brush: 100,
             selected,
             focus: true,
+            suits: false,
             error: None,
         })
     }
@@ -94,27 +97,49 @@ impl Draft {
         let matrix = Matrix::new(ui, left, &title, &self.board);
         self.grid(ui, &matrix);
         let foot = left.with_min_y(left.bottom() - 20.);
-        let hint = "Click a hand or move with the arrows and press Return.";
+        let hint = if self.suits {
+            "Choose a square, then set individual hands on the right."
+        } else {
+            "Click a hand or move with the arrows and press Return."
+        };
         label(ui, foot.left_center(), hint, 14., MUTED);
         readout(ui, foot, "instructions", || hint.into());
 
         let r = right_panel.shrink(18.);
         let row = |dy, h| rect(r.left(), r.top() + dy, r.width(), h);
-        heading(ui, row(0., 30.).left_center(), "Paint range", 22., TEXT);
+        heading(
+            ui,
+            row(0., 30.).left_center(),
+            if self.suits {
+                "Edit suits"
+            } else {
+                "Paint range"
+            },
+            22.,
+            TEXT,
+        );
         let cancel = button(
             ui,
             row(0., 34.).with_min_x(r.right() - 100.),
-            "Cancel",
+            if self.suits { "Done" } else { "Cancel" },
             None,
         );
         let active = ui.memory(|m| m.allows_interaction(ui.layer_id()));
         if cancel || active && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if self.suits {
+                self.switch_mode(ui);
+                return None;
+            }
             return Some(Finish::Close);
         }
         label(
             ui,
             row(48., 21.).left_center(),
-            "How often is each hand included?",
+            if self.suits {
+                "Pick a weight, then choose the cards."
+            } else {
+                "How often is each hand included?"
+            },
             15.,
             MUTED,
         );
@@ -147,10 +172,25 @@ impl Draft {
         }
         let third = (r.width() - 16.) / 3.;
         let action = |i: f32| rect(r.left() + i * (third + 8.), r.top() + 132., third, 34.);
-        for (i, title, p) in [(0., "Fill live", 100), (1., "Clear live", 0)] {
-            if button(ui, action(i), title, None) {
-                let ids = self.live.iter().flatten().copied().collect::<Vec<_>>();
-                self.update(ids.into_iter(), p);
+        if self.suits {
+            let title = format!(
+                "{}   ·   {} live",
+                class(self.selected),
+                self.live[self.selected].len()
+            );
+            heading(ui, action(0.).left_center(), &title, 17., TEXT);
+            readout(
+                ui,
+                action(0.).with_max_x(action(1.).right()),
+                "live",
+                || title.clone(),
+            );
+        } else {
+            for (i, title, p) in [(0., "Fill live", 100), (1., "Clear live", 0)] {
+                if button(ui, action(i), title, None) {
+                    let ids = self.live.iter().flatten().copied().collect::<Vec<_>>();
+                    self.update(ids.into_iter(), p);
+                }
             }
         }
         if !self.undo.is_empty()
@@ -161,6 +201,10 @@ impl Draft {
             self.error = None;
         }
 
+        if self.suits {
+            self.show_suits(ui, r.with_min_y(r.top() + 180.));
+            return None;
+        }
         let count = self
             .live
             .iter()
@@ -198,12 +242,20 @@ impl Draft {
         let ids = &self.live[self.selected];
         let n = ids.iter().filter(|&&k| self.weights[k] > 0.).count();
         let desc = if ids.is_empty() {
-            format!("{key}   ·   Blocked by the board")
+            format!("{key}   ·   Board blocked")
         } else {
             format!("{key}   ·   {n} of {} included", ids.len())
         };
         heading(ui, row(288., 26.).left_center(), &desc, 17., BLUE);
         readout(ui, row(288., 26.), "class", || desc.clone());
+        if button(
+            ui,
+            row(282., 38.).with_min_x(r.right() - 110.),
+            "Edit suits",
+            None,
+        ) {
+            self.switch_mode(ui);
+        }
         let message = r.with_min_y(r.top() + 332.).with_max_y(r.bottom() - 60.);
         let note=self.error.as_deref().unwrap_or("A half-weight hand counts as 0.5. Only hands that fit this board change. The other hands keep their weights.");
         paragraph(

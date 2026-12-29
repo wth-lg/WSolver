@@ -2,7 +2,11 @@ use super::*;
 
 impl Draft {
     pub(super) fn grid(&mut self, ui: &Ui, matrix: &Matrix) {
-        let res = hit(ui, matrix.area(), "paint hands").on_hover_cursor(CursorIcon::Crosshair);
+        let res = hit(ui, matrix.area(), "paint hands").on_hover_cursor(if self.suits {
+            CursorIcon::PointingHand
+        } else {
+            CursorIcon::Crosshair
+        });
         let hot = res.hover_pos().and_then(|p| matrix.at(p));
         if std::mem::take(&mut self.focus) || res.clicked() {
             res.request_focus();
@@ -20,14 +24,20 @@ impl Draft {
             }
         {
             self.selected = i;
-            self.update(self.live[i].clone().into_iter(), self.brush);
+            if !self.suits {
+                self.update(self.live[i].clone().into_iter(), self.brush);
+            }
         }
         let name = class(self.selected);
         res.widget_info(|| {
             WidgetInfo::labeled(
                 Role::Button,
                 true,
-                format!("Paint grid. {name}. Press Return to set {}%.", self.brush),
+                if self.suits {
+                    format!("Suit grid. {name}. Use arrows to choose a hand class.")
+                } else {
+                    format!("Paint grid. {name}. Press Return to set {}%.", self.brush)
+                },
             )
         });
         let p = ui.painter();
@@ -71,7 +81,18 @@ impl Draft {
                 );
                 outline(ui, b.shrink(1.5), 3, INK);
             } else if Some(i) == hot {
-                outline(ui, b, 4, if self.brush == 0 { CORAL } else { MINT });
+                outline(
+                    ui,
+                    b,
+                    4,
+                    if self.suits {
+                        BLUE
+                    } else if self.brush == 0 {
+                        CORAL
+                    } else {
+                        MINT
+                    },
+                );
             }
         }
     }
