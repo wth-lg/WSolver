@@ -45,8 +45,8 @@ pub(super) struct Tools {
 }
 
 impl Tools {
-    pub(super) fn method_notice(&self) -> Option<(bool, &'static str)> {
-        self.lab.as_deref().and_then(lab::Lab::method_notice)
+    pub(super) fn method_notice(&self, long: bool) -> Option<(bool, &'static str)> {
+        self.lab.as_deref().and_then(|lab| lab.method_notice(long))
     }
 
     pub(super) fn import_tournament(&mut self) {
@@ -54,9 +54,9 @@ impl Tools {
         self.tournament.open_import();
     }
 
-    pub(super) fn compare_methods(&mut self, ui: &Ui) {
+    pub(super) fn compare_methods(&mut self, ui: &Ui, long: bool) {
         self.select(Tool::Lab);
-        self.lab.get_or_insert_default().compare_methods(ui);
+        self.lab.get_or_insert_default().compare_methods(ui, long);
     }
 
     pub(super) fn omaha_setups(&mut self) {

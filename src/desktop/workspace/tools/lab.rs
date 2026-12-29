@@ -99,13 +99,25 @@ impl Lab {
         pair
     }
 
-    pub(super) fn method_notice(&self) -> Option<(bool, &'static str)> {
+    pub(super) fn method_notice(&self, long: bool) -> Option<(bool, &'static str)> {
         if self.lines.is_some() {
             Some((false, "Return to Solver lab and close Edit lines first."))
         } else if self.job.is_some() {
             Some((
                 false,
                 "Return to Solver lab to finish or cancel its current job.",
+            ))
+        } else if long != self.comparison.long()
+            && self.trace.runs.iter().any(|run| run.finished.is_some())
+        {
+            Some((
+                true,
+                "Keep this setup and clear the current comparison results.",
+            ))
+        } else if long && self.comparison.long() && self.trace.runs[1].finished.is_some() {
+            Some((
+                true,
+                "Reopen the long trial with the same results and run order.",
             ))
         } else if !self.trace.all.is_empty() {
             Some((
@@ -122,14 +134,18 @@ impl Lab {
         }
     }
 
-    pub(super) fn compare_methods(&mut self, ui: &Ui) {
+    pub(super) fn compare_methods(&mut self, ui: &Ui, long: bool) {
         if self.view != View::Methods {
             self.switch(ui, View::Methods);
         }
-        if self.comparison.long() {
+        if self.comparison.long() != long {
             self.clear_result();
         }
-        self.comparison = Comparison::All;
+        if !long {
+            self.comparison = Comparison::All;
+        } else if !self.comparison.long() {
+            self.comparison = Comparison::Long { wop_first: false };
+        }
         self.error = None;
         self.details = false;
         self.inspector = None;
@@ -421,6 +437,20 @@ impl Draft {
             let x = p.x + i as f32 * (h * 0.74 + 7.);
             card(ui, rect(x, p.y + 102., h * 0.74, h), c);
         }
+        readout(
+            ui,
+            rect(p.x, p.y + 76., r.width(), h + 63.),
+            "lab setup",
+            || {
+                format!(
+                    "{}. {street}. {}. Pot {} big blinds. Stack {} big blinds.",
+                    self.source,
+                    card_names(&self.board),
+                    chips(s.pot),
+                    chips(s.stack)
+                )
+            },
+        );
         let y = p.y + 102. + h;
         let amounts = format!(
             "Pot  {} bb     ·     Stack  {} bb",
