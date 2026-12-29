@@ -1,5 +1,6 @@
-//! Fixed and trained three-seat Hold'em policies from the turn through physical rivers.
-//! Uses the public betting tree, without locks, rake or raises.
+//! Three-seat Hold'em. [physical] indexes public cards from the flop, turn
+//! or river. [Game] supports fixed and trained turn policies through physical
+//! rivers using the public betting tree, without locks, rake or raises.
 //! Seats are zero-based. Amounts use the input chip unit.
 //! Ranges and actions use native f32 precision. Policy rows and sums use f64.
 //!
@@ -42,6 +43,7 @@
 //! ```
 
 mod inspect;
+pub mod physical;
 mod value;
 
 use crate::ThreeSpot;
