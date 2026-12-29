@@ -124,6 +124,18 @@ impl Inspector {
             15.,
             GOLD,
         );
+        readout(
+            ui,
+            rect(r.left(), r.top() + 151., r.width(), 36.),
+            "gap chart",
+            || {
+                format!(
+                    "Gap checkpoints. {}. Gap as a percentage of the starting pot, by {axis}. Log scales. Target {}% of pot. The gap is the average gain if each player improves alone.",
+                    lab.draft.source,
+                    goal(lab.trace.target)
+                )
+            },
+        );
         let row = r.bottom() - 135.;
         let graph = r.with_min_y(r.top() + 191.).with_max_y(row - 35.);
         let hint = r.min + vec2(0., 46.);
@@ -162,6 +174,21 @@ impl Inspector {
             "Time at a checkpoint includes setup and stops at measurement. The complete run can take longer."
         };
         label(ui, r.left_bottom() - vec2(0., 35.), timing, 14., MUTED);
+        readout(
+            ui,
+            r.with_min_y(r.bottom() - 48.),
+            "checkpoint shortcuts",
+            || {
+                let switch = if pair {
+                    "1 or 2 selects a method. "
+                } else {
+                    ""
+                };
+                format!(
+                    "{timing} {switch}Left and right step through checks. Home selects the first. End follows the latest. T switches axes. Escape closes."
+                )
+            },
+        );
         let keys = if pair {
             "1 / 2 choose method   ·   "
         } else {
@@ -216,7 +243,7 @@ impl Inspector {
         right(ui, card.right_top() + vec2(-16., 21.), status, 14., tint);
         let summary = if let Some(last) = run.points.last() {
             let mut s = format!(
-                "Round {}   ·   Gap {}%",
+                "Latest round {}   ·   Gap {}%",
                 last.iterations,
                 number(last.exploitability_pct, 6)
             );
@@ -230,6 +257,12 @@ impl Inspector {
         } else {
             "No measured checkpoints".into()
         };
+        readout(
+            ui,
+            card.with_min_y(at.y + 11.),
+            ("checkpoint run", i),
+            || format!("Method {}. {name}. {status}. {summary}.", i + 1),
+        );
         label(ui, at + vec2(0., 29.), summary, 14., MUTED);
     }
 
@@ -282,17 +315,45 @@ impl Inspector {
         } else {
             ("Round", check.iterations.to_string())
         };
+        let (state, ink) = if check.exploitability_pct <= f64::from(lab.trace.target) {
+            ("Within target", MINT)
+        } else {
+            ("Above target", GOLD)
+        };
+        let gap_label = format!("Gap · {state}");
+        let time = number(check.seconds * 1000., 5);
+        let gap = format!("{}%", number(check.exploitability_pct, 7));
+        let [oop, ip] = check.ev.map(|ev| number(ev, 5));
         let values = [
-            rounds,
-            ("At check (ms)", number(check.seconds * 1000., 5)),
-            ("Gap (% pot)", number(check.exploitability_pct, 7)),
-            ("OOP EV (bb)", number(check.ev[0], 5)),
-            ("IP EV (bb)", number(check.ev[1], 5)),
+            (rounds.0, &rounds.1, TEXT),
+            ("At check (ms)", &time, TEXT),
+            (gap_label.as_str(), &gap, ink),
+            ("OOP EV (bb)", &oop, TEXT),
+            ("IP EV (bb)", &ip, TEXT),
         ];
-        for (j, (title, value)) in values.iter().enumerate() {
+        readout(
+            ui,
+            r.with_min_y(r.top() + 22.).with_max_y(r.top() + 85.),
+            "selected checkpoint",
+            || {
+                let kept = if run.checks > points.len() {
+                    format!(" Sampled from {} checks.", run.checks)
+                } else {
+                    String::new()
+                };
+                format!(
+                    "Selected {name} check {} of {}.{kept} Round {}. {} averaged. {time} milliseconds from setup. Gap {gap} of pot. {state}. Out of position expected value {oop} big blinds. In position expected value {ip} big blinds.",
+                    index + 1,
+                    points.len(),
+                    check.iterations,
+                    trial.averaged_rounds(check.iterations)
+                )
+            },
+        );
+        for (j, (title, value, color)) in values.into_iter().enumerate() {
             let x = r.left() + j as f32 * r.width() / 5.;
             label(ui, pos2(x, r.top() + 39.), title, 14., MUTED);
-            heading(ui, pos2(x, r.top() + 65.), value, 19., TEXT);
+            heading(ui, pos2(x, r.top() + 65.), value, 19., color);
         }
     }
 }
