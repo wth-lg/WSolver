@@ -5,8 +5,8 @@ use std::{cmp::Ordering, sync::atomic::AtomicBool};
 
 /// Terminal tick payoffs indexed by each hand's strength relative to both opponents.
 pub struct TerminalPay {
-    fixed: bool,
-    coeff: [[[f64; 3]; 3]; 3],
+    pub(super) fixed: bool,
+    pub(super) coeff: [[[f64; 3]; 3]; 3],
 }
 
 impl TerminalPay {
@@ -75,7 +75,7 @@ pub struct BoardRanks {
 
 /// Temporary storage for a single worker. Safe to reuse with different boards and ranges.
 pub struct Scan {
-    all: Pool,
+    pub(super) all: Pool,
     weak: Pool,
     ties: Pool,
 }
@@ -96,6 +96,27 @@ impl Scan {
 }
 
 impl BoardRanks {
+    pub(super) fn empty(sizes: [usize; 3]) -> Self {
+        Self {
+            entries: Vec::new(),
+            sizes,
+        }
+    }
+    pub(super) fn bytes(hands: usize) -> usize {
+        size_of::<Self>() + hands * size_of::<Entry>()
+    }
+    pub(super) fn validate(&self, reach: [&[f64]; 3], out: &[&mut [f64]; 3]) -> Result<(), String> {
+        for (i, &n) in self.sizes.iter().enumerate() {
+            if reach[i].len() != n
+                || out[i].len() != n
+                || reach[i].iter().any(|p| !(0.0..=1.0).contains(p))
+            {
+                return Err("use one finite reach in 0–1 and one output per starting hand".into());
+            }
+        }
+
+        Ok(())
+    }
     pub(super) fn new(cards: &Cards, board: &[Card], cancel: &AtomicBool) -> Result<Self, String> {
         let score = rank_on_board(board);
         let mut sorted = Vec::with_capacity(cards.hands.iter().map(Vec::len).sum());
@@ -131,21 +152,14 @@ impl BoardRanks {
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         check(cancel)?;
-        for (i, &n) in self.sizes.iter().enumerate() {
-            if reach[i].len() != n
-                || out[i].len() != n
-                || reach[i].iter().any(|p| !(0.0..=1.0).contains(p))
-            {
-                return Err("use one finite reach in 0–1 and one output per starting hand".into());
-            }
-        }
+        self.validate(reach, &out)?;
         for target in &mut out {
             target.fill(0.);
         }
-        self.price(pay, scan, reach, out, cancel)
+        self.accumulate(pay, scan, reach, out, cancel)
     }
 
-    pub(super) fn price(
+    pub(super) fn accumulate(
         &self,
         pay: &TerminalPay,
         scan: &mut Scan,
@@ -165,7 +179,7 @@ impl BoardRanks {
         if pay.fixed {
             for e in &self.entries {
                 let s = usize::from(e.seat);
-                out[s][usize::from(e.index)] = pay.coeff[s][0][0] * all.opponents(s, e.cards);
+                out[s][usize::from(e.index)] += pay.coeff[s][0][0] * all.opponents(s, e.cards);
             }
             return Ok(());
         }
@@ -178,7 +192,7 @@ impl BoardRanks {
             }
             for e in group {
                 let s = usize::from(e.seat);
-                out[s][usize::from(e.index)] =
+                out[s][usize::from(e.index)] +=
                     Pool::payoff([all, weak, ties], s, e.cards, &pay.coeff[s]);
             }
             for e in group {

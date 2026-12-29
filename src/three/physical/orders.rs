@@ -3,7 +3,7 @@ use crate::table::deals::rank_on_board;
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
-const STACK: usize = 2 << 20;
+pub(super) const STACK: usize = 2 << 20;
 const BLOCKED: u8 = ORDERS.len() as u8;
 pub(super) const ORDERS: [[u8; 3]; 13] = [
     [0, 1, 2],
@@ -45,6 +45,7 @@ const CODE: [u8; 27] = {
 #[derive(Clone, Copy, Debug)]
 pub struct RankCost {
     pub final_boards: usize,
+    /// Board/deal codes for dense tables or reserved board/hand slots for rank scans.
     pub comparisons: usize,
     pub retained_bytes: usize,
     /// Includes the requested worker stacks and their evaluation scratch.
@@ -61,6 +62,31 @@ pub struct Orders {
 }
 
 impl Cards {
+    pub(super) fn input_bytes(&self) -> usize {
+        self.hands
+            .iter()
+            .map(|v| v.capacity() * size_of::<super::Combo>())
+            .sum::<usize>()
+            + self.root.capacity()
+            + self.deck.capacity()
+    }
+    pub(super) fn final_board(&self, id: usize) -> super::Board {
+        // Invert the triangular index using the lower card as the turn.
+        let index = if self.root.len() == 3 {
+            let mut high = 1;
+            while high * (high + 1) / 2 <= id {
+                high += 1;
+            }
+            let low = id - high * (high - 1) / 2;
+            low * 48 + high - 1
+        } else {
+            id
+        };
+        let board = self.board(5, index).expect("complete board");
+        debug_assert_eq!(board.showdown(), Some(id));
+        board
+    }
+
     pub fn rank_cost(&self, workers: usize) -> Result<RankCost, String> {
         if !(1..=32).contains(&workers) {
             return Err("use 1–32 ranking workers".into());
@@ -69,13 +95,7 @@ impl Cards {
         let comparisons = final_boards
             .checked_mul(self.triples)
             .ok_or("too many comparisons")?;
-        let inputs = self
-            .hands
-            .iter()
-            .map(|v| v.capacity() * size_of::<super::Combo>())
-            .sum::<usize>()
-            + self.root.capacity()
-            + self.deck.capacity();
+        let inputs = self.input_bytes();
         let base = size_of::<Orders>() + inputs + workers * STACK;
         let build_bytes = self
             .triples
@@ -171,19 +191,7 @@ impl Cards {
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         check(cancel)?;
-        // Invert the triangular index using the lower card as the turn.
-        let index = if self.root.len() == 3 {
-            let mut high = 1;
-            while high * (high + 1) / 2 <= id {
-                high += 1;
-            }
-            let low = id - high * (high - 1) / 2;
-            low * 48 + high - 1
-        } else {
-            id
-        };
-        let board = self.board(5, index).expect("complete board");
-        debug_assert_eq!(board.showdown(), Some(id));
+        let board = self.final_board(id);
         let evaluate = rank_on_board(board.cards());
         let mut ranks = [[u32::MAX; 1176]; 3];
         for (values, range) in ranks.iter_mut().zip(&self.hands) {
