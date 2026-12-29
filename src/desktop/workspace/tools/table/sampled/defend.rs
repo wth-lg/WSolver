@@ -7,6 +7,7 @@ pub struct Defense {
     screen: Screen<Profile>,
     chart: Option<chart::Panel>,
     open: bool,
+    ask: bool,
 }
 
 impl Drop for Defense {
@@ -73,6 +74,9 @@ impl Defense {
                     .expect("verified blind decision");
                 chart::Panel::new(profile, node.index())
             });
+            if std::mem::take(&mut self.ask) {
+                chart.ask = true;
+            }
             if chart.show(ui, profile, row, area, gap) {
                 self.open = false;
                 ui.ctx().request_discard("Return to blind lesson");
@@ -126,8 +130,13 @@ impl Defense {
             format!("Defend the big blind. {blurb} {rule} Required pot share 27.3 percent.")
         });
         let ready = matches!(self.screen, Screen::Ready(_));
+        let eligible = !ready || self.chart.as_ref().is_some_and(chart::Panel::can_ask);
         let (message, tint) = match &self.screen {
             Screen::Error(e) => (e.as_str(), GOLD),
+            Screen::Ready(_) if !eligible => (
+                "Return to the chart and measure more fresh deals to make practice hands available.",
+                GOLD,
+            ),
             Screen::Ready(_) => (
                 "Your local result stays here while you use other tools.",
                 MINT,
@@ -146,7 +155,21 @@ impl Defense {
         } else {
             "Measure hands"
         };
-        if button(ui, action, title, Some(MINT)) {
+        let chart = if eligible {
+            action.with_max_x(action.center().x - 6.)
+        } else {
+            action
+        };
+        let view = button(ui, chart, title, (!eligible).then_some(MINT));
+        let practice = eligible
+            && button(
+                ui,
+                action.with_min_x(action.center().x + 6.),
+                "Try a hand",
+                Some(MINT),
+            );
+        if practice || view {
+            self.ask = practice;
             if !ready {
                 self.screen = prepare();
             }
