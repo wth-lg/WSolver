@@ -2,6 +2,7 @@
 //! Use seat OOP at the root or IP after a check. Both players can adapt from
 //! the start, including before IP reaches the decision.
 
+mod subsets;
 mod trials;
 mod values;
 pub use trials::{Measurement, Options, Report, Row};
@@ -22,12 +23,13 @@ pub struct Candidate {
     /// Largest bet in chips, or zero for the check-only reference.
     pub chips: u32,
     /// For a single bet, its percentage and any equivalent requests. For
-    /// multiple bets, the complete original list. Empty for check only.
+    /// the original joint menu, preserve the user's list. Other joint
+    /// menus use one representative per price. Empty for check only.
     pub percentages: Vec<u8>,
     pub game: Game,
 }
 
-/// Check only, then individual bets by price and an optional joint menu.
+/// Check only, then individual bets by price and any joint menus.
 #[derive(Debug)]
 pub struct Openings {
     seat: Seat,
