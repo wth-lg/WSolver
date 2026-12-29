@@ -40,6 +40,8 @@ pub struct Hand {
     pub share: Option<f64>,
     /// Unnormalized opposing reach for conditional action prices.
     pub opposing_mass: f64,
+    /// Effective fixed actions at this board, including any determined remainder.
+    pub lock: Option<super::lock::Mix>,
     pub policy: Vec<f64>,
 }
 
@@ -192,6 +194,11 @@ impl<T: Storage> Profile<T> {
                 cards: c.cards,
                 share,
                 opposing_mass: opposing[index],
+                lock: if g.locks().is_empty() {
+                    None
+                } else {
+                    g.locks().get(cols, index)
+                },
                 policy,
             });
         }

@@ -115,9 +115,17 @@ pub(super) fn show(ui: &Ui, r: Rect, p: &Step, node: Node<'_>, a: &Analysis) -> 
             });
         }
     }
-    let hint = "Net shows what this seat would earn from the start if every hand took that move and then followed the strategy.";
+    let n = d.hands.iter().filter(|h| h.lock.is_some()).count();
+    let hint = if n == 0 {
+        "Net shows what this seat would earn from the start if every hand took that move and then followed the strategy.".into()
+    } else {
+        format!(
+            "{n} of {} hands have a lock here. Net tries one move for every hand, even when locked, then follows the strategy. Practice skips locked hands.",
+            d.hands.len()
+        )
+    };
     let band = r.with_min_y(r.bottom() - 58.);
-    paragraph(ui, band, hint, MUTED);
-    readout(ui, band, "prices", || hint.into());
+    paragraph(ui, band, &hint, MUTED);
+    readout(ui, band, "prices", || hint.clone());
     None
 }

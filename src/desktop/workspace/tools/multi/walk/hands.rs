@@ -178,11 +178,26 @@ fn rows(ui: &Ui, r: Rect, node: Node<'_>, h: &Hand, price: Option<&Prices>) {
         };
         let (fixed, better) = (value(false), value(true));
         heading(ui, at(0.02, mid), &name, 14., TEXT);
-        right(ui, at(0.53, mid), frequency(h.policy[i]), 15., MINT);
+        let locked = h
+            .lock
+            .is_some_and(|m| m.shares().nth(i).flatten().is_some());
+        let freq = if locked {
+            format!("Fixed  {}", frequency(h.policy[i]))
+        } else {
+            frequency(h.policy[i])
+        };
+        right(
+            ui,
+            at(0.53, mid),
+            freq,
+            15.,
+            if locked { GOLD } else { MINT },
+        );
         right(ui, at(0.755, mid), &fixed, 15., TEXT);
         right(ui, at(0.98, mid), &better, 15., TEXT);
         let detail = format!(
-            "{name}. {}. As played {fixed} bb. Best later {better} bb.",
+            "{name}. {}{}. As played {fixed} bb. Best later {better} bb.",
+            if locked { "Fixed " } else { "" },
             deal::frequency(h.policy[i])
         );
         readout(ui, area, ("action price", i), || detail.clone());
@@ -195,8 +210,10 @@ fn rows(ui: &Ui, r: Rect, node: Node<'_>, h: &Hand, price: Option<&Prices>) {
     }
     let hint = if price.is_none() {
         "No compatible opposing hands reach this line. Action values are unavailable."
+    } else if h.lock.is_some() {
+        "Fixed rates include forced remainders. Each value tries that move once. As played keeps later locks. Best later frees this seat on later moves. Values are net bb."
     } else {
-        "Both columns show net bb from the start. As played follows the strategy after this move. Best later optimizes your future choices against the same opponents."
+        "Both columns show net bb from the start. As played follows the strategy after this move. Best later lets you optimize your future choices without locks."
     };
     let hint_area = r.with_min_y(r.bottom() - 64.);
     paragraph(ui, hint_area, hint, MUTED);

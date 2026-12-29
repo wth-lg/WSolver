@@ -229,6 +229,7 @@ impl Walk {
                     }
                     if a.decision.rates.is_some()
                         && node.choices().len() > 1
+                        && practice::Quiz::available(a)
                         && button(
                             ui,
                             rect(r.right() - 265., r.top(), 127., 35.),

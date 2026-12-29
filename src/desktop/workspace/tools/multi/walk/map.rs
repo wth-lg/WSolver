@@ -181,7 +181,13 @@ impl Chart {
         let top = r.top();
         let title = "Choose cards to see each move";
         heading(ui, pos2(r.left(), top + 10.), title, 16., TEXT);
-        let note = if self.cells[self.selected].deal_share > 0. {
+        let locked = self.cells[self.selected]
+            .indices
+            .iter()
+            .any(|&i| a.decision.hands[i].lock.is_some());
+        let note = if locked {
+            "Gold outlines mark hands with fixed action rates"
+        } else if self.cells[self.selected].deal_share > 0. {
             "Net in bb when following the strategy"
         } else {
             "No weight here. Open a hand to explore its options."
@@ -223,7 +229,12 @@ impl Chart {
                 } else {
                     "This combination does not reach this decision".into()
                 };
-                n.set_description(format!("Net {net} bb. {detail}."));
+                let rule = if hand.lock.is_some() {
+                    " Strategy lock applies."
+                } else {
+                    ""
+                };
+                n.set_description(format!("Net {net} bb. {detail}.{rule}"));
             });
             let p = ui.painter();
             p.rect_filled(
@@ -268,6 +279,9 @@ impl Chart {
                     &hand.policy,
                     colors,
                 );
+            }
+            if hand.lock.is_some() {
+                outline(ui, b.shrink(2.), 6, GOLD);
             }
             if resp.has_focus() || resp.hovered() {
                 outline(ui, b, 7, if resp.has_focus() { TEXT } else { BLUE });

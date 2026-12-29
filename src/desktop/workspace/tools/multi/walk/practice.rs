@@ -29,6 +29,14 @@ fn number(ui: &Ui, key: Key) -> bool {
 }
 
 impl Quiz {
+    pub fn available(a: &Analysis) -> bool {
+        a.decision
+            .hands
+            .iter()
+            .zip(&a.prices)
+            .any(|(h, p)| h.lock.is_none() && h.share.is_some_and(|v| v > 0.) && p.is_some())
+    }
+
     pub fn draw(a: &Analysis) -> Option<Self> {
         let unit = (RandomState::new().hash_one(()) >> 11) as f64 / (1u64 << 53) as f64;
         Self::pick(a, unit)
@@ -43,7 +51,7 @@ impl Quiz {
             .enumerate()
             .filter_map(|(i, (h, p))| {
                 let w = h.share?;
-                (w > 0. && p.is_some()).then_some((i, w))
+                (h.lock.is_none() && w > 0. && p.is_some()).then_some((i, w))
             });
         let count = live.clone().count();
         let mut left = unit * live.clone().map(|(_, w)| w).sum::<f64>();
@@ -84,7 +92,9 @@ impl Quiz {
         } else {
             (
                 "What would you do?",
-                if self.only {
+                if a.decision.hands.iter().any(|h| h.lock.is_some()) {
+                    "Practice draws only hands without a lock here."
+                } else if self.only {
                     "Only this hand reaches the decision."
                 } else {
                     "Hands are drawn by how often they get here."
