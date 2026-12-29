@@ -37,7 +37,7 @@ pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
     heading(ui, pos2(x, y + 15.), title, 25., TEXT);
     paragraph(ui, rect(x, y + 46., r.width(), 56.), note, MUTED);
     readout(ui, r.with_max_y(y + 94.), "intro", || {
-        format!("{title}. {note}")
+        format!("{title} {note}")
     });
     let top = y + 114.;
     let h = (r.height() - 300.).clamp(156., 255.) / 3.;
@@ -80,6 +80,11 @@ pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
     let nr = rect(x, top + 3. * h + 9., r.width(), 68.);
     paragraph(ui, nr, info, MUTED);
     readout(ui, nr, "sizing help", || info.into());
+    limits(ui, r, s, error);
+}
+
+pub(super) fn limits(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
+    let x = r.left();
     let method = METHODS.iter().find(|m| m.2 == s.method).unwrap().1;
     let controls = format!(
         "{method}   ·   {}   ·   {}   ·   No rake",
