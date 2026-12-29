@@ -6,6 +6,16 @@ pub(super) fn table(
     seat: usize,
     decision: Option<wsolver::table::streets::Node<'_>>,
 ) -> Option<usize> {
+    scene(ui, r, seat, decision, decision.is_none())
+}
+
+pub(super) fn scene(
+    ui: &Ui,
+    r: Rect,
+    seat: usize,
+    decision: Option<wsolver::table::streets::Node<'_>>,
+    selectable: bool,
+) -> Option<usize> {
     let mut next = None;
     let mid = r.center();
     let size = r.size() - vec2(105., 70.);
@@ -61,7 +71,7 @@ pub(super) fn table(
         let fold = decision.map_or(state[i] == "Fold", |n| n.live_mask() & (1 << i) == 0);
         let center = mid + vec2(size.x * x, size.y * y);
         let b = Rect::from_center_size(center, vec2(88., 56.));
-        let response = (i >= 3 && decision.is_none()).then(|| hit(ui, b, ("position", i)));
+        let response = (i >= 3 && selectable).then(|| hit(ui, b, ("position", i)));
         if let Some(ref resp) = response {
             resp.widget_info(|| {
                 WidgetInfo::selected(

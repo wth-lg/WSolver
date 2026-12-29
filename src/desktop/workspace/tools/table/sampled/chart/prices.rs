@@ -103,10 +103,19 @@ pub(super) fn show(ui: &Ui, r: Rect, profile: &Profile, c: &Chart, row: &Row, co
     let price = *node.bets().iter().max().unwrap();
     let stack = profile.game.stacks[c.actor] - profile.game.ante;
     let unit = f64::from(profile.game.big_blind);
-    let name = |i: usize| play::describe(c.actions[i], bet, stack, price);
+    let blinds = profile.example == super::super::Example::BigBlind;
+    let name = |i: usize| {
+        if blinds && c.actions[i] == super::Action::Call {
+            format!("Call {} bb", f64::from(price - bet) / unit)
+        } else {
+            play::describe(c.actions[i], bet, stack, price)
+        }
+    };
     let top = r.top() + 79.;
     let columns = [r.right() - 202., r.right() - 101., r.right() - 10.];
-    let moves = if c.actions.len() > 2 {
+    let moves = if blinds {
+        "Move"
+    } else if c.actions.len() > 2 {
         "Select move (chips)"
     } else {
         "Move (chips)"

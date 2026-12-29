@@ -1,8 +1,11 @@
 //! Chip strategies from fresh chance batches. Keep the native report and its tree together.
 mod boards;
 mod chart;
+mod defend;
 mod evaluation;
 mod view;
+
+pub(super) use defend::Defense;
 
 use super::{
     Screen,
@@ -13,7 +16,7 @@ use eframe::egui::*;
 use std::sync::Arc;
 use wsolver::table::{
     Action, Game, MAX_SEATS, Tree,
-    deals::sample::MAX_BATCH,
+    deals::sample::{FULL_RANGE, MAX_BATCH},
     sampled::{self, Options, Report},
 };
 
@@ -54,7 +57,15 @@ pub(super) struct Wide {
     editing: bool,
 }
 
+#[derive(PartialEq)]
+enum Example {
+    Ranges,
+    Blockers,
+    BigBlind,
+}
+
 struct Profile {
+    example: Example,
     game: Game,
     tree: Arc<Tree>,
     report: Arc<Report>,
@@ -63,6 +74,28 @@ struct Profile {
     line: Vec<(usize, Action)>,
     selected: [usize; MAX_SEATS],
     search: String,
+}
+
+impl Profile {
+    fn new(
+        game: Game,
+        tree: Tree,
+        report: Report,
+        line: Vec<(usize, Action)>,
+        example: Example,
+    ) -> Self {
+        Self {
+            boards: boards::Panel::new(example == Example::Blockers),
+            example,
+            evaluation: evaluation::Panel::new(game.stacks.len()),
+            game,
+            tree: Arc::new(tree),
+            report: Arc::new(report),
+            line,
+            selected: [0; MAX_SEATS],
+            search: String::new(),
+        }
+    }
 }
 
 impl Default for Wide {
@@ -118,7 +151,7 @@ impl Wide {
             let mut ranges = draft.ranges();
             for range in &mut ranges {
                 if range.trim() == "*" {
-                    *range = "22+,32+,42+,52+,62+,72+,82+,92+,T2+,J2+,Q2+,K2+,A2+";
+                    *range = FULL_RANGE;
                 }
             }
             let report = sampled::solve(&tree, &ranges, options, cancel)?.ok_or("Stopped")?;
@@ -130,16 +163,12 @@ impl Wide {
             } else {
                 Vec::new()
             };
-            Ok(Profile {
-                boards: boards::Panel::new(demo),
-                evaluation: evaluation::Panel::new(game.stacks.len()),
-                game,
-                tree: Arc::new(tree),
-                report: Arc::new(report),
-                line,
-                selected: [0; MAX_SEATS],
-                search: String::new(),
-            })
+            let example = if demo {
+                Example::Blockers
+            } else {
+                Example::Ranges
+            };
+            Ok(Profile::new(game, tree, report, line, example))
         })
     }
 
