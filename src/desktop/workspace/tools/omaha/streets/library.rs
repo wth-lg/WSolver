@@ -47,7 +47,6 @@ fn labels(name: &str, tag: &str) -> Result<(), String> {
     Ok(())
 }
 
-const FORMAT: &str = "wsolver-omaha-setup-v1";
 const MAX_COPY: usize = 32 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -58,13 +57,21 @@ struct Transfer {
 }
 
 impl Entry {
+    fn format(&self) -> &'static str {
+        if self.recipe.has_lists() {
+            "wsolver-omaha-setup-v2"
+        } else {
+            "wsolver-omaha-setup-v1"
+        }
+    }
+
     pub fn from_copy(text: &str) -> Result<Self, String> {
         if text.len() > MAX_COPY {
             return Err("Paste only one setup, up to 32 KiB.".into());
         }
         let copy: Transfer =
             serde_json::from_str(text).map_err(|_| "Paste one complete setup from Copy setup.")?;
-        if copy.format != FORMAT {
+        if copy.format != copy.setup.format() {
             return Err(
                 "This setup format is not supported. Use a copy from this version of WSolver."
                     .into(),
@@ -77,10 +84,18 @@ impl Entry {
 }
 
 impl Book {
+    fn required_version(&self) -> u32 {
+        if self.entries.iter().any(|e| e.recipe.has_lists()) {
+            2
+        } else {
+            1
+        }
+    }
+
     pub fn export(&self, index: usize) -> Result<String, String> {
         self.open(index)?;
         let transfer = Transfer {
-            format: FORMAT.into(),
+            format: self.entries[index].format().into(),
             setup: self.entries[index].clone(),
         };
         let copy = serde_json::to_string(&transfer).map_err(|_| INVALID)?;
@@ -103,7 +118,10 @@ impl Book {
             });
         };
         let book: Self = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-        if book.version != 1 || book.revision == 0 || book.entries.len() > CAPACITY {
+        if book.version != book.required_version()
+            || book.revision == 0
+            || book.entries.len() > CAPACITY
+        {
             return Err(INVALID.into());
         }
         let mut names = HashSet::new();
@@ -179,6 +197,7 @@ impl Book {
         let mut next = self.clone();
         next.revision = next.revision.checked_add(1).ok_or(INVALID)?;
         edit(&mut next.entries);
+        next.version = next.required_version();
         let bytes = serde_json::to_vec(&next).map_err(|_| INVALID)?;
         FILE.replace(&bytes, |previous| Ok(Self::decode(previous)? == *self))?;
         *self = next;
