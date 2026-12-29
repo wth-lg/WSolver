@@ -1,4 +1,6 @@
+mod hands;
 mod mix;
+use chop_solver::cards::Card;
 mod reply;
 use super::{
     super::report::pct,
@@ -20,12 +22,13 @@ pub(super) const LOCK: &str = "Lock hand";
 
 pub(super) struct Sheet {
     seat: usize,
-    target: Lock,
+    board: Vec<Card>,
+    actions: Vec<Action>,
+    hands: hands::Hands,
     history: String,
     line: Vec<Step>,
     reply: Option<Result<reply::Reply, String>>,
     following: bool,
-    original: Option<Vec<f64>>,
     names: Vec<String>,
     prizes: bool,
     selected: Option<usize>,
@@ -47,33 +50,23 @@ impl Sheet {
         line: &[Step],
         seat: usize,
         actions: &[(Action, f64)],
-        hand: &Holding<'_, M>,
+        range: &[Holding<'_, M>],
+        selected: usize,
         pos: &Position<'_, N>,
     ) -> Self {
-        let target = Lock {
-            line: line
-                .iter()
-                .filter_map(|&s| match s {
-                    Step::Play(i, a) => Some((i, a)),
-                    Step::Deal(_) => None,
-                })
-                .collect(),
-            hand: hand.combo.cards,
-            board: pos.board.to_vec(),
-            strategy: actions.iter().map(|&(a, _)| (a, 0.)).collect(),
-        };
         Self {
             seat,
             line: line.to_vec(),
             reply: None,
             following: false,
-            target,
+            board: pos.board.to_vec(),
+            actions: actions.iter().map(|a| a.0).collect(),
+            hands: hands::Hands::new(range, selected),
             history: if line.is_empty() {
                 "First action".into()
             } else {
                 line_text(line)
             },
-            original: (pos.reach > 0. && hand.share > 0.).then(|| hand.policy.to_vec()),
             names: actions
                 .iter()
                 .map(|&(a, _)| move_name(a, seat, pos))
@@ -88,18 +81,48 @@ impl Sheet {
     }
 
     fn solve(&mut self, ui: &Ui, source: &Spot, weights: &[f64]) {
-        for ((_, p), &w) in self.target.strategy.iter_mut().zip(weights) {
-            *p = w;
+        self.hands.rows[self.hands.at].fixed = (!weights.is_empty()).then(|| weights.to_vec());
+        if let Some(i) = weights.iter().rposition(|&p| p > 0.) {
+            self.selected = Some(i);
         }
-        self.selected = weights.iter().rposition(|&p| p > 0.);
         self.result = None;
         self.reply = None;
         self.following = false;
         self.error = None;
-        let lock = self.target.clone();
+        let locks: Vec<_> = self
+            .hands
+            .rows
+            .iter()
+            .filter_map(|h| {
+                let weights = h.fixed.as_ref()?;
+                Some(Lock {
+                    line: self
+                        .line
+                        .iter()
+                        .filter_map(|&s| match s {
+                            Step::Play(i, a) => Some((i, a)),
+                            Step::Deal(_) => None,
+                        })
+                        .collect(),
+                    board: self.board.clone(),
+                    hand: h.cards,
+                    strategy: self
+                        .actions
+                        .iter()
+                        .copied()
+                        .zip(weights.iter().copied())
+                        .collect(),
+                })
+            })
+            .collect();
+        if locks.is_empty() {
+            self.selected = None;
+            ui.ctx().request_discard("Clear the last Omaha lock");
+            return;
+        }
         let spot = source.clone();
         match Job::spawn(ui.ctx().clone(), move |cancel| {
-            spot.solve_locked(&[lock], cancel, &Default::default())
+            spot.solve_locked(&locks, cancel, &Default::default())
         }) {
             Ok(job) => self.job = Some(job),
             Err(e) => self.error = Some(e),
@@ -110,19 +133,34 @@ impl Sheet {
     fn choices(&mut self, ui: &Ui, r: Rect, source: &Spot) {
         let x = r.left();
         let y = r.top();
-        heading(ui, pos2(x, y + 12.), "Lock one hand", 22., TEXT);
+        heading(ui, pos2(x, y + 12.), "Lock hands", 22., TEXT);
+        let count = self.hands.count();
+        let chooser = format!("Hands  ·  {count} fixed  ›");
+        if std::mem::take(&mut self.hands.restore) {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(&chooser)));
+        }
+        if button(
+            ui,
+            rect(r.right() - 198., y - 4., 198., 32.),
+            &chooser,
+            None,
+        ) || super::view::shortcut(ui, Key::H)
+        {
+            self.hands.open();
+            ui.ctx().request_discard("Choose another Omaha hand");
+        }
         let unit = if self.prizes {
             "Prize game"
         } else {
             "Chip game"
         };
-        right(ui, pos2(r.right(), y + 12.), unit, 14., MINT);
+        let holding = format!("{}  ·  {unit}", SEAT[self.seat]);
         let cards_x = x + r.width() * 0.47;
-        let target = &self.target;
+        let current = &self.hands.rows[self.hands.at];
         let w = ((r.width() - 70.) / 9.).min(36.);
         for (start, name, c) in [
-            (x, SEAT[self.seat], &target.hand[..]),
-            (cards_x, "Board", &target.board[..]),
+            (x, holding.as_str(), &current.cards[..]),
+            (cards_x, "Board", &self.board[..]),
         ] {
             label(ui, pos2(start, y + 50.), name, 14., MUTED);
             cards(ui, pos2(start, y + 64.), w, c, &[]);
@@ -146,10 +184,10 @@ impl Sheet {
         paragraph(ui, line, short, TEXT);
         readout(ui, r.with_max_y(line.bottom()), "Lock position", || {
             format!(
-                "Lock one hand. {unit}. {} holds {}. Board {}. {}.",
+                "Lock hands. {count} fixed. {unit}. {} holds {}. Board {}. {}.",
                 SEAT[self.seat],
-                card_names(&target.hand),
-                card_names(&target.board),
+                card_names(&current.cards),
+                card_names(&self.board),
                 self.history
             )
         });
@@ -159,13 +197,13 @@ impl Sheet {
         right(ui, pos2(r.right() - 13., y + 184.), "Locked", 14., MUTED);
         for (i, name) in self.names.iter().enumerate() {
             let at = rect(x, y + 201. + i as f32 * 48., r.width(), 41.);
-            let freq = self
+            let freq = current
                 .original
                 .as_ref()
                 .map_or_else(|| "No reach".into(), |m| pct(m[i]));
-            let weight = self.target.strategy[i].1;
+            let weight = current.fixed.as_ref().map_or(0., |m| m[i]);
             let active = weight == 1.;
-            let fixed = if self.selected.is_none() {
+            let fixed = if current.fixed.is_none() {
                 "—".into()
             } else if active {
                 "100%".into()
@@ -214,16 +252,26 @@ impl Sheet {
             }
         }
         let at = rect(x, y + 206. + self.names.len() as f32 * 48., r.width(), 35.);
-        let edit = at.with_max_x(at.center().x - 5.);
+        let edit = at.with_max_x(x + 145.);
+        if current.fixed.is_some()
+            && button(
+                ui,
+                rect(x + 151., at.top(), 81., at.height()),
+                "Unlock",
+                None,
+            )
+        {
+            self.solve(ui, source, &[]);
+            return;
+        }
         if button(ui, edit, "Set percentages", None) && !super::practice::repeated(ui) {
             let n = self.names.len();
-            let weights = if self.selected.is_some() {
-                self.target.strategy.iter().map(|(_, p)| *p).collect()
-            } else {
-                self.original
-                    .clone()
-                    .unwrap_or_else(|| vec![1. / n as f64; n])
-            };
+            let weights = current
+                .fixed
+                .as_ref()
+                .or(current.original.as_ref())
+                .cloned()
+                .unwrap_or_else(|| vec![1. / n as f64; n]);
             self.editor = Some(mix::Editor::new(&weights));
             ui.ctx().request_discard("Edit Omaha percentages");
         }
@@ -231,7 +279,7 @@ impl Sheet {
             && self.result.is_some()
         {
             let caption = format!("After {}  ›", self.names[selected]);
-            let b = button_response(ui, at.with_min_x(at.center().x + 5.), &caption, Some(BLUE));
+            let b = button_response(ui, at.with_min_x(x + 238.), &caption, Some(BLUE));
             b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), &caption));
             Popup::menu(&b)
                 .frame(Frame::popup(ui.style()).fill(PANEL).inner_margin(8))
@@ -253,10 +301,12 @@ impl Sheet {
                     }
                 });
         }
-        let hint = if self.result.is_some() {
+        let hint = if self.result.is_some() && current.fixed.is_none() {
+            "This hand can still adjust. Select a move to lock it too. Open Hands to review active locks."
+        } else if self.result.is_some() {
             "Choose the move to follow. Even at 0% for this hand, other hands could play it."
         } else {
-            "Only this hand on this line is fixed. Both players can adjust everywhere else."
+            "Choose a move or set percentages. Open Hands to give other hands their own settings."
         };
         let area = r.with_min_y(r.bottom() - 56.);
         paragraph(ui, area, hint, MUTED);
@@ -355,7 +405,7 @@ impl Sheet {
                 MUTED,
             )
         } else if self.job.is_some() {
-            ("Re-solving from the start with this hand fixed…", GOLD)
+            ("Re-solving from the start with the current locks…", GOLD)
         } else {
             (
                 "Choose a move on the left to see how much each player gains or loses across the whole game.",
@@ -381,6 +431,12 @@ impl Sheet {
                 Err(e) => self.error = Some(e),
             }
         }
+        if self.hands.dialog(ui.ctx(), &self.names) {
+            if self.hands.restore {
+                return true;
+            }
+            ui.disable();
+        }
         if let Some(editor) = &mut self.editor {
             if let Some(action) = editor.show(ui.ctx(), &self.names) {
                 self.editor = None;
@@ -405,7 +461,7 @@ impl Sheet {
             && let (Some(i), Some(solve)) = (self.selected, self.result.as_ref())
         {
             let mut line = self.line.clone();
-            line.push(Step::Play(self.seat, self.target.strategy[i].0));
+            line.push(Step::Play(self.seat, self.actions[i]));
             let policies = [game, solve].map(|g| g.policy(!self.prizes));
             let provisional = policies.iter().any(|p| match p {
                 Policy::Chips(x) => x.solution().stopped != super::Stop::Target,

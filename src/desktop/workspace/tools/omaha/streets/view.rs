@@ -691,7 +691,12 @@ impl View {
             lock.widget_info(|| WidgetInfo::labeled(Role::Button, lock.enabled(), LOCK));
             if (lock.clicked() || shortcut(ui, Key::L)) && !super::practice::repeated(ui) {
                 self.drill = Some(Drill::Lock(Box::new(locks::Sheet::new(
-                    &self.line, seat, actions, hand, pos,
+                    &self.line,
+                    seat,
+                    actions,
+                    hands,
+                    self.selected,
+                    pos,
                 ))));
                 ui.ctx().request_discard("Try fixed Omaha play");
                 return None;
