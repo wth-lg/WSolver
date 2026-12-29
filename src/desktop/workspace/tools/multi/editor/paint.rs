@@ -1,4 +1,5 @@
 mod grid;
+mod groups;
 mod suits;
 mod weight;
 
@@ -29,6 +30,7 @@ pub(super) struct Draft {
     focus: bool,
     suits: bool,
     stroke: Option<grid::Stroke>,
+    groups: Option<groups::View>,
     error: Option<String>,
 }
 
@@ -67,6 +69,7 @@ impl Draft {
             focus: true,
             suits: false,
             stroke: None,
+            groups: None,
             error: None,
         })
     }
@@ -93,6 +96,16 @@ impl Draft {
         self.error = None;
     }
 
+    fn undo_button(&mut self, ui: &Ui, b: Rect, active: bool) {
+        if !self.undo.is_empty()
+            && (button(ui, b, "Undo", None)
+                || active && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)))
+        {
+            self.weights = self.undo.pop_back().unwrap();
+            self.error = None;
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> Option<Finish> {
         let left = body.with_max_x(body.left() + (body.width() * 0.545).min(765.));
         let right_panel = body.with_min_x(left.right() + gap);
@@ -103,7 +116,9 @@ impl Draft {
         let matrix = Matrix::new(ui, left, &title, &self.board);
         self.grid(ui, &matrix);
         let foot = left.with_min_y(left.bottom() - 20.);
-        let hint = if self.suits {
+        let hint = if self.groups.is_some() {
+            "Gold marks matching squares. Groups can overlap."
+        } else if self.suits {
             "Choose a square, then set individual hands on the right."
         } else {
             "Drag to paint   ·   Right-drag to erase   ·   Arrows and Return"
@@ -112,6 +127,16 @@ impl Draft {
         readout(ui, foot, "instructions", || hint.into());
 
         let r = right_panel.shrink(18.);
+        if let Some(mut groups) = self.groups.take() {
+            if groups.show(self, ui, r) {
+                self.focus = true;
+                self.error = None;
+                ui.ctx().request_discard("Back to starting hands");
+            } else {
+                self.groups = Some(groups);
+            }
+            return None;
+        }
         let row = |dy, h| rect(r.left(), r.top() + dy, r.width(), h);
         heading(
             ui,
@@ -124,6 +149,17 @@ impl Draft {
             22.,
             TEXT,
         );
+        if !self.suits
+            && button(
+                ui,
+                rect(r.right() - 212., r.top(), 100., 34.),
+                "Groups",
+                None,
+            )
+        {
+            self.groups = Some(groups::View::new(self));
+            ui.ctx().request_discard("Browse hand groups");
+        }
         let cancel = button(
             ui,
             row(0., 34.).with_min_x(r.right() - 100.),
@@ -162,14 +198,7 @@ impl Draft {
                 }
             }
         }
-        if !self.undo.is_empty()
-            && (button(ui, action(2.), "Undo", None)
-                || active && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)))
-        {
-            self.weights = self.undo.pop_back().unwrap();
-            self.error = None;
-        }
-
+        self.undo_button(ui, action(2.), active);
         if self.suits {
             self.show_suits(ui, r.with_min_y(r.top() + 180.));
             return None;
@@ -188,7 +217,7 @@ impl Draft {
             .map(|&k| f64::from(self.weights[k]))
             .sum();
         let title = format!("{count} of {possible} live hands");
-        let stats = weight::summary(total, possible);
+        let stats = weight::summary(total, possible, "all hands");
         let band = row(189., 9.);
         ui.painter().rect_filled(band, 4, WELL);
         if total > 0. {

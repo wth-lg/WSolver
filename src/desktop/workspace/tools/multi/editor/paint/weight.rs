@@ -64,7 +64,7 @@ impl Draft {
     }
 }
 
-pub(super) fn summary(total: f64, possible: usize) -> String {
+pub(super) fn summary(total: f64, possible: usize, population: &str) -> String {
     let displayed = |n: f64, max: f64| {
         if n > 0. && n < 0.01 {
             "<0.01".into()
@@ -76,7 +76,7 @@ pub(super) fn summary(total: f64, possible: usize) -> String {
     };
     let w = displayed(total, possible as f64);
     let share = displayed(100. * total / possible as f64, 100.);
-    format!("{w} weighted   ·   {share}% of all hands")
+    format!("{w} weighted   ·   {share}% of {population}")
 }
 
 pub(super) fn percent(w: f32) -> String {

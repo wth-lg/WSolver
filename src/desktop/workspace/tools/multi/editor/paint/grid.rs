@@ -81,7 +81,7 @@ impl Draft {
     }
 
     pub(super) fn grid(&mut self, ui: &Ui, matrix: &Matrix) {
-        let active = ui.memory(|m| m.allows_interaction(ui.layer_id()));
+        let active = self.groups.is_none() && ui.memory(|m| m.allows_interaction(ui.layer_id()));
         let sense = if active {
             Sense::click_and_drag()
         } else {
@@ -89,7 +89,9 @@ impl Draft {
         };
         let res = ui
             .interact(matrix.area(), ui.make_persistent_id("paint hands"), sense)
-            .on_hover_cursor(if self.suits {
+            .on_hover_cursor(if !active {
+                CursorIcon::Default
+            } else if self.suits {
                 CursorIcon::PointingHand
             } else {
                 CursorIcon::Crosshair
@@ -111,18 +113,20 @@ impl Draft {
         } else {
             self.stroke = None;
         }
-        let name = class(self.selected);
-        res.widget_info(|| {
-            WidgetInfo::labeled(
-                Role::Button,
-                true,
-                if self.suits {
-                    format!("Suit grid. {name}. Use arrows to choose a hand class.")
-                } else {
-                    format!("Paint grid. {name}. Press Return to set {}%.", self.brush)
-                },
-            )
-        });
+        if self.groups.is_none() {
+            let name = class(self.selected);
+            res.widget_info(|| {
+                WidgetInfo::labeled(
+                    Role::Button,
+                    true,
+                    if self.suits {
+                        format!("Suit grid. {name}. Use arrows to choose a hand class.")
+                    } else {
+                        format!("Paint grid. {name}. Press Return to set {}%.", self.brush)
+                    },
+                )
+            });
+        }
         let p = ui.painter();
         for (i, ids) in self.live.iter().enumerate() {
             let b = matrix.tile(i);
@@ -155,7 +159,13 @@ impl Draft {
                 bold((b.width() * 0.33).clamp(11., 16.)),
                 ink,
             );
-            if self.selected == i {
+            if let Some(group) = &self.groups {
+                if group.matches(i) {
+                    outline(ui, b, 4, GOLD);
+                } else {
+                    p.rect_filled(b, 4, Color32::from_black_alpha(110));
+                }
+            } else if self.selected == i {
                 outline(
                     ui,
                     b.expand(0.5),
