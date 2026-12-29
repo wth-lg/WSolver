@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.43.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.42 or earlier,
+This guide covers **0.44.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.43 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -122,10 +122,11 @@ To [compare the same decision across flops](docs/cash-reports.md), press
 when each board counts equally. Filter by cards, open a row in Study
 or use **Copy table** for a spreadsheet.
 
-Want to choose the cards? Under **20 bb · Heads-up**, [Study another flop](docs/local-tools.md#study-another-flop)
-pairs one of five preflop lines with your flop. Check the preview before
-replacing Study. A matching line and exact flop open a stored result.
-Other combinations open as editable drafts.
+Want to choose the cards? [Study another flop](docs/local-tools.md#study-another-flop)
+works at 20 and 100 bb. Pick a preflop line and three cards or
+[deal a board that matches your filters](docs/cash-reports.md#deal-a-matching-flop).
+Open a saved result or start an editable draft. Use **Check memory** to
+see what the solve will need. **Solve spot** starts training.
 
 To keep a favorite, [save the solution](docs/local-tools.md#drill-a-saved-decision)
 and choose **Library → Saved solutions → Pin for practice**.
@@ -264,7 +265,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.43.0, build 47).
+The script builds and verifies `target/WSolver.app` (0.44.0, build 48).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

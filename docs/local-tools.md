@@ -299,6 +299,33 @@ For a stored result, choose **Button raises to 2.5 · BB calls** and type
 The preflop actions and flop cards in order must match a built-in example.
 The default line also makes a 5 bb pot but leads to different hand weights.
 
+For **100 bb · Six-handed**, choose **BB vs BTN** or **SB vs BTN**,
+then **Study another flop**. The button opens to 2.5 bb. Two players
+reach the flop. The folded blind’s chips stay in the pot.
+
+| Line | Each player put in | Folded blind | Starting pot | Left each |
+| --- | ---: | ---: | ---: | ---: |
+| Big blind calls | 2.5 bb | 0.5 bb | 5.5 bb | 97.5 bb |
+| Small blind raises to 9 bb and the button calls | 9 bb | 1 bb | 19 bb | 91 bb |
+
+The two players start with [assumed ranges](#six-handed-starts).
+WSolver recovers the weights before card removal from the three saved
+boards for that line. Your flop removes conflicting hands. There is
+no estimate of how often the preflop actions happen. Try `Qc 8h 3s`
+on **SB vs BTN**. You should see 85 SB hands, 105 button hands and
+7,573 legal hand pairs. The preview estimates 126.3 of 1024 MiB.
+
+If you type `2c 7d As` on a line with a saved `As 7d 2c`, **Use saved order**
+switches the preview to that game. **Open draft** keeps the order you
+typed if you skip the switch. Changing a suit changes the board.
+
+In a draft, **Ready to solve** shows the cards, starting pot, effective
+stack, target gap, method and thread count. **Check memory** opens the
+estimate for your current settings. It leaves training off and keeps the
+memory limit. **Cancel** returns with your entries intact. Start with
+**Solve spot** when ready. To open the answer at a particular decision,
+[choose that decision before picking cards](cash-reports.md#deal-a-matching-flop).
+
 ## Choose a cash matchup
 
 In **Library → Matchups**, pick a button open, a small-blind three-bet
@@ -2498,8 +2525,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.42 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.43 elsewhere and use the original app to
+resume 0.43 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.44 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
