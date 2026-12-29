@@ -228,6 +228,17 @@ fn threshold(plays: &[f32], n: usize, i: usize, action: usize, delta: f64) -> (f
             return (cut, active);
         }
         count = active;
-        cut = sum / active as f64;
+        // A nearly pure hand can round the new cut down,
+        // re-admitting a dropped action forever.
+        // Keep the cut monotone: each pass drops an action or stops.
+        cut = cut.max(sum / active as f64);
     }
+}
+
+#[test]
+fn project_nearly_pure_three_way_hand() {
+    // A measured river strategy once alternated between 2 and 3 active moves.
+    let mut hand = [9.1493766e-17, 6.5335794e-17, 1.];
+    project(&[1.], 2, 0.35, &mut hand).unwrap();
+    assert_eq!(hand, [0.325, 0.325, 0.35]);
 }
