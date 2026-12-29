@@ -84,6 +84,11 @@ impl Play {
             }
         };
         let v = lesson.view();
+        let mut board = [0; 5];
+        let v = View {
+            board: game.visible(v.board, &mut board),
+            ..v
+        };
         context(ui, left.shrink(20.), &v, line, source.opening.is_some());
         let stats = game.policy(true).measure(source);
         if let Next::Act(actions) = &v.next {

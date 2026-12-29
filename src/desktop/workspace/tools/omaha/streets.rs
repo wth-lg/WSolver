@@ -249,7 +249,7 @@ impl Panel {
                     Ok(x) => {
                         self.editor = None;
                         if self.spot.origin == Origin::Aces {
-                            self.view = view::View::aces(ui, &x.chips);
+                            self.view = view::View::aces(ui, &x);
                         } else if !keep_line {
                             self.view = Default::default();
                         }
