@@ -779,6 +779,47 @@ impl Panel {
                 "Start 40 / 40 / 20   ·   Paid 10 / 10 / 0\nPrizes by rank 60 / 40 / 0   ·   No bounties",
                 MUTED,
             );
+        } else if menus::several(&s.game) {
+            let columns = [0., 0.203, 0.505, 0.807].map(|t| x + t * r.width());
+            for (x, title) in columns.into_iter().zip(["Pot %", "OOP", "IP", "Raise"]) {
+                heading(ui, pos2(x, p(rules).y), title, 14., TEXT);
+            }
+            let g = &s.game;
+            let first = STREETS
+                .iter()
+                .position(|&street| street == g.start)
+                .unwrap();
+            let rows = STREETS
+                .into_iter()
+                .zip([&g.flop, &g.turn, &g.river])
+                .skip(first);
+            for (i, (street, round)) in rows.enumerate() {
+                let y = p(rules + 22. + i as f32 * 17.).y;
+                label(ui, pos2(x, y), format!("{street:?}"), 14., MUTED);
+                for (x, m) in
+                    columns[1..]
+                        .iter()
+                        .zip([&round.open[0], &round.open[1], &round.raise[0]])
+                {
+                    let text = if m.percent.is_empty() {
+                        "Off".to_owned()
+                    } else {
+                        menus::percentages(&m.percent)
+                    };
+                    label(ui, pos2(*x, y), text, 14., TEXT);
+                }
+            }
+            readout(
+                ui,
+                Rect::from_min_size(p(rules - 8.), vec2(r.width(), 74.)),
+                "menu percentages",
+                || {
+                    format!(
+                        "Percent of pot. OOP / IP followed by raises after calling. {}",
+                        s.sizes
+                    )
+                },
+            );
         } else {
             heading(
                 ui,
