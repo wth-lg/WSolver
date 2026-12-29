@@ -263,11 +263,34 @@ impl Spot {
         Ok(tree.tree().node_count())
     }
 
+    pub fn ledger() -> Result<Table, String> {
+        Table::new(&[40, 40, 20], &[10, 10, 0], &[60., 40., 0.])
+    }
+
+    pub fn prize_options(&self) -> PrizeOptions<Method> {
+        PrizeOptions {
+            order: self.training.order,
+            layout: self.limits(),
+            cache: postflop::Limits {
+                max_bytes: BYTES,
+                max_work: PREP_WORK,
+            },
+            training: PrizeTrainOptions {
+                schedule: self.training.method.schedule(),
+                max_iterations: self.rounds,
+                target_gain: Some(PRIZE_TARGET),
+                max_bytes: BYTES,
+                max_work: TRAIN_WORK,
+                time_limit: None,
+            },
+        }
+    }
+
     pub fn solve(self, cancel: &AtomicBool, rounds: &AtomicU32) -> Result<Solved, String> {
         if self.tournament.is_none() {
             return self.solve_with(None, cancel, rounds);
         }
-        let table = Table::new(&[40, 40, 20], &[10, 10, 0], &[60., 40., 0.])?;
+        let table = Self::ledger()?;
         let mut game = self.solve_with(Some(&table), cancel, rounds)?;
         let check = [Step::Play(0, Action::Check)];
         if let Some(prizes) = &game.prizes
@@ -343,22 +366,7 @@ impl Spot {
         .ok_or("Stopped")?;
         // Only the small lesson keeps two policies. Each owns its exact deal plan.
         let prizes = if let Some(table) = ledger {
-            let options = PrizeOptions {
-                order: self.training.order,
-                layout: limits,
-                cache: postflop::Limits {
-                    max_bytes: BYTES,
-                    max_work: PREP_WORK,
-                },
-                training: PrizeTrainOptions {
-                    schedule: self.training.method.schedule(),
-                    max_iterations: self.rounds,
-                    target_gain: Some(PRIZE_TARGET),
-                    max_bytes: BYTES,
-                    max_work: TRAIN_WORK,
-                    time_limit: None,
-                },
-            };
+            let options = self.prize_options();
             Some(
                 PrizeExplorer::solve(
                     self.betting()?,

@@ -6,6 +6,24 @@ use crate::desktop::{
 use eframe::egui::*;
 use wsolver::equity::omaha::postflop::navigation::UpdateOrder;
 
+pub(super) const RULES: [Rule; 9] = [
+    Rule::Stock,
+    Rule::Hs15,
+    Rule::Hs30,
+    Rule::CfrPlus,
+    Rule::DcfrPlus,
+    Rule::Dcfr,
+    Rule::PcfrPlus,
+    Rule::PdcfrPlus,
+    Rule::Half,
+];
+
+pub(super) enum Choice {
+    Apply,
+    Compare,
+    Discard,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Training {
     pub method: Rule,
@@ -21,7 +39,7 @@ impl Default for Training {
     }
 }
 
-fn hint(rule: Rule) -> &'static str {
+pub(super) fn hint(rule: Rule) -> &'static str {
     match rule {
         Rule::Stock => {
             "Start here. Recent rounds count more, so the strategy can adjust as both players learn."
@@ -51,7 +69,7 @@ fn hint(rule: Rule) -> &'static str {
     }
 }
 
-fn order_name(order: UpdateOrder) -> &'static str {
+pub(super) fn order_name(order: UpdateOrder) -> &'static str {
     match order {
         UpdateOrder::Simultaneous => "Simultaneous",
         UpdateOrder::Alternating => "Alternating",
@@ -78,7 +96,7 @@ impl Training {
         )
     }
 
-    fn controls(&mut self, ui: &mut Ui, rerun: bool) -> bool {
+    fn controls(&mut self, ui: &mut Ui, rerun: bool) -> Option<Choice> {
         let (_, r) = ui.allocate_space(vec2(520., 442.));
         let at = |y| r.min + vec2(0., y);
         heading(ui, at(12.), "Training method", 22., TEXT);
@@ -89,20 +107,7 @@ impl Training {
             15.,
             MUTED,
         );
-        for (i, method) in [
-            Rule::Stock,
-            Rule::Hs15,
-            Rule::Hs30,
-            Rule::CfrPlus,
-            Rule::DcfrPlus,
-            Rule::Dcfr,
-            Rule::PcfrPlus,
-            Rule::PdcfrPlus,
-            Rule::Half,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (i, method) in RULES.into_iter().enumerate() {
             let start = at(61. + (i / 3) as f32 * 44.) + vec2((i % 3) as f32 * 176., 0.);
             if selected(
                 ui,
@@ -139,19 +144,25 @@ impl Training {
             order_hint(self.order),
             MUTED,
         );
-        let help = if rerun {
-            "Solve again with the original ranges."
+        if rerun {
+            if button(
+                ui,
+                rect(r.left(), r.bottom() - 38., 172., 38.),
+                "Compare all 9",
+                Some(BLUE),
+            ) {
+                return Some(Choice::Compare);
+            }
         } else {
-            "Apply, then choose Solve game."
-        };
-        label(ui, at(423.), help, 14., MUTED);
+            label(ui, at(423.), "Apply, then choose Solve game.", 14., MUTED);
+        }
         if button(
             ui,
             rect(r.right() - 226., r.bottom() - 38., 104., 38.),
             "Discard",
             None,
         ) {
-            ui.close();
+            return Some(Choice::Discard);
         }
         button(
             ui,
@@ -159,14 +170,19 @@ impl Training {
             if rerun { "Re-solve" } else { "Apply" },
             Some(MINT),
         )
+        .then_some(Choice::Apply)
     }
 
-    pub(super) fn dialog(&mut self, ctx: &Context, rerun: bool) -> Option<bool> {
+    pub(super) fn dialog(&mut self, ctx: &Context, rerun: bool) -> Option<Choice> {
         let frame = Frame::new().fill(PANEL).inner_margin(24).corner_radius(16);
         let modal = Modal::new(Id::unique("Omaha training method"))
             .frame(frame)
             .show(ctx, |ui| self.controls(ui, rerun));
-        (modal.should_close() || modal.inner).then_some(modal.inner)
+        if modal.should_close() {
+            Some(Choice::Discard)
+        } else {
+            modal.inner
+        }
     }
 }
 
@@ -178,6 +194,7 @@ impl Draft {
         let Some(apply) = choice.dialog(ctx, false) else {
             return false;
         };
+        let apply = matches!(apply, Choice::Apply);
         if apply {
             self.training = *choice;
         }
