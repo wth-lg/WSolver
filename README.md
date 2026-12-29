@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.61.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.60 or earlier,
+This guide covers **0.62.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.61 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -25,6 +25,13 @@ can resume it. The old and new apps share one save slot.
 Select a hand to compare betting 3 big blinds (bb) with checking.
 [Try the river](docs/three-way.md#try-every-hand-on-the-river) with all
 1,081 legal hands per seat.
+
+**Who gains when someone folds too often?** After solving **All hands**,
+choose **Try a lock → Solve & compare**. This makes Seat 2 fold every
+hand 75% of the time when facing the 3 bb bet. Choose **Moves** to see
+how often Seat 1 makes that bet before and after. [Try your own
+percentage](docs/three-way.md#what-if-seat-2-folds-too-often) or open a
+single hand and choose **Lock moves**.
 
 **Explore the answer.** From an individual hand, choose **Summary** to
 return to the predictions, then **Summary** again to compare seats.
@@ -388,7 +395,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.61.0, build 65).
+The script builds and verifies `target/WSolver.app` (0.62.0, build 66).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
