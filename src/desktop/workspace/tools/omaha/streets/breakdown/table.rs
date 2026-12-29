@@ -60,7 +60,7 @@ impl Mix {
 
     pub(super) fn table(&mut self, ui: &Ui, r: Rect, side: Rect) -> Option<usize> {
         self.tabs(ui, r);
-        let r = r.with_min_y(r.top() + 45.);
+        let r = self.scope(ui, r.with_min_y(r.top() + 45.));
         self.actions(ui, r);
         let groups = self.groups();
         let i = groups.iter().position(|g| g.0 == self.chosen).unwrap_or(0);
@@ -153,6 +153,8 @@ impl Mix {
         }
         let note = if self.tab == Tab::Inclusive {
             "These rows overlap. A hand can match more than one filter."
+        } else if self.filters.active() {
+            "Range and move shares still use the full decision."
         } else {
             "Select a group   ·   Up / Down     Change move   ·   Left / Right"
         };
@@ -170,6 +172,13 @@ impl Mix {
         }
         self.detail(ui, side, name, group);
         let view = rect(side.left(), side.bottom() - 42., side.width(), 42.);
+        let view = self.keep(
+            ui,
+            view,
+            *kind,
+            name,
+            group.members.len() < groups[0].2.members.len(),
+        );
         if button(ui, view, "Show hands", Some(MINT)) || shortcut(ui, Key::H) {
             self.hand = Some(0);
             ui.ctx().request_discard("Browse a group of hands");
