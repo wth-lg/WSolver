@@ -52,6 +52,9 @@ fn digits(n: impl ToString) -> String {
 
 impl Preview {
     pub fn help(&self) -> &'static str {
+        if !self.study.locks.is_empty() {
+            return "Fits your budget. Strategy locks fix action rates on selected hands. Best replies must respect those rates.";
+        }
         if self.study.workers > self.estimate.solve.workers {
             return "Fits your solver budget with fewer workers. All hands and betting lines stay in the study. Leave extra memory for the app.";
         }

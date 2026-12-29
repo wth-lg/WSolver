@@ -14,6 +14,8 @@ use wsolver::{
 
 const SCOPE: &str = "Unilateral changes against both fixed opponents in the entered tree. No multiplayer convergence guarantee.";
 
+const LOCKED: &str = "Kept and last measure best replies respecting all fixed action shares. Unlocked frees only the replying seat. Action prices choose the indicated move once. Best follow-up is unrestricted for the acting seat. No multiplayer convergence guarantee.";
+
 fn estimate(plan: &AutoPlan) -> Value {
     let l = &plan.layout;
     let q = plan.selection.estimate;
@@ -23,7 +25,7 @@ fn estimate(plan: &AutoPlan) -> Value {
     };
     let stats = l.stats();
     let error = q.check(plan.options.memory_mib).err();
-    json!({
+    let mut report = json!({
         "fits":error.is_none(), "reason":error,
         "combos":l.cards().hands().each_ref().map(Vec::len), "legal_deals":l.cards().triples(),
         "nodes":l.tree().node_count(), "public_decisions":stats.decisions,
@@ -34,7 +36,12 @@ fn estimate(plan: &AutoPlan) -> Value {
         "final_boards":q.game.ranks.final_boards,
         "build_bytes":q.game.build_bytes, "solve_bytes":q.solve.bytes,
         "peak_bytes":q.peak_bytes(), "solve_workers":q.solve.workers,
-    })
+    });
+    if !l.locks().is_empty() {
+        report["locked_rows"] = json!(l.locks().len());
+        report["lock_bytes"] = json!(l.locks().bytes());
+    }
+    report
 }
 
 fn reading(x: Measurement) -> Value {
@@ -47,13 +54,34 @@ fn reading(x: Measurement) -> Value {
     })
 }
 
-fn summary(x: &Solution<Adaptive>, started: Instant) -> Value {
-    json!({
+fn summary(
+    x: &Solution<Adaptive>,
+    started: Instant,
+    mib: usize,
+    cancel: &AtomicBool,
+) -> Result<Value, String> {
+    let mut report = json!({
         "total_ms":started.elapsed().as_secs_f64()*1000.,
         "workers":x.workers, "checks":x.checks,
         "stop":match x.stop {Stop::Target=>"target",Stop::Time=>"time",Stop::Rounds=>"rounds"},
         "kept":reading(x.kept), "last":reading(x.last)
-    })
+    });
+    if !x.profile.game().locks().is_empty() {
+        let t = Instant::now();
+        let vals = x.profile.evaluate_unlocked(mib, cancel)?;
+        let extra: [f64; 3] = std::array::from_fn(|i| {
+            ((vals[i].best_response - x.kept.values[i].best_response) / 100.).max(0.)
+        });
+        report["unlocked"] = json!({
+            "best_response_bb":vals.map(|v|v.best_response/100.),
+            "gain_bb":vals.map(|v|v.gain().max(0.)/100.),
+            "extra_bb":extra,
+            "worst_gain_pct_pot":100.*vals.into_iter().map(|v|v.gain()).fold(0.,f64::max) / f64::from(x.profile.game().tree().starting_pot()),
+            "evaluation_ms":t.elapsed().as_secs_f64()*1000.,
+        });
+        report["reply_scope"] = json!("obey_locks");
+    }
+    Ok(report)
 }
 
 fn action(node: Node<'_>, seat: usize, (a, child): (Action, Node<'_>)) -> Value {
@@ -93,13 +121,21 @@ fn decision(
         .choices()
         .map(|a| action(node, d.seat, a))
         .collect::<Vec<_>>();
+    let cols = p
+        .game()
+        .columns(id, board)
+        .ok_or("invalid board at this decision")?;
     let hands=d.hands.iter().zip(q.prices).map(|(h,price)|{
         let values=price.map(|v|json!({
             "after_bb":v.after.iter().map(|u|u/100.).collect::<Vec<_>>(),
             "best_follow_up_bb":v.best.iter().map(|u|u/100.).collect::<Vec<_>>(),
             "policy_bb":v.policy/100.,
         }));
-        json!({"cards":h.cards.map(card_name).concat(),"share":h.share,"policy":h.policy,"prices":values})
+        let mut row=json!({"cards":h.cards.map(card_name).concat(),"share":h.share,"policy":h.policy,"prices":values});
+        if let Some(mix)=p.game().locks().get(cols,h.index) {
+            row["fixed_bp"]=json!(mix.shares().collect::<Vec<_>>());
+        }
+        row
     }).collect::<Vec<_>>();
     Ok(json!({
         "node":id, "seat":d.seat+1, "board":board.iter().copied().map(card_name).collect::<Vec<_>>(),
@@ -119,7 +155,7 @@ fn compare(mut study: Study, cancel: &AtomicBool) -> Result<Value, String> {
         let mut run = json!({"method":key,"name":name,"estimate":estimate(&plan)});
         if plan.selection.estimate.check(study.memory_mib).is_ok() {
             let result = plan.layout.solve_auto(plan.options, cancel, |_| {})?;
-            run["result"] = summary(&result, started);
+            run["result"] = summary(&result, started, study.memory_mib, cancel)?;
         }
         runs.push(run);
     }
@@ -155,12 +191,16 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
             };
             let cost = estimate(&plan);
             let solution = plan.layout.solve_auto(plan.options, cancel, |_| {})?;
-            let result = summary(&solution, started);
+            let result = summary(&solution, started, study.memory_mib, cancel)?;
             let row = decision(&solution.profile, id, &board, study.memory_mib, cancel)?;
             json!({"estimate":cost,"result":result,"decision":row})
         }
     };
-    report["scope"] = json!(SCOPE);
+    report["scope"] = json!(if study.locks.is_empty() {
+        SCOPE
+    } else {
+        LOCKED
+    });
     report["version"] = json!(env!("CARGO_PKG_VERSION"));
     report["study"] = json!(study);
     Ok(report.to_string())

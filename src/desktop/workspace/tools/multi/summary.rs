@@ -19,7 +19,12 @@ fn goal(value: f64) -> String {
 pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>, lesson: Option<&str>) {
     let x = r.left();
     let y = r.top();
-    let (title, note) = if let Some(note) = lesson {
+    let (title, note) = if !s.locks.is_empty() {
+        (
+            "Strategy locks",
+            "Some hands must play specific actions at fixed rates. The best reply and stopping target respect these restrictions. Other decisions can still change.",
+        )
+    } else if let Some(note) = lesson {
         ("Starting weights", note)
     } else if s
         .ranges
@@ -190,7 +195,11 @@ pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) -> bool {
             format!("{seat}. Average {avg} bb. Best reply {reply} bb. Gain {gain} bb.")
         });
     }
-    let info = "Amounts are in big blinds from the start of this study. Best reply changes just one player’s decisions. A smaller gain leaves less room to improve against the other two.";
+    let info = if study.locks.is_empty() {
+        "Amounts are in big blinds from the start of this study. Best reply changes just one player’s decisions. A smaller gain leaves less room to improve against the other two."
+    } else {
+        "Strategy locks apply to all three best replies and to the goal. Each gain is in big blinds. When you explore a hand, Best later lets that player ignore their locks after the selected move."
+    };
     let a = rect(x, y + 3. * h + 140., r.width(), 89.);
     paragraph(ui, a, info, MUTED);
     readout(ui, a, "meaning", || info.into());
