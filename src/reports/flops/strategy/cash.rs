@@ -1,14 +1,21 @@
 //! Summaries of saved physical flops from one heads-up cash exit.
 //! Restore one verified snapshot at a time on a worker. No training here.
 
-use super::{Decision, Flop, MAX_BOARDS, Report, Row, Solved, Status, evaluate, summarize};
+use super::{
+    Batch, BoardRun, Decision, Flop, MAX_BOARDS, Report, Row, Solved, Status, drill, evaluate,
+    summarize,
+};
 use crate::{
     navigation::snapshot::comparison_identity,
     reports::flops::{CashFlops, Catalog, calculate, cash_flops},
     table::{Action, heads_up::cash},
 };
 use chop_solver::{cards::parse_board, range::parse_range};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    borrow::Borrow,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
+};
 
 enum Source {
     Chart {
@@ -98,9 +105,82 @@ impl Saved {
         &self.paths
     }
 
+    /// Restore one verified solution at a time and prepare the complete
+    /// decisions for practice. Start with an empty collection. The loader
+    /// receives consecutive zero-based indices and is called once per flop.
+    ///
+    /// Both outputs use the original physical board order. The practice
+    /// budget covers extra hand and action storage, capped at [drill::MAX_BYTES].
+    /// A zero budget still produces all summary reports. Inspect [drill::Set::line]
+    /// for unavailable prices and [drill::Set::batch] for missed targets.
+    /// Times cover restoration and projection, not the original training.
+    pub fn practice<S: Borrow<Solved>>(
+        mut self,
+        count: usize,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        mut load: impl FnMut(usize) -> Result<S, String>,
+    ) -> Result<(Self, drill::Set), String> {
+        if !self.paths.is_empty() {
+            return Err("Start practice with an empty collection.".into());
+        }
+        if !(1..=MAX_BOARDS).contains(&count) {
+            return Err(format!("Choose 1 to {MAX_BOARDS} physical flops."));
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        let start = Instant::now();
+        let first = load(0)?;
+        let template = first.borrow().tree().spot().clone();
+        let set = drill::collect(&template, max_bytes, |store| {
+            store.prepare(first.borrow().tree().decisions(), count);
+            let mut next = Some(first);
+            let mut runs = Vec::with_capacity(count);
+            for index in 0..count {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Cancelled".into());
+                }
+                let now = if index == 0 { start } else { Instant::now() };
+                let source = match next.take() {
+                    Some(first) => first,
+                    None => load(index)?,
+                };
+                let solved = source.borrow();
+                let cards = self.record(solved, cancel, Some(store))?;
+                runs.push(BoardRun {
+                    cards,
+                    method: Some(*solved.method()),
+                    seconds: now.elapsed().as_secs_f64(),
+                });
+            }
+            let reports = self
+                .rows
+                .iter()
+                .zip(&self.paths)
+                .map(|(rows, decision)| summarize(rows.clone(), decision))
+                .collect();
+            Ok(Batch {
+                reports,
+                runs,
+                seconds: start.elapsed().as_secs_f64(),
+            })
+        })?;
+        Ok((self, set))
+    }
+
     /// Checks the original chart strings or exact assumed combo weights. Games
     /// must agree even on later streets. Failed additions leave all rows intact.
     pub fn add(&mut self, solved: &Solved, cancel: &AtomicBool) -> Result<(), String> {
+        self.record(solved, cancel, None).map(|_| ())
+    }
+
+    fn record(
+        &mut self,
+        solved: &Solved,
+        cancel: &AtomicBool,
+        mut practice: Option<&mut drill::Collector>,
+    ) -> Result<[u8; 3], String> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
@@ -162,7 +242,8 @@ impl Saved {
         }
         let paths = if first { tree.decisions() } else { &self.paths };
         let mut rows = Vec::with_capacity(paths.len());
-        for path in paths {
+        let index = self.rows.first().map_or(0, Vec::len);
+        for (i, path) in paths.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
@@ -172,7 +253,11 @@ impl Saved {
                 measurement: None,
                 line_probability: None,
             };
-            row.status = evaluate(solved, path, &mut row, |_, _| {})?;
+            row.status = evaluate(solved, path, &mut row, |dist, combos| {
+                if let Some(store) = &mut practice {
+                    store.record(i, index, flop.probability, combos, dist);
+                }
+            })?;
             rows.push(row);
         }
         if cancel.load(Ordering::Relaxed) {
@@ -187,7 +272,7 @@ impl Saved {
                 column.push(row)
             }
         }
-        Ok(())
+        Ok(board)
     }
 
     /// Filter saved boards only. For the full filter denominator use the
