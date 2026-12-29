@@ -1,10 +1,12 @@
 mod bets;
+mod board;
 mod limits;
 mod paint;
 mod preview;
 mod text;
 
 enum Open {
+    Board,
     Paint(usize),
     Text(usize),
 }
@@ -23,6 +25,7 @@ use preview::Preview;
 pub(super) struct Editor {
     draft: Study,
     page: Page,
+    picker: Option<board::Picker>,
     sheet: Option<text::Sheet>,
     paint: Option<Box<paint::Draft>>,
     limits: limits::Limits,
@@ -43,6 +46,7 @@ impl Editor {
             page: Page::Table,
             paint: None,
             sheet: None,
+            picker: None,
             limits: limits::Limits::new(study),
             check: None,
             preview: None,
@@ -59,6 +63,17 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> Option<Finish> {
+        if let Some(picker) = &mut self.picker {
+            if let Some(done) = picker.show(ui, body, gap) {
+                self.picker = None;
+                if let board::Done::Use(board) = done {
+                    self.draft.board = board;
+                    self.clear();
+                }
+                ui.ctx().request_discard("Return to players");
+            }
+            return None;
+        }
         if let Some(sheet) = &mut self.sheet {
             if let Some(done) = sheet.show(ui, body) {
                 let seat = sheet.seat;
@@ -133,6 +148,7 @@ impl Editor {
         }
         if let Some(request) = open {
             match request {
+                Open::Board => self.picker = Some(board::Picker::new(&self.draft.board)),
                 Open::Text(seat) => self.sheet = Some(text::Sheet::new(&self.draft, seat)),
                 Open::Paint(seat) => match paint::Draft::new(&self.draft, seat) {
                     Ok(draft) => self.paint = Some(Box::new(draft)),
@@ -142,7 +158,7 @@ impl Editor {
                     }
                 },
             }
-            ui.ctx().request_discard("Edit starting range");
+            ui.ctx().request_discard("Edit setup details");
         }
         let r = info.shrink(18.);
         heading(ui, r.left_top() + vec2(0., 15.), "Study preview", 20., TEXT);
@@ -213,6 +229,9 @@ fn table(ui: &mut Ui, r: Rect, s: &mut Study, open: &mut Option<Open>) -> bool {
     let y = r.top();
     let a = r.width() * 0.44;
     let w = (r.width() - a - 24.) / 2.;
+    if editor_link(ui, pos2(x + a, y + 6.), "Pick cards", "Board") {
+        *open = Some(Open::Board);
+    }
     let mut changed = input(ui, rect(x, y + 20., a, 36.), "Board", &mut s.board, false);
     changed |= input(
         ui,
