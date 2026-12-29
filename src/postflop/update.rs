@@ -392,28 +392,93 @@ impl Discount {
             return;
         }
         assert_eq!(regret.len(), policy.len());
-        mix(policy, values, node);
-        for start in (0..policy.len()).step_by(n) {
-            let span = start..start + n;
-            let r = &mut regret[span.clone()];
-            let s = &mut sum[span.clone()];
-            let p = &policy[span.clone()];
-            let q = &values[span];
-            match self.regret {
-                Regret::Clipped(keep) => {
-                    for i in 0..n {
-                        r[i] = (keep * r[i] + (q[i] - node[i])).max(0.);
-                        s[i] = self.average * s[i] + own[i] * p[i];
-                    }
-                }
-                Regret::Signed { positive, negative } => {
-                    for i in 0..n {
-                        let keep = if r[i] > 0. { positive } else { negative };
-                        r[i] = keep * r[i] + (q[i] - node[i]);
-                        s[i] = self.average * s[i] + own[i] * p[i];
-                    }
-                }
-            }
+        match self.regret {
+            Regret::Clipped(keep) => mix_and_update(
+                [regret, sum],
+                own,
+                policy,
+                values,
+                node,
+                self.average,
+                |old, delta| (keep * old + delta).max(0.),
+            ),
+            Regret::Signed { positive, negative } => mix_and_update(
+                [regret, sum],
+                own,
+                policy,
+                values,
+                node,
+                self.average,
+                |old, delta| {
+                    let keep = if old > 0. { positive } else { negative };
+                    keep * old + delta
+                },
+            ),
+        }
+    }
+}
+
+// Choose the regret rule outside the loop so both rules can vectorize.
+// For two and three choices, keep each hand's weighted value live while
+// updating its columns. Use the same arithmetic and action order as mix().
+fn mix_and_update(
+    [regret, sum]: [&mut [f32]; 2],
+    own: &[f32],
+    policy: &[f32],
+    values: &[f32],
+    node: &mut [f32],
+    average: f32,
+    change: impl Fn(f32, f32) -> f32,
+) {
+    let n = node.len();
+    if n != 0 && policy.len() == 2 * n {
+        assert_eq!(values.len(), policy.len());
+        let (r0, r1) = regret.split_at_mut(n);
+        let (s0, s1) = sum.split_at_mut(n);
+        let (p0, p1) = policy.split_at(n);
+        let (q0, q1) = values.split_at(n);
+        for i in 0..n {
+            let value = p0[i] * q0[i] + p1[i] * q1[i];
+            node[i] = value;
+            r0[i] = change(r0[i], q0[i] - value);
+            s0[i] = average * s0[i] + own[i] * p0[i];
+            r1[i] = change(r1[i], q1[i] - value);
+            s1[i] = average * s1[i] + own[i] * p1[i];
+        }
+        return;
+    }
+    if n != 0 && policy.len() == 3 * n {
+        assert_eq!(values.len(), policy.len());
+        let (r0, rest) = regret.split_at_mut(n);
+        let (r1, r2) = rest.split_at_mut(n);
+        let (s0, rest) = sum.split_at_mut(n);
+        let (s1, s2) = rest.split_at_mut(n);
+        let (p0, rest) = policy.split_at(n);
+        let (p1, p2) = rest.split_at(n);
+        let (q0, rest) = values.split_at(n);
+        let (q1, q2) = rest.split_at(n);
+        for i in 0..n {
+            let value = p0[i] * q0[i] + p1[i] * q1[i] + p2[i] * q2[i];
+            node[i] = value;
+            r0[i] = change(r0[i], q0[i] - value);
+            s0[i] = average * s0[i] + own[i] * p0[i];
+            r1[i] = change(r1[i], q1[i] - value);
+            s1[i] = average * s1[i] + own[i] * p1[i];
+            r2[i] = change(r2[i], q2[i] - value);
+            s2[i] = average * s2[i] + own[i] * p2[i];
+        }
+        return;
+    }
+    mix(policy, values, node);
+    for start in (0..policy.len()).step_by(n) {
+        let span = start..start + n;
+        let r = &mut regret[span.clone()];
+        let s = &mut sum[span.clone()];
+        let p = &policy[span.clone()];
+        let q = &values[span];
+        for i in 0..n {
+            r[i] = change(r[i], q[i] - node[i]);
+            s[i] = average * s[i] + own[i] * p[i];
         }
     }
 }
