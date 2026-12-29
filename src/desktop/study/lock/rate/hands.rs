@@ -1,4 +1,5 @@
 //! Explain the opening equality over a fixed population of legal deals.
+mod filter;
 use super::*;
 use crate::desktop::study::grid::percent;
 use wsolver::{
@@ -13,6 +14,7 @@ const PAGE: usize = 6;
 pub(in crate::desktop::study::lock) struct Hands {
     pub(in crate::desktop::study::lock) visible: bool,
     data: ActionChange,
+    filter: filter::Filter,
     label: String,
     provisional: bool,
     page: usize,
@@ -53,6 +55,7 @@ impl Hands {
             .any(|s| s.solution().stopped != Stop::Target);
         let mut page = Self {
             data,
+            filter: filter::Filter::default(),
             provisional,
             label: action(&c.action, c.column).0,
             page: 0,
@@ -79,6 +82,7 @@ impl Hands {
         self.data
             .hands
             .sort_by(|a, b| key(b).total_cmp(&key(a)).then(a.cards.cmp(&b.cards)));
+        self.filter.apply(&self.data);
     }
 
     pub(super) fn open(&mut self) {
@@ -88,7 +92,7 @@ impl Hands {
 
     pub(in crate::desktop::study::lock) fn show(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         r: Rect,
         study: &Study,
         s: f32,
@@ -173,15 +177,39 @@ impl Hands {
                 MUTED,
             );
         }
-        let start = self.page * PAGE;
-        let n = self.data.hands.len();
-        let end = (start + PAGE).min(n);
         let foot = r.bottom() - 130.;
-        let split = if n <= 3 { 112. } else { 0. };
+        let field = rect(x + 266., foot, w - 564., 38.);
+        let enter = self.find(ui, field, s);
+        let start = self.page * PAGE;
+        let n = self.filter.rows.len();
+        if n == 0 {
+            note(
+                ui,
+                rect(x + 12., y + 180., w - 28., 78.),
+                "No opening hands match. Try a rank, a class like AKs, or two exact cards in either order. Cards on the board are unavailable.",
+                17. * s,
+                GOLD,
+            );
+            note(
+                ui,
+                rect(x, foot + 7., 257., 32.),
+                "No matches",
+                15. * s,
+                TEXT,
+            );
+            return back;
+        }
+        let end = (start + PAGE).min(n);
+        let split = if n <= 3 || (n == 4 && self.filter.active()) {
+            112.
+        } else {
+            0.
+        };
         let step = ((foot - y - 158. - split) / (end - start).max(1) as f32).min(94.);
-        for (i, h) in self.data.hands[start..end].iter().enumerate() {
+        for (i, &index) in self.filter.rows[start..end].iter().enumerate() {
+            let h = &self.data.hands[index];
             let area = rect(x, y + 148. + step * i as f32, w, step - 5.);
-            if row(ui, area, h, now, columns, s) {
+            if row(ui, area, h, now, columns, s) || (enter && i == 0) {
                 self.last = Some(h.cards);
                 self.visible = false;
                 *view = compare::Selection::named(study, 0, &h.cards.map(card_name).concat());
@@ -189,11 +217,21 @@ impl Hands {
             }
         }
         if split > 0. {
-            chart(ui, rect(x, foot - split, w, 101.), &self.data, s);
+            chart(
+                ui,
+                rect(x, foot - split, w, 101.),
+                &self.data,
+                &self.filter,
+                s,
+            );
         }
-        let shown = format!("Hands {}–{end} of {n}", start + 1);
+        let shown = if self.filter.active() {
+            format!("Matches {}–{end} of {n}", start + 1)
+        } else {
+            format!("Hands {}–{end} of {n}", start + 1)
+        };
         label(ui, pos2(x, foot + 18.), &shown, 15. * s, TEXT);
-        readout(ui, rect(x, foot, 300., 36.), "opening page", || {
+        readout(ui, rect(x, foot, 258., 36.), "opening page", || {
             shown.clone()
         });
         if start > 0
@@ -214,12 +252,14 @@ impl Hands {
             self.last = None;
             ui.ctx().request_discard("Next opening hands");
         }
-        let tip = if now == 0. {
+        let tip = if self.filter.active() {
+            self.filter.summary(now)
+        } else if now == 0. {
             "No hand takes this action, so it has no shares to divide. Change shows the difference in percentage points (pp) of all deals.".to_owned()
         } else {
             let h = &self.data.hands[start];
             format!(
-                "{} gets {} of deals and takes this action {} of the time. It adds {} percentage points (pp) to the overall rate. Move share is the fraction of this action from that hand. Change compares its contribution with the original.",
+                "{} gets {} of deals and takes this action {} of the time. It adds {} percentage points (pp) to the overall rate. Move share counts its part of this action. Change compares its contribution with the original. Totals use unrounded values.",
                 h.cards.map(card_name).concat(),
                 percent(h.shares[1]),
                 percent(h.rates[1].unwrap_or_default()),
@@ -308,7 +348,7 @@ fn row(ui: &Ui, r: Rect, h: &HandChange, total: f64, columns: [f32; 6], s: f32) 
 }
 // A short range fits in a single bar. Include the alternative moves so
 // the whole width always represents 100% of the legal opening deals.
-fn chart(ui: &Ui, r: Rect, data: &ActionChange, s: f32) {
+fn chart(ui: &Ui, r: Rect, data: &ActionChange, filter: &filter::Filter, s: f32) {
     let x = r.left() + 12.;
     let y = r.top();
     let w = r.width() - 24.;
@@ -318,11 +358,25 @@ fn chart(ui: &Ui, r: Rect, data: &ActionChange, s: f32) {
     let track = rect(x, y + 37., w, 16.);
     ui.painter().rect_filled(track, 4, colors[3]);
     let mut from = 0.;
-    let slot = w / (data.hands.len() + 1) as f32;
+    let matches = filter.rows.len() != data.hands.len() || data.hands.len() > 3;
+    let count = if matches { 2 } else { data.hands.len() };
+    let slot = w / (count + 1) as f32;
     let mut sentence = title.to_owned();
-    for i in 0..=data.hands.len() {
-        let (name, p, col) = if let Some(h) = data.hands.get(i) {
-            let p = mass(h);
+    for i in 0..=count {
+        let (name, p, col) = if i < count {
+            let (name, p) = if matches {
+                if i == 0 {
+                    ("Matching hands".to_owned(), filter.joint)
+                } else {
+                    (
+                        "Other hands".to_owned(),
+                        (data.rates[1] - filter.joint).max(0.),
+                    )
+                }
+            } else {
+                let h = &data.hands[i];
+                (h.cards.map(card_name).concat(), mass(h))
+            };
             let to = (from + p).min(1.);
             if to > from {
                 ui.painter().rect_filled(
@@ -337,7 +391,7 @@ fn chart(ui: &Ui, r: Rect, data: &ActionChange, s: f32) {
                 );
             }
             from = to;
-            (h.cards.map(card_name).concat(), p, colors[i])
+            (name, p, colors[i])
         } else {
             (
                 "Other moves".into(),
