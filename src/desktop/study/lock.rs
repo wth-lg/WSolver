@@ -205,6 +205,11 @@ impl Lab {
             )
         {
             editor.phase = result.unwrap_or_else(Phase::Failed);
+            if matches!(editor.phase, Phase::Ready(_))
+                && let Some(name) = editor.rate.switch_focus()
+            {
+                editor.initial_focus = Some(name);
+            }
         }
     }
 
@@ -363,11 +368,15 @@ impl Lab {
                     area.height() - 78.,
                 );
                 let busy = self.job.is_some() || worker_busy(ui);
-                let run = match editor.tab {
+                let right = area.with_min_x(left.right() + 20.).with_min_y(left.top());
+                let mut run = match editor.tab {
                     Tab::Pins => editor.list(ui, left, study, &mut self.pinned, busy),
                     Tab::Draft => editor.rule(ui, left, study, &mut self.pinned, busy),
                     Tab::Rate => editor.overall(ui, left, study, busy),
                 };
+                if !busy && editor.tab == Tab::Rate && run.is_none() {
+                    run = editor.alternate(ui, right, study);
+                }
                 if let Some(task) = run {
                     if matches!(task, Task::Rate { .. }) {
                         editor.view.at_opening();
@@ -402,7 +411,7 @@ impl Lab {
                 {
                     editor.phase = Phase::Cancelled;
                 }
-                let right = area.with_min_x(left.right() + 20.).with_min_y(left.top());
+
                 if let Phase::Estimate(estimate) = &editor.phase {
                     if was_measuring
                         && ui.memory(|m| {
@@ -704,6 +713,7 @@ impl Editor {
         }
         if previous != self.tab {
             if self.tab == Tab::Rate || previous == Tab::Rate {
+                self.rate.other = None;
                 self.phase = Phase::Draft;
                 if self.tab == Tab::Rate {
                     self.view.at_opening();
@@ -748,6 +758,7 @@ impl Editor {
     }
 
     fn load(&mut self, study: &Study) {
+        self.rate.other = None;
         let (index, combo) = self.view.selected(study);
         let hands = &study.decisions[index].hands;
         if let Some(i) = hands.iter().position(|h| cards(h) == combo) {

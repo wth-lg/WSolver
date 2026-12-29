@@ -404,7 +404,7 @@ impl Selection {
             } else {
                 "Use as draft selects this decision and hand for editing."
             };
-            let area = if locked.is_some() && study.board.len() == 5 {
+            let area = if locked.is_some() && (study.board.len() == 5 || source == Tab::Rate) {
                 rect(x, y + 449., r.width(), 48.)
             } else {
                 rect(x, y + 455., r.width(), 75.)
