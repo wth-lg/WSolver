@@ -16,6 +16,7 @@ pub struct GameCost {
 
 /// Immutable postflop game in integer ticks, before learning.
 pub struct Game {
+    pub(super) retained_bytes: usize,
     pub(super) map: Map,
     pub(super) ranks: Orders,
     pub(super) masks: Vec<u64>,
@@ -123,6 +124,7 @@ impl Layout {
             ends.push(End { net, runout });
         }
         Ok(Game {
+            retained_bytes: cost.retained_bytes,
             map,
             ranks,
             masks,
