@@ -1,6 +1,7 @@
 mod filters;
 mod groups;
 mod hand;
+mod next;
 mod picker;
 use groups::{Kind, Tab};
 mod table;
@@ -69,6 +70,7 @@ pub(super) struct Mix {
     filters: filters::Selection,
     undo: Vec<filters::Selection>,
     picker: Option<Vec<Card>>,
+    next: Option<next::Next>,
     hand: Option<usize>,
 }
 
@@ -97,6 +99,7 @@ impl Mix {
             filters: Default::default(),
             undo: Vec::new(),
             picker: None,
+            next: None,
             hand: None,
         }))
     }
@@ -118,7 +121,10 @@ impl Mix {
             rect(top.right() - 172., y + 5., 154., 40.),
             "Back to explorer",
             None,
-        ) || (!book.as_ref().is_ok_and(|v| v.picker.is_some()) && shortcut(ui, Key::Escape))
+        ) || (!book
+            .as_ref()
+            .is_ok_and(|v| v.picker.is_some() || v.next.is_some())
+            && shortcut(ui, Key::Escape))
         {
             return false;
         }
@@ -162,6 +168,18 @@ impl Mix {
         let left = area.with_max_x(right.left() - gap);
         panel(ui, left);
         panel(ui, right);
+        if let Some(next) = mix.next.as_mut() {
+            if !next.show(
+                ui,
+                left.shrink(16.),
+                right.shrink(18.),
+                mix.board.len() == 3,
+            ) {
+                mix.next = None;
+                ui.ctx().request_discard("Back to Omaha hand");
+            }
+            return true;
+        }
         if mix.picker.is_some() {
             mix.choose(ui, left.shrink(16.), right.shrink(18.));
             return true;

@@ -38,6 +38,22 @@ impl Mix {
         let count = format!("Hand {} of {n}", i + 1);
         right(ui, pos2(r.right(), p(12.).y), &count, 14., MUTED);
         cards(ui, p(41.), 44., &item.cards, &best.hole);
+        if item.draws.straight | item.draws.flush != 0 {
+            let explore = button_response(
+                ui,
+                rect(r.right() - 98., p(51.).y, 98., 38.),
+                "Next cards",
+                None,
+            );
+            explore
+                .widget_info(|| WidgetInfo::labeled(Role::Button, explore.enabled(), "Next cards"));
+            if explore.clicked() || shortcut(ui, Key::D) {
+                self.next = Some(next::Next::open(&self.board, item.cards));
+                ui.ctx()
+                    .request_discard("See which cards complete the draw");
+            }
+            explore.on_hover_text("D · See straights, flushes and the strongest possible reply.");
+        }
         label(ui, p(126.), "Share of range", 15., MUTED);
         right(ui, pos2(r.right(), p(126.).y), pct(item.share), 16., TEXT);
         label(ui, p(155.), &focus.name, 15., MINT);
