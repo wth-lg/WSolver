@@ -1,8 +1,61 @@
 //! Quote the same one-shot Compact solve the experiment would run.
 use super::*;
+use crate::desktop::model::Limits;
 use wsolver::postflop::{ChanceWork, CompactEstimate, Preflight, sharing::Mode};
 
 const MIB: usize = 1 << 20;
+
+// Keep an increase on the single task that received consent. No editor preference.
+pub(super) enum Limit {
+    Study,
+    Once(usize),
+}
+
+impl Limit {
+    fn for_quote(q: &CompactEstimate) -> Option<Self> {
+        if q.fits_with_reports() {
+            return Some(Self::Study);
+        }
+        let mib = q.with_reports_bytes.div_ceil(MIB);
+        (mib <= Limits::COMPACT_MIB as usize).then_some(Self::Once(mib))
+    }
+
+    pub(super) fn button(ui: &Ui, run: Rect, editor: &Editor, title: &str) -> Option<Self> {
+        if let Phase::Estimate(q) = &editor.phase {
+            match Self::for_quote(q) {
+                Some(Self::Once(mib)) => {
+                    return control(
+                        ui,
+                        run,
+                        &format!("Solve once · {mib} MiB"),
+                        Some(GOLD),
+                        editor.scale(),
+                    )
+                    .then_some(Self::Once(mib));
+                }
+                None => {
+                    note(
+                        ui,
+                        run,
+                        "Edit the rules to fit.",
+                        15. * editor.scale(),
+                        GOLD,
+                    );
+                    return None;
+                }
+                Some(Self::Study) => {}
+            }
+        }
+        control(
+            ui,
+            run,
+            title,
+            editor.listing.then_some(MINT),
+            editor.scale(),
+        )
+        .then_some(Self::Study)
+    }
+}
 
 pub(super) fn available(study: &Study) -> bool {
     study.board.len() < 5 && matches!(study.solved.method(), Method::Compact(_))
@@ -147,15 +200,23 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, q: &CompactEstimate, scale: 
         16. * scale,
         TEXT,
     );
-    let action = if fits {
-        "Ready to solve. You can still edit the rules or go back to compare hands."
-    } else {
-        "Raise Memory in Solve settings and solve Study again, or change the rules here."
+    let action = match Limit::for_quote(q) {
+        Some(Limit::Study) => {
+            "Ready to solve. You can still edit the rules or go back to compare hands.".to_owned()
+        }
+        Some(Limit::Once(mib)) => format!(
+            "Solve once raises the limit to {mib} MiB for this run only. Study keeps its {} MiB limit.",
+            q.limit_bytes / MIB
+        ),
+        None => format!(
+            "This exceeds the {} MiB maximum. Change the rules or start a smaller study.",
+            Limits::COMPACT_MIB
+        ),
     };
     note(
         ui,
         rect(x + 6., y + 376., w - 12., 78.),
-        action,
+        &action,
         16. * scale,
         tint,
     );
