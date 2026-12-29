@@ -1,6 +1,5 @@
 use super::{CASES, Limits, Prepared, TrainOptions, setup};
 use std::{hint::black_box, time::Instant};
-use wsolver::equity::omaha::postflop::{Method, Predictive, Schedule};
 
 // Fixed, equally weighted holdings. The two sets can block each other.
 pub(super) const FIELD: [&str; 2] = [
@@ -9,19 +8,7 @@ pub(super) const FIELD: [&str; 2] = [
 ];
 
 pub(super) fn run(repeats: u32) -> Result<(), String> {
-    use Predictive::*;
-    use Schedule::*;
-    let rules: [(&str, Method); 9] = [
-        ("Stock", Stock.into()),
-        ("HS-15", Hs15.into()),
-        ("HS-30", Hs30.into()),
-        ("CFR+", CfrPlus.into()),
-        ("DCFR+", DcfrPlus.into()),
-        ("DCFR", Dcfr.into()),
-        ("PCFR+", PcfrPlus.into()),
-        ("PDCFR+", PdcfrPlus.into()),
-        ("Half", Half.into()),
-    ];
+    let rules = super::comparison::rules();
     let cancel = false.into();
     println!(
         "game,method,workers,order,max_rounds,goal_pct,nodes,deals,cells,bytes,work,stop,rounds,gap_pct,oop_gain_chips,ip_gain_chips,mean_ns"
