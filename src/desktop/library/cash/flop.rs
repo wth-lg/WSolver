@@ -27,6 +27,7 @@ pub(super) struct Preview {
     pub(super) request: Request,
     setup: Setup,
     ready: Option<Study>,
+    saved_order: Option<&'static str>,
     chance: Option<[f64; 2]>,
     hands: [usize; 2],
     pairs: usize,
@@ -41,6 +42,19 @@ impl Request {
         let mut chance = None;
         let mut ready = None;
         let board = self.board.map(card_name).join(" ");
+        // The public flop is unordered. Snapshots and the editable draft
+        // both preserve input order, so only offer to reorder explicitly.
+        let mut saved_order = None;
+        let mut exact = |candidate: &'static str| -> Result<bool, &'static str> {
+            let cards = super::parse_board(candidate).map_err(|_| INVALID)?;
+            if cards.len() != 3 || !self.board.iter().all(|c| cards.contains(c)) {
+                return Ok(false);
+            }
+            if saved_order.replace(candidate).is_some() {
+                return Err(INVALID);
+            }
+            Ok(candidate == board)
+        };
         let (pot, stack, [oop, ip], hands, pairs) = match self.line {
             Line::HeadsUp(i) => {
                 let line = cash::LINES.get(i).ok_or("Choose a preflop line.")?;
@@ -51,11 +65,8 @@ impl Request {
                 for (row, item) in index.items.iter().enumerate() {
                     if item.source.parent == "hu20"
                         && item.source.node == Some(flop.node)
-                        && item.board == board
+                        && exact(&item.board)?
                     {
-                        if ready.is_some() {
-                            return Err(INVALID.into());
-                        }
                         ready = Some(index.open(row)?);
                     }
                 }
@@ -80,7 +91,7 @@ impl Request {
                     .map(|a| second.iter().filter(|b| !a.overlaps(b)).count())
                     .sum();
                 for row in family.rows() {
-                    if index.items[row].board == board {
+                    if exact(&index.items[row].board)? {
                         ready = Some(index.open(row)?);
                     }
                 }
@@ -147,6 +158,7 @@ impl Request {
         Ok(Box::new(Preview {
             request: self,
             setup,
+            saved_order: saved_order.filter(|_| ready.is_none()),
             ready,
             chance,
             hands,

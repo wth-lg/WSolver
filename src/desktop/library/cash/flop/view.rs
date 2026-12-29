@@ -221,6 +221,7 @@ impl Picker {
         q.details(ui, detail);
         ui.painter()
             .hline(r.x_range(), p.y + 526., Stroke::new(1., LINE));
+        let saved_hint;
         let (title, hint) = if self.confirm {
             (
                 "Replace Study",
@@ -231,6 +232,30 @@ impl Picker {
                 "Open ready result",
                 "Solved on this exact line and board. No new solve needed.",
             )
+        } else if let Some(order) = q.saved_order {
+            let pick = keyed_button(
+                ui,
+                area(469., 546., 219., 46.),
+                "Use saved order",
+                Some(BLUE),
+                ("reorder", q.request),
+            );
+            pick.widget_info(|| {
+                WidgetInfo::labeled(
+                    Role::Button,
+                    true,
+                    format!("Use saved order {order}. Preview only."),
+                )
+            });
+            if pick.clicked() && !practice::repeating(ui) {
+                self.board = order.to_owned();
+                self.preview = None;
+                self.request = None;
+                ui.ctx().request_discard("Preview saved order");
+                return false;
+            }
+            saved_hint = format!("Saved as {order}. Open draft keeps your card order.");
+            ("Open draft", saved_hint.as_str())
         } else {
             (
                 "Open draft",
@@ -244,7 +269,7 @@ impl Picker {
             16.,
             if self.confirm { GOLD } else { TEXT },
         );
-        readout(ui, area(0., 546., 540., 46.), "cash handoff", || {
+        readout(ui, area(0., 546., 460., 46.), "cash handoff", || {
             hint.into()
         });
         if self.confirm && button(ui, area(558., 546., 130., 46.), "Keep Study", None) {
