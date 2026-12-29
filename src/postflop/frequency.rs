@@ -25,6 +25,41 @@ pub fn project(
     target: f64,
     plays: &mut [f32],
 ) -> Result<(), &'static str> {
+    project_inner::<false>(weights, action, target, plays)
+}
+
+/// Project action scores onto the same set as [project]. For instance,
+/// a gradient step can leave the probability simplex before the next play.
+/// Each input must be finite and within `[-512, 512]`. Impossible hands
+/// retain their input scores. Initialize those rows to a valid policy if
+/// they will be displayed.
+///
+/// Scores use action-major order. For a given hand, adding the same value
+/// to every action leaves the result unchanged. Center the action values
+/// and choose a bounded step before calling this routine.
+///
+/// ```
+/// use wsolver::postflop::frequency::project_scores;
+/// let mut scores = [-5., 1., 7., -2.];
+/// project_scores(&[1., 3.], 1, 0.25, &mut scores)?;
+/// assert_eq!(scores, [0., 1., 1., 0.]);
+/// # Ok::<(), &'static str>(())
+/// ```
+pub fn project_scores(
+    weights: &[f64],
+    action: usize,
+    target: f64,
+    scores: &mut [f32],
+) -> Result<(), &'static str> {
+    project_inner::<true>(weights, action, target, scores)
+}
+
+fn project_inner<const SCORES: bool>(
+    weights: &[f64],
+    action: usize,
+    target: f64,
+    plays: &mut [f32],
+) -> Result<(), &'static str> {
     let n = weights.len();
     if n == 0 || !plays.len().is_multiple_of(n) {
         return Err("supply one complete column per action");
@@ -44,20 +79,34 @@ pub fn project(
     // won't underflow. The reciprocal itself can overflow for subnormals.
     let scale = total.recip().min(f64::MAX);
     let total = total * scale;
-    for i in 0..n {
-        let mut sum = 0.;
-        for column in plays.chunks_exact(n) {
-            let p = column[i];
-            if !(0.0..=1.0).contains(&p) {
-                return Err("invalid action probability");
+    // Moving the selected column past every other score by at least
+    // one forces the endpoint, even for an input outside the simplex.
+    let bound = if SCORES {
+        let mut magnitude = 0.0_f32;
+        for &p in plays.iter() {
+            if !(-512.0..=512.0).contains(&p) {
+                return Err("expected finite opening scores from -512 to 512");
             }
-            sum += f64::from(p);
+            magnitude = magnitude.max(p.abs());
         }
-        if (sum - 1.).abs() > 1e-5 {
-            return Err("each hand's probabilities must sum to one");
+        1. + 2. * f64::from(magnitude)
+    } else {
+        for i in 0..n {
+            let mut sum = 0.;
+            for column in plays.chunks_exact(n) {
+                let p = column[i];
+                if !(0.0..=1.0).contains(&p) {
+                    return Err("invalid action probability");
+                }
+                sum += f64::from(p);
+            }
+            if (sum - 1.).abs() > 1e-5 {
+                return Err("each hand's probabilities must sum to one");
+            }
         }
-    }
 
+        2.
+    };
     // The same weights occur in the distance and the constraint. A single
     // multiplier shifts this action for every live hand before projecting
     // each row onto its probability simplex.
@@ -65,7 +114,7 @@ pub fn project(
         let (a, b) = plays.split_at_mut(n);
         let (selected, other) = if action == 0 { (a, b) } else { (b, a) };
         let start = |i: usize| (1. + f64::from(selected[i]) - f64::from(other[i])) * 0.5;
-        let offset = shift(target, |delta| {
+        let offset = shift(target, bound, |delta| {
             let mut sum = 0.;
             let mut slope = 0.;
             for (i, &w) in weights.iter().enumerate() {
@@ -87,7 +136,7 @@ pub fn project(
             }
         }
     } else {
-        let offset = shift(target, |delta| {
+        let offset = shift(target, bound, |delta| {
             let mut sum = 0.;
             let mut slope = 0.;
             for (i, &w) in weights.iter().enumerate() {
@@ -116,8 +165,8 @@ pub fn project(
 
 // Each hand contributes a piecewise linear rate. Take the exact step on
 // the current segment when possible. Bisect at plateaus or overshoots.
-fn shift(target: f64, rate: impl Fn(f64) -> (f64, f64)) -> f64 {
-    let (mut lo, mut hi) = (-2., 2.);
+fn shift(target: f64, bound: f64, rate: impl Fn(f64) -> (f64, f64)) -> f64 {
+    let (mut lo, mut hi) = (-bound, bound);
     if target == 0. {
         return lo;
     }
