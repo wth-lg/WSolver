@@ -207,6 +207,71 @@ impl Board {
         Ok(())
     }
 
+    /// The same player can fold or call on the river. Both leaves use the
+    /// very same opponent reach. Reuse the call's compatible opponent mass
+    /// before rounding either action. The two amounts paid can differ.
+    pub(crate) fn fold_call(
+        &self,
+        hero: usize,
+        reach: &[f32],
+        fold: Terminal,
+        call: Terminal,
+        values: &mut [f32],
+    ) -> Result<(), &'static str> {
+        self.check(hero, reach, values.len() / 2, true)?;
+        let (x, y) = values.split_at_mut(values.len() / 2);
+        self.check(hero, reach, y.len(), true)?;
+        let price = Pay::new(fold, hero)?;
+        let paid = Pay::new(call, hero)?;
+        let Some(lost) = price.fold else {
+            return Err("expected a fold");
+        };
+        let (lo, hi) = Self::reach_bounds(reach)?;
+        if hi == 0 || self.hands[1 - hero].is_empty() {
+            values.fill(0.);
+            return Ok(());
+        }
+        let span = (hi >> 23) - (lo >> 23);
+        if span > 37
+            || paid.fold.is_some()
+            || paid.loss == 0.
+            || price.chip_bound().max(paid.chip_bound())
+                * f64::from(f32::from_bits(hi))
+                * reach.len() as f64
+                >= f64::from(f32::MAX)
+        {
+            self.values(hero, reach, fold, x)?;
+            return self.values(hero, reach, call, y);
+        }
+        if x.len() != self.hands[hero].len() {
+            x.fill(0.);
+            if span <= 18 {
+                y.fill(0.);
+            }
+        }
+        if span <= 18 {
+            self.run(hero, reach, paid, |i, v, available| {
+                x[i] = (lost * available) as f32;
+                y[i] = v as f32;
+            });
+        } else {
+            // Match separate folds, including the sign of zero. Combine
+            // the same high then low bands in f64 before the f32 cast.
+            self.two_bands(
+                hero,
+                reach,
+                paid,
+                ((hi >> 23) - 18) << 23,
+                y,
+                (0., |i: usize, v: f64, available: [f64; 2]| {
+                    x[i] = ((0. + lost * available[0]) + lost * available[1]) as f32;
+                    v as f32
+                }),
+            );
+        }
+        Ok(())
+    }
+
     /// Write unnormalized counterfactual values in the units of `payoff`.
     /// Reach and output follow [Self::values] in starting-hand order.
     /// Combine compatible reach and prices in f64, then round each final row
@@ -360,7 +425,14 @@ impl Board {
             self.single_band(hero, reach, pay, out, cast);
         } else if pay.fold.is_none() && span <= 37 {
             // The top 19 exponents leave at most 19 more below the pivot.
-            self.two_bands(hero, reach, pay, ((hi >> 23) - 18) << 23, out, cast);
+            self.two_bands(
+                hero,
+                reach,
+                pay,
+                ((hi >> 23) - 18) << 23,
+                out,
+                (cast(0.), |_, v, _| cast(v)),
+            );
         } else if reach.len().max(out.len()) <= SMALL_BAND {
             // Short ranges only need to clear 1.5 KiB of scratch per skewed sweep.
             self.skewed::<SMALL_BAND, _>(hero, reach, pay, hi >> 23, out, cast);
@@ -382,7 +454,7 @@ impl Board {
         if out.len() != self.hands[hero].len() {
             out.fill(cast(0.));
         }
-        self.run(hero, reach, pay, |row, value| out[row] = cast(value));
+        self.run(hero, reach, pay, |row, value, _| out[row] = cast(value));
     }
 
     #[inline(never)]
@@ -411,7 +483,7 @@ impl Board {
                 *slot = if (low..high).contains(&bits) { w } else { 0. };
                 next = next.max(if bits < low { bits } else { 0 });
             }
-            self.run(hero, &band.weights[..reach.len()], pay, |i, v| {
+            self.run(hero, &band.weights[..reach.len()], pay, |i, v, _| {
                 band.values[i] += v
             });
             if next == 0 {
@@ -424,7 +496,7 @@ impl Board {
         }
     }
 
-    fn run(&self, hero: usize, reach: &[f32], pay: Pay, mut emit: impl FnMut(usize, f64)) {
+    fn run(&self, hero: usize, reach: &[f32], pay: Pay, mut emit: impl FnMut(usize, f64, f64)) {
         let mut us = &self.hands[hero][..];
         let mut them = &self.hands[1 - hero][..];
         let mut all = Sums::default();
@@ -439,20 +511,22 @@ impl Board {
                 emit(
                     h.row as usize,
                     value * all.available(total, h, h.twin_mass(reach)),
+                    0.,
                 );
             }
             return;
         }
 
         let mut showdown = |h: &Hand, wins: f64, unbeaten: f64, twin: f64| {
-            let losses = if pay.loss == 0. {
-                0.
+            let available = if pay.loss == 0. {
+                unbeaten
             } else {
-                all.available(total, h, twin) - unbeaten
+                all.available(total, h, twin)
             };
             emit(
                 h.row as usize,
-                wins * pay.win + (unbeaten - wins) * pay.tie + losses * pay.loss,
+                wins * pay.win + (unbeaten - wins) * pay.tie + (available - unbeaten) * pay.loss,
+                available,
             );
         };
         // Below counts weaker opponents. Through also includes the current

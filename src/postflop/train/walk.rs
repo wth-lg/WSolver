@@ -293,6 +293,15 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
         Ok((terminal, fee))
     }
 
+    #[inline]
+    fn poll(&mut self) -> Result<(), &'static str> {
+        if self.visits.is_multiple_of(256) {
+            self.clock.check(self.cancel)?;
+        }
+        self.visits += 1;
+        Ok(())
+    }
+
     // Each output lane holds a counterfactual value per hero hand.
     // The scalar carries deviation gains on Best and paired chips,
     // or house fees on a standalone Profile.
@@ -308,10 +317,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
         out: &mut [f32],
         work: &mut [f32],
     ) -> Result<f64, &'static str> {
-        if self.visits.is_multiple_of(256) {
-            self.clock.check(self.cancel)?;
-        }
-        self.visits += 1;
+        self.poll()?;
         let hero = self.hero;
         let kind = &self.nodes[id].kind;
         match kind {
@@ -464,7 +470,34 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                 let (values, rest) = rest.split_at_mut(*own_cells);
                 let (best, rest) = rest.split_at_mut(if PAIRED { *own_cells } else { 0 });
                 let (row, scratch) = rest.split_at_mut(n);
-                for (column, action) in actions.iter().enumerate() {
+                // Counterfactual values depend only on the opponent reach.
+                // If the first two actions are terminal fold and call, both
+                // use this exact board and the same opponent distribution.
+                let mut done = 0;
+                if !CASH
+                    && !PRIZE
+                    && let [f, c, ..] = &actions[..]
+                    && let NodeKind::Fold { folder, total } = self.nodes[f.child].kind
+                    && folder == hero
+                    && let NodeKind::Showdown { total: paid } = self.nodes[c.child].kind
+                {
+                    self.poll()?;
+                    self.poll()?;
+                    let mut fold = Terminal::new(self.pot, total);
+                    fold.folder = Some(hero);
+                    self.runouts.board(board).fold_call(
+                        hero,
+                        reach[1 - hero],
+                        fold,
+                        Terminal::new(self.pot, paid),
+                        &mut values[..2 * n],
+                    )?;
+                    if PAIRED {
+                        best[..2 * n].copy_from_slice(&values[..2 * n]);
+                    }
+                    done = 2;
+                }
+                for (column, action) in actions.iter().enumerate().skip(done) {
                     let span = column * n..(column + 1) * n;
                     let mut next = reach;
                     // Without further choices there's no downstream average

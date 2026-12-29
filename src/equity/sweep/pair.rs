@@ -55,12 +55,12 @@ impl Board {
         pay: Pay,
         pivot: u32,
         out: &mut [T],
-        mut cast: impl FnMut(f64) -> T,
+        (zero, mut cast): (T, impl FnMut(usize, f64, Pair) -> T),
     ) {
         let mut us = &self.hands[hero][..];
         let mut them = &self.hands[1 - hero][..];
         if us.len() != out.len() {
-            out.fill(cast(0.));
+            out.fill(zero);
         }
 
         let mut below = Sums {
@@ -86,7 +86,7 @@ impl Board {
                     + (available[i] - unbeaten[i]) * pay.loss
             };
             // Match skewed's positive-zero accumulator and single final cast.
-            out[h.row as usize] = cast((0. + value(0)) + value(1));
+            out[h.row as usize] = cast(h.row as usize, (0. + value(0)) + value(1), available);
         };
 
         let mut through_total = [0.; 2];
