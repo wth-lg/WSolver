@@ -2,6 +2,9 @@
 //! Use seat OOP at the root or IP after a check. Both players can adapt from
 //! the start, including before IP reaches the decision.
 
+mod trials;
+pub use trials::{Measurement, Options, Report, Row};
+
 use super::deals::Seat;
 use crate::pot_limit::{Game, Menu, Street};
 use std::collections::BTreeMap;
