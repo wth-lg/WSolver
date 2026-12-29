@@ -71,12 +71,16 @@ impl Profile {
         } else {
             game.map.blocks[b.parent].len
         };
-        if !(first..=b.len).contains(&board.len()) || game.cards().lookup(board).is_none() {
+        let Some(visible) = game
+            .cards()
+            .lookup(board)
+            .filter(|_| (first..=b.len).contains(&board.len()))
+        else {
             return Err(
                 "supply the starting cards and those revealed before this decision, in order"
                     .into(),
             );
-        }
+        };
         if !(1..=4096).contains(&memory_mib) || self.read_bytes() > memory_mib << 20 {
             return Err(format!(
                 "reading this hand needs {} MiB. Use 1–4096 MiB or a smaller tree.",
@@ -91,46 +95,16 @@ impl Profile {
         }
 
         let reach = self.reaches(node, board);
-        let ranges = game.cards().hands();
-        let public = board.iter().fold(0u64, |mask, &v| mask | (1 << v));
-        let mut prior = 0.;
-        let mut mass = 0.;
-        let mut possible = 0u64;
-        let mut weights = [0.; 52];
-        let mut net = [0.; 3];
-        for (i, t) in game.orders().deals().iter().enumerate() {
-            if i % 4096 == 0 {
-                check(cancel)?;
-            }
-            let blocked = game.masks[i];
-            if blocked & public != 0 {
-                continue;
-            }
-            let ids = t.map(usize::from);
-            let w = reach[0][ids[0]] * reach[1][ids[1]] * reach[2][ids[2]];
-            prior += (0..3)
-                .map(|p| f64::from(ranges[p][ids[p]].weight))
-                .product::<f64>();
-            mass += w;
-            if pending {
-                let mut free = ((1u64 << 52) - 1) & !(blocked | public);
-                possible |= free;
-                // Sum positive weights directly. Subtracting blockers from
-                // the total could erase rare cards in skewed distributions.
-                if w > 0. {
-                    while free != 0 {
-                        weights[free.trailing_zeros() as usize] += w;
-                        free &= free - 1;
-                    }
-                }
-            } else if w > 0. {
-                let payout = game.payout(node, board, i).unwrap();
-                for p in 0..3 {
-                    net[p] += w * payout[p];
-                }
-            }
-        }
-        check(cancel)?;
+        let totals = game
+            .table
+            .totals((!pending).then_some(b.first), visible, &reach, cancel)?;
+        let Totals {
+            prior,
+            mass,
+            possible,
+            weights,
+            net,
+        } = totals;
         let reach = (prior > 0.).then(|| (mass / prior).min(1.));
         if pending {
             let denom = mass * (52 - board.len() - 6) as f64;
@@ -150,5 +124,73 @@ impl Profile {
                 net: (mass > 0.).then(|| net.map(|v| v / mass)),
             }))
         }
+    }
+}
+
+pub(super) struct Totals {
+    pub(super) prior: f64,
+    pub(super) mass: f64,
+    pub(super) possible: u64,
+    pub(super) weights: [f64; 52],
+    pub(super) net: [f64; 3],
+}
+impl super::game::Dense {
+    pub(super) fn totals(
+        &self,
+        terminal: Option<usize>,
+        visible: super::Board,
+        reach: &[Vec<f64>; 3],
+        cancel: &AtomicBool,
+    ) -> Result<Totals, String> {
+        let board = visible.cards();
+        let ranges = self.ranks.cards().hands();
+        let public = board.iter().fold(0u64, |mask, &v| mask | (1 << v));
+        let mut prior = 0.;
+        let mut mass = 0.;
+        let mut possible = 0u64;
+        let mut weights = [0.; 52];
+        let mut net = [0.; 3];
+        for (i, t) in self.ranks.deals().iter().enumerate() {
+            if i % 4096 == 0 {
+                check(cancel)?;
+            }
+            let blocked = self.masks[i];
+            if blocked & public != 0 {
+                continue;
+            }
+            let ids = t.map(usize::from);
+            let w = reach[0][ids[0]] * reach[1][ids[1]] * reach[2][ids[2]];
+            prior += (0..3)
+                .map(|p| f64::from(ranges[p][ids[p]].weight))
+                .product::<f64>();
+            mass += w;
+            if let Some(id) = terminal {
+                if w > 0. {
+                    let payout = self.payout(id, visible, i).unwrap();
+                    for p in 0..3 {
+                        net[p] += w * payout[p];
+                    }
+                }
+            } else {
+                let mut free = ((1u64 << 52) - 1) & !(blocked | public);
+                possible |= free;
+                // Sum positive weights directly. Subtracting blockers from
+                // the total could erase rare cards in skewed distributions.
+                if w > 0. {
+                    while free != 0 {
+                        weights[free.trailing_zeros() as usize] += w;
+                        free &= free - 1;
+                    }
+                }
+            }
+        }
+        check(cancel)?;
+        Ok(Totals {
+            prior,
+            mass,
+            possible,
+            weights,
+            net,
+        })
     }
 }

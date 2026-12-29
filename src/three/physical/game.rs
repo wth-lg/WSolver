@@ -18,6 +18,11 @@ pub struct GameCost {
 pub struct Game {
     pub(super) retained_bytes: usize,
     pub(super) map: Map,
+    pub(super) table: Dense,
+}
+
+/// Precomputed orders, blockers and runouts for each legal private deal.
+pub struct Dense {
     pub(super) ranks: Orders,
     pub(super) masks: Vec<u64>,
     pub(super) ends: Vec<End>,
@@ -126,10 +131,12 @@ impl Layout {
         Ok(Game {
             retained_bytes: cost.retained_bytes,
             map,
-            ranks,
-            masks,
-            ends,
-            early,
+            table: Dense {
+                ranks,
+                masks,
+                ends,
+                early,
+            },
         })
     }
 }
@@ -175,7 +182,11 @@ fn run_out(
 
 impl Game {
     pub fn cards(&self) -> &Cards {
-        self.ranks.cards()
+        self.table.ranks.cards()
+    }
+    /// Total weight of all legal private deals on the starting board.
+    pub fn mass(&self) -> f64 {
+        self.table.ranks.mass()
     }
     pub fn tree(&self) -> &Tree {
         &self.map.tree
@@ -187,7 +198,7 @@ impl Game {
         self.map.stacks
     }
     pub fn orders(&self) -> &Orders {
-        &self.ranks
+        &self.table.ranks
     }
 
     pub fn columns(&self, node: usize, board: &[super::Card]) -> Option<Columns> {
@@ -203,13 +214,24 @@ impl Game {
             return None;
         }
         let public = self.cards().lookup(board)?;
+        self.table.payout(b.first, public, deal)
+    }
+}
+
+impl Dense {
+    pub(super) fn payout(
+        &self,
+        terminal: usize,
+        public: super::Board,
+        deal: usize,
+    ) -> Option<[f64; 3]> {
         let mask = *self.masks.get(deal)?;
-        if board.iter().any(|&c| mask & (1 << c) != 0) {
+        if public.cards().iter().any(|&c| mask & (1 << c) != 0) {
             return None;
         }
-        let end = &self.ends[b.first];
+        let end = &self.ends[terminal];
         if let Some(start) = end.runout {
-            return Some(self.early[start + public.index() * self.cards().triples + deal]);
+            return Some(self.early[start + public.index() * self.ranks.cards.triples + deal]);
         }
         let order = public
             .showdown()
