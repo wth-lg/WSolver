@@ -76,6 +76,7 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
         }
         if !active && resp.clicked() && !repeating(ui) {
             state.active = i;
+            state.copied_until = 0.;
             ui.ctx().request_discard("Compare another decision");
             return;
         }
@@ -152,7 +153,7 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
     let info = state.filters.label();
     state.filters.control(ui, area(754., 207., 136., 34.));
     label(ui, at(0., 224.), &info, 16., TEXT);
-    readout(ui, area(0., 204., 745., 40.), "cash filter", || {
+    readout(ui, area(0., 204., 596., 40.), "cash filter", || {
         info.clone()
     });
     if report.rows.is_empty() {
@@ -184,6 +185,7 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
                 .header(ui, area(x - 90., 246., 106., 30.), column, title, col);
         }
         state.order.sort(&mut report.rows);
+        state.copy(ui, area(608., 207., 134., 34.), &report);
         for (i, row) in report.rows.iter().enumerate() {
             let y = 279. + 61. * i as f32;
             let tile = area(0., y, 890., 55.);

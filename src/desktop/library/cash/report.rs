@@ -1,5 +1,6 @@
 //! One row per verified physical flop. The table uses original deal order for display.
 mod board;
+mod export;
 mod filter;
 mod order;
 mod view;
@@ -23,6 +24,7 @@ pub(super) struct Comparison {
     family: Option<Family>,
     pot: f32,
     paths: [usize; 4],
+    copied_until: f64,
     active: usize,
     focus: bool,
 }
@@ -119,6 +121,7 @@ fn build(
         family,
         pot,
         paths,
+        copied_until: 0.,
         active: 0,
         focus: true,
     }))
