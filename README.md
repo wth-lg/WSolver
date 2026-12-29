@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.60.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.59 or earlier,
+This guide covers **0.61.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.60 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -31,6 +31,13 @@ return to the predictions, then **Summary** again to compare seats.
 Choose **Explore hand → Range map → QJs**. Open Q♥ J♥ to see this exact hand.
 Choose **Back to map → Back to play → Bet 3 bb → Range map** to see
 what changes for the next player.
+
+**Does the same pair still bet when you change its range?** Choose
+**All hands → Edit setup** and open **Paint range** for Seat 1.
+[Paint top pairs and straights](docs/three-way.md#paint-a-range-and-solve-again)
+with three players at the table. Solve again and compare Q♥ J♥.
+To try a different board, choose **Pick cards**. Point at a card to
+preview how many hands it would leave each player.
 
 **Would you bet a set against two players?** In a fresh **Three-way study**,
 leave **Flop** selected. Choose **Solve study → Explore hand → Check →
@@ -381,7 +388,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.60.0, build 64).
+The script builds and verifies `target/WSolver.app` (0.61.0, build 65).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
