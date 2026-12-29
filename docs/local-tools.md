@@ -41,7 +41,7 @@ green clubs. Each launch starts in Classic.
 [Open Hand History](#grade-an-open-hand-history) · [Combine histories](#combine-hand-histories) ·
 [Review ranges](#reuse-review-ranges) ·
 [Blocker demo](#compare-two-rivers) · [Simplify sizes](#simplify-sizes) · [KO example](#call-with-ace-king) ·
-[Try Omaha](#try-omaha) · [Save Practice history](#save-practice-history)
+[Try Omaha](#try-omaha) · [Omaha setups](#save-an-omaha-setup) · [Save Practice history](#save-practice-history)
 
 ## Take the lesson by keyboard
 
@@ -2372,8 +2372,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.38 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.39 elsewhere and use the original app to
+resume 0.39 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.40 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2762,6 +2762,65 @@ This preset allows one raise on the turn and none on the river.
 Choose **Bet 100 → Raise to 400**. Calling adds 300 chips, making a
 900-chip pot with 50 behind per player. Our run ended at 160 rounds
 with a **1.1423%** gap, above the 0.1% goal. Treat the mix as provisional.
+
+### Save an Omaha setup
+
+Press **Command K**, type `Omaha setups` and press **Return** to open
+your local library. You can also choose **My setups** in **Explore
+streets → Edit game** or **From blinds**.
+The shortcut skips the first sample solve. If a solve is running, wait
+for the result or choose **Back to solve** to leave the library closed.
+
+1. From the library, choose **Back to editor → Wide river**. Check the
+   30-chip pot, 70 and 46 behind, and eight hands against six. Choose
+   **Training method → DCFR+ → Alternating → Apply**.
+2. Choose **My setups**. Name the game `Short stack`, press **Tab** and
+   add the tag `Cash`. Choose **Save setup**. This saves the settings
+   without running a solve. Use a new name to keep another version.
+3. After restarting, press **Command K**, type `Omaha setups` and press
+   **Return**. Type `cash river Ah` in the search field below the save
+   form. Search combines words from the name, tag and starting
+   street with exact board cards in any order. Use `Ah` for the ace of
+   hearts. Pasted suit symbols change to letters. **Clear** brings back
+   every game. **Previous** and **Next** move three rows at a time.
+4. Choose **Open** beside your game. The river bets should be 50% and
+   40% of the pot, with a 75% raise after calling. **Open setup**
+   replaces unsaved edits. Review the weighted hands, then choose
+   **Solve game**. On our Mac this example reached a 0.0778% pot gap
+   in 128 rounds with the default 0.1% goal.
+5. Note the bet frequency under **This hand** and **Range**. In **Edit
+   game**, change only the river **OOP bet** to `100`. This is the
+   percentage of the pot for the first player to act. Save this copy
+   under another name, return to the editor and solve again. Compare the
+   same hand and check the gap before interpreting a difference.
+
+In our run, the bet changed from 15 to 30 chips. The first hand bet
+over 99.99% of the time at either size. The **Range** bet less often,
+from **19.59%** to **14.84%**. The second gap was **0.0506%** of the
+pot. The two games have different betting options, so the smaller gap
+alone does not tell you which size makes more money.
+
+The preview counts entered hands. Card removal leaves 33 legal pairs
+out of 48 in this example. The editor keeps the last result until a
+fresh solve finishes. **Cancel** returns to it. The library stores
+heads-up four-card **cash** setups, including the two blind lines,
+weights, sizing, worker count, work limit and training choices. It omits
+results and solver progress. From a prize result, Find offers a cash
+example in chips and keeps the prize result available.
+
+WSolver saves up to **32 setups in plain text** on this Mac
+in `~/Library/Application Support/WSolver/Omaha setups/setups.json`.
+Use **Manage** to rename a game or change its tag. **Remove…** asks
+before deleting one saved copy permanently. If another app instance
+changes the library, **Reload** before trying again.
+
+To move one setup, choose **Open → Copy setup**. The clipboard includes
+the name, tag, both ranges and settings. Other apps and synced devices
+may see them. In the other profile choose **Paste setup**, press
+**Command V** and choose **Check setup**. WSolver accepts a single
+validated setup up to 32 KiB. Check the preview and choose an unused
+name, then **Add setup**. This adds a copy to the library and leaves
+the game in your editor untouched.
 
 ### Compare Omaha river calls
 
