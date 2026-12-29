@@ -18,6 +18,7 @@ pub(super) enum Destination {
     Draft(Box<Setup>),
     Saved,
     Practice,
+    Five,
     Lesson(Topic),
     Omaha,
 }
@@ -100,7 +101,7 @@ impl Home {
             Menu::New(_) => (NEW, 418., "River"),
             Menu::Drills => (
                 DRILLS,
-                525.,
+                563.,
                 if playable(state) {
                     "Practice a decision"
                 } else {
@@ -153,12 +154,17 @@ impl Home {
 fn choices(
     ui: &Ui,
     r: Rect,
+    ready: bool,
     items: impl IntoIterator<Item = (&'static str, &'static str, Destination)>,
 ) -> Option<Destination> {
     for (i, (name, hint, dest)) in items.into_iter().enumerate() {
-        let row = rect(r.left(), r.top() + i as f32 * 70., r.width(), 64.);
+        let row = rect(r.left(), r.top() + i as f32 * 66., r.width(), 60.);
         ui.painter().rect_filled(row, 11, WELL);
-        if link(ui, row, name, hint).clicked() {
+        if !ready && matches!(dest, Destination::Practice | Destination::Five) {
+            heading(ui, row.min + vec2(19., 18.), name, 18., MUTED);
+            label(ui, row.min + vec2(19., 42.), hint, 14., MUTED);
+            readout(ui, row, name, || format!("{name}. {hint}"));
+        } else if link(ui, row, name, hint).clicked() {
             return Some(dest);
         }
     }
@@ -166,38 +172,46 @@ fn choices(
 }
 
 fn drills(ui: &Ui, r: Rect, state: &State, opened: bool) -> Option<Destination> {
-    let current = if matches!(state, State::Ready(s) if !on_target(s)) {
+    let provisional = matches!(state, State::Ready(s) if !on_target(s));
+    let current = if provisional {
         "This solve missed its target. Practice without a grade."
     } else if opened {
         "Draw a fresh hand at the current Study decision."
     } else {
         "Draw a fresh hand from the river example."
     };
-    let practice =
-        playable(state).then_some(("Practice a decision", current, Destination::Practice));
-    // Reserve this row while a solve finishes so the other targets stay put.
-    let r = if practice.is_none() {
-        let hint = if matches!(state, State::Running { .. }) {
-            "Wait for Study to finish or try a lesson below."
-        } else {
-            "Choose a solved decision with playable hands in Study."
-        };
-        heading(
-            ui,
-            r.min + vec2(19., 21.),
-            "Practice a decision",
-            18.,
-            MUTED,
-        );
-        label(ui, r.min + vec2(19., 44.), hint, 14., MUTED);
-        r.with_min_y(r.top() + 70.)
+    let enabled = playable(state);
+    let quick = if provisional {
+        "This solve missed its target. Try five ungraded hands."
+    } else if opened {
+        "Mix decisions from this street in Study, then review your moves."
     } else {
-        r
+        "Try the river example, then see which hands to practise again."
+    };
+    let wait = if matches!(state, State::Running { .. }) {
+        "Wait for Study to finish or try a lesson below."
+    } else {
+        "Choose a solved decision with playable hands in Study."
     };
     choices(
         ui,
         r,
-        practice.into_iter().chain([
+        enabled,
+        [
+            (
+                "Practice a decision",
+                if enabled { current } else { wait },
+                Destination::Practice,
+            ),
+            (
+                "Five quick hands",
+                if enabled {
+                    quick
+                } else {
+                    "Open a solved spot to start a five-question set."
+                },
+                Destination::Five,
+            ),
             (
                 "Saved solution drills",
                 "In Saved solutions, choose Drill here for five questions.",
@@ -223,7 +237,7 @@ fn drills(ui: &Ui, r: Rect, state: &State, opened: bool) -> Option<Destination> 
                 "Pick the best hand using exactly two of your four cards.",
                 Destination::Omaha,
             ),
-        ]),
+        ],
     )
 }
 

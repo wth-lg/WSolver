@@ -235,26 +235,26 @@ impl Practice {
             .is_some_and(drill::Drill::is_result_retry);
         if let Some(set) = &self.drill {
             let mut start = r.left();
-            if let Some(title) = title {
-                if ui.max_rect().width() < 1150. {
-                    let room = control.left() - start - 356.;
-                    let area = rect(start, reset.top(), room, 32.);
-                    let text = format!("Saved drill  ·  {title}");
-                    crate::desktop::saved::row_label(
-                        ui,
-                        area,
-                        RichText::new(text).font(bold(16.)).color(MINT),
-                    );
-                    start += room + 16.;
-                }
-                let (number, size) = set.position();
-                readout(
+            if let Some(title) = title
+                && ui.max_rect().width() < 1150.
+            {
+                let room = control.left() - start - 356.;
+                let area = rect(start, reset.top(), room, 32.);
+                let text = format!("Saved drill  ·  {title}");
+                crate::desktop::saved::row_label(
                     ui,
-                    rect(start, r.top(), 150., 32.),
-                    "saved progress",
-                    || format!("Question {number} of {size}"),
+                    area,
+                    RichText::new(text).font(bold(16.)).color(MINT),
                 );
+                start += room + 16.;
             }
+            let (number, size) = set.position();
+            readout(
+                ui,
+                rect(start, r.top(), 150., 32.),
+                "drill progress",
+                || format!("Question {number} of {size}"),
+            );
             set.progress(ui, pos2(start, y));
             if returning {
                 if deal.answer.is_none()

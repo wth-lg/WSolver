@@ -142,6 +142,18 @@ impl Workspace {
             }
             return;
         };
+        let quick = if self.page == Page::Practice {
+            (false, "Return to Home or Study to start a new set.")
+        } else if !playable(state) {
+            (false, NEED_STUDY)
+        } else if matches!(state, State::Ready(s) if !home::on_target(s)) {
+            (true, "Study missed its target. Try five ungraded hands.")
+        } else {
+            (
+                true,
+                "Mix decisions from this street in Study, then review your moves.",
+            )
+        };
         let what_if = match state {
             _ if self.page == Page::Practice => {
                 Some((false, "Return to Study and select a hand first."))
@@ -169,7 +181,14 @@ impl Workspace {
             .frame(Frame::new().fill(PANEL).inner_margin(22).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(160))
             .show(ctx, |ui| {
-                find.show(ui, playable(state), what_if, self.tools.as_ref(), cash)
+                find.show(
+                    ui,
+                    playable(state),
+                    quick,
+                    what_if,
+                    self.tools.as_ref(),
+                    cash,
+                )
             });
         let close = modal.should_close();
         // Practice and Table read raw keys. The modal owns input through the closing frame.
@@ -189,6 +208,11 @@ impl Workspace {
                 self.find_opener = None;
                 self.visit(target.page(), state);
                 match target {
+                    Destination::Five => {
+                        if let State::Ready(session) = state {
+                            session.five_hands(ui);
+                        }
+                    }
                     Destination::WhatIf => {
                         if let State::Ready(session) = state {
                             session.open_experiment();
@@ -244,6 +268,7 @@ impl Find {
         &mut self,
         ui: &mut Ui,
         can_practice: bool,
+        quick: (bool, &str),
         what_if: Option<(bool, &str)>,
         tools: Option<&tools::Tools>,
         cash: Option<&str>,
@@ -365,6 +390,7 @@ impl Find {
             for index in range {
                 let item = self.matches[index];
                 let (enabled, hint) = match item.destination {
+                    Destination::Five => quick,
                     Destination::WhatIf => what_if.unwrap_or((true, item.hint)),
                     Destination::OmahaGroups => (
                         true,

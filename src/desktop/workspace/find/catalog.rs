@@ -7,6 +7,7 @@ pub(super) enum Destination {
     Tab(Page),
     Lesson(Topic),
     Personal,
+    Five,
     WhatIf,
     Flops,
     Saved,
@@ -26,7 +27,7 @@ impl Destination {
         match self {
             Self::Tab(page) => page,
             Self::Lesson(_) => Page::Home,
-            Self::Personal => Page::Practice,
+            Self::Personal | Self::Five => Page::Practice,
             Self::WhatIf => Page::Study,
             Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
@@ -83,6 +84,12 @@ pub(super) const TASKS: &[Task] = &[
         "Practice",
         "Try a decision from Study or choose Play hand.",
         "trainer train training quiz drills play hand retry history",
+    ),
+    task(
+        Destination::Five,
+        "Five quick hands",
+        "Mix decisions from this street in Study, then review your moves.",
+        "practice drill drills 5 hands questions retry misses trainer score ev loss recap",
     ),
     task(
         Destination::Personal,

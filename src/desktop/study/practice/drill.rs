@@ -93,6 +93,14 @@ pub(super) struct Drill {
 }
 
 impl Session {
+    pub(in crate::desktop) fn five_hands(&mut self, ui: &Ui) {
+        if let Some((drill, deal)) = Drill::start(Focus::default(), &self.study, self.node) {
+            self.practice.drill = Some(drill);
+            self.practice.deal = Some(deal);
+            self.practice.focus_question(ui);
+        }
+    }
+
     pub(in crate::desktop) fn saved_drill(study: Study) -> Result<Self, String> {
         let focus = Focus {
             current: true,
