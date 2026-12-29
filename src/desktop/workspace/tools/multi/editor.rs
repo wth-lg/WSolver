@@ -1,6 +1,7 @@
 mod bets;
 mod board;
 mod limits;
+mod locks;
 mod paint;
 mod preview;
 mod text;
@@ -25,6 +26,7 @@ use preview::Preview;
 pub(super) struct Editor {
     draft: Study,
     page: Page,
+    locks: Option<locks::Review>,
     picker: Option<board::Picker>,
     sheet: Option<text::Sheet>,
     paint: Option<Box<paint::Draft>>,
@@ -50,6 +52,7 @@ impl Editor {
         Self {
             draft: study.clone(),
             page: Page::Table,
+            locks: None,
             paint: None,
             sheet: None,
             picker: None,
@@ -75,6 +78,23 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> Option<Finish> {
+        if let Some(list) = &mut self.locks {
+            if let Some(apply) = list.show(ui, body, gap, &self.draft.locks) {
+                if apply {
+                    list.apply(&mut self.draft.locks);
+                    self.clear();
+                }
+                self.locks = None;
+                let name = if self.draft.locks.is_empty() {
+                    "Check setup"
+                } else {
+                    "review locks"
+                };
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(name)));
+                ui.ctx().request_discard("Return to setup");
+            }
+            return None;
+        }
         if let Some(picker) = &mut self.picker {
             if let Some(done) = picker.show(ui, body, gap) {
                 self.picker = None;
@@ -177,9 +197,19 @@ impl Editor {
         if !self.draft.locks.is_empty() {
             let n = self.draft.locks.len();
             let title = format!("{} {}", n, if n == 1 { "lock" } else { "locks" });
-            let badge = rect(r.right() - 90., r.top(), 90., 30.);
-            right(ui, badge.right_center(), &title, 15., GOLD);
-            readout(ui, badge, "active locks", || title.clone());
+            let badge = rect(r.right() - 118., r.top(), 118., 32.);
+            let open = keyed_button(
+                ui,
+                badge,
+                &format!("View {title}"),
+                Some(GOLD),
+                "review locks",
+            );
+            open.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Review {title}")));
+            if open.clicked() {
+                self.locks = Some(locks::Review::new(n));
+                ui.ctx().request_discard("Review strategy locks");
+            }
         }
         preview::board(
             ui,
@@ -201,7 +231,16 @@ impl Editor {
         } else {
             "Check your setup to see how many deals are possible and how much memory the solver needs. This step leaves your current study unchanged."
         };
-        let note = self.error.as_deref().unwrap_or(help);
+        let note = match self.error.as_deref() {
+            Some(e) if !self.draft.locks.is_empty() && e.contains("line and board") => {
+                "This lock belongs to another line and board. Restore the board or use the gold button above to review the lock."
+            }
+            Some(e) if !self.draft.locks.is_empty() && e.contains("legal actions or prices") => {
+                "The bet sizes changed. Restore those sizes or open the locks above and remove the affected one."
+            }
+            Some(e) => e,
+            None => help,
+        };
         paragraph(
             ui,
             tip,
