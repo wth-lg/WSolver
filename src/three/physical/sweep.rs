@@ -131,7 +131,7 @@ impl<'a> Sweep<'a> {
                     .zip(&work.result[offset + self.base[s]..])
                     .map(|(&p, &v)| p * v)
                     .sum::<f64>()
-                    / self.game.orders().mass()
+                    / self.game.mass()
             };
             Values {
                 policy: dot(0),
@@ -191,13 +191,9 @@ impl<'a> Sweep<'a> {
             let (v, best) = out.split_at_mut(self.total);
             let (one, rest) = v.split_at_mut(self.hands[0]);
             let (two, three) = rest.split_at_mut(self.hands[1]);
-            self.game.leaf(
-                &self.game.ends[b.first],
-                board,
-                reach,
-                [one, two, three],
-                self.cancel,
-            )?;
+            self.game
+                .table
+                .leaf(b.first, board, reach, [one, two, three], self.cancel)?;
             if !P::LEARN {
                 best.copy_from_slice(v);
             }

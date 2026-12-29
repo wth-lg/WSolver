@@ -1,4 +1,4 @@
-use super::{Board, Card, Game, check, game::End};
+use super::{Board, Card, Game, check, game::Dense};
 use std::sync::atomic::AtomicBool;
 
 impl Game {
@@ -34,17 +34,19 @@ impl Game {
                 return Err("use one finite reach in 0–1 and one output per starting hand".into());
             }
         }
-        self.leaf(&self.ends[block.first], board, reach, out, cancel)
+        self.table.leaf(block.first, board, reach, out, cancel)
     }
-
+}
+impl Dense {
     pub(super) fn leaf(
         &self,
-        end: &End,
+        terminal: usize,
         board: Board,
         reach: [&[f64]; 3],
         out: [&mut [f64]; 3],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
+        let end = &self.ends[terminal];
         let deals = self.ranks.deals();
         if let Some(row) = board.showdown() {
             let codes = self.ranks.row(row);

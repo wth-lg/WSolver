@@ -157,29 +157,12 @@ impl Profile {
             .ok_or("choose a decision and its exact public cards")?;
         let seat = cols.seat;
         let reach = self.reaches(node, board);
-        let mask = board.iter().fold(0u64, |m, &c| m | (1 << c));
-        let mut possible = vec![false; cols.hands];
-        let mut opposing = vec![0.; cols.hands];
-        let mut board_mass = 0.;
         let ranges = &g.cards().hands;
-        let x = (seat + 1) % 3;
-        let y = (seat + 2) % 3;
-        for (i, t) in g.ranks.deals.iter().enumerate() {
-            if i % 4096 == 0 {
-                check(cancel)?;
-            }
-            if g.masks[i] & mask != 0 {
-                continue;
-            }
-            let ids = t.map(usize::from);
-            let h = ids[seat];
-            possible[h] = true;
-            opposing[h] += reach[x][ids[x]] * reach[y][ids[y]];
-            board_mass += [0, 1, 2]
-                .iter()
-                .map(|&s| f64::from(ranges[s][ids[s]].weight))
-                .product::<f64>();
-        }
+        let Support {
+            possible,
+            opposing,
+            board_mass,
+        } = g.table.support(seat, board, &reach, cancel)?;
         let mass = opposing
             .iter()
             .zip(&reach[seat])
@@ -210,12 +193,55 @@ impl Profile {
         }
         Ok(Decision {
             seat,
-            board_chance: board_mass
-                / g.orders().mass()
-                / g.cards().paths_per_deal(board.len()) as f64,
+            board_chance: board_mass / g.mass() / g.cards().paths_per_deal(board.len()) as f64,
             reach: (board_mass > 0.).then(|| (mass / board_mass).min(1.)),
             rates: (mass > 0.).then_some(rates),
             hands,
+        })
+    }
+}
+
+pub(super) struct Support {
+    pub(super) possible: Vec<bool>,
+    pub(super) opposing: Vec<f64>,
+    pub(super) board_mass: f64,
+}
+
+impl super::game::Dense {
+    pub(super) fn support(
+        &self,
+        seat: usize,
+        board: &[Card],
+        reach: &[Vec<f64>; 3],
+        cancel: &AtomicBool,
+    ) -> Result<Support, String> {
+        let mask = board.iter().fold(0u64, |m, &c| m | (1 << c));
+        let mut possible = vec![false; reach[seat].len()];
+        let mut opposing = vec![0.; reach[seat].len()];
+        let mut board_mass = 0.;
+        let ranges = &self.ranks.cards.hands;
+        let x = (seat + 1) % 3;
+        let y = (seat + 2) % 3;
+        for (i, t) in self.ranks.deals.iter().enumerate() {
+            if i % 4096 == 0 {
+                check(cancel)?;
+            }
+            if self.masks[i] & mask != 0 {
+                continue;
+            }
+            let ids = t.map(usize::from);
+            let h = ids[seat];
+            possible[h] = true;
+            opposing[h] += reach[x][ids[x]] * reach[y][ids[y]];
+            board_mass += [0, 1, 2]
+                .iter()
+                .map(|&s| f64::from(ranges[s][ids[s]].weight))
+                .product::<f64>();
+        }
+        Ok(Support {
+            possible,
+            opposing,
+            board_mass,
         })
     }
 }
