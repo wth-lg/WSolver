@@ -60,7 +60,11 @@ impl Selection {
             count,
             skipped,
             rates,
-            mass,
+            mass: if count == d.hands.len() && mass > 0. {
+                1.
+            } else {
+                mass
+            },
         }
     }
 

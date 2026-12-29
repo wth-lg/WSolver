@@ -27,11 +27,12 @@ impl Query {
     fn measure(&self, d: &Decision) -> Point {
         let mut weights = vec![0.; d.hands.first().map_or(0, |h| h.policy.len())];
         let mut share = 0.;
+        let mut full = true;
         for h in &d.hands {
             let i = combo_index(h.cards[0], h.cards[1]);
-            if self.select[i / 64] & (1 << (i % 64)) != 0
-                && let Some(w) = h.share
-            {
+            if self.select[i / 64] & (1 << (i % 64)) == 0 {
+                full = false;
+            } else if let Some(w) = h.share {
                 share += w;
                 for (p, &freq) in weights.iter_mut().zip(&h.policy) {
                     *p += w * freq;
@@ -46,7 +47,7 @@ impl Query {
         });
         Point {
             line: d.reach,
-            share,
+            share: if full && share > 0. { 1. } else { share },
             rates,
         }
     }
