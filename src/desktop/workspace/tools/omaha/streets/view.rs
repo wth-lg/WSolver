@@ -115,6 +115,10 @@ fn action_header(r: Rect) -> (f32, f32, f32) {
 }
 
 impl View {
+    pub fn location(&self) -> (&[Step], usize) {
+        (&self.line, self.selected)
+    }
+
     pub fn in_drill(&self) -> bool {
         self.drill.is_some()
     }
@@ -829,7 +833,7 @@ fn draw(ui: &Ui, r: Rect, visible: usize, choices: &[(Card, f64)]) -> Option<Ste
     None
 }
 
-fn signed(n: f64) -> String {
+pub(super) fn signed(n: f64) -> String {
     let amount = decimal(n, 5);
     if n > 0. { format!("+{amount}") } else { amount }
 }

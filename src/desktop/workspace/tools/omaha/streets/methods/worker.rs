@@ -1,4 +1,5 @@
 use super::super::{Spot, training::RULES};
+use super::hand::{Key, Profile};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -14,6 +15,7 @@ pub(super) struct Row {
     pub gap: f64,
     pub gains: [f64; 2],
     pub elapsed: Duration,
+    pub profile: Option<Profile>,
 }
 
 // Keep the deal plan and ledger cache warm. Each run starts from scratch
@@ -21,12 +23,19 @@ pub(super) struct Row {
 pub(super) fn run(
     spot: Spot,
     prizes: bool,
+    key: Option<Key>,
     tx: Sender<Row>,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let betting = spot.checked_betting()?;
     let deals = spot.plan(cancel)?;
     let game = Prepared::new(&betting, &deals, spot.limits(), cancel)?.ok_or("Stopped")?;
+    let watched = key
+        .as_ref()
+        .and_then(|k| game.lookup(k.node, k.hand, &k.board));
+    if key.is_some() && watched.is_none() {
+        return Err("The selected hand could not be located in this game.".to_owned());
+    }
     let table = prizes.then(Spot::ledger).transpose()?;
     let prices = match &table {
         Some(table) => Some(
@@ -51,6 +60,14 @@ pub(super) fn run(
                 stop: s.stopped,
                 rounds: s.iterations,
                 gap: s.mean_gain,
+                profile: watched.as_ref().and_then(|row| {
+                    let h = s.report.row(row.index)?;
+                    Some(Profile::new(
+                        &s.strategy[row.cells.clone()],
+                        h.reach() > 0.,
+                        h.action_change,
+                    ))
+                }),
                 gains: s.report.seats.each_ref().map(|v| v.gain),
                 elapsed: s.elapsed,
             }
@@ -66,6 +83,14 @@ pub(super) fn run(
                 stop: s.stopped,
                 rounds: s.iterations,
                 gap: s.report.gap_pct,
+                profile: watched.as_ref().and_then(|row| {
+                    let h = s.report.row(row.index)?;
+                    Some(Profile::new(
+                        &s.strategy[row.cells.clone()],
+                        h.reach() > 0.,
+                        h.action_ev,
+                    ))
+                }),
                 gains: s.report.seats.each_ref().map(|v| v.gain),
                 elapsed: s.elapsed,
             }

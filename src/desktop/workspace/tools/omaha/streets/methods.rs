@@ -1,4 +1,6 @@
+mod hand;
 mod worker;
+pub(super) use hand::Decision;
 
 use super::{
     Job, PRIZE_TARGET, Spot, Stop, announce, decimal,
@@ -24,6 +26,7 @@ pub(super) enum Action {
 
 pub(super) struct Sheet {
     training: Training,
+    hand: Option<Decision>,
     prizes: bool,
     job: Option<Job<()>>,
     rx: Receiver<Row>,
@@ -55,11 +58,12 @@ impl Row {
 }
 
 impl Sheet {
-    pub fn new(ctx: &Context, spot: Spot, prizes: bool) -> Self {
+    pub fn new(ctx: &Context, spot: Spot, prizes: bool, hand: Option<Decision>) -> Self {
+        let key = hand.as_ref().map(|h| h.key.clone());
         let training = spot.training;
         let (tx, rx) = mpsc::channel();
         let job = Job::spawn(ctx.clone(), move |cancel| {
-            worker::run(spot, prizes, tx, cancel)
+            worker::run(spot, prizes, key, tx, cancel)
         });
         let (job, error) = match job {
             Ok(job) => (Some(job), None),
@@ -67,6 +71,7 @@ impl Sheet {
         };
         Self {
             training,
+            hand,
             prizes,
             job,
             rx,
@@ -216,7 +221,12 @@ impl Sheet {
         }
         if i != pos() {
             self.training.method = RULES[i];
-            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("Omaha rule", i))));
+            ui.memory_mut(|m| {
+                // The arrow already moved the selected row. Suppress egui's
+                // second move when it resolves positional focus this frame.
+                m.move_focus(FocusDirection::None);
+                m.request_focus(ui.make_persistent_id(("Omaha rule", i)));
+            });
         }
         let left = body.with_max_x(body.left() + body.width() * 0.56);
         let right_side = body.with_min_x(left.right() + gap);
@@ -230,7 +240,7 @@ impl Sheet {
         heading(ui, at(13.), name, 23., MINT);
         paragraph(
             ui,
-            r.with_min_y(at(41.).y).with_max_y(at(110.).y),
+            r.with_min_y(at(48.).y).with_max_y(at(110.).y),
             help,
             TEXT,
         );
@@ -248,32 +258,47 @@ impl Sheet {
                 .map(|v| decimal(v, if self.prizes { 8 } else { 6 }));
             let gains = format!("OOP   {a}      ·      IP   {b}");
             let title = format!("Possible gains in {unit}");
-            heading(ui, at(138.), &title, 16., TEXT);
-            label(ui, at(168.), &gains, 15., BLUE);
+            right(ui, pos2(r.right(), at(8.).y), &title, 13., MUTED);
+            right(ui, pos2(r.right(), at(29.).y), &gains, 14., BLUE);
             let info = "Each player could gain this much by switching to their best response while the other strategy stays fixed. Smaller gains mean a closer solution.";
-            paragraph(
-                ui,
-                r.with_min_y(at(192.).y).with_max_y(at(282.).y),
-                info,
-                MUTED,
-            );
-            readout(
-                ui,
-                r.with_min_y(at(118.).y).with_max_y(at(282.).y),
-                "Possible gains",
-                || format!("{title}. {gains}. {info}"),
-            );
+            let area = r.with_max_y(at(40.).y);
+            readout(ui, area, "Possible gains", || {
+                format!("{title}. {gains}. {info}")
+            });
+            ui.interact(
+                area,
+                ui.make_persistent_id("Omaha gain tip"),
+                Sense::hover(),
+            )
+            .on_hover_text(info);
+            let hand_area = r.with_min_y(at(112.).y).with_max_y(r.bottom() - 122.);
+            if let (Some(hand), Some(current)) = (&self.hand, &row.profile) {
+                hand.show(ui, hand_area, name, spot.training, current);
+            } else {
+                paragraph(ui, hand_area, info, TEXT);
+                let msg = "Compare from a betting decision to see action frequencies and values for your selected hand.";
+                let area = hand_area.with_min_y(at(214.).y);
+                paragraph(ui, area, msg, MUTED);
+                readout(ui, area, "Compare from decision", || msg.to_owned());
+            }
         }
+        let close = self
+            .hand
+            .as_ref()
+            .zip(row.and_then(|row| row.profile.as_ref()))
+            .is_some_and(|(hand, other)| hand.close_mix(other, spot.game.pot));
         let note = if let Some(error) = &self.error {
             error.as_str()
         } else if self.job.is_some() {
             "Each method starts with the same game. Pick a row to inspect it as the others finish."
         } else if row.is_some_and(|r| matches!(r.stop, Stop::Iterations | Stop::Deadline)) {
             "Provisional result. This run missed the goal. Choose Use method to try again with the same limits."
+        } else if close {
+            "Both actions are within 0.001% of the pot in each run. When the values are this close, the mix can shift with little change in return."
         } else {
             "Time includes training and accuracy checks. It can vary. Choose Use method to solve again and reopen your hand."
         };
-        let area = r.with_min_y(r.bottom() - 149.).with_max_y(r.bottom() - 54.);
+        let area = r.with_min_y(r.bottom() - 111.).with_max_y(r.bottom() - 54.);
         paragraph(
             ui,
             area,
