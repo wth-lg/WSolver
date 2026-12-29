@@ -8,6 +8,8 @@
 //! nonnegative, already masked reaches and finite inputs with intermediates
 //! representable in f32. No data-dependent pruning or normalization by range size.
 
+pub mod wop;
+
 /// Full-width updates for round `t = 1..=T`. The compact trainer visits OOP
 /// first, then IP against the updated OOP strategy. Each seat averages the
 /// policy it played on its pass, weighted by its own reach. Regret matching
