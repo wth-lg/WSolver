@@ -1,6 +1,6 @@
 use super::*;
 
-fn put(ui: &Ui, r: Rect, t: &str, size: f32, c: Color32) {
+pub(super) fn put(ui: &Ui, r: Rect, t: &str, size: f32, c: Color32) {
     ui.painter().text(
         r.left_center(),
         Align2::LEFT_CENTER,
@@ -86,10 +86,11 @@ impl Pair {
         };
         let [m, a] = &self.labels;
         let title = format!("{m} stays at {} overall", percent(rule.achieved));
+        let rate = format!("{m}  ·  {}", percent(rule.achieved));
         put(
             ui,
-            rect(x + 185., y + 6., w - 602., 34.),
-            &title,
+            rect(x + 170., y + 6., w - 766., 34.),
+            &rate,
             17. * s,
             MINT,
         );

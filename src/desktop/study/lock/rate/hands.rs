@@ -96,6 +96,9 @@ impl Hands {
     }
 
     pub(in crate::desktop::study::lock) fn close_exchange(&mut self) -> bool {
+        if self.exchange.as_mut().is_some_and(exchange::Page::cancel) {
+            return true;
+        }
         if self.exchange.take().is_some() {
             self.focus_swap = true;
             true

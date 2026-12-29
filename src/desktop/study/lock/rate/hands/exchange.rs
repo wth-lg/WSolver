@@ -1,4 +1,5 @@
 //! A reversible scratch calculation over a measured opening, never a new solve.
+mod pick;
 mod show;
 use super::*;
 use wsolver::navigation::distribution::{ExchangeHand, OpeningExchange};
@@ -6,13 +7,17 @@ use wsolver::navigation::distribution::{ExchangeHand, OpeningExchange};
 pub(super) const OPEN: &str = "Why mix?";
 const BACK: &str = "Back to hands";
 
+const EDIT: &str = "Choose hands";
+const CANCEL: &str = "Cancel";
 pub(super) struct Page {
+    pick: Option<pick::Picker>,
     state: Result<Pair, String>,
-    focus: bool,
+    focus: Option<&'static str>,
 }
 
 struct Pair {
     terms: OpeningExchange,
+    column: usize,
     labels: [String; 2],
     from: usize,
     to: usize,
@@ -70,6 +75,7 @@ impl Pair {
                 let labels = [label.clone(), action(&other.action, other.column).0];
                 let example = Self {
                     terms,
+                    column: other.column,
                     labels,
                     from,
                     to,
@@ -109,10 +115,18 @@ impl Page {
     pub(super) fn new(game: &Solved, first: [Card; 2]) -> Self {
         Self {
             state: Pair::new(game, first),
-            focus: true,
+            focus: Some(BACK),
+            pick: None,
         }
     }
 
+    pub(super) fn cancel(&mut self) -> bool {
+        if self.pick.take().is_none() {
+            return false;
+        }
+        self.focus = Some(EDIT);
+        true
+    }
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
@@ -121,13 +135,17 @@ impl Page {
         game: &Solved,
         s: f32,
     ) -> bool {
-        if self.focus && !ui.is_sizing_pass() {
-            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(BACK)));
-            self.focus = false;
+        if let Some(target) = self.focus
+            && !ui.is_sizing_pass()
+        {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
+            self.focus = None;
         }
         let x = r.left();
         let y = r.top();
-        heading(ui, pos2(x, y + 22.), "Why mix?", 25. * s, TEXT);
+        let picking = self.pick.is_some();
+        let title = if picking { "Choose a trade" } else { OPEN };
+        heading(ui, pos2(x, y + 22.), title, 25. * s, TEXT);
         for (i, c) in study.board.iter().enumerate() {
             card(
                 ui,
@@ -135,9 +153,29 @@ impl Page {
                 *c,
             );
         }
-        let back = control(ui, rect(r.right() - 171., y + 3., 171., 42.), BACK, None, s);
+        let back = control(
+            ui,
+            rect(r.right() - 171., y + 3., 171., 42.),
+            if picking { CANCEL } else { BACK },
+            None,
+            s,
+        );
         match &mut self.state {
-            Ok(pair) => pair.show(ui, r, game, s),
+            Ok(pair) => {
+                if let Some(picker) = &mut self.pick {
+                    if picker.show(ui, r, pair, game, s) {
+                        self.cancel();
+                        ui.ctx().request_discard("Apply these opening hands");
+                    }
+                } else {
+                    if control(ui, rect(r.right() - 584., y + 3., 168., 42.), EDIT, None, s) {
+                        self.pick = Some(pick::Picker::new(pair));
+                        self.focus = Some(CANCEL);
+                        ui.ctx().request_discard("Select a new pair");
+                    }
+                    pair.show(ui, r, game, s);
+                }
+            }
             Err(reason) => note(ui, r.shrink2(vec2(40., 144.)), reason, 19. * s, GOLD),
         }
         back
