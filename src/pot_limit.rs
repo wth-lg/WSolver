@@ -180,6 +180,32 @@ impl<'a> Node<'a> {
             })
     }
 
+    /// Existing wager at this whole percentage of the pot, after calling
+    /// when facing a bet. Returns None outside 1..=100, at a terminal, or
+    /// when no legal choice has that price. A price may match more than
+    /// one percentage because bets round down and stop at the stack.
+    pub fn wager(self, percent: u8) -> Option<Action> {
+        let Kind::Decision(seat) = self.kind() else {
+            return None;
+        };
+        if !(1..=100).contains(&percent) {
+            return None;
+        }
+        let bets = self.bets();
+        let price = bets[1 - seat];
+        let call = price - bets[seat];
+        let stack = self.behind()[seat].checked_sub(call)?;
+        let by = build::amount(self.pot() + call, stack, percent);
+        let wanted = if price == 0 {
+            Action::Bet(by)
+        } else {
+            Action::RaiseTo(price + by)
+        };
+        self.choices()
+            .any(|(action, _)| action == wanted)
+            .then_some(wanted)
+    }
+
     pub fn play(self, seat: usize, action: Action) -> Result<Self, &'static str> {
         if self.kind() != Kind::Decision(seat) {
             return Err("seat is not next to act");
