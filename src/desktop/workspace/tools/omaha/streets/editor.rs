@@ -326,9 +326,27 @@ impl Draft {
             label(ui, pos2(x + 95. + i as f32 * col, y), title, 14., TEXT);
         }
         let first = self.board().map_or(0, |c| c.len() - 3);
+        let lesson = self.is_bet_menu();
         let mut changed = false;
         for (i, street) in STREETS.into_iter().enumerate() {
             let y = y + 32. + i as f32 * (43. + extra * 0.08);
+            if lesson && i < 2 {
+                if i == 0 {
+                    let box_rect = rect(x, y - 18., w - 9., 78.);
+                    ui.painter().rect_filled(box_rect, 9, WELL);
+                    let question = "Which bet do aces prefer?";
+                    let hint = "Try half pot and pot in the same game. Solve, then pick the aces and compare their bets with three kings.";
+                    heading(ui, box_rect.min + vec2(12., 18.), question, 16., MINT);
+                    paragraph(
+                        ui,
+                        box_rect.shrink(12.).with_min_y(box_rect.top() + 34.),
+                        hint,
+                        TEXT,
+                    );
+                    readout(ui, box_rect, "two bets", || format!("{question} {hint}"));
+                }
+                continue;
+            }
             if first == 1 && i == 0 {
                 // Use the unused flop row. The two shortcuts edit the same field as typing.
                 label(ui, pos2(x, y), "Turn raise", 14., TEXT);
@@ -378,7 +396,11 @@ impl Draft {
                 );
             }
         }
-        let help = "Use 1–100% of pot or 0 for off. Try 25,50,100 for three bets. One raise per street with up to two sizes, like 50,100. Raises use the pot after calling. Chips round down and cap at all-in.";
+        let help = if lesson {
+            "OOP acts first. A check sends both hands to showdown. After either bet, IP can fold or call. Each of the 16 possible matchups has the same weight."
+        } else {
+            "Use 1–100% of pot or 0 for off. Try 25,50,100 for three bets. One raise per street with up to two sizes, like 50,100. Raises use the pot after calling. Chips round down and cap at all-in."
+        };
         let area = r
             .with_min_y(y + 149. + extra * 0.16)
             .with_max_y(r.bottom() - 171. - extra * 0.25);
