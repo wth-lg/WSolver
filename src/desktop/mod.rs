@@ -461,7 +461,13 @@ impl Desk {
             }
             State::Failed(e) => ("Check your spot", e.clone(), CORAL),
             State::Editing => match draft::show(ui, main, &self.setup) {
-                Ok(()) => return,
+                Ok(check) => {
+                    if check {
+                        self.limits.check_memory(self.setup.limits);
+                        ui.ctx().request_discard("Open the memory estimate");
+                    }
+                    return;
+                }
                 Err(e) => ("Check your spot", e, CORAL),
             },
             State::Running { job, input, .. } => {
