@@ -19,7 +19,7 @@ use wsolver::navigation::{Method, Solved, Tree};
 type Job = Receiver<Result<Phase, String>>;
 
 enum Task {
-    Solve(Vec<(Lock, Scope)>),
+    Solve(Vec<(Lock, Scope)>, memory::Limit),
     Preview(preview::Request),
     Estimate(Vec<Lock>),
 }
@@ -496,7 +496,7 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     let phase = match &task {
-        Task::Solve(_) => Phase::Running(cancel),
+        Task::Solve(..) => Phase::Running(cancel),
         Task::Preview(_) => Phase::Previewing(cancel),
         Task::Estimate(_) => Phase::Measuring(cancel),
     };
@@ -513,13 +513,16 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
                 .evaluate(&solved, &stop)
                 .map(|impact| Phase::Preview(Box::new(impact)))
                 .map_err(|e| format!("Preview unavailable · {e}")),
-            Task::Solve(rules) => {
+            Task::Solve(rules, limit) => {
                 let method = *solved.method();
                 let mut spot = solved.tree().spot().clone();
                 drop(solved);
+                if let memory::Limit::Once(mib) = limit {
+                    spot.max_memory_mb = mib;
+                }
                 let (locks, scopes): (Vec<_>, Vec<_>) = rules.into_iter().unzip();
                 spot.locks.extend(locks);
-                solve(spot, method, &stop)
+                solve(spot, method, river, &stop)
                     .map(|result| {
                         Phase::Ready(Box::new(play::Candidate::new(result, scopes, river)))
                     })
@@ -533,15 +536,22 @@ fn start(ctx: &Context, study: &Study, task: Task) -> std::io::Result<(Job, Phas
     Ok((rx, phase))
 }
 
-fn solve(spot: wsolver::Spot, method: Method, stop: &AtomicBool) -> Result<Solved, String> {
+fn solve(
+    spot: wsolver::Spot,
+    method: Method,
+    river: bool,
+    stop: &AtomicBool,
+) -> Result<Solved, String> {
     let tree = Tree::new(spot)?;
     match method {
         Method::Native => tree.solve(),
         Method::Compact(info) => tree
             .solve_compact(info.schedule, info.requested, stop, |_| {})
             .map_err(|e| {
-                if e.ends_with("above max_memory_mb") {
+                if e.ends_with("above max_memory_mb") && river {
                     "This solve exceeds the memory limit. Narrow the ranges or raise Memory in Solve settings, then solve Study again.".to_owned()
+                } else if e.ends_with("above max_memory_mb") {
+                    "This solve exceeds the memory limit. Choose Check memory to review your options.".to_owned()
                 } else {
                     e
                 }
@@ -957,7 +967,7 @@ impl Editor {
             if control(ui, run, "View pinned rules", None, scale) {
                 self.listing = true;
             }
-            false
+            None
         } else if matches!(self.phase, Phase::Ready(_)) {
             if control(ui, run, "Clear lock", None, scale) {
                 self.scope = Scope::Hand;
@@ -965,7 +975,7 @@ impl Editor {
                 self.phase = Phase::Draft;
                 ui.ctx().request_discard("Restore default mix");
             }
-            false
+            None
         } else {
             self.solve_button(ui, run, busy, "Solve with lock")
         };
@@ -978,7 +988,7 @@ impl Editor {
                 MUTED,
             );
         }
-        if pin || solve || check {
+        if pin || solve.is_some() || check {
             match Rule::new(study, self, mix, pinned) {
                 Ok(rule) if pin => {
                     self.opened = None;
@@ -988,14 +998,14 @@ impl Editor {
                     ui.ctx().request_discard("Show pinned rules");
                 }
                 Ok(rule) if check => return Some(Task::Estimate(vec![rule.lock(study)])),
-                Ok(rule) => return Some(Task::Solve(vec![(rule.lock(study), rule.scope)])),
+                Ok(rule) => return Some(Task::Solve(vec![(rule.lock(study), rule.scope)], solve?)),
                 Err(e) => self.phase = Phase::Failed(e),
             }
         }
         None
     }
 
-    fn solve_button(&self, ui: &Ui, run: Rect, busy: bool, title: &str) -> bool {
+    fn solve_button(&self, ui: &Ui, run: Rect, busy: bool, title: &str) -> Option<memory::Limit> {
         if busy {
             let caption = match self.phase {
                 Phase::Running(_) => "Solving…",
@@ -1011,9 +1021,9 @@ impl Editor {
                 bold(15.),
                 MUTED,
             );
-            false
+            None
         } else {
-            control(ui, run, title, self.listing.then_some(MINT), self.scale())
+            memory::Limit::button(ui, run, self, title)
         }
     }
 }

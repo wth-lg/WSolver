@@ -273,19 +273,30 @@ impl Editor {
             14. * scale,
             MUTED,
         );
+        let run = rect(x, r.bottom() - 60., width, 44.);
+        if let Phase::Ready(result) = &self.phase
+            && result.solved.tree().spot().max_memory_mb != study.solved.tree().spot().max_memory_mb
+        {
+            if control(ui, run, "Back to rules", None, scale) {
+                self.phase = Phase::Draft;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Check memory")));
+                ui.ctx().request_discard("Review rules again");
+            }
+            return None;
+        }
         let title = if pinned.len() == 1 {
             "Solve 1 rule".into()
         } else {
             format!("Solve {} rules", pinned.len())
         };
-        self.solve_button(ui, rect(x, r.bottom() - 60., width, 44.), busy, &title)
-            .then(|| {
-                Task::Solve(
-                    pinned
-                        .iter()
-                        .map(|rule| (rule.lock(study), rule.scope))
-                        .collect(),
-                )
-            })
+        self.solve_button(ui, run, busy, &title).map(|limit| {
+            Task::Solve(
+                pinned
+                    .iter()
+                    .map(|rule| (rule.lock(study), rule.scope))
+                    .collect(),
+                limit,
+            )
+        })
     }
 }

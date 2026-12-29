@@ -276,17 +276,32 @@ impl Selection {
             .max_seconds
             .map(|s| format!("   ·   {s} s budget"))
             .unwrap_or_default();
-        label(
-            ui,
-            pos2(x, y + 377.),
-            format!(
+        let settings = match locked.map(|s| s.tree().spot().max_memory_mb) {
+            Some(mib) if mib != spot.max_memory_mb => format!(
+                "Target {}%   ·   {} max{time}   ·   Study {} MiB   ·   This run {mib} MiB",
+                chips(spot.target_exploitability),
+                iterations(spot.max_iterations),
+                spot.max_memory_mb
+            ),
+            _ => format!(
                 "Target {}% pot   ·   Up to {}{time}   ·   {} MiB limit",
                 chips(spot.target_exploitability),
                 iterations(spot.max_iterations),
                 spot.max_memory_mb
             ),
-            13.,
+        };
+        ui.painter().text(
+            pos2(x, y + 377.),
+            Align2::LEFT_CENTER,
+            &settings,
+            fit(ui, &settings, 13., r.width()),
             MUTED,
+        );
+        readout(
+            ui,
+            rect(x, y + 366., r.width(), 22.),
+            "solver settings",
+            || settings.clone(),
         );
         let bottom = pos2(x, y + 404.);
         status(ui, bottom, "Original", original);
