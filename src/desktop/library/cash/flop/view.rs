@@ -14,6 +14,7 @@ pub(in super::super) struct Picker {
     focus: bool,
     deck: bool,
     confirm: bool,
+    pub(in super::super) original: Option<Request>,
     pub(in super::super) request: Option<Request>,
     pub(in super::super) preview: Option<Box<Preview>>,
 }
@@ -27,6 +28,7 @@ impl Picker {
             focus: true,
             deck: false,
             confirm: false,
+            original: None,
             request: None,
             preview: None,
         }
@@ -38,8 +40,10 @@ impl Picker {
         cards: [Card; 3],
         training: bool,
     ) -> Self {
+        let line = family.map_or(Line::HeadsUp(usize::from(raised)), Line::Six);
         Self {
-            line: family.map_or(Line::HeadsUp(usize::from(raised)), Line::Six),
+            line,
+            original: Some(Request { line, board: cards }),
             board: cards.map(card_name).join(" "),
             back: if training {
                 "Back to practice"
@@ -252,6 +256,11 @@ impl Picker {
                 "Open ready result",
                 "Solved on this exact line and board. No new solve needed.",
             )
+        } else if !q.setup.line.is_empty() {
+            let line =
+                crate::desktop::solutions::decision(&q.setup.line).expect("checked cash line");
+            saved_hint = format!("After solving   ·   {line}");
+            ("Open draft", saved_hint.as_str())
         } else if let Some(order) = q.saved_order {
             let pick = keyed_button(
                 ui,
@@ -289,9 +298,17 @@ impl Picker {
             16.,
             if self.confirm { GOLD } else { TEXT },
         );
-        readout(ui, area(0., 546., 460., 46.), "cash handoff", || {
-            hint.into()
-        });
+        readout(
+            ui,
+            area(
+                0.,
+                546.,
+                if q.saved_order.is_some() { 460. } else { 547. },
+                46.,
+            ),
+            "cash handoff",
+            || hint.into(),
+        );
         if self.confirm && button(ui, area(558., 546., 130., 46.), "Keep Study", None) {
             self.confirm = false;
             return false;

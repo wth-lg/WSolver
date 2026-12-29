@@ -89,7 +89,7 @@ fn number(raw: &str) -> Option<f32> {
         .filter(|n| n.is_finite() && *n > 0.)
 }
 
-fn decision(line: &[String]) -> Option<String> {
+pub(in crate::desktop) fn decision(line: &[String]) -> Option<String> {
     if line.is_empty() {
         return Some("Start of street   ·   Out of position to act".into());
     }

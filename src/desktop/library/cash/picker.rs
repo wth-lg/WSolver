@@ -416,10 +416,20 @@ impl Book {
         let deep_row = self.six_max.then_some(self.deep_row);
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
+        let destination = if let Task::Quote(request) = task
+            && self
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.original == Some(request))
+        {
+            self.report.as_ref().map(|r| r.destination().clone())
+        } else {
+            None
+        };
         self.error = None;
         match thread::Builder::new().spawn(move || match task {
             Task::Compare => river::load(heads_up()?, selected, &flag).map(Loaded::Compare),
-            Task::Quote(request) => request.prepare(&flag).map(Loaded::Quote),
+            Task::Quote(request) => request.prepare(&flag, destination).map(Loaded::Quote),
             Task::Report | Task::Train | Task::Practice => {
                 let base = selected / SIZE * SIZE;
                 let boards = std::array::from_fn(|i| base + ROWS[i].0);

@@ -1,5 +1,6 @@
 //! Explicit solution storage. One Library operation at a time, off the UI thread.
 mod files;
+pub(super) use files::decision;
 mod filters;
 mod view;
 use super::{

@@ -157,6 +157,10 @@ fn build(
 }
 
 impl Comparison {
+    pub(super) fn destination(&self) -> &wsolver::navigation::Decision {
+        &self.data.decisions()[self.paths[self.active]]
+    }
+
     pub(super) fn open_view(&mut self, training: bool) {
         self.training = training;
         self.session = None;
