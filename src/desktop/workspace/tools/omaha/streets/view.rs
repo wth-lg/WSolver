@@ -1,6 +1,7 @@
 use super::{
     super::report::{cards, decimal, pct},
     Solved, Spot,
+    breakdown::{Mix, RANGE},
     comparison::{COMPARE, Comparison},
     play::{PLAY, Play},
     practice::Practice,
@@ -46,6 +47,7 @@ enum Drill {
     Decision(Box<Practice>),
     Hand(Box<Play>),
     Calls(Box<Comparison>),
+    Range(Result<Box<Mix>, String>),
 }
 
 #[derive(Default)]
@@ -163,6 +165,10 @@ impl View {
             Some(Drill::Calls(c)) => (
                 c.show(ui, body, gap, &game.chips, &self.line, source),
                 COMPARE,
+            ),
+            Some(Drill::Range(book)) => (
+                Mix::show(book, ui, body, gap, game.policy(self.chips).measure(source)),
+                RANGE,
             ),
             None => return false,
         };
@@ -571,8 +577,20 @@ impl View {
         let mix = x + width * 0.78;
         label(ui, pos2(x, y), "Play  ·  number keys", 14., MUTED);
         let unit = if M::PRIZES { "Prize change" } else { "Net EV" };
-        for (end, name) in [(hand_x, "This hand"), (mix, "Range"), (r.right(), unit)] {
+        for (end, name) in [(hand_x, "This hand"), (r.right(), unit)] {
             right(ui, pos2(end, y), name, 14., MUTED);
+        }
+        if pos.reach > 0. {
+            let open = button_response(ui, rect(mix - 89., y - 13., 99., 26.), RANGE, Some(BLUE));
+            open.widget_info(|| WidgetInfo::labeled(Role::Button, open.enabled(), RANGE));
+            if (open.clicked() || shortcut(ui, Key::G)) && !super::practice::repeated(ui) {
+                self.drill = Some(Drill::Range(Mix::open(seat, actions, hands, pos)));
+                ui.ctx().request_discard("See Omaha hand groups");
+                return None;
+            }
+            open.on_hover_text("G · See which hands take each action and how often.");
+        } else {
+            right(ui, pos2(mix, y), "Range", 14., MUTED);
         }
         let stride = ((r.bottom() - y - 46.) / actions.len() as f32).min(64. + extra * 0.15);
         for (i, &(action, range)) in actions.iter().enumerate() {
