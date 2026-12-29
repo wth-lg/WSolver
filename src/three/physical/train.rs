@@ -1,8 +1,9 @@
 pub(super) mod progress;
 
 use super::{
-    Game, Profile, check,
-    sweep::{Play, Sweep},
+    Cards, Game, Profile, check,
+    layout::Map,
+    sweep::{Footprint, Play, Sweep},
 };
 use crate::postflop::update::{Method, Prediction, Regret};
 use std::sync::atomic::AtomicBool;
@@ -29,31 +30,14 @@ impl Game {
         rounds: u32,
         workers: usize,
     ) -> Result<TrainCost, String> {
-        let stop = AtomicBool::new(false);
-        let sweep = Sweep::with_workers(self, &stop, workers)?;
-        if !(1..=100_000).contains(&rounds) {
-            return Err("use 1–100000 training rounds".into());
-        }
-        if self.stats().visits > 500_000_000 {
-            return Err("one sweep exceeds 500 million terminal deal visits".into());
-        }
-        let count = if matches!(method, Method::Predictive(_)) {
-            3
-        } else {
-            2
-        };
-        let learned_bytes = self.stats().cells * count * size_of::<f64>();
-        let bytes = self.retained_bytes
-            + learned_bytes
-            + size_of::<State>()
-            + sweep.workspace_bytes()
-            + sweep.stack_bytes();
-        Ok(TrainCost {
-            workers: sweep.workers,
-            learned_bytes,
-            bytes,
-            visits: self.stats().visits * u64::from(rounds),
-        })
+        TrainCost::quote(
+            self.cards(),
+            &self.map,
+            self.retained_bytes,
+            method,
+            rounds,
+            workers,
+        )
     }
 
     /// Simultaneous, full-width CFR. In each pass the three players face
@@ -102,6 +86,36 @@ impl Game {
 }
 
 impl TrainCost {
+    fn quote(
+        cards: &Cards,
+        map: &Map,
+        retained: usize,
+        method: Method,
+        rounds: u32,
+        workers: usize,
+    ) -> Result<Self, String> {
+        let sweep = Footprint::new(cards, map, workers)?;
+        if !(1..=100_000).contains(&rounds) {
+            return Err("use 1–100000 training rounds".into());
+        }
+        if map.stats.visits > 500_000_000 {
+            return Err("one round exceeds 500 million terminal deal visits. Narrow the ranges or remove a bet size.".into());
+        }
+        let count = if matches!(method, Method::Predictive(_)) {
+            3
+        } else {
+            2
+        };
+        let learned_bytes = map.stats.cells * count * size_of::<f64>();
+        let bytes = retained + learned_bytes + size_of::<State>() + sweep.bytes();
+        Ok(TrainCost {
+            workers: sweep.workers,
+            learned_bytes,
+            bytes,
+            visits: map.stats.visits * u64::from(rounds),
+        })
+    }
+
     fn check(self, memory_mib: usize) -> Result<(), String> {
         if !(1..=4096).contains(&memory_mib) || self.bytes > memory_mib << 20 {
             return Err(format!(

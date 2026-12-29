@@ -1,6 +1,6 @@
 mod parallel;
 
-use super::{Board, Game, Profile, check};
+use super::{Board, Cards, Game, Profile, check, layout::Map};
 use crate::three::Values;
 use std::sync::atomic::AtomicBool;
 
@@ -82,33 +82,17 @@ impl<'a> Sweep<'a> {
         }
     }
 
-    pub(super) fn workspace_bytes(&self) -> usize {
-        size_of::<Work>() + (3 * self.total + self.space(0)) * size_of::<f64>()
+    fn footprint(&self) -> Footprint<'a> {
+        Footprint {
+            map: &self.game.map,
+            total: self.total,
+            hands: self.hands,
+            workers: self.workers,
+        }
     }
 
-    // Only one sibling's scratch is live. Charge both the best response
-    // lane and all action columns so the same buffers can serve either pass.
-    fn space(&self, i: usize) -> usize {
-        let b = self.game.map.blocks[i];
-        if b.copies > 1 && self.workers > 1 {
-            let serial = Self {
-                workers: 1,
-                ..*self
-            };
-            return b.copies * 2 * self.total + self.workers * (serial.space(i) - 2 * self.total);
-        }
-        let chance = if b.copies > 1 { 2 * self.total } else { 0 };
-        let local = if b.width > 1 {
-            2 * b.local + self.hands[b.actor.unwrap()] + 2 * self.total
-        } else {
-            0
-        };
-        chance
-            + local
-            + (0..b.width)
-                .map(|a| self.space(b.first + a))
-                .max()
-                .unwrap_or(0)
+    pub(super) fn workspace_bytes(&self) -> usize {
+        self.footprint().workspace_bytes()
     }
 
     pub(super) fn workspace(&self) -> Work {
@@ -120,7 +104,7 @@ impl<'a> Sweep<'a> {
                 .each_ref()
                 .map(|v| v.iter().map(|h| f64::from(h.weight)).collect()),
             result: vec![0.; 2 * self.total],
-            scratch: vec![0.; self.space(0)],
+            scratch: vec![0.; self.footprint().space(0)],
         }
     }
 
@@ -271,5 +255,62 @@ impl<'a> Sweep<'a> {
 fn add(sum: &mut [f64], data: &[f64]) {
     for (x, v) in sum.iter_mut().zip(data) {
         *x += v;
+    }
+}
+
+pub(super) struct Footprint<'a> {
+    map: &'a Map,
+    hands: [usize; 3],
+    total: usize,
+    pub(super) workers: usize,
+}
+
+impl<'a> Footprint<'a> {
+    pub(super) fn new(cards: &Cards, map: &'a Map, workers: usize) -> Result<Self, String> {
+        let hands = cards.hands.each_ref().map(Vec::len);
+        Ok(Self {
+            map,
+            hands,
+            total: hands.iter().sum(),
+            workers: parallel::effective(map, workers)?,
+        })
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.workspace_bytes()
+            + if self.workers > 1 {
+                self.workers * parallel::STACK
+            } else {
+                0
+            }
+    }
+
+    pub(super) fn workspace_bytes(&self) -> usize {
+        size_of::<Work>() + (3 * self.total + self.space(0)) * size_of::<f64>()
+    }
+
+    // Only one sibling's scratch is live. Charge both the best response
+    // lane and all action columns so the same buffers can serve either pass.
+    fn space(&self, i: usize) -> usize {
+        let b = self.map.blocks[i];
+        if b.copies > 1 && self.workers > 1 {
+            let serial = Self {
+                workers: 1,
+                ..*self
+            };
+            return b.copies * 2 * self.total + self.workers * (serial.space(i) - 2 * self.total);
+        }
+        let chance = if b.copies > 1 { 2 * self.total } else { 0 };
+        let local = if b.width > 1 {
+            2 * b.local + self.hands[b.actor.unwrap()] + 2 * self.total
+        } else {
+            0
+        };
+        chance
+            + local
+            + (0..b.width)
+                .map(|a| self.space(b.first + a))
+                .max()
+                .unwrap_or(0)
     }
 }

@@ -1,7 +1,10 @@
 use super::{
     Game, Method, Play, Profile, State, Sweep, TrainCost, check, normalize, probabilities,
 };
-use crate::three::Values;
+use crate::three::{
+    Values,
+    physical::{GameCost, Layout, Stats},
+};
 use std::{
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
@@ -50,10 +53,8 @@ pub struct Solution {
     pub stop: Stop,
 }
 
-impl Game {
-    /// Includes a saved average. Visits bound the training and response
-    /// passes, including one extra check for a time limit.
-    pub fn solve_cost(&self, o: Options) -> Result<TrainCost, String> {
+impl TrainCost {
+    fn measured(mut self, stats: Stats, o: Options) -> Result<Self, String> {
         if !o.target_pct.is_finite()
             || o.target_pct < 0.
             || !(1..=100_000).contains(&o.check_every)
@@ -61,11 +62,83 @@ impl Game {
         {
             return Err("use a finite nonnegative target, 1–100000 rounds per check and a positive time limit".into());
         }
-        let mut cost = self.training_cost_with_workers(o.method, o.rounds, o.workers)?;
-        cost.bytes += size_of::<Vec<f64>>() + self.stats().cells * size_of::<f64>();
+        self.bytes += size_of::<Vec<f64>>() + stats.cells * size_of::<f64>();
         let checks = o.rounds.min(o.rounds / o.check_every + 2);
-        cost.visits += u64::from(checks) * self.stats().visits;
-        Ok(cost)
+        self.visits += u64::from(checks) * stats.visits;
+        Ok(self)
+    }
+}
+
+/// Preparation and play do not need both sets of scratch space at once.
+/// Counts solver storage and worker stacks, excluding runtime overhead.
+#[derive(Clone, Copy, Debug)]
+pub struct Estimate {
+    pub game: GameCost,
+    pub solve: TrainCost,
+}
+
+impl Estimate {
+    pub fn peak_bytes(self) -> usize {
+        self.game.build_bytes.max(self.solve.bytes)
+    }
+
+    pub fn check(self, memory_mib: usize) -> Result<(), String> {
+        if self.game.ranks.comparisons > 500_000_000 {
+            return Err("over 500 million showdown comparisons. Narrow the ranges or start on a later street.".into());
+        }
+        if self.game.runout_work > 500_000_000 {
+            return Err(
+                "over 500 million all-in comparisons. Narrow the ranges or reduce the all-in menu."
+                    .into(),
+            );
+        }
+        if !(1..=4096).contains(&memory_mib) || self.peak_bytes() > memory_mib << 20 {
+            return Err(format!(
+                "this study needs {} MiB. Use 1–4096 MiB, fewer workers or a smaller tree.",
+                self.peak_bytes().div_ceil(1 << 20)
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Layout {
+    /// Does not expand private deals, build ranks or allocate strategy rows.
+    /// Use [Estimate::check] to compare the estimate to a memory budget.
+    pub fn estimate(&self, o: Options) -> Result<Estimate, String> {
+        let game = self.game_cost(o.workers)?;
+        let solve = TrainCost::quote(
+            &self.cards,
+            &self.map,
+            game.retained_bytes,
+            o.method,
+            o.rounds,
+            o.workers,
+        )?
+        .measured(self.stats(), o)?;
+        Ok(Estimate { game, solve })
+    }
+
+    /// Check the full budget before building even the immutable game.
+    pub fn solve(
+        self,
+        o: Options,
+        cancel: &AtomicBool,
+        report: impl FnMut(Measurement) + Send,
+    ) -> Result<Solution, String> {
+        check(cancel)?;
+        self.estimate(o)?.check(o.memory_mib)?;
+        self.compile(o.workers, o.memory_mib, cancel)?
+            .solve(o, cancel, report)
+    }
+}
+
+impl Game {
+    /// Includes a saved average. Visits bound the training and response
+    /// passes, including one extra check for a time limit.
+    pub fn solve_cost(&self, o: Options) -> Result<TrainCost, String> {
+        self.training_cost_with_workers(o.method, o.rounds, o.workers)?
+            .measured(self.stats(), o)
     }
 
     /// Keep the measured average with the smallest worst-seat gain. Each
