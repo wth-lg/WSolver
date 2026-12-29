@@ -80,7 +80,8 @@ impl Comparison {
         let m = row.measurement.as_ref().unwrap();
         let reach = row.line_probability.unwrap();
         let joint = row.flop.probability * reach;
-        let contribution = joint / report.reached_mass;
+        let count = report.rows.iter().filter_map(values).count();
+        let contribution = self.order.weight(count, joint / report.reached_mass);
         let back = button_response(ui, area(692., 0., 198., 40.), "Back to comparison", None);
         back.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Back to comparison"));
         if std::mem::take(&mut self.focus) {
@@ -150,7 +151,11 @@ impl Comparison {
         );
         readout(ui, left, "inside strategy", || text.clone());
 
-        let title = "How this weight is calculated";
+        let title = if self.order.equal {
+            "Equal weight for every flop"
+        } else {
+            "How this weight is calculated"
+        };
         heading(ui, at(470., 102.), title, 19., TEXT);
         let mut explain = title.to_owned();
         for (y, k, v) in [
@@ -171,7 +176,14 @@ impl Comparison {
         let share = format!("{:.2}%", 100. * contribution);
         heading(ui, at(470., 334.), "Weight in average", 19., TEXT);
         right(ui, at(867., 334.), &share, 24., MINT);
-        let why = "Multiply flop chance by reach. Divide by the total for this decision on the measured flops in your filter.";
+        let equal = format!(
+            "Each of the {count} measured flops gets the same share. Switch to By reach to weight by flop chance and reach."
+        );
+        let why = if self.order.equal {
+            &equal
+        } else {
+            "Multiply flop chance by reach. Divide by the total for this decision on the measured flops in your filter."
+        };
         paragraph(ui, area(470., 369., 401., 64.), why, MUTED);
         readout(ui, right_box, "weight math", || {
             format!("{explain}. Weight {share}. {why}")

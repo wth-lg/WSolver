@@ -1,6 +1,7 @@
 //! One row per verified physical flop. The table uses original deal order for display.
 mod board;
 mod filter;
+mod order;
 mod view;
 use super::{INVALID, Index};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,7 @@ pub(super) const ENTRY: &str = "Compare flops";
 
 pub(super) struct Comparison {
     data: Saved,
+    order: order::Order,
     filters: filter::Filters,
     boards: Vec<board::Board>,
     detail: Option<board::Board>,
@@ -76,6 +78,7 @@ pub(super) fn load(
     }
     Ok(Box::new(Comparison {
         data,
+        order: order::Order::default(),
         filters: filter::Filters::new(),
         boards,
         detail: None,
