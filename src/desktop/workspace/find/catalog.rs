@@ -11,6 +11,7 @@ pub(super) enum Destination {
     Saved,
     ReadyCash,
     CashReport,
+    CfrMethods,
     OmahaSetups,
     OmahaCall { practice: bool },
     Calculator(Tool),
@@ -25,7 +26,7 @@ impl Destination {
             Self::WhatIf => Page::Study,
             Self::Flops | Self::Saved | Self::ReadyCash | Self::CashReport => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
-            Self::Calculator(_) | Self::OmahaSetups => Page::Tools,
+            Self::Calculator(_) | Self::OmahaSetups | Self::CfrMethods => Page::Tools,
         }
     }
 }
@@ -252,6 +253,12 @@ pub(super) const TASKS: &[Task] = &[
         "Solver lab",
         "Compare training schedules for a heads-up opening strategy.",
         "compact schedules speed benchmark",
+    ),
+    task(
+        Destination::CfrMethods,
+        "Compare CFR methods",
+        "See all nine learning methods in Solver lab. Choose when to start.",
+        "all 9 nine speed learning algorithms counterfactual regret minimization benchmark accuracy time memory gap convergence stock hs cfr dcfr pcfr pdcfr half chart",
     ),
     task(
         Tab(Page::Tools),

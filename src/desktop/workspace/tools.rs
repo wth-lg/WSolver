@@ -44,6 +44,15 @@ pub(super) struct Tools {
 }
 
 impl Tools {
+    pub(super) fn method_notice(&self) -> Option<(bool, &'static str)> {
+        self.lab.as_deref().and_then(lab::Lab::method_notice)
+    }
+
+    pub(super) fn compare_methods(&mut self, ui: &Ui) {
+        self.select(Tool::Lab);
+        self.lab.get_or_insert_default().compare_methods(ui);
+    }
+
     pub(super) fn omaha_setups(&mut self) {
         self.select(Tool::Omaha);
         self.omaha.open_setups();

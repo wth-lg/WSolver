@@ -62,6 +62,39 @@ pub(super) struct Lab {
 }
 
 impl Lab {
+    pub(super) fn method_notice(&self) -> Option<(bool, &'static str)> {
+        if self.lines.is_some() {
+            Some((false, "Return to Solver lab and close Edit lines first."))
+        } else if self.job.is_some() {
+            Some((
+                false,
+                "Return to Solver lab to finish or cancel its current job.",
+            ))
+        } else if !self.trace.all.is_empty() {
+            Some((
+                true,
+                "Reopen your nine results and pick two rows to compare.",
+            ))
+        } else if self.result.is_some() {
+            Some((
+                true,
+                "Keep the current lab settings and close the single solve report.",
+            ))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn compare_methods(&mut self, ui: &Ui) {
+        if self.view != View::Methods {
+            self.switch(ui, View::Methods);
+        }
+        self.all_methods = true;
+        self.error = None;
+        self.details = false;
+        self.inspector = None;
+    }
+
     fn reset(&mut self) {
         self.sizes.clear();
         self.clear_result();
