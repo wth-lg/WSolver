@@ -61,6 +61,16 @@ pub(super) fn document(ui: &mut Ui, r: Rect, name: &str, text: &mut String) -> b
     changed
 }
 
+pub(super) fn range_document(
+    ui: &mut Ui,
+    r: Rect,
+    name: &str,
+    text: &mut String,
+    first: bool,
+) -> bool {
+    edit(ui, r, name, text, Input::Weights { first })
+}
+
 enum Input {
     Document,
     Single,
