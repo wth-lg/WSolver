@@ -122,3 +122,41 @@ impl DrawTable<'_> {
         Ok((made, draws))
     }
 }
+
+/// One actual next card. A hand that is unbeatable on a turn can still
+/// lose after the river. This says nothing about the opponent's range.
+#[derive(Clone, Copy, Debug)]
+pub struct Completion {
+    pub card: Card,
+    pub straight: bool,
+    pub flush: bool,
+    /// Best five and strongest physically possible reply on the new board.
+    pub made: Made,
+}
+
+impl DrawTable<'_> {
+    /// Explain a single selected hand after filtering the full range. The
+    /// straight and flush flags may both be true, including when a different
+    /// combination of two private cards is needed for each type.
+    pub fn completions(&self, hand: [Card; 4]) -> Result<Vec<Completion>, String> {
+        let (_, draws) = self.inspect(hand)?;
+        let mut cards = draws.straight | draws.flush;
+        let mut out = Vec::with_capacity(cards.count_ones() as usize);
+        let mut public = self.board.cards.clone();
+        while cards != 0 {
+            let card = cards.trailing_zeros() as Card;
+            let bit = 1 << card;
+            cards &= cards - 1;
+            public.push(card);
+            let made = Board::new(&public)?.inspect(hand)?;
+            out.push(Completion {
+                card,
+                straight: draws.straight & bit != 0,
+                flush: draws.flush & bit != 0,
+                made,
+            });
+            public.pop();
+        }
+        Ok(out)
+    }
+}

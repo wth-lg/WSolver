@@ -6,7 +6,7 @@
 //! This is a deck calculation. No strategy or opponent range is applied.
 
 mod draws;
-pub use draws::{DrawTable, Draws};
+pub use draws::{Completion, DrawTable, Draws};
 
 use super::{Selection, best_five, five, mask};
 use chop_solver::{
