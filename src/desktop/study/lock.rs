@@ -507,7 +507,7 @@ fn solve(spot: wsolver::Spot, method: Method, stop: &AtomicBool) -> Result<Solve
             .solve_compact(info.schedule, info.requested, stop, |_| {})
             .map_err(|e| {
                 if e.ends_with("above max_memory_mb") {
-                    "Separate runouts exceed this memory limit. Narrow the ranges or raise Memory in Solve settings, then solve Study again.".to_owned()
+                    "This solve exceeds the memory limit. Narrow the ranges or raise Memory in Solve settings, then solve Study again.".to_owned()
                 } else {
                     e
                 }

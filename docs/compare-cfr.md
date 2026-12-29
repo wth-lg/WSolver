@@ -195,7 +195,8 @@ the round number `t`.
 For `compare-cfr`, read the measurements on each run.
 
 - `isomorphism` requests suit sharing by default. Check `actual_suit_sharing`
-  on each run. Locks or no interchangeable future cards mean physical storage.
+  on each run. Suits must be interchangeable on the board, in both weighted
+  ranges and under all locks. If none qualify, each runout stays separate.
 - `gap_pct` is the mean of the two best-response gains as a percentage of
   the starting pot. `gains_chips` lists OOP then IP. Locks limit deviations.
 - For a fixed round budget, set `target_exploitability` to 0 and check

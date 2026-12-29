@@ -352,8 +352,9 @@ impl Trainer {
     }
 
     /// Like [Self::new], but train one public history per exact suit class of
-    /// the board and both weighted ranges. Independent of Spot::isomorphism.
-    /// Locks or no interchangeable future cards select physical storage.
+    /// the board, both weighted ranges and all effective starting-street locks.
+    /// Independent of Spot::isomorphism. With no interchangeable future cards
+    /// the trainer uses physical storage.
     /// Grouped f32 sums can change the training trajectory and stopping round.
     pub fn with_suit_sharing(spot: Spot, cancel: &AtomicBool) -> Result<Self, String> {
         Self::build(spot, cancel, Mode::Suits)
@@ -389,8 +390,7 @@ impl Trainer {
         clock.check(cancel)?;
         let (layout, initial) = Self::layout_with_cuts(spot, cuts, || clock.check(cancel))?;
         clock.check(cancel)?;
-        let sharing = if mode == Mode::Suits && layout.locks.is_empty() && layout.board().len() < 5
-        {
+        let sharing = if mode == Mode::Suits && layout.board().len() < 5 {
             let plan = Plan::new(&layout, mode)?;
             // Even a forced runout can share work with no learned cells.
             let chance = layout

@@ -416,7 +416,7 @@ impl Draft {
                 ui,
                 pos2(x, y + 49.),
                 if compact {
-                    "Compact uses f32. What if? locks keep runouts separate and can need more memory."
+                    "Compact uses f32. A suit-specific rule can reduce sharing and use more memory."
                 } else {
                     "Both solvers support What if? locks. Only the original result can be saved."
                 },

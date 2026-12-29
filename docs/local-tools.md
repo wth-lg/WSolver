@@ -2807,8 +2807,9 @@ the first river. Comparing cards adds no training rounds.
 You can set one rule for a **Hand**, **Class** or **Range**. Both solvers
 use the open study’s settings, including on
 [reopened solutions](#reopen-a-saved-solution). The constrained gap
-counts only changes the rules allow. Compact locks keep runouts separate
-and can use more memory. The experiment leaves saved files unchanged.
+counts only changes the rules allow. With sharing enabled in Compact, two suits can
+share storage only when swapping them preserves the board, both weighted
+ranges and every rule. A rule for one specific hand can increase memory. The experiment leaves saved files unchanged.
 
 ### Play against these rules
 
@@ -5171,8 +5172,8 @@ to compare the two fee rules on its own setups.
 [`compact_locks`](../examples/compact_locks.rs) fixes one hand’s play
 on the starting street. Queens’ call EV falls to −10 bb without bluffs
 and rises to +20 bb without value bets. The gap measures only permitted
-deviations. Locked solves use separate runouts and cannot be saved as
-snapshots.
+deviations. Locks can reduce the number of interchangeable suits. A locked
+result cannot be saved as a snapshot.
 
 Compact needs a starting pot of at least `1e-6`. For each range, divide
 its smallest positive weight by its largest. The product of those two
