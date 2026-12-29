@@ -6,6 +6,7 @@ pub mod bounty;
 pub mod call;
 pub mod field;
 pub mod postflop;
+pub mod sheet;
 pub mod shove;
 
 #[derive(Debug)]
