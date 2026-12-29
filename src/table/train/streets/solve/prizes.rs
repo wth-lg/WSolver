@@ -130,6 +130,9 @@ impl Plan<'_> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
+        if self.tree.starting_pot() != 0 {
+            return Err("Prize solves require stacks before forced posts.".into());
+        }
         let stacks = &self.tree.stacks;
         let local;
         let prices = match ladder {
