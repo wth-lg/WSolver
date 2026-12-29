@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.53 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.54 elsewhere and use the original app to
+resume 0.54 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.55 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -3056,6 +3056,21 @@ This preset allows one raise on the turn and none on the river.
 Choose **Bet 100 → Raise to 400**. Calling adds 300 chips, making a
 900-chip pot with 50 behind per player. Our run ended at 160 rounds
 with a **1.1423%** gap, above the 0.1% goal. Treat the mix as provisional.
+
+### Lock an Omaha hand
+
+Press **Command-K**, type `omaha locks` and press **Return** to start
+a [pot-sized river call](omaha-locks.md). Choose **Solve the call**.
+Change how often the draw bluffs. At 25% the call loses 40 chips.
+At 75% the call gains about 28.57.
+
+To try your own hand, stop at a choice in **Explore streets**.
+Press **L** and choose **Set percentages → Split evenly → Solve mix**.
+Open **Hands** with **H** to lock another hand at that decision.
+Select a bet in **After…** and choose **Follow move** to compare the
+reply when the line occurs. **Back to totals** shows the effect across
+all starting hands. [Read the cost range](omaha-locks.md#how-reliable-is-the-difference)
+and **Unlock** individual hands or leave to clear all changes.
 
 ### Study an Omaha group
 
@@ -5311,6 +5326,7 @@ cargo run --release --locked --example omaha_profile
 cargo run --release --locked --example omaha_train
 cargo run --release --locked --example omaha_orders
 cargo run --release --locked --example omaha_sweep -- --methods 3
+cargo run --release --locked --example omaha_locks -- --methods
 ```
 
 The Rust library and the [Mac explorer](#explore-omaha-streets) train
@@ -5327,6 +5343,9 @@ heads-up pot-limit Omaha high (PLO4) from the flop, turn or river.
   the turn with more betting possible. A separate solve starts on a
   blank river with the original stacks and ranges. Queens call 48.45%.
   The measured gaps were 0.0862% and 0.4782% of the pot respectively.
+- [`omaha_locks --methods`](../examples/omaha_locks.rs) compares the
+  [cost of five bluff rates](omaha-locks.md#reproduce-the-method-choice)
+  with the gains available after lifting the restrictions on the same strategy.
 - [`omaha_sweep --methods 3`](../examples/omaha_sweep/methods.rs) compares
   nine methods on ten games with one worker and alternating updates.
   See [the data and timing protocol](omaha-methods.md).
