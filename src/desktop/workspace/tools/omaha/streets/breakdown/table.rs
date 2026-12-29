@@ -170,6 +170,22 @@ impl Mix {
         if self.hand.is_some() {
             return self.hand(ui, side, name, group);
         }
+        if self.practice.is_some() {
+            let open = button_response(
+                ui,
+                rect(side.right() - 87., side.top() - 2., 87., 30.),
+                "Move EV",
+                None,
+            );
+            open.widget_info(|| WidgetInfo::labeled(Role::Button, open.enabled(), "Move EV"));
+            if open.clicked() || shortcut(ui, Key::V) {
+                self.sheet = Some(Sheet::Values);
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to mix")));
+                ui.ctx().request_discard("Price this group");
+                return None;
+            }
+            open.on_hover_text("V · Compare the expected value of each move for this group.");
+        }
         self.detail(ui, side, name, group);
         let view = rect(side.left(), side.bottom() - 42., side.width(), 42.);
         let view = if let Some(practice) = self.practice.as_mut() {

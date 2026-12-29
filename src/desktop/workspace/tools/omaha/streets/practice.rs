@@ -243,6 +243,14 @@ impl Practice {
         }))
     }
 
+    pub(super) fn values(&self, i: usize, cards: [Card; 4]) -> Option<&[f64]> {
+        let row = self.rows.get(i)?;
+        if row.cards != cards {
+            return None;
+        }
+        row.ev.as_deref()
+    }
+
     pub(super) fn start_group(&mut self, ui: &Ui, members: &[usize]) {
         self.group.clear();
         self.group.extend_from_slice(members);
