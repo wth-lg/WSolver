@@ -295,7 +295,8 @@ impl Lab {
                     && let Some(page) = &mut candidate.hands
                     && page.visible
                 {
-                    let back = page.show(ui, area, study, scale, &mut editor.view);
+                    let back =
+                        page.show(ui, area, study, &candidate.solved, scale, &mut editor.view);
                     if !page.visible {
                         editor.initial_focus = Some(rate::OPEN);
                     }
@@ -515,6 +516,10 @@ impl Lab {
                 && let Some(page) = &mut candidate.hands
                 && page.visible
             {
+                if page.close_exchange() {
+                    ui.ctx().request_discard("Return to the filtered hands");
+                    return;
+                }
                 page.visible = false;
                 editor.initial_focus = Some(rate::OPEN);
                 ui.ctx().request_discard("Return from opening hands");
