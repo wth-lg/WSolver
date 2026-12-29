@@ -68,7 +68,32 @@ pub(super) struct Walk {
     card: String,
 }
 
+pub(super) struct Selected<'a> {
+    pub node: usize,
+    pub board: &'a [Card],
+    pub analysis: &'a Analysis,
+    pub names: Vec<String>,
+}
+
 impl Walk {
+    pub(super) fn selected(&self) -> Option<Selected<'_>> {
+        let step = self.history.last()?;
+        let Reading::Act(analysis) = self.read.as_ref()? else {
+            return None;
+        };
+        let node = self.result.profile.game().tree().node(step.id)?;
+        let names = node
+            .choices()
+            .map(|(a, c)| decision::name(a, node, c))
+            .collect();
+        Some(Selected {
+            node: step.id,
+            board: &step.board,
+            analysis,
+            names,
+        })
+    }
+
     pub fn new(
         ui: &Ui,
         result: &Arc<Solution>,

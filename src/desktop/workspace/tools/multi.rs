@@ -123,7 +123,12 @@ impl Workspace {
             if let Some(done) = ed.show(ui, body, gap) {
                 if let editor::Finish::Use(study) = done {
                     self.before = self.result.as_ref().and_then(|report| {
-                        impact::Before::capture(&self.draft, &study, &report.solution)
+                        impact::Before::capture(
+                            &self.draft,
+                            &study,
+                            &report.solution,
+                            self.walk.as_ref()?,
+                        )
                     });
                     self.compare = false;
                     self.walk = None;
@@ -155,9 +160,9 @@ impl Workspace {
         if let Some(report) = &self.result {
             let solution = &report.solution;
             if self.compare
-                && let Some(before) = &self.before
+                && let Some(before) = &mut self.before
             {
-                before.show(ui, r, solution, &self.draft);
+                before.show(ui, r, report, &self.draft);
             } else if self.challenge.showing() {
                 if let Some(index) = self.challenge.review(ui, r, solution) {
                     self.walk = Some(walk::Walk::new(
@@ -331,7 +336,8 @@ impl Workspace {
             }
         } else if button(ui, run, "Solve study", Some(MINT)) {
             self.error = None;
-            match job::solve(ui.ctx().clone(), self.draft.clone()) {
+            let query = self.before.as_ref().and_then(impact::Before::query);
+            match job::solve(ui.ctx().clone(), self.draft.clone(), query) {
                 Ok(job) => self.job = Some(job),
                 Err(e) => self.error = Some(e),
             }

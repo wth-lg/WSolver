@@ -1,26 +1,42 @@
+mod moves;
 use super::*;
+pub(super) use moves::{Point, Query};
 
 /// One comparison survives returning to setup or stopping a solve. Keep
-/// only the old measurement so the two strategy tables never coexist.
+/// only the old measurement and selected rates so the two strategy tables never coexist.
 pub(super) struct Before {
     kept: Measurement,
     rows: usize,
+    moves: Option<moves::Moves>,
+    frequencies: bool,
 }
 
 impl Before {
-    pub fn capture(old: &Study, new: &Study, solution: &Solution) -> Option<Self> {
+    pub fn capture(
+        old: &Study,
+        new: &Study,
+        solution: &Solution,
+        walk: &walk::Walk,
+    ) -> Option<Self> {
         if new.locks.len() != old.locks.len() + 1 {
             return None;
         }
         let mut base = new.clone();
-        base.locks.pop();
+        let rule = base.locks.pop()?;
         (&base == old).then(|| Self {
             kept: solution.kept,
+            moves: moves::Moves::capture(&rule, walk),
+            frequencies: false,
             rows: solution.profile.game().locks().len(),
         })
     }
 
-    pub fn show(&self, ui: &Ui, r: Rect, solution: &Solution, study: &Study) {
+    pub fn query(&self) -> Option<Query> {
+        self.moves.as_ref().map(|m| m.query.clone())
+    }
+
+    pub fn show(&mut self, ui: &Ui, r: Rect, report: &job::Solved, study: &Study) {
+        let solution = &report.solution;
         let after = solution.kept;
         let lock = study.locks.last().unwrap();
         let seat = lock.seat;
@@ -32,7 +48,13 @@ impl Before {
             "Seat {seat}   ·   {n} {} locked",
             if n == 1 { "hand" } else { "hands" }
         );
-        right(ui, pos2(r.right(), y + 16.), &target, 15., GOLD);
+        let can_compare = self.moves.as_ref().zip(report.moves.as_ref());
+        let end = if can_compare.is_some() {
+            r.right() - 131.
+        } else {
+            r.right()
+        };
+        right(ui, pos2(end, y + 16.), &target, 15., GOLD);
         let line = if lock.line.is_empty() {
             "First to act".into()
         } else {
@@ -48,9 +70,33 @@ impl Before {
         let path = format!("{hand}   ·   {}   ·   {line}", lock.board);
         let field = rect(x, y + 45., r.width(), 26.);
         crate::desktop::deal::fit(ui, field, &path, 15., MUTED);
-        readout(ui, r.with_max_y(y + 75.), "before and after", || {
-            format!("{title}. {target}. {path}.")
-        });
+        readout(
+            ui,
+            r.with_max_x(end).with_max_y(y + 75.),
+            "before and after",
+            || format!("{title}. {target}. {path}."),
+        );
+        if let Some((moves, point)) = can_compare {
+            let action = if self.frequencies {
+                "Seat values"
+            } else {
+                "Moves"
+            };
+            if button(ui, rect(r.right() - 115., y, 115., 34.), action, Some(BLUE)) {
+                self.frequencies = !self.frequencies;
+                let focus = if self.frequencies {
+                    "Seat values"
+                } else {
+                    "Moves"
+                };
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
+                ui.ctx().request_discard("Compare the selected hands");
+            }
+            if self.frequencies {
+                moves.show(ui, r.with_min_y(y + 85.), point);
+                return;
+            }
+        }
         let at = |f: f32, t: f32| pos2(x + r.width() * f, t);
         label(ui, at(0.02, y + 104.), "Net (bb)", 14., MUTED);
         for (f, caption) in [(0.45, "Before"), (0.72, "After"), (0.98, "Change")] {
