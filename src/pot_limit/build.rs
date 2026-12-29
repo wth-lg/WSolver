@@ -13,11 +13,8 @@ impl Game {
         if !(1..=100).contains(&percent) {
             return Err("use whole opening percentages from 1 to 100");
         }
-        let menu = Menu {
-            percent: vec![percent],
-            all_in: false,
-        };
-        Ok(menu.increments(self.pot, stack, self.min_bet).next())
+        let by = amount(self.pot, stack, percent);
+        Ok((by >= self.min_bet || by == stack).then_some(by))
     }
 
     fn round(&self, street: Street) -> &Round {
@@ -52,11 +49,15 @@ impl Game {
     }
 }
 
+pub(super) fn amount(pot: u32, stack: u32, percent: u8) -> u32 {
+    ((u64::from(pot) * u64::from(percent) / 100) as u32).min(stack)
+}
+
 impl Menu {
     fn increments(&self, pot: u32, stack: u32, minimum: u32) -> impl Iterator<Item = u32> {
         let mut sizes = [0; MAX_SIZES + 1];
         for (size, &pct) in sizes.iter_mut().zip(&self.percent) {
-            *size = ((u64::from(pot) * u64::from(pct) / 100) as u32).min(stack);
+            *size = amount(pot, stack, pct);
         }
         if self.all_in && stack <= pot {
             sizes[MAX_SIZES] = stack;
