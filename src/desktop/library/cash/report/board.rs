@@ -18,6 +18,8 @@ impl Comparison {
             self.return_to = Some(board.row);
             ui.ctx().request_discard("Return to saved flops");
             true
+        } else if self.session.as_mut().is_some_and(|s| s.cancel_retry(ui)) {
+            true
         } else if self.session.take().is_some() {
             self.focus = true;
             ui.ctx().request_discard("Return from practice");

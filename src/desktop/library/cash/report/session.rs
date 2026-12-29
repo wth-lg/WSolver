@@ -1,4 +1,5 @@
 //! A deal stays fixed between frames, including the transition to feedback.
+mod results;
 use super::super::practice::repeating;
 use super::{Comparison, deal, drill};
 use crate::desktop::paint::*;
@@ -8,7 +9,13 @@ use std::hash::{BuildHasher, RandomState};
 const N: usize = 5;
 const PLAY: &str = "Practice line";
 
+struct Retry {
+    index: usize,
+    choice: Option<usize>,
+}
+
 pub(super) struct Session {
+    retry: Option<Retry>,
     draws: [[f64; 2]; N],
     choices: [Option<usize>; N],
     turn: usize,
@@ -85,12 +92,21 @@ impl Session {
     fn new(ui: &Ui) -> Self {
         let unit = || (RandomState::new().hash_one(()) >> 11) as f64 / (1_u64 << 53) as f64;
         Self {
+            retry: None,
             draws: std::array::from_fn(|_| [unit(), unit()]),
             choices: [None; N],
             turn: 0,
             cost: 0.,
             changed: ui.ctx().cumulative_frame_nr(),
         }
+    }
+    pub(super) fn cancel_retry(&mut self, ui: &Ui) -> bool {
+        if self.retry.take().is_none() {
+            return false;
+        }
+        self.changed = ui.ctx().cumulative_frame_nr();
+        ui.ctx().request_discard("Return to first attempts");
+        true
     }
     fn show(
         &mut self,
@@ -136,7 +152,9 @@ impl Session {
         if button(
             ui,
             rect(r.right() - 166., r.top(), 166., 39.),
-            if training {
+            if self.retry.is_some() {
+                "Back to results"
+            } else if training {
                 "Back to setup"
             } else {
                 "Back to report"
@@ -148,12 +166,23 @@ impl Session {
             return;
         }
         let body = r.with_min_y(r.top() + 54.);
-        if self.turn == N {
+        let (index, choice, progress) = if let Some(retry) = &self.retry {
+            (
+                retry.index,
+                retry.choice,
+                format!("Retry deal {}", retry.index + 1),
+            )
+        } else if self.turn == N {
             heading(ui, top, "Results", 23., MINT);
-            self.results(ui, body, first, ready);
+            self.results(ui, body, source, line, first, ready);
             return;
-        }
-        let progress = format!("Deal {} of {N}", self.turn + 1);
+        } else {
+            (
+                self.turn,
+                self.choices[self.turn],
+                format!("Deal {} of {N}", self.turn + 1),
+            )
+        };
         heading(ui, top, &progress, 19., MINT);
         for i in 0..N {
             let color = if self.choices[i].is_some() {
@@ -164,49 +193,36 @@ impl Session {
             ui.painter()
                 .rect_filled(rect(top.x + 20. * i as f32, top.y + 18., 16., 4.), 2, color);
         }
-        let [b, h] = self.draws[self.turn];
+        let [b, h] = self.draws[index];
         let hand = source.deal(b, h).expect("verified pool and unit draws");
         let moves = deal::play::felt(ui, body, line, &hand.question, &progress);
         let answer = |i: usize| {
             hand.answer(&hand.question.actions[i].0)
                 .expect("same hand and action")
         };
-        if let Some(i) = self.choices[self.turn] {
-            let last = self.turn + 1 == N;
+        if let Some(i) = choice {
+            let last = self.retry.is_some() || self.turn + 1 == N;
             let next = deal::play::feedback(ui, moves, line, &answer(i), "Stock", last, first);
             if ready && (next || key(Key::N)) {
-                self.turn += 1;
+                if self.retry.take().is_none() {
+                    self.turn += 1;
+                }
             } else {
                 return;
             }
         } else if let Some(i) = deal::play::choose(ui, moves, line, key)
             && ready
         {
-            self.choices[self.turn] = Some(i);
-            self.cost += answer(i).loss;
+            if let Some(retry) = &mut self.retry {
+                retry.choice = Some(i);
+            } else {
+                self.choices[self.turn] = Some(i);
+                self.cost += answer(i).loss;
+            }
         } else {
             return;
         }
         self.changed = frame;
         ui.ctx().request_discard("Advance practice");
-    }
-    fn results(&self, ui: &Ui, r: Rect, first: bool, ready: bool) {
-        let card = Rect::from_center_size(r.center(), vec2(720., 330.));
-        panel(ui, card);
-        let p = card.min + vec2(35., 45.);
-        let title = format!("{N} deals complete");
-        let cost = format!("{} bb total EV cost", deal::bb(self.cost));
-        let mean = format!("{} bb per deal", deal::bb(self.cost / N as f64));
-        let hint = "Cost compares your choice with the highest measured value for your hand.";
-        heading(ui, p, &title, 22., TEXT);
-        heading(ui, p + vec2(0., 62.), &cost, 31., MINT);
-        heading(ui, p + vec2(0., 109.), &mean, 21., TEXT);
-        label(ui, p + vec2(0., 160.), hint, 16., MUTED);
-        readout(ui, card, "cash results", || {
-            format!("{title}. {cost}. {mean}. {hint}")
-        });
-        if deal::primary(ui, p + vec2(0., 200.), "Finish", first) && ready {
-            ui.close();
-        }
     }
 }
