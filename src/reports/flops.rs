@@ -210,6 +210,56 @@ fn symmetries(ranges: &[Vec<Hand>; 2]) -> Vec<[u8; 4]> {
     permutations
 }
 
+/// All physical flops, conditional on one ordered heads-up cash line.
+pub struct CashFlops {
+    /// Preflop leaf in the built-in HU20 chart.
+    pub node: usize,
+    /// P(line), before observing any board.
+    pub preflop_probability: f64,
+    /// Flop probabilities sum to one, including boards with no saved solution.
+    pub catalog: Catalog,
+}
+
+/// Use the full average policy for one of [crate::table::heads_up::cash::LINES].
+/// Each private deal has 17,296 possible physical flops. The board weight here
+/// is P(board | line), not the chart's P(line | board). No postflop solve.
+/// Run on a worker, as opening the chart can expand the equity table.
+pub fn cash_flops(
+    line: &[(usize, crate::table::Action)],
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<CashFlops>, String> {
+    use crate::table::heads_up::{cash, class_index};
+    use chop_solver::equity::combo_cards;
+
+    let Some(reach) = cash::reach(line, cancel)? else {
+        return Ok(None);
+    };
+    let mut hands = [Vec::with_capacity(COMBOS), Vec::with_capacity(COMBOS)];
+    for id in 0..COMBOS {
+        let class = class_index(id).expect("deck combo");
+        for (seat, factors) in hands.iter_mut().zip(&reach.factors) {
+            let weight = factors[class];
+            if weight != 0. {
+                seat.push(Hand::new(combo_cards(id), weight)?);
+            }
+        }
+    }
+    let Some(catalog) = catalog(hands, threads, cancel)? else {
+        return Ok(None);
+    };
+    // Each button combo has C(50,2) disjoint big blind combos.
+    let prior = catalog.mass / (COMBOS * 1225) as f64;
+    if !reach.probability.is_normal() || (prior - reach.probability).abs() > 1e-11 * prior {
+        return Err("Private hand weights disagree with the preflop chart.".into());
+    }
+    Ok(Some(CashFlops {
+        node: reach.node,
+        preflop_probability: reach.probability,
+        catalog,
+    }))
+}
+
 /// Enumerate flop chance using the standard range parser (1 MiB combined).
 /// Counts are exact for the parsed f32 weights, then rounded to f64 for reporting.
 /// The private pool accepts 1–64 workers, with at most eight counting tasks.
