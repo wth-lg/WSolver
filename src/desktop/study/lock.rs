@@ -174,6 +174,14 @@ impl Session {
         self.experiment
             .open(&self.study, self.node, self.selected, "Larger text");
     }
+
+    pub(in crate::desktop) fn open_overall_rate(&mut self) {
+        let editor = self
+            .experiment
+            .open(&self.study, self.node, self.selected, "Overall rate");
+        editor.tab = Tab::Rate;
+        editor.view.at_opening();
+    }
 }
 
 impl Lab {
@@ -196,9 +204,15 @@ impl Lab {
         }
     }
 
-    fn open(&mut self, study: &Study, node: usize, selected: usize, focus: &'static str) {
+    fn open(
+        &mut self,
+        study: &Study,
+        node: usize,
+        selected: usize,
+        focus: &'static str,
+    ) -> &mut Editor {
         let hand = &study.decisions[node].hands[selected];
-        self.editor = Some(Editor {
+        self.editor.insert(Editor {
             node,
             selected,
             tab: Tab::Draft,
@@ -211,7 +225,7 @@ impl Lab {
             fields: draft(study, hand),
             phase: Phase::Draft,
             view: compare::Selection::new(study, node, hand),
-        });
+        })
     }
 
     pub(super) fn show(&mut self, ui: &Ui, r: Rect, study: &Study, node: usize, selected: usize) {

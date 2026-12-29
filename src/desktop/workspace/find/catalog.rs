@@ -9,6 +9,7 @@ pub(super) enum Destination {
     Personal,
     Five,
     WhatIf,
+    OpeningRate,
     PlayerReads,
     Flops,
     Saved,
@@ -30,7 +31,7 @@ impl Destination {
             Self::Tab(page) => page,
             Self::Lesson(_) => Page::Home,
             Self::Personal | Self::Five => Page::Practice,
-            Self::WhatIf => Page::Study,
+            Self::WhatIf | Self::OpeningRate => Page::Study,
             Self::PlayerReads | Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
             Self::Calculator(_)
@@ -45,6 +46,7 @@ impl Destination {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Task {
     pub title: &'static str,
     pub hint: &'static str,
@@ -131,6 +133,12 @@ pub(super) const TASKS: &[Task] = &[
         "sizing bets size raise raises advanced",
     ),
     task(
+        Destination::OpeningRate,
+        "Overall rate · Bet or check",
+        "Choose a frequency for the opening move. Let each hand adapt.",
+        "frequency locking lock half the time 50 percent range across all hands start opening action how often what if",
+    ),
+    task(
         Tab(Page::Study),
         "Hand groups",
         "At a solved decision, choose Hand groups to compare action mixes.",
@@ -158,7 +166,7 @@ pub(super) const TASKS: &[Task] = &[
         Destination::PlayerReads,
         "Player reads",
         "Try four Hold’em spots. Change one hand or a whole class in What if?",
-        "holdem locks suit memory ace king suited what if experiment nodelock bluff study",
+        "holdem locks suit memory ace king suited what if experiment nodelock bluff study overall rate frequency example",
     ),
     task(
         Saved,
