@@ -113,7 +113,8 @@ fn action_header(r: Rect) -> (f32, f32, f32) {
 }
 
 impl View {
-    pub fn aces(ui: &Ui, game: &Explorer) -> Self {
+    pub fn aces(ui: &Ui, solved: &Solved) -> Self {
+        let game = &solved.chips;
         let line = vec![Step::Play(0, Action::Check), Step::Play(1, Action::Bet(50))];
         let mut view = Self {
             line,
@@ -127,6 +128,11 @@ impl View {
                 .iter()
                 .position(|h| h.combo.cards.contains(&ace))
                 .unwrap_or(0);
+            let mut board = [0; 5];
+            let pos = Position {
+                board: solved.visible(pos.board, &mut board),
+                ..pos
+            };
             view.compare(ui, game, &pos);
         }
         view
@@ -195,6 +201,11 @@ impl View {
         }
         let step = match game {
             Policy::Chips(game) => game.replay(&self.line).map(|pos| {
+                let mut board = [0; 5];
+                let pos = Position {
+                    board: solved.visible(pos.board, &mut board),
+                    ..pos
+                };
                 let deal = matches!(pos.next, Next::Deal(_));
                 let end = matches!(pos.next, Next::Fold { .. } | Next::Showdown { .. });
                 self.board(ui, top.shrink(16.), &pos, deal, end);
@@ -241,6 +252,11 @@ impl View {
                 }
             }),
             Policy::Prizes(game) => game.replay(&self.line).map(|pos| {
+                let mut board = [0; 5];
+                let pos = Position {
+                    board: solved.visible(pos.board, &mut board),
+                    ..pos
+                };
                 let deal = matches!(pos.next, PrizeNext::Deal(_));
                 let end = matches!(
                     pos.next,
@@ -349,6 +365,17 @@ impl View {
                 );
             }
         }
+        readout(ui, r, "explorer board", || {
+            format!(
+                "{street}. Board, {}. {label_pot} {} chips. OOP paid {} with {} left. IP paid {} with {} left. {text}",
+                card_names(pos.board),
+                pos.pot,
+                pos.committed[0],
+                pos.behind[0],
+                pos.committed[1],
+                pos.behind[1]
+            )
+        });
         let y = r.bottom() - line.size().y;
         heading(ui, pos2(x, y + 9.), format!("{street}  ·"), 14., MINT);
         ui.painter().galley(pos2(x + 52., y), line, TEXT);

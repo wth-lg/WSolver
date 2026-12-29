@@ -1,4 +1,5 @@
 use super::{tournament::Tournament, training::Training};
+use chop_solver::cards::{Card, parse_board};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use wsolver::{
@@ -50,9 +51,21 @@ pub(super) struct Spot {
 }
 
 pub(super) struct Solved {
+    flop: [Card; 3],
     pub chips: Arc<Explorer>,
     pub prizes: Option<PrizeExplorer>,
     pub bluffs: Option<[f64; 2]>,
+}
+
+impl Solved {
+    // Only the first three cards share a sorted deal key. Reorder the
+    // display on the stack, leaving new streets and the lookup key alone.
+    pub fn visible<'a>(&self, public: &[Card], buffer: &'a mut [Card; 5]) -> &'a [Card] {
+        let visible = &mut buffer[..public.len()];
+        visible[..3].copy_from_slice(&self.flop);
+        visible[3..].copy_from_slice(&public[3..]);
+        visible
+    }
 }
 
 pub(super) const PRIZE_TARGET: f64 = 0.000001;
@@ -414,7 +427,9 @@ impl Spot {
         } else {
             None
         };
+        let order = parse_board(&self.board)?;
         Ok(Solved {
+            flop: [order[0], order[1], order[2]],
             chips: chips.into(),
             prizes,
             bluffs: None,
