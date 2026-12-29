@@ -10,6 +10,7 @@ pub mod deals;
 mod five;
 pub mod postflop;
 pub mod preflop;
+pub mod profile;
 mod range;
 mod ranks;
 pub mod river;
