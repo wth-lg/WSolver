@@ -1,5 +1,6 @@
 mod editor;
 mod job;
+mod library;
 mod summary;
 mod walk;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use wsolver::{
 };
 
 pub(super) struct Workspace {
+    shelf: Option<library::Shelf>,
     example: Option<usize>,
     editor: Option<editor::Editor>,
     draft: Study,
@@ -40,6 +42,7 @@ fn example(i: usize) -> Study {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
+            shelf: None,
             example: Some(0),
             editor: None,
             draft: example(0),
@@ -66,6 +69,18 @@ impl Workspace {
                 self.walk = None;
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Explore hand")));
                 ui.ctx().request_discard("Return to the three-way result");
+            }
+            return;
+        }
+        if let Some(shelf) = &mut self.shelf {
+            if let Some(done) = shelf.show(ui, body, gap, &self.draft) {
+                if let library::Exit::Review(i) = done {
+                    self.editor = Some(editor::Editor::new(shelf.get(i)));
+                } else {
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Saved setups")));
+                }
+                self.shelf = None;
+                ui.ctx().request_discard("Return from saved setups");
             }
             return;
         }
@@ -96,6 +111,15 @@ impl Workspace {
             summary::progress(ui, r, job, self.draft.rounds);
         } else {
             summary::intro(ui, r, &self.draft, self.error.as_deref());
+            if button(
+                ui,
+                rect(r.right() - 145., r.top(), 145., 35.),
+                "Saved setups",
+                None,
+            ) {
+                self.shelf = Some(library::Shelf::load());
+                ui.ctx().request_discard("Open saved setups");
+            }
         }
     }
 
