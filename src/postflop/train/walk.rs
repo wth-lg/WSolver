@@ -448,16 +448,21 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                         lock.apply(policy, reach[*player], true)?;
                     }
                     let (value, scratch) = rest.split_at_mut(n);
-                    out.fill(0.);
-                    for (action, row) in actions
+                    // Write the first child's result directly to the accumulator.
+                    // Remaining actions add in the same order, including paired lanes.
+                    for (index, (action, row)) in actions
                         .iter()
                         .zip(policy.chunks_exact(reach[*player].len()))
+                        .enumerate()
                     {
                         let mut next = reach;
                         next[*player] = row;
-                        gain += self.visit(action.child, board, next, cells, value, scratch)?;
-                        for i in 0..n {
-                            out[i] += value[i];
+                        let target = if index == 0 { &mut *out } else { &mut *value };
+                        gain += self.visit(action.child, board, next, cells, target, scratch)?;
+                        if index > 0 {
+                            for i in 0..n {
+                                out[i] += value[i];
+                            }
                         }
                     }
                     return Ok(gain);
