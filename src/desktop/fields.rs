@@ -51,7 +51,18 @@ pub(super) fn named_input(
     changed
 }
 
+pub(super) fn document(ui: &mut Ui, r: Rect, name: &str, text: &mut String) -> bool {
+    let changed = edit(ui, r, name, text, Input::Document);
+    let id = ui.make_persistent_id(name);
+    if ui.ctx().has_accesskit_node(id) {
+        ui.ctx()
+            .accesskit_node_builder(id, |node| node.set_label(name));
+    }
+    changed
+}
+
 enum Input {
+    Document,
     Single,
     Multi,
     Weights { first: bool },
@@ -102,6 +113,7 @@ fn edit(ui: &mut Ui, r: Rect, name: &str, text: &mut String, mode: Input) -> boo
     let area = child.max_rect();
     let font = match mode {
         Input::Weights { .. } => FontId::monospace(15.),
+        Input::Document => FontId::monospace(13.5),
         Input::Multi => FontId::proportional(13.5),
         Input::Single => FontId::proportional(15.),
     };
