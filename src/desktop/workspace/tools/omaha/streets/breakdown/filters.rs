@@ -1,22 +1,59 @@
 use super::*;
-use wsolver::equity::omaha::postflop::navigation::breakdown::Row;
+use chop_solver::cards::card_name;
+use wsolver::equity::omaha::postflop::navigation::breakdown::{Filter, Row};
 
-#[derive(Default)]
-pub(super) struct Filters {
+#[derive(Default, Clone)]
+pub(super) struct Selection {
     kept: Vec<(Kind, &'static str)>,
+    cards: Vec<Card>,
+    exact: Filter,
 }
 
-impl Filters {
-    pub(super) fn accepts(&self, row: &Row) -> bool {
-        self.kept.iter().all(|(kind, _)| kind.matches(row))
+impl Selection {
+    pub(super) fn cards(&self) -> &[Card] {
+        &self.cards
     }
-
+    pub(super) fn with_cards(&self, cards: &[Card]) -> Self {
+        let mut next = self.clone();
+        next.exact
+            .require(cards)
+            .expect("a subset of one reached holding");
+        next.cards = cards.to_vec();
+        next
+    }
+    pub(super) fn accepts(&self, row: &Row) -> bool {
+        self.exact.matches(row) && self.kept.iter().all(|(kind, _)| kind.matches(row))
+    }
     pub(super) fn active(&self) -> bool {
-        !self.kept.is_empty()
+        !self.kept.is_empty() || !self.cards.is_empty()
+    }
+    fn description(&self) -> String {
+        let mut parts = self.kept.iter().map(|v| v.1).collect::<Vec<_>>();
+        let names = self
+            .cards
+            .iter()
+            .copied()
+            .map(card_name)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !names.is_empty() {
+            parts.push(&names);
+        }
+        parts.join("  +  ")
     }
 }
 
 impl Mix {
+    pub(super) fn apply(&mut self, ui: &Ui, next: Selection) {
+        if next.active() {
+            self.undo.push(std::mem::replace(&mut self.filters, next));
+        } else {
+            self.filters = next;
+            self.undo.clear();
+        }
+        self.changed(ui);
+    }
+
     fn changed(&mut self, ui: &Ui) {
         self.chosen = None;
         self.hand = None;
@@ -29,13 +66,7 @@ impl Mix {
         }
         let line = r.with_max_y(r.top() + 34.);
         ui.painter().rect_filled(line, 8, rgb(23, 57, 61));
-        let description = self
-            .filters
-            .kept
-            .iter()
-            .map(|v| v.1)
-            .collect::<Vec<_>>()
-            .join("  +  ");
+        let description = self.filters.description();
         let names = format!("Kept   ·   {description}");
         let area = line.with_max_x(line.right() - 197.);
         let size = ui
@@ -69,9 +100,10 @@ impl Mix {
         );
         if reset || undo {
             if reset {
-                self.filters.kept.clear();
+                self.filters = Default::default();
+                self.undo.clear();
             } else {
-                self.filters.kept.pop();
+                self.filters = self.undo.pop().unwrap_or_default();
             }
             self.changed(ui);
         }
@@ -93,8 +125,9 @@ impl Mix {
         let keep = button_response(ui, left.with_max_x(left.right() - 4.), "Keep group", None);
         keep.widget_info(|| WidgetInfo::labeled(Role::Button, keep.enabled(), "Keep group"));
         if keep.clicked() || shortcut(ui, Key::K) {
-            self.filters.kept.push((key, name));
-            self.changed(ui);
+            let mut next = self.filters.clone();
+            next.kept.push((key, name));
+            self.apply(ui, next);
         }
         keep.on_hover_text("K · Keep just these hands, then look at another group.");
         right.with_min_x(right.left() + 4.)
