@@ -6,6 +6,7 @@ mod adaptive;
 pub use adaptive::{Adaptive, Evaluator, Selection};
 mod game;
 mod layout;
+pub mod lock;
 mod mass;
 mod orders;
 mod profile;
