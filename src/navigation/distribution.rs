@@ -2,8 +2,10 @@
 
 mod blockers;
 mod changes;
+mod exchange;
 pub use blockers::{BlockerComparison, BlockerGroup, GroupAction, PinnedAction};
 pub use changes::{ActionChange, HandChange};
+pub use exchange::{Exchange, ExchangeHand, OpeningExchange};
 
 use super::{Choice, Decision, Solved};
 use chop_solver::{
