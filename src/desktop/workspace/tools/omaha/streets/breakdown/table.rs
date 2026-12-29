@@ -35,10 +35,22 @@ impl Mix {
             self.action = (self.action + 1).min(self.moves.len() - 1);
         }
         label(ui, pos2(r.left(), r.top() + 18.), "Compare", 15., MUTED);
-        let w = ((r.width() - 78.) / self.moves.len() as f32).min(161.);
+        let width = |m: &Move| {
+            ui.painter()
+                .layout_no_wrap(m.name.clone(), bold(14.), TEXT)
+                .size()
+                .x
+                + 20.
+        };
+        let n = self.moves.len() as f32;
+        let available = (r.width() - 78.).min(n * 161.);
+        let spare = (available - self.moves.iter().map(width).sum::<f32>()) / n;
+        let mut x = r.left() + 78.;
         for (i, movement) in self.moves.iter().enumerate() {
             let name = &movement.name;
-            let a = rect(r.left() + 78. + w * i as f32, r.top(), w - 6., 36.);
+            let w = width(movement) + spare;
+            let a = rect(x, r.top(), w - 6., 36.);
+            x += w;
             let active = i == self.action;
             let b = keyed_button(ui, a, name, active.then_some(MINT), ("compare move", i));
             b.widget_info(|| {
@@ -89,7 +101,7 @@ impl Mix {
         for (end, title) in [
             (count, "Hands"),
             (share, "Range"),
-            (play, focus.rate),
+            (play, focus.rate.as_str()),
             (part, focus.share),
         ] {
             right(ui, pos2(end, y), title, 14., MUTED);
@@ -247,7 +259,7 @@ impl Mix {
         for (i, (value, heading_text, details, color)) in [
             (
                 freq.within,
-                focus.rate,
+                focus.rate.as_str(),
                 format!("How often do you {verb} with hands in this group?"),
                 MINT,
             ),

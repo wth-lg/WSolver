@@ -36,12 +36,12 @@ pub(super) const RANGE: &str = "Range mix";
 struct Move {
     name: String,
     verb: String,
-    rate: &'static str,
+    rate: String,
     share: &'static str,
 }
 
 impl Move {
-    fn new<N>(a: Action, seat: usize, pos: &Position<'_, N>) -> Self {
+    fn new<N>(a: Action, seat: usize, pos: &Position<'_, N>, menu: &[(Action, f64)]) -> Self {
         let (rate, share) = match a {
             Action::Bet(_) => ("Bet rate", "Share of bets"),
             Action::Check => ("Check rate", "Share of checks"),
@@ -49,11 +49,23 @@ impl Move {
             Action::Fold => ("Fold rate", "Share of folds"),
             Action::RaiseTo(_) => ("Raise rate", "Share of raises"),
         };
+        let several = menu.iter().any(|&(other, _)| {
+            a != other
+                && matches!(
+                    (a, other),
+                    (Action::Bet(_), Action::Bet(_)) | (Action::RaiseTo(_), Action::RaiseTo(_))
+                )
+        });
+        let action = super::view::action_name(a);
         Self {
             name: move_name(a, seat, pos),
-            verb: super::view::action_name(a).to_lowercase(),
-            rate,
-            share,
+            verb: action.to_lowercase(),
+            rate: if several {
+                format!("{action} rate")
+            } else {
+                rate.into()
+            },
+            share: if several { "Share of move" } else { share },
         }
     }
 }
@@ -96,7 +108,7 @@ impl Mix {
         let book = Breakdown::new(pos.board, hands)?;
         let moves = actions
             .iter()
-            .map(|&(a, _)| Move::new(a, seat, pos))
+            .map(|&(a, _)| Move::new(a, seat, pos, actions))
             .collect::<Vec<_>>();
         Ok(Box::new(Self {
             seat,

@@ -83,7 +83,7 @@ impl Mix {
         let rows = [
             ("Matching hands", group_name),
             ("Share of full range", pct(group.share)),
-            (m.rate, rate(value.within)),
+            (m.rate.as_str(), rate(value.within)),
             (m.share, rate(value.contribution)),
         ];
         heading(ui, pos2(x, y + 140.), &m.name, 17., MINT);
