@@ -38,7 +38,17 @@ impl Study {
             .backdrop_color(Color32::from_black_alpha(180))
             .show(ui.ctx(), |ui| {
                 let (_, r) = ui.allocate_space(vec2(628., 510.));
-                heading(ui, r.min + vec2(0., 17.), "One bet for a range", 23., TEXT);
+                heading(
+                    ui,
+                    r.min + vec2(0., 17.),
+                    if self.all {
+                        "Compare menus"
+                    } else {
+                        "One bet for a range"
+                    },
+                    23.,
+                    TEXT,
+                );
                 for (i, (title, example)) in [("Read results", false), ("Why bluff?", true)]
                     .into_iter()
                     .enumerate()
@@ -60,6 +70,7 @@ impl Study {
                         body,
                         self.result.as_ref().and_then(|r| r.as_ref().ok()),
                         self.selected,
+                        self.all,
                     );
                 }
                 if button(
@@ -87,21 +98,23 @@ impl Study {
 }
 
 impl Guide {
-    fn read(ui: &Ui, body: Rect, report: Option<&Report>, selected: usize) {
+    fn read(ui: &Ui, body: Rect, report: Option<&Report>, selected: usize, all: bool) {
         let (focus, message) = if let Some(report) = report {
             let choice = &report.rows[selected].candidate;
             let focus = format!(
                 "{}   ·   {}",
-                name(choice),
+                name(choice, all),
                 ["OOP", "IP"][report.seat as usize]
             );
             let message=match report.verdict() {
-                            Verdict::Best(i)=>format!("{} leads. Even its lower value is above every other upper value. This applies only to the sizes, hands and rules you tested.",name(&report.rows[i].candidate)),
+                            Verdict::Best(i)=>format!("{} leads. Even its lower value is above every other upper value. This applies only to the sizes, hands and rules you tested.",name(&report.rows[i].candidate,all)),
                             Verdict::Overlap=>"The estimates overlap. Another run with a smaller gap goal and enough rounds may separate the sizes. They may also be worth the same.".into(),
                             Verdict::Provisional=>"At least one game missed its goal. Select a row to see where it stopped. Try more rounds if the work limit allows it.".into(),
                             Verdict::Incomplete=>"At least one game is missing. Select that row for the reason. Try fewer hands or fewer rounds if it exceeded the work limit.".into(),
                         };
             (focus, message)
+        } else if all {
+            ("What changes between games?".into(),"Test all combinations of your current and requested bets, up to four chip prices. A slash separates bets in the same game. Both players learn each game from scratch.".into())
         } else {
             ("What changes between games?".into(),"Only the opening options change. Each bet gets its own game. Full menu offers the original sizes together. Both players learn each game from scratch.".into())
         };
