@@ -4,13 +4,16 @@ pub(super) use hands::{Hands, OPEN};
 mod outcome;
 use super::*;
 use crate::desktop::model::schedule_name;
+use wsolver::navigation::OpeningTarget;
 use wsolver::postflop::{
+    frequency::Update,
     sharing::Mode,
     update::{Method as ScheduleRule, Schedule},
 };
 
 pub(super) struct Input {
     column: usize,
+    update: Update,
     percent: String,
     original: Option<f64>,
 }
@@ -19,9 +22,48 @@ impl Input {
     pub(super) fn new(study: &Study) -> Self {
         Self {
             column: 1,
+            update: Update::Regret,
             percent: "50".into(),
             original: outcome::original(study),
         }
+    }
+    fn choose(&mut self, ui: &mut Ui, area: Rect, s: f32, busy: bool) {
+        let part = area.width() * 0.31;
+        let left = area.right() - 2. * part;
+        let label = "Opening";
+        ui.painter().text(
+            area.left_center(),
+            Align2::LEFT_CENTER,
+            label,
+            fit(ui, label, 15. * s, left - area.left() - 6.),
+            TEXT,
+        );
+        for (i, (name, rule)) in [("Standard", Update::Regret), ("Mirror", Update::Mirror)]
+            .into_iter()
+            .enumerate()
+        {
+            let r = rect(
+                left + i as f32 * part + 3.,
+                area.top(),
+                part - 3.,
+                area.height(),
+            );
+            let selected = self.update == rule;
+            if !busy {
+                if control(ui, r, name, selected.then_some(MINT), s) && !selected {
+                    self.update = rule;
+                    ui.ctx().request_discard("Show the chosen opening method");
+                }
+            } else if selected {
+                right(ui, r.right_center(), name, 15. * s, MINT);
+            }
+        }
+        readout(ui, area.with_max_x(left), "opening method", || {
+            match self.update {
+                Update::Regret => "Opening method. Standard selected.".into(),
+                Update::Mirror => "Opening method. Mirror selected. Experimental.".into(),
+            }
+        });
     }
 }
 
@@ -39,34 +81,48 @@ fn settings(solved: &Solved) -> (ScheduleRule, Mode) {
     }
 }
 
-pub(super) fn storage(original: &Solved, after: Option<&Solved>) -> String {
-    let name = schedule_name(settings(original).0);
-    let study = match original.method() {
-        Method::Native => "Original Native".to_owned(),
-        Method::Compact(_) => format!("Original {:.2} MiB", original.estimate().total_mb),
-    };
-    let price = after
-        .map(|game| {
-            let storage = match game.method() {
-                Method::Compact(info) if info.storage == Mode::Suits => "shared",
-                _ => "separate",
-            };
-            format!("   ·   Est. {:.2} MiB {storage}", game.estimate().total_mb)
-        })
-        .unwrap_or_default();
-    format!("{study}   ·   Overall rate uses Compact {name}{price}")
+impl Input {
+    pub(super) fn storage(&self, original: &Solved, after: Option<&Solved>) -> String {
+        let name = schedule_name(settings(original).0);
+        let study = match original.method() {
+            Method::Native => "Original Native".to_owned(),
+            Method::Compact(_) => format!("Original {:.2} MiB", original.estimate().total_mb),
+        };
+        let price = after
+            .map(|game| {
+                let storage = match game.method() {
+                    Method::Compact(info) if info.storage == Mode::Suits => "shared",
+                    _ => "separate",
+                };
+                format!("   ·   Est. {:.2} MiB {storage}", game.estimate().total_mb)
+            })
+            .unwrap_or_default();
+        if after
+            .and_then(Solved::opening_rate)
+            .map_or(self.update, |r| r.update)
+            == Update::Mirror
+        {
+            format!("{study}   ·   Mirror opening   ·   Compact {name} later{price}")
+        } else {
+            format!("{study}   ·   Overall rate uses Compact {name}{price}")
+        }
+    }
 }
 
 pub(super) fn solve(
     original: &Solved,
     key: &str,
     target: f64,
+    update: Update,
     stop: &AtomicBool,
 ) -> Result<Phase, String> {
     let (method, mode) = settings(original);
-    let game = Tree::new(original.tree().spot().clone())?.solve_frequency(
-        key,
-        target,
+    let game = Tree::new(original.tree().spot().clone())?.solve_frequency_with(
+        OpeningTarget {
+            key,
+            target,
+            update,
+        },
         method,
         mode,
         stop,
@@ -249,7 +305,25 @@ impl Editor {
                     100. * target
                 )
             };
-            note(ui, message, &guide, 15. * s, MUTED);
+            let top = message.top();
+            self.rate.choose(ui, message.with_max_y(top + 36.), s, busy);
+            let guide = if self.rate.update == Update::Mirror {
+                if message.height() >= 147. {
+                    format!(
+                        "{guide}\n\nTry this experiment if the gap stays high. It may take longer."
+                    )
+                } else {
+                    "Try Mirror if the gap stays high. It may take longer.".into()
+                }
+            } else if message.height() < 123. {
+                format!(
+                    "{action} on {:.2}% of deals. Each hand can differ.",
+                    100. * target
+                )
+            } else {
+                guide
+            };
+            note(ui, message.with_min_y(top + 45.), &guide, 14. * s, MUTED);
             if busy {
                 note(ui, button, "Solving…", 15. * s, MUTED);
             } else if control(ui, button, "Solve overall rate", Some(MINT), s) {
@@ -258,6 +332,7 @@ impl Editor {
                         .key
                         .clone(),
                     target,
+                    update: self.rate.update,
                 });
             }
         }
