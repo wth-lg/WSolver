@@ -1,5 +1,5 @@
 use super::super::sweep::prizes::PrizeScale;
-use super::super::{PrizeHand, PrizeProgress, PrizeSolution, PrizeTrainOptions};
+use super::super::{Method, PrizeHand, PrizeProgress, PrizeSolution, PrizeTrainOptions, Schedule};
 use super::replay::{Sum, View};
 use super::{Betting, Holding, Layout, Limits, Position, Prepared, Step, UpdateOrder, deals};
 use crate::{
@@ -12,10 +12,10 @@ use std::{cmp::Ordering, sync::atomic::AtomicBool};
 /// The layout and price cache have separate construction budgets. Training
 /// includes both retained allocations and measures gains in payout units.
 #[derive(Clone, Copy, Debug)]
-pub struct PrizeOptions {
+pub struct PrizeOptions<M = Schedule> {
     pub layout: Limits,
     pub cache: postflop::Limits,
-    pub training: PrizeTrainOptions,
+    pub training: PrizeTrainOptions<M>,
     pub order: UpdateOrder,
 }
 
@@ -60,16 +60,16 @@ pub enum PrizeNext<'a> {
 
 /// A trained tournament policy and the original tree, deals and prices.
 /// The solver's scratch, group views and regret arrays are released after training.
-pub struct PrizeExplorer {
+pub struct PrizeExplorer<M = Schedule> {
     layout: Layout,
     solution: PrizeSolution,
-    options: PrizeOptions,
+    options: PrizeOptions<M>,
     offsets: Vec<[u32; 3]>,
     prices: Vec<postflop::Seat>,
     scale: PrizeScale,
 }
 
-impl PrizeExplorer {
+impl<M: Copy + Into<Method>> PrizeExplorer<M> {
     /// Train once on a worker and move the result back to the caller.
     /// The ledger must match the pot and stacks behind. Budgets exclude
     /// the supplied betting tree, deal plan and ledger. Cancellation returns Ok(None).
@@ -77,7 +77,7 @@ impl PrizeExplorer {
         betting: Betting,
         deals: deals::Plan,
         table: &Table,
-        options: PrizeOptions,
+        options: PrizeOptions<M>,
         cancel: &AtomicBool,
         notify: impl FnMut(PrizeProgress) + Send,
     ) -> Result<Option<Self>, String> {
@@ -118,7 +118,7 @@ impl PrizeExplorer {
     pub fn solution(&self) -> &PrizeSolution {
         &self.solution
     }
-    pub fn options(&self) -> PrizeOptions {
+    pub fn options(&self) -> PrizeOptions<M> {
         self.options
     }
 

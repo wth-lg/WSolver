@@ -1,6 +1,6 @@
 use super::super::{
-    Betting, Limits, Prepared, Progress, Solution, Stop, TrainOptions, Value, deals,
-    navigation::UpdateOrder,
+    Betting, Limits, Method, Prepared, Progress, Schedule, Solution, Stop, TrainOptions, Value,
+    deals, navigation::UpdateOrder,
 };
 use super::{Candidate, Openings, Seat};
 use crate::pot_limit::Action;
@@ -10,11 +10,11 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug)]
-pub struct Options {
+pub struct Options<M = Schedule> {
     /// Per candidate, including terminals.
     pub max_nodes: usize,
     pub layout: Limits,
-    pub training: TrainOptions,
+    pub training: TrainOptions<M>,
     pub order: UpdateOrder,
     /// Soft deadline across the comparison, excluding the supplied deal plan.
     /// The current round and its evaluation can run over.
@@ -60,7 +60,7 @@ impl Openings {
     pub fn compare(
         self,
         deals: &deals::Plan,
-        options: Options,
+        options: Options<impl Into<Method> + Copy>,
         cancel: &AtomicBool,
         mut notify: impl FnMut(usize, u32) + Send,
     ) -> Option<Report> {
@@ -89,7 +89,7 @@ impl Openings {
     }
 }
 
-impl Options {
+impl<M: Copy + Into<Method>> Options<M> {
     fn solve(
         self,
         deals: &deals::Plan,
