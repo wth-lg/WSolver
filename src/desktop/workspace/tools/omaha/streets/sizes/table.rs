@@ -73,6 +73,38 @@ impl Plot {
     }
 }
 
+fn page(ui: &Ui, r: Rect, count: usize, selected: &mut usize) -> std::ops::Range<usize> {
+    let h = r.height() - 203.;
+    if h / count as f32 >= 34. {
+        right(
+            ui,
+            r.right_top() + vec2(0., 42.),
+            "Select a row  ·  Up / Down",
+            13.,
+            MUTED,
+        );
+        return 0..count;
+    }
+    // Up to ten distinct games in a window with room for six rows.
+    let split = count.div_ceil(2);
+    let first = *selected < split;
+    let y = r.top() + 24.;
+    let (target, caption, key, range) = if first {
+        (split, "Next", Key::PageDown, 0..split)
+    } else {
+        (0, "Previous", Key::PageUp, split..count)
+    };
+    let span = format!("{}–{} of {count}", range.start + 1, range.end);
+    let number = rect(r.right() - 211., y, 92., 32.);
+    right(ui, number.right_center(), &span, 14., TEXT);
+    readout(ui, number, "page", || format!("Showing games {span}."));
+    if button(ui, rect(r.right() - 107., y, 107., 32.), caption, None) || shortcut(ui, key) {
+        *selected = target;
+        ui.ctx().request_discard("Page through sizes");
+    }
+    range
+}
+
 pub(super) fn results(ui: &Ui, r: Rect, report: &Report, selected: &mut usize) {
     let best = report.verdict();
     let (summary, color) = match best {
@@ -88,30 +120,6 @@ pub(super) fn results(ui: &Ui, r: Rect, report: &Report, selected: &mut usize) {
     let seat = ["OOP", "IP"][report.seat as usize];
     let detail = format!("{seat} expected chips from the start of each game");
     label(ui, r.min + vec2(0., 42.), &detail, 15., MUTED);
-    right(
-        ui,
-        r.right_top() + vec2(0., 42.),
-        "Select a row  ·  Up / Down",
-        13.,
-        MUTED,
-    );
-    announce(ui, r.with_max_y(r.top() + 55.), || {
-        format!("{summary}. {detail}. Use Up or Down to select a row.")
-    });
-
-    let x = |f: f32| r.left() + f * r.width();
-    let top = r.top() + 87.;
-    let height = ((r.height() - 203.) / report.rows.len() as f32).min(61.);
-    for (offset, title) in [
-        (0.02, "Open"),
-        (0.28, "Bet rate"),
-        (0.41, "EV  ·  chips"),
-        (0.54, "vs. current"),
-        (0.73, "Gap / pot"),
-        (0.87, "Finish"),
-    ] {
-        label(ui, pos2(x(offset), top - 16.), title, 13., MUTED);
-    }
     let last = report.rows.len() - 1;
     let next = if shortcut(ui, Key::ArrowUp) {
         Some(selected.saturating_sub(1))
@@ -127,9 +135,33 @@ pub(super) fn results(ui: &Ui, r: Rect, report: &Report, selected: &mut usize) {
     if let Some(index) = next {
         *selected = index;
     }
+    let rows = page(ui, r, report.rows.len(), selected);
+    announce(ui, r.with_max_y(r.top() + 55.), || {
+        format!("{summary}. {detail}. Use Up or Down to select a row.")
+    });
+
+    let x = |f: f32| r.left() + f * r.width();
+    let top = r.top() + 87.;
+    let height = ((r.height() - 203.) / rows.len() as f32).min(61.);
+    for (offset, title) in [
+        (0.02, "Open"),
+        (0.28, "Bet rate"),
+        (0.41, "EV  ·  chips"),
+        (0.54, "vs. current"),
+        (0.73, "Gap / pot"),
+        (0.87, "Finish"),
+    ] {
+        label(ui, pos2(x(offset), top - 16.), title, 13., MUTED);
+    }
     let plot = Plot::new(report);
-    for (i, row) in report.rows.iter().enumerate() {
-        let area = rect(r.left(), top + i as f32 * height, r.width(), height - 4.);
+    for i in rows.clone() {
+        let row = &report.rows[i];
+        let area = rect(
+            r.left(),
+            top + (i - rows.start) as f32 * height,
+            r.width(),
+            height - 4.,
+        );
         let y = area.center().y;
         let b = hit(ui, area, ("size", i));
         if next == Some(i) {
@@ -225,7 +257,7 @@ pub(super) fn results(ui: &Ui, r: Rect, report: &Report, selected: &mut usize) {
     }
     explain(
         ui,
-        r.with_min_y(top + height * report.rows.len() as f32 + 8.),
+        r.with_min_y(top + height * rows.len() as f32 + 8.),
         report,
         *selected,
     );
@@ -282,12 +314,9 @@ fn explain(ui: &Ui, r: Rect, report: &Report, i: usize) {
     let terms = if i == 0 {
         "No opening bet".into()
     } else {
-        percentages(&row.candidate.percentages) + " of pot"
+        format!("From {}", percentages(&row.candidate.percentages))
     };
-    let detail = format!(
-        "Value range   {} chips     ·     {terms}",
-        span(value, false)
-    );
+    let detail = format!("Value range   {} chips   ·   {terms}", span(value, false));
     heading(ui, r.min + vec2(0., 13.), &headline, 17., ink);
     right(ui, r.right_top() + vec2(0., 13.), &status, 13., MUTED);
     label(ui, r.min + vec2(0., 39.), &detail, 14., TEXT);
