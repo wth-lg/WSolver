@@ -134,15 +134,16 @@ pub(super) fn support<'a>(ui: &mut Ui, row: &'a Row) -> Option<&'a Conditional> 
             v.prefix_fallback, v.actor_fallback, v.suffix_fallback
         ),
     );
+    if let Some(price) = row.supported_price() {
+        return Some(price);
+    }
     if v.prefix_fallback + v.actor_fallback + v.suffix_fallback > 0 {
         ui.colored_label(GOLD, "No price. Some deals relied on a uniform fallback.");
-    } else if train.reached == 0 || train.counterfactual < 30 || v.effective_samples < 30. {
+    } else {
         ui.colored_label(
             GOLD,
             "No price. We require this line in training, 30 samples with opponent reach and 30 effective fresh deals.",
         );
-    } else {
-        return Some(v);
     }
     None
 }

@@ -3,7 +3,10 @@
 //! the frozen policy, including subsequent decisions by the original actor.
 //! No optimization, rake, postflop betting or conditioning on a future board.
 
+mod practice;
 mod stats;
+
+pub use practice::Calls;
 
 use super::{Action, Coverage, Hand, Plan, Report, STREAM_END, Tree, evaluate, plan};
 use crate::table::{MAX_RAISES, MAX_SEATS, MAX_SIZES, Node, deals::sample::Sample};
