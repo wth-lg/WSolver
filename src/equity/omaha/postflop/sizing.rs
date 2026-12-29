@@ -3,7 +3,9 @@
 //! the start, including before IP reaches the decision.
 
 mod trials;
+mod values;
 pub use trials::{Measurement, Options, Report, Row};
+pub use values::{Interval, Verdict};
 
 use super::deals::Seat;
 use crate::pot_limit::{Game, Menu, Street};
