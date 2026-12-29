@@ -1,4 +1,5 @@
 //! Compare replies at one exact child of the displayed decision.
+mod changes;
 mod holding;
 use super::*;
 use crate::desktop::study::grid::percent;
@@ -40,6 +41,8 @@ pub(super) struct Page {
     hand: Holding,
     selected: usize,
     focus: bool,
+    detail: Option<changes::Detail>,
+    returning: Option<usize>,
     provisional: bool,
 }
 
@@ -91,12 +94,36 @@ pub(super) fn offer(
         hand,
         selected: selected.unwrap_or(0),
         focus: true,
+        detail: None,
+        returning: None,
         provisional,
     })
 }
 
 impl Page {
-    pub(super) fn show(&mut self, ui: &Ui, r: Rect, study: &Study, s: f32) -> bool {
+    pub(super) fn close_detail(&mut self) -> bool {
+        if let Some(detail) = self.detail.take() {
+            self.returning = Some(detail.column);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        study: &Study,
+        locked: &Solved,
+        s: f32,
+    ) -> bool {
+        if let Some(detail) = &mut self.detail {
+            return detail.show(ui, r, study, s);
+        }
+        if let Some(column) = self.returning.take() {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("Inspect change", column))));
+        }
         let x = r.left();
         let y = r.top();
         let w = r.width();
@@ -202,7 +229,14 @@ impl Page {
         let before = x + w * 0.49;
         let after = x + w * 0.76;
         let end = r.right() - 22.;
-        heading(ui, pos2(x + 22., y + 224.), "Reply", 15. * s, MUTED);
+        let compare = mixes.iter().all(Option::is_some);
+        heading(
+            ui,
+            pos2(x + 22., y + 224.),
+            if compare { "Explore replies" } else { "Reply" },
+            15. * s,
+            MUTED,
+        );
         for (edge, label, color) in [
             (before, "Original", TEXT),
             (after, "With rules", MINT),
@@ -215,13 +249,28 @@ impl Page {
             let top = y + 250. + h * i as f32;
             let center = top + h * 0.5 - 6.;
             let (label, color) = action(a, i);
-            ui.painter().text(
-                pos2(x + 22., center),
-                Align2::LEFT_CENTER,
-                &label,
-                fit(ui, &label, 19. * s, w * 0.235),
-                color,
-            );
+            if compare {
+                let area = rect(x + 13., center - 19., w * 0.24, 38.);
+                if changes::button(ui, area, i, &label, color, s) {
+                    self.detail = Some(changes::Detail::new(
+                        study,
+                        locked,
+                        branch.index,
+                        i,
+                        self.hand.filter(),
+                        self.provisional,
+                    ));
+                    ui.ctx().request_discard("See changes by hand");
+                }
+            } else {
+                ui.painter().text(
+                    pos2(x + 22., center),
+                    Align2::LEFT_CENTER,
+                    &label,
+                    fit(ui, &label, 19. * s, w * 0.235),
+                    color,
+                );
+            }
             let values = mixes.map(|m| m.map(|v| v.frequencies[i]));
             let cells = values.map(|v| v.map_or_else(|| "No deals".into(), percent));
             for (j, edge) in [before, after].into_iter().enumerate() {
@@ -259,12 +308,17 @@ impl Page {
                 _ => "—".into(),
             };
             right(ui, pos2(end, center), &change, 17. * s, TEXT);
-            readout(ui, rect(x, top, w, h), ("reply", i), || {
-                format!(
-                    "{label}. Original {}. With rules {}. Change {change}.",
-                    cells[0], cells[1]
-                )
-            });
+            readout(
+                ui,
+                rect(x + w * 0.26, top, w * 0.74, h),
+                ("reply", i),
+                || {
+                    format!(
+                        "{label}. Original {}. With rules {}. Change {change}.",
+                        cells[0], cells[1]
+                    )
+                },
+            );
         }
         let exact;
         let help: &str = match mixes {
