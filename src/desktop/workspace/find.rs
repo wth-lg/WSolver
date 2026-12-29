@@ -153,6 +153,7 @@ impl Workspace {
             }
             _ => Some((false, NEED_STUDY)),
         };
+        let methods = self.tools.as_ref().and_then(|tools| tools.method_notice());
         // Anchor the search field while the results shrink to fit.
         let id = Id::unique("find task");
         let top = (ctx.content_rect().height() - 584.) * 0.5;
@@ -160,7 +161,7 @@ impl Workspace {
             .area(Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0., top.max(0.))))
             .frame(Frame::new().fill(PANEL).inner_margin(22).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(160))
-            .show(ctx, |ui| find.show(ui, playable(state), what_if));
+            .show(ctx, |ui| find.show(ui, playable(state), what_if, methods));
         let close = modal.should_close();
         // Practice and Table read raw keys. The modal owns input through the closing frame.
         ui.input_mut(|i| {
@@ -189,6 +190,9 @@ impl Workspace {
                         .equity
                         .get_or_insert_with(|| equity::Calculator::new(study))
                         .open_calls(practice),
+                    Destination::CfrMethods => {
+                        self.tools.get_or_insert_default().compare_methods(ui)
+                    }
                     Destination::OmahaSetups => self.tools.get_or_insert_default().omaha_setups(),
                     Destination::Calculator(tool) => {
                         self.tools.get_or_insert_default().select(tool)
@@ -227,6 +231,7 @@ impl Find {
         ui: &mut Ui,
         can_practice: bool,
         what_if: Option<(bool, &str)>,
+        methods: Option<(bool, &str)>,
     ) -> Option<Destination> {
         let (_, r) = ui.allocate_space(vec2(668., 94.));
         let p = r.min;
@@ -346,6 +351,7 @@ impl Find {
                 let item = self.matches[index];
                 let (enabled, hint) = match item.destination {
                     Destination::WhatIf => what_if.unwrap_or((true, item.hint)),
+                    Destination::CfrMethods => methods.unwrap_or((true, item.hint)),
                     Destination::Tab(Page::Practice) if !can_practice => (false, NEED_STUDY),
                     _ => (true, item.hint),
                 };
