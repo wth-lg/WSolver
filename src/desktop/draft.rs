@@ -9,7 +9,7 @@ use super::{
 use chop_solver::cards::Card;
 use eframe::egui::*;
 
-pub(super) fn show(ui: &Ui, area: Rect, setup: &Setup) -> Result<(), String> {
+pub(super) fn show(ui: &Ui, area: Rect, setup: &Setup) -> Result<bool, String> {
     setup.check_size()?;
     let cards = setup.cards()?;
     let input = setup.inputs()?;
@@ -78,17 +78,46 @@ pub(super) fn show(ui: &Ui, area: Rect, setup: &Setup) -> Result<(), String> {
     ui.painter()
         .hline(r.x_range(), at(0., 351.).y, Stroke::new(1., LINE));
     heading(ui, at(0., 385.), "After solving", 16., MINT);
-    fit(ui, slot(0., 399., w, 34.), &line, 19., TEXT);
+    fit(ui, slot(0., 399., w - 195., 34.), &line, 19., TEXT);
     let help = if !setup.line.is_empty() {
         "Solve spot calculates the whole game and opens at this decision. Editing the spot returns you to the start."
     } else {
         "Choose Solve spot to calculate a strategy. A smaller target gap asks for a closer solution across the whole game and can take longer."
     };
     paragraph(ui, slot(0., 445., w, 55.), help, MUTED);
-    readout(ui, slot(0., 363., w, 136.), "draft destination", || {
-        format!("After solving. {line}. {help}")
+    readout(
+        ui,
+        slot(0., 363., w - 192., 76.),
+        "draft destination",
+        || format!("After solving. {line}. {help}"),
+    );
+    let check = button_response(
+        ui,
+        slot(w - 174., 365., 174., 41.),
+        "Check memory",
+        Some(BLUE),
+    );
+    check.widget_info(|| {
+        WidgetInfo::labeled(
+            Role::Button,
+            true,
+            "Check memory. Estimate this game without training.",
+        )
     });
-    Ok(())
+    label(ui, at(w - 162., 422.), "Estimate only", 14., MUTED);
+    Ok(check.clicked()
+        && !ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Key {
+                        repeat: true,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+        }))
 }
 
 fn table(ui: &Ui, r: Rect, cards: &[Card], pot: String) {

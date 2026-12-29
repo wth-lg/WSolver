@@ -68,6 +68,7 @@ impl Drop for Preview {
 }
 
 struct Draft {
+    estimate_on_open: bool,
     iterations: String,
     seconds: String,
     memory: String,
@@ -86,6 +87,7 @@ struct Draft {
 impl From<Limits> for Draft {
     fn from(limits: Limits) -> Self {
         Self {
+            estimate_on_open: false,
             iterations: limits.max_iterations.to_string(),
             seconds: limits.max_seconds.to_string(),
             memory: limits.max_memory_mb.to_string(),
@@ -124,6 +126,13 @@ enum Action {
 impl Panel {
     pub fn open(&mut self, limits: Limits) {
         self.draft = Some(limits.into());
+    }
+
+    pub fn check_memory(&mut self, limits: Limits) {
+        self.draft = Some(Draft {
+            estimate_on_open: true,
+            ..limits.into()
+        });
     }
 
     pub fn dismiss(&mut self) {
@@ -192,7 +201,14 @@ impl Panel {
             self.dismiss();
             return Change::None;
         }
-        match modal.inner {
+        // Use the same one-shot worker and guards as the Estimate button.
+        let requested = std::mem::take(&mut draft.estimate_on_open);
+        let action = modal.inner.or_else(|| {
+            (requested && blocked.is_none() && self.job.is_none())
+                .then(|| draft.limits().ok().map(Action::Estimate))
+                .flatten()
+        });
+        match action {
             #[cfg(target_os = "macos")]
             Some(Action::Saved) => return Change::Saved,
             Some(Action::Apply(limits)) => {
