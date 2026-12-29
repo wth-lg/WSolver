@@ -40,7 +40,7 @@ impl Draft {
         let p = ui.painter();
         let w = self.weights[id];
         let key = ("edit suit", id);
-        let text = weight(w);
+        let text = weight::percent(w);
         let mut stroke = LINE;
         let mut clicked = false;
         if live {
@@ -112,17 +112,5 @@ impl Draft {
             right(ui, end, "Blocked", 14., MUTED);
         }
         clicked
-    }
-}
-
-fn weight(w: f32) -> String {
-    let p = f64::from(w) * 100.;
-    if w > 0. && p < 0.001 {
-        "<0.001%".into()
-    } else if w < 1. && p > 99.999 {
-        ">99.999%".into()
-    } else {
-        let s = format!("{p:.3}");
-        format!("{}%", s.trim_end_matches('0').trim_end_matches('.'))
     }
 }
