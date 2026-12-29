@@ -12,8 +12,8 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.41.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.40 or earlier,
+This guide covers **0.42.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.41 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
@@ -229,10 +229,17 @@ or [call your last chip in the Six-seat lesson](docs/local-tools.md#call-your-la
 You can also [try queens against a player who never bluffs](docs/local-tools.md#remove-the-bluffs),
 [compare two suits](docs/local-tools.md#compare-hand-groups),
 [read an EV map](docs/local-tools.md#read-the-ev-map) or
-[try two training methods](docs/local-tools.md#compare-training-methods).
-To [find a task](docs/local-tools.md#find-a-task), press **Command-K**.
+[compare all nine learning methods](docs/local-tools.md#compare-all-nine).
 
-Compact starts with Stock. See [how Stock and DCFR+ compared on Ready cash](docs/cash-methods.md)
+Open [Find](docs/local-tools.md#find-a-task) with **Command-K**.
+Type `CFR` and choose **Compare CFR methods**.
+In **River bluff**, set **Max rounds** to `1500` and choose **Run all 9**.
+Four methods reach the target. Pick two rows to see the gap curves and
+opening strategies. **All 9 methods → Copy table** exports all nine results.
+
+Compact starts with Stock. For the latest engine timings see
+[one pass for river folds and calls](docs/speed.md#one-pass-for-river-folds-and-calls).
+See [how Stock and DCFR+ compared on Ready cash](docs/cash-methods.md)
 or read the [SAP study](docs/sap-study.md) and [download its data](https://github.com/wth-lg/WSolver/releases/download/v0.20.0/WSolver-SAP-study.zip).
 
 ## Build from source
@@ -245,7 +252,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.41.0, build 45).
+The script builds and verifies `target/WSolver.app` (0.42.0, build 46).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

@@ -769,9 +769,60 @@ vary and a different spot can favor another method. Use
 rotating order. Append `--predictive` for all nine.
 The [CFR research guide](cfr-research.md) explains how to compare results.
 
+### Compare all nine
+
+A quick run can finish early for two very different reasons. Did the
+solver meet the target, or did it run out of rounds? Try both in one game.
+
+1. Press **Command-K**, type `CFR`, open **Compare CFR methods** and
+   choose **River bluff**. From **Tools → Solver lab**, you can also
+   use **Compare methods → All 9 methods**. Opening the table starts
+   no calculations.
+2. Keep **Separate suits** and set **Max rounds** to `1500`. Keep
+   **Gap (% pot)** at `0.01`. Choose **Run all 9**. Each method gets a
+   fresh start on the same game, in sequence. The first two run in
+   the order shown on the left. **Cancel** discards the batch.
+3. Look for **4 of 9 met target**. Stock hits the round cap at a gap
+   of 0.023306% of the pot. PDCFR+ reaches 0.002000% at round 30.
+   The PDCFR+ result clears the target on this example. A faster
+   missed run tells you little about time to the same accuracy.
+4. Choose the **PDCFR+** row, then **Stock**. Compare **OOP opening**,
+   the first player's decision. Both bet about three times in four.
+   [Inspect chart](#inspect-a-gap-checkpoint) shows where the gaps
+   diverged. Use **All 9 methods** to pick a different pair. Picking,
+   swapping and inspecting reuse your results. Selecting the same row
+   twice clears that selection.
+5. For keyboard control, press **I** in the table, use Up and Down
+   to move and Enter to select each row. Press **I** in the pair view
+   to open the chart. **Esc** closes it. Return to **All 9 methods**,
+   change **Max rounds** to `20000` and run all nine again. All nine
+   met the target here.
+
+The gap measures the average gain available to players responding
+perfectly to one another’s strategies, relative to the starting pot.
+The wall clock includes setup. Both gap and time depend on the game.
+For [repeated timings](compare-cfr.md#set-the-budget), rotate the launch
+order. PCFR+, PDCFR+ and Half use an extra prediction table. Half is
+experimental. See the [research and CPU measurements](cfr-research.md).
+
+Choose **Copy table** on a finished comparison. Paste into Numbers or
+another spreadsheet to get one row per method in the original order.
+`gap_pct_of_pot` is already a percentage. The gains for the two seats
+are in big blinds, time is in seconds and storage is in bytes.
+`unshared_learned_bytes` gives the reference table size without suit
+sharing. The total estimate includes work buffers. A blank measurement
+means it was unavailable. The table includes the board and numeric
+limits. Save the ranges and bet sizes separately to reproduce a game.
+
+**Compare CFR methods** in Find can reopen the same table while the
+app is running. A new run, a game change, a suit setting change or a
+new limit clears it. If a lab job is running or **Edit lines** is open,
+return to **Solver lab** first. Switching from a single solve closes its
+report. Your separate Study setup stays in place.
+
 ### Inspect a gap checkpoint
 
-After **Run both**, choose **Inspect chart**. Press **2** to select the
+After **Run both** or picking two rows, choose **Inspect chart**. Press **2** to select the
 second method and **Home** for its first check. Read the gap and both
 players’ EVs there. The dashed line marks the target. Use Left and Right
 to step through retained checks or **End** for the last one. **Sampled**
@@ -2379,8 +2430,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.40 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.41 elsewhere and use the original app to
+resume 0.41 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.42 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 

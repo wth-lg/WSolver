@@ -1,5 +1,10 @@
 # Compare Compact CFR methods
 
+For one run of each method in the app, press **Command-K**, type `CFR`
+and open [Compare CFR methods](local-tools.md#compare-all-nine).
+Choose **Run all 9**. Use the commands below for repeated runs or
+a JSON report.
+
 Run the same Hold’em spot through Stock, HS-15, HS-30, CFR+, DCFR+ and
 DCFR. Add `--predictive` last to include PCFR+, PDCFR+ and Half.
 See [all nine on a Mac](compact-experiment.md) at a 0.01% target on two different trees.
