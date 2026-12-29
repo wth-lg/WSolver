@@ -17,7 +17,7 @@ use std::{
 use wsolver::{
     Spot, Stop,
     navigation::Tree,
-    postflop::{Outcome, Progress, Trainer, sharing::Mode, update::Method},
+    postflop::{Outcome, Progress, Trainer, Trial, sharing::Mode, update::Method},
     reports::sizes,
 };
 
@@ -128,7 +128,7 @@ impl Trace {
 
 pub(super) enum Order {
     Single(Method),
-    Pair([Method; 2]),
+    Pair([Trial; 2]),
     All([Method; 9]),
 }
 
@@ -218,6 +218,17 @@ impl Job {
     }
 
     pub fn solve(ctx: Context, spot: Spot, order: Order, share: bool) -> Result<Self, String> {
+        if let Order::Pair(pair) = &order
+            && pair
+                .iter()
+                .any(|rule| rule.first_average() > spot.max_iterations)
+        {
+            let first = Trial::Wop.first_average();
+            return Err(format!(
+                "Set Max rounds to at least {first}. WOP-CFR begins averaging after {} rounds.",
+                first - 1
+            ));
+        }
         Self::start(ctx.clone(), move |cancel, trace| {
             {
                 let mut trace = trace.lock().unwrap();
@@ -229,13 +240,13 @@ impl Job {
                         .collect();
                 }
             }
-            let train = |i: usize, input, method: Method| -> Result<Outcome, String> {
+            let train = |i: usize, input, method: Trial| -> Result<Outcome, String> {
                 let trainer = if share {
                     Trainer::with_suit_sharing(input, cancel)
                 } else {
                     Trainer::new(input, cancel)
                 }?;
-                let estimate = trainer.estimated_bytes_for(method, false);
+                let estimate = method.estimated_bytes(&trainer);
                 let forecast = estimate - trainer.estimated_bytes();
                 let mut memory = Memory {
                     mode: trainer.storage_mode(),
@@ -246,36 +257,46 @@ impl Job {
                 trace.lock().unwrap().run_mut(i).memory = Some(memory);
                 // Keep the first and latest checkpoints as the chart thins out.
                 let mut stride = 10;
-                let outcome = trainer.run(method, cancel, |p| {
+                let first = method.first_average();
+                let outcome = method.run(trainer, cancel, |p| {
                     let mut trace = trace.lock().unwrap();
                     let run = trace.run_mut(i);
                     run.checks += 1;
                     let points = &mut run.points;
                     let sample =
-                        |p: &Progress| p.iterations == 1 || p.iterations.is_multiple_of(stride);
+                        |p: &Progress| p.iterations == first || p.iterations.is_multiple_of(stride);
                     if points.last().is_some_and(|last| !sample(last)) {
                         points.pop();
                     }
                     if points.len() == 128 {
                         stride *= 2;
-                        points.retain(|p| p.iterations == 1 || p.iterations.is_multiple_of(stride));
+                        points.retain(|p| {
+                            p.iterations == first || p.iterations.is_multiple_of(stride)
+                        });
                     }
                     points.push(p);
                 })?;
                 let physical = outcome.layout.estimate().payload_bytes;
-                memory.physical = Some(match method {
-                    Method::Standard(_) => physical,
-                    Method::Predictive(_) => physical + physical / 2,
+                memory.physical = Some(if method.predicts() {
+                    physical + physical / 2
+                } else {
+                    physical
                 });
                 trace.lock().unwrap().run_mut(i).memory = Some(memory);
                 Ok(outcome)
             };
-            let methods: &[Method] = match &order {
+            let all;
+            let methods: &[Trial] = match &order {
                 Order::Single(method) => {
-                    return train(0, spot, *method).map(Report::new).map(Reply::Solved);
+                    return train(0, spot, (*method).into())
+                        .map(Report::new)
+                        .map(Reply::Solved);
                 }
                 Order::Pair(list) => list,
-                Order::All(list) => list,
+                Order::All(list) => {
+                    all = list.map(Trial::from);
+                    &all
+                }
             };
             for (i, &method) in methods.iter().enumerate() {
                 if cancel.load(Ordering::Relaxed) {

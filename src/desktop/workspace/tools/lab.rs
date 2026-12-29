@@ -18,7 +18,10 @@ use solve::{Draft, Job, Reply, Report, Trace};
 use std::time::Duration;
 use wsolver::{
     navigation::Action,
-    postflop::update::{Method, Predictive, Schedule},
+    postflop::{
+        Trial,
+        update::{Method, Predictive, Schedule},
+    },
 };
 
 const LIMIT_FIELDS: [&str; 3] = ["Max rounds", "Gap (% pot)", "Limit (MiB)"];
@@ -215,7 +218,7 @@ impl Lab {
                         } else if self.all_methods {
                             solve::Order::All(self.methods.lineup())
                         } else {
-                            solve::Order::Pair(self.methods.0)
+                            solve::Order::Pair(self.methods.0.map(Trial::from))
                         };
                         Job::solve(ctx, spot, order, self.share)
                     }
