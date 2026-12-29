@@ -17,6 +17,9 @@ pub struct Word {
 pub struct Band {
     pub top: f32,
     pub bottom: f32,
+    /// Horizontal extent of the amount, or the whole line when the
+    /// recognizer returned just one observation. Normalized like top.
+    pub amount: [f32; 2],
     /// Lowest recognition confidence on this line, not a validity score.
     pub confidence: f32,
 }
@@ -43,6 +46,8 @@ impl Word {
             && unit.contains(&self.top)
             && self.width > 0.
             && self.height > 0.
+            && self.left + self.width > self.left
+            && self.top + self.height > self.top
             && self.left + self.width <= 1.
             && self.top + self.height <= 1.
             && !self.text.trim().is_empty()
@@ -61,6 +66,7 @@ fn read_line(words: &mut [&Word], divide: &mut (f32, f32)) -> Result<Line, &'sta
     words.sort_unstable_by(|a, b| a.left.total_cmp(&b.left));
     let mut band = Band {
         top: 1.,
+        amount: [0., 1.],
         bottom: 0.,
         confidence: 1.,
     };
@@ -70,6 +76,7 @@ fn read_line(words: &mut [&Word], divide: &mut (f32, f32)) -> Result<Line, &'sta
         band.confidence = band.confidence.min(w.confidence);
     }
     let (key, amount) = if words.len() == 1 {
+        band.amount = [words[0].left, words[0].left + words[0].width];
         let (a, b) = pair(words[0].text.trim()).ok_or(LAYOUT)?;
         (a.to_owned(), b.to_owned())
     } else {
@@ -90,6 +97,8 @@ fn read_line(words: &mut [&Word], divide: &mut (f32, f32)) -> Result<Line, &'sta
         }
         let (a, b) = words.split_at(cut);
         let last = a.last().ok_or(LAYOUT)?;
+        let end = b.last().ok_or(LAYOUT)?;
+        band.amount = [b[0].left, end.left + end.width];
         divide.0 = divide.0.max(last.left + last.width);
         divide.1 = divide.1.min(b[0].left);
         if divide.1 - divide.0 < 0.01 {

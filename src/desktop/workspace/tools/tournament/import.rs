@@ -204,6 +204,9 @@ fn field(ui: &mut Ui, r: Rect, name: &str, text: &mut String, fresh: bool) -> Re
     };
     ui.ctx()
         .accesskit_node_builder(id, |node| node.set_label(name));
+    if response.gained_focus() && !multi {
+        ui.ctx().request_repaint();
+    }
     outline(ui, r, 7, if response.has_focus() { MINT } else { LINE });
     if rejected || text.len() > limit {
         text.clear();

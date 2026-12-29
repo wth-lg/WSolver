@@ -1,8 +1,9 @@
+mod preview;
 mod reader;
 
 use super::*;
 use crate::desktop::jobs::{Job, picker};
-use icm::sheet::layout::Band;
+use preview::Crop;
 use std::path::PathBuf;
 
 const CHOOSE: &str = "Read image…";
@@ -20,10 +21,7 @@ enum State {
     #[default]
     Text,
     Reading(reader::Task),
-    Crop {
-        texture: TextureHandle,
-        bands: Vec<Band>,
-    },
+    Crop(Crop),
 }
 
 impl Panel {
@@ -75,13 +73,9 @@ impl Panel {
         {
             self.source.state = match result {
                 Ok(reader::Read { image, reading }) => {
+                    let crop = Crop::new(ctx, image, &reading.sheet, reading.bands);
                     self.review = Some(review::Review::new(reading.sheet, exact));
-                    let texture =
-                        ctx.load_texture("Tournament source", image, TextureOptions::LINEAR);
-                    State::Crop {
-                        texture,
-                        bands: reading.bands,
-                    }
+                    State::Crop(crop)
                 }
                 Err(e) => {
                     self.error = Some(e);
@@ -111,7 +105,7 @@ impl Panel {
             }
         }
         let area = r.with_min_y(r.top() + 53.).with_max_y(r.bottom() - 56.);
-        match &self.source.state {
+        match &mut self.source.state {
             State::Text => return false,
             State::Reading(_) => {
                 let center = pos2(area.center().x, area.center().y - 54.);
@@ -123,7 +117,7 @@ impl Panel {
                 paragraph(ui, area, hint, TEXT);
                 readout(ui, area, "reading image", || hint.into());
             }
-            State::Crop { texture, bands } => preview(ui, area, texture, bands),
+            State::Crop(crop) => crop.show(ui, area),
         }
         if button(
             ui,
@@ -137,36 +131,5 @@ impl Panel {
             call::go(ui, INPUT);
         }
         true
-    }
-}
-
-fn preview(ui: &Ui, r: Rect, texture: &TextureHandle, bands: &[Band]) {
-    let note = if bands.iter().any(|b| b.confidence < 0.8) {
-        "Check the gold rows closely. Compare all amounts and seat or place numbers with this image."
-    } else {
-        "Compare each number with the image. A missed digit can change every prize estimate."
-    };
-    let area = r.with_max_y(r.top() + 54.);
-    paragraph(ui, area, note, TEXT);
-    readout(ui, area, "image warning", || note.into());
-    let area = r.with_min_y(area.bottom() + 4.);
-    let size = texture.resolution_vec2();
-    let fit = (area.width() / size.x).min(area.height() / size.y);
-    let dst = Rect::from_center_size(area.center(), size * fit);
-    ui.painter().image(
-        texture.id(),
-        dst,
-        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-        Color32::WHITE,
-    );
-    for b in bands {
-        let mark = rect(
-            dst.left() - 7.,
-            dst.top() + b.top * dst.height(),
-            4.,
-            (b.bottom - b.top) * dst.height(),
-        );
-        ui.painter()
-            .rect_filled(mark, 2, if b.confidence < 0.8 { GOLD } else { BLUE });
     }
 }
