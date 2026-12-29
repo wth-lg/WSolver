@@ -4,17 +4,29 @@
 use super::{Decision, Flop, MAX_BOARDS, Report, Row, Solved, Status, evaluate, summarize};
 use crate::{
     navigation::snapshot::comparison_identity,
-    reports::flops::{CashFlops, cash_flops},
+    reports::flops::{CashFlops, Catalog, calculate, cash_flops},
     table::{Action, heads_up::cash},
 };
-use chop_solver::cards::parse_board;
+use chop_solver::{cards::parse_board, range::parse_range};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// One chart, common game and one row per saved flop per decision.
+enum Source {
+    Chart {
+        line: Vec<(usize, Action)>,
+        chance: CashFlops,
+    },
+    Ranges {
+        ranges: [String; 2],
+        pot: f32,
+        stack: f32,
+        catalog: Catalog,
+    },
+}
+
+/// One pair of ranges, common game and one row per saved flop per decision.
 /// Rows retain no tree buffers, strategies for individual hands or snapshots.
 pub struct Saved {
-    line: Vec<(usize, Action)>,
-    chance: CashFlops,
+    source: Source,
     game: Vec<u8>,
     paths: Vec<Decision>,
     rows: Vec<Vec<Row>>,
@@ -29,16 +41,56 @@ impl Saved {
     ) -> Result<Self, String> {
         let chance = cash_flops(line, threads, cancel)?.ok_or("Cancelled")?;
         Ok(Self {
-            line: line.to_vec(),
-            chance,
+            source: Source::Chart {
+                line: line.to_vec(),
+                chance,
+            },
             game: Vec::new(),
             paths: vec![],
             rows: vec![],
         })
     }
 
-    pub fn chance(&self) -> &CashFlops {
-        &self.chance
+    /// Explicit private-hand assumptions before any public card removal.
+    /// Includes only the two players reaching this flop. The pot includes
+    /// dead money. No preflop prior or folded hand distribution is inferred.
+    pub fn with_ranges(
+        ranges: [&str; 2],
+        pot: f32,
+        stack: f32,
+        threads: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        if [pot, stack].iter().any(|&v| !v.is_finite() || v <= 0.) {
+            return Err("Use a positive starting pot and stack.".into());
+        }
+        let catalog = calculate(ranges, threads, cancel)?.ok_or("Cancelled")?;
+        Ok(Self {
+            source: Source::Ranges {
+                ranges: ranges.map(str::to_owned),
+                pot,
+                stack,
+                catalog,
+            },
+            game: Vec::new(),
+            paths: Vec::new(),
+            rows: Vec::new(),
+        })
+    }
+
+    /// A chart exit exists only for a measured preflop policy.
+    pub fn chart(&self) -> Option<&CashFlops> {
+        match &self.source {
+            Source::Chart { chance, .. } => Some(chance),
+            Source::Ranges { .. } => None,
+        }
+    }
+
+    pub fn catalog(&self) -> &Catalog {
+        match &self.source {
+            Source::Chart { chance, .. } => &chance.catalog,
+            Source::Ranges { catalog, .. } => catalog,
+        }
     }
 
     /// All opening-street decisions in tree order, once a flop is added.
@@ -46,9 +98,12 @@ impl Saved {
         &self.paths
     }
 
-    /// Requires exact range strings from the frozen chart projection. Games
+    /// Checks the original chart strings or exact assumed combo weights. Games
     /// must agree even on later streets. Failed additions leave all rows intact.
     pub fn add(&mut self, solved: &Solved, cancel: &AtomicBool) -> Result<(), String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
         let tree = solved.tree();
         let spot = tree.spot();
         let board: [u8; 3] = parse_board(&spot.board)?
@@ -65,24 +120,34 @@ impl Saved {
             }
         }
         let flop = self
-            .chance
-            .catalog
+            .catalog()
             .boards
             .iter()
             .find(|f| f.cards == key)
             .ok_or("Missing physical flop.")?;
-        let deal = cash::flop(&self.line, board, cancel)?.ok_or("Cancelled")?;
-        let bayes = deal.probability / (22100. * self.chance.preflop_probability);
-        if deal.node != self.chance.node
-            || deal.preflop_probability != self.chance.preflop_probability
-            || flop.probability <= 0.
-            || (flop.probability - bayes).abs() > 1e-10 * flop.probability
-            || spot.pot != deal.pot_bb()
-            || spot.stack != deal.stack_bb()
-            || spot.oop_range != deal.oop.text()
-            || spot.ip_range != deal.ip.text()
-        {
-            return Err("This board or its ranges do not match the selected preflop line.".into());
+        let matches = match &self.source {
+            Source::Chart { line, chance } => {
+                let deal = cash::flop(line, board, cancel)?.ok_or("Cancelled")?;
+                let bayes = deal.probability / (22100. * chance.preflop_probability);
+                deal.node == chance.node
+                    && deal.preflop_probability == chance.preflop_probability
+                    && (flop.probability - bayes).abs() <= 1e-10 * flop.probability
+                    && spot.pot == deal.pot_bb()
+                    && spot.stack == deal.stack_bb()
+                    && spot.oop_range == deal.oop.text()
+                    && spot.ip_range == deal.ip.text()
+            }
+            Source::Ranges {
+                ranges, pot, stack, ..
+            } => {
+                spot.pot == *pot
+                    && spot.stack == *stack
+                    && parse_range(&ranges[0], &board)? == parse_range(&spot.oop_range, &board)?
+                    && parse_range(&ranges[1], &board)? == parse_range(&spot.ip_range, &board)?
+            }
+        };
+        if !matches || flop.probability <= 0. {
+            return Err("This board, price or hand range does not match the selected game.".into());
         }
 
         // Only the three independently verified fields may vary between boards.
@@ -126,7 +191,7 @@ impl Saved {
     }
 
     /// Filter saved boards only. For the full filter denominator use the
-    /// same predicate on the catalog returned by [Saved::chance].
+    /// same predicate on the catalog returned by [Saved::catalog].
     pub fn report(&self, index: usize, keep: impl Fn(&Flop) -> bool) -> Option<Report> {
         let path = self.paths.get(index)?;
         let rows = self.rows[index]
