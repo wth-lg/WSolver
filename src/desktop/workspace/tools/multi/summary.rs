@@ -119,7 +119,7 @@ pub(super) fn limits(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
     }
 }
 
-pub(super) fn progress(ui: &Ui, r: Rect, job: &Job<Solution>, rounds: u32) {
+pub(super) fn progress(ui: &Ui, r: Rect, job: &Job<job::Solved>, rounds: u32) {
     let m = job.progress();
     let text = m.map_or_else(
         || "Preparing the game".into(),
@@ -144,7 +144,8 @@ pub(super) fn progress(ui: &Ui, r: Rect, job: &Job<Solution>, rounds: u32) {
     readout(ui, r, "running", || format!("{text}. {info}"));
 }
 
-pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) -> bool {
+pub(super) fn result(ui: &Ui, r: Rect, report: &job::Solved, study: &Study) -> bool {
+    let s = &report.solution;
     let x = r.left();
     let y = r.top();
     let status = match s.stop {
@@ -175,7 +176,13 @@ pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) -> bool {
     });
     let at = |f: f32, yy| pos2(x + r.width() * f, yy);
     label(ui, at(0.02, y + 106.), "Player", 14., MUTED);
-    for (f, name) in [(0.46, "Average"), (0.74, "Best reply"), (0.97, "Gain")] {
+    let [avg_x, best_x, gain_x] = if report.extra_bb.is_some() {
+        right(ui, at(0.97, y + 106.), "Extra if free", 14., GOLD);
+        [0.33, 0.55, 0.74]
+    } else {
+        [0.46, 0.74, 0.97]
+    };
+    for (f, name) in [(avg_x, "Average"), (best_x, "Best reply"), (gain_x, "Gain")] {
         right(ui, at(f, y + 106.), name, 14., MUTED);
     }
     let h = (r.height() - 306.).clamp(156., 252.) / 3.;
@@ -188,17 +195,30 @@ pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) -> bool {
         let avg = format!("{:+.3}", v.policy / 100.);
         let reply = format!("{:+.3}", v.best_response / 100.);
         let gain = format!("+{:.3}", v.gain().max(0.) / 100.);
-        right(ui, at(0.46, yy), &avg, 16., TEXT);
-        right(ui, at(0.74, yy), &reply, 16., TEXT);
-        right(ui, at(0.97, yy), &gain, 16., MINT);
+        right(ui, at(avg_x, yy), &avg, 16., TEXT);
+        right(ui, at(best_x, yy), &reply, 16., TEXT);
+        right(ui, at(gain_x, yy), &gain, 16., MINT);
+        let extra = if let Some(delta) = report.extra_bb {
+            let free = format!("+{:.3}", delta[i]);
+            right(
+                ui,
+                at(0.97, yy),
+                &free,
+                16.,
+                if delta[i] >= 0.0005 { GOLD } else { MUTED },
+            );
+            format!(" Extra if free {free} bb.")
+        } else {
+            String::new()
+        };
         readout(ui, row, ("ev", i), || {
-            format!("{seat}. Average {avg} bb. Best reply {reply} bb. Gain {gain} bb.")
+            format!("{seat}. Average {avg} bb. Best reply {reply} bb. Gain {gain} bb.{extra}")
         });
     }
     let info = if study.locks.is_empty() {
         "Amounts are in big blinds from the start of this study. Best reply changes just one player’s decisions. A smaller gain leaves less room to improve against the other two."
     } else {
-        "Strategy locks apply to all three best replies and to the goal. Each gain is in big blinds. When you explore a hand, Best later lets that player ignore their locks after the selected move."
+        "Strategy locks apply to all three best replies and to the goal. Extra if free shows how many more big blinds a player could win by dropping their locks. Both opponents keep playing the same way."
     };
     let a = rect(x, y + 3. * h + 140., r.width(), 89.);
     paragraph(ui, a, info, MUTED);

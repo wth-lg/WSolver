@@ -29,8 +29,8 @@ pub(super) struct Workspace {
     editor: Option<editor::Editor>,
     draft: Study,
     overview: overview::Ranges,
-    job: Option<Job<Solution>>,
-    result: Option<Arc<Solution>>,
+    job: Option<Job<job::Solved>>,
+    result: Option<job::Solved>,
     walk: Option<walk::Walk>,
     error: Option<String>,
 }
@@ -70,9 +70,9 @@ impl Workspace {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             match done {
-                Ok(solution) => {
-                    self.challenge.reveal(&solution);
-                    self.result = Some(Arc::new(solution));
+                Ok(report) => {
+                    self.challenge.reveal(&report.solution);
+                    self.result = Some(report);
                 }
                 Err(e) => self.error = Some(e),
             }
@@ -124,7 +124,8 @@ impl Workspace {
         let left = left.shrink(17.);
         self.setup(ui, left);
         let r = right.shrink(23.);
-        if let Some(solution) = &self.result {
+        if let Some(report) = &self.result {
+            let solution = &report.solution;
             if self.challenge.showing() {
                 if let Some(index) = self.challenge.review(ui, r, solution) {
                     self.walk = Some(walk::Walk::new(
@@ -134,7 +135,7 @@ impl Workspace {
                         Some(index),
                     ));
                 }
-            } else if summary::result(ui, r, solution, &self.draft) {
+            } else if summary::result(ui, r, report, &self.draft) {
                 self.walk = Some(walk::Walk::new(ui, solution, self.draft.memory_mib, None));
             }
         } else if let Some(job) = &self.job {
