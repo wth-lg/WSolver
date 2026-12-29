@@ -154,6 +154,8 @@ Use `solve-frequency FILE METHOD ACTION PERCENT` to let the solver choose
 from `nodes[0].actions` in a report that starts with the empty line.
 The last argument is a percentage from 0 to 100, with up to two decimal
 places. Use any of the nine methods above. Output includes private cards.
+If a rounded bet amount fails, copy the exact key from the error message.
+For example, the turn fixture uses `bet:6.6000004` for a 66% pot bet.
 
 ```sh
 cargo run --release --locked -- solve-frequency examples/river.json stock bet:10 50
@@ -187,6 +189,35 @@ and available actions. Check the measured gap before comparing.
   have a target. The incoming ranges there are known. Changing either
   player's strategy could change the deals that reach a later decision.
   This is a one-shot study with no rake, saved training state or grades.
+
+## Compare methods at one rate
+
+Append `--frequency ACTION PERCENT` after the other options. Use the same
+action and percentage as in `solve-frequency`. For example, time ten methods
+under the same 50% bet constraint, with one warmup and three measured runs
+per method.
+
+```sh
+cargo run --release --locked -- compare-cfr examples/river.json 3 --long --frequency bet:10 50
+```
+
+The comparison returns aggregate prices and timing. It skips building
+street reports. Use `solve-frequency` to inspect individual hands from
+one of the nine regular methods. The delayed WOP-CFR trial runs only
+with `--long` and needs at least 501 rounds.
+
+- `opening_frequency.key` and `opening_frequency.target` describe the
+  requested action and fraction. Check each run’s `achieved_frequency`
+  against that target. Both are fractions. `best_response_scope` is
+  `opening_frequency`.
+- `ev_chips`, `best_response_ev_chips` and `gains_chips` list the opening
+  player first. Read `gap_pct` as the remaining opportunity under this
+  rule. Matching the requested frequency alone says nothing about how
+  well the players have adapted.
+- An unmeasured deadline in a long comparison has no achieved rate
+  or prices. A method over budget after base setup is skipped. Compare
+  `median_target_seconds` only for methods that met the same gap target
+  on every measured run.
 
 ## Set the budget
 

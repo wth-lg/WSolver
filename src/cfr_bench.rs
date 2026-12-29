@@ -48,8 +48,23 @@ struct Run {
     measured: Option<Measurement>,
 }
 
+#[derive(Clone, Copy, Serialize)]
+struct Frequency<'a> {
+    key: &'a str,
+    target: f64,
+}
+
+#[derive(Serialize)]
+struct Prices {
+    achieved_frequency: f64,
+    ev_chips: [f64; 2],
+    best_response_ev_chips: [f64; 2],
+}
+
 #[derive(Serialize)]
 struct Measurement {
+    #[serde(flatten)]
+    prices: Option<Prices>,
     iterations: u32,
     #[serde(flatten)]
     window: Option<Window>,
@@ -83,6 +98,7 @@ fn measure(
     method: Trial,
     position: Option<usize>,
     long: bool,
+    frequency: Option<Frequency<'_>>,
     start: Instant,
 ) -> Result<(), String> {
     // The spot and storage plan are fixed across repeats, including warmup.
@@ -98,23 +114,33 @@ fn measure(
         Trainer::new(spot, &cancel)?
     };
     let actual_suit_sharing = trainer.storage_mode() == Mode::Suits;
-    let prediction_bytes = if method.predicts() {
-        let required_bytes = method.estimated_bytes(&trainer);
-        let prediction_bytes = required_bytes - trainer.estimated_bytes();
-        if required_bytes > allowed_bytes {
-            *series = Series::OverBudget {
-                required_bytes,
-                allowed_bytes,
-                prediction_bytes,
-            };
-            return Ok(());
-        }
-        Some(prediction_bytes)
+    let base = method.estimated_bytes(&trainer);
+    let prediction_bytes = method.predicts().then(|| base - trainer.estimated_bytes());
+    let required_bytes = if frequency.is_some() {
+        method.frequency_bytes(&trainer)
     } else {
-        None
+        base
     };
+    if required_bytes > allowed_bytes {
+        *series = Series::OverBudget {
+            required_bytes,
+            allowed_bytes,
+            prediction_bytes: prediction_bytes.unwrap_or(0),
+        };
+        return Ok(());
+    }
     let payload_bytes = trainer.payload_bytes() + prediction_bytes.unwrap_or(0);
-    let result = method.run(trainer, &cancel, |_| {})?;
+    let (result, prices) = if let Some(f) = frequency {
+        let trial = method.run_frequency(trainer, f.key, f.target, &cancel, |_| {})?;
+        let prices = Prices {
+            achieved_frequency: trial.achieved,
+            ev_chips: trial.report.progress.ev,
+            best_response_ev_chips: trial.report.progress.best_response_ev,
+        };
+        (trial.report, Some(prices))
+    } else {
+        (method.run(trainer, &cancel, |_| {})?, None)
+    };
     let wall_seconds = start.elapsed().as_secs_f64();
     let Some(position) = position else {
         return Ok(());
@@ -124,6 +150,7 @@ fn measure(
         stopped: result.stopped,
         wall_seconds,
         measured: Some(Measurement {
+            prices,
             iterations: result.progress.iterations,
             window: long.then(|| Window {
                 averaged_rounds: method.averaged_rounds(result.progress.iterations),
@@ -187,6 +214,16 @@ fn summary(method: &str, series: &Series) -> Value {
 }
 
 pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
+    let (args, frequency) = match args {
+        [before @ .., flag, action, percent] if flag == "--frequency" => (
+            before,
+            Some(Frequency {
+                key: action,
+                target: solve::percent(percent)?,
+            }),
+        ),
+        _ => (args, None),
+    };
     let (args, count, long) = match args {
         [counts @ .., flag] if flag == "--long" => (counts, METHODS.len(), true),
         [counts @ .., flag] if flag == "--predictive" => (counts, METHODS.len(), false),
@@ -205,7 +242,7 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
         _ => 0,
     };
     if !(1..=methods.len()).contains(&repeats) {
-        return Err("compare-cfr FILE [REPEATS] [--predictive|--long] expects 1 to 6 repeats, 1 to 9 with --predictive or 1 to 10 with --long".into());
+        return Err("compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT] expects 1 to 6 repeats, 1 to 9 with --predictive or 1 to 10 with --long".into());
     }
     let input = super::read_input(path)?;
     let spot: Spot = from_json(&input)?;
@@ -214,6 +251,10 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
             "--long needs max_iterations of at least {FIRST_AVERAGE}. WOP-CFR averages after {} rounds.",
             FIRST_AVERAGE - 1
         ));
+    }
+    // Validate even when every constrained allocation would be over budget.
+    if let Some(f) = frequency {
+        solve::check_opening(&wsolver::navigation::Tree::new(spot.clone())?, f.key)?;
     }
     let warmups = usize::from(repeats > 1);
     let mut samples: Vec<_> = methods
@@ -228,7 +269,7 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
             let slot = (round >= warmups).then_some(position + 1);
             let start = Instant::now();
             let sample = &mut samples[index];
-            if let Err(e) = measure(sample, &spot, method, slot, long, start) {
+            if let Err(e) = measure(sample, &spot, method, slot, long, frequency, start) {
                 if !long || e != Trainer::UNMEASURED_DEADLINE {
                     return Err(format!("Compact {name}: {e}"));
                 }
@@ -259,7 +300,7 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .collect();
-    let report = json!({
+    let mut report = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "solver": "Compact",
         "input": {
@@ -281,5 +322,9 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
         "warmups_per_method": warmups,
         "methods": methods,
     });
+    if let Some(f) = frequency {
+        report["opening_frequency"] = json!(f);
+        report["best_response_scope"] = json!("opening_frequency");
+    }
     Ok(report.to_string())
 }

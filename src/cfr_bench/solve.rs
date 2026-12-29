@@ -101,7 +101,7 @@ fn node<'a>(solved: &'a Solved, line: &[String]) -> Result<Node<'a>, String> {
     })
 }
 
-fn percent(input: &str) -> Result<f64, String> {
+pub(super) fn percent(input: &str) -> Result<f64, String> {
     let number = input.strip_suffix('%').unwrap_or(input);
     let (whole, part) = number.split_once('.').unwrap_or((number, ""));
     if !whole.is_empty()
@@ -116,6 +116,25 @@ fn percent(input: &str) -> Result<f64, String> {
         return Ok(p / 100.);
     }
     Err("Enter a percent from 0 to 100 with up to two decimal places, such as 50 or 62.5.".into())
+}
+
+pub(super) fn check_opening(tree: &Tree, action: &str) -> Result<(), String> {
+    if !tree.spot().locks.is_empty() {
+        return Err("Remove hand locks before setting an opening frequency.".into());
+    }
+    let root = tree.decisions().first().ok_or("no opening decision")?;
+    if root.choices.len() < 2 {
+        return Err("Choose a spot with at least two opening actions.".into());
+    }
+    root.choice(action).map_err(|err| {
+        let keys = root
+            .choices
+            .iter()
+            .map(|c| c.key.as_str())
+            .collect::<Vec<_>>();
+        format!("{err}. Choose one of {}", keys.join(", "))
+    })?;
+    Ok(())
 }
 
 pub(crate) fn solve(
@@ -146,14 +165,7 @@ pub(crate) fn solve(
     let cancel = &false.into();
     let solved = if let Some((action, input)) = frequency {
         let target = percent(input)?;
-        if !tree.spot().locks.is_empty() {
-            return Err("Remove hand locks before setting an opening frequency.".into());
-        }
-        let root = &tree.decisions()[0];
-        if root.choices.len() < 2 {
-            return Err("Choose a spot with at least two opening actions.".into());
-        }
-        root.choice(action)?;
+        check_opening(&tree, action)?;
         tree.solve_frequency(action, target, method, sharing, cancel, |_| {})?
     } else {
         tree.solve_compact(method, sharing, cancel, |_| {})?

@@ -17,7 +17,7 @@ fn usage() -> String {
         "usage: wsolver demo | (solve|estimate|preflop|three) FILE
        wsolver solve-compact FILE METHOD
        wsolver solve-frequency FILE METHOD ACTION PERCENT
-       wsolver compare-cfr FILE [REPEATS] [--predictive|--long]
+       wsolver compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT]
        wsolver replay FILE
        wsolver analyze HISTORY REQUEST.json
        wsolver session HISTORY REQUESTS.json
@@ -36,7 +36,9 @@ Compare six Compact methods at a street start. Add --predictive for PCFR+, PDCFR
 Use 1-6 repeats (1 by default) or 1-9 with --predictive. Multiple repeats add one warmup per method.
 With --long, compare all ten including experimental WOP-CFR. Use 1-10 repeats and at least 501 rounds.
 WOP-CFR trains for 500 rounds before averaging. A deadline before the first check has no gap.
-Predictors over the memory limit are marked memory_limit and skipped.
+Append --frequency ACTION PERCENT to compare one opening rate, as in solve-frequency.
+Try wsolver compare-cfr examples/river.json 3 --long --frequency bet:10 50
+Methods over the memory limit after base setup are marked memory_limit and skipped.
 Use - for stdin. Try wsolver replay examples/replay.txt
 For a local no-rake solve, run wsolver analyze examples/replay.txt examples/analyze.json
 Try wsolver session examples/replay.txt examples/session.json for a ranked, no-rake report.
