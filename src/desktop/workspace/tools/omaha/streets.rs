@@ -158,6 +158,35 @@ impl Solved {
 }
 
 impl Panel {
+    pub fn size_notice(&self) -> Option<&'static str> {
+        if self.sizes.is_some() {
+            Some("Reopen your current Omaha bet comparison.")
+        } else if self.job.is_some() {
+            Some("Return to the active Omaha solve to finish or cancel it.")
+        } else if self.editor.is_some() {
+            Some("Keep your editor inputs and compare bets for this game.")
+        } else {
+            None
+        }
+    }
+
+    pub fn compare_sizes(&mut self) {
+        if self.sizes.is_some() || self.job.is_some() {
+            return;
+        }
+        if self.solved.is_none() && matches!(self.state, State::Start { .. }) {
+            self.state = State::Idle;
+        }
+        let draft = self.editor.get_or_insert_with(|| Box::new(Draft::sizing()));
+        match draft.spot() {
+            Ok((spot, _)) => {
+                self.error = None;
+                self.sizes = Some(Box::new(sizes::Study::new(spot)));
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
     pub fn browse(&mut self) {
         // A first visit via Find should not run the demo behind the library.
         if self.job.is_none() && self.solved.is_none() && matches!(self.state, State::Start { .. })
