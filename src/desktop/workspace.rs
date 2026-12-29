@@ -68,7 +68,7 @@ impl eframe::App for Desk {
         }
         if let Some(view) = &mut self.workspace.solutions {
             if let Some((setup, study)) = view.poll(ui) {
-                self.reopen(setup, study);
+                self.reopen(setup, Session::new(study, None));
             } else if self.workspace.page == Page::Library && view.practice_study().is_some() {
                 // Only a successful, explicitly requested load replaces the paused set.
                 self.workspace.paused = None;
@@ -242,11 +242,11 @@ impl Desk {
         }
     }
 
-    fn reopen(&mut self, setup: super::Setup, study: super::model::Study) {
+    fn reopen(&mut self, setup: super::Setup, session: Session) {
         self.release_live();
         self.parents.clear();
         self.setup = setup;
-        self.state = State::Ready(Box::new(Session::new(study, None)));
+        self.state = State::Ready(Box::new(session));
         self.workspace.solutions = None;
         self.workspace.page = Page::Study;
     }

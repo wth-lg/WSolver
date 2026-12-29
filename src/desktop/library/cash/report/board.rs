@@ -3,19 +3,20 @@ use super::super::{
     practice::{cards, repeating},
 };
 use super::{Comparison, values};
-use crate::desktop::paint::*;
+use crate::desktop::{Focus, Session, paint::*};
 use eframe::egui::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct Board {
     pub(super) row: usize,
     pub(super) cards: [u8; 3],
+    pub(super) hand: Option<super::session::Played>,
 }
 
 impl Comparison {
     pub(in super::super) fn back(&mut self, ui: &Ui) -> bool {
         if let Some(board) = self.detail.take() {
-            self.return_to = Some(board.row);
+            self.return_to = board.hand.is_none().then_some(board.row);
             ui.ctx().request_discard("Return to saved flops");
             true
         } else if self.session.as_mut().is_some_and(|s| s.cancel_retry(ui)) {
@@ -33,8 +34,8 @@ impl Comparison {
     pub(in super::super) fn enter(
         &mut self,
         i: usize,
-        (setup, study): &mut (Setup, Study),
-    ) -> Result<(), &'static str> {
+        (mut setup, mut study): (Setup, Study),
+    ) -> Result<(Setup, Session), &'static str> {
         let board = self.detail.ok_or(INVALID)?;
         let expected = &self.data.decisions()[self.paths[self.active]];
         let node = study
@@ -57,9 +58,15 @@ impl Comparison {
         }
         setup.line.clone_from(&expected.line);
         study.entry = node.index;
-        self.return_to = Some(i);
+        let focus = board.hand.map(|held| Focus::Decision {
+            card: board.cards[2],
+            player: expected.player,
+            hand: Some(held.cards),
+        });
+        let session = Session::from_solve(study, focus, &expected.line).map_err(|_| INVALID)?;
+        self.return_to = board.hand.is_none().then_some(i);
         self.detail = None;
-        Ok(())
+        Ok((setup, session))
     }
 
     pub(in super::super) fn preview(
@@ -88,8 +95,13 @@ impl Comparison {
         let joint = row.flop.probability * reach;
         let count = report.rows.iter().filter_map(values).count();
         let contribution = self.order.weight(count, joint / report.reached_mass);
-        let back = button_response(ui, area(692., 0., 198., 40.), "Back to comparison", None);
-        back.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Back to comparison"));
+        let back_to = if board.hand.is_some() {
+            "Back to answer"
+        } else {
+            "Back to comparison"
+        };
+        let back = button_response(ui, area(692., 0., 198., 40.), back_to, None);
+        back.widget_info(|| WidgetInfo::labeled(Role::Button, true, back_to));
         if std::mem::take(&mut self.focus) {
             back.request_focus();
         }
@@ -97,11 +109,16 @@ impl Comparison {
             ui.close();
             return None;
         }
-        heading(ui, at(0., 20.), "Inside this flop", 26., TEXT);
+        let title = if board.hand.is_some() {
+            "Study hand"
+        } else {
+            "Inside this flop"
+        };
+        heading(ui, at(0., 20.), title, 26., TEXT);
         let name = self.filters.label();
-        label(ui, at(214., 20.), &name, 15., MUTED);
+        super::deal::fit(ui, area(214., 0., 465., 40.), &name, 15., MUTED);
         readout(ui, area(0., 0., 679., 40.), "inside title", || {
-            format!("Inside this flop. {name}")
+            format!("{title}. {name}")
         });
         let (a, ac) = action(&report.actions[0].1, 0);
         let (b, bc) = action(&report.actions[1].1, 1);
@@ -127,6 +144,9 @@ impl Comparison {
         ui.painter().rect_filled(left, 12, WELL);
         ui.painter().rect_filled(right_box, 12, WELL);
         cards(ui, at(22., 86.), &board.cards, 57.);
+        if board.hand.is_some() {
+            heading(ui, at(217., 125.), "Whole range", 19., MINT);
+        }
         heading(ui, at(22., 195.), &line, 18., TEXT);
         label(ui, at(22., 225.), &info, 15., MUTED);
         let mut text = format!("{}. {line} {info}.", card_names(&board.cards));
@@ -140,7 +160,7 @@ impl Comparison {
             ),
             (
                 402.,
-                format!("{seat} EV from flop start"),
+                format!("{seat} range EV from flop start"),
                 format!("{ev:.3} bb"),
                 TEXT,
             ),
@@ -158,43 +178,47 @@ impl Comparison {
         );
         readout(ui, left, "inside strategy", || text.clone());
 
-        let title = if self.order.equal {
-            "Equal weight for every flop"
+        if let Some(held) = board.hand {
+            held.show(ui, right_box, &self.lines[self.paths[self.active]]);
         } else {
-            "How this weight is calculated"
-        };
-        heading(ui, at(470., 102.), title, 19., TEXT);
-        let mut explain = title.to_owned();
-        for (y, k, v) in [
-            (153., "Chance with these ranges", row.flop.probability),
-            (194., "Reach on this flop", reach),
-            (235., "Chance of both", joint),
-            (276., "Total across measured flops", report.reached_mass),
-        ] {
-            let value = if v >= 0.001 {
-                format!("{:.2}%", v * 100.)
+            let title = if self.order.equal {
+                "Equal weight for every flop"
             } else {
-                format!("{:.8}%", v * 100.)
+                "How this weight is calculated"
             };
-            label(ui, at(470., y), k, 15., MUTED);
-            right(ui, at(867., y), &value, 16., TEXT);
-            explain += &format!(". {k} {value}");
+            heading(ui, at(470., 102.), title, 19., TEXT);
+            let mut explain = title.to_owned();
+            for (y, k, v) in [
+                (153., "Chance with these ranges", row.flop.probability),
+                (194., "Reach on this flop", reach),
+                (235., "Chance of both", joint),
+                (276., "Total across measured flops", report.reached_mass),
+            ] {
+                let value = if v >= 0.001 {
+                    format!("{:.2}%", v * 100.)
+                } else {
+                    format!("{:.8}%", v * 100.)
+                };
+                label(ui, at(470., y), k, 15., MUTED);
+                right(ui, at(867., y), &value, 16., TEXT);
+                explain += &format!(". {k} {value}");
+            }
+            let share = format!("{:.2}%", 100. * contribution);
+            heading(ui, at(470., 334.), "Weight in average", 19., TEXT);
+            right(ui, at(867., 334.), &share, 24., MINT);
+            let equal = format!(
+                "Each of the {count} measured flops gets the same share. Switch to By reach to weight by flop chance and reach."
+            );
+            let why = if self.order.equal {
+                &equal
+            } else {
+                "Multiply flop chance by reach. Divide by the total for this decision on the measured flops in your filter."
+            };
+            paragraph(ui, area(470., 369., 401., 64.), why, MUTED);
+            readout(ui, right_box, "weight math", || {
+                format!("{explain}. Weight {share}. {why}")
+            });
         }
-        let share = format!("{:.2}%", 100. * contribution);
-        heading(ui, at(470., 334.), "Weight in average", 19., TEXT);
-        right(ui, at(867., 334.), &share, 24., MINT);
-        let equal = format!(
-            "Each of the {count} measured flops gets the same share. Switch to By reach to weight by flop chance and reach."
-        );
-        let why = if self.order.equal {
-            &equal
-        } else {
-            "Multiply flop chance by reach. Divide by the total for this decision on the measured flops in your filter."
-        };
-        paragraph(ui, area(470., 369., 401., 64.), why, MUTED);
-        readout(ui, right_box, "weight math", || {
-            format!("{explain}. Weight {share}. {why}")
-        });
         let assumption = if self.family.is_some() {
             "Assumed ranges. No inference from folded cards."
         } else {
@@ -207,6 +231,8 @@ impl Comparison {
         label(ui, at(0., 471.), &quality, 16., MUTED);
         let note = if loading {
             "Opening the saved decision…"
+        } else if board.hand.is_some() {
+            error.unwrap_or("Opening your hand replaces Study, including unsaved edits.\nReturn to your answer through Library → Ready cash.")
         } else {
             error.unwrap_or("Opening replaces your Study, including unsaved edits.\nTo return, open Library and choose Ready cash.")
         };

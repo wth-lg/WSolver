@@ -93,6 +93,7 @@ fn build(
             let (_, study) = open(i)?;
             boards.push(board::Board {
                 row: i,
+                hand: None,
                 cards: study.board.try_into().map_err(|_| INVALID)?,
             });
             stack.get_or_insert(study.solved.tree().spot().stack);
@@ -154,6 +155,11 @@ fn build(
 }
 
 impl Comparison {
+    pub(super) fn open_view(&mut self, training: bool) {
+        self.training = training;
+        self.session = None;
+        self.focus = true;
+    }
     fn first(&self) -> &'static str {
         if matches!(self.family, Some(Family::SmallBlind)) {
             "Small blind"
