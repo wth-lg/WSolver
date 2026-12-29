@@ -14,7 +14,7 @@ pub use chop_solver::tree::{Action, Street};
 pub use layout::Layout;
 pub use train::{
     ChanceWork, CompactEstimate, Continuation, ContinuationAction, ContinuationValues, Measurement,
-    Outcome, Preflight, Progress, ReportedOutcome, Selection, Session, SessionStop, Trainer,
+    Outcome, Preflight, Progress, ReportedOutcome, Selection, Session, SessionStop, Trainer, Trial,
     WideStockPlan, inspect, prizes,
 };
 
