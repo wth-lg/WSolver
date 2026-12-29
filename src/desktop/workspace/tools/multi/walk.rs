@@ -1,4 +1,5 @@
 mod decision;
+mod deck;
 mod table;
 
 use super::*;
@@ -139,7 +140,7 @@ impl Walk {
         }
         let next = match &self.read {
             Some(Reading::Act(a)) => decision::show(ui, r, current, node, a),
-            Some(Reading::Deal(cards)) => deal(ui, r, current, cards, &mut self.card),
+            Some(Reading::Deal(cards)) => deck::show(ui, r, current, cards, &mut self.card),
             Some(Reading::End(out)) => {
                 table::outcome(ui, r, node, out);
                 None
@@ -167,70 +168,4 @@ impl Walk {
         }
         false
     }
-}
-
-fn deal(ui: &mut Ui, r: Rect, current: &Step, deck: &CardsLeft, card: &mut String) -> Option<Step> {
-    let street = if current.board.len() == 3 {
-        "turn"
-    } else {
-        "river"
-    };
-    let x = r.left();
-    let y = r.top();
-    let title = format!("Choose the {street}");
-    heading(ui, pos2(x, y + 18.), &title, 24., TEXT);
-    let note = match deck.reach {
-        None => "No hands fit these cards. Go back and choose another card.".to_owned(),
-        Some(0.) => {
-            "Nobody takes this line in the strategy. You can still try a legal card.".to_owned()
-        }
-        Some(_) => format!(
-            "{} different cards fit. Each player’s range affects the odds, even after a fold.",
-            deck.next.len()
-        ),
-    };
-    paragraph(ui, rect(x, y + 56., r.width(), 57.), &note, MUTED);
-    readout(ui, r.with_max_y(y + 114.), "deck", || {
-        format!("{title}. {note}")
-    });
-    if deck.next.is_empty() {
-        return None;
-    }
-    let field = rect(x, y + 149., 148., 42.);
-    label(ui, field.min - vec2(0., 14.), "Card", 14., MUTED);
-    fields::named_input(ui, field, "Next card", "Next card", card, false);
-    let pick = parse_card(card.trim())
-        .ok()
-        .and_then(|v| deck.next.iter().find(|c| c.card == v));
-    let hint = if let Some(c) = pick {
-        c.probability.map_or_else(
-            || "No odds on this line".into(),
-            |p| format!("{:.2}% chance", 100. * p),
-        )
-    } else if card.trim().is_empty() {
-        format!("Try a card like {}", card_name(deck.next[0].card))
-    } else {
-        "Pick a different card. It must fit all three ranges.".into()
-    };
-    label(ui, pos2(x, y + 227.), &hint, 15., MUTED);
-    readout(ui, rect(x, y + 209., r.width(), 34.), "odds", || {
-        hint.clone()
-    });
-    if let Some(c) = pick
-        && button(
-            ui,
-            rect(x + 164., field.top(), 124., field.height()),
-            "Deal card",
-            Some(MINT),
-        )
-    {
-        let mut board = current.board.clone();
-        board.push(c.card);
-        return Some(Step {
-            id: current.id,
-            board,
-            label: format!("Dealt {}", card_name(c.card)),
-        });
-    }
-    None
 }
