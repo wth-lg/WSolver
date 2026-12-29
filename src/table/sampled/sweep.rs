@@ -70,10 +70,16 @@ impl Lane {
             for (seat, &combo) in deal.combos().iter().enumerate() {
                 hand[seat] = plan.local[seat][combo as usize];
             }
+            let mut policy = hand;
+            if let Some(classes) = &plan.classes {
+                for (seat, &combo) in deal.combos().iter().enumerate() {
+                    policy[seat] = classes[combo as usize] as usize;
+                }
+            }
             self.flow[0] = [1.; MAX_SEATS];
             for b in &plan.branches {
                 let reach = self.flow[b.node];
-                let start = b.start + hand[b.actor] * b.len;
+                let start = b.start + policy[b.actor] * b.len;
                 for (child, c) in self.flow[b.first..b.first + b.len]
                     .iter_mut()
                     .zip(&cells[start..])
@@ -93,14 +99,14 @@ impl Lane {
             }
             for b in plan.branches.iter().rev() {
                 let seat = b.actor;
-                let h = hand[seat];
+                let h = policy[seat];
                 let reach = self.flow[b.node];
                 // Exclude own reach without dividing by a possibly zero probability.
                 let others: f64 = reach[..seat]
                     .iter()
                     .chain(&reach[seat + 1..seats])
                     .product();
-                let count = &mut self.coverage[b.row + h];
+                let count = &mut self.coverage[b.row + hand[seat]];
                 count.dealt += 1;
                 count.counterfactual += u32::from(others > 0.);
                 count.reached += u32::from(others > 0. && reach[seat] > 0.);

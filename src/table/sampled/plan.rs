@@ -1,4 +1,7 @@
-use super::{Action, Cell, Coverage, Decision, Hand, Lane, Options, Tree, chart, evaluate};
+use super::{
+    Action, Cell, Coverage, Dealing, Decision, Hand, Lane, Options, Tree, chart, evaluate,
+};
+use crate::table::heads_up::{CLASSES, class_index};
 use crate::table::{MAX_SEATS, deals::sample::Sample};
 use chop_solver::equity::COMBOS;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,7 +13,7 @@ type Previous = Option<(usize, usize)>;
 
 #[derive(Clone, Copy)]
 pub(super) enum Task {
-    Train(Options),
+    Train(Options, Dealing),
     Evaluate(evaluate::Options),
     Chart(chart::Options, usize),
 }
@@ -20,6 +23,7 @@ pub(super) struct Branch {
     pub actor: usize,
     pub first: usize,
     pub len: usize,
+    // Number of policy rows. The coverage offset always counts physical hands.
     pub hands: usize,
     pub row: usize,
     pub start: usize,
@@ -31,6 +35,7 @@ pub(super) struct Plan<'a> {
     pub branches: Vec<Branch>,
     pub leaves: Vec<usize>,
     pub local: Vec<[usize; COMBOS]>,
+    pub classes: Option<[u8; COMBOS]>,
     pub cells: usize,
     pub rows: usize,
     pub lanes: usize,
@@ -41,15 +46,20 @@ impl<'a> Plan<'a> {
         // Bounds before products: 2^18 nodes, 1326 hands per seat, 9 seats,
         // 2^16 proposals per batch, 100000 batches. Count all leaves even
         // when folded out. Each internal edge needs one cell per actor hand.
+        let shared = matches!(task, Task::Train(_, Dealing::SharedSuits));
+        let policies = |actor: usize| if shared { CLASSES } else { ranges[actor].len() };
         let mut rows = 0u64;
         let mut cells = 0u64;
+        let mut output = 0u64;
         let mut leaves = 0u64;
         for i in 0..tree.node_count() {
             let node = tree.node(i).unwrap();
             if let Some(actor) = node.actor() {
                 let hands = ranges[actor].len() as u64;
                 rows += hands;
-                cells += hands * node.choices().len() as u64;
+                let actions = node.choices().len() as u64;
+                cells += policies(actor) as u64 * actions;
+                output += hands * actions;
             } else {
                 leaves += 1;
             }
@@ -57,7 +67,7 @@ impl<'a> Plan<'a> {
         let n = tree.node_count() as u64;
         let s = ranges.len() as u64;
         let (batch, threads, mb) = match task {
-            Task::Train(o) => (o.batch_size, o.threads, o.max_memory_mb),
+            Task::Train(o, _) => (o.batch_size, o.threads, o.max_memory_mb),
             Task::Chart(o, _) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
             Task::Evaluate(o) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
         };
@@ -66,9 +76,11 @@ impl<'a> Plan<'a> {
         // Include sampling, tree visits and side pots for every proposal.
         let visits = s * (16 + 2 * n + leaves * s);
         let (work, scratch) = match task {
-            Task::Train(o) => (
-                u64::from(o.batches) * (batch * visits + cells * (4 + 2 * lanes)),
-                cells * (size_of::<Cell>() + size_of::<f64>()) as u64
+            Task::Train(o, _) => (
+                u64::from(o.batches) * (batch * visits + cells * (4 + 2 * lanes))
+                    + if shared { rows * lanes + output } else { 0 },
+                cells * size_of::<Cell>() as u64
+                    + output * size_of::<f64>() as u64
                     + rows * (size_of::<Hand>() + 32) as u64
                     + lanes
                         * (n * size_of::<[f64; MAX_SEATS]>() as u64
@@ -118,7 +130,7 @@ impl<'a> Plan<'a> {
             + scratch;
         if bytes > (mb as u64) << 20 {
             let phase = match task {
-                Task::Train(_) => "training",
+                Task::Train(..) => "training",
                 Task::Evaluate(_) => "evaluation",
                 Task::Chart(..) => "chart",
             };
@@ -135,6 +147,7 @@ impl<'a> Plan<'a> {
         }
         let mut plan = Self {
             tree,
+            classes: shared.then(|| std::array::from_fn(|id| class_index(id).unwrap() as u8)),
             local,
             cells: cells as usize,
             rows: rows as usize,
@@ -153,7 +166,7 @@ impl<'a> Plan<'a> {
             let mut choices = node.choices();
             let len = choices.len();
             let first = choices.next().unwrap().1.index();
-            let hands = ranges[actor].len();
+            let hands = policies(actor);
             let history = prior[i];
             for a in 0..len {
                 prior[first + a] = history;
@@ -169,7 +182,7 @@ impl<'a> Plan<'a> {
                 start,
                 previous: history[actor],
             });
-            row += hands;
+            row += ranges[actor].len();
             start += hands * len;
         }
         Ok(plan)
@@ -188,7 +201,15 @@ impl<'a> Plan<'a> {
                 return None;
             }
             let actions = self.tree.node(b.node)?.choices().map(|(a, _)| a).collect();
-            let mut hands = Vec::with_capacity(b.hands);
+            let mut hands = Vec::with_capacity(ranges[b.actor].len());
+            let mut seen = [false; CLASSES];
+            if let Some(classes) = &self.classes {
+                for (h, &(id, _)) in ranges[b.actor].iter().enumerate() {
+                    seen[classes[id as usize] as usize] |= lanes
+                        .iter()
+                        .any(|lane| lane.coverage[b.row + h].counterfactual > 0);
+                }
+            }
             for (h, &(combo, _)) in ranges[b.actor].iter().enumerate() {
                 let mut coverage = Coverage::default();
                 for lane in lanes {
@@ -197,10 +218,16 @@ impl<'a> Plan<'a> {
                     coverage.counterfactual += c.counterfactual;
                     coverage.reached += c.reached;
                 }
-                let start = b.start + h * b.len;
+                let (policy, policy_trained) = if let Some(classes) = &self.classes {
+                    let class = classes[combo as usize] as usize;
+                    (class, seen[class])
+                } else {
+                    (h, coverage.counterfactual > 0)
+                };
+                let start = b.start + policy * b.len;
                 let row = &cells[start..start + b.len];
                 let sum: f64 = row.iter().map(|c| c.sum).sum();
-                let strategy = if coverage.counterfactual == 0 {
+                let strategy = if !policy_trained {
                     vec![1. / b.len as f64; b.len]
                 } else {
                     row.iter().map(|c| c.sum / sum).collect()
@@ -208,6 +235,7 @@ impl<'a> Plan<'a> {
                 hands.push(Hand {
                     combo,
                     coverage,
+                    policy_trained,
                     strategy,
                 });
             }

@@ -99,7 +99,7 @@ impl Report {
                     .iter()
                     .find(|hand| hand.combo == combo)
                     .ok_or("Scenario hand missing from the training range.")?;
-                if hand.coverage.counterfactual == 0 {
+                if !hand.policy_trained {
                     return Err(format!(
                         "No training support at node {} for seat {}, combo {combo}.",
                         decision.node, decision.actor

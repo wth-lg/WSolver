@@ -70,9 +70,13 @@ pub struct Coverage {
 pub struct Hand {
     /// Native combo index from [Sampler::ranges].
     pub combo: u16,
+    /// Real observations with these exact cards. Never includes relabelings.
     pub coverage: Coverage,
-    /// Own-reach weighted average in action order. A zero counterfactual
-    /// count means this is a uniform fallback with no observations.
+    /// True if the policy saw positive opponent reach. With suit sharing,
+    /// another combination in the class can supply the observation.
+    pub policy_trained: bool,
+    /// Own-reach weighted average in action order. An untrained policy
+    /// falls back to equal probabilities.
     pub strategy: Vec<f64>,
 }
 
@@ -90,16 +94,19 @@ pub struct Decision {
 enum Dealing {
     Ranges,
     FullDeck,
+    SharedSuits,
 }
 
 impl Dealing {
     fn sampler(self, ranges: &[&str], seed: u64, start: u64) -> Result<Sampler, String> {
         match self {
             Self::Ranges => Sampler::new(ranges, seed, start),
-            Self::FullDeck if ranges.iter().all(|&r| r == FULL_RANGE) => {
+            Self::FullDeck | Self::SharedSuits if ranges.iter().all(|&r| r == FULL_RANGE) => {
                 Sampler::uniform(ranges.len(), seed, start)
             }
-            Self::FullDeck => Err("The full-deck training ranges have changed.".into()),
+            Self::FullDeck | Self::SharedSuits => {
+                Err("The full-deck training ranges have changed.".into())
+            }
         }
     }
 }
@@ -139,7 +146,12 @@ impl Report {
 
     /// True when a single shuffled deck supplies all hands and the board.
     pub fn uses_full_deck(&self) -> bool {
-        self.dealing == Dealing::FullDeck
+        self.dealing != Dealing::Ranges
+    }
+
+    /// True if regret matching pooled suit-equivalent starting hands.
+    pub fn shares_suits(&self) -> bool {
+        self.dealing == Dealing::SharedSuits
     }
 
     fn sampler_at(&self, start: u64) -> Result<Sampler, String> {
@@ -163,6 +175,25 @@ pub fn solve_uniform(
 ) -> Result<Option<Report>, String> {
     let ranges = &[FULL_RANGE; super::MAX_SEATS][..tree.seats];
     train(tree, ranges, Dealing::FullDeck, o, cancel)
+}
+
+/// Like [solve_uniform], with one strategy per starting hand class
+/// at each decision. Requires a complete deck and no betting after
+/// preflop. The input type excludes fixed boards and suit-specific ranges.
+///
+/// Relabeling *all* private and public suits together preserves every
+/// showdown, blocker and payoff. With a shared policy it also preserves
+/// every action probability. An explicit average over 24 permutations
+/// would add each sampled regret to every member of its class divided
+/// by the class size. Dropping that fixed positive factor preserves
+/// regret matching. Physical deal counts still advance just once.
+pub fn solve_symmetric(
+    tree: &Tree,
+    o: Options,
+    cancel: &AtomicBool,
+) -> Result<Option<Report>, String> {
+    let ranges = &[FULL_RANGE; super::MAX_SEATS][..tree.seats];
+    train(tree, ranges, Dealing::SharedSuits, o, cancel)
 }
 
 /// Train all seats simultaneously. A cancellation returns `Ok(None)`, never a
@@ -214,7 +245,7 @@ fn train(
     }
 
     let mut sampler = dealing.sampler(ranges, o.seed, o.start)?;
-    let plan = Plan::new(tree, sampler.ranges(), plan::Task::Train(o))?;
+    let plan = Plan::new(tree, sampler.ranges(), plan::Task::Train(o, dealing))?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(o.threads)
         .stack_size(plan::STACK)
