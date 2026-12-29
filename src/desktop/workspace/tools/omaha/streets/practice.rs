@@ -329,13 +329,18 @@ impl Practice {
         });
         if let Some(answer) = &self.answer {
             self.feedback(ui, r, row, answer.picked, stats, prizes);
+            let label = if self.group.len() == 1 {
+                "Repeat hand"
+            } else {
+                "Draw again"
+            };
             let again = button_response(
                 ui,
                 rect(r.right() - 153., r.bottom() - 40., 153., 40.),
-                "Draw again",
+                label,
                 Some(MINT),
             );
-            again.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Draw again"));
+            again.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
             if frame == self.changed {
                 again.request_focus();
             }
@@ -367,7 +372,7 @@ impl Practice {
             }
             let draw = match self.group.len() {
                 0 => "Hands are drawn by how often they reach this decision.".to_owned(),
-                1 => "This group has one hand. Draw again repeats it.".to_owned(),
+                1 => "This group has one hand. You can repeat it after answering.".to_owned(),
                 n => format!("Drawn from {n} hands in this group, weighted by reach."),
             };
             label(ui, r.left_bottom() - vec2(0., 20.), &draw, 14., MUTED);
@@ -481,7 +486,9 @@ impl Practice {
             pct(row.share)
         );
         label(ui, pos2(r.left(), y + 46.), &shares, 14., MUTED);
-        let hint = if prizes {
+        let hint = if self.group.len() == 1 {
+            "N  ·  Try this hand again"
+        } else if prizes {
             "N  ·  Same decision, new draw"
         } else {
             "N · Draw again    A small gap can hide rare errors."
@@ -503,6 +510,9 @@ impl Practice {
     ) {
         let top = ev.and_then(|values| values.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)));
         let best = top.map(|(_, &value)| value);
+        let tied = ev
+            .zip(best)
+            .is_some_and(|(values, b)| values.iter().filter(|&&v| v == b).count() > 1);
         let unit = if prizes { "prize units" } else { "chips" };
         let at = |y| r.min + vec2(0., y);
         let col = |k: f32, y: f32| pos2(r.left() + r.width() * k, r.top() + y);
@@ -523,6 +533,8 @@ impl Practice {
             let value = ev.map(|v| v[i]);
             let high = best.is_some() && value == best;
             let tags = match (i == picked, high) {
+                (true, true) if tied => "Your choice  ·  Tied for best",
+                (false, true) if tied => "Tied for best",
                 (true, true) => "Your choice  ·  Highest EV",
                 (true, false) => "Your choice",
                 (false, true) => "Highest EV",
@@ -551,13 +563,31 @@ impl Practice {
             right(ui, col(0.77, y), &ev, 15., TEXT);
             right(ui, col(0.98, y), &loss, 15., if high { MINT } else { TEXT });
             readout(ui, area, ("action", i), || {
-                format!("{name} {tags}. Hand mix {mix}. {ev_label} {ev}. EV loss {loss} {unit}.")
+                let gap = if tags.is_empty() { "" } else { " " };
+                format!(
+                    "{name}{gap}{tags}. Hand mix {mix}. {ev_label} {ev}. EV loss {loss} {unit}."
+                )
             });
         }
+        let tiny = ev
+            .zip(best)
+            .is_some_and(|(v, b)| v[picked] < b && b - v[picked] < 0.00001);
         let message = match (ev, top) {
+            _ if tiny => format!("Your move trails by less than 0.00001 {unit}."),
+            (Some(v), Some((_, &b))) if tied && v[picked] == b => {
+                if moves.len() == 2 {
+                    "Both moves have the same expected value.".into()
+                } else {
+                    "Your move ties for the highest expected value.".into()
+                }
+            }
             (Some(v), Some((_, &b))) if v[picked] == b => {
                 format!("Highest measured EV for these cards  ·  {}", moves[picked])
             }
+            (Some(v), Some((_, &b))) if tied => format!(
+                "Either top move earns {} {unit} more on average.",
+                decimal(b - v[picked], 5)
+            ),
             (Some(v), Some((top, &b))) => {
                 format!(
                     "{} {unit} more on average with {}.",
@@ -567,7 +597,11 @@ impl Practice {
             }
             _ => "Action values unavailable. No loss comparison.".into(),
         };
-        let basis = if prizes {
+        let basis = if tiny {
+            "Values are rounded. Such a small lead can change with more rounds."
+        } else if tied {
+            "Hand mix shows how often the strategy chooses each move."
+        } else if prizes {
             "ICM estimates prize units gained or lost since the hand began."
         } else {
             "Net chips are averages with earlier bets and later strategy included."
