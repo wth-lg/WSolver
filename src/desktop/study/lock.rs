@@ -257,7 +257,7 @@ impl Lab {
                 if let Phase::Ready(candidate) = &mut editor.phase
                     && let Some(page) = &mut candidate.replies
                 {
-                    return page.show(ui, area, study, scale);
+                    return page.show(ui, area, study, &candidate.solved, scale);
                 }
                 if let Some(page) = &mut editor.saved {
                     if let Some((name, rules)) = page.show(ui, area, study, scale)
@@ -406,9 +406,12 @@ impl Lab {
             });
         if modal.inner || modal.should_close() {
             if let Phase::Ready(candidate) = &mut editor.phase
-                && candidate.replies.take().is_some()
+                && let Some(page) = &mut candidate.replies
             {
-                editor.initial_focus = Some(replies::OPEN);
+                if !page.close_detail() {
+                    candidate.replies = None;
+                    editor.initial_focus = Some(replies::OPEN);
+                }
                 ui.ctx().request_discard("Return from replies");
                 return;
             }

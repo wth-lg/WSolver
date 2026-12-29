@@ -45,6 +45,10 @@ impl Holding {
             self.name
         )
     }
+    pub(super) fn filter(&self) -> Option<[Card; 2]> {
+        self.selected.then_some(self.cards)
+    }
+
     pub(super) fn available(&self) -> bool {
         self.initial > 0.
     }
