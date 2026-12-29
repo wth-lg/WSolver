@@ -158,7 +158,7 @@ impl View {
     ) -> bool {
         let (open, launch) = match &mut self.drill {
             Some(Drill::Decision(d)) => (
-                d.show(ui, body, gap, game.policy(self.chips), source),
+                d.show(ui, body, gap, &game.policy(self.chips).measure(source)),
                 LAUNCH,
             ),
             Some(Drill::Hand(d)) => (d.show(ui, body, gap, game, source, &self.line), PLAY),
@@ -591,7 +591,9 @@ impl View {
             let open = button_response(ui, rect(mix - 89., y - 13., 99., 26.), RANGE, Some(BLUE));
             open.widget_info(|| WidgetInfo::labeled(Role::Button, open.enabled(), RANGE));
             if (open.clicked() || shortcut(ui, Key::G)) && !super::practice::repeated(ui) {
-                self.drill = Some(Drill::Range(Mix::open(seat, actions, hands, pos)));
+                self.drill = Some(Drill::Range(Mix::open(
+                    &self.line, seat, actions, hands, pos,
+                )));
                 ui.ctx().request_discard("See Omaha hand groups");
                 return None;
             }

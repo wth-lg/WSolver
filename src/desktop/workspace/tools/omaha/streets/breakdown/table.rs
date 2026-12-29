@@ -172,6 +172,23 @@ impl Mix {
         }
         self.detail(ui, side, name, group);
         let view = rect(side.left(), side.bottom() - 42., side.width(), 42.);
+        let view = if let Some(practice) = self.practice.as_mut() {
+            let start = button_response(ui, view, "Practice group", Some(MINT));
+            start.widget_info(|| {
+                WidgetInfo::labeled(Role::Button, start.enabled(), "Practice group")
+            });
+            if (start.clicked() || shortcut(ui, Key::T)) && !super::super::practice::repeated(ui) {
+                practice.start_group(ui, &group.members);
+                ui.ctx().request_discard("Draw from this hand group");
+                return None;
+            }
+            start.on_hover_text(
+                "T · Practice just these hands. More frequent hands appear more often.",
+            );
+            view.translate(vec2(0., -49.))
+        } else {
+            view
+        };
         let view = self.keep(
             ui,
             view,
@@ -179,7 +196,17 @@ impl Mix {
             name,
             group.members.len() < groups[0].2.members.len(),
         );
-        if button(ui, view, "Show hands", Some(MINT)) || shortcut(ui, Key::H) {
+        if button(
+            ui,
+            view,
+            "Show hands",
+            if self.practice.is_some() {
+                None
+            } else {
+                Some(MINT)
+            },
+        ) || shortcut(ui, Key::H)
+        {
             self.hand = Some(0);
             ui.ctx().request_discard("Browse a group of hands");
         }
@@ -222,19 +249,24 @@ impl Mix {
         .into_iter()
         .enumerate()
         {
-            let y = 71. + i as f32 * 103.;
+            let y = 61. + i as f32 * 92.;
             heading(ui, p(y + 10.), heading_text, 16., TEXT);
             right(ui, pos2(r.right(), p(y + 10.).y), rate(value), 20., color);
             meter(ui, rect(x, p(y + 35.).y, w, 8.), value.unwrap_or(0.), color);
-            paragraph(ui, rect(x, p(y + 56.).y, w, 50.), &details, MUTED);
-            readout(ui, rect(x, p(y).y, w, 106.), ("explain", i), || {
+            paragraph(ui, rect(x, p(y + 49.).y, w, 43.), &details, MUTED);
+            readout(ui, rect(x, p(y).y, w, 92.), ("explain", i), || {
                 format!("{name}. {share}. {heading_text} {}. {details}", rate(value))
             });
         }
         let note = self.hint();
+        let bottom = if self.practice.is_some() {
+            r.bottom() - 99.
+        } else {
+            r.bottom() - 47.
+        };
         let area = r
-            .with_min_y((r.bottom() - 119.).max(p(278.).y))
-            .with_max_y(r.bottom() - 47.);
+            .with_min_y((bottom - 72.).max(p(248.).y))
+            .with_max_y(bottom);
         paragraph(ui, area, note, MUTED);
         readout(ui, area, "conditional", || note.into());
     }

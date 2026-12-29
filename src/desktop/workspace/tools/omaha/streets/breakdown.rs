@@ -9,14 +9,15 @@ mod table;
 use super::{
     super::report::pct,
     Measurement, cards,
-    view::{SEAT, move_name, shortcut},
+    practice::Practice,
+    view::{SEAT, Values, move_name, shortcut},
 };
 use crate::desktop::paint::*;
 use chop_solver::cards::Card;
 use eframe::egui::*;
 use wsolver::{
     equity::omaha::postflop::navigation::{
-        Holding, Position,
+        Holding, Position, Step,
         breakdown::{Breakdown, Group, MadeHand},
     },
     pot_limit::Action,
@@ -72,10 +73,12 @@ pub(super) struct Mix {
     picker: Option<Vec<Card>>,
     next: Option<next::Next>,
     hand: Option<usize>,
+    practice: Option<Box<Practice>>,
 }
 
 impl Mix {
-    pub(super) fn open<N, M>(
+    pub(super) fn open<N, M: Values>(
+        line: &[Step],
         seat: usize,
         actions: &[(Action, f64)],
         hands: &[Holding<'_, M>],
@@ -101,17 +104,29 @@ impl Mix {
             picker: None,
             next: None,
             hand: None,
+            practice: Practice::prepare(line, seat, actions, hands, pos),
         }))
     }
 
     pub(super) fn show(
         book: &mut Result<Box<Self>, String>,
-        ui: &Ui,
+        ui: &mut Ui,
         body: Rect,
         gap: f32,
         m: Measurement,
         selected: &mut usize,
     ) -> bool {
+        if let Ok(mix) = book
+            && let Some(practice) = mix.practice.as_deref_mut()
+            && practice.in_group()
+        {
+            if !practice.show(ui, body, gap, &m) {
+                practice.leave_group();
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Practice group")));
+                ui.ctx().request_discard("Back to the selected group");
+            }
+            return true;
+        }
         let top = body.with_max_y(body.top() + 82.);
         panel(ui, top);
         let x = top.left() + 18.;
