@@ -96,7 +96,13 @@ impl Cards {
             .checked_mul(self.triples)
             .ok_or("too many comparisons")?;
         let inputs = self.input_bytes();
-        let base = size_of::<Orders>() + inputs + workers * STACK;
+        let threads = workers.min(final_boards);
+        let scratch = if threads == 1 {
+            size_of::<[[u32; 1176]; 3]>()
+        } else {
+            threads * STACK
+        };
+        let base = size_of::<Orders>() + inputs + scratch;
         let build_bytes = self
             .triples
             .checked_mul(size_of::<[u16; 3]>())
@@ -106,7 +112,7 @@ impl Cards {
         Ok(RankCost {
             final_boards,
             comparisons,
-            retained_bytes: build_bytes - workers * STACK,
+            retained_bytes: build_bytes - scratch,
             build_bytes,
         })
     }
@@ -164,17 +170,26 @@ impl Cards {
             .try_reserve_exact(cost.comparisons)
             .map_err(|_| "cannot allocate showdown orders")?;
         codes.resize(cost.comparisons, 0);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .stack_size(STACK)
-            .build()
-            .map_err(|e| e.to_string())?;
-        pool.install(|| {
+        let threads = workers.min(cost.final_boards);
+        let rank = |(id, out): (usize, &mut [u8])| self.rank_row(id, &deals, out, cancel);
+        if threads == 1 {
             codes
-                .par_chunks_mut(self.triples)
+                .chunks_mut(self.triples)
                 .enumerate()
-                .try_for_each(|(id, out)| self.rank_row(id, &deals, out, cancel))
-        })?;
+                .try_for_each(rank)?;
+        } else {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .stack_size(STACK)
+                .build()
+                .map_err(|e| e.to_string())?
+                .install(|| {
+                    codes
+                        .par_chunks_mut(self.triples)
+                        .enumerate()
+                        .try_for_each(rank)
+                })?;
+        }
         Ok(Orders {
             cards: self,
             deals,
