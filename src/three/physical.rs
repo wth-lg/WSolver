@@ -2,8 +2,10 @@
 //! only revealed cards. Each seat also observes its own hand. Keep folded
 //! hands blocked until the hand is over.
 
+mod game;
 mod layout;
 mod orders;
+pub use game::{Game, GameCost};
 pub use layout::{Columns, Layout, Stats};
 pub use orders::{Orders, RankCost};
 
