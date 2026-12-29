@@ -1,6 +1,10 @@
 //! Time exact heads-up Omaha training on prepared games.
 //! Run `cargo run --locked --release --example omaha_sweep`.
 //! Pass a repeat count after `--` to average more solves per row.
+//! Pass `--methods` before that count for nine rules on the same deals.
+//! For example, `cargo run --locked --release --example omaha_sweep -- --methods 3`.
+#[path = "omaha_sweep/methods.rs"]
+mod methods;
 use std::{hint::black_box, time::Instant};
 use wsolver::{
     equity::omaha::{
@@ -49,6 +53,10 @@ fn setup(case: &str) -> Result<(Betting, deals::Plan), String> {
     let mut board = "KcTd7h4s2c";
     let mut ranges = LESSON;
     match case {
+        "field" => {
+            rules.river = round(&[33, 67, 100], &[50, 100], &[50, 100]);
+            ranges = methods::FIELD;
+        }
         "bluff" => {
             rules.river = solo;
             ranges = BLUFF;
@@ -117,11 +125,15 @@ const CASES: [(&str, u32, f64); 9] = [
 ];
 
 fn main() -> Result<(), String> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    let compare = args.next_if(|a| a == "--methods").is_some();
     let repeats = args.next().map_or(Some(1), |s| s.parse::<u32>().ok());
     let Some(repeats @ 1..=100) = repeats.filter(|_| args.next().is_none()) else {
-        return Err("Pass one optional repeat count between 1 and 100.".into());
+        return Err("Use [--methods] [repeat count from 1 to 100].".into());
     };
+    if compare {
+        return methods::run(repeats);
+    }
     let cancel = false.into();
     println!(
         "game,workers,order,max_rounds,goal_pct,nodes,deals,cells,bytes,work,stop,rounds,gap_pct,mean_ns"
