@@ -125,6 +125,7 @@ impl Draft {
             && !submit
         {
             paragraph(ui, status, msg, GOLD);
+            super::announce(ui, status, || msg.clone());
             return Command::Stay;
         }
         match self.spot() {
@@ -137,14 +138,12 @@ impl Draft {
                     spot.counts()
                 );
                 heading(ui, status.min + vec2(0., 10.), &quote, 15., MINT);
-                if self.opening.is_some() {
-                    readout(
-                        ui,
-                        status.with_max_y(status.top() + 20.),
-                        "deal quote",
-                        || quote.clone(),
-                    );
-                }
+                readout(
+                    ui,
+                    status.with_max_y(status.top() + 20.),
+                    "deal quote",
+                    || quote.clone(),
+                );
                 let limits = if spot.extended {
                     "500M work cap · 15 s soft training limit"
                 } else {
@@ -154,13 +153,16 @@ impl Draft {
                     "Fresh solve · {limits} · Cancel keeps your line. A new result replaces it."
                 );
                 label(ui, status.min + vec2(0., 30.), &note, 14., TEXT);
-                readout(ui, status, "solve limits", || note.clone());
+                readout(
+                    ui,
+                    status.with_min_y(status.top() + 20.),
+                    "solve limits",
+                    || note.clone(),
+                );
             }
             Err(msg) => {
                 paragraph(ui, status, &msg, GOLD);
-                if self.opening.is_some() {
-                    super::announce(ui, status, || msg.clone());
-                }
+                super::announce(ui, status, || msg.clone());
             }
         }
         Command::Stay
@@ -224,10 +226,11 @@ impl Draft {
             "Board  ·  3 to 5 cards"
         };
         label(ui, pos2(x, board_y), board_label, 14., TEXT);
-        changed |= fields::input(
+        changed |= fields::named_input(
             ui,
             rect(x, board_y + 14., w - 225., 34.),
             "board",
+            if linked { "Flop cards" } else { "Board cards" },
             &mut self.board,
             false,
         );
@@ -247,7 +250,8 @@ impl Draft {
             {
                 let x = x + i as f32 * (col + 10.);
                 label(ui, pos2(x, y), title, 14., TEXT);
-                changed |= fields::input(ui, rect(x, y + 14., col, 34.), title, value, false);
+                changed |=
+                    fields::named_input(ui, rect(x, y + 14., col, 34.), title, title, value, false);
             }
         }
         let seats = if linked {
@@ -270,10 +274,15 @@ impl Draft {
                     MUTED,
                 );
             }
-            changed |= fields::input(
+            changed |= fields::named_input(
                 ui,
                 rect(x, top + 12., w, height),
                 name,
+                if linked {
+                    ["BB hands, out of position", "Button hands, in position"][i]
+                } else {
+                    ["OOP hands", "IP hands"][i]
+                },
                 &mut self.hands[i],
                 true,
             );
@@ -347,7 +356,19 @@ impl Draft {
             }
             for (j, size) in self.sizes[i].iter_mut().enumerate() {
                 let row = rect(x + 95. + j as f32 * col, y - 17., col - 9., 34.);
-                changed |= fields::input(ui, row, &format!("size{i}{j}"), size, false);
+                let action = [
+                    "OOP bet, percent of pot",
+                    "IP bet, percent of pot",
+                    "raise, percent of pot after calling",
+                ][j];
+                changed |= fields::named_input(
+                    ui,
+                    row,
+                    &format!("size{i}{j}"),
+                    &format!("{street:?}, {action}"),
+                    size,
+                    false,
+                );
             }
         }
         paragraph(
@@ -384,7 +405,8 @@ impl Draft {
         {
             let x = x + i as f32 * (col + 10.);
             label(ui, pos2(x, y + 34.), title, 14., TEXT);
-            changed |= fields::input(ui, rect(x, y + 48., col, 34.), title, value, false);
+            changed |=
+                fields::named_input(ui, rect(x, y + 48., col, 34.), title, title, value, false);
         }
         if first == 1 {
             label(ui, pos2(x, y + 108.), "Work cap", 14., TEXT);

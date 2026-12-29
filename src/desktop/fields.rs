@@ -32,6 +32,25 @@ pub(super) fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: 
     )
 }
 
+/// Keep keyboard focus and undo history keyed to a stable ID even when
+/// the spoken label changes with the current game or street.
+pub(super) fn named_input(
+    ui: &mut Ui,
+    r: Rect,
+    key: &str,
+    label: &str,
+    text: &mut String,
+    multi: bool,
+) -> bool {
+    let changed = input(ui, r, key, text, multi);
+    let id = ui.make_persistent_id(key);
+    if ui.ctx().has_accesskit_node(id) {
+        ui.ctx()
+            .accesskit_node_builder(id, |node| node.set_label(label));
+    }
+    changed
+}
+
 enum Input {
     Single,
     Multi,
