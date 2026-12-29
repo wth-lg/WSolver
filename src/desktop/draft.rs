@@ -1,5 +1,4 @@
-//! A read-only outline of a draft. Leave range expansion and tree creation
-//! to the Estimate or Solve worker.
+//! Use the editor’s cached counts. Joint validation stays in Estimate and Solve.
 use super::{
     deal::fit,
     model::{Setup, chips, schedule_name},
@@ -15,6 +14,24 @@ pub(super) fn show(ui: &Ui, area: Rect, setup: &Setup) -> Result<bool, String> {
     let input = setup.inputs()?;
     if setup.oop.trim().is_empty() || setup.ip.trim().is_empty() {
         return Err("Give both players a range. Choose Paint range to select their hands.".into());
+    }
+    for (seat, text) in [
+        (super::Seat::First, &setup.oop),
+        (super::Seat::Second, &setup.ip),
+    ] {
+        if text.len() > super::fields::INLINE_BYTES {
+            continue;
+        }
+        let name = seat.label();
+        let problem = match super::range_count(ui, name, text, Some(&cards)) {
+            None => "Check the format of the range. Try AA, AKs or an exact hand such as KhQd.",
+            Some((0, _)) => "Use at least one hand with a positive weight.",
+            Some((_, Some(0))) => {
+                "The board blocks every hand. Choose different cards or edit the range."
+            }
+            _ => continue,
+        };
+        return Err(format!("{name}\n{problem}"));
     }
     let (street, later) = match cards.len() {
         3 => ("Flop", "Two cards to come"),
