@@ -1,5 +1,6 @@
 mod bets;
 mod limits;
+mod paint;
 mod preview;
 
 #[derive(PartialEq, Clone, Copy)]
@@ -16,6 +17,7 @@ use preview::Preview;
 pub(super) struct Editor {
     draft: Study,
     page: Page,
+    paint: Option<Box<paint::Draft>>,
     limits: limits::Limits,
     check: Option<Job<Preview>>,
     preview: Option<Preview>,
@@ -32,6 +34,7 @@ impl Editor {
         Self {
             draft: study.clone(),
             page: Page::Table,
+            paint: None,
             limits: limits::Limits::new(study),
             check: None,
             preview: None,
@@ -48,6 +51,18 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> Option<Finish> {
+        if let Some(draft) = &mut self.paint {
+            if let Some(commit) = draft.show(ui, body, gap) {
+                let seat = draft.seat;
+                self.paint = None;
+                if let paint::Finish::Use(text) = commit {
+                    self.draft.ranges[seat] = text;
+                    self.clear();
+                }
+                ui.ctx().request_discard("Return to players");
+            }
+            return None;
+        }
         if let Some(result) = self.check.as_ref().and_then(Job::poll) {
             if !self.check.as_ref().unwrap().stopping() {
                 match result {
@@ -85,13 +100,24 @@ impl Editor {
                 ui.ctx().request_discard("Change setup tab");
             }
         }
+        let mut paint_seat = None;
         let changed = match self.page {
-            Page::Table => table(ui, r, &mut self.draft),
+            Page::Table => table(ui, r, &mut self.draft, &mut paint_seat),
             Page::Bets => bets::show(ui, r, &mut self.draft),
             Page::Limits => self.limits.show(ui, r, &mut self.draft),
         };
         if changed {
             self.clear();
+        }
+        if let Some(seat) = paint_seat {
+            match paint::Draft::new(&self.draft, seat) {
+                Ok(draft) => self.paint = Some(Box::new(draft)),
+                Err(e) => {
+                    self.clear();
+                    self.error = Some(e);
+                }
+            }
+            ui.ctx().request_discard("Edit starting range");
         }
         let r = info.shrink(18.);
         heading(ui, r.left_top() + vec2(0., 15.), "Study preview", 20., TEXT);
@@ -157,7 +183,7 @@ fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: bool) -> bo
     fields::named_input(ui, r, name, name, text, multi)
 }
 
-fn table(ui: &mut Ui, r: Rect, s: &mut Study) -> bool {
+fn table(ui: &mut Ui, r: Rect, s: &mut Study, paint: &mut Option<usize>) -> bool {
     let x = r.left();
     let y = r.top();
     let a = r.width() * 0.44;
@@ -202,6 +228,14 @@ fn table(ui: &mut Ui, r: Rect, s: &mut Study) -> bool {
         let height = step - 36.;
         let top = y + 149. + i as f32 * step;
         let n = i + 1;
+        if editor_link(
+            ui,
+            pos2(r.right() - 144., top - 14.),
+            "Paint range",
+            &format!("Seat {n}"),
+        ) {
+            *paint = Some(i);
+        }
         changed |= input(
             ui,
             rect(x, top, r.width() - 144., height),
