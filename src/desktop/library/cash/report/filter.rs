@@ -1,5 +1,6 @@
 //! A filter selects physical boards before aggregation. Its probability includes
 //! unsaved flops, even when no saved strategy can be displayed.
+mod draw;
 use super::super::{
     flop::{count, grid},
     practice::repeating,
@@ -105,7 +106,7 @@ impl Scope {
 pub(super) struct Filters {
     pub(super) current: Filter,
     pub(super) scope: Scope,
-    draft: Option<(Filter, Scope)>,
+    draft: Option<(Filter, Scope, Option<draw::Draw>)>,
     focus: bool,
 }
 
@@ -131,7 +132,7 @@ impl Filters {
             b.request_focus();
         }
         if b.clicked() && !repeating(ui) {
-            self.draft = Some((self.current.clone(), self.scope));
+            self.draft = Some((self.current.clone(), self.scope, None));
             self.focus = true;
             ui.ctx().request_discard("Choose flops");
         }
@@ -173,6 +174,13 @@ impl Filters {
     pub(super) fn label(&self) -> String {
         self.current.description()
     }
+    fn apply(&mut self, ui: &Ui) {
+        let (current, scope, _) = self.draft.take().expect("open filter");
+        self.current = current;
+        self.scope = scope;
+        self.focus = true;
+        ui.ctx().request_discard("Apply filters");
+    }
     pub(super) fn clear(&mut self, ui: &Ui) {
         *self = Self::new();
         self.focus = true;
@@ -191,7 +199,7 @@ impl Comparison {
     }
 
     pub(super) fn edit(&mut self, ui: &mut Ui, r: Rect) {
-        let (draft, scope) = self.filters.draft.as_mut().expect("open filter");
+        let (draft, scope, shown) = self.filters.draft.as_mut().expect("open filter");
         let p = r.min;
         let at = |x, y| p + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
@@ -222,6 +230,7 @@ impl Comparison {
         let before = draft.clone();
         if button(ui, area(568., 0., 123., 39.), "Reset filters", None) && !repeating(ui) {
             *draft = Filter::default();
+            *shown = None;
         }
         let mut focus = std::mem::take(&mut self.filters.focus);
         let mut choices = |y: f32, name: &str, list: &[&str], active: &mut usize| {
@@ -278,8 +287,22 @@ impl Comparison {
         });
         grid(ui, area(455., 56., 435., 310.), &mut draft.cards);
         if *draft != before {
+            *shown = None;
             *scope = draft.stats(self.data.catalog());
             ui.ctx().request_discard("Update board coverage");
+        }
+        if let Some(cards) = draw::offer(
+            ui,
+            area(455., 335., 435., 59.),
+            self.data.catalog(),
+            draft,
+            *scope,
+            shown,
+        ) {
+            draft.cards = cards.to_vec();
+            *scope = draft.stats(self.data.catalog());
+            self.filters.apply(ui);
+            return;
         }
         let saved = self
             .data
@@ -310,11 +333,7 @@ impl Comparison {
             format!("{desc}. {line}. {message}")
         });
         if button(ui, area(700., 530., 190., 52.), APPLY, Some(MINT)) && !repeating(ui) {
-            let (current, scope) = self.filters.draft.take().unwrap();
-            self.filters.current = current;
-            self.filters.scope = scope;
-            self.filters.focus = true;
-            ui.ctx().request_discard("Apply filters");
+            self.filters.apply(ui);
         }
     }
 }
