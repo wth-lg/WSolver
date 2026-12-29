@@ -1,11 +1,16 @@
-use super::super::draft::STREETS;
+use super::super::{draft::STREETS, menus::Sizes};
 use super::*;
 
-fn size(pct: u8) -> String {
-    if pct == 0 {
+fn size(field: Sizes) -> String {
+    if field.values().is_empty() {
         "Off".into()
     } else {
-        format!("{pct}%")
+        field
+            .values()
+            .iter()
+            .map(|p| format!("{p}%"))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
