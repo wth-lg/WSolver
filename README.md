@@ -12,12 +12,20 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.58.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.57 or earlier,
+This guide covers **0.59.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.58 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
+
+**Would you bet a set against two players?** Press **Command-K**, type
+`three-way study` and press **Return**. Choose **Solve study → Explore hand →
+Check → See hands** to inspect the nines. Choose **Range view → Try a hand**
+to play a random hand with the answer hidden.
+[Follow the hand](docs/three-way.md) or open **Saved setups** to
+keep your own game. Each solve runs locally. Start with the small examples
+to see how much the ranges and available bets affect the work.
 
 **Want to play first?** Choose **Home → Browse drills → Five quick hands**.
 Pick a move on each hand, then choose **See results**. Switch from
@@ -361,7 +369,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.58.0, build 62).
+The script builds and verifies `target/WSolver.app` (0.59.0, build 63).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
