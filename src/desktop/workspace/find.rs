@@ -195,6 +195,11 @@ impl Workspace {
                     }
                     Destination::Tab(Page::Library) => self.browsing = false,
                     Destination::Flops => self.browsing = true,
+                    Destination::ReadyCash | Destination::CashReport => {
+                        self.browsing = false;
+                        self.cash
+                            .open_from_find(matches!(target, Destination::CashReport));
+                    }
                     Destination::Saved => {
                         self.browsing = false;
                         self.solutions = Some(solutions::View::new(ui.ctx()));

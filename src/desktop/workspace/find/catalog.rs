@@ -9,6 +9,8 @@ pub(super) enum Destination {
     WhatIf,
     Flops,
     Saved,
+    ReadyCash,
+    CashReport,
     OmahaSetups,
     OmahaCall { practice: bool },
     Calculator(Tool),
@@ -21,7 +23,7 @@ impl Destination {
             Self::Lesson(_) => Page::Home,
             Self::Personal => Page::Practice,
             Self::WhatIf => Page::Study,
-            Self::Flops | Self::Saved => Page::Library,
+            Self::Flops | Self::Saved | Self::ReadyCash | Self::CashReport => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
             Self::Calculator(_) | Self::OmahaSetups => Page::Tools,
         }
@@ -136,6 +138,18 @@ pub(super) const TASKS: &[Task] = &[
         "Saved solutions",
         "Find solved spots you saved on this Mac.",
         "results library reopen stored reports",
+    ),
+    task(
+        Destination::ReadyCash,
+        "Ready cash",
+        "Explore saved heads-up and six-handed starts in big blinds.",
+        "cash library gallery button blind saved 20 bb 100 bb heads up six handed",
+    ),
+    task(
+        Destination::CashReport,
+        "Compare cash flops",
+        "Compare a decision on saved boards, then filter by texture or cards.",
+        "flop reports aggregate aggregation filters textures frequency weights saved boards rainbow",
     ),
     task(
         Flops,

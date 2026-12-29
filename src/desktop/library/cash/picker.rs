@@ -64,6 +64,7 @@ struct Job {
 #[derive(Default)]
 pub(in crate::desktop) struct Book {
     visible: bool,
+    compare_on_entry: bool,
     selected: usize,
     six_max: bool,
     deep_row: usize,
@@ -97,6 +98,14 @@ impl Book {
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
         }
+    }
+
+    pub(in crate::desktop) fn open_from_find(&mut self, compare: bool) {
+        self.visible = true;
+        if !compare {
+            self.report = None;
+        }
+        self.compare_on_entry = compare && self.report.is_none();
     }
 
     pub(in crate::desktop) const ENTRY: &str = "Ready cash";
@@ -145,6 +154,10 @@ impl Book {
                 self.job = None;
             }
             return None;
+        }
+        // Resolve the shortcut here, where live and in-flight Study work are known.
+        if std::mem::take(&mut self.compare_on_entry) && !busy && !live && self.job.is_none() {
+            self.start(ui, Task::Report);
         }
         let entering = ui.memory(|m| m.top_modal_layer().is_none());
         let pending = self
