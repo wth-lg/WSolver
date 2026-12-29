@@ -1,15 +1,19 @@
 //! Local betting rules. Serialize writers on the private folder and replace only
 //! the complete archive the user saw.
-use super::*;
+use super::{private::ArchiveFile, valid_name};
 use crate::desktop::model::menus::Menus;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 pub const CAPACITY: usize = 16;
 pub const NAME_LIMIT: usize = 24;
-const FILE: &str = "plans.json";
 const LIMIT: u64 = 128 * 1024;
-const ACCESS: &str = "Check private access to the Betting plans folder on this Mac.";
+const FILE: ArchiveFile = ArchiveFile {
+    folder: "Betting plans",
+    name: "plans.json",
+    limit: LIMIT,
+    changed: CHANGED,
+};
 const CHANGED: &str = "Saved plans changed. Reopen Betting plans and choose again.";
 const INVALID: &str = "The saved betting plans are damaged or incompatible. No changes made.";
 
@@ -45,41 +49,17 @@ impl Book {
     }
 
     pub fn load() -> Result<Self, String> {
-        Self::read(folder(false)?.as_deref())
+        Self::decode(FILE.read()?.as_deref())
     }
 
-    fn read(dir: Option<&Path>) -> Result<Self, String> {
+    fn decode(bytes: Option<&[u8]>) -> Result<Self, String> {
         let empty = Self {
             version: 1,
             revision: 0,
             entries: vec![],
         };
-        let Some(dir) = dir else { return Ok(empty) };
-        let path = dir.join(FILE);
-        let meta = match path.symlink_metadata() {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(empty),
-            Ok(m) if m.is_file() && m.len() <= LIMIT => m,
-            _ => return Err(ACCESS.into()),
-        };
-        let mut file = open(&path)?;
-        let opened = file.metadata().map_err(|_| ACCESS)?;
-        #[cfg(unix)]
-        if opened.nlink() != 1
-            || opened.mode() & 0o077 != 0
-            || opened.ino() != meta.ino()
-            || opened.dev() != meta.dev()
-        {
-            return Err(ACCESS.into());
-        }
-        if !opened.is_file() || opened.len() != meta.len() {
-            return Err(CHANGED.into());
-        }
-        let mut bytes = vec![0; meta.len() as usize];
-        file.read_exact(&mut bytes).map_err(|_| CHANGED)?;
-        if file.read(&mut [0]).map_err(|_| ACCESS)? != 0 {
-            return Err(CHANGED.into());
-        }
-        let book: Self = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        let Some(bytes) = bytes else { return Ok(empty) };
+        let book: Self = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
         if book.version != 1 {
             return Err("This version of WSolver cannot open these betting plans.".into());
         }
@@ -146,31 +126,7 @@ impl Book {
         if data.len() as u64 > LIMIT {
             return Err("These plans exceed 128 KiB. Shorten the size lists.".into());
         }
-        let dir = folder(true)?.ok_or(ACCESS)?;
-        let lock = open(&dir)?;
-        lock.try_lock()
-            .map_err(|_| "Betting plans are busy. Try again in a moment.")?;
-        if Self::read(Some(&dir))? != *self {
-            return Err(CHANGED.into());
-        }
-        let stamp = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let tmp = dir.join(format!(".plans-{stamp}.tmp"));
-        let mut options = private_file();
-        #[cfg(target_os = "macos")]
-        options.custom_flags(libc::O_NOFOLLOW_ANY);
-        let mut stage = options.create_new(true).open(&tmp).map_err(|_| ACCESS)?;
-        if stage
-            .write_all(&data)
-            .and_then(|()| stage.sync_all())
-            .and_then(|()| fs::rename(&tmp, dir.join(FILE)))
-            .is_err()
-        {
-            let _ = fs::remove_file(tmp);
-            return Err("Could not save betting plans. Check access and free space.".into());
-        }
+        FILE.replace(&data, |bytes| Ok(Self::decode(bytes)? == *self))?;
         *self = next;
         Ok(())
     }
@@ -178,46 +134,4 @@ impl Book {
 
 fn name_ok(name: &str) -> bool {
     valid_name(name) && name.chars().count() <= NAME_LIMIT
-}
-
-fn open(path: &Path) -> Result<File, String> {
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(target_os = "macos")]
-    opts.custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK);
-    #[cfg(target_os = "linux")]
-    opts.custom_flags(0x20000 | 0x800); // O_NOFOLLOW | O_NONBLOCK
-    opts.open(path).map_err(|_| ACCESS.into())
-}
-
-fn folder(create: bool) -> Result<Option<PathBuf>, String> {
-    let dir = directory()?.join("Betting plans");
-    for path in dir
-        .ancestors()
-        .take(5)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-    {
-        match path.symlink_metadata() {
-            Ok(m) if m.is_dir() =>
-            {
-                #[cfg(unix)]
-                if path == dir && m.mode() & 0o077 != 0 {
-                    return Err(ACCESS.into());
-                }
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                if !create {
-                    return Ok(None);
-                }
-                let mut builder = DirBuilder::new();
-                #[cfg(unix)]
-                builder.mode(0o700);
-                builder.create(path).map_err(|_| ACCESS)?;
-            }
-            _ => return Err(ACCESS.into()),
-        }
-    }
-    Ok(Some(dir))
 }

@@ -1,6 +1,7 @@
 //! Versioned study inputs. Readers see the last complete rename. Writers
 //! lock a separate file so replacing the JSON never drops the shared lock.
 pub(super) mod plans;
+pub(super) mod private;
 pub(super) mod reports;
 #[expect(
     dead_code,
