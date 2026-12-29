@@ -1,4 +1,6 @@
 //! A frequency across deals lets each hand use a different strategy.
+mod opening;
+pub use opening::Opening;
 
 /// Move an action-major policy to the nearest one that plays `action` at
 /// `target` across the range. The distance is squared Euclidean distance
