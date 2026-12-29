@@ -78,7 +78,7 @@ impl Training {
         )
     }
 
-    fn controls(&mut self, ui: &mut Ui) -> bool {
+    fn controls(&mut self, ui: &mut Ui, rerun: bool) -> bool {
         let (_, r) = ui.allocate_space(vec2(520., 442.));
         let at = |y| r.min + vec2(0., y);
         heading(ui, at(12.), "Training method", 22., TEXT);
@@ -139,7 +139,12 @@ impl Training {
             order_hint(self.order),
             MUTED,
         );
-        label(ui, at(423.), "Apply, then choose Solve game.", 14., MUTED);
+        let help = if rerun {
+            "Solve again with the original ranges."
+        } else {
+            "Apply, then choose Solve game."
+        };
+        label(ui, at(423.), help, 14., MUTED);
         if button(
             ui,
             rect(r.right() - 226., r.bottom() - 38., 104., 38.),
@@ -151,9 +156,17 @@ impl Training {
         button(
             ui,
             rect(r.right() - 110., r.bottom() - 38., 110., 38.),
-            "Apply",
+            if rerun { "Re-solve" } else { "Apply" },
             Some(MINT),
         )
+    }
+
+    pub(super) fn dialog(&mut self, ctx: &Context, rerun: bool) -> Option<bool> {
+        let frame = Frame::new().fill(PANEL).inner_margin(24).corner_radius(16);
+        let modal = Modal::new(Id::unique("Omaha training method"))
+            .frame(frame)
+            .show(ctx, |ui| self.controls(ui, rerun));
+        (modal.should_close() || modal.inner).then_some(modal.inner)
     }
 }
 
@@ -162,17 +175,14 @@ impl Draft {
         let Some(choice) = &mut self.picker else {
             return false;
         };
-        let frame = Frame::new().fill(PANEL).inner_margin(24).corner_radius(16);
-        let modal = Modal::new(Id::unique("Omaha training method"))
-            .frame(frame)
-            .show(ctx, |ui| choice.controls(ui));
-        if modal.should_close() || modal.inner {
-            if modal.inner {
-                self.training = *choice;
-            }
-            self.picker = None;
-            ctx.request_discard("Close training method");
+        let Some(apply) = choice.dialog(ctx, false) else {
+            return false;
+        };
+        if apply {
+            self.training = *choice;
         }
-        modal.inner
+        self.picker = None;
+        ctx.request_discard("Close training method");
+        apply
     }
 }
