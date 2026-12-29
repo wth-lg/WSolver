@@ -1,4 +1,6 @@
 //! A draft belongs to this view. Commit only the exact preview the player saw.
+#[cfg(target_os = "macos")]
+mod mac;
 mod review;
 
 use super::*;
@@ -10,6 +12,8 @@ const STACKS: &str = "Seat      Chips\n1         10,000\n2         6,000\n3     
 
 #[derive(Default)]
 pub(super) struct Panel {
+    #[cfg(target_os = "macos")]
+    source: mac::Source,
     text: String,
     seen: bool,
     review: Option<review::Review>,
@@ -30,6 +34,32 @@ impl Panel {
             return false;
         }
         heading(ui, r.min + vec2(0., 14.), "Import a list", 21., TEXT);
+        #[cfg(target_os = "macos")]
+        let in_image = self.image(ui, r, exact);
+        #[cfg(target_os = "macos")]
+        if self.source.picker.is_some() {
+            return true;
+        }
+        #[cfg(not(target_os = "macos"))]
+        let in_image = false;
+        if !in_image {
+            self.paste(ui, r, exact);
+        }
+        if let Some(review) = &mut self.review {
+            if review.show(ui, other, exact) {
+                call::go(ui, "Import list");
+                return false;
+            }
+        } else {
+            instructions(ui, other, self.error.as_deref());
+        }
+        true
+    }
+
+    fn paste(&mut self, ui: &mut Ui, r: Rect, exact: &Exact) {
+        #[cfg(target_os = "macos")]
+        let hint = "Paste two labelled columns or drop a PNG or JPEG here. Include the headings and start at 1.";
+        #[cfg(not(target_os = "macos"))]
         let hint =
             "Paste two columns with a header. Start at 1 and include each place or seat in order.";
         let area = r.with_min_y(r.top() + 44.).with_max_y(r.top() + 92.);
@@ -89,15 +119,6 @@ impl Panel {
             }
             ui.ctx().request_discard("Update tournament review");
         }
-        if let Some(review) = &mut self.review {
-            if review.show(ui, other, exact) {
-                call::go(ui, "Import list");
-                return false;
-            }
-        } else {
-            instructions(ui, other, self.error.as_deref());
-        }
-        true
     }
 }
 
