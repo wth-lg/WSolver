@@ -272,9 +272,19 @@ impl Tree {
 
 const TOO_WIDE: &str = "street exceeds 64 decisions, reduce bet sizes or the raise cap";
 
+/// One opening action selected by its exact key in the tree.
+#[derive(Clone, Copy, Debug)]
+pub struct OpeningTarget<'a> {
+    pub key: &'a str,
+    /// Fraction of compatible deals on which to take this action.
+    pub target: f64,
+    pub update: crate::postflop::frequency::Update,
+}
+
 /// One constrained starting action. All shares are fractions over legal deals.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OpeningRate {
+    pub update: crate::postflop::frequency::Update,
     /// Column in decision zero of the returned tree.
     pub column: usize,
     pub target: f64,

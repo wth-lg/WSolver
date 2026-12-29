@@ -7,8 +7,10 @@ use serde_json::{Value, json};
 use std::time::Instant;
 use wsolver::{
     Spot, Stop, from_json,
+    navigation::OpeningTarget,
     postflop::{
         Trainer, Trial,
+        frequency::Update,
         sharing::Mode,
         update::{
             Method,
@@ -48,10 +50,20 @@ struct Run {
     measured: Option<Measurement>,
 }
 
-#[derive(Clone, Copy, Serialize)]
-struct Frequency<'a> {
-    key: &'a str,
-    target: f64,
+pub(super) fn opening(args: &[String]) -> Result<OpeningTarget<'_>, String> {
+    let [key, percent, options @ ..] = args else {
+        return Err("Choose an opening action and a percentage, such as bet:10 50.".into());
+    };
+    let update = match options {
+        [] => Update::Regret,
+        [flag] if flag == "--mirror" => Update::Mirror,
+        _ => return Err("Only --mirror can follow the opening action and percentage.".into()),
+    };
+    Ok(OpeningTarget {
+        key,
+        target: solve::percent(percent)?,
+        update,
+    })
 }
 
 #[derive(Serialize)]
@@ -98,7 +110,7 @@ fn measure(
     method: Trial,
     position: Option<usize>,
     long: bool,
-    frequency: Option<Frequency<'_>>,
+    frequency: Option<OpeningTarget<'_>>,
     start: Instant,
 ) -> Result<(), String> {
     // The spot and storage plan are fixed across repeats, including warmup.
@@ -116,8 +128,8 @@ fn measure(
     let actual_suit_sharing = trainer.storage_mode() == Mode::Suits;
     let base = method.estimated_bytes(&trainer);
     let prediction_bytes = method.predicts().then(|| base - trainer.estimated_bytes());
-    let required_bytes = if frequency.is_some() {
-        method.frequency_bytes(&trainer)
+    let required_bytes = if let Some(f) = frequency {
+        method.frequency_bytes_with(&trainer, f.update)
     } else {
         base
     };
@@ -131,7 +143,8 @@ fn measure(
     }
     let payload_bytes = trainer.payload_bytes() + prediction_bytes.unwrap_or(0);
     let (result, prices) = if let Some(f) = frequency {
-        let trial = method.run_frequency(trainer, f.key, f.target, &cancel, |_| {})?;
+        let trial =
+            method.run_frequency_with(trainer, f.key, f.target, f.update, &cancel, |_| {})?;
         let prices = Prices {
             achieved_frequency: trial.achieved,
             ev_chips: trial.report.progress.ev,
@@ -214,15 +227,13 @@ fn summary(method: &str, series: &Series) -> Value {
 }
 
 pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
-    let (args, frequency) = match args {
-        [before @ .., flag, action, percent] if flag == "--frequency" => (
-            before,
-            Some(Frequency {
-                key: action,
-                target: solve::percent(percent)?,
-            }),
-        ),
-        _ => (args, None),
+    let (args, frequency) = if let Some(i) = args.iter().position(|s| s == "--frequency") {
+        (&args[..i], Some(opening(&args[i + 1..])?))
+    } else {
+        if args.iter().any(|s| s == "--mirror") {
+            return Err("Use --frequency ACTION PERCENT before --mirror.".into());
+        }
+        (args, None)
     };
     let (args, count, long) = match args {
         [counts @ .., flag] if flag == "--long" => (counts, METHODS.len(), true),
@@ -242,7 +253,7 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
         _ => 0,
     };
     if !(1..=methods.len()).contains(&repeats) {
-        return Err("compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT] expects 1 to 6 repeats, 1 to 9 with --predictive or 1 to 10 with --long".into());
+        return Err("compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT [--mirror]] expects 1 to 6 repeats, 1 to 9 with --predictive or 1 to 10 with --long".into());
     }
     let input = super::read_input(path)?;
     let spot: Spot = from_json(&input)?;
@@ -323,7 +334,10 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
         "methods": methods,
     });
     if let Some(f) = frequency {
-        report["opening_frequency"] = json!(f);
+        report["opening_frequency"] = json!({"key":f.key,"target":f.target});
+        if f.update == Update::Mirror {
+            report["opening_frequency"]["update"] = json!("mirror");
+        }
         report["best_response_scope"] = json!("opening_frequency");
     }
     Ok(report.to_string())
