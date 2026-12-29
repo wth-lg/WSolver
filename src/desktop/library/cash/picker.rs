@@ -190,8 +190,8 @@ impl Book {
             .map(|j| j.task);
         let practicing = self.drill.is_some() || matches!(pending, Some(Task::Practice));
         let comparing = self.lesson.is_some() || matches!(pending, Some(Task::Compare));
-        let reporting =
-            self.report.is_some() || matches!(pending, Some(Task::Report | Task::Train));
+        let reporting = self.picker.is_none()
+            && (self.report.is_some() || matches!(pending, Some(Task::Report | Task::Train)));
         let mut accept = false;
         let modal = Modal::new(ui.make_persistent_id("cash picker"))
             .frame(Frame::new().fill(PANEL).inner_margin(26).corner_radius(16))
@@ -207,13 +207,21 @@ impl Book {
                         {
                             self.start(ui, Task::Inspect(i));
                         }
-                    } else {
-                        report::show(
-                            ui,
-                            r,
-                            self.report.as_deref_mut(),
-                            matches!(pending, Some(Task::Train)),
-                        );
+                    } else if let Some(cards) = report::show(
+                        ui,
+                        r,
+                        self.report.as_deref_mut(),
+                        matches!(pending, Some(Task::Train)),
+                    ) {
+                        let train = self.report.as_ref().is_some_and(|report| report.training);
+                        self.picker = Some(flop::Picker::filtered(
+                            self.family(),
+                            self.selected / SIZE == 0,
+                            cards,
+                            train,
+                        ));
+                        self.error = None;
+                        ui.ctx().request_discard("Open the selected flop");
                     }
                     return;
                 }
@@ -282,7 +290,12 @@ impl Book {
         ui.ctx()
             .accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
         let close = modal.should_close();
-        if close && !busy && !live && self.report.as_mut().is_some_and(|report| report.back(ui)) {
+        if close
+            && reporting
+            && !busy
+            && !live
+            && self.report.as_mut().is_some_and(|report| report.back(ui))
+        {
             self.cancel();
             self.error = None;
             return None;
@@ -305,7 +318,7 @@ impl Book {
                 ui.ctx().request_repaint();
             } else if self.picker.take().is_some() {
                 self.error = None;
-                self.focus_picker = true;
+                self.focus_picker = self.report.is_none();
                 ui.ctx().request_repaint();
             } else if close {
                 self.visible = false;
@@ -554,6 +567,16 @@ impl Book {
         false
     }
 
+    fn family(&self) -> Option<deep::Family> {
+        self.six_max.then(|| {
+            if deep::Family::BigBlind.rows().contains(&self.deep_row) {
+                deep::Family::BigBlind
+            } else {
+                deep::Family::SmallBlind
+            }
+        })
+    }
+
     fn other_flop(&mut self, ui: &mut Ui, r: Rect, family: Option<deep::Family>) -> bool {
         let pick = button_response(ui, r, flop::ENTRY, Some(BLUE));
         pick.widget_info(|| WidgetInfo::labeled(Role::Button, true, flop::ENTRY));
@@ -600,15 +623,10 @@ impl Book {
             }
             deep_details(ui, r, detail, &index.items[self.deep_row]);
             if !(live || busy || loading) {
-                let family = if deep::Family::BigBlind.rows().contains(&self.deep_row) {
-                    deep::Family::BigBlind
-                } else {
-                    deep::Family::SmallBlind
-                };
                 let focus = self.focus_practice.take();
                 if self.compare_flops(ui, area(0., 486., 175., 42.), focus)
                     || self.train(ui, area(188., 486., 181., 42.), focus)
-                    || self.other_flop(ui, area(382., 486., 213., 42.), Some(family))
+                    || self.other_flop(ui, area(382., 486., 213., 42.), self.family())
                 {
                     return Ok(());
                 }

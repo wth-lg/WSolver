@@ -14,7 +14,7 @@ impl Comparison {
             })
             .map(|row| row.flop.cards)
     }
-    pub(super) fn setup(&mut self, ui: &Ui, r: Rect) {
+    pub(super) fn setup(&mut self, ui: &Ui, r: Rect) -> Option<[u8; 3]> {
         let at = |x, y| r.min + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
         let info = self.filters.label();
@@ -29,7 +29,11 @@ impl Comparison {
             } else {
                 "No saved hands match this selection."
             };
-            let hint = "Try different cards or clear the filters to see the saved flops.";
+            let hint = if self.filters.exact() {
+                "You can study these cards separately or clear the filters to practice saved hands."
+            } else {
+                "Try different cards or clear the filters to see the saved flops."
+            };
             heading(ui, at(0., 265.), title, 23., TEXT);
             label(ui, at(0., 304.), hint, 16., MUTED);
             readout(ui, area(0., 230., 720., 95.), "empty practice", || {
@@ -39,7 +43,7 @@ impl Comparison {
             {
                 self.filters.clear(ui);
             }
-            return;
+            return self.filters.preview(ui, area(0., 440., 890., 94.));
         };
         let support = source.support();
         let first = self.first();
@@ -117,7 +121,7 @@ impl Comparison {
                 if !selected && btn.clicked() && !repeating(ui) {
                     self.rotate = i == 1;
                     ui.ctx().request_discard("Change practice draw order");
-                    return;
+                    return None;
                 }
             }
         }
@@ -137,5 +141,6 @@ impl Comparison {
             format!("{chance} {how} {scope}")
         });
         self.offer(ui, area(685., 522., 205., 61.));
+        None
     }
 }

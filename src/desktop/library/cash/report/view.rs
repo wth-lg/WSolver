@@ -11,18 +11,18 @@ pub(in super::super) fn show(
     r: Rect,
     mut state: Option<&mut Comparison>,
     loading_practice: bool,
-) {
+) -> Option<[u8; 3]> {
     if let Some(state) = state.as_deref_mut()
         && state.filters.open()
     {
         state.edit(ui, r);
-        return;
+        return None;
     }
     if let Some(state) = state.as_deref_mut()
         && state.session.is_some()
     {
         state.play(ui, r);
-        return;
+        return None;
     }
     let p = r.min;
     let at = |x, y| p + vec2(x, y);
@@ -37,13 +37,13 @@ pub(in super::super) fn show(
     back.widget_info(|| WidgetInfo::labeled(Role::Button, true, BACK));
     if back.clicked() && !repeating(ui) {
         ui.close();
-        return;
+        return None;
     }
     let Some(state) = state else {
         let msg = "Checking saved flops and hand ranges…";
         label(ui, at(0., 87.), msg, 17., MUTED);
         readout(ui, r, "cash comparing", || msg.to_owned());
-        return;
+        return None;
     };
     let title = match state.family {
         Some(family) => {
@@ -94,12 +94,11 @@ pub(in super::super) fn show(
             state.active = i;
             state.copied_until = 0.;
             ui.ctx().request_discard("Compare another decision");
-            return;
+            return None;
         }
     }
     if state.training {
-        state.setup(ui, r);
-        return;
+        return state.setup(ui, r);
     }
     let mut report = state
         .data
@@ -176,23 +175,29 @@ pub(in super::super) fn show(
     super::deal::fit(ui, caption, &info, 16., TEXT);
     readout(ui, caption, "cash filter", || info.clone());
     if count > 0 && state.offer(ui, area(455., 207., 141., 34.)) {
-        return;
+        return None;
     }
+    let mut draft = None;
     if report.rows.is_empty() {
         let message = if state.filters.scope.chance == 0. {
             "No possible flops match these filters."
         } else {
             "No saved examples match these filters."
         };
-        heading(ui, at(12., 332.), message, 22., TEXT);
-        let tip = "Change the filters or return to all the examples.";
-        label(ui, at(12., 368.), tip, 16., MUTED);
-        readout(ui, area(0., 306., 700., 96.), "no saved flops", || {
+        heading(ui, at(12., 289.), message, 22., TEXT);
+        let tip = if state.filters.exact() {
+            "Preview a new study below, or clear filters to see saved examples."
+        } else {
+            "Change the filters or return to all the examples."
+        };
+        label(ui, at(12., 325.), tip, 16., MUTED);
+        readout(ui, area(0., 263., 700., 96.), "no saved flops", || {
             format!("{message} {tip}")
         });
-        if button(ui, area(12., 398., 163., 42.), "Clear filters", Some(MINT)) && !repeating(ui) {
+        if button(ui, area(12., 356., 163., 42.), "Clear filters", Some(MINT)) && !repeating(ui) {
             state.filters.clear(ui);
         }
+        draft = state.filters.preview(ui, area(0., 431., 890., 94.));
     } else {
         label(ui, at(14., 261.), "Flop", 14., MUTED);
         for (x, title, col, column) in [
@@ -270,7 +275,7 @@ pub(in super::super) fn show(
                 state.detail = Some(target);
                 state.focus = true;
                 ui.ctx().request_discard("Explain a board");
-                return;
+                return None;
             }
         }
     }
@@ -288,6 +293,7 @@ pub(in super::super) fn show(
     readout(ui, area(0., 528., 890., 68.), "report scope", || {
         format!("{why} {scope}")
     });
+    draft
 }
 
 fn pct(p: f64) -> String {
