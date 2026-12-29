@@ -1,0 +1,184 @@
+mod preview;
+use super::*;
+use crate::desktop::fields;
+use preview::Preview;
+
+pub(super) struct Editor {
+    draft: Study,
+    check: Option<Job<Preview>>,
+    preview: Option<Preview>,
+    error: Option<String>,
+}
+
+pub(super) enum Finish {
+    Dismiss,
+    Use(Box<Study>),
+}
+
+impl Editor {
+    pub fn new(study: &Study) -> Self {
+        Self {
+            draft: study.clone(),
+            check: None,
+            preview: None,
+            error: None,
+        }
+    }
+
+    fn clear(&mut self) {
+        if let Some(job) = &self.check {
+            job.stop();
+        }
+        self.preview = None;
+        self.error = None;
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> Option<Finish> {
+        if let Some(result) = self.check.as_ref().and_then(Job::poll) {
+            if !self.check.as_ref().unwrap().stopping() {
+                match result {
+                    Ok(stats) => {
+                        self.error = stats.check().err();
+                        self.preview = Some(stats);
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+            self.check = None;
+        }
+        let info = body.with_min_x(body.right() - (body.width() * 0.36).clamp(342., 428.));
+        let left = body.with_max_x(info.left() - gap);
+        panel(ui, left);
+        panel(ui, info);
+        let form = left.shrink(19.);
+        heading(ui, form.left_top() + vec2(0., 15.), "Edit setup", 22., TEXT);
+        let r = form.with_min_y(form.top() + 54.);
+        if table(ui, r, &mut self.draft) {
+            self.clear();
+        }
+        let r = info.shrink(18.);
+        heading(ui, r.left_top() + vec2(0., 15.), "Study preview", 20., TEXT);
+        preview::board(
+            ui,
+            rect(r.left(), r.top() + 47., r.width(), 107.),
+            &self.draft.board,
+        );
+        let message = r.with_min_y(r.top() + 173.).with_max_y(r.bottom() - 60.);
+        let mut tip = message;
+        if let Some(p) = &self.preview {
+            p.show(ui, message);
+            tip.min.y += 157.;
+        }
+        let help = if let Some(p) = &self.preview {
+            if self.draft.flop != p.study.flop || self.draft.turn != p.study.turn {
+                "Fits your budget. Using this board will clear bet sizes from earlier streets."
+            } else {
+                "Fits your solver budget. Allow extra memory for the app and system."
+            }
+        } else {
+            "Check your setup to see how many deals are possible and how much memory the solver needs. This step leaves your current study unchanged."
+        };
+        let note = self.error.as_deref().unwrap_or(help);
+        paragraph(
+            ui,
+            tip,
+            note,
+            if self.error.is_some() { CORAL } else { MUTED },
+        );
+        readout(ui, tip, "preview", || note.to_owned());
+        let row = r.with_min_y(r.bottom() - 43.);
+        if button(ui, row.with_max_x(row.left() + 104.), "Cancel", None) {
+            return Some(Finish::Dismiss);
+        }
+        let go = row.with_min_x(row.left() + 117.);
+        if self.check.is_some() {
+            heading(ui, go.left_center(), "Checking…", 15., MINT);
+        } else if let Some(p) = &self.preview
+            && self.error.is_none()
+        {
+            if button(ui, go, "Use setup", Some(MINT)) {
+                return Some(Finish::Use(Box::new(p.study.clone())));
+            }
+        } else if button(ui, go, "Check setup", Some(MINT)) {
+            self.clear();
+            match preview::start(ui, self.draft.clone()) {
+                Ok(job) => self.check = Some(job),
+                Err(e) => self.error = Some(e),
+            }
+            ui.ctx().request_discard("Check three-way setup");
+        }
+        None
+    }
+}
+
+fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: bool) -> bool {
+    label(ui, r.min - vec2(0., 13.), name, 14., MUTED);
+    fields::named_input(ui, r, name, name, text, multi)
+}
+
+fn table(ui: &mut Ui, r: Rect, s: &mut Study) -> bool {
+    let x = r.left();
+    let y = r.top();
+    let a = r.width() * 0.44;
+    let w = (r.width() - a - 24.) / 2.;
+    let mut changed = input(ui, rect(x, y + 20., a, 36.), "Board", &mut s.board, false);
+    changed |= input(
+        ui,
+        rect(x + a + 12., y + 20., w, 36.),
+        "Pot (bb)",
+        &mut s.pot_bb,
+        false,
+    );
+    changed |= input(
+        ui,
+        rect(x + a + w + 24., y + 20., w, 36.),
+        "Minimum bet (bb)",
+        &mut s.min_bet_bb,
+        false,
+    );
+    let top = y + 77.;
+    heading(ui, pos2(x, top + 16.), "Button", 15., TEXT);
+    let width = ((r.width() - 116.) / 3.).min(112.);
+    for n in 1..=3 {
+        let b = rect(x + 99. + (n - 1) as f32 * (width + 7.), top, width, 33.);
+        let selected = s.button == n;
+        let pick = button_response(ui, b, &format!("Seat {n}"), selected.then_some(BLUE));
+        pick.widget_info(|| {
+            WidgetInfo::selected(
+                Role::RadioButton,
+                true,
+                selected,
+                format!("Button at seat {n}"),
+            )
+        });
+        if pick.clicked() && !selected {
+            s.button = n;
+            changed = true;
+        }
+    }
+    let step = ((r.height() - 198.) / 3.).clamp(81., 119.);
+    for i in 0..3 {
+        let height = step - 36.;
+        let top = y + 149. + i as f32 * step;
+        let n = i + 1;
+        changed |= input(
+            ui,
+            rect(x, top, r.width() - 144., height),
+            &format!("Seat {n} range"),
+            &mut s.ranges[i],
+            true,
+        );
+        changed |= input(
+            ui,
+            rect(r.right() - 132., top, 132., height.min(44.)),
+            &format!("Stack {n} (bb)"),
+            &mut s.stacks_bb[i],
+            false,
+        );
+    }
+    let tip = r.with_min_y(y + 131. + 3. * step);
+    let note = "Use cards like Qs 9s 4d. A range can include pairs (AA), suited hands (AKs) or exact cards (AhKh). A stack of 0 means the player is all-in.";
+    paragraph(ui, tip, note, MUTED);
+    readout(ui, tip, "input help", || note.into());
+    changed
+}

@@ -16,8 +16,11 @@ pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
         let row = rect(x, top + h * i as f32, r.width(), h - 6.);
         ui.painter().rect_filled(row, 9, WELL);
         let at = row.center().y;
-        let value = if sizes.is_empty() {
+        let past = i + 3 < parse_board(&s.board).unwrap().len();
+        let value = if past {
             "Already played".into()
+        } else if sizes.is_empty() {
+            "Checks through".into()
         } else {
             sizes.replace('/', "  →  ")
         };

@@ -1,3 +1,4 @@
+mod editor;
 mod job;
 mod summary;
 
@@ -14,7 +15,8 @@ use wsolver::{
 };
 
 pub(super) struct Workspace {
-    example: usize,
+    example: Option<usize>,
+    editor: Option<editor::Editor>,
     draft: Study,
     job: Option<Job<Solution>>,
     result: Option<Solution>,
@@ -35,7 +37,8 @@ fn example(i: usize) -> Study {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
-            example: 0,
+            example: Some(0),
+            editor: None,
             draft: example(0),
             job: None,
             result: None,
@@ -54,6 +57,19 @@ impl Workspace {
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
+        if let Some(ed) = &mut self.editor {
+            if let Some(done) = ed.show(ui, body, gap) {
+                if let editor::Finish::Use(study) = done {
+                    self.draft = *study;
+                    self.example = None;
+                    self.error = None;
+                }
+                self.editor = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Edit setup")));
+                ui.ctx().request_discard("Return to three-way setup");
+            }
+            return;
+        }
         let left = body.with_max_x(body.left() + (body.width() * 0.375).clamp(340., 428.));
         let right = body.with_min_x(left.right() + gap);
         panel(ui, left);
@@ -73,21 +89,28 @@ impl Workspace {
         let x = r.left();
         let y = r.top();
         heading(ui, pos2(x, y + 13.), "Three-way study", 21., TEXT);
+        if self.job.is_none()
+            && self.result.is_none()
+            && button(ui, rect(r.right() - 103., y, 103., 30.), "Edit setup", None)
+        {
+            self.editor = Some(editor::Editor::new(&self.draft));
+            ui.ctx().request_discard("Edit three-way settings");
+        }
         let w = (r.width() - 12.) / 3.;
         for (i, name) in ["Flop", "Turn", "River"].into_iter().enumerate() {
             let b = rect(x + i as f32 * (w + 6.), y + 42., w, 34.);
             ui.add_enabled_ui(self.job.is_none(), |ui| {
-                let pick = button_response(ui, b, name, (i == self.example).then_some(BLUE));
+                let pick = button_response(ui, b, name, (Some(i) == self.example).then_some(BLUE));
                 pick.widget_info(|| {
                     WidgetInfo::selected(
                         Role::RadioButton,
                         pick.enabled(),
-                        i == self.example,
+                        Some(i) == self.example,
                         format!("{name} example"),
                     )
                 });
-                if pick.clicked() && self.example != i {
-                    self.example = i;
+                if pick.clicked() && self.example != Some(i) {
+                    self.example = Some(i);
                     self.draft = example(i);
                     self.error = None;
                     self.result = None;
@@ -132,7 +155,11 @@ impl Workspace {
             let y = row.center().y;
             heading(ui, pos2(x, y - 11.), &seat, 15., TEXT);
             right(ui, pos2(r.right(), y - 11.), &stack, 15., TEXT);
-            label(ui, pos2(x, y + 11.), &study.ranges[i], 14., MUTED);
+            let name = study.ranges[i]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            crate::desktop::deal::fit(ui, rect(x, y + 1., row.width(), 21.), &name, 14., MUTED);
             if i > 0 {
                 ui.painter()
                     .hline(row.x_range(), row.top(), Stroke::new(1., LINE));
