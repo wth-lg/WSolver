@@ -1,19 +1,52 @@
-use super::draft::Draft;
-use crate::desktop::{model::schedule_name, paint::*};
+use super::{super::method::selected, draft::Draft};
+use crate::desktop::{
+    model::{Compact as Rule, schedule_name},
+    paint::*,
+};
 use eframe::egui::*;
-use wsolver::equity::omaha::postflop::{Schedule, navigation::UpdateOrder};
+use wsolver::equity::omaha::postflop::navigation::UpdateOrder;
 
 #[derive(Clone, Copy)]
 pub(super) struct Training {
-    pub schedule: Schedule,
+    pub method: Rule,
     pub order: UpdateOrder,
 }
 
 impl Default for Training {
     fn default() -> Self {
         Self {
-            schedule: Schedule::Stock,
+            method: Rule::Stock,
             order: UpdateOrder::Simultaneous,
+        }
+    }
+}
+
+fn hint(rule: Rule) -> &'static str {
+    match rule {
+        Rule::Stock => {
+            "Start here. Recent rounds count more, so the strategy can adjust as both players learn."
+        }
+        Rule::Hs15 => "The solver changes how much it remembers as it approaches your round limit.",
+        Rule::Hs30 => {
+            "Early rounds lose weight faster than with HS-15. Keep the round limit the same when comparing runs."
+        }
+        Rule::CfrPlus => {
+            "Clears negative regret after each round. Round 10 counts twice as much as round 5 in the average."
+        }
+        Rule::DcfrPlus => {
+            "Clears negative regret and favors recent rounds. Try it on a river with raises."
+        }
+        Rule::Dcfr => {
+            "Remembers when a move performed worse than the strategy as a whole. Older results fade over time."
+        }
+        Rule::PcfrPlus => {
+            "Forecasts the next round by repeating the latest gain or loss for each move. Try it on a simple river."
+        }
+        Rule::PdcfrPlus => {
+            "Combines a forecast with extra weight on recent play. It can learn a bluff quickly and take longer on wider ranges."
+        }
+        Rule::Half => {
+            "Uses half the PCFR+ forecast. Compare it with PCFR+ to see whether a smaller adjustment helps."
         }
     }
 }
@@ -25,93 +58,88 @@ fn order_name(order: UpdateOrder) -> &'static str {
     }
 }
 
+fn order_hint(order: UpdateOrder) -> &'static str {
+    match order {
+        UpdateOrder::Simultaneous => {
+            "Both players respond to the strategies in place at the start of each round."
+        }
+        UpdateOrder::Alternating => {
+            "The first player adjusts. The second responds to that change in the same round. Each round takes extra work."
+        }
+    }
+}
+
 impl Training {
     pub fn summary(self) -> String {
         format!(
             "{}  ·  {}",
-            schedule_name(self.schedule),
+            schedule_name(self.method.schedule()),
             order_name(self.order)
         )
     }
 
     fn controls(&mut self, ui: &mut Ui) -> bool {
-        let (_, r) = ui.allocate_space(vec2(488., 356.));
+        let (_, r) = ui.allocate_space(vec2(520., 442.));
         let at = |y| r.min + vec2(0., y);
-        heading(ui, at(11.), "Training method", 21., TEXT);
+        heading(ui, at(12.), "Training method", 22., TEXT);
         label(
             ui,
             at(40.),
-            "Choose how the solver weighs past rounds as it learns.",
+            "Compare methods with the same hands, bets and gap goal.",
             15.,
             MUTED,
         );
         for (i, method) in [
-            Schedule::Stock,
-            Schedule::Hs15,
-            Schedule::Hs30,
-            Schedule::CfrPlus,
-            Schedule::DcfrPlus,
-            Schedule::Dcfr,
+            Rule::Stock,
+            Rule::Hs15,
+            Rule::Hs30,
+            Rule::CfrPlus,
+            Rule::DcfrPlus,
+            Rule::Dcfr,
+            Rule::PcfrPlus,
+            Rule::PdcfrPlus,
+            Rule::Half,
         ]
         .into_iter()
         .enumerate()
         {
-            let start = at(60. + (i / 3) as f32 * 42.) + vec2((i % 3) as f32 * 166., 0.);
-            let active = std::mem::discriminant(&self.schedule) == std::mem::discriminant(&method);
-            if button(
+            let start = at(61. + (i / 3) as f32 * 44.) + vec2((i % 3) as f32 * 176., 0.);
+            if selected(
                 ui,
-                Rect::from_min_size(start, vec2(156., 34.)),
-                schedule_name(method),
-                active.then_some(BLUE),
+                Rect::from_min_size(start, vec2(168., 36.)),
+                schedule_name(method.schedule()),
+                hint(method),
+                self.method == method,
             ) {
-                self.schedule = method;
+                self.method = method;
             }
         }
-        let hint = match self.schedule {
-            Schedule::Stock => "The default gives recent rounds more weight in the average.",
-            Schedule::Hs15 => "The weights change as you approach the round limit.",
-            Schedule::Hs30 => "Earlier rounds lose weight more quickly than with HS-15.",
-            Schedule::CfrPlus => "In the average, round 2 gets twice the weight of round 1.",
-            Schedule::DcfrPlus => "In the average, round 2 gets 16 times the weight of round 1.",
-            Schedule::Dcfr => "In the average, round 2 gets four times the weight of round 1.",
-        };
-        label(ui, at(156.), hint, 14., TEXT);
-        heading(ui, at(197.), "Seat updates", 18., TEXT);
+        let help = Rect::from_min_size(at(196.), vec2(r.width(), 60.));
+        ui.painter().rect_filled(help, 8, WELL);
+        paragraph(ui, help.shrink2(vec2(13., 10.)), hint(self.method), TEXT);
+        heading(ui, at(281.), "Seat updates", 18., TEXT);
         for (i, order) in [UpdateOrder::Simultaneous, UpdateOrder::Alternating]
             .into_iter()
             .enumerate()
         {
-            let start = at(218.) + vec2(i as f32 * 249., 0.);
-            if button(
+            let start = at(302.) + vec2(i as f32 * 264., 0.);
+            if selected(
                 ui,
-                Rect::from_min_size(start, vec2(239., 34.)),
+                Rect::from_min_size(start, vec2(256., 36.)),
                 order_name(order),
-                (order == self.order).then_some(BLUE),
+                order_hint(order),
+                self.order == order,
             ) {
                 self.order = order;
             }
         }
-        let description = match self.order {
-            UpdateOrder::Simultaneous => {
-                "Both players adjust to the strategies in place at the start of each round."
-            }
-            UpdateOrder::Alternating => {
-                "OOP adjusts first. IP then responds to that new strategy in the same round. This takes extra work."
-            }
-        };
         paragraph(
             ui,
-            r.with_min_y(at(265.).y).with_max_y(at(311.).y),
-            description,
+            r.with_min_y(at(350.).y).with_max_y(at(393.).y),
+            order_hint(self.order),
             MUTED,
         );
-        label(
-            ui,
-            at(337.),
-            "Use Solve game to run your choices.",
-            13.,
-            MUTED,
-        );
+        label(ui, at(423.), "Apply, then choose Solve game.", 14., MUTED);
         if button(
             ui,
             rect(r.right() - 226., r.bottom() - 38., 104., 38.),

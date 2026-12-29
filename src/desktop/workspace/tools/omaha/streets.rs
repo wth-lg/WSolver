@@ -870,6 +870,12 @@ impl Panel {
         let y = r.bottom() - 104.;
         ui.painter().hline(r.x_range(), y, Stroke::new(1., LINE));
         heading(ui, pos2(x, y + 17.), s.training.summary(), 14., TEXT);
+        readout(
+            ui,
+            rect(x, y + 4., r.width() - 74., 26.),
+            "result method",
+            || s.training.summary(),
+        );
         right(
             ui,
             pos2(r.right(), y + 17.),

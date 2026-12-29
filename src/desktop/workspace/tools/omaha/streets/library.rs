@@ -57,12 +57,8 @@ struct Transfer {
 }
 
 impl Entry {
-    fn format(&self) -> &'static str {
-        if self.recipe.has_lists() {
-            "wsolver-omaha-setup-v2"
-        } else {
-            "wsolver-omaha-setup-v1"
-        }
+    fn format(&self) -> String {
+        format!("wsolver-omaha-setup-v{}", self.recipe.version())
     }
 
     pub fn from_copy(text: &str) -> Result<Self, String> {
@@ -85,17 +81,17 @@ impl Entry {
 
 impl Book {
     fn required_version(&self) -> u32 {
-        if self.entries.iter().any(|e| e.recipe.has_lists()) {
-            2
-        } else {
-            1
-        }
+        self.entries
+            .iter()
+            .map(|e| e.recipe.version())
+            .max()
+            .unwrap_or(1)
     }
 
     pub fn export(&self, index: usize) -> Result<String, String> {
         self.open(index)?;
         let transfer = Transfer {
-            format: self.entries[index].format().into(),
+            format: self.entries[index].format(),
             setup: self.entries[index].clone(),
         };
         let copy = serde_json::to_string(&transfer).map_err(|_| INVALID)?;

@@ -1,8 +1,9 @@
 //! The library stores inputs only. Reconstruct the betting game through
 //! the editor so the two paths cannot disagree about stack caps or work.
 use super::{blinds::Opening, draft::Draft, menus::Sizes, training::Training};
+use crate::desktop::model::Compact as Rule;
 use serde::{Deserialize, Serialize};
-use wsolver::equity::omaha::postflop::{Schedule, navigation::UpdateOrder};
+use wsolver::equity::omaha::postflop::{Method, navigation::UpdateOrder};
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -10,19 +11,6 @@ enum Start {
     Postflop,
     RaiseCall,
     LimpCheck,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "Schedule", rename_all = "kebab-case")]
-enum Weights {
-    Stock,
-    #[serde(rename = "hs-15")]
-    Hs15,
-    #[serde(rename = "hs-30")]
-    Hs30,
-    CfrPlus,
-    DcfrPlus,
-    Dcfr,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,8 +29,8 @@ pub(super) struct Recipe {
     pub stacks: [u32; 2],
     pub hands: [String; 2],
     pub sizes: [[Sizes; 3]; 3],
-    #[serde(with = "Weights")]
-    pub schedule: Schedule,
+    #[serde(rename = "schedule")]
+    pub method: Rule,
     #[serde(with = "Order")]
     pub order: UpdateOrder,
     pub rounds: u32,
@@ -80,7 +68,7 @@ impl Recipe {
             stacks: spot.game.stacks,
             hands: spot.hands,
             sizes,
-            schedule: spot.training.schedule,
+            method: spot.training.method,
             order: spot.training.order,
             rounds: spot.rounds,
             target: spot.target.to_string(),
@@ -89,11 +77,20 @@ impl Recipe {
         })
     }
 
-    pub fn has_lists(&self) -> bool {
-        self.sizes
+    /// Minimum format that preserves every bet and the selected update rule.
+    pub fn version(&self) -> u32 {
+        if matches!(self.method.schedule(), Method::Predictive(_)) {
+            3
+        } else if self
+            .sizes
             .iter()
             .flatten()
             .any(|cell| cell.values().len() > 1)
+        {
+            2
+        } else {
+            1
+        }
     }
 
     pub fn opening(&self) -> Option<Opening> {
@@ -113,7 +110,7 @@ impl Recipe {
             hands: self.hands.clone(),
             sizes: self.sizes.map(|row| row.map(|p| p.text())),
             training: Training {
-                schedule: self.schedule,
+                method: self.method,
                 order: self.order,
             },
             picker: None,

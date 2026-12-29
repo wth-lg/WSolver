@@ -41,7 +41,7 @@ pub(super) const RULES: [(Option<Schedule>, &str, &str); 7] = [
     ),
 ];
 
-fn selected(ui: &Ui, r: Rect, title: &str, info: &str, active: bool) -> bool {
+pub(super) fn selected(ui: &Ui, r: Rect, title: &str, info: &str, active: bool) -> bool {
     let b = button_response(ui, r, title, active.then_some(MINT));
     b.widget_info(|| WidgetInfo::selected(Role::RadioButton, b.enabled(), active, title));
     ui.ctx().accesskit_node_builder(b.id, |node| {

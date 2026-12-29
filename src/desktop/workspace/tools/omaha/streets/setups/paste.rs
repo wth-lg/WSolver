@@ -129,7 +129,12 @@ impl Import {
                 Err(e) => self.error = Some(e),
             }
         }
-        self.feedback(ui,area(0.,449.,660.,51.),"Stores the setup and both ranges unencrypted on this Mac. You can open it later. Your current game stays in the editor.");
+        let note = if entry.recipe.version() == 3 {
+            super::FORECAST_NOTICE
+        } else {
+            "Stores the setup and both ranges unencrypted on this Mac. You can open it later. Your current game stays in the editor."
+        };
+        self.feedback(ui, area(0., 449., 660., 51.), note);
         false
     }
 }
