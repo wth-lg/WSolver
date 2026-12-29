@@ -2,9 +2,10 @@ mod blinds;
 mod comparison;
 mod draft;
 mod editor;
+#[expect(dead_code, reason = "Omaha library precedes its editor dialog")]
+mod library;
 mod play;
 mod practice;
-#[expect(dead_code, reason = "Omaha settings codec precedes its local archive")]
 mod recipe;
 mod spots;
 mod tournament;
