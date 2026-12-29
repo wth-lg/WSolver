@@ -137,6 +137,26 @@ impl<'a, U: Utility> Pass<'a, U> {
         })
     }
 
+    fn terminal(
+        &mut self,
+        node: Node<'_>,
+        prev: Previous,
+        mass: impl Iterator<Item = Result<f64, &'static str>>,
+    ) -> Result<(), &'static str> {
+        let price = |order| self.utility.payoff(node, order, self.seat);
+        let pay = [
+            price(Ordering::Less)?,
+            price(Ordering::Equal)?,
+            price(Ordering::Greater)?,
+        ];
+        for (i, (w, m)) in self.game.deals.worlds().iter().zip(mass).enumerate() {
+            let value = self.utility.weight(pay[(w.order as i8 + 1) as usize], m?)?;
+            self.credit(prev, i, value, value);
+        }
+
+        Ok(())
+    }
+
     fn visit(
         &mut self,
         policy: &[f64],
@@ -149,17 +169,7 @@ impl<'a, U: Utility> Pass<'a, U> {
             return Err("Cancelled.");
         }
         let Some((b, index)) = self.game.branch(node.index()) else {
-            let price = |order| self.utility.payoff(node, order, self.seat);
-            let pay = [
-                price(Ordering::Less)?,
-                price(Ordering::Equal)?,
-                price(Ordering::Greater)?,
-            ];
-            for (i, (w, &m)) in self.game.deals.worlds().iter().zip(mass).enumerate() {
-                let value = self.utility.weight(pay[(w.order as i8 + 1) as usize], m)?;
-                self.credit(prev, i, value, value);
-            }
-            return Ok(());
+            return self.terminal(node, prev, mass.iter().copied().map(Ok));
         };
         if b.slot / 3 != self.seat {
             if b.width == 1 {
@@ -173,9 +183,20 @@ impl<'a, U: Utility> Pass<'a, U> {
             }
             let (next, tail) = scratch.split_at_mut(mass.len());
             for (a, (_, child)) in node.choices().enumerate() {
-                for ((out, &m), &r) in next.iter_mut().zip(mass).zip(&index.local) {
+                let weights = mass.iter().zip(&index.local).map(|(&m, &r)| {
                     let p = policy[b.first.cell + r as usize * b.width + a];
-                    *out = product(m, p)?;
+                    product(m, p)
+                });
+                if self.game.nodes[child.index()].is_none() {
+                    if self.cancel.load(Relaxed) {
+                        return Err("Cancelled.");
+                    }
+                    // A terminal consumes reach once. Skip the round trip through scratch.
+                    self.terminal(child, prev, weights)?;
+                    continue;
+                }
+                for (out, weight) in next.iter_mut().zip(weights) {
+                    *out = weight?;
                 }
                 self.visit(policy, child, prev, next, tail)?;
             }
