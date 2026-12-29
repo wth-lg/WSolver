@@ -2,10 +2,6 @@ mod blinds;
 mod comparison;
 mod draft;
 mod editor;
-#[expect(
-    dead_code,
-    reason = "Name changes and removal follow the first save and open controls"
-)]
 mod library;
 mod play;
 mod practice;
