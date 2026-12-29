@@ -1,8 +1,13 @@
 # Which CFR research helps you study a hand?
 
-**Start with Stock, then compare on your own spot.** In a [nine-method Mac comparison](compact-experiment.md),
+**For heads-up play, start with Stock and compare on your own spot.** In a [nine-method Mac comparison](compact-experiment.md),
 all three predictors reached the target sooner than Stock on a small river.
 On a turn with raises, Stock took less time and used less memory for its tables.
+
+**For the three-way examples, try PDCFR+ first.** In [243 local runs](three-way.md#why-there-are-nine-choices),
+it met the target on six of nine small games. Stock met it on one. Here
+the target measures the largest gain open to any one player against
+the other two, with a fixed set of bets and no rake.
 
 [Set an overall bet rate](opening-rate.md) to compare how the same methods
 handle a constraint across many hands. In 362 timed solves with four
