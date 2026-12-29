@@ -1,4 +1,5 @@
 use super::super::practice::{cards, repeating};
+use super::order::Column;
 use super::{Comparison, ENTRY, values};
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -64,7 +65,7 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
             return;
         }
     }
-    let report = state
+    let mut report = state
         .data
         .report(state.paths[state.active], |f| {
             state.filters.current.matches(f)
@@ -79,7 +80,20 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
         .map(|v| v.0)
         .sum::<f64>();
     let count = report.rows.iter().filter_map(values).count();
-    let ev = report.mean.as_ref().map(|m| format!("{:.3} bb", m.ev));
+    let ev = report.mean.as_ref().map(|m| {
+        let value = if state.order.equal {
+            report
+                .rows
+                .iter()
+                .filter_map(values)
+                .map(|v| v.1)
+                .sum::<f64>()
+                / count as f64
+        } else {
+            m.ev
+        };
+        format!("{value:.3} bb")
+    });
     let freq = report.mean.as_ref().map(|m| pct(m.frequencies[1]));
     let actor = if report.player == 0 {
         "Big blind"
@@ -114,7 +128,11 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
         label(ui, at(x + 15., 136.), &caption, 15., MUTED);
         let value = n.as_deref().unwrap_or("—");
         heading(ui, at(x + 15., 168.), value, 25., color);
-        readout(ui, tile, ("flop stat", i), || format!("{caption}. {value}"));
+        if i < 2 && count > 0 {
+            state.order.mode(ui, tile, i, &b, value);
+        } else {
+            readout(ui, tile, ("flop stat", i), || format!("{caption}. {value}"));
+        }
     }
     let info = state.filters.label();
     state.filters.control(ui, area(754., 207., 136., 34.));
@@ -139,15 +157,18 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
         }
     } else {
         label(ui, at(14., 261.), "Flop", 14., MUTED);
-        for (x, title, col) in [
-            (220., "Reach", MUTED),
-            (335., "Weight", MUTED),
-            (477., &a, ac),
-            (717., &b, bc),
-            (833., "EV (bb)", MUTED),
+        for (x, title, col, column) in [
+            (220., "Reach", MUTED, Column::Reach),
+            (335., "Weight", MUTED, Column::Weight),
+            (477., &a, ac, Column::First),
+            (717., &b, bc, Column::Second),
+            (833., "EV (bb)", MUTED, Column::Value),
         ] {
-            right(ui, at(x, 261.), title, 14., col);
+            state
+                .order
+                .header(ui, area(x - 90., 246., 106., 30.), column, title, col);
         }
+        state.order.sort(&mut report.rows);
         for (i, row) in report.rows.iter().enumerate() {
             let y = 279. + 61. * i as f32;
             let tile = area(0., y, 890., 55.);
@@ -164,7 +185,9 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
                 continue;
             };
             let reach = row.line_probability.unwrap();
-            let share = row.flop.probability * reach / report.reached_mass;
+            let share = state
+                .order
+                .weight(count, row.flop.probability * reach / report.reached_mass);
             let ev = format!("{ev:.3}");
             for (x, s, col) in [
                 (220., pct(reach), TEXT),
@@ -212,7 +235,11 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
             }
         }
     }
-    let why = "Reach is how often play gets here. Weight combines reach and flop chance. The equal average counts each flop once.";
+    let why = if state.order.equal {
+        "Each measured flop counts once for the average and EV. Select By reach to account for how often play gets here."
+    } else {
+        "Reach is how often play gets here. Weight combines reach and flop chance. Select Equal average to count each flop once."
+    };
     let scope = format!(
         "{}  ·  Coverage is the measured share of that chance.",
         state.filters.scope.summary(count)
