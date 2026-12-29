@@ -44,6 +44,11 @@ pub(super) struct Tools {
 }
 
 impl Tools {
+    pub(super) fn omaha_setups(&mut self) {
+        self.select(Tool::Omaha);
+        self.omaha.open_setups();
+    }
+
     pub(super) fn select(&mut self, tool: Tool) {
         if self.heads_up.visit.is_some() {
             // Leaving the lesson should keep its source chart.

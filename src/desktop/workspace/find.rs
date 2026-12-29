@@ -189,6 +189,7 @@ impl Workspace {
                         .equity
                         .get_or_insert_with(|| equity::Calculator::new(study))
                         .open_calls(practice),
+                    Destination::OmahaSetups => self.tools.get_or_insert_default().omaha_setups(),
                     Destination::Calculator(tool) => {
                         self.tools.get_or_insert_default().select(tool)
                     }

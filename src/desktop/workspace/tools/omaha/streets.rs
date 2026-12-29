@@ -42,6 +42,7 @@ pub(super) struct Panel {
     editor: Option<Box<Draft>>,
     setups: Option<setups::Browser>,
     editor_id: u64,
+    browsing: bool,
     error: Option<String>,
     view: view::View,
     start_page: usize,
@@ -64,6 +65,7 @@ impl Default for Panel {
             editor: None,
             setups: None,
             editor_id: 0,
+            browsing: false,
             error: None,
             job: None,
             rounds: Default::default(),
@@ -153,6 +155,58 @@ impl Solved {
 }
 
 impl Panel {
+    pub fn browse(&mut self) {
+        // A first visit via Find should not run the demo behind the library.
+        if self.job.is_none() && self.solved.is_none() && matches!(self.state, State::Start { .. })
+        {
+            self.state = State::Idle;
+        }
+        self.browsing = true;
+    }
+
+    fn open_library(&mut self, ui: &mut Ui) {
+        if self.job.is_some() {
+            ui.disable();
+            let round = self.rounds.load(Ordering::Relaxed);
+            let progress = if round == 0 {
+                "Preparing the game".to_owned()
+            } else {
+                format!("Round {round} of {}", self.spot.rounds)
+            };
+            let note = "My setups will open when the solve finishes. You can go back and keep the solve running.";
+            let wait = Modal::new(Id::unique("Omaha setups after solve"))
+                .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(16))
+                .backdrop_color(Color32::from_black_alpha(176))
+                .show(ui.ctx(), |ui| {
+                    let (_, r) = ui.allocate_space(vec2(432., 169.));
+                    let p = r.min;
+                    let title = "Waiting for your Omaha solve";
+                    heading(ui, p + vec2(0., 16.), title, 21., TEXT);
+                    paragraph(ui, r.with_min_y(p.y + 48.), note, MUTED);
+                    label(ui, p + vec2(0., 148.), &progress, 15., MINT);
+                    readout(ui, r, "waiting", || format!("{title}. {note} {progress}."));
+                    let back = rect(p.x + 264., p.y + 127., 168., 42.);
+                    if button(ui, back, "Back to solve", Some(MINT)) {
+                        ui.close();
+                    }
+                });
+            if wait.should_close() {
+                self.browsing = false;
+                ui.ctx().request_discard("Keep the Omaha solve in view");
+            }
+            return;
+        }
+        self.browsing = false;
+        self.editor.get_or_insert_with(|| {
+            if self.spot.tournament.is_some() {
+                Box::new(Draft::from(&Spot::new(Street::Turn)))
+            } else {
+                Box::new(Draft::from(&self.spot))
+            }
+        });
+        self.setups = Some(setups::Browser::new());
+    }
+
     fn request(&mut self, spot: Spot) {
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
@@ -176,7 +230,7 @@ impl Panel {
         if let Some(game) = &self.solved {
             self.spot = game.0.clone();
             self.state = State::Idle;
-        } else {
+        } else if !matches!(self.state, State::Idle) {
             self.state = State::Stopped;
         }
     }
@@ -229,6 +283,9 @@ impl Panel {
         if self.job.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if self.browsing {
+            self.open_library(ui);
         }
         if let Some(draft) = &mut self.editor {
             let progress = match self.state {
@@ -409,9 +466,14 @@ impl Panel {
         }
         Self::setup(ui, r, &self.spot, None, &mut self.start_page);
         panel(ui, desk);
+        if ready {
+            self.starting_game(ui, desk.shrink(30.));
+            return;
+        }
         let p = desk.min + vec2(28., 42.);
         let (title, detail) = match (&self.state, &self.error) {
             (_, Some(e)) => ("Could not solve this spot", e.as_str()),
+
             (State::Stopped, _) => (
                 "Solve stopped",
                 "Run this example again or choose a different street.",
@@ -438,6 +500,43 @@ impl Panel {
         } else if button(ui, action, "Solve again", Some(MINT)) {
             self.request(self.spot.clone());
             ui.ctx().request_discard("Retry Omaha");
+        }
+    }
+
+    fn starting_game(&mut self, ui: &Ui, r: Rect) {
+        let at = |x, y| r.min + vec2(x, y);
+        heading(ui, at(0., 20.), "Choose a starting game", 24., TEXT);
+        let board = chop_solver::cards::parse_board(&self.spot.board).expect("built-in board");
+        cards(ui, at(0., 73.), 62., &board, &[]);
+        let note = "Solve the example on the left, change its ranges with Edit game or open one of your saved games. Nothing runs until you choose a game.";
+        paragraph(
+            ui,
+            Rect::from_min_size(at(0., 191.), vec2(r.width().min(455.), 90.)),
+            note,
+            TEXT,
+        );
+        readout(ui, r, "starting game", || {
+            format!(
+                "Choose a starting game. Board, {}. {note}",
+                card_names(&board)
+            )
+        });
+        if button(
+            ui,
+            Rect::from_min_size(at(0., 299.), vec2(162., 44.)),
+            "Solve game",
+            Some(MINT),
+        ) {
+            self.request(self.spot.clone());
+            ui.ctx().request_discard("Solve displayed game");
+        } else if button(
+            ui,
+            Rect::from_min_size(at(176., 299.), vec2(142., 44.)),
+            "My setups",
+            None,
+        ) {
+            self.browse();
+            ui.ctx().request_discard("Reopen Omaha setups");
         }
     }
 
