@@ -4,6 +4,7 @@ mod library;
 mod matrix;
 mod overview;
 mod predict;
+mod rates;
 mod summary;
 mod walk;
 use std::sync::Arc;

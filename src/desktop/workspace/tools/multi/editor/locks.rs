@@ -5,6 +5,8 @@ pub(super) struct Review {
     index: usize,
     remove: Vec<bool>,
     copied: bool,
+    edited: Vec<Option<Rule>>,
+    rates: Option<rates::Rates>,
 }
 
 impl Review {
@@ -13,15 +15,22 @@ impl Review {
             index: 0,
             remove: vec![false; len],
             copied: false,
+            edited: vec![None; len],
+            rates: None,
         }
     }
 
-    pub fn apply(&self, rules: &mut Vec<Rule>) {
+    pub fn apply(&mut self, rules: &mut Vec<Rule>) {
+        for (rule, edit) in rules.iter_mut().zip(&mut self.edited) {
+            if let Some(r) = edit.take() {
+                *rule = r;
+            }
+        }
         let mut rows = self.remove.iter();
         rules.retain(|_| !rows.next().unwrap());
     }
 
-    pub fn show(&mut self, ui: &Ui, r: Rect, gap: f32, locks: &[Rule]) -> Option<bool> {
+    pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32, locks: &[Rule]) -> Option<bool> {
         let left = r.with_max_x(r.left() + r.width() * 0.46);
         let main = r.with_min_x(left.right() + gap);
         panel(ui, left);
@@ -37,7 +46,7 @@ impl Review {
             "lock position",
             || title.clone(),
         );
-        if locks.len() > 1 {
+        if self.rates.is_none() && locks.len() > 1 {
             let last = self.index;
             if button(ui, rect(l.right() - 198., y, 94., 34.), "Previous", None) {
                 self.index = (self.index + locks.len() - 1) % locks.len();
@@ -50,7 +59,9 @@ impl Review {
                 ui.ctx().request_discard("View another lock");
             }
         }
-        let lock = &locks[self.index];
+        let lock = self.edited[self.index]
+            .as_ref()
+            .unwrap_or(&locks[self.index]);
         preview::board(ui, rect(x, y + 54., l.width(), 102.), &lock.board);
         let seat = if (1..=3).contains(&lock.seat) {
             format!("Seat {}", lock.seat)
@@ -60,6 +71,8 @@ impl Review {
         heading(ui, pos2(x, y + 189.), &seat, 19., TEXT);
         let state = if self.remove[self.index] {
             "Will remove"
+        } else if self.edited[self.index].is_some() {
+            "Edited"
         } else {
             "Keep"
         };
@@ -106,6 +119,22 @@ impl Review {
             "Hands",
             hands,
         );
+        if let Some(edit) = &mut self.rates {
+            if let Some(done) = edit.show(ui, p, "Use rates") {
+                if let rates::Finish::Use(shares) = done {
+                    let mut next = lock.clone();
+                    for (a, bp) in next.actions.iter_mut().zip(shares) {
+                        a.fixed_bp = bp;
+                    }
+                    self.edited[self.index] = (next != locks[self.index]).then_some(next);
+                    self.copied = false;
+                }
+                self.rates = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Edit rates")));
+                ui.ctx().request_discard("Review action rates");
+            }
+            return None;
+        }
         if button(ui, rect(x, l.bottom() - 40., 128., 40.), "Copy lock", None)
             && let Ok(text) = serde_json::to_string_pretty(lock)
         {
@@ -138,6 +167,24 @@ impl Review {
             ui.ctx().request_discard("Stage lock change");
         }
         choices(ui, p.with_max_y(p.bottom() - 61.), lock);
+        if !*remove
+            && (2..=7).contains(&lock.actions.len())
+            && button(
+                ui,
+                rect(p.right() - 118., p.top(), 118., 34.),
+                "Edit rates",
+                None,
+            )
+        {
+            let names = (0..lock.actions.len())
+                .map(|i| action_name(lock, i))
+                .collect();
+            self.rates = Some(rates::Rates::new(
+                names,
+                lock.actions.iter().map(|s| s.fixed_bp),
+            ));
+            ui.ctx().request_discard("Edit action rates");
+        }
         let row = |left, w| rect(left, p.bottom() - 40., w, 40.);
         let count = self.remove.iter().filter(|&&x| x).count();
         if locks.len() > 1 {
@@ -152,10 +199,16 @@ impl Review {
                 ui.ctx().request_discard("Stage all locks");
             }
         }
-        let back = if count == 0 { "Done" } else { "Cancel" };
+        let edited = self
+            .edited
+            .iter()
+            .zip(&self.remove)
+            .any(|(r, drop)| !drop && r.is_some());
+        let changed = count > 0 || edited;
+        let back = if !changed { "Done" } else { "Cancel" };
         if button(
             ui,
-            row(p.right() - if count == 0 { 104. } else { 266. }, 104.),
+            row(p.right() - if !changed { 104. } else { 266. }, 104.),
             back,
             None,
         ) || ui.memory(|m| m.allows_interaction(ui.layer_id()))
@@ -163,12 +216,17 @@ impl Review {
         {
             return Some(false);
         }
-        if count > 0
+        let apply = if edited {
+            "Apply edits".to_owned()
+        } else {
+            format!("Remove {count}")
+        };
+        if changed
             && button(
                 ui,
                 row(p.right() - 150., 150.),
-                &format!("Remove {count}"),
-                Some(CORAL),
+                &apply,
+                Some(if count > 0 { CORAL } else { MINT }),
             )
         {
             return Some(true);
@@ -189,6 +247,30 @@ fn detail(ui: &Ui, r: Rect, name: &str, text: &str) {
     }
     paragraph(ui, r.with_min_y(r.top() + 24.), s, TEXT);
     readout(ui, r, name, || format!("{name}. {text}"));
+}
+
+fn action_name(lock: &Rule, i: usize) -> String {
+    let bet = if lock
+        .actions
+        .iter()
+        .any(|s| s.action == "call" || s.action == "fold")
+    {
+        "Raise to"
+    } else {
+        "Bet"
+    };
+    match lock.actions[i].action.as_str() {
+        "check" => "Check".into(),
+        "fold" => "Fold".into(),
+        "call" => "Call".into(),
+        s if s.len() <= 18
+            && s.strip_suffix("bb")
+                .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit() || c == '.')) =>
+        {
+            format!("{bet} {} bb", s.trim_end_matches("bb"))
+        }
+        _ => "Check action".into(),
+    }
 }
 
 fn choices(ui: &Ui, r: Rect, lock: &Rule) {
@@ -212,31 +294,11 @@ fn choices(ui: &Ui, r: Rect, lock: &Rule) {
         }
     };
     let mut remaining = 10000u16;
-    let bet = if lock
-        .actions
-        .iter()
-        .any(|s| s.action == "call" || s.action == "fold")
-    {
-        "Raise to"
-    } else {
-        "Bet"
-    };
     let step = ((r.height() - 120.) / lock.actions.len() as f32).min(62.);
     for (i, (share, bp)) in lock.actions.iter().zip(mix.shares()).enumerate() {
         let row = rect(x, y + 54. + i as f32 * step, r.width(), step - 6.);
         ui.painter().rect_filled(row, 8, WELL);
-        let action = match share.action.as_str() {
-            "check" => "Check".into(),
-            "fold" => "Fold".into(),
-            "call" => "Call".into(),
-            s if s.len() <= 18
-                && s.strip_suffix("bb")
-                    .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit() || c == '.')) =>
-            {
-                format!("{bet} {} bb", s.trim_end_matches("bb"))
-            }
-            _ => "Check action".into(),
-        };
+        let action = action_name(lock, i);
         let (value, color) = match bp {
             Some(v) => {
                 remaining -= v;
