@@ -52,6 +52,8 @@ pub(super) struct Session {
     inspect: Option<([u8; 3], Played)>,
     retry: Option<Retry>,
     draws: [[f64; 2]; N],
+    // A fixed shuffle is cycled for the five deals. Hands still use fresh draws.
+    rotation: Vec<[u8; 3]>,
     choices: [Option<usize>; N],
     turn: usize,
     cost: f64,
@@ -78,8 +80,10 @@ impl Comparison {
         };
         let support = line.support();
         let plural = if support.boards == 1 { "" } else { "s" };
+        let rotate = self.training && self.rotate && support.boards > 1;
+        let mode = if rotate { "in rotation" } else { "by reach" };
         let tip = format!(
-            "Play {N} deals by reach from {} saved flop{plural} and {} board–hand pairs. Repeats are possible. No history is saved.",
+            "Play {N} deals {mode} from {} saved flop{plural} and {} board–hand pairs. Repeats are possible. No history is saved.",
             support.boards, support.hands
         );
         let name = if self.training { "Start 5 deals" } else { PLAY };
@@ -88,7 +92,12 @@ impl Comparison {
             WidgetInfo::labeled(Role::Button, start.enabled(), format!("{name}. {tip}"))
         });
         if start.on_hover_text(tip).clicked() && !repeating(ui) {
-            self.session = Some(Session::new(ui));
+            let order = if rotate {
+                self.playable_flops().collect()
+            } else {
+                Vec::new()
+            };
+            self.session = Some(Session::new(ui, order));
             ui.ctx().request_discard("Deal a saved hand");
             return true;
         }
@@ -132,17 +141,31 @@ impl Comparison {
 }
 
 impl Session {
-    fn new(ui: &Ui) -> Self {
+    fn new(ui: &Ui, mut rotation: Vec<[u8; 3]>) -> Self {
+        let shuffle = RandomState::new();
+        rotation.sort_by_cached_key(|board| shuffle.hash_one(board));
         let unit = || (RandomState::new().hash_one(()) >> 11) as f64 / (1_u64 << 53) as f64;
         Self {
             inspect: None,
             retry: None,
+            rotation,
             draws: std::array::from_fn(|_| [unit(), unit()]),
             choices: [None; N],
             turn: 0,
             cost: 0.,
             changed: ui.ctx().cumulative_frame_nr(),
         }
+    }
+    fn hand<'a>(&self, source: &drill::Line<'a>, index: usize) -> drill::Deal<'a> {
+        let [b, h] = self.draws[index];
+        let mut selected = source.clone();
+        if !self.rotation.is_empty() {
+            let board = self.rotation[index % self.rotation.len()];
+            selected = selected
+                .retain_boards(|f| f.cards == board)
+                .expect("fixed eligible board");
+        }
+        selected.deal(b, h).expect("verified pool and unit draws")
     }
     pub(super) fn cancel_retry(&mut self, ui: &Ui) -> bool {
         if self.retry.take().is_none() {
@@ -178,8 +201,13 @@ impl Session {
         let support = source.support();
         let n = support.boards;
         let noun = if n == 1 { "flop" } else { "flops" };
+        let mode = if self.rotation.is_empty() {
+            "By reach"
+        } else {
+            "Rotation"
+        };
         let title = format!(
-            "{game}  ·  {n} {noun}  ·  {} board–hand pairs  ·  By reach",
+            "{game}  ·  {n} {noun}  ·  {} board–hand pairs  ·  {mode}",
             support.hands
         );
         let top = r.left_top() + vec2(0., 20.);
@@ -237,8 +265,7 @@ impl Session {
             ui.painter()
                 .rect_filled(rect(top.x + 20. * i as f32, top.y + 18., 16., 4.), 2, color);
         }
-        let [b, h] = self.draws[index];
-        let hand = source.deal(b, h).expect("verified pool and unit draws");
+        let hand = self.hand(source, index);
         let moves = deal::play::felt(ui, body, line, &hand.question, &progress);
         let answer = |i: usize| {
             hand.answer(&hand.question.actions[i].0)
@@ -246,7 +273,23 @@ impl Session {
         };
         if let Some(i) = choice {
             let last = self.retry.is_some() || self.turn + 1 == N;
-            let next = deal::play::feedback(ui, moves, line, &answer(i), "Stock", last, first);
+            let rotation = (!self.rotation.is_empty()).then(|| {
+                let cycle = self.rotation.len();
+                let repeats = (0..N).filter(|n| n % cycle == index % cycle).count();
+                (repeats, N)
+            });
+            let next = deal::play::feedback(
+                ui,
+                moves,
+                line,
+                &answer(i),
+                deal::play::Feedback {
+                    method: "Stock",
+                    last,
+                    first,
+                    rotation,
+                },
+            );
             let study = button_response(
                 ui,
                 Rect::from_min_size(moves.min + vec2(0., 66.), vec2(126., 45.)),

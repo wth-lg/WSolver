@@ -5,6 +5,15 @@ use crate::desktop::paint::*;
 use eframe::egui::*;
 
 impl Comparison {
+    pub(super) fn playable_flops(&self) -> impl Iterator<Item = [u8; 3]> + '_ {
+        self.practice.batch().reports[self.paths[self.active]]
+            .rows
+            .iter()
+            .filter(|row| {
+                self.filters.current.matches(&row.flop) && matches!(row.status, Status::Complete(_))
+            })
+            .map(|row| row.flop.cards)
+    }
     pub(super) fn setup(&mut self, ui: &Ui, r: Rect) {
         let at = |x, y| r.min + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
@@ -86,21 +95,39 @@ impl Comparison {
         readout(ui, area(0., 322., 890., 40.), "practice boards", || {
             format!("{cards_title}. {reach}.")
         });
-        let visible = self.practice.batch().reports[self.paths[self.active]]
-            .rows
-            .iter()
-            .filter(|row| {
-                self.filters.current.matches(&row.flop) && matches!(row.status, Status::Complete(_))
-            });
-        for (i, row) in visible.enumerate() {
-            let board = self.board(row.flop.cards);
+        for (i, cards_key) in self.playable_flops().enumerate() {
+            let board = self.board(cards_key);
             let x = i as f32 * 166.;
             let tile = area(x, 370., 154., 83.);
             ui.painter().rect_filled(tile, 10, WELL);
             cards(ui, at(x + 12., 381.), &board.cards, 40.);
             readout(ui, tile, ("practice board", i), || card_names(&board.cards));
         }
-        let chance = "Each flop’s weight depends on its chance of being dealt and how often play reaches this decision.";
+        if total > 1 {
+            for (i, mode) in ["By reach", "Rotate flops"].into_iter().enumerate() {
+                let selected = self.rotate == (i == 1);
+                let btn = keyed_button(
+                    ui,
+                    area(685., 370. + i as f32 * 45., 205., 38.),
+                    mode,
+                    selected.then_some(BLUE),
+                    ("cash draw", i),
+                );
+                btn.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, mode));
+                if !selected && btn.clicked() && !repeating(ui) {
+                    self.rotate = i == 1;
+                    ui.ctx().request_discard("Change practice draw order");
+                    return;
+                }
+            }
+        }
+        let chance = if total == 1 {
+            "Only this saved flop matches. Your hand is drawn from this seat’s range at the decision."
+        } else if self.rotate {
+            "Play each flop once before it repeats. For each hand, both ranges and the previous moves still matter."
+        } else {
+            "Each flop’s weight depends on its chance of being dealt and how often play reaches this decision."
+        };
         let how = "Choose a move or press 1 or 2. You’ll see the answer right away.";
         let scope = "These flops only. Hands can repeat. No rake, raises or saved scores.";
         label(ui, at(0., 486.), chance, 16., TEXT);

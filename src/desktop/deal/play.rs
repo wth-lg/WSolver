@@ -166,14 +166,24 @@ pub(in crate::desktop) fn choose(
     choice
 }
 
+pub(in crate::desktop) struct Feedback<'a> {
+    pub method: &'a str,
+    pub rotation: Option<(usize, usize)>,
+    pub last: bool,
+    pub first: bool,
+}
+
 pub(in crate::desktop) fn feedback(
     ui: &Ui,
     r: Rect,
     line: &Line,
     a: &drill::Answer<'_>,
-    method: &str,
-    last: bool,
-    first: bool,
+    Feedback {
+        method,
+        rotation,
+        last,
+        first,
+    }: Feedback<'_>,
 ) -> bool {
     let cost = format!("{} bb EV cost", bb(a.loss));
     let basis = "Cost vs best measured move   ·   EV from flop start includes chips already paid";
@@ -237,11 +247,18 @@ pub(in crate::desktop) fn feedback(
         a.measurement.iterations,
         gap(a.measurement.gap_pct)
     );
-    let draws = format!(
-        "Share of draws in this set    ·    Board {}    ·    Board + hand {}",
-        percent(a.board_share),
-        percent(a.board_share * a.hand.probability)
-    );
+    let draws = if let Some((count, total)) = rotation {
+        format!(
+            "Rotation    ·    This flop appears in {count} of {total} deals    ·    Hand share on this flop {}",
+            percent(a.hand.probability)
+        )
+    } else {
+        format!(
+            "Share of draws in this set    ·    Board {}    ·    Board + hand {}",
+            percent(a.board_share),
+            percent(a.board_share * a.hand.probability)
+        )
+    };
     let caution =
         "Mix shows how often this hand plays each move. Rare lines can still be unreliable.";
     heading(ui, r.min + vec2(0., 156.), &hint, 17., TEXT);

@@ -39,8 +39,8 @@ impl Session {
         }
         let mut retry = None;
         let mut most = (0usize, 0.);
-        for (i, &[b, h]) in self.draws.iter().enumerate() {
-            let hand = source.deal(b, h).expect("same pool");
+        for i in 0..N {
+            let hand = self.hand(source, i);
             let q = &hand.question;
             let chosen = self.choices[i].expect("completed deal");
             let answer = hand.answer(&q.actions[chosen].0).expect("first choice");
@@ -148,7 +148,7 @@ impl Session {
             None,
         ) && ready
         {
-            *self = Self::new(ui);
+            *self = Self::new(ui, std::mem::take(&mut self.rotation));
             ui.ctx().request_discard("Start a new set");
         }
     }

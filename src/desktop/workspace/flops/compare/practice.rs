@@ -193,7 +193,18 @@ impl Session {
                 if let Some(i) = choice {
                     let answer = deal.answer(&deal.question.actions[i].0).unwrap();
                     let last = self.answered == self.size;
-                    let next = play::feedback(ui, moves, line, &answer, method, last, first);
+                    let next = play::feedback(
+                        ui,
+                        moves,
+                        line,
+                        &answer,
+                        play::Feedback {
+                            method,
+                            last,
+                            first,
+                            rotation: None,
+                        },
+                    );
                     if ready && (next || key(Key::N)) {
                         if last {
                             self.change(ui, Stage::Summary)

@@ -155,6 +155,8 @@ impl Set {
     }
 }
 
+/// Cloning copies the board selection and borrows the same immutable prices.
+#[derive(Clone)]
 pub struct Line<'a> {
     set: &'a Set,
     report: &'a Report,
