@@ -1,3 +1,4 @@
+mod requests;
 mod table;
 use super::{Draft, Street};
 use super::{Job, Spot, announce, cards, decimal, spots::NODES};
@@ -64,7 +65,7 @@ fn actions(ui: &Ui, run: Rect, report: &Report, i: usize, draft: &Draft) -> Resu
     let seat = ["OOP", "IP"][report.seat as usize];
     let mut selection = format!("{seat}   ·   {}", name(&row.candidate));
     if let Some(pct) = row.candidate.percentages.first() {
-        selection.push_str(&format!("   ·   {pct}% of pot"));
+        selection.push_str(&format!("   ·   from {pct}%"));
     }
     heading(ui, choose.left_center(), &selection, 15., TEXT);
     readout(ui, choose, "choice", || format!("Selected {selection}"));
@@ -82,6 +83,8 @@ fn actions(ui: &Ui, run: Rect, report: &Report, i: usize, draft: &Draft) -> Resu
 pub(super) struct Study {
     spot: Spot,
     seat: Seat,
+    sizes: Vec<u8>,
+    editor: Option<requests::Editor>,
     selected: usize,
     transfer_error: Option<String>,
     job: Option<Job<Report>>,
@@ -103,6 +106,8 @@ impl Study {
             plan: Openings::new(&spot.game, seat, &SIZES),
             spot,
             seat,
+            sizes: SIZES.to_vec(),
+            editor: None,
             selected: 0,
             transfer_error: None,
             job: None,
@@ -112,7 +117,7 @@ impl Study {
     }
 
     fn run(&mut self, ui: &Ui) {
-        let Ok(plan) = Openings::new(&self.spot.game, self.seat, &SIZES) else {
+        let Ok(plan) = Openings::new(&self.spot.game, self.seat, &self.sizes) else {
             return;
         };
         let spot = self.spot.clone();
@@ -154,6 +159,7 @@ impl Study {
             self.result = Some(result);
             self.job = None;
         }
+        self.dialog(ui);
         let top = body.with_max_y(body.top() + 80.);
         let lower = body.with_min_y(top.bottom() + gap);
         let left = lower.with_max_x(lower.left() + (0.30 * lower.width()).clamp(290., 360.));
@@ -244,7 +250,7 @@ impl Study {
         Action::Stay
     }
 
-    fn header(&self, ui: &Ui, r: Rect) -> bool {
+    fn header(&mut self, ui: &Ui, r: Rect) -> bool {
         let s = &self.spot;
         let title = format!("Compare bets  ·  {:?}", s.game.start);
         let summary = format!(
@@ -263,9 +269,10 @@ impl Study {
                 &[],
             );
         }
-        readout(ui, r.with_max_x(r.right() - 175.), "game", || {
+        readout(ui, r.with_max_x(r.right() - 320.), "game", || {
             format!("{title}. Board {}. {summary}.", s.board)
         });
+        self.edit(ui, rect(r.right() - 300., r.top() + 2., 136., 40.));
         button(
             ui,
             rect(r.right() - 154., r.top() + 2., 154., 40.),
@@ -294,7 +301,7 @@ impl Study {
                 self.result = None;
                 self.seat = seat;
                 self.transfer_error = None;
-                self.plan = Openings::new(&self.spot.game, seat, &SIZES);
+                self.plan = Openings::new(&self.spot.game, seat, &self.sizes);
                 ui.ctx().request_discard("Change Omaha opening");
             }
         }
@@ -345,7 +352,7 @@ fn percentages(items: &[u8]) -> String {
         .iter()
         .map(|n| format!("{n}%"))
         .collect::<Vec<_>>()
-        .join(" / ")
+        .join(if items.len() <= 4 { " / " } else { ", " })
 }
 
 fn preview(ui: &Ui, r: Rect, p: &Openings) {
@@ -357,6 +364,11 @@ fn preview(ui: &Ui, r: Rect, p: &Openings) {
         format!("{title}. {intro}")
     });
     let h = ((r.height() - 132.) / p.candidates().len() as f32).min(63.);
+    let width = if p.candidates().iter().any(|c| c.percentages.len() > 6) {
+        72.
+    } else {
+        142.
+    };
     for (i, c) in p.candidates().iter().enumerate() {
         let row = rect(r.left(), r.top() + 64. + i as f32 * h, r.width(), h - 5.);
         ui.painter().rect_filled(row, 8, WELL);
@@ -367,9 +379,9 @@ fn preview(ui: &Ui, r: Rect, p: &Openings) {
         let y = row.center().y;
         heading(ui, pos2(x, y), &value, 16., TEXT);
         if !pct.is_empty() {
-            label(ui, pos2(x + 115., y), &pct, 14., MUTED);
+            label(ui, pos2(x + 103., y), &pct, 14., MUTED);
         }
-        let bar = rect(row.right() - 263., y - 3., 142., 6.);
+        let bar = rect(row.right() - 121. - width, y - 3., width, 6.);
         ui.painter().rect_filled(bar, 3, LINE);
         if c.chips > 0 {
             ui.painter().rect_filled(
