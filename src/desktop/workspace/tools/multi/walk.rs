@@ -16,7 +16,7 @@ fn bb(ticks: u32) -> String {
     (f64::from(ticks) / 100.).to_string()
 }
 
-fn frequency(p: f64) -> String {
+pub(super) fn frequency(p: f64) -> String {
     if p > 0. && p < 0.00001 {
         "<0.001%".into()
     } else if p < 1. && p > 0.99999 {
@@ -47,6 +47,7 @@ struct Step {
 }
 
 pub(super) struct Walk {
+    initial_hand: Option<usize>,
     quiz: Option<practice::Quiz>,
     hand: Option<hands::Picker>,
     history: Vec<Step>,
@@ -59,7 +60,12 @@ pub(super) struct Walk {
 }
 
 impl Walk {
-    pub fn new(ui: &Ui, result: &Arc<Solution>, budget: usize) -> Self {
+    pub fn new(
+        ui: &Ui,
+        result: &Arc<Solution>,
+        budget: usize,
+        initial_hand: Option<usize>,
+    ) -> Self {
         let game = result.profile.game();
         let step = Step {
             id: 0,
@@ -67,6 +73,7 @@ impl Walk {
             label: "Start of hand".into(),
         };
         let mut w = Self {
+            initial_hand,
             quiz: None,
             hand: None,
             history: vec![step],
@@ -104,7 +111,17 @@ impl Walk {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             match done {
-                Ok(value) => self.read = Some(value),
+                Ok(value) => {
+                    if let (Some(index), Reading::Act(a)) = (self.initial_hand.take(), &value) {
+                        self.hand = a
+                            .decision
+                            .hands
+                            .iter()
+                            .position(|h| h.index == index)
+                            .map(hands::Picker::at);
+                    }
+                    self.read = Some(value);
+                }
                 Err(e) => self.error = Some(e),
             }
         }

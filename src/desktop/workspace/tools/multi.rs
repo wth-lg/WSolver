@@ -1,6 +1,7 @@
 mod editor;
 mod job;
 mod library;
+mod predict;
 mod summary;
 mod walk;
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use wsolver::{
 type Solution = wsolver::three::physical::Solution<Adaptive>;
 
 pub(super) struct Workspace {
+    challenge: predict::Challenge,
     shelf: Option<library::Shelf>,
     example: Option<usize>,
     editor: Option<editor::Editor>,
@@ -45,6 +47,7 @@ fn example(i: usize) -> Study {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
+            challenge: Default::default(),
             shelf: None,
             example: Some(0),
             editor: None,
@@ -62,7 +65,10 @@ impl Workspace {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             match done {
-                Ok(solution) => self.result = Some(Arc::new(solution)),
+                Ok(solution) => {
+                    self.challenge.reveal(&solution);
+                    self.result = Some(Arc::new(solution));
+                }
                 Err(e) => self.error = Some(e),
             }
         }
@@ -70,7 +76,7 @@ impl Workspace {
         if let Some(w) = &mut self.walk {
             if w.show(ui, body, gap) {
                 self.walk = None;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Explore hand")));
+                ui.memory_mut(|m| m.request_focus(self.challenge.focus(ui)));
                 ui.ctx().request_discard("Return to the three-way result");
             }
             return;
@@ -96,6 +102,7 @@ impl Workspace {
                 if let editor::Finish::Use(study) = done {
                     self.draft = *study;
                     self.example = None;
+                    self.challenge = Default::default();
                     self.error = None;
                 }
                 self.editor = None;
@@ -108,16 +115,31 @@ impl Workspace {
         let right = body.with_min_x(left.right() + gap);
         panel(ui, left);
         panel(ui, right);
-        self.setup(ui, left.shrink(17.));
+        let left = left.shrink(17.);
+        self.setup(ui, left);
         let r = right.shrink(23.);
         if let Some(solution) = &self.result {
-            if summary::result(ui, r, solution, &self.draft) {
-                self.walk = Some(walk::Walk::new(ui, solution, self.draft.memory_mib));
+            if self.challenge.showing() {
+                if let Some(index) = self.challenge.review(ui, r, solution) {
+                    self.walk = Some(walk::Walk::new(
+                        ui,
+                        solution,
+                        self.draft.memory_mib,
+                        Some(index),
+                    ));
+                }
+            } else if summary::result(ui, r, solution, &self.draft) {
+                self.walk = Some(walk::Walk::new(ui, solution, self.draft.memory_mib, None));
             }
         } else if let Some(job) = &self.job {
             summary::progress(ui, r, job, self.draft.rounds);
         } else {
-            summary::intro(ui, r, &self.draft, self.error.as_deref());
+            if self.example == Some(3) {
+                self.challenge.ask(ui, r);
+                summary::limits(ui, r, &self.draft, self.error.as_deref());
+            } else {
+                summary::intro(ui, r, &self.draft, self.error.as_deref());
+            }
             if button(
                 ui,
                 rect(r.right() - 145., r.top(), 145., 35.),
@@ -128,6 +150,7 @@ impl Workspace {
                 ui.ctx().request_discard("Open saved setups");
             }
         }
+        self.controls(ui, left);
     }
 
     fn setup(&mut self, ui: &mut Ui, r: Rect) {
@@ -140,6 +163,10 @@ impl Workspace {
         {
             self.editor = Some(editor::Editor::new(&self.draft));
             ui.ctx().request_discard("Edit three-way settings");
+        }
+        if self.result.is_some() {
+            self.challenge
+                .toggle(ui, rect(r.right() - 103., y, 103., 30.));
         }
         let w = (r.width() - 18.) / 4.;
         for (i, name) in ["Flop", "Turn", "River", "All hands"]
@@ -160,6 +187,7 @@ impl Workspace {
                 if pick.clicked() && self.example != Some(i) {
                     self.example = Some(i);
                     self.draft = example(i);
+                    self.challenge = Default::default();
                     self.error = None;
                     self.result = None;
                     ui.ctx().request_discard("Change the example");
@@ -221,6 +249,9 @@ impl Workspace {
                 format!("{seat}, {stack}. Range {name}")
             });
         }
+    }
+
+    fn controls(&mut self, ui: &Ui, r: Rect) {
         let run = r.with_min_y(r.bottom() - 43.);
         if let Some(job) = &self.job {
             if button(
@@ -239,6 +270,7 @@ impl Workspace {
         } else if self.result.is_some() {
             if button(ui, run, "Back to setup", None) {
                 self.result = None;
+                self.challenge = Default::default();
                 ui.ctx().request_discard("Back to setup");
             }
         } else if button(ui, run, "Solve study", Some(MINT)) {
