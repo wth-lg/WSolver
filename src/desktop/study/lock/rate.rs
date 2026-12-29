@@ -1,4 +1,5 @@
 //! An experiment at decision zero. Hand pins and the original spot stay intact.
+mod outcome;
 use super::*;
 use crate::desktop::model::schedule_name;
 use wsolver::postflop::{
@@ -9,13 +10,15 @@ use wsolver::postflop::{
 pub(super) struct Input {
     column: usize,
     percent: String,
+    original: Option<f64>,
 }
 
-impl Default for Input {
-    fn default() -> Self {
+impl Input {
+    pub(super) fn new(study: &Study) -> Self {
         Self {
             column: 1,
             percent: "50".into(),
+            original: outcome::original(study),
         }
     }
 }
@@ -210,10 +213,9 @@ impl Editor {
         let target = f64::from(points) / 10000.;
         let button = rect(x, foot, w, 42.);
         if let Phase::Ready(c) = &self.phase
-            && let Some(rate) = c.solved.opening_rate()
+            && c.solved.opening_rate().is_some()
         {
-            let result = format!("{} overall   ·   {:.2}%", action, rate.achieved * 100.);
-            note(ui, message, &result, 16. * s, MINT);
+            self.rate.outcome(ui, message, study, &c.solved, &action, s);
             if control(ui, button, "Clear result", None, s) {
                 self.phase = Phase::Draft;
                 ui.ctx().request_discard("Clear rate result");

@@ -202,7 +202,7 @@ impl Lab {
             node,
             selected,
             tab: Tab::Draft,
-            rate: rate::Input::default(),
+            rate: rate::Input::new(study),
             saved: None,
             opened: None,
             initial_focus: Some(focus),
