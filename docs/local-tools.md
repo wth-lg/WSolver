@@ -2606,8 +2606,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.49 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.50 elsewhere and use the original app to
+resume 0.50 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.51 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -3080,6 +3080,87 @@ whole game. Individual hands can vary. The separate **Wider turn** editor
 preset uses 64 rounds with simultaneous updates and may stop above goal.
 Check the actual method and status before comparing their frequencies.
 
+### Try two Omaha bets together
+
+Does a second size earn more across your hands? From a fresh start, press
+**Command-K**, type `omaha menu` and press **Return**. On a Mac with the
+editor, practice or a comparison open, Find preserves that work. Finish
+it first to start the example.
+
+#### Find the value hands
+
+The board is K♣ T♦ 7♥ 4♠ 2♣. The pot holds 100 chips and both players
+have 500 left. The first player (OOP) can check or bet 50 or 100. The
+second player (IP) checks behind or faces a choice of fold or call.
+There is no fee. All 16 pairs of hands are possible and equally likely.
+
+1. Choose **Solve game**. Under **OOP to act**, select A♦ A♣ 9♦ 8♠. Compare
+   **This hand** with **Range**. The aces bet 50 about 99.99% of the time.
+   The whole range bets 50 about 33.33% of the time.
+2. Select K♠ K♥ 9♥ 8♦. Three kings bet 100 over 99.99% of the time.
+   Which weaker hand also uses the big bet?
+3. Open **Range mix → High card → Practice group**. Choose your move first.
+   The missed draw checks about 16.67%, bets 50 about 33.33% and bets 100
+   about 50.00%. A slight lead in your feedback can disappear as the gap
+   shrinks. In one exact equilibrium all three choices tie for
+   this hand.
+
+#### Price the extra choice
+
+Press **Esc** twice to return to the explorer. Open **Edit game →
+Compare bets → Run comparison**. Every game includes
+checking. **Full menu** offers both sizes together. Its bet rate of
+**70.83%** counts either bet. Each single-size row lets both players
+adjust to having just that one opening bet.
+
+| First player's options | Expected chips from the start |
+| --- | ---: |
+| Check only | 50.000 |
+| Check or bet 25 | 56.875 |
+| Check or bet 50 | 60.417 |
+| Check or bet 75 | 62.054 |
+| Check or bet 100 | 62.500 |
+| Check, bet 50 or bet 100 | **64.583** |
+
+Select **Bet 100**. Its estimated change from the full menu lies between
+**−2.09 and −2.08 chips**. **Use in editor** replaces the opening list
+with the selected row. **Back to editor** keeps both bets. **Solve &
+explore** trains the selected game again and opens the result.
+
+These figures use Stock with alternating updates, two workers, at most
+8,192 rounds and a goal of 0.001% of the pot. The full menu met that goal
+after 1,504 rounds. The best reply bounds apply to this tree and these
+ranges. The result does not identify the best pair of all possible sizes.
+
+#### Check the result by hand
+
+Read the four opposing hands in order of strength, from a pair of sevens
+through queens and kings to three tens. In the following strategy each
+row shows play with one equally likely holding.
+
+| OOP hand | Check | Bet 50 | Bet 100 |
+| --- | ---: | ---: | ---: |
+| K♥ K♠ 9♥ 8♦ | 0 | 0 | 1 |
+| A♦ A♣ 9♦ 8♠ | 0 | 1 | 0 |
+| J♥ J♣ 9♠ 8♣ | 1 | 0 | 0 |
+| 6♦ 5♦ Q♥ 3♠ | 1/6 | 1/3 | 1/2 |
+
+One matching defense calls 50 with three tens and kings, calls with queens
+two times in three and folds sevens. It calls 100 with three tens and
+kings. Against this defense the four hands earn 150, 83⅓, 25 and 0 chips
+respectively. For example, the missed draw wins 100 when a bluff gets
+through. At 50 it succeeds one time in three. At 100 it succeeds half
+the time. Both bets break even. Checking earns zero too.
+
+Against the opening strategy, one in four half-pot bets is a bluff and
+one in three pot bets is a bluff. Those fractions give a break-even
+call to any hand that beats only the bluff. Three tens also beat aces
+and always call 50. Neither player can improve by switching a decision.
+The four payoffs average **64 7/12 chips**. With just the pot bet, the
+first player can bet three kings and half the missed draws, checking
+the rest. The same defense against 100 gives **62½ chips**. The extra
+size adds **2 1/12 chips** here.
+
 ### Compare Omaha opening bets
 
 How much can you earn by offering a bigger bet to your whole range?
@@ -3132,7 +3213,8 @@ weight to get 66.67 chips.
 - Choose **Test sizes** to try up to eight whole percentages from 1 to
   100. Separate them with spaces or commas. Choose **Use defaults**
   to go back to 25, 50, 75 and 100. **Apply sizes** previews the
-  choices. The current bet and check-only game stay in the list.
+  choices. Your original opening and the check-only game stay in the list.
+  If the current opening has several prices, each also gets its own row.
   Fractional chips round down. Bets that reach the same chip amount,
   including bets capped by the stack, share a row. A bet below the legal
   minimum may disappear. Read the chip labels before starting.
@@ -3163,8 +3245,8 @@ updates, two workers, 4,096 rounds at most and a 0.01% pot goal. The
 comparison shares one deal plan, trains one game at a time and has a
 60-second soft limit for the series after preparing deals. The usual
 per-game limits still apply. This tool covers heads-up four-card Omaha
-high without fees. It tests one opening at a time on the starting street.
-It does not choose a menu of bets on every later card.
+high without fees. It changes one seat’s opening on the starting street.
+It keeps later menus fixed.
 
 ### Save an Omaha setup
 
@@ -3210,6 +3292,12 @@ heads-up four-card **cash** setups, including the two blind lines,
 weights, sizing, worker count, work limit and training choices. It omits
 results and solver progress. From a prize result, Find offers a cash
 example in chips and keeps the prize result available.
+
+Single-size setups still copy and save in version 1. A setup with a
+list uses version 2, including any list retained on an earlier street.
+Apps before 0.51 cannot open a version 2 library. Copy any older
+setups you need to use separately before adding lists. You can still
+export a single-size game in version 1 from a mixed library.
 
 WSolver saves up to **32 setups in plain text** on this Mac
 in `~/Library/Application Support/WSolver/Omaha setups/setups.json`.
@@ -3312,9 +3400,18 @@ stack, and 1–64 distinct four-card hands per seat. Separate hands with
 commas, as in `QhQdJh3s:0.5, AsAh8c7c`. Weights must be above 0 and
 at most 1. An omitted weight means 1.
 
-Each street allows one opening percentage per seat and up to one raise.
-Enter 1–100 whole percent or 0 to disable a size. Raises use the pot
-after calling. Sizes round down and cap at the stack. Choose one or two
+On each street enter up to **three opening bets per seat** and **two
+possible raise sizes** shared by both players. Enter whole percentages
+from 1 to 100 separated by commas, or `0` alone to switch a field off.
+Try `25,50,100` under **OOP bet %** and `50,100` under **Raise %**.
+Either player may raise once when facing the opening bet. No re-raises.
+A raise adds a percentage of the pot after calling. Amounts round down
+and cap at the player's stack. Identical chip amounts give one button.
+Each size in a list must be legal on at least one reachable line.
+**Solve game** offers the listed actions in one game. In the explorer,
+practice or play, use keys **1–4** for the displayed moves.
+
+Choose one or two
 workers and 1–100,000 rounds. Allow up to 128 betting nodes, 32 MiB
 for deals, 48 MiB for training and 200 million training work units.
 On turns, **Work cap → 500M** raises the work limit and sets a soft
