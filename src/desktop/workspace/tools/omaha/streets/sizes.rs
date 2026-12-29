@@ -1,3 +1,4 @@
+mod guide;
 mod requests;
 mod table;
 use super::{Draft, Street};
@@ -84,6 +85,7 @@ pub(super) struct Study {
     spot: Spot,
     seat: Seat,
     teaching: bool,
+    guide: Option<guide::Guide>,
     sizes: Vec<u8>,
     editor: Option<requests::Editor>,
     selected: usize,
@@ -106,6 +108,7 @@ impl Study {
         let teaching = Draft::is_sizing_example(&spot);
         Self {
             teaching,
+            guide: None,
             plan: Openings::new(&spot.game, seat, &SIZES),
             spot,
             seat,
@@ -162,6 +165,7 @@ impl Study {
             self.result = Some(result);
             self.job = None;
         }
+        self.show_guide(ui);
         self.dialog(ui);
         let top = body.with_max_y(body.top() + 80.);
         let lower = body.with_min_y(top.bottom() + gap);
@@ -308,9 +312,10 @@ impl Study {
                 ui.ctx().request_discard("Change Omaha opening");
             }
         }
+        self.offer_guide(ui, rect(r.left(), r.top() + 187., 146., 30.));
         let note = self.transfer_error.as_deref().unwrap_or(if self.teaching {
             "OOP has three kings or a missed draw, equally often. IP holds a pair of queens."
-        }else{
+        } else {
             "Change just this opening bet. Both players learn a fresh strategy from the start of each game."
         });
         paragraph(
