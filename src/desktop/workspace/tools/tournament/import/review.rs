@@ -62,6 +62,25 @@ fn preview(exact: &Exact, list: List) -> Result<Preview, String> {
     })
 }
 
+fn index(row: &icm::sheet::Row) -> String {
+    if row.first == row.last {
+        row.first.to_string()
+    } else {
+        format!("{}–{}", row.first, row.last)
+    }
+}
+
+fn key(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Prizes => "Place",
+        Kind::Stacks => "Seat",
+    }
+}
+
+pub(super) fn amount_label(kind: Kind, row: &icm::sheet::Row) -> String {
+    format!("{} {}", key(kind), index(row))
+}
+
 impl Review {
     pub(super) fn new(sheet: Sheet, exact: &Exact) -> Self {
         let edits = sheet
@@ -80,10 +99,11 @@ impl Review {
 
     pub(super) fn show(&mut self, ui: &mut Ui, r: Rect, exact: &mut Exact) -> bool {
         let prizes = self.sheet.kind() == Kind::Prizes;
-        let (name, key, apply) = if prizes {
-            ("Check prizes", "Place", "Use prizes")
+        let key = key(self.sheet.kind());
+        let (name, apply) = if prizes {
+            ("Check prizes", "Use prizes")
         } else {
-            ("Check stacks", "Seat", "Use stacks")
+            ("Check stacks", "Use stacks")
         };
         heading(ui, r.left_top() + vec2(0., 12.), name, 20., TEXT);
         right(
@@ -109,13 +129,8 @@ impl Review {
         for (i, (row, value)) in self.sheet.rows().iter().zip(&mut self.edits).enumerate() {
             let y = y + 14. + pitch * i as f32;
             let mid = y + (pitch - 4.) / 2.;
-            let index = if row.first == row.last {
-                row.first.to_string()
-            } else {
-                format!("{}–{}", row.first, row.last)
-            };
-            heading(ui, pos2(x, mid), &index, 15., TEXT);
-            let name = format!("{key} {index}");
+            heading(ui, pos2(x, mid), index(row), 15., TEXT);
+            let name = amount_label(self.sheet.kind(), row);
             let original = rect(raw, y, edit - raw - 8., pitch - 4.);
             ui.painter().with_clip_rect(original).text(
                 pos2(raw, mid),
