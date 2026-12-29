@@ -5,6 +5,9 @@
 //! pairs is therefore the strongest possible Omaha high, even on a flop.
 //! This is a deck calculation. No strategy or opponent range is applied.
 
+mod draws;
+pub use draws::{DrawTable, Draws};
+
 use super::{Selection, best_five, five, mask};
 use chop_solver::{
     cards::Card,
