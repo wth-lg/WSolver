@@ -20,7 +20,7 @@ pub(super) struct Report {
     selected: Option<usize>,
 }
 
-fn category(category: Category) -> &'static str {
+pub(super) fn category(category: Category) -> &'static str {
     use Category::*;
     match category {
         HighCard => "High card",
