@@ -15,10 +15,10 @@ pub struct GameCost {
 }
 
 /// Immutable postflop game in integer ticks, before learning.
-pub struct Game {
+pub struct Game<T = Dense> {
     pub(super) retained_bytes: usize,
     pub(super) map: Map,
-    pub(super) table: Dense,
+    pub(super) table: T,
 }
 
 /// Precomputed orders, blockers and runouts for each legal private deal.
@@ -180,13 +180,30 @@ fn run_out(
     Ok(())
 }
 
-impl Game {
+/// A sealed choice of private card representation. Betting, strategy
+/// indexing and regret updates are independent of this choice.
+pub trait Storage:
+    Sync + Send + super::terminal::Leaf + super::profile::Condition + super::read::Observe
+{
+    fn cards(&self) -> &Cards;
+    fn mass(&self) -> f64;
+}
+impl Storage for Dense {
+    fn cards(&self) -> &Cards {
+        self.ranks.cards()
+    }
+    fn mass(&self) -> f64 {
+        self.ranks.mass()
+    }
+}
+
+impl<T: Storage> Game<T> {
     pub fn cards(&self) -> &Cards {
-        self.table.ranks.cards()
+        self.table.cards()
     }
     /// Total weight of all legal private deals on the starting board.
     pub fn mass(&self) -> f64 {
-        self.table.ranks.mass()
+        self.table.mass()
     }
     pub fn tree(&self) -> &Tree {
         &self.map.tree
@@ -197,12 +214,15 @@ impl Game {
     pub fn stacks(&self) -> [u32; 3] {
         self.map.stacks
     }
-    pub fn orders(&self) -> &Orders {
-        &self.table.ranks
-    }
 
     pub fn columns(&self, node: usize, board: &[super::Card]) -> Option<Columns> {
         self.map.columns(self.cards(), node, board)
+    }
+}
+
+impl Game {
+    pub fn orders(&self) -> &Orders {
+        &self.table.ranks
     }
 
     /// Net ticks from the entered street given one private triple. Supply

@@ -1,3 +1,4 @@
+use crate::three::physical::Storage;
 mod parallel;
 pub(super) mod prices;
 
@@ -5,7 +6,7 @@ use super::{Board, Cards, Game, Profile, check, layout::Map};
 use crate::three::Values;
 use std::sync::atomic::AtomicBool;
 
-impl Profile {
+impl<T: Storage> Profile<T> {
     /// Includes the retained game, fixed profile and traversal buffers.
     pub fn evaluation_bytes(&self) -> usize {
         self.game.profile_bytes()
@@ -54,10 +55,9 @@ impl Play for &[f64] {
     fn update(self, _: &[f64], _: &[f64], _: &[f64], _: &[f64]) {}
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Sweep<'a> {
+pub(super) struct Sweep<'a, T> {
     pub(super) workers: usize,
-    pub(super) game: &'a Game,
+    pub(super) game: &'a Game<T>,
     pub(super) cancel: &'a AtomicBool,
     hands: [usize; 3],
     base: [usize; 3],
@@ -70,8 +70,8 @@ pub(super) struct Work {
     scratch: Vec<f64>,
 }
 
-impl<'a> Sweep<'a> {
-    pub(super) fn new(game: &'a Game, cancel: &'a AtomicBool) -> Self {
+impl<'a, T: Storage> Sweep<'a, T> {
+    pub(super) fn new(game: &'a Game<T>, cancel: &'a AtomicBool) -> Self {
         let hands = game.cards().hands.each_ref().map(Vec::len);
         Self {
             game,

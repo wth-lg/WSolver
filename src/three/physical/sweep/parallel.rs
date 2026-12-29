@@ -1,4 +1,5 @@
 use super::{Play, Sweep};
+use crate::three::physical::Storage;
 use std::sync::atomic::AtomicBool;
 
 pub(super) const STACK: usize = 2 << 20;
@@ -14,9 +15,9 @@ pub(super) fn effective(map: &super::Map, workers: usize) -> Result<usize, Strin
     })
 }
 
-impl<'a> Sweep<'a> {
+impl<'a, B: Storage> Sweep<'a, B> {
     pub(in crate::three::physical) fn with_workers(
-        game: &'a super::Game,
+        game: &'a super::Game<B>,
         cancel: &'a AtomicBool,
         workers: usize,
     ) -> Result<Self, String> {
@@ -71,14 +72,14 @@ impl<'a> Sweep<'a> {
     }
 }
 
-struct Batch<'a, 'g> {
-    serial: Sweep<'g>,
+struct Batch<'a, 'g, B> {
+    serial: Sweep<'g, B>,
     i: usize,
     reach: [&'a [f64]; 3],
     stride: usize,
 }
 
-impl Batch<'_, '_> {
+impl<B: Storage> Batch<'_, '_, B> {
     fn run<P: Play>(
         &self,
         mut rows: P,

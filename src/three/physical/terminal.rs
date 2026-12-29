@@ -1,7 +1,8 @@
 use super::{Board, Card, Game, check, game::Dense};
+use crate::three::physical::Storage;
 use std::sync::atomic::AtomicBool;
 
-impl Game {
+impl<T: Storage> Game<T> {
     /// At a terminal, price each held hand against the other two ranges.
     /// Supply one entry per starting combo, in [super::Cards::hands] order.
     /// Each reach is the combo's range weight times its owner's probability
@@ -37,8 +38,19 @@ impl Game {
         self.table.leaf(block.first, board, reach, out, cancel)
     }
 }
-impl Dense {
-    pub(super) fn leaf(
+pub trait Leaf {
+    fn leaf(
+        &self,
+        terminal: usize,
+        board: Board,
+        reach: [&[f64]; 3],
+        out: [&mut [f64]; 3],
+        cancel: &AtomicBool,
+    ) -> Result<(), String>;
+}
+
+impl Leaf for Dense {
+    fn leaf(
         &self,
         terminal: usize,
         board: Board,

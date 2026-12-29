@@ -1,4 +1,5 @@
 use super::{Profile, Sweep, check};
+use crate::three::physical::Storage;
 use crate::three::physical::{Card, Decision, Hand};
 use std::sync::atomic::AtomicBool;
 
@@ -23,7 +24,7 @@ pub struct Prices {
     pub policy: f64,
 }
 
-impl Profile {
+impl<T: Storage> Profile<T> {
     /// Upper bound for the game, profile, one traversal, decision row
     /// storage and the returned prices. Excludes allocator overhead.
     pub fn analysis_bytes(&self) -> usize {

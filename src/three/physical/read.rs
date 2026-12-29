@@ -1,4 +1,5 @@
 use super::{Analysis, Card, Profile, check};
+use crate::three::physical::Storage;
 use std::sync::atomic::AtomicBool;
 
 #[derive(Debug)]
@@ -33,7 +34,7 @@ pub struct Outcome {
     pub net: Option<[f64; 3]>,
 }
 
-impl Profile {
+impl<T: Storage> Profile<T> {
     /// Solver storage for the game, profile and one reading at a time.
     pub fn read_bytes(&self) -> usize {
         let n = self
@@ -127,15 +128,25 @@ impl Profile {
     }
 }
 
-pub(super) struct Totals {
+pub struct Totals {
     pub(super) prior: f64,
     pub(super) mass: f64,
     pub(super) possible: u64,
     pub(super) weights: [f64; 52],
     pub(super) net: [f64; 3],
 }
-impl super::game::Dense {
-    pub(super) fn totals(
+pub trait Observe {
+    fn totals(
+        &self,
+        terminal: Option<usize>,
+        visible: super::Board,
+        reach: &[Vec<f64>; 3],
+        cancel: &AtomicBool,
+    ) -> Result<Totals, String>;
+}
+
+impl Observe for super::game::Dense {
+    fn totals(
         &self,
         terminal: Option<usize>,
         visible: super::Board,
