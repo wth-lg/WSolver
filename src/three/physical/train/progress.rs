@@ -16,6 +16,7 @@ pub struct Options {
     pub method: Method,
     /// Also the fixed horizon for hyperparameter schedules.
     pub rounds: u32,
+    /// Worker limit. A rank-scanned river can use fewer to fit memory.
     pub workers: usize,
     pub memory_mib: usize,
     /// Target for the largest individual gain in percent of the starting
@@ -144,8 +145,13 @@ impl<T: Storage> Game<T> {
     /// Includes a saved average. Visits bound the training and response
     /// passes, including one extra check for a time limit.
     pub fn solve_cost(&self, o: Options) -> Result<TrainCost, String> {
-        self.training_cost_with_workers(o.method, o.rounds, o.workers)?
-            .measured(self.stats(), o)
+        TrainCost::measured_quote(
+            self.cards(),
+            &self.map,
+            self.retained_bytes,
+            self.table.work(self.stats()),
+            o,
+        )
     }
 
     /// Keep the measured average with the smallest worst-seat gain. Each

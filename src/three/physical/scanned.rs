@@ -64,18 +64,19 @@ impl Layout {
     /// [TrainCost::visits] counts hand slots across all terminal boards,
     /// including forced runouts. [Stats::visits] is still the dense equivalent.
     pub fn estimate_scanned(&self, o: Options) -> Result<Estimate, String> {
-        let (game, load, _) = self.scan_cost(o.workers)?;
-        let solve = TrainCost::quote(
-            &self.cards,
-            &self.map,
-            game.retained_bytes,
-            load,
-            o.method,
-            o.rounds,
-            o.workers,
-        )?
-        .measured(self.stats(), o)?;
-        Ok(Estimate { game, solve })
+        self.estimate_scanned_for::<Scanned>(o).map(|(q, _)| q)
+    }
+
+    pub(super) fn estimate_scanned_for<T: Storage>(
+        &self,
+        o: Options,
+    ) -> Result<(Estimate, u64), String> {
+        let (mut game, load, _) = self.scan_cost(o.workers)?;
+        game.retained_bytes += size_of::<Game<T>>() - size_of::<Game<Scanned>>();
+        game.build_bytes = game.build_bytes.max(game.retained_bytes);
+        let solve =
+            TrainCost::measured_quote(&self.cards, &self.map, game.retained_bytes, load, o)?;
+        Ok((Estimate { game, solve }, load.visits))
     }
 
     /// Retain one sorted list of hands per distinct final board. The

@@ -101,7 +101,11 @@ impl<'a, T: Storage> Sweep<'a, T> {
 
     pub(super) fn workspace_bytes(&self) -> usize {
         self.footprint().workspace_bytes()
-            + self.game.table.work(self.game.stats()).bytes(self.workers)
+            + self
+                .game
+                .table
+                .work(self.game.stats())
+                .bytes(self.footprint().groups())
     }
 
     pub(super) fn workspace(&self) -> Work {
@@ -118,7 +122,7 @@ impl<'a, T: Storage> Sweep<'a, T> {
                 .game
                 .table
                 .work(self.game.stats())
-                .buffers(self.workers),
+                .buffers(self.footprint().groups()),
         }
     }
 
@@ -351,7 +355,22 @@ impl<'a> Footprint<'a> {
         size_of::<Work>() + (3 * self.total + self.space(0)) * size_of::<f64>()
     }
 
-    // The river split reserves one bounded region per worker. Each must
+    // Give the pool enough independent action groups to steal unfinished
+    // betting lines. Four per worker reduced wall time on the three broad
+    // river menus. Bound the extra scratch by both leaf count and hand work.
+    pub(super) fn groups(&self) -> usize {
+        if self.workers <= 1 || !river::single_board(self.map) {
+            return self.workers;
+        }
+        let leaves = self.map.stats.terminals;
+        (self.workers * 4)
+            .min(32)
+            .min(leaves / 2)
+            .min(leaves * self.total / 4000)
+            .max(self.workers)
+    }
+
+    // The river split reserves one bounded region per group. Each must
     // fit a serial path, plus its share of simultaneous sibling outputs.
     fn river_lane(&self, i: usize) -> usize {
         let b = self.map.blocks[i];
@@ -373,7 +392,7 @@ impl<'a> Footprint<'a> {
     fn space(&self, i: usize) -> usize {
         let b = self.map.blocks[i];
         if self.workers > 1 && i == 0 && river::single_board(self.map) {
-            return self.workers * self.river_lane(i);
+            return self.groups() * self.river_lane(i);
         }
         if b.copies > 1 && self.workers > 1 {
             let serial = Self {

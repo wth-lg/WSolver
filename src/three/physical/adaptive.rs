@@ -55,10 +55,13 @@ impl Layout {
         let deals = self
             .estimate(o)
             .map(|q| Selection::new::<Dense>(Evaluator::Deals, q, self.stats().visits));
-        let hands = self.estimate_scanned(o).and_then(|q| {
-            let visits = self.scan_cost(o.workers)?.1.visits;
-            Ok(Selection::new::<Scanned>(Evaluator::Hands, q, visits))
-        });
+        let hands = self
+            .estimate_scanned_for::<Adaptive>(o)
+            .map(|(estimate, visits_per_pass)| Selection {
+                evaluator: Evaluator::Hands,
+                estimate,
+                visits_per_pass,
+            });
         let ok = |s: Selection| s.estimate.check(o.memory_mib).is_ok();
         match (deals, hands) {
             (Ok(d), Ok(h)) => {

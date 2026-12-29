@@ -113,7 +113,7 @@ impl TrainCost {
             + learned_bytes
             + size_of::<State>()
             + sweep.bytes()
-            + load.bytes(sweep.workers);
+            + load.bytes(sweep.groups());
         Ok(TrainCost {
             workers: sweep.workers,
             learned_bytes,
@@ -122,8 +122,48 @@ impl TrainCost {
         })
     }
 
+    // A full river can finish on a single lane even when the requested
+    // stacks and scratch would exceed the budget. Include the saved policy
+    // and the concrete game's retained bytes before choosing a pool size.
+    pub(super) fn measured_quote(
+        cards: &Cards,
+        map: &Map,
+        retained: usize,
+        load: super::terminal::Load,
+        o: super::Options,
+    ) -> Result<Self, String> {
+        let quote = |workers| {
+            Self::quote(cards, map, retained, load, o.method, o.rounds, workers)?
+                .measured(map.stats, o)
+        };
+        let mut best = quote(o.workers)?;
+        if !load.by_hand || cards.start().len() != 5 || best.workers == 1 || best.fits(o.memory_mib)
+        {
+            return Ok(best);
+        }
+        let mut high = best.workers;
+        best = quote(1)?;
+        // Return the minimum requirement when even serial execution is too large.
+        if !best.fits(o.memory_mib) {
+            return Ok(best);
+        }
+        while best.workers + 1 < high {
+            let workers = (best.workers + high) / 2;
+            let trial = quote(workers)?;
+            if trial.fits(o.memory_mib) {
+                best = trial;
+            } else {
+                high = workers;
+            }
+        }
+        Ok(best)
+    }
+
+    fn fits(&self, memory_mib: usize) -> bool {
+        (1..=4096).contains(&memory_mib) && self.bytes <= memory_mib << 20
+    }
     fn check(self, memory_mib: usize) -> Result<(), String> {
-        if !(1..=4096).contains(&memory_mib) || self.bytes > memory_mib << 20 {
+        if !self.fits(memory_mib) {
             return Err(format!(
                 "training needs {} MiB. Use 1–4096 MiB or a smaller tree.",
                 self.bytes.div_ceil(1 << 20)
