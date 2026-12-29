@@ -322,7 +322,7 @@ impl Draft {
         heading(ui, p(16.), "Pot-limit sizes", 21., TEXT);
         let col = (w - 95.) / 3.;
         let y = r.top() + 55. + extra * 0.1;
-        for (i, title) in ["OOP bet", "IP bet", "Raise"].into_iter().enumerate() {
+        for (i, title) in ["OOP bet %", "IP bet %", "Raise %"].into_iter().enumerate() {
             label(ui, pos2(x + 95. + i as f32 * col, y), title, 14., TEXT);
         }
         let first = self.board().map_or(0, |c| c.len() - 3);
@@ -378,12 +378,12 @@ impl Draft {
                 );
             }
         }
-        paragraph(
-            ui,
-            r.with_min_y(y + 149. + extra * 0.16),
-            "Enter percentages of the pot, from 1 to 100. Use 0 to omit a bet. One raise per street adds a share of the pot after calling. All sizes round down and cap at all-in.",
-            MUTED,
-        );
+        let help = "Use 1–100% of pot or 0 for off. Try 25,50,100 for three bets. One raise per street with up to two sizes, like 50,100. Raises use the pot after calling. Chips round down and cap at all-in.";
+        let area = r
+            .with_min_y(y + 149. + extra * 0.16)
+            .with_max_y(r.bottom() - 171. - extra * 0.25);
+        paragraph(ui, area, help, MUTED);
+        readout(ui, area, "sizing help", || help.into());
         let y = r.bottom() - 154. - extra * 0.25;
         heading(ui, pos2(x, y), "Solve limits", 18., TEXT);
         right(

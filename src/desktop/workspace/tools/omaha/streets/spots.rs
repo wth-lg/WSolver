@@ -14,7 +14,7 @@ use wsolver::{
         },
     },
     icm::postflop::{self, Table},
-    pot_limit::{Action, Game, Kind, Menu, Round, Street},
+    pot_limit::{Action, Game, Kind, Round, Street},
 };
 
 pub(super) const NODES: usize = 128;
@@ -81,20 +81,8 @@ fn bluff_share<M>(actions: &[(Action, f64)], hands: &[Holding<'_, M>]) -> Option
     (reach > 0.).then(|| hand.share * hand.policy[bet] / reach)
 }
 
-pub(super) fn round(oop: u8, ip: u8, raise: u8) -> Round {
-    let menu = |pct| Menu {
-        percent: if pct == 0 { vec![] } else { vec![pct] },
-        all_in: false,
-    };
-    let mut round = Round {
-        open: [menu(oop), menu(ip)],
-        ..Default::default()
-    };
-    if raise != 0 {
-        round.max_raises = 1;
-        round.raise = [menu(raise), menu(raise)];
-    }
-    round
+fn round(oop: u8, ip: u8, raise: u8) -> Round {
+    super::menus::round([oop, ip, raise].map(super::menus::Sizes::One))
 }
 
 impl Spot {
@@ -245,7 +233,9 @@ impl Spot {
         // Even before indexing hands, a sweep visits each node and world for both seats.
         // The worker checks the full cost including cells, scratch and goal checks.
         let tree = self.betting()?;
-        if self.opening.is_some() {
+        // Old custom single-size setups were validated at solve time. Keep
+        // them editable, but reject unusable lists before save or training.
+        if self.opening.is_some() || super::menus::several(&self.game) {
             wagers::check(&self.game, tree.tree(), self.opening.is_some())?;
         }
         let visits = 2 * tree.tree().node_count() as u64 * worlds as u64;

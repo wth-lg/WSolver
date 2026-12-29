@@ -1,6 +1,7 @@
 //! One editor cell. Keep a single percentage (including zero) as a JSON
 //! number so existing games retain their exact version-one representation.
 use serde::{Deserialize, Serialize};
+use wsolver::pot_limit::{Game, Menu, Round};
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -54,14 +55,42 @@ impl Sizes {
     }
 
     pub fn text(&self) -> String {
-        if self.values().is_empty() {
-            "0".into()
-        } else {
-            self.values()
-                .iter()
-                .map(u8::to_string)
-                .collect::<Vec<_>>()
-                .join(",")
-        }
+        percentages(self.values())
     }
+}
+
+pub(super) fn percentages(values: &[u8]) -> String {
+    if values.is_empty() {
+        "0".into()
+    } else {
+        values
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+pub(super) fn round([oop, ip, raise]: [Sizes; 3]) -> Round {
+    let menu = |sizes: Sizes| Menu {
+        percent: sizes.values().to_vec(),
+        all_in: false,
+    };
+    Round {
+        open: [menu(oop), menu(ip)],
+        raise: [menu(raise), menu(raise)],
+        max_raises: u8::from(!raise.values().is_empty()),
+    }
+}
+
+pub(super) fn several(game: &Game) -> bool {
+    [&game.flop, &game.turn, &game.river]
+        .into_iter()
+        .any(|round| {
+            round
+                .open
+                .iter()
+                .chain(&round.raise)
+                .any(|m| m.percent.len() > 1)
+        })
 }

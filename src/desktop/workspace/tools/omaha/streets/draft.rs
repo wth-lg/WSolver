@@ -1,6 +1,7 @@
 use super::{
     blinds::Opening,
-    spots::{Origin, Spot, round},
+    menus::{self, Sizes},
+    spots::{Origin, Spot},
     training::Training,
 };
 use chop_solver::cards::{Card, parse_board};
@@ -37,8 +38,7 @@ impl From<&Spot> for Draft {
             stacks: g.stacks.map(|x| x.to_string()),
             hands: spot.hands.clone(),
             sizes: [&g.flop, &g.turn, &g.river].map(|r| {
-                [&r.open[0], &r.open[1], &r.raise[0]]
-                    .map(|m| m.percent.first().copied().unwrap_or(0).to_string())
+                [&r.open[0], &r.open[1], &r.raise[0]].map(|m| menus::percentages(&m.percent))
             }),
             training: spot.training,
             picker: None,
@@ -200,22 +200,20 @@ impl Draft {
         let mut streets = [Round::default(), Round::default(), Round::default()];
         for i in start..3 {
             let street = STREETS[i];
-            let mut values = [0; 3];
-            for (value, text) in values.iter_mut().zip(&self.sizes[i]) {
-                *value = text
-                    .trim()
-                    .parse()
-                    .ok()
-                    .filter(|x| *x <= 100)
-                    .ok_or_else(|| format!("Use 0 to 100 whole percent on the {street:?}."))?;
+            let mut values = [Sizes::One(0); 3];
+            for (j, text) in self.sizes[i].iter().enumerate() {
+                let label = ["OOP bet", "IP bet", "raise"][j];
+                values[j] = Sizes::parse(text, j == 2)
+                    .map_err(|why| format!("{street:?} {label}. {why}"))?;
             }
             let [a, b, r] = values;
-            if a == 0 && b == 0 && r > 0 {
+            if a.values().is_empty() && b.values().is_empty() && !r.values().is_empty() {
                 return Err(format!(
                     "Add an opening bet on the {street:?} or set its raise to 0."
                 ));
             }
-            streets[i] = round(a, b, r);
+            streets[i] = menus::round(values);
+            let [a, b, r] = values.map(|v| v.text());
             sizes.push(format!("{street:?}   {a}% / {b}%   ·   raise {r}%"));
         }
         let game = if let Some(opening) = self.opening {
