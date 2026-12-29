@@ -26,7 +26,7 @@ pub struct Measurement {
     /// Both players' net ticks from the start of the spot. For IP this
     /// includes lines where OOP bets instead of checking.
     pub seats: [Value; 2],
-    /// Fraction betting when the opening is reached. Absent for the
+    /// Fraction betting at any offered price when the opening is reached. Absent for the
     /// check-only reference and when the opponent never checks.
     pub bet_fraction: Option<f64>,
     pub gap_pct: f64,
@@ -123,7 +123,7 @@ impl Options {
         let bet_fraction = if candidate.chips == 0 {
             None
         } else {
-            fraction(&game, &solution, seat, candidate.chips)?
+            fraction(&game, &solution, seat, &candidate.amounts)?
         };
         Ok(Some(Measurement {
             seats: solution.report.seats,
@@ -139,17 +139,21 @@ fn fraction(
     game: &Prepared<'_>,
     solution: &Solution,
     seat: Seat,
-    amount: u32,
+    amounts: &[u32],
 ) -> Result<Option<f64>, &'static str> {
     let root = game.tree().root();
     let node = match seat {
         Seat::Oop => root,
         Seat::Ip => root.play(0, Action::Check)?,
     };
-    let column = node
-        .choices()
-        .position(|(a, _)| a == Action::Bet(amount))
-        .ok_or("Opening amount missing from the tree.")?;
+    let columns = amounts
+        .iter()
+        .map(|&n| {
+            node.choices()
+                .position(|(a, _)| a == Action::Bet(n))
+                .ok_or("Opening amount missing from the tree.")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut total = 0.;
     let mut betting = 0.;
     for row in game.rows(node.index()).ok_or("Missing opening hands.")? {
@@ -159,7 +163,8 @@ fn fraction(
             .ok_or("Missing opening reach.")?
             .reach();
         total += weight;
-        betting += weight * solution.strategy[row.cells.start + column];
+        let policy = &solution.strategy[row.cells.clone()];
+        betting += weight * columns.iter().map(|&i| policy[i]).sum::<f64>();
     }
     Ok((total > 0.).then(|| betting / total))
 }
