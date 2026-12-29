@@ -1,5 +1,8 @@
 //! Independent strategy restrictions at a private decision. A fixed
 //! percentage for one hand is distinct from a frequency across a range.
+mod bind;
+pub use bind::{Bindings, Rule, Share};
+
 const OPEN: u16 = u16::MAX;
 const WHOLE: u16 = 10_000;
 
