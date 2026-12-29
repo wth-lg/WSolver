@@ -1,6 +1,7 @@
 //! One public decision. Closing this panel drops its projection before the line can change.
 mod hands;
 mod prices;
+mod question;
 
 use super::{super::play, Profile, Screen};
 use crate::desktop::{fields, model, paint::*};
@@ -13,7 +14,9 @@ use wsolver::table::{
 
 pub(super) struct Panel {
     screen: Screen<Chart>,
-    coverage: Option<String>,
+    coverage: Option<(bool, String)>,
+    question: Option<question::Question>,
+    pub(super) ask: bool,
     tries: String,
     history: String,
     node: usize,
@@ -72,6 +75,8 @@ impl Panel {
             seat: d.actor,
             screen: Screen::First,
             coverage: None,
+            question: None,
+            ask: false,
             tries: if profile.example == super::Example::BigBlind {
                 "1048576"
             } else {
@@ -82,6 +87,11 @@ impl Panel {
             combo: 0,
             compare: 1,
         }
+    }
+
+    pub(super) fn can_ask(&self) -> bool {
+        matches!(self.screen, Screen::Ready(_))
+            && self.coverage.as_ref().is_some_and(|(any, _)| *any)
     }
 
     fn measure(&self, profile: &Profile) -> Screen<Chart> {
@@ -128,6 +138,36 @@ impl Panel {
             return false;
         }
         let blind = profile.example == super::Example::BigBlind;
+        if blind && let Screen::Ready(c) = &self.screen {
+            self.coverage.get_or_insert_with(|| match c.calls() {
+                Some(p) if p.count() == c.combos.len() => {
+                    (true, format!("All {} hands   ·   100% of reach", p.count()))
+                }
+                Some(p) => (
+                    true,
+                    format!(
+                        "{} hands   ·   {} of reach",
+                        p.count(),
+                        play::percent(p.share(), true)
+                    ),
+                ),
+                None => (false, "No hands meet sample limits".into()),
+            });
+            if std::mem::take(&mut self.ask) {
+                self.question = question::Question::draw(c, true);
+            }
+            if let Some(q) = &mut self.question {
+                if q.show(ui, c, f64::from(profile.game.big_blind), row, area, gap) {
+                    let lesson = q.lesson;
+                    self.question = None;
+                    return lesson;
+                }
+                return false;
+            }
+        } else {
+            self.ask = false;
+            self.question = None;
+        }
         let back = if blind {
             "Back to lesson"
         } else {
@@ -137,17 +177,33 @@ impl Panel {
             ui.ctx().request_discard("Resume sampled hand");
             return true;
         }
-        heading(
-            ui,
-            row.left_center() + vec2(150., 0.),
-            if blind {
-                "Big blind   /   Chart".into()
-            } else {
-                format!("Seat {}   /   Hand chart", self.seat + 1)
-            },
-            18.,
-            TEXT,
-        );
+        if self.can_ask()
+            && let Screen::Ready(c) = &self.screen
+        {
+            if button(
+                ui,
+                row.with_min_x(row.left() + 144.)
+                    .with_max_x(row.left() + 310.),
+                "Try a hand",
+                Some(MINT),
+            ) {
+                self.question = question::Question::draw(c, false);
+                ui.ctx().request_discard("Practice at this decision");
+                return false;
+            }
+        } else {
+            heading(
+                ui,
+                row.left_center() + vec2(150., 0.),
+                if blind {
+                    "Big blind   /   Chart".into()
+                } else {
+                    format!("Seat {}   /   Hand chart", self.seat + 1)
+                },
+                18.,
+                TEXT,
+            );
+        }
         if fields::input(
             ui,
             rect(row.right() - 264., row.top(), 124., row.height()),
@@ -158,20 +214,12 @@ impl Panel {
             self.screen = Screen::Edited;
             self.coverage = None;
         }
-        let mut note = "Check-down after preflop  ·  No rake";
-        if blind && let Screen::Ready(c) = &self.screen {
-            note = self.coverage.get_or_insert_with(|| match c.calls() {
-                Some(p) if p.count() == c.combos.len() => {
-                    format!("All {} hands   ·   100% of reach", p.count())
-                }
-                Some(p) => format!(
-                    "{} hands   ·   {} of reach",
-                    p.count(),
-                    play::percent(p.share(), true)
-                ),
-                None => "No hands meet sample limits".into(),
+        let note = self
+            .coverage
+            .as_ref()
+            .map_or("Check-down after preflop  ·  No rake", |(_, note)| {
+                note.as_str()
             });
-        }
         let scope = row
             .with_min_x(row.left() + 341.)
             .with_max_x(row.right() - 360.);
