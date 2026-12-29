@@ -1,5 +1,6 @@
 mod filters;
 mod groups;
+mod guide;
 mod hand;
 mod next;
 mod picker;
@@ -72,6 +73,7 @@ pub(super) struct Mix {
     undo: Vec<filters::Selection>,
     picker: Option<Vec<Card>>,
     next: Option<next::Next>,
+    guide: bool,
     hand: Option<usize>,
     practice: Option<Box<Practice>>,
 }
@@ -104,6 +106,7 @@ impl Mix {
             picker: None,
             next: None,
             hand: None,
+            guide: false,
             practice: Practice::prepare(line, seat, actions, hands, pos),
         }))
     }
@@ -138,7 +141,7 @@ impl Mix {
             None,
         ) || (!book
             .as_ref()
-            .is_ok_and(|v| v.picker.is_some() || v.next.is_some())
+            .is_ok_and(|v| v.guide || v.picker.is_some() || v.next.is_some())
             && shortcut(ui, Key::Escape))
         {
             return false;
@@ -199,6 +202,32 @@ impl Mix {
             mix.choose(ui, left.shrink(16.), right.shrink(18.));
             return true;
         }
+        if mix.guide {
+            let side = right.shrink(18.);
+            mix.read_mix(ui, left.shrink(16.), side, &m);
+            if button(
+                ui,
+                side.with_min_y(side.bottom() - 42.),
+                "Back to mix",
+                Some(MINT),
+            ) || shortcut(ui, Key::I)
+                || shortcut(ui, Key::Escape)
+            {
+                mix.guide = false;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Guide")));
+                ui.ctx().request_discard("Close range guide");
+            }
+            return true;
+        }
+        let guide = button_response(ui, rect(x + 181., y - 2., 61., 29.), "Guide", None);
+        guide.widget_info(|| WidgetInfo::labeled(Role::Button, guide.enabled(), "Guide"));
+        if guide.clicked() || shortcut(ui, Key::I) {
+            mix.guide = true;
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to mix")));
+            ui.ctx().request_discard("Explain the selected group");
+            return true;
+        }
+        guide.on_hover_text("I · Where the three percentages come from");
         if let Some(source) = mix.table(ui, left.shrink(16.), right.shrink(18.)) {
             *selected = source;
             return false;
