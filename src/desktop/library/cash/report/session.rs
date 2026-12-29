@@ -14,7 +14,42 @@ struct Retry {
     choice: Option<usize>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Played {
+    pub(super) cards: [u8; 2],
+    choice: usize,
+    ev: [f32; 2],
+    frequency: [f32; 2],
+}
+
+impl Played {
+    pub(super) fn show(self, ui: &Ui, r: Rect, line: &deal::Line) {
+        let at = |x, y| r.min + vec2(x, y);
+        super::super::practice::cards(ui, at(23., 20.), &self.cards, 57.);
+        heading(ui, at(166., 55.), "Your exact hand", 20., MINT);
+        let chose = format!("You chose {}", line.actions[self.choice].name);
+        label(ui, at(166., 84.), &chose, 16., TEXT);
+        label(ui, at(23., 140.), "Action", 15., MUTED);
+        right(ui, at(270., 140.), "Hand mix", 15., MUTED);
+        right(ui, at(420., 140.), "EV (bb)", 15., MUTED);
+        let mut text = format!("Study your {}. {chose}.", card_names(&self.cards));
+        for (i, a) in line.actions.iter().enumerate() {
+            let y = 184. + 45. * i as f32;
+            let freq = deal::frequency(self.frequency[i].into());
+            let ev = deal::bb(self.ev[i].into());
+            heading(ui, at(23., y), &a.name, 17., a.color);
+            right(ui, at(270., y), &freq, 17., TEXT);
+            right(ui, at(420., y), &ev, 17., TEXT);
+            text += &format!(" {}. Hand mix {freq}. EV {ev} big blinds.", a.name)
+        }
+        let hint = "The range averages hands that reach this decision. Hand mix uses your exact cards. EV counts from the start of the flop.";
+        paragraph(ui, r.shrink(23.).with_min_y(r.top() + 267.), hint, MUTED);
+        readout(ui, r, "held cards", || format!("{text} {hint}"));
+    }
+}
+
 pub(super) struct Session {
+    inspect: Option<([u8; 3], Played)>,
     retry: Option<Retry>,
     draws: [[f64; 2]; N],
     choices: [Option<usize>; N],
@@ -84,6 +119,14 @@ impl Comparison {
                 GOLD,
             );
         }
+        if let Some((board, cards)) = session.inspect.take() {
+            let mut target = self.board(board);
+            target.hand = Some(cards);
+            self.detail = Some(target);
+            self.focus = true;
+            ui.ctx()
+                .request_discard("Preview hand before replacing Study");
+        }
         self.session = Some(session);
     }
 }
@@ -92,6 +135,7 @@ impl Session {
     fn new(ui: &Ui) -> Self {
         let unit = || (RandomState::new().hash_one(()) >> 11) as f64 / (1_u64 << 53) as f64;
         Self {
+            inspect: None,
             retry: None,
             draws: std::array::from_fn(|_| [unit(), unit()]),
             choices: [None; N],
@@ -203,6 +247,26 @@ impl Session {
         if let Some(i) = choice {
             let last = self.retry.is_some() || self.turn + 1 == N;
             let next = deal::play::feedback(ui, moves, line, &answer(i), "Stock", last, first);
+            let study = button_response(
+                ui,
+                Rect::from_min_size(moves.min + vec2(0., 66.), vec2(126., 45.)),
+                "Study hand",
+                Some(BLUE),
+            );
+            study.widget_info(|| WidgetInfo::labeled(Role::Button, study.enabled(), "Study hand"));
+            if ready && (study.clicked() || key(Key::S)) {
+                let a = answer(i);
+                self.inspect = Some((
+                    hand.question.board,
+                    Played {
+                        cards: hand.question.cards,
+                        choice: i,
+                        ev: std::array::from_fn(|c| a.moves[c].ev),
+                        frequency: std::array::from_fn(|c| a.moves[c].frequency),
+                    },
+                ));
+                return;
+            }
             if ready && (next || key(Key::N)) {
                 if self.retry.take().is_none() {
                     self.turn += 1;

@@ -3,7 +3,7 @@ use super::{
     practice::{self, Drill},
     report, river,
 };
-use crate::desktop::paint::*;
+use crate::desktop::{Session, paint::*};
 use eframe::egui::*;
 use std::{
     hash::{BuildHasher, RandomState},
@@ -117,7 +117,7 @@ impl Book {
             self.report = None;
             self.closed = None;
         } else if let Some(report) = &mut self.report {
-            report.training = start == Start::Practice;
+            report.open_view(start == Start::Practice);
         } else {
             self.on_entry = Some(if start == Start::Practice {
                 Task::Train
@@ -163,7 +163,7 @@ impl Book {
         ui: &Ui,
         busy: bool,
         live: bool,
-    ) -> Option<(Setup, Option<Study>)> {
+    ) -> Option<(Setup, Option<Session>)> {
         if !self.visible {
             if self
                 .job
@@ -318,7 +318,7 @@ impl Book {
         if accept {
             let result = self.picker.take()?.take()?;
             self.visible = false;
-            return Some(result);
+            return Some((result.0, result.1.map(|s| Session::new(s, None))));
         }
         let job = self.job.as_ref()?;
         if !job.worker.is_finished() {
@@ -332,15 +332,20 @@ impl Book {
             return None;
         }
         match result.unwrap_or_else(|_| Err("Couldn’t load Ready cash. Try again.".into())) {
-            Ok(Loaded::Open(mut result)) => {
-                if let Task::Inspect(i) = job.task
-                    && let Err(e) = self.report.as_mut()?.enter(i, &mut result)
-                {
-                    self.error = Some(e.into());
-                    return None;
-                }
+            Ok(Loaded::Open(result)) => {
+                let (setup, session) = if let Task::Inspect(i) = job.task {
+                    match self.report.as_mut()?.enter(i, *result) {
+                        Ok(pair) => pair,
+                        Err(e) => {
+                            self.error = Some(e.into());
+                            return None;
+                        }
+                    }
+                } else {
+                    (result.0, Session::new(result.1, None))
+                };
                 self.visible = false;
-                Some((result.0, Some(result.1)))
+                Some((setup, Some(session)))
             }
             Ok(Loaded::Quote(preview)) => {
                 let picker = self.picker.as_mut()?;
