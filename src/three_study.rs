@@ -7,16 +7,20 @@ use wsolver::{
     postflop::update::METHODS,
     table::{Action, streets::Node},
     three::physical::{
-        Measurement, Profile, Solution, Stop,
-        study::{Plan, Study},
+        Adaptive, Evaluator, Measurement, Profile, Solution, Stop,
+        study::{AutoPlan, Study},
     },
 };
 
 const SCOPE: &str = "Unilateral changes against both fixed opponents in the entered tree. No multiplayer convergence guarantee.";
 
-fn estimate(plan: &Plan) -> Value {
+fn estimate(plan: &AutoPlan) -> Value {
     let l = &plan.layout;
-    let q = plan.estimate;
+    let q = plan.selection.estimate;
+    let unit = match plan.selection.evaluator {
+        Evaluator::Deals => "deals",
+        Evaluator::Hands => "hands",
+    };
     let stats = l.stats();
     let error = q.check(plan.options.memory_mib).err();
     json!({
@@ -24,7 +28,9 @@ fn estimate(plan: &Plan) -> Value {
         "combos":l.cards().hands().each_ref().map(Vec::len), "legal_deals":l.cards().triples(),
         "nodes":l.tree().node_count(), "public_decisions":stats.decisions,
         "rows":stats.rows, "strategy_entries":stats.cells,
-        "visits_per_pass":stats.visits, "max_visits":q.solve.visits,
+        "evaluator":unit, "visits_per_pass":plan.selection.visits_per_pass,
+        "dense_visits_per_pass":stats.visits, "max_visits":q.solve.visits,
+        "game_bytes":q.game.retained_bytes,"training_table_bytes":q.solve.learned_bytes,
         "final_boards":q.game.ranks.final_boards,
         "build_bytes":q.game.build_bytes, "solve_bytes":q.solve.bytes,
         "peak_bytes":q.peak_bytes(), "solve_workers":q.solve.workers,
@@ -41,7 +47,7 @@ fn reading(x: Measurement) -> Value {
     })
 }
 
-fn summary(x: &Solution, started: Instant) -> Value {
+fn summary(x: &Solution<Adaptive>, started: Instant) -> Value {
     json!({
         "total_ms":started.elapsed().as_secs_f64()*1000.,
         "workers":x.workers, "checks":x.checks,
@@ -68,7 +74,7 @@ fn action(node: Node<'_>, seat: usize, (a, child): (Action, Node<'_>)) -> Value 
 }
 
 fn decision(
-    p: &Profile,
+    p: &Profile<Adaptive>,
     id: usize,
     board: &[u8],
     budget: usize,
@@ -104,15 +110,15 @@ fn decision(
 
 fn compare(mut study: Study, cancel: &AtomicBool) -> Result<Value, String> {
     // Validate the input's own method too, even though every run replaces it.
-    study.prepare(cancel)?;
+    study.prepare_auto(cancel)?;
     let mut runs = Vec::new();
     for &(_, name, key) in METHODS {
         study.method = key.into();
         let started = Instant::now();
-        let plan = study.prepare(cancel)?;
+        let plan = study.prepare_auto(cancel)?;
         let mut run = json!({"method":key,"name":name,"estimate":estimate(&plan)});
-        if plan.estimate.check(study.memory_mib).is_ok() {
-            let result = plan.layout.solve(plan.options, cancel, |_| {})?;
+        if plan.selection.estimate.check(study.memory_mib).is_ok() {
+            let result = plan.layout.solve_auto(plan.options, cancel, |_| {})?;
             run["result"] = summary(&result, started);
         }
         runs.push(run);
@@ -124,11 +130,13 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
     let study: Study = from_json(&super::read_input(path)?)?;
     let cancel = &AtomicBool::new(false);
     let mut report = match args {
-        [flag] if flag == "--estimate" => json!({"estimate":estimate(&study.prepare(cancel)?)}),
+        [flag] if flag == "--estimate" => {
+            json!({"estimate":estimate(&study.prepare_auto(cancel)?)})
+        }
         [flag] if flag == "--compare" => compare(study.clone(), cancel)?,
         _ => {
             let started = Instant::now();
-            let plan = study.prepare(cancel)?;
+            let plan = study.prepare_auto(cancel)?;
             let (id, board) = match args {
                 [] => (0, plan.layout.cards().start().to_vec()),
                 [flag, id, text] if flag == "--at" => {
@@ -146,7 +154,7 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
                 }
             };
             let cost = estimate(&plan);
-            let solution = plan.layout.solve(plan.options, cancel, |_| {})?;
+            let solution = plan.layout.solve_auto(plan.options, cancel, |_| {})?;
             let result = summary(&solution, started);
             let row = decision(&solution.profile, id, &board, study.memory_mib, cancel)?;
             json!({"estimate":cost,"result":result,"decision":row})

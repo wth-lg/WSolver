@@ -71,6 +71,8 @@ impl Board {
 }
 
 impl Cards {
+    /// A seat can start its range with `all` for all starting hands.
+    /// Later entries override weights, e.g. `all, 22:0, KQo:0.5`.
     pub fn new(board: &str, ranges: [&str; 3], cancel: &AtomicBool) -> Result<Self, String> {
         check(cancel)?;
         if board.len() > 64 || ranges.iter().any(|r| r.len() > 16384) {
@@ -84,7 +86,15 @@ impl Cards {
         let mut hands = [Vec::new(), Vec::new(), Vec::new()];
         for (i, range) in ranges.into_iter().enumerate() {
             check(cancel)?;
-            hands[i] = parse_range(range, &root).map_err(|e| format!("seat {}: {e}", i + 1))?;
+            let (first, rest) = range.split_at(range.find(',').unwrap_or(range.len()));
+            let expanded;
+            let input = if first.trim().eq_ignore_ascii_case("all") {
+                expanded = format!("{}{}", crate::table::deals::sample::FULL_RANGE, rest);
+                expanded.as_str()
+            } else {
+                range
+            };
+            hands[i] = parse_range(input, &root).map_err(|e| format!("seat {}: {e}", i + 1))?;
             if hands[i].is_empty() {
                 return Err(format!("seat {} has no hands on this board", i + 1));
             }
