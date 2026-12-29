@@ -12,8 +12,8 @@ use std::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) struct Run {
-    pub method: Method,
+pub(super) struct Run<M = Method> {
+    pub method: M,
     pub cap: u32,
     pub target: f32,
 }
@@ -37,7 +37,9 @@ impl Run {
         }
         Ok(())
     }
+}
 
+impl<M> Run<M> {
     pub(super) fn stop(self, p: RakedProgress) -> Option<Stop> {
         if p.mean_gain_pct <= f64::from(self.target) {
             Some(Stop::Target)

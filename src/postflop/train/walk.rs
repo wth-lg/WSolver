@@ -22,6 +22,7 @@ use std::sync::atomic::AtomicBool;
 pub(super) enum Pass {
     Train(Discount),
     Predict(Prediction),
+    Wop(update::wop::Round),
     Profile,
     Best,
 }
@@ -435,7 +436,7 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                 let own = cells.take(*own_cells);
                 let source = match self.pass {
                     Pass::Train(_) => &*own.regret,
-                    Pass::Predict(_) => own.prediction.as_deref().unwrap(),
+                    Pass::Predict(_) | Pass::Wop(_) => own.prediction.as_deref().unwrap(),
                     _ => &*own.sum,
                 };
                 let (policy, rest) = work.split_at_mut(*own_cells);
@@ -541,6 +542,13 @@ impl<'a, const SHARED: bool, const CASH: bool, const PRIZE: bool, const PAIRED: 
                         d.update(own.regret, own.sum, reach[hero], policy, values, out)
                     }
                     Pass::Predict(d) => d.update(
+                        [own.regret, own.prediction.unwrap(), own.sum],
+                        reach[hero],
+                        policy,
+                        values,
+                        out,
+                    ),
+                    Pass::Wop(d) => d.update(
                         [own.regret, own.prediction.unwrap(), own.sum],
                         reach[hero],
                         policy,
