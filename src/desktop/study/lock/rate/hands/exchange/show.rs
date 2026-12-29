@@ -11,11 +11,47 @@ pub(super) fn put(ui: &Ui, r: Rect, t: &str, size: f32, c: Color32) {
 }
 
 fn amount(v: f64) -> String {
-    if v != 0. && v.abs() < 0.00005 {
-        format!("{v:+.2e}")
+    if v == 0. {
+        "0.0000".into()
+    } else if v.abs() < 0.00005 {
+        "≈ 0".into()
     } else {
         format!("{v:+.4}")
     }
+}
+
+fn change_detail(ui: &Ui, r: Rect, id: impl AsIdSalt, v: f64, caption: impl Fn() -> String) {
+    if v != 0. && v.abs() < 0.00005 {
+        crate::desktop::study::frequencies::describe(
+            ui,
+            r,
+            id,
+            format!(
+                "{} Less than 0.00005 bb per 100 from zero. Solver value {v:+.7e}.",
+                caption()
+            ),
+        );
+    } else {
+        readout(ui, r, id, caption);
+    }
+}
+
+fn rates(before: f64, after: f64, giving: bool) -> String {
+    let start = percent(before);
+    let end = percent(after);
+    if start != end {
+        return format!("{start} → {end}");
+    }
+    let (a, b) = (100. * before, 100. * after);
+    for places in [4, 6] {
+        let x = format!("{a:.places$}");
+        let y = format!("{b:.places$}");
+        if x != y {
+            return format!("{x}% → {y}%");
+        }
+    }
+    let dir = if giving { "lower" } else { "higher" };
+    format!("{start}  ·  slightly {dir}")
 }
 
 fn offer(
@@ -23,14 +59,13 @@ fn offer(
     r: Rect,
     s: f32,
     names: &[String; 2],
-    hand: ExchangeHand,
-    after: ExchangeHand,
+    [hand, after]: [ExchangeHand; 2],
+    giving: bool,
     delta: f64,
 ) {
     let x = r.left() + 18.;
     let y = r.top();
     let w = r.width() - 36.;
-    let giving = after.rates[0] < hand.rates[0];
     let color = if giving { GOLD } else { MINT };
     let [m, a] = names;
     let play = if giving {
@@ -48,7 +83,7 @@ fn offer(
     put(ui, row(17.).with_min_x(x + 105.), &title, 19. * s, color);
     let deals = format!("{} of all deals", percent(hand.share));
     put(ui, row(45.).with_min_x(x + 105.), &deals, 14. * s, MUTED);
-    let rates = format!("{} → {}", percent(hand.rates[0]), percent(after.rates[0]));
+    let rates = rates(hand.rates[0], after.rates[0], giving);
     put(ui, row(93.), &rates, 22. * s, TEXT);
     let line = rect(x, y + 133., w, 7.);
     let fill = |p: f64| line.with_max_x(x + w * p as f32);
@@ -65,7 +100,7 @@ fn offer(
     put(ui, row(153.), &ev, 15. * s, MUTED);
     let change = format!("{} bb / 100 deals", amount(100. * delta));
     put(ui, row(191.), &change, 18. * s, TEXT);
-    readout(ui, r, ("moving", hand.cards), || {
+    change_detail(ui, r, ("moving", hand.cards), 100. * delta, || {
         format!(
             "{}. {deals}. {title}. {play}. {rates}. {ev}. {change}.",
             name(hand.cards)
@@ -99,13 +134,12 @@ impl Pair {
         };
         let n = swap.amount * 100.;
         let count = if n < 0.005 {
-            format!("{n:.2e}")
+            "fewer than 1 in 10,000 deals".into()
         } else {
-            format!("{n:.2}")
+            format!("{n:.2} of every 100 deals")
         };
-        let intro = format!(
-            "Trade {m} for {a} on {count} of every 100 deals. The other hand makes the opposite trade."
-        );
+        let intro =
+            format!("Trade {m} for {a} on {count}. The other hand makes the opposite trade.");
         let guide = rect(x, y + 63., w, 30.);
         put(ui, guide, &intro, 16. * s, TEXT);
         readout(ui, guide, "exchange", || format!("{title}. {intro}"));
@@ -117,8 +151,8 @@ impl Pair {
                 rect(x + i as f32 * (width + 18.), y + 109., width, 232.),
                 s,
                 &self.labels,
-                hands[k],
-                swap.after[i],
+                [hands[k], swap.after[i]],
+                i == 0,
                 swap.changes[i],
             );
         }
@@ -174,17 +208,20 @@ impl Pair {
             fit(ui, flag, 15. * s, w * 0.34),
             tint,
         );
-        readout(ui, strip, "trade value", || format!("{total}. {flag}."));
+        change_detail(ui, strip, "trade value", 100. * change, || {
+            format!("{total}. {flag}.")
+        });
         let lesson = if game.solution().stopped != Stop::Target {
             "Training stopped early. Treat the prices as estimates."
         } else if change.abs() <= gap {
-            "This difference is small enough to change with more training."
+            "Compare the net change with the gains still available."
         } else {
             "Look at how much each hand gains or gives up."
         };
         let help = format!(
-            "{lesson} Both players keep their later moves fixed. The gains from each player’s best reply add up to {:.4} bb per 100. Your Study is unchanged.",
-            100. * gap
+            "{lesson} This trade keeps later play fixed. Best replies could gain {:.4} bb per 100 for the first player and {:.4} for the second. Your Study is unchanged.",
+            100. * info.progress.gain[0],
+            100. * info.progress.gain[1]
         );
         note(
             ui,
