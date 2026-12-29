@@ -102,6 +102,26 @@ fn chips(value: &str) -> Result<u32, String> {
 }
 
 impl Draft {
+    const BET_BOARD: &'static str = "KcTd7h4s2c";
+    const BET_HANDS: [&'static str; 2] = ["KhKs9h8d,QcJs9s8c", "QhQdJh3s"];
+
+    pub fn is_sizing_example(spot: &Spot) -> bool {
+        spot.board == Self::BET_BOARD && spot.hands == Self::BET_HANDS
+    }
+
+    pub fn sizing() -> Self {
+        let mut draft = Self::from(&Spot::new(Street::River));
+        draft.board = Self::BET_BOARD.into();
+        draft.hands = Self::BET_HANDS.map(String::from);
+        draft.pot = "100".into();
+        draft.stacks = ["150".into(), "150".into()];
+        draft.sizes[2] = ["50", "0", "0"].map(String::from);
+        draft.training.order =
+            wsolver::equity::omaha::postflop::navigation::UpdateOrder::Alternating;
+        draft.target = "0.01".into();
+        draft
+    }
+
     pub fn wider_turn() -> Self {
         let mut draft = Self::from(&Spot::new(Street::Turn));
         draft.board = "Ah7h2c3d".into();

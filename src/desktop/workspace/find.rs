@@ -205,6 +205,7 @@ impl Workspace {
                     Destination::TournamentList => {
                         self.tools.get_or_insert_default().import_tournament()
                     }
+                    Destination::OmahaSizes => self.tools.get_or_insert_default().omaha_sizes(),
                     Destination::OmahaSetups => self.tools.get_or_insert_default().omaha_setups(),
                     Destination::Calculator(tool) => {
                         self.tools.get_or_insert_default().select(tool)
@@ -363,6 +364,12 @@ impl Find {
                 let item = self.matches[index];
                 let (enabled, hint) = match item.destination {
                     Destination::WhatIf => what_if.unwrap_or((true, item.hint)),
+                    Destination::OmahaSizes => (
+                        true,
+                        tools
+                            .and_then(|t| t.omaha_size_notice())
+                            .unwrap_or(item.hint),
+                    ),
                     Destination::CfrMethods { long } => tools
                         .and_then(|tools| tools.method_notice(long))
                         .unwrap_or((true, item.hint)),

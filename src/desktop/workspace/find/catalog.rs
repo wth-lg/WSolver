@@ -14,6 +14,7 @@ pub(super) enum Destination {
     CfrMethods { long: bool },
     TournamentList,
     OmahaSetups,
+    OmahaSizes,
     OmahaCall { practice: bool },
     Calculator(Tool),
 }
@@ -28,6 +29,7 @@ impl Destination {
             Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
             Self::Calculator(_)
+            | Self::OmahaSizes
             | Self::OmahaSetups
             | Self::CfrMethods { .. }
             | Self::TournamentList => Page::Tools,
@@ -249,6 +251,12 @@ pub(super) const TASKS: &[Task] = &[
         "Omaha explorer",
         "Play both seats and deal cards from the flop or turn.",
         "omaha plo plo4 pot limit four cards flop turn river raise explore streets multistreet postflop",
+    ),
+    task(
+        Destination::OmahaSizes,
+        "Compare Omaha sizes",
+        "Try one river bet at a time against a pair of queens.",
+        "omaha sizes sizing opening plo plo4 bet bets compare dynamic pot half bluff chips river ranges test",
     ),
     task(
         Destination::OmahaSetups,

@@ -201,6 +201,14 @@ impl Draft {
 }
 
 impl Omaha {
+    pub(super) fn size_notice(&self) -> Option<&'static str> {
+        self.streets.size_notice()
+    }
+
+    pub(super) fn open_sizes(&mut self) {
+        self.streets.compare_sizes();
+    }
+
     pub(super) fn open_setups(&mut self) {
         self.streets.browse();
     }

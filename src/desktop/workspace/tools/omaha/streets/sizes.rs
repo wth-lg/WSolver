@@ -83,6 +83,7 @@ fn actions(ui: &Ui, run: Rect, report: &Report, i: usize, draft: &Draft) -> Resu
 pub(super) struct Study {
     spot: Spot,
     seat: Seat,
+    teaching: bool,
     sizes: Vec<u8>,
     editor: Option<requests::Editor>,
     selected: usize,
@@ -102,7 +103,9 @@ impl Study {
         } else {
             Seat::Oop
         };
+        let teaching = Draft::is_sizing_example(&spot);
         Self {
+            teaching,
             plan: Openings::new(&spot.game, seat, &SIZES),
             spot,
             seat,
@@ -237,7 +240,7 @@ impl Study {
                         }
                     }
                     Some(Err(msg)) => warning(ui, r, msg),
-                    None => preview(ui, r, plan),
+                    None => preview(ui, r, plan, self.teaching),
                 }
             }
             Ok(_) => warning(
@@ -305,7 +308,11 @@ impl Study {
                 ui.ctx().request_discard("Change Omaha opening");
             }
         }
-        let note = self.transfer_error.as_deref().unwrap_or("Change just this opening bet. Both players learn a fresh strategy from the start of each game.");
+        let note = self.transfer_error.as_deref().unwrap_or(if self.teaching {
+            "OOP has three kings or a missed draw, equally often. IP holds a pair of queens."
+        }else{
+            "Change just this opening bet. Both players learn a fresh strategy from the start of each game."
+        });
         paragraph(
             ui,
             r.with_min_y(at(134.).y),
@@ -355,7 +362,7 @@ fn percentages(items: &[u8]) -> String {
         .join(if items.len() <= 4 { " / " } else { ", " })
 }
 
-fn preview(ui: &Ui, r: Rect, p: &Openings) {
+fn preview(ui: &Ui, r: Rect, p: &Openings, teaching: bool) {
     let title = format!("{} ways to play this street", p.candidates().len());
     let intro = "You can always check. Bets that round or cap to the same amount count once.";
     heading(ui, r.min + vec2(0., 13.), &title, 22., TEXT);
@@ -395,7 +402,9 @@ fn preview(ui: &Ui, r: Rect, p: &Openings) {
         }
         readout(ui, row, ("menu", i), || format!("{value}. {pct} {tag}"));
     }
-    let foot = if p.omitted().is_empty() {
+    let foot = if teaching && p.seat() == Seat::Oop && p.omitted().is_empty() {
+        "Kings win at showdown. The missed draw can only win if the queens fold. See what a bigger bet does for the two hands together.".to_owned()
+    } else if p.omitted().is_empty() {
         "Compare expected chips for the entire range. The check-only game shows what happens when this player cannot open.".to_owned()
     } else {
         format!(

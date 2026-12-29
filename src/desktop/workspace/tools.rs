@@ -59,6 +59,15 @@ impl Tools {
         self.lab.get_or_insert_default().compare_methods(ui, long);
     }
 
+    pub(super) fn omaha_size_notice(&self) -> Option<&'static str> {
+        self.omaha.size_notice()
+    }
+
+    pub(super) fn omaha_sizes(&mut self) {
+        self.select(Tool::Omaha);
+        self.omaha.open_sizes();
+    }
+
     pub(super) fn omaha_setups(&mut self) {
         self.select(Tool::Omaha);
         self.omaha.open_setups();
