@@ -297,6 +297,10 @@ fn prepare(spot: &mut Spot) -> Result<[Vec<f32>; 2], String> {
 }
 
 impl Trainer {
+    /// Error returned when the time budget expires before any complete
+    /// strategy measurement is available, including during setup.
+    pub const UNMEASURED_DEADLINE: &'static str = DEADLINE;
+
     // The v2 reader must reconstruct the same scaled layout and original
     // weights without allocating a trainer or building runout tables.
     pub(crate) fn prepare_layout(
