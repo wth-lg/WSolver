@@ -104,13 +104,13 @@ impl Editor {
         let mut tip = message;
         if let Some(p) = &self.preview {
             p.show(ui, message);
-            tip.min.y += 157.;
+            tip.min.y += 200.;
         }
         let help = if let Some(p) = &self.preview {
             if self.draft.flop != p.study.flop || self.draft.turn != p.study.turn {
                 "Fits your budget. Using this board will clear bet sizes from earlier streets."
             } else {
-                "Fits your solver budget. Allow extra memory for the app and system."
+                p.help()
             }
         } else {
             "Check your setup to see how many deals are possible and how much memory the solver needs. This step leaves your current study unchanged."
@@ -218,7 +218,7 @@ fn table(ui: &mut Ui, r: Rect, s: &mut Study) -> bool {
         );
     }
     let tip = r.with_min_y(y + 131. + 3. * step);
-    let note = "Use cards like Qs 9s 4d. A range can include pairs (AA), suited hands (AKs) or exact cards (AhKh). A stack of 0 means the player is all-in.";
+    let note = "Try Qs 9s 4d on the board. Try AA, AKs or AhKh as a range. Type all for every hand or “all, 22:0” to skip pocket twos. A zero stack means all-in.";
     paragraph(ui, tip, note, MUTED);
     readout(ui, tip, "input help", || note.into());
     changed
