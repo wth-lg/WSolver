@@ -125,7 +125,7 @@ impl Transfer {
             let raw = self.text.clone();
             match Job::start(ui.ctx().clone(), move |cancel, _| {
                 let study: Study = from_json(raw.as_bytes())?;
-                study.prepare(cancel)?;
+                study.prepare_auto(cancel)?;
                 Ok(study)
             }) {
                 Ok(job) => self.pending = Some(job),

@@ -12,10 +12,12 @@ use job::Job;
 use wsolver::{
     from_json,
     three::physical::{
-        Measurement, Solution, Stop,
+        Adaptive, Measurement, Stop,
         study::{EXAMPLE, Study},
     },
 };
+
+type Solution = wsolver::three::physical::Solution<Adaptive>;
 
 pub(super) struct Workspace {
     shelf: Option<library::Shelf>,
@@ -33,6 +35,7 @@ fn example(i: usize) -> Study {
         EXAMPLE,
         include_str!("../../../../examples/three-study-turn.json"),
         include_str!("../../../../examples/three-study-river.json"),
+        include_str!("../../../../examples/three-study-wide.json"),
     ][i];
     let mut study: Study = from_json(json.as_bytes()).expect("bundled study");
     study.method = "pdcfr-plus".into();
@@ -138,8 +141,11 @@ impl Workspace {
             self.editor = Some(editor::Editor::new(&self.draft));
             ui.ctx().request_discard("Edit three-way settings");
         }
-        let w = (r.width() - 12.) / 3.;
-        for (i, name) in ["Flop", "Turn", "River"].into_iter().enumerate() {
+        let w = (r.width() - 18.) / 4.;
+        for (i, name) in ["Flop", "Turn", "River", "All hands"]
+            .into_iter()
+            .enumerate()
+        {
             let b = rect(x + i as f32 * (w + 6.), y + 42., w, 34.);
             ui.add_enabled_ui(self.job.is_none(), |ui| {
                 let pick = button_response(ui, b, name, (Some(i) == self.example).then_some(BLUE));
@@ -197,17 +203,22 @@ impl Workspace {
             let y = row.center().y;
             heading(ui, pos2(x, y - 11.), &seat, 15., TEXT);
             right(ui, pos2(r.right(), y - 11.), &stack, 15., TEXT);
-            let name = study.ranges[i]
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
+            let name = if study.ranges[i].trim().eq_ignore_ascii_case("all") {
+                let n = 52 - board.len();
+                format!("All hands   ·   {} combinations", n * (n - 1) / 2)
+            } else {
+                study.ranges[i]
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
             crate::desktop::deal::fit(ui, rect(x, y + 1., row.width(), 21.), &name, 14., MUTED);
             if i > 0 {
                 ui.painter()
                     .hline(row.x_range(), row.top(), Stroke::new(1., LINE));
             }
             readout(ui, row, ("seat", i), || {
-                format!("{seat}, {stack}. Range {}", study.ranges[i])
+                format!("{seat}, {stack}. Range {name}")
             });
         }
         let run = r.with_min_y(r.bottom() - 43.);
