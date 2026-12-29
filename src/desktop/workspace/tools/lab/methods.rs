@@ -214,20 +214,24 @@ impl Lab {
             "Fresh starts"
         };
         right(ui, r.right_top() + vec2(0., 13.), status, 14., MUTED);
-        label(
-            ui,
-            p + vec2(0., 43.),
-            if long {
-                "WOP-CFR learns for 500 rounds before averaging. Wall time includes every round."
-            } else {
-                "Average strategy gap  ·  Lower leaves less room to improve  ·  Wall time includes setup"
-            },
-            15.,
-            TEXT,
-        );
+        if let Some(changes) = &self.changes {
+            changes.summary(ui, rect(p.x, p.y + 29., r.width(), 30.), names);
+        } else {
+            label(
+                ui,
+                p + vec2(0., 43.),
+                if long {
+                    "WOP-CFR learns for 500 rounds before averaging. Wall time includes every round."
+                } else {
+                    "Average strategy gap  ·  Lower leaves less room to improve  ·  Wall time includes setup"
+                },
+                15.,
+                TEXT,
+            );
+        }
         readout(
             ui,
-            rect(p.x, p.y + 30., r.width(), 26.),
+            rect(r.right() - 146., p.y, 146., 24.),
             "comparison status",
             || {
                 if self.short_trial() {

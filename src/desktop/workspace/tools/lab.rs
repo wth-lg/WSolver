@@ -1,5 +1,6 @@
 mod chart;
 mod export;
+mod hands;
 mod lines;
 mod methods;
 mod overview;
@@ -79,6 +80,7 @@ pub(super) struct Lab {
     share: bool,
     job: Option<Job>,
     trace: Trace,
+    changes: Option<hands::Pair>,
     inspector: Option<chart::Inspector>,
     result: Option<Report>,
     error: Option<String>,
@@ -162,6 +164,7 @@ impl Lab {
         self.first_row = None;
         self.copied_until = 0.;
         self.trace = Trace::default();
+        self.changes = None;
         self.error = None;
         self.selected = 0;
         self.query.clear();

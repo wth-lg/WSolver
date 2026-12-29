@@ -28,6 +28,7 @@ impl Lab {
                     .clone()
             });
         }
+        self.changes = hands::Pair::new(&self.trace.runs);
     }
 
     fn pick_row(&mut self, ui: &Ui, i: usize) {
