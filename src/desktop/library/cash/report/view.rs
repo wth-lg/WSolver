@@ -4,12 +4,6 @@ use super::{Comparison, ENTRY, values};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 
-const STEPS: [&str; 4] = [
-    "Button faces a bet",
-    "Big blind acts first",
-    "Button after a check",
-    "Big blind faces a bet",
-];
 const BACK: &str = "Back to Ready cash";
 
 pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Comparison>) {
@@ -30,23 +24,44 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
         return;
     }
     let Some(state) = state else {
-        let msg = "Checking four saved flops against the preflop chart…";
+        let msg = "Checking saved flops and hand ranges…";
         label(ui, at(0., 87.), msg, 17., MUTED);
         readout(ui, r, "cash comparing", || msg.to_owned());
         return;
     };
-    let pre = if state.pot == 5. {
-        "Button raises to 2.5 bb, big blind calls"
-    } else {
-        "Button limps, big blind checks"
+    let title = match state.family {
+        Some(family) => {
+            let first = match family {
+                super::Family::BigBlind => "BB",
+                super::Family::SmallBlind => "SB",
+            };
+            format!(
+                "100 bb   /   {first} vs BTN   /   Pot {} bb   /   Assumed ranges",
+                state.pot
+            )
+        }
+        None => {
+            let pre = if state.pot == 5. {
+                "Button raises to 2.5 bb, big blind calls"
+            } else {
+                "Button limps, big blind checks"
+            };
+            format!("20 bb   /   {pre}   /   Pot {} bb", state.pot)
+        }
     };
-    let title = format!("20 bb   /   {pre}   /   Pot {} bb", state.pot);
     label(ui, at(205., 20.), &title, 15., MUTED);
     readout(ui, area(0., 0., 705., 40.), "cash preflop", || {
         format!("{ENTRY}. {title}")
     });
     let focus = std::mem::take(&mut state.focus);
-    for (i, name) in STEPS.into_iter().enumerate() {
+    let steps = [
+        "Button faces a bet".into(),
+        format!("{} acts first", state.first()),
+        "Button after a check".into(),
+        format!("{} faces a bet", state.first()),
+    ];
+    for (i, name) in steps.iter().enumerate() {
+        let name = name.as_str();
         let active = state.active == i;
         let resp = keyed_button(
             ui,
@@ -96,7 +111,7 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
     });
     let freq = report.mean.as_ref().map(|m| pct(m.frequencies[1]));
     let actor = if report.player == 0 {
-        "Big blind"
+        state.first()
     } else {
         "Button"
     };
@@ -147,7 +162,7 @@ pub(in super::super) fn show(ui: &mut Ui, r: Rect, mut state: Option<&mut Compar
             "No saved examples match these filters."
         };
         heading(ui, at(12., 332.), message, 22., TEXT);
-        let tip = "Change the filters or return to all four examples.";
+        let tip = "Change the filters or return to all the examples.";
         label(ui, at(12., 368.), tip, 16., MUTED);
         readout(ui, area(0., 306., 700., 96.), "no saved flops", || {
             format!("{message} {tip}")
