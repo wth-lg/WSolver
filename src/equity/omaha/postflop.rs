@@ -7,6 +7,8 @@
 //! For regular tournament payouts, bind a pot ledger with [Prepared::prizes].
 
 mod index;
+mod locks;
+pub use locks::Lock;
 pub mod navigation;
 pub mod sizing;
 mod sweep;
@@ -31,6 +33,7 @@ pub use sweep::{Hand, Report, Value};
 pub struct Betting {
     start: Street,
     tree: Tree,
+    locks: Vec<locks::Bound>,
 }
 
 impl Betting {
@@ -38,6 +41,7 @@ impl Betting {
         Ok(Self {
             start: street(game.start),
             tree: Tree::new(game, max_nodes)?,
+            locks: Vec::new(),
         })
     }
 
@@ -102,7 +106,7 @@ impl Branch {
 /// Immutable decision layout. Each active (seat, street) shares a single
 /// reverse index across all betting prefixes. Each prefix has its own cells.
 pub struct Prepared<'a> {
-    tree: &'a Tree,
+    betting: &'a Betting,
     deals: &'a deals::Plan,
     nodes: Vec<Option<Branch>>,
     indexes: [Index<'a>; 6],
@@ -112,7 +116,7 @@ pub struct Prepared<'a> {
 
 impl<'a> Prepared<'a> {
     pub fn tree(&self) -> &'a Tree {
-        self.tree
+        self.betting.tree()
     }
 
     pub fn deals(&self) -> &'a deals::Plan {
@@ -156,17 +160,22 @@ impl<'a> Prepared<'a> {
         Some((0..index.groups.len()).map(move |i| b.at(index, i)))
     }
 
-    /// Equal probability for every legal action, including forced checks.
+    /// Fixed probabilities for locked hands, uniform play everywhere else.
     pub fn uniform(&self) -> Vec<f64> {
         let mut p = vec![0.; self.estimate.cells];
         for b in self.nodes.iter().flatten() {
             let len = self.indexes[b.slot].groups.len() * b.width;
             p[b.first.cell..][..len].fill(1. / b.width as f64);
         }
+        for (row, fixed) in self.locked() {
+            p[row.cells].copy_from_slice(fixed);
+        }
         p
     }
 
     /// Evaluate a flat policy for this layout, including off-path rows.
+    /// Locked rows must exactly match the values from [Self::uniform].
+    /// Best responses must also honor all fixed mixtures.
     /// Each row must sum to one within 1e-12 with all values in [0, 1].
     /// A forced action needs probability one. A reach product that loses
     /// positive support even with internal scaling returns an error.

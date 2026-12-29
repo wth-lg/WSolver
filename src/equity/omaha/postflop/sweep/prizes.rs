@@ -38,7 +38,7 @@ pub struct PrizeValue {
 /// prize equities can change, so the active pair can gain or lose together.
 #[derive(Debug, PartialEq)]
 pub struct PrizeReport {
-    /// OOP then IP. Each gain is a separate unilateral deviation.
+    /// OOP then IP. Each gain is a separate unilateral deviation respecting any locks.
     pub seats: [PrizeValue; 2],
     data: Rows,
 }
@@ -52,7 +52,7 @@ pub struct PrizeHand<'a> {
     /// Conditional change from before the hand for each legal action followed
     /// by profile play. None only if the opponent and chance give no support.
     pub action_change: Option<&'a [f64]>,
-    /// First optimal action index with optimal continuation, or None without support.
+    /// First optimal action under the locks. None at a locked row or without support.
     pub best_response: Option<usize>,
 }
 
