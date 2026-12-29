@@ -1,4 +1,5 @@
 //! Built-in destinations only. Opening a task never starts a solve.
+use super::library::cash::Start as CashStart;
 use super::{Page, Tool, home::Topic};
 
 #[derive(Clone, Copy)]
@@ -9,8 +10,7 @@ pub(super) enum Destination {
     WhatIf,
     Flops,
     Saved,
-    ReadyCash,
-    CashReport,
+    Cash(CashStart),
     CfrMethods,
     OmahaSetups,
     OmahaCall { practice: bool },
@@ -24,7 +24,7 @@ impl Destination {
             Self::Lesson(_) => Page::Home,
             Self::Personal => Page::Practice,
             Self::WhatIf => Page::Study,
-            Self::Flops | Self::Saved | Self::ReadyCash | Self::CashReport => Page::Library,
+            Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
             Self::Calculator(_) | Self::OmahaSetups | Self::CfrMethods => Page::Tools,
         }
@@ -141,16 +141,22 @@ pub(super) const TASKS: &[Task] = &[
         "results library reopen stored reports",
     ),
     task(
-        Destination::ReadyCash,
+        Destination::Cash(CashStart::Gallery),
         "Ready cash",
         "Explore saved heads-up and six-handed starts in big blinds.",
         "cash library gallery button blind saved 20 bb 100 bb heads up six handed",
     ),
     task(
-        Destination::CashReport,
+        Destination::Cash(CashStart::Report),
         "Compare cash flops",
         "Compare a decision on saved boards, then filter by texture or cards.",
         "flop reports aggregate aggregation filters textures frequency weights saved boards rainbow",
+    ),
+    task(
+        Destination::Cash(CashStart::Practice),
+        "Practice cash decisions",
+        "Choose a seat and try five hands on saved flops.",
+        "cash practice a line trainer train drill quiz decision button blind bet call check fold five hands board flop 20 100 bb",
     ),
     task(
         Flops,

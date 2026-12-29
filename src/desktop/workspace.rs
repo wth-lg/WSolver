@@ -90,6 +90,7 @@ impl eframe::App for Desk {
             &mut self.state,
             &self.setup,
             self.report.is_some() || self.retiring.is_some(),
+            self.live.is_some(),
         );
         if matches!(self.workspace.page, Page::Study | Page::Practice)
             && !ui.memory(|m| m.allows_interaction(ui.layer_id()))

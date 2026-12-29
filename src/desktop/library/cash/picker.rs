@@ -62,10 +62,17 @@ struct Job {
     worker: thread::JoinHandle<Result<Loaded, String>>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::desktop) enum Start {
+    Gallery,
+    Report,
+    Practice,
+}
+
 #[derive(Default)]
 pub(in crate::desktop) struct Book {
     visible: bool,
-    compare_on_entry: bool,
+    on_entry: Option<Task>,
     selected: usize,
     six_max: bool,
     deep_row: usize,
@@ -75,6 +82,8 @@ pub(in crate::desktop) struct Book {
     drill: Option<Drill>,
     lesson: Option<river::Lesson>,
     report: Option<Box<report::Comparison>>,
+    // Moved out of the modal when going back to the gallery, never cloned.
+    closed: Option<Box<report::Comparison>>,
     focus_practice: Option<&'static str>,
     picker: Option<flop::Picker>,
     focus_picker: bool,
@@ -90,7 +99,7 @@ impl Book {
     // A closed, fully measured comparison can be resumed from Home or Library
     // after opening a row. Never carry a modal or active worker across tabs.
     pub(in crate::desktop) fn leave(&mut self) {
-        if self.visible || self.job.is_some() || self.report.is_none() {
+        if self.visible || self.job.is_some() || (self.report.is_none() && self.closed.is_none()) {
             *self = Self::default();
         }
     }
@@ -101,12 +110,21 @@ impl Book {
         }
     }
 
-    pub(in crate::desktop) fn open_from_find(&mut self, compare: bool) {
+    pub(in crate::desktop) fn open_from_find(&mut self, start: Start) {
         self.visible = true;
-        if !compare {
+        self.on_entry = None;
+        if start == Start::Gallery {
             self.report = None;
+            self.closed = None;
+        } else if let Some(report) = &mut self.report {
+            report.training = start == Start::Practice;
+        } else {
+            self.on_entry = Some(if start == Start::Practice {
+                Task::Train
+            } else {
+                Task::Report
+            });
         }
-        self.compare_on_entry = compare && self.report.is_none();
     }
 
     pub(in crate::desktop) const ENTRY: &str = "Ready cash";
@@ -157,8 +175,12 @@ impl Book {
             return None;
         }
         // Resolve the shortcut here, where live and in-flight Study work are known.
-        if std::mem::take(&mut self.compare_on_entry) && !busy && !live && self.job.is_none() {
-            self.start(ui, Task::Report);
+        if let Some(task) = self.on_entry.take()
+            && !busy
+            && !live
+            && self.job.is_none()
+        {
+            self.start(ui, task);
         }
         let entering = ui.memory(|m| m.top_modal_layer().is_none());
         let pending = self
@@ -273,7 +295,7 @@ impl Book {
             if reporting {
                 let train = matches!(pending, Some(Task::Train))
                     || self.report.as_deref().is_some_and(|r| r.training);
-                self.report = None;
+                self.closed = self.report.take().filter(|_| !busy && !live);
                 self.focus_practice = Some(if train { report::TRAIN } else { report::ENTRY });
                 ui.ctx().request_repaint();
             } else if practicing || comparing {
@@ -355,12 +377,23 @@ impl Book {
     }
 
     fn changed(&mut self, ui: &Ui) {
+        self.closed = None;
         self.cancel();
         self.error = None;
         ui.ctx().request_discard("Select a cash study");
     }
 
     fn start(&mut self, ui: &Ui, task: Task) {
+        if let Some(mut report) = self.closed.take()
+            && matches!(task, Task::Report | Task::Train)
+        {
+            report.training = matches!(task, Task::Train);
+            self.report = Some(report);
+            self.error = None;
+            ui.ctx()
+                .request_discard("Return to the same cash selection");
+            return;
+        }
         let selected = self.selected;
         let deep_row = self.six_max.then_some(self.deep_row);
         let cancel = Arc::new(AtomicBool::new(false));

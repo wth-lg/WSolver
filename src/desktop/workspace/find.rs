@@ -77,6 +77,7 @@ impl Workspace {
         state: &mut State,
         study: &super::super::model::Setup,
         busy: bool,
+        live: bool,
     ) {
         // Holding Return must neither launch a newly enabled result nor answer its first question.
         if self.find.is_some() {
@@ -154,6 +155,13 @@ impl Workspace {
             _ => Some((false, NEED_STUDY)),
         };
         let methods = self.tools.as_ref().and_then(|tools| tools.method_notice());
+        let cash = if live {
+            Some("Open Refine live in Study, then choose End live.")
+        } else if busy || matches!(state, State::Running { .. }) {
+            Some("Wait for the current Study job to finish.")
+        } else {
+            None
+        };
         // Anchor the search field while the results shrink to fit.
         let id = Id::unique("find task");
         let top = (ctx.content_rect().height() - 584.) * 0.5;
@@ -161,7 +169,9 @@ impl Workspace {
             .area(Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0., top.max(0.))))
             .frame(Frame::new().fill(PANEL).inner_margin(22).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(160))
-            .show(ctx, |ui| find.show(ui, playable(state), what_if, methods));
+            .show(ctx, |ui| {
+                find.show(ui, playable(state), what_if, methods, cash)
+            });
         let close = modal.should_close();
         // Practice and Table read raw keys. The modal owns input through the closing frame.
         ui.input_mut(|i| {
@@ -199,10 +209,9 @@ impl Workspace {
                     }
                     Destination::Tab(Page::Library) => self.browsing = false,
                     Destination::Flops => self.browsing = true,
-                    Destination::ReadyCash | Destination::CashReport => {
+                    Destination::Cash(start) => {
                         self.browsing = false;
-                        self.cash
-                            .open_from_find(matches!(target, Destination::CashReport));
+                        self.cash.open_from_find(start);
                     }
                     Destination::Saved => {
                         self.browsing = false;
@@ -232,6 +241,7 @@ impl Find {
         can_practice: bool,
         what_if: Option<(bool, &str)>,
         methods: Option<(bool, &str)>,
+        cash: Option<&str>,
     ) -> Option<Destination> {
         let (_, r) = ui.allocate_space(vec2(668., 94.));
         let p = r.min;
@@ -352,6 +362,9 @@ impl Find {
                 let (enabled, hint) = match item.destination {
                     Destination::WhatIf => what_if.unwrap_or((true, item.hint)),
                     Destination::CfrMethods => methods.unwrap_or((true, item.hint)),
+                    Destination::Cash(
+                        library::cash::Start::Report | library::cash::Start::Practice,
+                    ) => cash.map_or((true, item.hint), |msg| (false, msg)),
                     Destination::Tab(Page::Practice) if !can_practice => (false, NEED_STUDY),
                     _ => (true, item.hint),
                 };
