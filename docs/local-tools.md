@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.58 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.59 elsewhere and use the original app to
+resume 0.59 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.60 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2906,6 +2906,13 @@ Press **Command-K**, type `three-way study` and press **Return** for a
 [custom flop, turn or river](three-way.md). Edit all three ranges and
 bet sizes, price individual moves and try a decision with the answer hidden.
 Choose **Saved setups** to keep your settings or exchange them with the CLI.
+
+Choose **All hands** for [a full river](three-way.md#try-every-hand-on-the-river).
+Make a prediction or skip straight to **Solve study**. The setup shows
+how much memory the solve expects to use and how many workers fit.
+After solving, choose **Explore hand → Range map** from the seat comparison.
+Use the arrow keys to browse hands and select a combination to see
+the price of each move.
 
 For the smaller exercise, choose **Home → More tools → Three-way** and
 select **Quick solve**. To reload the
