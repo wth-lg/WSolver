@@ -19,19 +19,29 @@ pub(super) fn intro(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
         let past = i + 3 < parse_board(&s.board).unwrap().len();
         let value = if past {
             "Already played".into()
-        } else if sizes.is_empty() {
+        } else if sizes.trim().is_empty() {
             "Checks through".into()
         } else {
             sizes.replace('/', "  →  ")
         };
         heading(ui, pos2(x + 15., at), name, 15., TEXT);
-        right(
-            ui,
-            pos2(row.right() - 15., at),
-            &value,
-            15.,
-            if sizes.is_empty() { MUTED } else { MINT },
-        );
+        let col = if sizes.trim().is_empty() || past {
+            MUTED
+        } else {
+            MINT
+        };
+        let text = rect(x + 97., at - 17., r.width() - 112., 34.);
+        if ui
+            .painter()
+            .layout_no_wrap(value.clone(), FontId::proportional(15.), col)
+            .size()
+            .x
+            > text.width()
+        {
+            crate::desktop::deal::fit(ui, text, &value, 14., col);
+        } else {
+            right(ui, text.right_center(), &value, 15., col);
+        }
         readout(ui, row, ("sizes", i), || format!("{name}, {value}"));
     }
     let info = "Bets use a share of the pot or a total in big blinds (bb). An arrow leads to the next raise. All-in puts the rest of a stack in play.";
