@@ -4,6 +4,7 @@ use selection::Selection;
 use wsolver::three::physical::lock::Rule;
 
 pub(super) struct Form {
+    guided: bool,
     hand: Option<usize>,
     options: Vec<Selection>,
     scope: usize,
@@ -14,19 +15,31 @@ pub(super) struct Form {
 pub(super) enum Exit {
     Cancel,
     Review(Rule),
+    Compare(Rule),
 }
 
 impl Form {
     pub fn new(node: Node<'_>, step: &Step, a: &Analysis, hand: Option<usize>) -> Self {
+        Self::build(node, step, a, hand, false)
+    }
+    pub fn lesson(node: Node<'_>, step: &Step, a: &Analysis) -> Self {
+        Self::build(node, step, a, None, true)
+    }
+    fn build(node: Node<'_>, step: &Step, a: &Analysis, hand: Option<usize>, guided: bool) -> Self {
         let names = node
             .choices()
             .map(|(a, ch)| decision::name(a, node, ch))
             .collect();
         Self {
+            guided,
             hand,
             options: Selection::options(a, step, hand),
             scope: 0,
-            rates: rates::Rates::new(names, node.choices().map(|_| None)),
+            rates: rates::Rates::new(
+                names,
+                node.choices()
+                    .map(|(action, _)| (guided && action == Action::Fold).then_some(7500)),
+            ),
             error: None,
         }
     }
@@ -104,7 +117,11 @@ impl Form {
             }
         }
         if self.hand.is_none() {
-            let rule = "Each selected hand follows the rates you set.";
+            let rule = if self.guided {
+                "Who gains when Seat 2 folds this often?"
+            } else {
+                "Each selected hand follows the rates you set."
+            };
             let rr = rect(x, y + 151., l.width(), 34.);
             crate::desktop::deal::fit(ui, rr, rule, 15., TEXT);
             readout(ui, rr, "all hands", || rule.into());
@@ -152,11 +169,17 @@ impl Form {
         if let Some(e) = &self.error {
             paragraph(ui, l.with_min_y(y + 144.).with_max_y(y + 190.), e, CORAL);
         }
-        match self.rates.show(ui, p, "Review setup")? {
+        let next = if self.guided {
+            "Solve & compare"
+        } else {
+            "Review setup"
+        };
+        match self.rates.show(ui, p, next)? {
             rates::Finish::Cancel => Some(Exit::Cancel),
             rates::Finish::Use(shares) => {
                 let cards = chosen.hands.clone();
                 match Rule::at(game, step.id, &step.board, cards, &shares) {
+                    Ok(rule) if self.guided => Some(Exit::Compare(rule)),
                     Ok(rule) => Some(Exit::Review(rule)),
                     Err(e) => {
                         self.error = Some(e);

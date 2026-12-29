@@ -51,10 +51,12 @@ struct Step {
 pub(super) enum Finish {
     Summary,
     Review(wsolver::three::physical::lock::Rule),
+    Compare(wsolver::three::physical::lock::Rule),
 }
 
 pub(super) struct Walk {
     edit: Option<lock::Form>,
+    lesson: bool,
     initial_hand: Option<usize>,
     map: Option<map::Chart>,
     quiz: Option<practice::Quiz>,
@@ -100,19 +102,49 @@ impl Walk {
         budget: usize,
         initial_hand: Option<usize>,
     ) -> Self {
+        Self::start(ui, result, budget, initial_hand, false)
+    }
+
+    pub fn fold_lesson(ui: &Ui, result: &Arc<Solution>, budget: usize) -> Self {
+        Self::start(ui, result, budget, None, true)
+    }
+
+    fn start(
+        ui: &Ui,
+        result: &Arc<Solution>,
+        budget: usize,
+        initial_hand: Option<usize>,
+        guided: bool,
+    ) -> Self {
         let game = result.profile.game();
         let step = Step {
             id: 0,
             board: game.cards().start().to_owned(),
             label: "Start of hand".into(),
         };
+        let mut history = vec![step];
+        let root = game.tree().root();
+        if guided
+            && let Some((a, child)) = root.choices().find(|(a, c)| {
+                *a == Action::RaiseTo(300)
+                    && c.actor() == Some(1)
+                    && c.choices().any(|(b, _)| b == Action::Fold)
+            })
+        {
+            history.push(Step {
+                id: child.index(),
+                board: game.cards().start().to_vec(),
+                label: format!("Seat 1  ·  {}", decision::name(a, root, child)),
+            });
+        }
         let mut w = Self {
+            lesson: history.len() > 1,
             edit: None,
             initial_hand,
             map: None,
             quiz: None,
             hand: None,
-            history: vec![step],
+            history,
             result: result.clone(),
             budget,
             job: None,
@@ -157,6 +189,14 @@ impl Walk {
                             .position(|h| h.index == index)
                             .map(hands::Picker::at);
                     }
+                    if std::mem::take(&mut self.lesson)
+                        && let Reading::Act(a) = &value
+                    {
+                        let step = self.history.last().unwrap();
+                        let node = self.result.profile.game().tree().node(step.id).unwrap();
+                        self.edit = Some(lock::Form::lesson(node, step, a));
+                        ui.ctx().request_discard("Show the suggested fold rate");
+                    }
                     self.read = Some(value);
                 }
                 Err(e) => self.error = Some(e),
@@ -175,9 +215,11 @@ impl Walk {
                 };
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
                 ui.ctx().request_discard("Return from lock editor");
-                if let lock::Exit::Review(rule) = done {
-                    return Some(Finish::Review(rule));
-                }
+                return match done {
+                    lock::Exit::Cancel => None,
+                    lock::Exit::Review(rule) => Some(Finish::Review(rule)),
+                    lock::Exit::Compare(rule) => Some(Finish::Compare(rule)),
+                };
             }
             return None;
         }

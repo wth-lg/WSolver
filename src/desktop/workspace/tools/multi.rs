@@ -88,6 +88,14 @@ impl Workspace {
             && let Some(w) = &mut self.walk
         {
             match w.show(ui, body, gap) {
+                Some(walk::Finish::Compare(rule)) => {
+                    let mut study = self.draft.clone();
+                    study.locks.push(rule);
+                    self.accept(study);
+                    self.compare = true;
+                    self.solve(ui);
+                    ui.ctx().request_discard("Compare the fold rule");
+                }
                 Some(walk::Finish::Review(rule)) => {
                     let mut draft = self.draft.clone();
                     draft.locks.push(rule);
@@ -122,22 +130,7 @@ impl Workspace {
         if let Some(ed) = &mut self.editor {
             if let Some(done) = ed.show(ui, body, gap) {
                 if let editor::Finish::Use(study) = done {
-                    self.before = self.result.as_ref().and_then(|report| {
-                        impact::Before::capture(
-                            &self.draft,
-                            &study,
-                            &report.solution,
-                            self.walk.as_ref()?,
-                        )
-                    });
-                    self.compare = false;
-                    self.walk = None;
-                    self.result = None;
-                    self.draft = *study;
-                    self.overview = overview::Ranges::new(&self.draft);
-                    self.example = None;
-                    self.challenge = Default::default();
-                    self.error = None;
+                    self.accept(*study);
                 }
                 self.editor = None;
                 let focus = if self.walk.is_some() {
@@ -311,6 +304,29 @@ impl Workspace {
         }
     }
 
+    fn accept(&mut self, study: Study) {
+        self.before = self.result.as_ref().and_then(|report| {
+            impact::Before::capture(&self.draft, &study, &report.solution, self.walk.as_ref()?)
+        });
+        self.compare = false;
+        self.walk = None;
+        self.result = None;
+        self.draft = study;
+        self.overview = overview::Ranges::new(&self.draft);
+        self.example = None;
+        self.challenge = Default::default();
+        self.error = None;
+    }
+
+    fn solve(&mut self, ui: &Ui) {
+        self.error = None;
+        let query = self.before.as_ref().and_then(impact::Before::query);
+        match job::solve(ui.ctx().clone(), self.draft.clone(), query) {
+            Ok(job) => self.job = Some(job),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
     fn controls(&mut self, ui: &Ui, r: Rect) {
         let run = r.with_min_y(r.bottom() - 43.);
         if let Some(job) = &self.job {
@@ -327,20 +343,29 @@ impl Workspace {
                 job.stop();
                 ui.ctx().request_discard("Stop study");
             }
-        } else if self.result.is_some() {
-            if button(ui, run, "Back to setup", None) {
+        } else if let Some(report) = &self.result {
+            let mut back = run;
+            if self.example == Some(3) {
+                let experiment = run.with_min_x(run.center().x + 5.);
+                back.max.x = run.center().x - 5.;
+                if button(ui, experiment, "Try a lock", Some(GOLD)) {
+                    self.walk = Some(walk::Walk::fold_lesson(
+                        ui,
+                        &report.solution,
+                        self.draft.memory_mib,
+                    ));
+                    ui.ctx()
+                        .request_discard("See how a forced fold changes the river");
+                }
+            }
+            if button(ui, back, "Back to setup", None) {
                 self.result = None;
                 self.compare = false;
                 self.challenge = Default::default();
                 ui.ctx().request_discard("Back to setup");
             }
         } else if button(ui, run, "Solve study", Some(MINT)) {
-            self.error = None;
-            let query = self.before.as_ref().and_then(impact::Before::query);
-            match job::solve(ui.ctx().clone(), self.draft.clone(), query) {
-                Ok(job) => self.job = Some(job),
-                Err(e) => self.error = Some(e),
-            }
+            self.solve(ui);
             ui.ctx().request_discard("Start three-way study");
         }
     }
