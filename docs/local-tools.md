@@ -6,6 +6,8 @@ On **Home**, pick a card lesson under **Guided lessons**, then choose
 In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
+- [Compare one hand across methods](#compare-one-hand-across-methods) in Solver lab.
+  [Try a tighter target](#try-a-tighter-target) to see why a single hand can change.
 - In **Ready cash**, [compare saved flops](cash-reports.md),
   [practice facing a bet](#practice-facing-a-bet),
   [compare two river hands](#compare-two-river-hands), [study another flop](#study-another-flop)
@@ -854,7 +856,8 @@ a missed target have no cost estimate and stay out of the average.
 
 The opening frequencies nearly agree. Stock missed the target, so
 treat its result as provisional. The predictors used 144 bytes each
-for learned arrays, up from 96. To inspect a hand, choose **Single solve**,
+for learned arrays, up from 96. Choose **Compare hands** to study each pair.
+For Stock alone, choose **Single solve**,
 set **Method** to **Stock** and choose **Run solver**. With these limits,
 `3s3d` bets 49.98%.
 
@@ -914,6 +917,82 @@ app is running. A new run, a game change, a suit setting change or a
 new limit clears it. If a lab job is running or **Edit lines** is open,
 return to **Solver lab** first. Switching from a single solve closes its
 report. Your separate Study setup stays in place.
+
+### Compare one hand across methods
+
+**Can two methods agree on how often to check, yet disagree about
+which hands to check?** Try this in a fresh window.
+
+1. Press **Command-K**, type `wop` and choose **WOP-CFR long trial**.
+   Choose **Paired river**. Keep **Stock** first, **WOP-CFR** second
+   and **Separate suits**. Choose **Run both**. You can also start in
+   **Tools → Solver lab → Compare methods → Long trial**.
+2. On J♦ 7♠ 5♦ 2♣ 2♠, the first player checks **52.05%** with Stock
+   and **51.92%** with WOP-CFR, averaged over legal deals. For a hand
+   that changes more, choose **Compare hands** or press **H**.
+3. Select K♦ Q♦ or type `Qd Kd`. The first row shows how often this
+   hand checks. Stock checks **99.70%** and WOP-CFR checks **98.29%**.
+   The change is **−1.41 percentage points**, from the first method
+   to the second. Most of that difference moves to **Bet 3**. Changes
+   use the unrounded numbers.
+4. Choose **Show KQs**. All four suited king-queen combinations appear.
+   Use Up and Down to compare them. The right side always shows the
+   selected two cards. **All hands** brings back the full ranking with
+   the same cards selected. **Clear** starts again at the top.
+5. Try `K♦` for one card, `QQ` for a pair or `KQo` for offsuit king-queen.
+   This example has no KQo. J♦ is also unavailable because the board
+   already uses it. A hand also needs a possible opponent.
+   Press **Esc** to close the list.
+
+Hands are ranked by their largest absolute change on any one opening
+action. A positive number means the second method uses it more often.
+Use **Swap → Run both** to reverse the order. In [the nine-method
+table](#compare-all-nine), pick any two rows and press **H** to compare
+the saved runs immediately.
+
+**Why wait 500 rounds?** WOP-CFR trains through all 500 but leaves them
+out of its average. Choose **Inspect chart**, press **1** or **2** for WOP-CFR,
+then choose **First**. At round 501 only one round contributes. At round 1,000 the
+average includes 500. The wall clock counts every round and setup.
+If either method missed the target, treat the comparison as provisional.
+A deadline before the first measurement can leave no strategy to compare.
+
+Try **Copy Study** for an eligible f32 setup. Check the street start,
+ranges and sizes in **Details**. The lab omits locks and rake. If the
+cap is too short, **Set 3,000 rounds** changes only that limit. Choose
+**Run both** separately. Opening the same long trial from Find keeps
+the current results. Changing between regular and long comparisons
+clears them. The single-solve menu and Study keep their nine methods.
+
+### Try a tighter target
+
+A gap measures what the players could gain over the whole game.
+It puts no direct limit on the difference for a particular move.
+You can see the effect in a small example.
+
+1. Open **WOP-CFR long trial** in Find. Keep **Stock** first. Choose
+   **Suited flop → Share suits → Set 3,000 rounds**. Keep the initial
+   **Gap (% pot)** of `0.2` and choose **Run both**.
+2. Choose **Compare hands** and enter `JsTs` or `10♠ J♠`. Read
+   **All-in 10** on Q♠ 9♠ 4♠. Stock shoves **53.00%** of the time
+   and WOP-CFR **0.00%**. Both met the requested target.
+3. Close the sheet. Change **Gap (% pot)** to `0.002` and press Enter.
+   Open the hands again and find `JsTs`. On our Mac the numbers now
+   round to **0.01%** and **0.00%**.
+
+| Target as % of pot | Stock rounds | WOP-CFR rounds | Difference in shove frequency |
+| ---: | ---: | ---: | ---: |
+| 0.2% | 120 | 501 | 52.9973 points |
+| 0.02% | 290 | 501 | 4.7441 points |
+| 0.002% | 1,480 | 570 | 0.0071 points |
+
+These are absolute differences before rounding the two percentages.
+At the first target, Stock stopped at a gap of 0.1919% and WOP-CFR
+at 0.0072%. The same target can allow quite different stopping points.
+A tighter target took longer here. Close frequencies are never
+guaranteed, especially when two actions pay almost the same.
+See [the repeated comparisons](long-cfr.md) for games where waiting
+for WOP-CFR helped and games where it ran out of rounds.
 
 ### Inspect a gap checkpoint
 
@@ -2525,8 +2604,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.46 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.47 elsewhere and use the original app to
+resume 0.47 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.48 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 

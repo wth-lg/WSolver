@@ -1,6 +1,6 @@
 # Compare Compact CFR methods
 
-For one run of each method in the app, press **Command-K**, type `CFR`
+For one run of each regular method in the app, press **Command-K**, type `CFR`
 and open [Compare CFR methods](local-tools.md#compare-all-nine).
 Choose **Run all 9**. Use the commands below for repeated runs or
 a JSON report. For WOP-CFR, [compare a delayed average](#compare-a-delayed-average).
@@ -21,7 +21,9 @@ With the app in Applications, use
 
 ## Compare a delayed average
 
-Use `--long` to include **WOP-CFR** alongside the nine methods in the app.
+On Mac, [try WOP-CFR against Stock](local-tools.md#compare-one-hand-across-methods)
+and inspect any opening hand. In Terminal, use `--long` to include
+**WOP-CFR** alongside all nine regular methods.
 Try the [river example](../examples/river.json) first. It asks how often
 queens should call when the bettor can have three kings or a pair of threes.
 
