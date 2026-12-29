@@ -442,7 +442,12 @@ impl Panel {
                     }
                     training::Choice::Compare => {
                         let prizes = spot.tournament.is_some() && !self.view.chips;
-                        self.methods = Some(Box::new(methods::Sheet::new(ui.ctx(), spot, prizes)));
+                        let hand = self
+                            .solved
+                            .as_deref()
+                            .and_then(|(_, result)| methods::Decision::capture(&self.view, result));
+                        self.methods =
+                            Some(Box::new(methods::Sheet::new(ui.ctx(), spot, prizes, hand)));
                     }
                 }
                 ui.ctx().request_discard("Close Omaha re-solve");
