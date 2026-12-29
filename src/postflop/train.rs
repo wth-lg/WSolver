@@ -45,7 +45,7 @@ use std::{
 };
 use walk::Pass;
 pub use wide::WideStockPlan;
-use wop::Rule;
+pub use wop::Trial;
 
 #[cfg(test)]
 use update::Schedule;
@@ -216,7 +216,7 @@ impl Preflight {
     }
 }
 
-fn with_prediction(base: usize, cells: usize, method: impl Into<Rule>) -> usize {
+fn with_prediction(base: usize, cells: usize, method: impl Into<Trial>) -> usize {
     if method.into().predicts() {
         base.saturating_add(cells * size_of::<f32>())
     } else {
@@ -547,10 +547,10 @@ impl Trainer {
     /// A predictive run adds one f32 per stored hand-action cell to the
     /// standard estimate. Same exclusions as [Self::estimated_bytes].
     pub fn estimated_bytes_for(&self, method: impl Into<Method>, reports: bool) -> usize {
-        self.estimate_rule(Rule::Regular(method.into()), reports)
+        self.estimate_rule(Trial::Regular(method.into()), reports)
     }
 
-    fn estimate_rule(&self, method: Rule, reports: bool) -> usize {
+    fn estimate_rule(&self, method: Trial, reports: bool) -> usize {
         let base = if reports {
             self.estimated_bytes_with_reports()
         } else {
@@ -561,7 +561,7 @@ impl Trainer {
 
     fn prepare_run(
         &mut self,
-        method: impl Into<Rule>,
+        method: impl Into<Trial>,
         reports: bool,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
@@ -666,7 +666,7 @@ impl Trainer {
 
     fn run_inner(
         mut self,
-        method: impl Into<Rule> + Copy,
+        method: impl Into<Trial> + Copy,
         cancel: &AtomicBool,
         mut notify: impl FnMut(RakedProgress),
         reports: Option<Output<'_>>,
@@ -703,7 +703,7 @@ impl Trainer {
 
     fn train(
         &mut self,
-        run: Run<impl Into<Rule> + Copy>,
+        run: Run<impl Into<Trial> + Copy>,
         last: Option<RakedProgress>,
         cancel: &AtomicBool,
         notify: impl FnMut(RakedProgress) -> ControlFlow<()>,
@@ -766,7 +766,7 @@ impl Trainer {
     // measurement. A timed-out partial pass never replaces the last one.
     fn drive<P: Copy>(
         &mut self,
-        (method, cap): (impl Into<Rule>, u32),
+        (method, cap): (impl Into<Trial>, u32),
         mut last: Option<(u32, P)>,
         cancel: &AtomicBool,
         mut reports: Option<Output<'_>>,
@@ -826,7 +826,7 @@ impl Trainer {
     fn round(
         &mut self,
         iterations: u32,
-        method: Rule,
+        method: Trial,
         cap: u32,
         cancel: &AtomicBool,
         reports: Option<&mut Output<'_>>,

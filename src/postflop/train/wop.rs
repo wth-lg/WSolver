@@ -1,28 +1,55 @@
 use super::{Method, Outcome, Pass, Progress, Trainer, update::wop};
 use std::sync::atomic::AtomicBool;
 
-// Only regular methods can enter a checkpoint or a payout solve.
-#[derive(Clone, Copy)]
-pub(super) enum Rule {
+/// A one-shot method comparison without reports. Checkpoints and prize
+/// models accept only the regular [Method] choices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trial {
     Regular(Method),
+    /// [WOP-CFR](crate::postflop::update::wop) with a delayed average.
     Wop,
 }
 
-impl From<Method> for Rule {
+impl From<Method> for Trial {
     fn from(method: Method) -> Self {
         Self::Regular(method)
     }
 }
 
-impl Rule {
-    pub(super) fn predicts(self) -> bool {
+impl Trial {
+    /// Whether the run requires a third f32 array for predicted scores.
+    pub fn predicts(self) -> bool {
         !matches!(self, Self::Regular(Method::Standard(_)))
     }
 
-    pub(super) fn first_average(self) -> u32 {
+    /// The first round included in a measured strategy.
+    pub fn first_average(self) -> u32 {
         match self {
             Self::Regular(_) => 1,
             Self::Wop => wop::FIRST_AVERAGE,
+        }
+    }
+
+    /// Number of played policies in the average after completing this many rounds.
+    pub fn averaged_rounds(self, completed: u32) -> u32 {
+        completed.saturating_sub(self.first_average() - 1)
+    }
+
+    /// Logical peak bytes on the selected trainer. See [Trainer::estimated_bytes].
+    pub fn estimated_bytes(self, trainer: &Trainer) -> usize {
+        trainer.estimate_rule(self, false)
+    }
+
+    /// Run one fresh, unraked comparison. See [Trainer::run] and [Trainer::run_wop].
+    pub fn run(
+        self,
+        trainer: Trainer,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<Outcome, String> {
+        match self {
+            Self::Regular(method) => trainer.run(method, cancel, notify),
+            Self::Wop => trainer.run_wop(cancel, notify),
         }
     }
 
@@ -38,7 +65,7 @@ impl Rule {
 impl Trainer {
     /// Estimate for [Self::run_wop], including one extra f32 per stored cell.
     pub fn estimated_bytes_for_wop(&self) -> usize {
-        self.estimate_rule(Rule::Wop, false)
+        Trial::Wop.estimated_bytes(self)
     }
 
     /// Experimental, one-shot [WOP-CFR](crate::postflop::update::wop).
@@ -58,8 +85,8 @@ impl Trainer {
                 wop::FIRST_AVERAGE
             ));
         }
-        self.prepare_run(Rule::Wop, false, cancel)?;
-        self.run_inner(Rule::Wop, cancel, |p| notify(Progress::unraked(p)), None)
+        self.prepare_run(Trial::Wop, false, cancel)?;
+        self.run_inner(Trial::Wop, cancel, |p| notify(Progress::unraked(p)), None)
             .map(Outcome::unraked)
     }
 }

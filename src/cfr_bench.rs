@@ -8,7 +8,7 @@ use std::time::Instant;
 use wsolver::{
     Spot, Stop, from_json,
     postflop::{
-        Trainer,
+        Trainer, Trial,
         sharing::Mode,
         update::{
             Method,
@@ -37,21 +37,6 @@ pub(super) fn keys() -> String {
         .map(|&(_, _, key)| key)
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-#[derive(Clone, Copy)]
-enum Candidate {
-    Regular(Method),
-    Wop,
-}
-
-impl Candidate {
-    fn delay(self) -> u32 {
-        match self {
-            Self::Regular(_) => 0,
-            Self::Wop => FIRST_AVERAGE - 1,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -95,7 +80,7 @@ enum Series {
 fn measure(
     series: &mut Series,
     spot: &Spot,
-    method: Candidate,
+    method: Trial,
     position: Option<usize>,
     long: bool,
     start: Instant,
@@ -113,13 +98,8 @@ fn measure(
         Trainer::new(spot, &cancel)?
     };
     let actual_suit_sharing = trainer.storage_mode() == Mode::Suits;
-    let prediction_bytes = if matches!(method, Candidate::Regular(Method::Standard(_))) {
-        None
-    } else {
-        let required_bytes = match method {
-            Candidate::Regular(m) => trainer.estimated_bytes_for(m, false),
-            Candidate::Wop => trainer.estimated_bytes_for_wop(),
-        };
+    let prediction_bytes = if method.predicts() {
+        let required_bytes = method.estimated_bytes(&trainer);
         let prediction_bytes = required_bytes - trainer.estimated_bytes();
         if required_bytes > allowed_bytes {
             *series = Series::OverBudget {
@@ -130,12 +110,11 @@ fn measure(
             return Ok(());
         }
         Some(prediction_bytes)
+    } else {
+        None
     };
     let payload_bytes = trainer.payload_bytes() + prediction_bytes.unwrap_or(0);
-    let result = match method {
-        Candidate::Regular(m) => trainer.run(m, &cancel, |_| {}),
-        Candidate::Wop => trainer.run_wop(&cancel, |_| {}),
-    }?;
+    let result = method.run(trainer, &cancel, |_| {})?;
     let wall_seconds = start.elapsed().as_secs_f64();
     let Some(position) = position else {
         return Ok(());
@@ -147,7 +126,7 @@ fn measure(
         measured: Some(Measurement {
             iterations: result.progress.iterations,
             window: long.then(|| Window {
-                averaged_rounds: result.progress.iterations - method.delay(),
+                averaged_rounds: method.averaged_rounds(result.progress.iterations),
                 measured_seconds: result.progress.seconds,
             }),
             gap_pct: result.progress.exploitability_pct,
@@ -215,10 +194,10 @@ pub fn compare(path: &str, args: &[String]) -> Result<String, String> {
     };
     let mut methods: Vec<_> = METHODS[..count]
         .iter()
-        .map(|&(m, name, _)| (Candidate::Regular(m), name))
+        .map(|&(m, name, _)| (Trial::Regular(m), name))
         .collect();
     if long {
-        methods.push((Candidate::Wop, "WOP-CFR"));
+        methods.push((Trial::Wop, "WOP-CFR"));
     }
     let repeats = match args {
         [] => 1,
