@@ -39,6 +39,12 @@ impl Default for Draft {
 }
 
 impl Draft {
+    pub fn paired() -> Self {
+        let spot =
+            wsolver::from_json(include_bytes!("../../../../../examples/long-river.json")).unwrap();
+        Self::new("Paired river", spot).unwrap()
+    }
+
     pub fn flop() -> Self {
         let spot = wsolver::from_json(include_bytes!("../../../../../examples/flop.json")).unwrap();
         Self::new("Flop shove", spot).unwrap()

@@ -245,7 +245,7 @@ impl Editor {
             );
             let edit = game
                 .draft
-                .settings(&mut form, r, &mut game.methods, &mut game.share, false);
+                .settings(&mut form, r, &mut game.methods, &mut game.share, None);
             if edit.limits || edit.method {
                 self.clear();
                 if edit.oversized {
