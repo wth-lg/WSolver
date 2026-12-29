@@ -102,14 +102,15 @@ impl Comparison {
         let seat = if report.player == 1 {
             "Button"
         } else {
-            "Big blind"
+            self.first()
         };
         let bet = self.pot / 2.;
+        let blind = self.first();
         let line = match self.active {
-            0 => format!("Big blind bets {bet} bb. Button to act."),
-            1 => "Big blind acts first on the flop.".into(),
-            2 => "Big blind checks. Button to act.".into(),
-            _ => format!("Big blind checks. Button bets {bet} bb."),
+            0 => format!("{blind} bets {bet} bb. Button to act."),
+            1 => format!("{blind} acts first on the flop."),
+            2 => format!("{blind} checks. Button to act."),
+            _ => format!("{blind} checks. Button bets {bet} bb."),
         };
         let info = format!(
             "Pot started at {} bb   ·   No raises   ·   No rake",
@@ -159,7 +160,7 @@ impl Comparison {
         heading(ui, at(470., 102.), title, 19., TEXT);
         let mut explain = title.to_owned();
         for (y, k, v) in [
-            (153., "Flop chance after preflop", row.flop.probability),
+            (153., "Chance with these ranges", row.flop.probability),
             (194., "Reach on this flop", reach),
             (235., "Chance of both", joint),
             (276., "Total across measured flops", report.reached_mass),
@@ -188,8 +189,13 @@ impl Comparison {
         readout(ui, right_box, "weight math", || {
             format!("{explain}. Weight {share}. {why}")
         });
+        let assumption = if self.family.is_some() {
+            "Assumed ranges. No inference from folded cards."
+        } else {
+            "The preflop chart assumes a checkdown."
+        };
         let quality = format!(
-            "{} rounds  ·  Gap {:.4}% of the pot  ·  The preflop chart assumes a checkdown.",
+            "{} rounds  ·  Gap {:.4}% of the pot  ·  {assumption}",
             m.iterations, m.gap_pct
         );
         label(ui, at(0., 471.), &quality, 16., MUTED);

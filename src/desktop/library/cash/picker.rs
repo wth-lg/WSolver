@@ -362,15 +362,20 @@ impl Book {
                 let base = selected / SIZE * SIZE;
                 let boards = std::array::from_fn(|i| base + ROWS[i].0);
                 if matches!(task, Task::Report) {
+                    if let Some(i) = deep_row {
+                        return report::load_deep(i, &flag).map(Loaded::Report);
+                    }
                     return report::load(heads_up()?, boards, base == 0, &flag).map(Loaded::Report);
                 }
                 let seed = RandomState::new().hash_one(());
                 practice::deal(heads_up()?, boards, seed, &flag).map(Loaded::Play)
             }
-            Task::Inspect(i) => heads_up()?
-                .open(i)
-                .map(|pair| Loaded::Open(Box::new(pair)))
-                .map_err(String::from),
+            Task::Inspect(i) => match deep_row {
+                Some(_) => deep::Index::get()?.open(i),
+                None => heads_up()?.open(i),
+            }
+            .map(|pair| Loaded::Open(Box::new(pair)))
+            .map_err(String::from),
             Task::Open => match deep_row {
                 Some(row) => deep::Index::get()?.open(row),
                 None => heads_up()?.open(selected),
@@ -484,6 +489,18 @@ impl Book {
         false
     }
 
+    fn compare_flops(&mut self, ui: &mut Ui, r: Rect, focus: Option<&str>) -> bool {
+        let compare = button_response(ui, r, report::ENTRY, Some(MINT));
+        compare.widget_info(|| WidgetInfo::labeled(Role::Button, true, report::ENTRY));
+        if focus == Some(report::ENTRY) {
+            compare.request_focus();
+        } else if compare.clicked() && !practice::repeating(ui) {
+            self.start(ui, Task::Report);
+            return true;
+        }
+        false
+    }
+
     fn content(
         &mut self,
         ui: &mut Ui,
@@ -503,6 +520,12 @@ impl Book {
                 return Ok(());
             }
             deep_details(ui, r, detail, &index.items[self.deep_row]);
+            if !(live || busy || loading) {
+                let focus = self.focus_practice.take();
+                if self.compare_flops(ui, area(0., 486., 175., 42.), focus) {
+                    return Ok(());
+                }
+            }
             None
         } else {
             let index = heads_up()?;
@@ -519,13 +542,7 @@ impl Book {
             let start = button_response(ui, area(0., 486., 208., 42.), PRACTICE, Some(GOLD));
             start.widget_info(|| WidgetInfo::labeled(Role::Button, true, PRACTICE));
             let focus = self.focus_practice.take();
-            let compare =
-                button_response(ui, area(222., 486., 166., 42.), report::ENTRY, Some(MINT));
-            compare.widget_info(|| WidgetInfo::labeled(Role::Button, true, report::ENTRY));
-            if focus == Some(report::ENTRY) {
-                compare.request_focus();
-            } else if compare.clicked() && !practice::repeating(ui) {
-                self.start(ui, Task::Report);
+            if self.compare_flops(ui, area(222., 486., 166., 42.), focus) {
                 return Ok(());
             }
             if item.id == river::ITEM {
@@ -708,12 +725,13 @@ fn deep_details(ui: &Ui, r: Rect, detail: Rect, item: &Item<deep::Line>) {
         )
     });
 
-    let next = "Open in Study loads the saved result. Choose Practice this decision to try a hand with prices hidden.";
-    heading(ui, r.min + vec2(0., 508.), "Try a hand", 16., MINT);
-    label(ui, r.min + vec2(130., 508.), next, 15., TEXT);
+    let next = "Compare three saved flops, or open this one in Study to practice a hand.";
+    label(ui, r.min + vec2(200., 508.), next, 15., TEXT);
     readout(
         ui,
-        r.with_min_y(r.top() + 480.).with_max_y(r.top() + 535.),
+        r.with_min_x(r.left() + 190.)
+            .with_min_y(r.top() + 480.)
+            .with_max_y(r.top() + 535.),
         "cash next",
         || next.into(),
     );

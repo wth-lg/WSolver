@@ -3,7 +3,7 @@ mod board;
 mod filter;
 mod order;
 mod view;
-use super::{INVALID, Index};
+use super::{Family, INVALID, Index, Setup, Study, deep};
 use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) use view::show;
 use wsolver::{
@@ -20,6 +20,7 @@ pub(super) struct Comparison {
     boards: Vec<board::Board>,
     detail: Option<board::Board>,
     return_to: Option<usize>,
+    family: Option<Family>,
     pot: f32,
     paths: [usize; 4],
     active: usize,
@@ -33,21 +34,53 @@ pub(super) fn load(
     cancel: &AtomicBool,
 ) -> Result<Box<Comparison>, String> {
     let line = cash::LINES[usize::from(raised)];
-    let mut data = Saved::new(line, 8, cancel)?;
+    let data = Saved::new(line, 8, cancel)?;
     let pot = if raised { 5. } else { 2. };
+    let node = data.chart().ok_or(INVALID)?.node;
+    for i in rows {
+        let item = index.items.get(i).ok_or(INVALID)?;
+        if item.source.parent != "hu20" || item.source.node != Some(node) || item.pot != pot {
+            return Err(INVALID.into());
+        }
+    }
+    build(data, pot, None, rows, |i| index.open(i), cancel)
+}
+
+pub(super) fn load_deep(selected: usize, cancel: &AtomicBool) -> Result<Box<Comparison>, String> {
+    let index = deep::Index::get()?;
+    let item = index.items.get(selected).ok_or(INVALID)?;
+    let family = match item.source.postflop_seats[0].as_str() {
+        "BB" => Family::BigBlind,
+        "SB" => Family::SmallBlind,
+        _ => return Err(INVALID.into()),
+    };
+    let [oop, ip] = family.ranges()?;
+    let data = Saved::with_ranges([&oop, &ip], item.pot, item.stack, 8, cancel)?;
+    build(
+        data,
+        item.pot,
+        Some(family),
+        family.rows(),
+        |i| index.open(i),
+        cancel,
+    )
+}
+
+fn build(
+    mut data: Saved,
+    pot: f32,
+    family: Option<Family>,
+    rows: impl IntoIterator<Item = usize>,
+    open: impl Fn(usize) -> Result<(Setup, Study), &'static str>,
+    cancel: &AtomicBool,
+) -> Result<Box<Comparison>, String> {
     let mut boards = vec![];
     for i in rows {
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        let item = index.items.get(i).ok_or(INVALID)?;
-        if item.source.parent != "hu20"
-            || item.source.node != Some(data.chart().ok_or(INVALID)?.node)
-            || item.pot != pot
-        {
-            return Err(INVALID.into());
-        }
-        let (_, study) = index.open(i)?;
+        let (_, study) = open(i)?;
+
         data.add(&study.solved, cancel).map_err(|_| INVALID)?;
         boards.push(board::Board {
             row: i,
@@ -83,6 +116,7 @@ pub(super) fn load(
         boards,
         detail: None,
         return_to: None,
+        family,
         pot,
         paths,
         active: 0,
@@ -91,6 +125,13 @@ pub(super) fn load(
 }
 
 impl Comparison {
+    fn first(&self) -> &'static str {
+        if matches!(self.family, Some(Family::SmallBlind)) {
+            "Small blind"
+        } else {
+            "Big blind"
+        }
+    }
     pub(super) fn inspecting(&self) -> bool {
         self.detail.is_some()
     }

@@ -24,6 +24,14 @@ pub(in crate::desktop) enum Family {
 }
 
 impl Family {
+    pub(super) fn rows(self) -> std::ops::Range<usize> {
+        let start = match self {
+            Self::BigBlind => 0,
+            Self::SmallBlind => BOARDS.len(),
+        };
+        start..start + BOARDS.len()
+    }
+
     // Recover the original class weights from the physical setups. No pair
     // can hit all three disjoint boards. Recheck every surviving combination
     // on each board before offering the shorter, editable notation.
@@ -32,11 +40,7 @@ impl Family {
         let mut seen = Vec::new();
         let mut samples = Vec::new();
         Index::get()?;
-        let start = match self {
-            Self::BigBlind => 0,
-            Self::SmallBlind => BOARDS.len(),
-        };
-        for file in &FILES[start..start + BOARDS.len()] {
+        for file in &FILES[self.rows()] {
             let s: Setup = serde_json::from_slice(file.setup)
                 .map_err(|_| "The reference setup is unavailable.")?;
             let board = parse_board(&s.board)?;

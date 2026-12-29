@@ -162,7 +162,11 @@ impl Comparison {
         let at = |x, y| p + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
         heading(ui, at(0., 19.), FILTER, 26., TEXT);
-        let tip = "Combine filters to narrow the comparison.";
+        let tip = if self.family.is_some() {
+            "100 bb   ·   Assumed ranges"
+        } else {
+            "Combine filters to narrow the comparison."
+        };
         label(ui, at(173., 20.), tip, 16., MUTED);
         readout(ui, area(0., 0., 555., 42.), "filter tip", || {
             format!("{FILTER}. {tip}")
