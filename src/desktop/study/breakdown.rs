@@ -24,7 +24,7 @@ pub(super) fn action_total(node: &Decision, column: usize) -> f64 {
         .sum()
 }
 
-fn mix_ev(hand: &Hand) -> f64 {
+pub(super) fn mix_ev(hand: &Hand) -> f64 {
     hand.frequency
         .iter()
         .zip(&hand.ev)
