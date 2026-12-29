@@ -1,0 +1,232 @@
+use super::{
+    Game, Profile, check,
+    sweep::{Play, Sweep},
+};
+use crate::postflop::update::{Method, Prediction, Regret};
+use std::sync::atomic::AtomicBool;
+
+/// Cost of one fixed-length simultaneous run, including the compiled game.
+/// Excludes Rust runtime and allocator overhead.
+#[derive(Clone, Copy, Debug)]
+pub struct TrainCost {
+    pub learned_bytes: usize,
+    pub bytes: usize,
+    pub visits: u64,
+}
+
+impl Game {
+    pub fn training_cost(&self, method: Method, rounds: u32) -> Result<TrainCost, String> {
+        if !(1..=100_000).contains(&rounds) {
+            return Err("use 1–100000 training rounds".into());
+        }
+        if self.stats().visits > 500_000_000 {
+            return Err("one sweep exceeds 500 million terminal deal visits".into());
+        }
+        let count = if matches!(method, Method::Predictive(_)) {
+            3
+        } else {
+            2
+        };
+        let learned_bytes = self.stats().cells * count * size_of::<f64>();
+        let bytes = self.retained_bytes
+            + learned_bytes
+            + size_of::<State>()
+            + Sweep::new(self, &AtomicBool::new(false)).workspace_bytes();
+        Ok(TrainCost {
+            learned_bytes,
+            bytes,
+            visits: self.stats().visits * u64::from(rounds),
+        })
+    }
+
+    /// Simultaneous, full-width CFR. In each pass the three players face
+    /// each other's pre-update policies. Return their own-reach weighted
+    /// averages. Use [Profile::evaluate] to measure unilateral gains.
+    pub fn train(
+        self,
+        method: Method,
+        rounds: u32,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Profile, String> {
+        check(cancel)?;
+        let cost = self.training_cost(method, rounds)?;
+        cost.check(memory_mib)?;
+        let mut state = State::new(self.stats().cells, method);
+        let sweep = Sweep::new(&self, cancel);
+        let mut work = sweep.workspace();
+        for round in 1..=rounds {
+            check(cancel)?;
+            sweep.run(state.pass(method, round, rounds)?, &mut work)?;
+        }
+        normalize(&self, 0, &mut state.sum, cancel)?;
+        check(cancel)?;
+        Ok(Profile {
+            game: self,
+            policy: state.sum,
+        })
+    }
+}
+
+impl TrainCost {
+    fn check(self, memory_mib: usize) -> Result<(), String> {
+        if !(1..=4096).contains(&memory_mib) || self.bytes > memory_mib << 20 {
+            return Err(format!(
+                "training needs {} MiB. Use 1–4096 MiB or a smaller tree.",
+                self.bytes.div_ceil(1 << 20)
+            ));
+        }
+        Ok(())
+    }
+}
+
+struct State {
+    regret: Vec<f64>,
+    sum: Vec<f64>,
+    prediction: Vec<f64>,
+}
+
+impl State {
+    fn new(cells: usize, method: Method) -> Self {
+        let extra = if matches!(method, Method::Predictive(_)) {
+            cells
+        } else {
+            0
+        };
+        Self {
+            regret: vec![0.; cells],
+            sum: vec![0.; cells],
+            prediction: vec![0.; extra],
+        }
+    }
+
+    fn pass(&mut self, method: Method, round: u32, horizon: u32) -> Result<Pass<'_>, String> {
+        let weights = match method {
+            Method::Standard(rule) => {
+                let (regret, average) = rule.coefficients(round, horizon)?;
+                Weights::Standard(regret, average)
+            }
+            Method::Predictive(rule) => Weights::Predictive(rule.weights(round)),
+        };
+        Ok(Pass {
+            regret: &mut self.regret,
+            sum: &mut self.sum,
+            prediction: &mut self.prediction,
+            weights,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Weights {
+    Standard(Regret<f64>, f64),
+    Predictive(Prediction<f64>),
+}
+
+struct Pass<'a> {
+    regret: &'a mut [f64],
+    sum: &'a mut [f64],
+    prediction: &'a mut [f64],
+    weights: Weights,
+}
+
+impl Play for Pass<'_> {
+    const LEARN: bool = true;
+    fn split(self, n: usize) -> (Self, Self) {
+        let (r0, r1) = self.regret.split_at_mut(n);
+        let (s0, s1) = self.sum.split_at_mut(n);
+        let (p0, p1) = self.prediction.split_at_mut(self.prediction.len().min(n));
+        let weights = self.weights;
+        (
+            Self {
+                regret: r0,
+                sum: s0,
+                prediction: p0,
+                weights,
+            },
+            Self {
+                regret: r1,
+                sum: s1,
+                prediction: p1,
+                weights,
+            },
+        )
+    }
+
+    fn policy(&self, hands: usize, out: &mut [f64]) {
+        let scores = if self.prediction.is_empty() {
+            &self.regret
+        } else {
+            &self.prediction
+        };
+        out.copy_from_slice(scores);
+        probabilities(out, hands);
+    }
+
+    fn update(self, own: &[f64], policy: &[f64], actions: &[f64], node: &[f64]) {
+        let n = own.len();
+        for col in (0..policy.len()).step_by(n) {
+            for j in 0..n {
+                let i = col + j;
+                let delta = actions[i] - node[j];
+                let r = self.regret[i];
+                let average = match self.weights {
+                    Weights::Standard(rule, avg) => {
+                        self.regret[i] = match rule {
+                            Regret::Clipped(keep) => (keep * r + delta).max(0.),
+                            Regret::Signed { positive, negative } => {
+                                let keep = if r > 0. { positive } else { negative };
+                                keep * r + delta
+                            }
+                        };
+                        avg
+                    }
+                    Weights::Predictive(w) => {
+                        self.regret[i] = (w.observed * r + delta).max(0.);
+                        self.prediction[i] = (w.next * self.regret[i] + w.lambda * delta).max(0.);
+                        w.average
+                    }
+                };
+                self.sum[i] = average * self.sum[i] + own[j] * policy[i];
+            }
+        }
+    }
+}
+
+fn probabilities(data: &mut [f64], hands: usize) {
+    let width = data.len() / hands;
+    for h in 0..hands {
+        let mut total = 0.;
+        for a in 0..width {
+            total += data[a * hands + h].max(0.);
+        }
+        for a in 0..width {
+            let v = &mut data[a * hands + h];
+            *v = if total > 0. {
+                v.max(0.) / total
+            } else {
+                1. / width as f64
+            };
+        }
+    }
+}
+
+// Reuse the sum buffer. An unplayed row falls back to uniform.
+fn normalize(game: &Game, i: usize, data: &mut [f64], cancel: &AtomicBool) -> Result<(), String> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    let b = game.map.blocks[i];
+    for block in data.chunks_exact_mut(b.span) {
+        check(cancel)?;
+        if b.width > 1 {
+            probabilities(&mut block[..b.local], b.local / b.width);
+        }
+        for child in b.first..b.first + b.width {
+            let next = game.map.blocks[child];
+            let end = next.offset + next.span * next.copies;
+            normalize(game, child, &mut block[next.offset..end], cancel)?;
+        }
+    }
+    Ok(())
+}

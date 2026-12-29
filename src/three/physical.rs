@@ -9,9 +9,11 @@ mod profile;
 mod sweep;
 pub use profile::{Decision, Hand, Info, Profile};
 mod terminal;
+mod train;
 pub use game::{Game, GameCost};
 pub use layout::{Columns, Layout, Stats};
 pub use orders::{Orders, RankCost};
+pub use train::TrainCost;
 
 use super::{Card, Combo, check, parse_board, parse_range};
 use std::sync::atomic::AtomicBool;
