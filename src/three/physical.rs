@@ -17,7 +17,7 @@ pub use profile::{Decision, Hand, Info, Profile};
 pub use sweep::prices::{Analysis, Prices};
 mod terminal;
 mod train;
-pub use game::{Game, GameCost};
+pub use game::{Dense, Game, GameCost, Storage};
 pub use layout::{Columns, Layout, Stats};
 pub use orders::{Orders, RankCost};
 pub use train::{

@@ -1,6 +1,7 @@
 use super::{
     Game, Method, Play, Profile, State, Sweep, TrainCost, check, normalize, probabilities,
 };
+use crate::three::physical::Storage;
 use crate::three::{
     Values,
     physical::{GameCost, Layout, Stats},
@@ -42,8 +43,8 @@ pub enum Stop {
     Time,
 }
 
-pub struct Solution {
-    pub profile: Profile,
+pub struct Solution<T = crate::three::physical::Dense> {
+    pub profile: Profile<T>,
     /// Measurement for the returned average. Earlier wins on a tie.
     pub kept: Measurement,
     /// Final measurement, which can be worse in three-player games.
@@ -133,7 +134,7 @@ impl Layout {
     }
 }
 
-impl Game {
+impl<T: Storage> Game<T> {
     /// Includes a saved average. Visits bound the training and response
     /// passes, including one extra check for a time limit.
     pub fn solve_cost(&self, o: Options) -> Result<TrainCost, String> {
@@ -149,7 +150,7 @@ impl Game {
         o: Options,
         cancel: &AtomicBool,
         mut report: impl FnMut(Measurement) + Send,
-    ) -> Result<Solution, String> {
+    ) -> Result<Solution<T>, String> {
         check(cancel)?;
         let cost = self.solve_cost(o)?;
         cost.check(o.memory_mib)?;

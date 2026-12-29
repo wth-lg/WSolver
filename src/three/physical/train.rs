@@ -1,3 +1,4 @@
+use crate::three::physical::Storage;
 pub(super) mod progress;
 
 use super::{
@@ -19,7 +20,7 @@ pub struct TrainCost {
     pub visits: u64,
 }
 
-impl Game {
+impl<T: Storage> Game<T> {
     pub fn training_cost(&self, method: Method, rounds: u32) -> Result<TrainCost, String> {
         self.training_cost_with_workers(method, rounds, 1)
     }
@@ -49,7 +50,7 @@ impl Game {
         rounds: u32,
         memory_mib: usize,
         cancel: &AtomicBool,
-    ) -> Result<Profile, String> {
+    ) -> Result<Profile<T>, String> {
         self.train_with_workers(method, rounds, 1, memory_mib, cancel)
     }
 
@@ -62,7 +63,7 @@ impl Game {
         workers: usize,
         memory_mib: usize,
         cancel: &AtomicBool,
-    ) -> Result<Profile, String> {
+    ) -> Result<Profile<T>, String> {
         check(cancel)?;
         let cost = self.training_cost_with_workers(method, rounds, workers)?;
         cost.check(memory_mib)?;
@@ -259,7 +260,12 @@ fn probabilities(data: &mut [f64], hands: usize) {
 }
 
 // Reuse the sum buffer. An unplayed row falls back to uniform.
-fn normalize(game: &Game, i: usize, data: &mut [f64], cancel: &AtomicBool) -> Result<(), String> {
+fn normalize<T: Storage>(
+    game: &Game<T>,
+    i: usize,
+    data: &mut [f64],
+    cancel: &AtomicBool,
+) -> Result<(), String> {
     if data.is_empty() {
         return Ok(());
     }

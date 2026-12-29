@@ -1,5 +1,6 @@
 use super::{Card, Columns, Game, check};
 use crate::table::streets::Node;
+use crate::three::physical::Storage;
 use std::sync::atomic::AtomicBool;
 
 /// One player's observation. The public node determines the full betting
@@ -10,8 +11,8 @@ pub struct Info<'a> {
     pub hand: [Card; 2],
 }
 
-pub struct Profile {
-    pub(super) game: Game,
+pub struct Profile<T = super::Dense> {
+    pub(super) game: Game<T>,
     pub(super) policy: Vec<f64>,
 }
 
@@ -42,7 +43,7 @@ pub struct Hand {
     pub policy: Vec<f64>,
 }
 
-impl Game {
+impl<T: Storage> Game<T> {
     /// Game and one f64 strategy per choice, excluding runtime overhead,
     /// callback-owned storage and any subsequent queries.
     pub fn profile_bytes(&self) -> usize {
@@ -57,7 +58,7 @@ impl Game {
         memory_mib: usize,
         cancel: &AtomicBool,
         mut fill: impl FnMut(Info<'_>, &mut [f64]),
-    ) -> Result<Profile, String> {
+    ) -> Result<Profile<T>, String> {
         check(cancel)?;
         if !(1..=4096).contains(&memory_mib) || self.profile_bytes() > memory_mib << 20 {
             return Err(format!(
@@ -111,8 +112,8 @@ impl Game {
     }
 }
 
-impl Profile {
-    pub fn game(&self) -> &Game {
+impl<T: Storage> Profile<T> {
+    pub fn game(&self) -> &Game<T> {
         &self.game
     }
     pub fn policy(&self) -> &[f64] {
@@ -201,14 +202,24 @@ impl Profile {
     }
 }
 
-pub(super) struct Support {
+pub struct Support {
     pub(super) possible: Vec<bool>,
     pub(super) opposing: Vec<f64>,
     pub(super) board_mass: f64,
 }
 
-impl super::game::Dense {
-    pub(super) fn support(
+pub trait Condition {
+    fn support(
+        &self,
+        seat: usize,
+        board: &[Card],
+        reach: &[Vec<f64>; 3],
+        cancel: &AtomicBool,
+    ) -> Result<Support, String>;
+}
+
+impl Condition for super::game::Dense {
+    fn support(
         &self,
         seat: usize,
         board: &[Card],
