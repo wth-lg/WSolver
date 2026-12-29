@@ -116,7 +116,7 @@ pub(super) fn progress(ui: &Ui, r: Rect, job: &Job<Solution>, rounds: u32) {
     readout(ui, r, "running", || format!("{text}. {info}"));
 }
 
-pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) {
+pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) -> bool {
     let x = r.left();
     let y = r.top();
     let status = match s.stop {
@@ -178,7 +178,16 @@ pub(super) fn result(ui: &Ui, r: Rect, s: &Solution, study: &Study) {
         count(s.workers, "worker")
     );
     label(ui, pos2(x, r.bottom() - 17.), &detail, 14., MUTED);
-    readout(ui, r.with_min_y(r.bottom() - 35.), "timing", || {
-        detail.clone()
-    });
+    readout(
+        ui,
+        rect(x, r.bottom() - 35., r.width() - 164., 35.),
+        "timing",
+        || detail.clone(),
+    );
+    button(
+        ui,
+        rect(r.right() - 157., r.bottom() - 40., 157., 40.),
+        "Explore hand",
+        Some(MINT),
+    )
 }
