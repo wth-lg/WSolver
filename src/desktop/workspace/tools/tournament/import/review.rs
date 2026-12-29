@@ -1,3 +1,5 @@
+mod equities;
+
 use super::*;
 use icm::sheet::List;
 
@@ -14,9 +16,36 @@ struct Preview {
     impact: String,
 }
 
+fn grouped(mut text: String) -> String {
+    let end = text.find('.').unwrap_or(text.len());
+    for i in (1..end).rev().skip(2).step_by(3) {
+        text.insert(i, ',');
+    }
+    text
+}
+
+fn prize(value: f64) -> String {
+    if value == 0. {
+        return "0".into();
+    }
+    if value < 0.01 {
+        return "<0.01".into();
+    }
+    // A manually entered prize can exceed the image and paste limits.
+    if value >= 1e9 {
+        return number(value, 2);
+    }
+    grouped(
+        format!("{value:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string(),
+    )
+}
+
 fn preview(exact: &Exact, list: List) -> Result<Preview, String> {
     let mut seats = exact.seats;
-    let value = list.kind.format(list.total);
+    let value = grouped(list.kind.format(list.total));
     let (stacks, prizes) = match list.kind {
         Kind::Prizes => (exact.stacks.clone(), list.text),
         Kind::Stacks => (list.text, exact.prizes.clone()),
@@ -47,7 +76,7 @@ fn preview(exact: &Exact, list: List) -> Result<Preview, String> {
         format!(
             "{paid} of {count} paid · Seat {} expects {}",
             seats[0] + 1,
-            number(value, 2)
+            prize(value)
         )
     };
     Ok(Preview {
@@ -170,6 +199,9 @@ impl Review {
                 return false;
             }
         };
+        let top = y + 22. + pitch * self.edits.len() as f32;
+        let space = r.with_min_y(top).with_max_y(status.top() - 6.);
+        equities::show(ui, space, exact, &p.next);
         let action = rect(r.right() - 116., r.bottom() - 38., 116., 38.);
         label(ui, status.left_top() + vec2(0., 13.), &p.summary, 15., MINT);
         label(ui, pos2(x, action.center().y), &p.impact, 14., TEXT);
