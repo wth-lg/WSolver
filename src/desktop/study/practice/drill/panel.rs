@@ -18,13 +18,17 @@ pub(super) fn show(
         .backdrop_color(Color32::from_black_alpha(190))
         .show(ui.ctx(), |ui| {
             let size = if drill.is_some() {
-                vec2(620., if on_target(study) { 370. } else { 230. })
+                if on_target(study) {
+                    vec2(890., 544.)
+                } else {
+                    vec2(620., 230.)
+                }
             } else {
                 vec2(552., dialog.presets.height())
             };
             let (_, r) = ui.allocate_space(size);
             let (start, leave) = match drill {
-                Some(set) => (set.results(ui, r, study), "Free play"),
+                Some(set) => (set.results(ui, r, study, &mut dialog.browse), "Free play"),
                 None => {
                     if dialog.presets.overlay(ui, r, &mut dialog.focus) {
                         return false;

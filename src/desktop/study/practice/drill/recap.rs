@@ -1,4 +1,11 @@
 use super::*;
+mod list;
+
+#[derive(Default)]
+pub(super) struct Browse {
+    row: Option<usize>,
+    share: bool,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Pick {
@@ -33,7 +40,7 @@ fn percent(value: f64) -> String {
 }
 
 impl Drill {
-    pub(super) fn results(&self, ui: &Ui, r: Rect, study: &Study) -> bool {
+    pub(super) fn results(&self, ui: &Ui, r: Rect, study: &Study, browse: &mut Browse) -> bool {
         let at = |y| r.min + vec2(0., y);
         heading(ui, at(15.), "Drill complete", 25., TEXT);
         let losses = self.picks.iter().filter_map(|p| p.cost(study));
@@ -101,57 +108,8 @@ impl Drill {
                 "drill cost",
                 || message.clone(),
             );
-            let body = rect(r.left(), r.top() + 178., r.width(), 92.);
-            if let Some((index, pick, cost)) = self
-                .picks
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| Some((i, p, p.cost(study)?)))
-                .filter(|(_, _, cost)| cost.blinds > 0.)
-                .min_by(|a, b| b.2.blinds.total_cmp(&a.2.blinds))
-            {
-                let node = &study.decisions[pick.node];
-                let cards = node.hands[pick.hand].cards;
-                for (i, c) in cards.into_iter().enumerate() {
-                    card(
-                        ui,
-                        rect(body.left() + i as f32 * 53., body.top() + 13., 47., 64.),
-                        c,
-                    );
-                }
-                let x = body.left() + 122.;
-                let action = move_label(&node.actions[pick.action], pick.action).0;
-                let title = format!(
-                    "{}    ·    Question {}    ·    {action}",
-                    if misses > 0 {
-                        "Largest loss in bb"
-                    } else {
-                        "Close to best EV"
-                    },
-                    index + 1
-                );
-                let detail = format!(
-                    "{} bb    ·    {} of the {} bb pot",
-                    bb(cost.blinds),
-                    percent(cost.share),
-                    display_chips(node.pot)
-                );
-                ui.painter().text(
-                    pos2(x, body.top() + 30.),
-                    Align2::LEFT_CENTER,
-                    &title,
-                    fit(ui, &title, 17., body.right() - x),
-                    if misses > 0 { GOLD } else { TEXT },
-                );
-                label(ui, pos2(x, body.top() + 60.), &detail, 16., TEXT);
-                readout(ui, body, "largest drill loss", || {
-                    format!("{title}. {}. {detail}", card_names(&cards))
-                });
-            } else {
-                let s = "Every answer matched the highest EV in this solve.";
-                heading(ui, body.left_center(), s, 17., MINT);
-                readout(ui, body, "all correct", || s.into());
-            }
+            let area = rect(r.left(), r.top() + 171., r.width(), 282.);
+            browse.show(ui, area, study, &self.picks);
         }
         let note = "Only first attempts count here. Session and History include retries.";
         label(ui, at(r.height() - 68.), note, 14., MUTED);
