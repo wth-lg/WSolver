@@ -1,4 +1,4 @@
-use super::{Action, Report, Sampler, Tree};
+use super::{Action, Report, Tree};
 use crate::table::{
     Node,
     deals::streets::{self, Scenario},
@@ -83,7 +83,7 @@ impl Report {
         }
         let ranges: Vec<_> = self.ranges.iter().map(String::as_str).collect();
         // Parse exactly the training combo order, without consuming proposals.
-        let source = Sampler::new(&ranges, self.seed, 0)?;
+        let source = self.sampler_at(0)?;
         self.validate_profile(tree, source.ranges())?;
 
         tree.condition_with(

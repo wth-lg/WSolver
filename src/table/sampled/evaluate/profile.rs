@@ -24,6 +24,7 @@ impl Report {
         }
         (
             self.seed,
+            self.dealing,
             &self.ranges,
             &self.proposals,
             self.batch_size,
