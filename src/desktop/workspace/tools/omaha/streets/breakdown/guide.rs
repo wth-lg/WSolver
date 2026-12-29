@@ -16,6 +16,17 @@ fn visits(p: f64) -> String {
 }
 
 impl Mix {
+    pub(super) fn group_title(&self, title: &str) -> String {
+        let kept = self.filters.description();
+        if kept.is_empty() {
+            title.to_string()
+        } else if self.chosen.is_none() {
+            kept
+        } else {
+            format!("{kept}  +  {title}")
+        }
+    }
+
     pub(super) fn read_mix(&self, ui: &Ui, left: Rect, right_panel: Rect, m: &Measurement) {
         let groups = self.groups();
         let (_, title, g) = groups
@@ -31,14 +42,7 @@ impl Mix {
         let whole = visits(g.share);
         let together = visits(joint);
         let action = visits(overall);
-        let kept = self.filters.description();
-        let group = if kept.is_empty() {
-            title.to_string()
-        } else if self.chosen.is_none() {
-            kept
-        } else {
-            format!("{kept}  +  {title}")
-        };
+        let group = self.group_title(title);
         let name = format!("{group}   ·   {}", a.name);
         let intro =
             "Imagine reaching this decision 1,000 times. Counts are averages, rounded here.";

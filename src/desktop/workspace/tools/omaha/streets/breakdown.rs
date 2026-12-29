@@ -6,6 +6,13 @@ mod next;
 mod picker;
 use groups::{Kind, Tab};
 mod table;
+mod values;
+
+#[derive(Clone, Copy)]
+enum Sheet {
+    Guide,
+    Values,
+}
 
 use super::{
     super::report::pct,
@@ -73,7 +80,7 @@ pub(super) struct Mix {
     undo: Vec<filters::Selection>,
     picker: Option<Vec<Card>>,
     next: Option<next::Next>,
-    guide: bool,
+    sheet: Option<Sheet>,
     hand: Option<usize>,
     practice: Option<Box<Practice>>,
 }
@@ -106,7 +113,7 @@ impl Mix {
             picker: None,
             next: None,
             hand: None,
-            guide: false,
+            sheet: None,
             practice: Practice::prepare(line, seat, actions, hands, pos),
         }))
     }
@@ -141,7 +148,7 @@ impl Mix {
             None,
         ) || (!book
             .as_ref()
-            .is_ok_and(|v| v.guide || v.picker.is_some() || v.next.is_some())
+            .is_ok_and(|v| v.sheet.is_some() || v.picker.is_some() || v.next.is_some())
             && shortcut(ui, Key::Escape))
         {
             return false;
@@ -162,9 +169,9 @@ impl Mix {
         let title = format!("Range mix  ·  {}", SEAT[mix.seat]);
         let unit = if m.unit == "chips" { "Chips" } else { "Prizes" };
         let sub = format!("{unit}  ·  Pot {}  ·  Reach {}", mix.pot, pct(mix.reach));
-        heading(ui, pos2(x, y + 11.), &title, 22., TEXT);
+        heading(ui, pos2(x, y + 11.), &title, 20., TEXT);
         label(ui, pos2(x, y + 40.), &sub, 14., MUTED);
-        cards(ui, pos2(x + 255., y), 37., &mix.board, &[]);
+        cards(ui, pos2(x + 263., y), 37., &mix.board, &[]);
         let at = x + 498.;
         let progress = format!("{}  ·  {} rounds", m.status, m.rounds);
         heading(ui, pos2(at, y + 11.), &progress, 15., m.color);
@@ -202,27 +209,36 @@ impl Mix {
             mix.choose(ui, left.shrink(16.), right.shrink(18.));
             return true;
         }
-        if mix.guide {
+        if let Some(sheet) = mix.sheet {
             let side = right.shrink(18.);
-            mix.read_mix(ui, left.shrink(16.), side, &m);
+            let (key, launch) = match sheet {
+                Sheet::Guide => {
+                    mix.read_mix(ui, left.shrink(16.), side, &m);
+                    (Key::I, "Guide")
+                }
+                Sheet::Values => {
+                    mix.prices(ui, left.shrink(16.), side, &m);
+                    (Key::V, "Move EV")
+                }
+            };
             if button(
                 ui,
                 side.with_min_y(side.bottom() - 42.),
                 "Back to mix",
                 Some(MINT),
-            ) || shortcut(ui, Key::I)
+            ) || shortcut(ui, key)
                 || shortcut(ui, Key::Escape)
             {
-                mix.guide = false;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Guide")));
+                mix.sheet = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(launch)));
                 ui.ctx().request_discard("Close range guide");
             }
             return true;
         }
-        let guide = button_response(ui, rect(x + 181., y - 2., 61., 29.), "Guide", None);
+        let guide = button_response(ui, rect(x + 185., y - 2., 61., 29.), "Guide", None);
         guide.widget_info(|| WidgetInfo::labeled(Role::Button, guide.enabled(), "Guide"));
         if guide.clicked() || shortcut(ui, Key::I) {
-            mix.guide = true;
+            mix.sheet = Some(Sheet::Guide);
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to mix")));
             ui.ctx().request_discard("Explain the selected group");
             return true;
