@@ -124,6 +124,7 @@ pub struct Trainer {
     prediction: Option<Vec<f32>>,
     sums: Vec<f32>,
     scratch: Vec<f32>,
+    chance_sums: Vec<f64>,
     paired: bool,
     // Enabled only by consuming, unraked one-shot entry points.
     guarded: bool,
@@ -167,6 +168,7 @@ struct Sizing {
     prepared_bytes: usize,
     root: usize,
     scratch: usize,
+    chance_sums: usize,
     parallel: bool,
     payload: usize,
     estimated_bytes: usize,
@@ -188,6 +190,11 @@ impl Preflight {
         let mut parallel = false;
         let scratch = walk::workspace(layout.nodes(), 0, widths, threads, &mut parallel)
             + widths[0].max(widths[1]);
+        let chance_sums = if layout.locks.is_empty() {
+            0
+        } else {
+            walk::chance_rows(layout.board().len(), threads) * widths[0].max(widths[1])
+        };
         let size = layout.estimate();
         let sweep = if parallel {
             threads.min(walk::MAX_CARDS) * Board::SCRATCH_BYTES
@@ -203,12 +210,17 @@ impl Preflight {
             + ranges.into_iter().map(size_of_val).sum::<usize>()
             + (widths[0] + widths[1]) * size_of::<f32>();
         let estimated_bytes = payload.saturating_add(
-            prepared_bytes + self.plans + sweep + (root + scratch) * size_of::<f32>(),
+            prepared_bytes
+                + self.plans
+                + sweep
+                + (root + scratch) * size_of::<f32>()
+                + chance_sums * size_of::<f64>(),
         );
         Sizing {
             prepared_bytes,
             root,
             scratch,
+            chance_sums,
             parallel,
             payload,
             estimated_bytes,
@@ -355,7 +367,8 @@ impl Trainer {
     /// the board, both weighted ranges and all effective starting-street locks.
     /// Independent of Spot::isomorphism. With no interchangeable future cards
     /// the trainer uses physical storage.
-    /// Grouped f32 sums can change the training trajectory and stopping round.
+    /// Grouping can affect rounding and the stopping round. Locked solves use
+    /// f64 for chance sums while all learned arrays remain f32.
     pub fn with_suit_sharing(spot: Spot, cancel: &AtomicBool) -> Result<Self, String> {
         Self::build(spot, cancel, Mode::Suits)
     }
@@ -485,12 +498,9 @@ impl Trainer {
         // and every parallel task. Policies and reaches still need only one copy.
         let paired = prices.is_empty()
             && matches!(&runouts, Tables::Full(all)
-                if size.scratch <= plans.saturating_sub(all.retained_bytes()) / size_of::<f32>());
-        let scratch = if paired {
-            2 * size.scratch
-        } else {
-            size.scratch
-        };
+                if size.scratch * size_of::<f32>() + size.chance_sums * size_of::<f64>()
+                    <= plans.saturating_sub(all.retained_bytes()));
+        let lanes = if paired { 2 } else { 1 };
         let plane = || match grant {
             Some(_) => wide::plane(cells, &clock, cancel),
             None => Ok(vec![0.; cells]),
@@ -510,7 +520,8 @@ impl Trainer {
             prediction: None,
             sums: plane()?,
             clock,
-            scratch: vec![0.; scratch],
+            scratch: vec![0.; lanes * size.scratch],
+            chance_sums: vec![0.; lanes * size.chance_sums],
             paired,
             guarded: false,
             root_policy: vec![0.; size.root],
