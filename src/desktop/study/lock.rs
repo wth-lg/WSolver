@@ -4,6 +4,7 @@ mod memory;
 mod play;
 mod presets;
 mod preview;
+mod replies;
 mod rules;
 
 use super::*;
@@ -253,6 +254,11 @@ impl Lab {
                 {
                     return candidate.show(ui, area, scale);
                 }
+                if let Phase::Ready(candidate) = &mut editor.phase
+                    && let Some(page) = &mut candidate.replies
+                {
+                    return page.show(ui, area, study, scale);
+                }
                 if let Some(page) = &mut editor.saved {
                     if let Some((name, rules)) = page.show(ui, area, study, scale)
                         && self.pinned.is_empty()
@@ -371,10 +377,13 @@ impl Lab {
                     editor
                         .view
                         .show(ui, right, study, &editor.phase, self.pinned.len(), scale);
-                    if let Phase::Ready(candidate) = &mut editor.phase
-                        && study.board.len() == 5
-                    {
-                        candidate.offer(ui, right, scale);
+                    if let Phase::Ready(candidate) = &mut editor.phase {
+                        let (index, _) = editor.view.selected(study);
+                        candidate.replies =
+                            replies::offer(ui, right, study, &candidate.solved, index, scale);
+                        if study.board.len() == 5 {
+                            candidate.offer(ui, right, scale);
+                        }
                     }
                     if control(
                         ui,
@@ -396,6 +405,13 @@ impl Lab {
                 )
             });
         if modal.inner || modal.should_close() {
+            if let Phase::Ready(candidate) = &mut editor.phase
+                && candidate.replies.take().is_some()
+            {
+                editor.initial_focus = Some(replies::OPEN);
+                ui.ctx().request_discard("Return from replies");
+                return;
+            }
             if let Phase::Ready(candidate) = &mut editor.phase
                 && playing
             {

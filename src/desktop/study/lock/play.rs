@@ -21,6 +21,7 @@ pub(super) enum Page {
 pub(super) struct Candidate {
     pub solved: Arc<Solved>,
     pub page: Page,
+    pub replies: Option<replies::Page>,
     scopes: Vec<Scope>,
     hand: Result<Game, &'static str>,
     grades: Vec<(String, Grade)>,
@@ -43,6 +44,7 @@ impl Candidate {
         Self {
             solved,
             page: Page::Prepared,
+            replies: None,
             scopes,
             hand,
             grades: Vec::new(),
