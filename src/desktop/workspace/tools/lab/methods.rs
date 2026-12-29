@@ -186,7 +186,9 @@ impl Lab {
             TEXT,
         );
         if let Some(error) = &self.error {
-            paragraph(ui, r.with_min_y(p.y + 50.), error, CORAL);
+            let bounds = r.with_min_y(p.y + 50.);
+            readout(ui, bounds, "comparison error", || error.clone());
+            paragraph(ui, bounds, error, CORAL);
             return;
         }
         let status = if self.job.is_some() {
@@ -222,6 +224,21 @@ impl Lab {
             },
             15.,
             TEXT,
+        );
+        readout(
+            ui,
+            rect(p.x, p.y + 30., r.width(), 26.),
+            "comparison status",
+            || {
+                if self.short_trial() {
+                    "This trial needs at least 501 rounds. Change Max rounds or choose Set 3,000 rounds.".into()
+                } else {
+                    format!(
+                        "{status}. Target gap {}% of pot. Times include setup. Missed targets are provisional.",
+                        self.draft.target
+                    )
+                }
+            },
         );
         let width = (r.width() - 12.) / 2.;
         for (i, run) in runs.iter().enumerate() {
@@ -357,6 +374,33 @@ fn column(ui: &Ui, r: Rect, method: Trial, run: &Run, i: usize) {
     );
     let (status, tint) = status(run);
     right(ui, r.right_top() + vec2(0., 10.), status, 14., tint);
+    readout(ui, r, ("method result", i), || {
+        let mut text = format!("Method {}. {}. {status}.", i + 1, trial_name(method));
+        if method == Trial::Wop {
+            text.push_str(" First average at round 501.");
+        }
+        if let Some(start) = run.started {
+            text.push_str(&format!(" Wall time {}.", elapsed(run, start)));
+        }
+        if let Some((_, Err(error))) = &run.finished {
+            text.push_str(&format!(" {error}"));
+        } else if let Some(last) = run.points.last() {
+            text.push_str(&format!(
+                " Round {}. {} averaged. Gap {}% of pot.",
+                last.iterations,
+                method.averaged_rounds(last.iterations),
+                number(last.exploitability_pct, 6)
+            ));
+        }
+        if let Some(m) = run.memory {
+            text.push_str(&format!(
+                " Training estimate {} bytes. Learned arrays {} bytes.",
+                bytes(m.estimate),
+                bytes(m.learned)
+            ));
+        }
+        text
+    });
     let Some(start) = run.started else {
         paragraph(
             ui,
@@ -515,6 +559,31 @@ fn openings(ui: &mut Ui, r: Rect, names: [&str; 2], runs: &[Run; 2]) {
         .show_rows(&mut child, step, opening.mix.len(), |ui, rows| {
             for j in rows {
                 let (_, tile) = ui.allocate_space(vec2(area.width() - 10., step));
+                readout(ui, tile, ("opening frequencies", j), || {
+                    let move_name = action(&opening.mix[j].0, j).0;
+                    let unit = if opening.mix[j].0.amount > 0. {
+                        " big blinds"
+                    } else {
+                        ""
+                    };
+                    let mut text = format!("Out of position opening, {move_name}{unit}.");
+                    for (name, result) in names.iter().zip(results) {
+                        if let Some(open) = result {
+                            let qualifier = if open.stop == Stop::Target {
+                                ""
+                            } else {
+                                " provisional"
+                            };
+                            text.push_str(&format!(
+                                " {name} {}{qualifier}.",
+                                results::percent(open.mix[j].1)
+                            ));
+                        } else {
+                            text.push_str(&format!(" {name} unavailable."));
+                        }
+                    }
+                    text
+                });
                 let y = tile.center().y;
                 opening_label(ui, pos2(tile.left(), y), &opening.mix[j].0, j, 14.);
                 for (i, result) in results.iter().enumerate() {

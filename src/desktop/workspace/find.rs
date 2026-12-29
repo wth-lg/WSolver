@@ -154,7 +154,6 @@ impl Workspace {
             }
             _ => Some((false, NEED_STUDY)),
         };
-        let methods = self.tools.as_ref().and_then(|tools| tools.method_notice());
         let cash = if live {
             Some("Open Refine live in Study, then choose End live.")
         } else if busy || matches!(state, State::Running { .. }) {
@@ -170,7 +169,7 @@ impl Workspace {
             .frame(Frame::new().fill(PANEL).inner_margin(22).corner_radius(16))
             .backdrop_color(Color32::from_black_alpha(160))
             .show(ctx, |ui| {
-                find.show(ui, playable(state), what_if, methods, cash)
+                find.show(ui, playable(state), what_if, self.tools.as_ref(), cash)
             });
         let close = modal.should_close();
         // Practice and Table read raw keys. The modal owns input through the closing frame.
@@ -200,8 +199,8 @@ impl Workspace {
                         .equity
                         .get_or_insert_with(|| equity::Calculator::new(study))
                         .open_calls(practice),
-                    Destination::CfrMethods => {
-                        self.tools.get_or_insert_default().compare_methods(ui)
+                    Destination::CfrMethods { long } => {
+                        self.tools.get_or_insert_default().compare_methods(ui, long)
                     }
                     Destination::TournamentList => {
                         self.tools.get_or_insert_default().import_tournament()
@@ -243,7 +242,7 @@ impl Find {
         ui: &mut Ui,
         can_practice: bool,
         what_if: Option<(bool, &str)>,
-        methods: Option<(bool, &str)>,
+        tools: Option<&tools::Tools>,
         cash: Option<&str>,
     ) -> Option<Destination> {
         let (_, r) = ui.allocate_space(vec2(668., 94.));
@@ -364,7 +363,9 @@ impl Find {
                 let item = self.matches[index];
                 let (enabled, hint) = match item.destination {
                     Destination::WhatIf => what_if.unwrap_or((true, item.hint)),
-                    Destination::CfrMethods => methods.unwrap_or((true, item.hint)),
+                    Destination::CfrMethods { long } => tools
+                        .and_then(|tools| tools.method_notice(long))
+                        .unwrap_or((true, item.hint)),
                     Destination::Cash(
                         library::cash::Start::Report | library::cash::Start::Practice,
                     ) => cash.map_or((true, item.hint), |msg| (false, msg)),

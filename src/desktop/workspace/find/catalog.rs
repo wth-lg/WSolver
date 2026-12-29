@@ -11,7 +11,7 @@ pub(super) enum Destination {
     Flops,
     Saved,
     Cash(CashStart),
-    CfrMethods,
+    CfrMethods { long: bool },
     TournamentList,
     OmahaSetups,
     OmahaCall { practice: bool },
@@ -27,9 +27,10 @@ impl Destination {
             Self::WhatIf => Page::Study,
             Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
-            Self::Calculator(_) | Self::OmahaSetups | Self::CfrMethods | Self::TournamentList => {
-                Page::Tools
-            }
+            Self::Calculator(_)
+            | Self::OmahaSetups
+            | Self::CfrMethods { .. }
+            | Self::TournamentList => Page::Tools,
         }
     }
 }
@@ -280,10 +281,16 @@ pub(super) const TASKS: &[Task] = &[
         "compact schedules speed benchmark",
     ),
     task(
-        Destination::CfrMethods,
+        Destination::CfrMethods { long: false },
         "Compare CFR methods",
         "See all nine learning methods in Solver lab. Choose when to start.",
         "all 9 nine speed learning algorithms counterfactual regret minimization benchmark accuracy time memory gap convergence stock hs cfr dcfr pcfr pdcfr half chart",
+    ),
+    task(
+        Destination::CfrMethods { long: true },
+        "WOP-CFR long trial",
+        "Compare two methods. Try Paired river or use your own setup.",
+        "wop cfr long trial delayed average burn in 500 501 paired river solver lab stock compare methods",
     ),
     task(
         Tab(Page::Tools),
