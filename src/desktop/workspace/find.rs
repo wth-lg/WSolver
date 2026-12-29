@@ -238,6 +238,10 @@ impl Workspace {
                         self.tools.get_or_insert_default().select(tool)
                     }
                     Destination::Tab(Page::Library) => self.browsing = false,
+                    Destination::PlayerReads => {
+                        self.browsing = false;
+                        library::player_reads(ui);
+                    }
                     Destination::Flops => self.browsing = true,
                     Destination::Cash(start) => {
                         self.browsing = false;

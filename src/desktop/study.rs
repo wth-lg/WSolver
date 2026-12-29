@@ -68,7 +68,16 @@ pub struct Session {
 impl Session {
     pub fn new(study: Study, lesson: Option<&'static Lesson>) -> Self {
         let node = study.entry;
-        let selected = study.decisions[node].example();
+        let decision = &study.decisions[node];
+        let selected = lesson
+            .and_then(Lesson::opening)
+            .and_then(|[a, b]| {
+                decision
+                    .hands
+                    .iter()
+                    .position(|h| h.cards == [a, b] || h.cards == [b, a])
+            })
+            .unwrap_or_else(|| decision.example());
         Self {
             study,
             node,
