@@ -44,10 +44,12 @@ impl<T: Storage> Profile<T> {
             .iter()
             .map(Vec::len)
             .sum::<usize>();
+        let load = self.game.table.work(self.game.stats());
+        let lane = size_of::<[Vec<f64>; 3]>() + n * size_of::<f64>();
         self.analysis_bytes().max(
             self.game.profile_bytes()
-                + size_of::<[Vec<f64>; 3]>()
-                + n * size_of::<f64>()
+                + load.bytes(1)
+                + (1 + usize::from(load.by_hand)) * lane
                 + size_of::<Reading>()
                 + 52 * size_of::<Next>()
                 + size_of::<[f64; 52]>(),
