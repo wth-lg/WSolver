@@ -19,6 +19,57 @@ For a [four-card Omaha river call](#four-card-omaha-call-charts), a
 change of bet reuses the hands. With both ranges full, a scan at the
 new price takes about 0.14 ms for all callers once the chart is ready.
 
+## One less array pass at an opponent decision
+
+The chance of an opposing action already scales the weight carried down
+its branch. [Compact](https://github.com/wth-lg/WSolver/pull/621) now
+writes the first result directly into the output, then adds the others
+in order. This saves one clear and one addition across the array.
+
+On Q♠ 9♥ 4♦ 2♣ Stock hit the 0.01% target at round 450 on both builds.
+We saved **5.6 ms** on this M3 Max. The low flop took slightly longer.
+
+| Board | Stop | Before (ms) | After (ms) | Paired change |
+| --- | --- | ---: | ---: | ---: |
+| Qs 9h 4d 2c | 0.01% target | 138.36 | 132.76 | −4.4% |
+| Ac 8h 3d | 100 rounds | 198.01 | 191.39 | −3.7% |
+| 4c 3h 2s | 100 rounds | 131.62 | 132.60 | +0.7% |
+
+[All 21 cases](opponent-actions.csv) summarize 312 measured pairs. Times
+are separate medians of the `seconds` field in `solve-compact`. For the paired
+change we divided after by before in each pair, then took the median.
+Small differences can come from machine load. The median of the 21
+per-case ratios was 0.987. All ten fixed budgets ran to their caps.
+All eleven positive targets were met. Apart from time, the reports matched.
+
+### Repeat the comparison
+
+Build [0.48.0](https://github.com/wth-lg/WSolver/tree/v0.48.0) and
+[the change](https://github.com/wth-lg/WSolver/tree/8051c5549e9ab03c333f81d572eb88144cd69006)
+with `cargo build --release --locked`. We used Rust 1.99.1 on macOS 27.3.
+Try the [public cases](https://github.com/wth-lg/WSolver/releases/download/v0.17.0/CFR-Mac-20261227.zip)
+with both binaries.
+
+```sh
+unzip -p "$HOME/Downloads/CFR-Mac-20261227.zip" cases.json |
+  jq -c '.cT1 | .isomorphism = false | .max_seconds = 45' |
+  target/release/wsolver solve-compact - stock |
+  jq '{seconds, iterations, exploitability_pct, stopped}'
+```
+
+Use the CSV settings and alternate which build goes first. Discard two
+warmup pairs per case. The three extra menus use `hR7` with `raise_cap`
+set to 1 except in `wide`, where it is zero.
+
+| Menu | Pot / stack | River bets (%) | Raises (%) | Allow shove |
+| --- | --- | --- | --- | --- |
+| four | 10 / 75 | 33, 66, 125 | 50, 100 | No |
+| wide | 100 / 800 | 10, 20, 30, 40, 50, 60, 75, 90, 110, 125 | 40, 90 | Yes |
+| raise13 | 100 / 900 | 25 | 20, 30, 40, 50, 60, 75, 90, 110, 125, 150 | Yes |
+
+Request the opening only for these menus except for `raise13`, where
+`"lines": [[], ["bet:25"]]` includes the 13 replies.
+
 ## One pass for river folds and calls
 
 On `Ah Qc 7d`, the same solution took about **0.84 seconds less** on
