@@ -1,11 +1,13 @@
 use super::*;
-use wsolver::three::physical::Estimate;
+use wsolver::three::physical::{Estimate, Evaluator};
 
 pub(super) struct Preview {
     pub study: Study,
     estimate: Estimate,
     deals: usize,
     rows: usize,
+    evaluator: Evaluator,
+    visits: u64,
     counts: [usize; 3],
 }
 
@@ -31,29 +33,67 @@ pub(super) fn start(ui: &Ui, mut s: Study) -> Result<Job<Preview>, String> {
             rows: p.layout.stats().rows,
             deals: p.layout.cards().triples(),
             estimate: p.selection.estimate,
+            evaluator: p.selection.evaluator,
+            visits: p.selection.visits_per_pass,
             study: s,
         })
     })
 }
 
+fn digits(n: impl ToString) -> String {
+    let mut s = n.to_string();
+    let mut i = s.len();
+    while i > 3 {
+        i -= 3;
+        s.insert(i, ',');
+    }
+    s
+}
+
 impl Preview {
+    pub fn help(&self) -> &'static str {
+        if self.study.workers > self.estimate.solve.workers {
+            return "Fits your solver budget with fewer workers. All hands and betting lines stay in the study. Leave extra memory for the app.";
+        }
+        match self.evaluator {
+            Evaluator::Hands => {
+                "Fits your solver budget. Each pass groups hands by rank to count compatible deals. Leave extra memory for the app."
+            }
+            Evaluator::Deals => {
+                "Fits your solver budget. Each pass visits deals across different betting lines. Leave extra memory for the app."
+            }
+        }
+    }
+
     pub fn check(&self) -> Result<(), String> {
-        self.estimate.check(self.study.memory_mib)
+        self.estimate.check(self.study.memory_mib).map_err(|e|{
+            if self.estimate.game.ranks.final_boards==1 && self.estimate.solve.workers==1 && self.estimate.check(4096).is_ok(){
+                let needed=digits(self.estimate.peak_bytes().div_ceil(1<<20));
+                format!("With one worker this study needs {needed} MiB. Raise Memory in Solver or remove a bet size.")
+            }else{e}
+        })
     }
 
     pub fn show(&self, ui: &Ui, r: Rect) {
-        let [a, b, c] = self.counts;
+        let [a, b, c] = self.counts.map(digits);
+        let work = match self.evaluator {
+            Evaluator::Deals => "Deal visits per pass",
+            Evaluator::Hands => "Hand visits per pass",
+        };
+        let workers = format!("{} of {}", self.estimate.solve.workers, self.study.workers);
         let rows = [
             ("Hands by seat", format!("{a}  /  {b}  /  {c}")),
-            ("Legal deals", self.deals.to_string()),
-            ("Strategy rows", self.rows.to_string()),
+            ("Legal deals", digits(self.deals)),
+            ("Strategy rows", digits(self.rows)),
+            (work, digits(self.visits)),
+            ("Solve workers", workers),
             (
                 "Solver memory",
                 format!("{:.1} MiB", self.estimate.peak_bytes() as f64 / 1048576.),
             ),
         ];
         for (i, (name, value)) in rows.iter().enumerate() {
-            let rr = rect(r.left(), r.top() + i as f32 * 37., r.width(), 34.);
+            let rr = rect(r.left(), r.top() + i as f32 * 32., r.width(), 30.);
             label(ui, rr.left_center(), name, 14., MUTED);
             right(ui, rr.right_center(), value, 15., TEXT);
             readout(ui, rr, ("stat", i), || format!("{name}   {value}"));
