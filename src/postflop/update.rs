@@ -128,6 +128,28 @@ pub enum Method {
     Predictive(Predictive),
 }
 
+/// Stable command-line key and display name for each update. The compact
+/// benchmark, physical three-player solver and desktop share this order.
+pub const METHODS: &[(Method, &str, &str)] = &[
+    (Method::Standard(Schedule::Stock), "Stock", "stock"),
+    (Method::Standard(Schedule::Hs15), "HS-15", "hs-15"),
+    (Method::Standard(Schedule::Hs30), "HS-30", "hs-30"),
+    (Method::Standard(Schedule::CfrPlus), "CFR+", "cfr-plus"),
+    (Method::Standard(Schedule::DcfrPlus), "DCFR+", "dcfr-plus"),
+    (Method::Standard(Schedule::Dcfr), "DCFR", "dcfr"),
+    (
+        Method::Predictive(Predictive::PcfrPlus),
+        "PCFR+",
+        "pcfr-plus",
+    ),
+    (
+        Method::Predictive(Predictive::PdcfrPlus),
+        "PDCFR+",
+        "pdcfr-plus",
+    ),
+    (Method::Predictive(Predictive::Half), "Half", "half"),
+];
+
 impl Method {
     /// For compact Hold’em, convert the two-array payload from a layout or trainer
     /// to learned bytes for this rule. Predictors add one f32 per stored cell.

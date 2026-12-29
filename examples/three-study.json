@@ -1,0 +1,25 @@
+{
+  "board": "Qs 9s 4d",
+  "pot_bb": "10",
+  "stacks_bb": [
+    "18",
+    "11",
+    "24"
+  ],
+  "button": 3,
+  "min_bet_bb": "1",
+  "ranges": [
+    "QhJh,As5s",
+    "KsKh,9c9d",
+    "AcAd,JsTs"
+  ],
+  "flop": "50%",
+  "turn": "66%",
+  "river": "all-in",
+  "method": "stock",
+  "rounds": 80,
+  "check_every": 10,
+  "target_pct": 0.5,
+  "workers": 6,
+  "memory_mib": 512
+}
