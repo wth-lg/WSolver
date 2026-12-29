@@ -19,6 +19,10 @@ pub(super) fn name(action: Action, n: Node<'_>, child: Node<'_>) -> String {
     }
 }
 
+pub(super) fn can_lock(a: &Analysis, node: Node<'_>) -> bool {
+    node.choices().len() > 1 && a.decision.hands.iter().any(|h| h.lock.is_none())
+}
+
 pub(super) fn show(ui: &Ui, r: Rect, p: &Step, node: Node<'_>, a: &Analysis) -> Option<Step> {
     let d = &a.decision;
     let x = r.left();
@@ -119,12 +123,16 @@ pub(super) fn show(ui: &Ui, r: Rect, p: &Step, node: Node<'_>, a: &Analysis) -> 
     let hint = if n == 0 {
         "Net shows what this seat would earn from the start if every hand took that move and then followed the strategy.".into()
     } else {
+        let status = if n == 1 { "has" } else { "have" };
         format!(
-            "{n} of {} hands have a lock here. Net tries one move for every hand, even when locked, then follows the strategy. Practice skips locked hands.",
+            "{n} of {} hands {status} a lock here. Net tries the same move for all hands, then follows the strategy. Practice skips locked hands.",
             d.hands.len()
         )
     };
-    let band = r.with_min_y(r.bottom() - 58.);
+    let mut band = r.with_min_y(r.bottom() - 58.);
+    if can_lock(a, node) {
+        band.max.x -= 145.;
+    }
     paragraph(ui, band, &hint, MUTED);
     readout(ui, band, "prices", || hint.clone());
     None
