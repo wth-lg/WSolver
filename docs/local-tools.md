@@ -942,6 +942,8 @@ which hands to check?** Try this in a fresh window.
 5. Try `K♦` for one card, `QQ` for a pair or `KQo` for offsuit king-queen.
    This example has no KQo. J♦ is also unavailable because the board
    already uses it. A hand also needs a possible opponent.
+   Pasted suit symbols appear in the search field as `c`, `d`, `h` or `s`.
+   The cards keep your chosen deck colors.
    Press **Esc** to close the list.
 
 Hands are ranked by their largest absolute change on any one opening
