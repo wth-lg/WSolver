@@ -1,6 +1,8 @@
 mod editor;
 mod job;
 mod summary;
+mod walk;
+use std::sync::Arc;
 
 use crate::desktop::paint::*;
 use chop_solver::cards::parse_board;
@@ -19,7 +21,8 @@ pub(super) struct Workspace {
     editor: Option<editor::Editor>,
     draft: Study,
     job: Option<Job<Solution>>,
-    result: Option<Solution>,
+    result: Option<Arc<Solution>>,
+    walk: Option<walk::Walk>,
     error: Option<String>,
 }
 
@@ -42,6 +45,7 @@ impl Default for Workspace {
             draft: example(0),
             job: None,
             result: None,
+            walk: None,
             error: None,
         }
     }
@@ -52,11 +56,19 @@ impl Workspace {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             match done {
-                Ok(solution) => self.result = Some(solution),
+                Ok(solution) => self.result = Some(Arc::new(solution)),
                 Err(e) => self.error = Some(e),
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
+        if let Some(w) = &mut self.walk {
+            if w.show(ui, body, gap) {
+                self.walk = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Explore hand")));
+                ui.ctx().request_discard("Return to the three-way result");
+            }
+            return;
+        }
         if let Some(ed) = &mut self.editor {
             if let Some(done) = ed.show(ui, body, gap) {
                 if let editor::Finish::Use(study) = done {
@@ -77,7 +89,9 @@ impl Workspace {
         self.setup(ui, left.shrink(17.));
         let r = right.shrink(23.);
         if let Some(solution) = &self.result {
-            summary::result(ui, r, solution, &self.draft);
+            if summary::result(ui, r, solution, &self.draft) {
+                self.walk = Some(walk::Walk::new(ui, solution, self.draft.memory_mib));
+            }
         } else if let Some(job) = &self.job {
             summary::progress(ui, r, job, self.draft.rounds);
         } else {
