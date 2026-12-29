@@ -16,6 +16,7 @@ fn usage() -> String {
     format!(
         "usage: wsolver demo | (solve|estimate|preflop|three) FILE
        wsolver solve-compact FILE METHOD
+       wsolver solve-frequency FILE METHOD ACTION PERCENT
        wsolver compare-cfr FILE [REPEATS] [--predictive|--long]
        wsolver replay FILE
        wsolver analyze HISTORY REQUEST.json
@@ -24,9 +25,12 @@ fn usage() -> String {
 Try wsolver omaha-calls examples/omaha-calls.json for four-card Omaha river call values.
 Enter the pot before the bet and the range after the bet. Both players cover the wager.
 No rake or raises. Shares are fractions. A blocked hand has a null result.
-For solve-compact, use one of these exact method keys.
+For solve-compact and solve-frequency, use one of these exact method keys.
 {keys}
 Try wsolver solve-compact examples/river.json pcfr-plus
+Try wsolver solve-frequency examples/river.json stock bet:10 50
+Choose one exact opening action and a percentage from 0 to 100 across legal deals.
+Hands can play differently. The reported gap respects this target. Start without locks.
 The JSON includes private hands and strategies for the requested lines (default root).
 Compare six Compact methods at a street start. Add --predictive for PCFR+, PDCFR+ and Half.
 Use 1-6 repeats (1 by default) or 1-9 with --predictive. Multiple repeats add one warmup per method.
@@ -131,7 +135,10 @@ fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
             }
         }
         [cmd, path, method] if cmd == "solve-compact" => {
-            return cfr_bench::solve(path, method, out);
+            return cfr_bench::solve(path, method, None, out);
+        }
+        [cmd, path, method, action, percent] if cmd == "solve-frequency" => {
+            return cfr_bench::solve(path, method, Some((action, percent)), out);
         }
         [cmd, path, options @ ..] if cmd == "compare-cfr" => cfr_bench::compare(path, options),
         [cmd, path] => match cmd.as_str() {

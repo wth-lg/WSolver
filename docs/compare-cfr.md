@@ -147,6 +147,47 @@ at this checkpoint, close to folding for zero.
   `max_memory_mb`. The estimate includes all starting-street reports,
   even for one line. It excludes navigation, CLI output and process overhead.
 
+## Bet half the time across the range
+
+Use `solve-frequency FILE METHOD ACTION PERCENT` to let the solver choose
+**which hands** make up an overall frequency. Take the exact opening key
+from `nodes[0].actions` in a report that starts with the empty line.
+The last argument is a percentage from 0 to 100, with up to two decimal
+places. Use any of the nine methods above. Output includes private cards.
+
+```sh
+cargo run --release --locked -- solve-frequency examples/river.json stock bet:10 50
+```
+
+In this example kings always beat queens and threes always lose at
+showdown. Both hands are equally likely. Bet roughly **two thirds** of
+the kings and **one third** of the threes. Together they bet half the
+time. The opening player earns about **6.67 chips** from the start of
+the spot. To ask a different question, merge this object into a copy
+of the example and use `solve-compact` on that copy.
+
+```json
+{"locks": [{"line": [], "strategy": {"check": 0.5, "bet:10": 0.5}}]}
+```
+
+The second study forces **each hand** to bet half the time. Queens can
+now call every bet for a profit. The opening player's value falls to
+about **5 chips**. These figures depend on the specific board, ranges
+and available actions. Check the measured gap before comparing.
+
+- The `opening_frequency` object names the action in `key`. Its `target`
+  and `achieved` values are **fractions**, so 50 on the command line gives
+  0.5 in JSON. The weights count only compatible deals, including blockers.
+  The object is present even if `lines` requests only later decisions.
+- `best_response_scope` is `opening_frequency`. The first player must
+  maintain that overall rate when changing play. The second player can
+  respond freely. The gap measures the mean gain remaining under those
+  rules. Action EVs show real chips, with no artificial reward for betting.
+- Start with no hand locks. Only one action at the initial decision can
+  have a target. The incoming ranges there are known. Changing either
+  player's strategy could change the deals that reach a later decision.
+  This is a one-shot study with no rake, saved training state or grades.
+
 ## Set the budget
 
 Use a [Spot JSON file](../examples/turn.json) up to 1 MiB. Start at the

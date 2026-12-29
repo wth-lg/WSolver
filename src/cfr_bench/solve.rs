@@ -23,6 +23,8 @@ struct Report<'a> {
     estimated_bytes: usize,
     pot: f32,
     lock_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opening_frequency: Option<Opening<'a>>,
     best_response_scope: &'static str,
     ev_chips: [f64; 2],
     best_response_ev_chips: [f64; 2],
@@ -34,6 +36,13 @@ struct Report<'a> {
     seconds: f64,
     tree_nodes: usize,
     nodes: Vec<Node<'a>>,
+}
+
+#[derive(Serialize)]
+struct Opening<'a> {
+    key: &'a str,
+    target: f64,
+    achieved: f64,
 }
 
 #[derive(Serialize)]
@@ -92,7 +101,29 @@ fn node<'a>(solved: &'a Solved, line: &[String]) -> Result<Node<'a>, String> {
     })
 }
 
-pub(crate) fn solve(path: &str, key: &str, out: &mut impl Write) -> Result<(), String> {
+fn percent(input: &str) -> Result<f64, String> {
+    let number = input.strip_suffix('%').unwrap_or(input);
+    let (whole, part) = number.split_once('.').unwrap_or((number, ""));
+    if !whole.is_empty()
+        && part.len() <= 2
+        && whole
+            .bytes()
+            .chain(part.bytes())
+            .all(|b| b.is_ascii_digit())
+        && let Ok(p) = number.parse::<f64>()
+        && (0.0..=100.).contains(&p)
+    {
+        return Ok(p / 100.);
+    }
+    Err("Enter a percent from 0 to 100 with up to two decimal places, such as 50 or 62.5.".into())
+}
+
+pub(crate) fn solve(
+    path: &str,
+    key: &str,
+    frequency: Option<(&str, &str)>,
+    out: &mut impl Write,
+) -> Result<(), String> {
     let &(method, name, method_key) =
         METHODS.iter().find(|&&(_, _, k)| k == key).ok_or_else(|| {
             format!(
@@ -111,7 +142,22 @@ pub(crate) fn solve(path: &str, key: &str, out: &mut impl Write) -> Result<(), S
     if lines.is_empty() {
         lines.push(vec![]);
     }
-    let solved = Tree::new(spot)?.solve_compact(method, sharing, &false.into(), |_| {})?;
+    let tree = Tree::new(spot)?;
+    let cancel = &false.into();
+    let solved = if let Some((action, input)) = frequency {
+        let target = percent(input)?;
+        if !tree.spot().locks.is_empty() {
+            return Err("Remove hand locks before setting an opening frequency.".into());
+        }
+        let root = &tree.decisions()[0];
+        if root.choices.len() < 2 {
+            return Err("Choose a spot with at least two opening actions.".into());
+        }
+        root.choice(action)?;
+        tree.solve_frequency(action, target, method, sharing, cancel, |_| {})?
+    } else {
+        tree.solve_compact(method, sharing, cancel, |_| {})?
+    };
     let Method::Compact(info) = solved.method() else {
         return Err("expected a Compact report".into());
     };
@@ -130,7 +176,14 @@ pub(crate) fn solve(path: &str, key: &str, out: &mut impl Write) -> Result<(), S
         estimated_bytes: info.estimated_bytes,
         pot: spot.pot,
         lock_count: spot.locks.len(),
-        best_response_scope: if spot.locks.is_empty() {
+        opening_frequency: solved.opening_rate().map(|rule| Opening {
+            key: &solved.tree().decisions()[0].choices[rule.column].key,
+            target: rule.target,
+            achieved: rule.achieved,
+        }),
+        best_response_scope: if solved.opening_rate().is_some() {
+            "opening_frequency"
+        } else if spot.locks.is_empty() {
             "unrestricted"
         } else {
             "lock_restricted"
