@@ -10,6 +10,7 @@ const FIELD: &str = "Flop cards";
 pub(in super::super) struct Picker {
     line: Line,
     board: String,
+    back: &'static str,
     focus: bool,
     deck: bool,
     confirm: bool,
@@ -22,11 +23,30 @@ impl Picker {
         Self {
             line: family.map_or(Line::HeadsUp(2), Line::Six),
             board: "Qc 8h 3s".into(),
+            back: "Back to Ready cash",
             focus: true,
             deck: false,
             confirm: false,
             request: None,
             preview: None,
+        }
+    }
+
+    pub(in super::super) fn filtered(
+        family: Option<Family>,
+        raised: bool,
+        cards: [Card; 3],
+        training: bool,
+    ) -> Self {
+        Self {
+            line: family.map_or(Line::HeadsUp(usize::from(raised)), Line::Six),
+            board: cards.map(card_name).join(" "),
+            back: if training {
+                "Back to practice"
+            } else {
+                "Back to report"
+            },
+            ..Self::new(family)
         }
     }
 
@@ -49,7 +69,7 @@ impl Picker {
         readout(ui, area(0., 0., 660., 36.), "flop title", || {
             format!("{ENTRY}. {rules}")
         });
-        if button(ui, area(714., 0., 176., 36.), "Back to Ready cash", None) {
+        if button(ui, area(714., 0., 176., 36.), self.back, None) {
             ui.close();
             return false;
         }

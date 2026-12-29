@@ -136,6 +136,40 @@ impl Filters {
             ui.ctx().request_discard("Choose flops");
         }
     }
+    pub(super) fn exact(&self) -> bool {
+        self.current.cards.len() == 3 && self.scope.chance > 0.
+    }
+    pub(super) fn preview(&mut self, ui: &Ui, area: Rect) -> Option<[Card; 3]> {
+        let cards: [Card; 3] = self.current.cards.as_slice().try_into().ok()?;
+        if self.scope.chance <= 0. {
+            return None;
+        }
+        ui.painter().rect_filled(area, 12, WELL);
+        let at = |x, y| area.min + vec2(x, y);
+        super::super::practice::cards(ui, at(20., 14.), &cards, 48.);
+        let title = "Study this flop with the same starting ranges";
+        let note = "Preview the pot and memory. Solve in Study for a strategy.";
+        heading(ui, at(210., 32.), title, 17., TEXT);
+        label(ui, at(210., 62.), note, 15., MUTED);
+        readout(
+            ui,
+            area.with_max_x(area.right() - 211.),
+            "unsolved flop",
+            || format!("{}. {title}. {note}", card_names(&cards)),
+        );
+        let open = button(
+            ui,
+            Rect::from_min_size(at(680., 25.), vec2(180., 44.)),
+            "Preview this flop",
+            Some(BLUE),
+        );
+        if open && !repeating(ui) {
+            self.focus = true;
+            return Some(cards);
+        }
+        None
+    }
+
     pub(super) fn label(&self) -> String {
         self.current.description()
     }
