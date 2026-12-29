@@ -6,7 +6,8 @@ On **Home**, pick a card lesson under **Guided lessons**, then choose
 In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
-- In **Ready cash**, [practice facing a bet](#practice-facing-a-bet),
+- In **Ready cash**, [compare saved flops](cash-reports.md),
+  [practice facing a bet](#practice-facing-a-bet),
   [compare two river hands](#compare-two-river-hands), [study another flop](#study-another-flop)
   or open [18 solved examples](#ready-cash).
 - To play the exact river hand again, choose **Study → Keep hand**.
@@ -87,6 +88,12 @@ Choose **Ready cash** on **Home** or in **Library**. Pick one of 12 studies
 under **20 bb · Heads-up** or six flops under
 [100 bb · Six-handed](#six-handed-starts). Both groups use blinds of
 0.5 and 1 big blind (bb), with no ante or rake.
+
+Choose **Compare flops** for a [side-by-side strategy report](cash-reports.md)
+at either depth. Compare the same decision by reach or give each flop
+equal weight. Filter the examples, copy the table, or open the exact
+decision in Study. Press **Command-K → Compare cash flops** to resume
+after opening a row.
 
 ### Heads-up starts
 
@@ -2372,8 +2379,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.39 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.40 elsewhere and use the original app to
+resume 0.40 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.41 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
