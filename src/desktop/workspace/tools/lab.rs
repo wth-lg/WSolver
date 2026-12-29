@@ -1,4 +1,5 @@
 mod chart;
+mod export;
 mod lines;
 mod methods;
 mod overview;
@@ -47,6 +48,7 @@ pub(super) struct Lab {
     sizes: sizes::Comparison,
     all_methods: bool,
     first_row: Option<usize>,
+    copied_until: f64,
     methods: methods::Methods,
     share: bool,
     job: Option<Job>,
@@ -69,6 +71,7 @@ impl Lab {
         self.result = None;
         self.inspector = None;
         self.first_row = None;
+        self.copied_until = 0.;
         self.trace = Trace::default();
         self.error = None;
         self.selected = 0;
