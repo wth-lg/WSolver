@@ -1,3 +1,5 @@
+mod parallel;
+
 use super::{Board, Game, Profile, check};
 use crate::three::Values;
 use std::sync::atomic::AtomicBool;
@@ -51,7 +53,9 @@ impl Play for &[f64] {
     fn update(self, _: &[f64], _: &[f64], _: &[f64], _: &[f64]) {}
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Sweep<'a> {
+    pub(super) workers: usize,
     pub(super) game: &'a Game,
     pub(super) cancel: &'a AtomicBool,
     hands: [usize; 3],
@@ -72,6 +76,7 @@ impl<'a> Sweep<'a> {
             game,
             cancel,
             hands,
+            workers: 1,
             base: [0, hands[0], hands[0] + hands[1]],
             total: hands.iter().sum(),
         }
@@ -85,6 +90,13 @@ impl<'a> Sweep<'a> {
     // lane and all action columns so the same buffers can serve either pass.
     fn space(&self, i: usize) -> usize {
         let b = self.game.map.blocks[i];
+        if b.copies > 1 && self.workers > 1 {
+            let serial = Self {
+                workers: 1,
+                ..*self
+            };
+            return b.copies * 2 * self.total + self.workers * (serial.space(i) - 2 * self.total);
+        }
         let chance = if b.copies > 1 { 2 * self.total } else { 0 };
         let local = if b.width > 1 {
             2 * b.local + self.hands[b.actor.unwrap()] + 2 * self.total
@@ -157,14 +169,18 @@ impl<'a> Sweep<'a> {
             return self.play(i, prefix, reach, rows, out, tmp);
         }
         let cards = self.game.cards();
-        let (child, tmp) = tmp.split_at_mut(out.len());
         out.fill(0.);
-        for j in 0..b.copies {
-            let board = cards.board(b.len, prefix.index() * b.copies + j).unwrap();
-            let (sub, rest) = rows.split(b.span);
-            rows = rest;
-            self.play(i, board, reach, sub, child, tmp)?;
-            add(out, child);
+        if self.workers > 1 {
+            self.chance(i, prefix.index() * b.copies, reach, rows, out, tmp)?;
+        } else {
+            let (child, tmp) = tmp.split_at_mut(out.len());
+            for j in 0..b.copies {
+                let board = cards.board(b.len, prefix.index() * b.copies + j).unwrap();
+                let (sub, rest) = rows.split(b.span);
+                rows = rest;
+                self.play(i, board, reach, sub, child, tmp)?;
+                add(out, child);
+            }
         }
         // Invalid board/deal pairs contributed zero at the leaves. Each
         // legal triple has the same number of available continuations.
