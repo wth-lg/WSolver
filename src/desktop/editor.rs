@@ -89,15 +89,20 @@ impl Editor {
     }
 }
 
-fn deal(cards: &mut Vec<Card>) {
+pub(super) fn unused(cards: &[Card]) -> impl Iterator<Item = Card> + use<> {
     let key = RandomState::new();
     let mut available: Vec<_> = (0..52).filter(|c| !cards.contains(c)).collect();
     available.sort_by_cached_key(|c| key.hash_one(c));
+    available.into_iter()
+}
+
+pub(super) fn deal(cards: &mut Vec<Card>) {
+    let available = unused(cards);
     if cards.len() == 5 {
         cards.pop();
     }
     let count = 3_usize.saturating_sub(cards.len()).max(1);
-    cards.extend(available.into_iter().take(count));
+    cards.extend(available.take(count));
 }
 
 fn board(ui: &Ui, r: Rect, cards: &mut Vec<Card>) -> bool {
