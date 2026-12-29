@@ -165,13 +165,23 @@ impl Comparison {
         let tip = if self.family.is_some() {
             "100 bb   ·   Assumed ranges"
         } else {
-            "Combine filters to narrow the comparison."
+            "Combine filters to choose flops."
         };
         label(ui, at(173., 20.), tip, 16., MUTED);
         readout(ui, area(0., 0., 555., 42.), "filter tip", || {
             format!("{FILTER}. {tip}")
         });
-        if button(ui, area(704., 0., 186., 39.), "Back to comparison", None) && !repeating(ui) {
+        if button(
+            ui,
+            area(704., 0., 186., 39.),
+            if self.training {
+                "Back to setup"
+            } else {
+                "Back to comparison"
+            },
+            None,
+        ) && !repeating(ui)
+        {
             ui.close();
             return;
         }

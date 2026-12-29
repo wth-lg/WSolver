@@ -16,7 +16,7 @@ pub(super) struct Session {
     changed: u64,
 }
 
-fn pool(state: &Comparison) -> Result<drill::Line<'_>, drill::Unavailable> {
+pub(super) fn pool(state: &Comparison) -> Result<drill::Line<'_>, drill::Unavailable> {
     let path = &state.data.decisions()[state.paths[state.active]];
     let keys = path.line.iter().map(String::as_str).collect::<Vec<_>>();
     state
@@ -40,9 +40,10 @@ impl Comparison {
             "Play {N} deals by reach from {} saved flop{plural} and {} board–hand pairs. Repeats are possible. No history is saved.",
             support.boards, support.hands
         );
-        let start = button_response(ui, r, PLAY, Some(MINT));
+        let name = if self.training { "Start 5 deals" } else { PLAY };
+        let start = button_response(ui, r, name, Some(MINT));
         start.widget_info(|| {
-            WidgetInfo::labeled(Role::Button, start.enabled(), format!("{PLAY}. {tip}"))
+            WidgetInfo::labeled(Role::Button, start.enabled(), format!("{name}. {tip}"))
         });
         if start.on_hover_text(tip).clicked() && !repeating(ui) {
             self.session = Some(Session::new(ui));
@@ -59,7 +60,14 @@ impl Comparison {
             "20 bb  ·  Heads-up"
         };
         if let Ok(line) = pool(self) {
-            session.show(ui, r, &line, &self.lines[self.paths[self.active]], game);
+            session.show(
+                ui,
+                r,
+                &line,
+                &self.lines[self.paths[self.active]],
+                game,
+                self.training,
+            );
         } else {
             heading(
                 ui,
@@ -91,6 +99,7 @@ impl Session {
         source: &drill::Line<'_>,
         line: &deal::Line,
         game: &str,
+        training: bool,
     ) {
         let ui = &ui.new_child(
             UiBuilder::new()
@@ -127,7 +136,11 @@ impl Session {
         if button(
             ui,
             rect(r.right() - 166., r.top(), 166., 39.),
-            "Back to report",
+            if training {
+                "Back to setup"
+            } else {
+                "Back to report"
+            },
             None,
         ) && ready
         {

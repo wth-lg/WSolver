@@ -4,6 +4,7 @@ mod export;
 mod filter;
 mod order;
 mod session;
+mod start;
 use crate::desktop::deal;
 mod view;
 use super::{Family, INVALID, Index, Setup, Study, deep};
@@ -14,6 +15,7 @@ use wsolver::{
     table::heads_up::cash,
 };
 
+pub(super) const TRAIN: &str = "Practice a line";
 pub(super) const ENTRY: &str = "Compare flops";
 
 pub(super) struct Comparison {
@@ -21,6 +23,7 @@ pub(super) struct Comparison {
     practice: drill::Set,
     lines: Vec<deal::Line>,
     session: Option<session::Session>,
+    pub(super) training: bool,
     order: order::Order,
     filters: filter::Filters,
     boards: Vec<board::Board>,
@@ -135,6 +138,7 @@ fn build(
         practice,
         lines,
         session: None,
+        training: false,
         order: order::Order::default(),
         filters: filter::Filters::new(),
         boards,
