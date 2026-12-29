@@ -10,6 +10,7 @@ mod profile;
 mod read;
 mod showdown;
 pub use read::{Deck, Next, Outcome, Reading};
+pub use showdown::{BoardRanks, Scan, TerminalPay};
 pub mod study;
 mod sweep;
 pub use profile::{Decision, Hand, Info, Profile};
