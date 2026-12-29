@@ -1,3 +1,4 @@
+mod hand;
 mod table;
 
 use super::{
@@ -60,6 +61,7 @@ pub(super) struct Mix {
     moves: Vec<Move>,
     action: usize,
     chosen: Option<MadeHand>,
+    hand: Option<usize>,
 }
 
 impl Mix {
@@ -83,6 +85,7 @@ impl Mix {
             action: moves.len() - 1,
             moves,
             chosen: None,
+            hand: None,
         }))
     }
 
@@ -92,6 +95,7 @@ impl Mix {
         body: Rect,
         gap: f32,
         m: Measurement,
+        selected: &mut usize,
     ) -> bool {
         let top = body.with_max_y(body.top() + 82.);
         panel(ui, top);
@@ -146,7 +150,10 @@ impl Mix {
         let left = area.with_max_x(right.left() - gap);
         panel(ui, left);
         panel(ui, right);
-        mix.table(ui, left.shrink(16.), right.shrink(18.));
+        if let Some(source) = mix.table(ui, left.shrink(16.), right.shrink(18.)) {
+            *selected = source;
+            return false;
+        }
         true
     }
 }
