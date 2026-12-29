@@ -1,3 +1,4 @@
+mod filters;
 mod groups;
 mod hand;
 use groups::{Kind, Tab};
@@ -64,6 +65,7 @@ pub(super) struct Mix {
     action: usize,
     chosen: Option<Kind>,
     tab: Tab,
+    filters: filters::Filters,
     hand: Option<usize>,
 }
 
@@ -89,6 +91,7 @@ impl Mix {
             moves,
             chosen: None,
             tab: Tab::Made,
+            filters: Default::default(),
             hand: None,
         }))
     }

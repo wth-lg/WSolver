@@ -61,9 +61,16 @@ impl Mix {
     }
 
     pub(super) fn groups(&self) -> Vec<(Option<Kind>, &'static str, Group)> {
-        let mut result = vec![(None, "All hands", self.book.group(|_| true))];
+        let title = if self.filters.active() {
+            "Kept hands"
+        } else {
+            "All hands"
+        };
+        let mut result = vec![(None, title, self.book.group(|r| self.filters.accepts(r)))];
         let mut add = |key: Kind, title| {
-            let group = self.book.group(|r| key.matches(r));
+            let group = self
+                .book
+                .group(|r| self.filters.accepts(r) && key.matches(r));
             if !group.members.is_empty() {
                 result.push((Some(key), title, group));
             }
