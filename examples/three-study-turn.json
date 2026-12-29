@@ -1,0 +1,25 @@
+{
+  "board": "Ad 8c 5c 7s",
+  "pot_bb": "12",
+  "stacks_bb": [
+    "22",
+    "9",
+    "32"
+  ],
+  "button": 3,
+  "min_bet_bb": "1",
+  "ranges": [
+    "AcQc,Ah8h,6s6h",
+    "8s8h,9cTc:0.5,4h6h",
+    "AsKs,KcQc,9s9h"
+  ],
+  "flop": "",
+  "turn": "50% / all-in",
+  "river": "75%, all-in",
+  "method": "stock",
+  "rounds": 80,
+  "check_every": 10,
+  "target_pct": 0.5,
+  "workers": 6,
+  "memory_mib": 512
+}
