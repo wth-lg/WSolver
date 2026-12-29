@@ -11,6 +11,7 @@ mod path;
 mod practice;
 pub(super) mod space;
 mod table;
+pub(super) use table::pot;
 mod tree;
 use super::{
     library::Lesson,

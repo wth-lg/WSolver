@@ -1,4 +1,5 @@
 mod deal;
+mod draft;
 mod editor;
 mod fields;
 mod library;
@@ -459,23 +460,8 @@ impl Desk {
                 return;
             }
             State::Failed(e) => ("Check your spot", e.clone(), CORAL),
-            State::Editing => match self.setup.check_size().and_then(|_| self.setup.cards()) {
-                Ok(_) if !self.setup.line.is_empty() => {
-                    let line = solutions::decision(&self.setup.line)
-                        .unwrap_or_else(|| "Saved decision".to_owned());
-                    (
-                        "Ready to solve",
-                        format!(
-                            "Solve spot calculates the whole game, then opens here.\n\n{line}\n\nEditing the spot returns you to the start."
-                        ),
-                        TEXT,
-                    )
-                }
-                Ok(_) => (
-                    "Ready to solve",
-                    "Choose Solve spot to calculate a new strategy for these settings.".into(),
-                    TEXT,
-                ),
+            State::Editing => match draft::show(ui, main, &self.setup) {
+                Ok(()) => return,
                 Err(e) => ("Check your spot", e, CORAL),
             },
             State::Running { job, input, .. } => {
