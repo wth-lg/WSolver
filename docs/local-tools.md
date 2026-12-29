@@ -2525,8 +2525,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.45 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.46 elsewhere and use the original app to
+resume 0.46 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.47 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -3675,6 +3675,91 @@ and faces an 8-chip call into 13.
 The independent chip model assumes equal skill at one table. Try another
 payout in **Edit setup**. List prizes highest first. Unpaid places default
 to zero.
+
+## Import a tournament list
+
+Start with **Tools → Tournament ICM → Reset example**. Three players
+have 50, 30 and 20 chips. The top two win 60 and 40. The independent
+chip model (ICM) estimates how much each seat would win on average if
+all players were equally skilled. Seat 1 has half the chips but expects
+only **43.57** of the 100 in prizes.
+
+1. Choose **Import list → Prize example**. From Home you can also press
+   **Command-K**, type `paste payouts` and open **Tournament list**.
+2. Under **Check prizes**, compare **Current** and **With list**. Paying 65 and 35
+   increases Seat 1’s average prize to **44.38**. The total stays at 100.
+   **Use prizes** replaces only the prizes. Choose **Cancel** to keep
+   the starting tournament for the next steps.
+3. Open **Import list → Read image…** on Mac. Choose
+   [tournament-stacks.png](../examples/tournament-stacks.png) in the
+   download’s **examples** folder. You can also drop one image into the
+   importer. Compare all three seats in the image with the editable rows.
+   Click an image row or press Tab to magnify its original amount.
+4. Check **10,000**, **6,000** and **4,000** in order, then choose
+   **Use stacks**. Why is Seat 1 still worth 43.57? Everyone gained the
+   same proportion of chips. The chance of winning first is still 50%.
+5. Open **Import list → Read image…** again. Choose
+   [tournament-prizes.png](../examples/tournament-prizes.png). Try changing
+   the first prize to `70`. The new pool is 110. Seat 1 now expects
+   **48.57**, or **44.16%** of that pool. The image stays unchanged.
+   Confirm with **Use prizes** or switch back with **Paste table**.
+
+### Paste two columns
+
+Paste the following lines into **Import list** and choose **Review list**.
+
+```text
+Place   Payout
+1st     $60.00
+2–3     $20.00
+```
+
+Both second and third get 20. With the starting chip proportions the
+first seat expects 40. Everyone is guaranteed 20 and half the time Seat 1
+wins another 40. For chips choose **Stack example** or paste this table.
+
+```text
+Seat    Chips
+1       10000
+2       6000
+3       4000
+```
+
+- Include a header. Separate columns with spaces, a tab or `|`. Keep the
+  numbers in order starting at 1. Use all 2–10 remaining seats and keep
+  them in the same order as the calculator. The comparison follows seat
+  numbers. Each stack needs 1 to 1,000,000,000 whole chips.
+- Enter US dollar prizes highest first with up to two decimal places.
+  Enter up to 999,999,999.99 per place. Use a dot for cents.
+  Unlisted places receive zero. If there are more
+  payouts than seats, add the stacks first. When reducing the field,
+  shorten the prize list first. A tie range repeats the amount for
+  every place within it.
+- Correct numbers on the right. Editing the source table on the left
+  discards those corrections. The preview shows every seat when there is room.
+  For long tables check the summary and the paid count.
+  Paste up to 4 KiB. Each reviewed list must fit the calculator’s
+  100-byte field after conversion to plain comma-separated amounts.
+
+### Check an image before use
+
+Use a downloaded, still PNG or JPEG of one two-column table with headings.
+Crop out names, extra columns and other tables. The limits are 8 MiB,
+8 million pixels and 4,096 pixels on either side. A poker table with
+scattered chip counts or a full lobby with extra columns can fail.
+Paste a table instead if the crop is unclear.
+
+WSolver uses [Apple Vision](https://developer.apple.com/documentation/vision/recognizing-text-in-images)
+on this Mac. It reads the image you select. It does not capture your
+screen, upload the file or save the image to your studies. The first
+read can take a while. **Paste table** discards the image review.
+A previous read may still need to finish before another can start.
+
+Check the headings, the last row, every digit and the total. Gold marks
+beside the image flag lower confidence. A high-confidence reading can
+still lose a digit or a whole final row. If any places or seats are
+missing, try a clearer crop or enter the table yourself. Only
+**Use prizes** or **Use stacks** changes the Exact ICM calculation.
 
 ## Price a preflop call
 
