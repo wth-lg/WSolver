@@ -71,35 +71,46 @@ pub fn best_five(board: &[Card], hole: [Card; 4]) -> Result<Selection, String> {
         seen |= 1 << card;
     }
     let (rank, hole, board) = select(board, hole);
-    // chop-solver 0.7 packs the category above the five kicker nibbles.
-    use Category::*;
-    let category = [
-        HighCard,
-        OnePair,
-        TwoPair,
-        ThreeOfAKind,
-        Straight,
-        Flush,
-        FullHouse,
-        FourOfAKind,
-        StraightFlush,
-    ][(rank >> 20) as usize];
-    Ok(Selection {
-        hole,
-        board,
-        category,
-        rank,
-    })
+    Ok(Selection::ranked(rank, hole, board))
+}
+
+impl Selection {
+    fn ranked(rank: u32, hole: [Card; 2], board: [Card; 3]) -> Self {
+        // chop-solver 0.7 packs the category above the five kicker nibbles.
+        use Category::*;
+        let category = [
+            HighCard,
+            OnePair,
+            TwoPair,
+            ThreeOfAKind,
+            Straight,
+            Flush,
+            FullHouse,
+            FourOfAKind,
+            StraightFlush,
+        ][(rank >> 20) as usize];
+        Self {
+            hole,
+            board,
+            category,
+            rank,
+        }
+    }
 }
 
 #[inline]
-fn select(board: &[Card], [a, b, c, d]: [Card; 4]) -> (u32, [Card; 2], [Card; 3]) {
+fn pairs([a, b, c, d]: [Card; 4]) -> [[Card; 2]; 6] {
+    [[a, b], [a, c], [a, d], [b, c], [b, d], [c, d]]
+}
+
+#[inline]
+fn select(board: &[Card], hand: [Card; 4]) -> (u32, [Card; 2], [Card; 3]) {
     let mut best = (0, [0; 2], [0; 3]);
     for i in 0..board.len() - 2 {
         for j in i + 1..board.len() - 1 {
             for &z in &board[j + 1..] {
                 let (x, y) = (board[i], board[j]);
-                for [p, q] in [[a, b], [a, c], [a, d], [b, c], [b, d], [c, d]] {
+                for [p, q] in pairs(hand) {
                     let rank = five::strength([p, q, x, y, z]);
                     if rank > best.0 {
                         best = (rank, [p, q], [x, y, z]);
