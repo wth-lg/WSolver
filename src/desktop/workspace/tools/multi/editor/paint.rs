@@ -1,5 +1,6 @@
 mod grid;
 mod suits;
+mod weight;
 
 use super::super::matrix::Matrix;
 use super::*;
@@ -137,44 +138,7 @@ impl Draft {
             }
             return Some(Finish::Close);
         }
-        label(
-            ui,
-            row(48., 21.).left_center(),
-            if self.suits {
-                "Pick a weight, then choose the cards."
-            } else {
-                "How often is each hand included?"
-            },
-            15.,
-            MUTED,
-        );
-        let width = (r.width() - 24.) / 5.;
-        for (i, p) in [0, 25, 50, 75, 100].into_iter().enumerate() {
-            let b = rect(
-                r.left() + i as f32 * (width + 6.),
-                r.top() + 79.,
-                width,
-                38.,
-            );
-            let selected = p == self.brush;
-            let title = if p == 0 {
-                "Erase".into()
-            } else {
-                format!("{p}%")
-            };
-            let res = button_response(
-                ui,
-                b,
-                &title,
-                selected.then_some(if p == 0 { CORAL } else { MINT }),
-            );
-            res.widget_info(|| {
-                WidgetInfo::selected(Role::RadioButton, true, selected, format!("Paint {title}"))
-            });
-            if res.clicked() {
-                self.brush = p;
-            }
-        }
+        self.choose_weight(ui, r);
         let third = (r.width() - 16.) / 3.;
         let action = |i: f32| rect(r.left() + i * (third + 8.), r.top() + 132., third, 34.);
         if self.suits {
@@ -224,10 +188,7 @@ impl Draft {
             .map(|&k| f64::from(self.weights[k]))
             .sum();
         let title = format!("{count} of {possible} live hands");
-        let stats = format!(
-            "{total:.2} weighted   ·   {:.2}% of all hands",
-            100. * total / possible as f64
-        );
+        let stats = weight::summary(total, possible);
         let band = row(189., 9.);
         ui.painter().rect_filled(band, 4, WELL);
         if total > 0. {
