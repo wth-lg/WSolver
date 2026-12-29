@@ -1,6 +1,7 @@
 mod guide;
 mod menus;
 mod requests;
+mod summary;
 mod table;
 use super::{Draft, Street};
 use super::{Job, Spot, announce, cards, decimal, spots::NODES};
@@ -107,6 +108,7 @@ pub(super) struct Study {
     seat: Seat,
     teaching: bool,
     all: bool,
+    summary: Option<summary::Summary>,
     guide: Option<guide::Guide>,
     sizes: Vec<u8>,
     editor: Option<requests::Editor>,
@@ -132,6 +134,7 @@ impl Study {
         Self {
             teaching,
             all: false,
+            summary: None,
             guide: None,
             plan: Openings::including_menu(&spot.game, seat, &SIZES),
             spot,
@@ -153,6 +156,7 @@ impl Study {
         let spot = self.spot.clone();
         self.progress = Default::default();
         let progress = self.progress.clone();
+        self.summary = None;
         self.result = None;
         self.transfer_error = None;
         match Job::spawn(ui.ctx().clone(), move |cancel| {
@@ -185,6 +189,9 @@ impl Study {
                     Verdict::Best(i) => i,
                     _ => report.current,
                 };
+                if self.all {
+                    self.summary = summary::Summary::new(report, &mut self.selected);
+                }
             }
             self.result = Some(result);
             self.job = None;
@@ -254,7 +261,13 @@ impl Study {
                 match &self.result {
                     Some(Ok(report)) => {
                         let previous = self.selected;
-                        table::results(ui, r, report, &mut self.selected, self.all);
+                        if let Some(summary) = &mut self.summary
+                            && summary.open
+                        {
+                            summary.show(ui, r, report, &mut self.selected);
+                        } else {
+                            table::results(ui, r, report, &mut self.selected, self.all);
+                        }
                         if self.selected != previous {
                             self.transfer_error = None;
                             ui.ctx().request_discard("Change selection");
@@ -312,10 +325,23 @@ impl Study {
         readout(ui, r.with_max_x(r.right() - 320.), "game", || {
             format!("{title}. Board {}. {summary}.", s.board)
         });
-        self.edit(ui, rect(r.right() - 300., r.top() + 2., 136., 40.));
+        let y = r.top() + 2.;
+        let back = if let Some(sheet) = &mut self.summary {
+            let label = if sheet.open { "All games" } else { "How many?" };
+            if button(ui, rect(r.right() - 357., y, 111., 40.), label, Some(BLUE)) {
+                sheet.toggle(&mut self.selected);
+                self.transfer_error = None;
+                ui.ctx().request_discard("Switch size results");
+            }
+            self.edit(ui, rect(r.right() - 238., y, 100., 40.));
+            130.
+        } else {
+            self.edit(ui, rect(r.right() - 300., y, 136., 40.));
+            154.
+        };
         button(
             ui,
-            rect(r.right() - 154., r.top() + 2., 154., 40.),
+            rect(r.right() - back, y, back, 40.),
             "Back to editor",
             None,
         )
@@ -338,6 +364,7 @@ impl Study {
             let b = button_response(&controls, row, title, current.then_some(BLUE));
             b.widget_info(|| WidgetInfo::selected(Role::RadioButton, b.enabled(), current, title));
             if b.clicked() && !current {
+                self.summary = None;
                 self.result = None;
                 self.seat = seat;
                 self.transfer_error = None;
@@ -354,6 +381,7 @@ impl Study {
             None,
         ) {
             self.all = !self.all;
+            self.summary = None;
             self.result = None;
             self.transfer_error = None;
             self.plan = menus::plan(&self.spot, self.seat, &self.sizes, self.all);
