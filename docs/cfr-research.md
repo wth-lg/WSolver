@@ -21,7 +21,7 @@ For **Button & blinds**, [six rules on the same deals](late-cfr.md)
 favored linear CFR. See which hands dropped out of practice when larger
 batches cut training time and why these estimates differ from a heads-up gap.
 
-## Why Compact still has nine methods
+## Why Study offers nine methods
 
 Open **Tools → Solver lab → Compare methods → All 9 methods → Run all 9**.
 Start by checking the rows for **Stock** and **DCFR+**.
@@ -35,6 +35,10 @@ negative regret after round 50 beat Stock on four of those eight flops.
 Linear CFR reached the target on all four deals in its own test. On the
 two flops it needed 270 rounds each, against Stock’s 120 and 150.
 Both variants stayed experimental.
+
+[WOP-CFR](#what-changes-after-500-rounds) needs 501 rounds before its
+first measurement. A short solve could finish with no strategy to study.
+Use [the long comparison](compare-cfr.md#compare-a-delayed-average) to test it.
 
 ## What a small gap tells you
 
@@ -174,6 +178,35 @@ as `prediction_bytes`. The [trainer’s memory check](https://github.com/wth-lg/
 includes the tree template and working buffers. [GTOpen’s PCFR+](https://github.com/MatthewPDingle/GTOpen/blob/a64e17d9347f6d02fdba674fa7416d14b733e359/crates/solver/src/cfr.rs#L423-L438)
 also allocates prediction storage on demand.
 
+### What changes after 500 rounds?
+
+The [long comparison](compare-cfr.md#compare-a-delayed-average) adds
+[Warm-started Optimistic Predictive CFR](https://arxiv.org/html/2602.16928v3#S4.SS3.SSS2).
+The delay is only one part of the rule. The [Rust update](../src/postflop/update/wop.rs)
+also discounts signed regret, reduces its optimism over time and gives
+more weight to actions with high projected scores.
+
+Use round `t = 1, 2, …`, with the paper’s zero-based index `n = t − 1`.
+Let `d(x)` be `t^1.5 / (1 + t^1.5)` for nonnegative `x`, and
+`1 / (1 + t^0.1)` otherwise. All three arrays start at zero.
+
+1. Play the policy obtained by normalizing the last projected scores.
+   Use a uniform mix for a zero total and apply any locks. Compute each
+   action’s instantaneous counterfactual regret `r` against this mix.
+2. Keep signed regret `R′ = d(R) × R + r`. Form the next score as
+   `max(0, d(R′) × R′ + 100 / (100 + n) × r)^1.5`. Check the sign
+   again after adding `r`. It may have flipped.
+3. Starting at round 501, add `t² × own reach × played probability`
+   to each strategy sum. Normalize those sums per hand for the measured
+   profile. The first observation receives weight 251,001 at unit reach.
+
+[Li et al., Listings 1 and 5](https://arxiv.org/html/2602.16928v3#S7.SS2.SSS2)
+specify the order and weighting. Compact updates the first player, then
+the second against the first player’s new strategy. It visits the full
+chance tree. As with the other predictors, budget an additional four
+bytes per stored hand-action. A published result in a different game
+doesn’t give a time or accuracy guarantee on this tree.
+
 ## What the experiments measured
 
 **Discounting on poker trees.** [Hang Xu and colleagues, IJCAI 2024](https://ijcai.org/proceedings/2024/583)
@@ -214,7 +247,7 @@ Batching work on a fixed tree is worth testing on a CPU.
 
 ### Why keep the same learning rule when speeding up a solve?
 
-**All nine methods share the same hand evaluator.** In a
+**All Compact methods share the same hand evaluator.** In a
 [reference Rust implementation](https://github.com/b-inary/postflop-solver/blob/main/src/game/evaluation.rs),
 the terminal evaluator has separate paths for folds and showdowns.
 Our [paired river prices](speed.md#one-pass-for-river-folds-and-calls) reuse a
@@ -236,7 +269,8 @@ which results you can expect to see in Solver lab.
   start collecting the WOP-CFR average after 500 iterations. Both
   held-out Stock solves finished in under 200. Running the listing with
   our 300-round cap would leave the average empty. A test of that method
-  needs its own warm-up and a budget that includes the time spent on it.
+  needs a budget that covers its warm-up. [Compare that cost](compare-cfr.md#compare-a-delayed-average)
+  in a separate trial.
 - **Sample different cards.** [Correlated chance sampling](https://arxiv.org/abs/2607.27035)
   changes how Monte Carlo CFR draws chance outcomes. The authors report
   improvements on Kuhn and Leduc poker. Compact already traverses every
