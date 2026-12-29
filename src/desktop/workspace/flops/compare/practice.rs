@@ -1,7 +1,7 @@
 //! One transient set on the comparison's selected line. Only Next changes the draws.
-mod play;
+use crate::desktop::deal::{bb, play, primary};
 
-use super::{Line, SEAT, drill, groups::Group, percent, table};
+use super::{Line, drill, groups::Group, percent, table};
 use crate::desktop::paint::*;
 use chop_solver::cards::Card;
 use drill::Unavailable;
@@ -236,25 +236,6 @@ impl Session {
         }
         true
     }
-}
-
-fn bb(x: f64) -> String {
-    if x == 0. {
-        "0".into()
-    } else if x.abs() < 0.0001 || x.abs() >= 1e5 {
-        format!("{x:.3e}")
-    } else {
-        format!("{x:.4}")
-    }
-}
-
-fn primary(ui: &Ui, p: Pos2, title: &str, focus: bool) -> bool {
-    let b = button_response(ui, rect(p.x, p.y, 164., 44.), title, Some(MINT));
-    b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), title));
-    if focus {
-        b.request_focus();
-    }
-    b.clicked()
 }
 
 fn sheet(ui: &Ui, r: Rect, line: &Line, method: &str) -> Rect {

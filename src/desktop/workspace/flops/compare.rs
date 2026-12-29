@@ -10,7 +10,8 @@ mod update;
 use super::{Data, details, list::percent, saved::Dialog};
 use crate::desktop::store::reports::{Entry, Grouping, Header, INVALID};
 use crate::desktop::{
-    model::{Setup, chips, display_chips},
+    deal::{Line, SEAT, move_name},
+    model::Setup,
     paint::*,
 };
 pub(super) use changes::Changes;
@@ -26,11 +27,10 @@ use std::{
     time::Duration,
 };
 use wsolver::{
-    navigation::{Action, Kind, Next, Tree},
+    navigation::Tree,
     reports::flops::strategy::{archive, drill},
 };
 
-const SEAT: [&str; 2] = ["OOP", "IP"];
 const SECONDS: u32 = 60;
 
 pub(super) struct View {
@@ -156,41 +156,6 @@ impl Job {
     }
 }
 
-#[derive(Default, Clone)]
-struct Line {
-    title: String,
-    paid: [f32; 2],
-    actor: String,
-    receipt: String,
-    actions: Vec<Move>,
-}
-
-#[derive(Clone)]
-struct Move {
-    name: String,
-    color: Color32,
-    payment: String,
-}
-
-// All native amounts include prior payments, even on a fold. Only smooth
-// arithmetic roundoff when subtracting, never an explicit opening size.
-fn payment(a: Action, paid: f32) -> String {
-    if paid == 0. {
-        chips(a.amount)
-    } else {
-        display_chips(a.amount - paid)
-    }
-}
-
-fn move_name(a: Action, paid: f32) -> String {
-    match a.kind {
-        Kind::Raise => format!("Raise to {}", chips(a.amount)),
-        Kind::AllIn if paid > 0. => format!("All-in to {}", chips(a.amount)),
-        Kind::Call => format!("Call {}", payment(a, paid)),
-        _ => action(&a, 0).0,
-    }
-}
-
 // Display labels follow native node and column order. Only exact tree keys go to the solver.
 impl View {
     pub(super) fn reopen(
@@ -226,53 +191,8 @@ impl View {
     }
 
     pub fn new(tree: &Tree) -> Self {
-        let mut lines = vec![Line::default(); tree.decisions().len()];
-        lines[0].title = "Flop start".into();
         let spot = tree.spot();
-        for d in tree.decisions() {
-            let p = d.player;
-            let paid = lines[d.index].paid;
-            let seat = SEAT[p];
-            let position = ["Out of position", "In position"][p];
-            let pot = spot.pot + paid[0] + paid[1];
-            let call = d.choices.iter().find(|c| c.action.kind == Kind::Call);
-            let price = match call {
-                Some(c) => {
-                    let due = c.action.amount - paid[p];
-                    format!(
-                        "{} bb to call   ·   {} bb after calling",
-                        payment(c.action, paid[p]),
-                        display_chips(pot + due)
-                    )
-                }
-                None => "Free check".into(),
-            };
-            lines[d.index].actor = format!("{position} to act  ·  {seat}");
-            lines[d.index].receipt = format!(
-                "{seat} paid {} bb   ·   {} bb behind   ·   Pot {} bb   ·   {price}",
-                chips(paid[p]),
-                display_chips(spot.stack - paid[p]),
-                display_chips(pot)
-            );
-            for c in &d.choices {
-                let name = move_name(c.action, paid[p]);
-                if let Next::Decision(next) = c.next {
-                    let title = if d.index == 0 {
-                        format!("{seat} {name}")
-                    } else {
-                        format!("{}  ›  {seat} {name}", lines[d.index].title)
-                    };
-                    lines[next].title = title;
-                    lines[next].paid = paid;
-                    lines[next].paid[p] = c.action.amount;
-                }
-                lines[d.index].actions.push(Move {
-                    name,
-                    color: action(&c.action, c.column).1,
-                    payment: format!("Pay {} bb now", payment(c.action, paid[p])),
-                });
-            }
-        }
+        let lines = Line::describe(tree.decisions(), spot.pot, spot.stack, SEAT);
         Self {
             changes: None,
             focus_compare: false,

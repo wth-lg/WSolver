@@ -12,39 +12,13 @@ use wsolver::{
     reports::flops::strategy::{Status, Strategy},
 };
 
-pub(super) fn fit(ui: &Ui, r: Rect, text: &str, size: f32, color: Color32) {
-    let mut job = text::LayoutJob::simple_singleline(text.into(), bold(size), color);
-    job.wrap = epaint::text::TextWrapping::truncate_at_width(r.width());
-    let g = ui.painter().layout_job(job);
-    if g.elided {
-        ui.interact(r, ui.make_persistent_id(("details", text)), Sense::hover())
-            .on_hover_text(text);
-    }
-    ui.painter()
-        .galley(r.left_center() - vec2(0., g.size().y / 2.), g, color);
-}
-
-pub(super) fn frequency(p: f64) -> String {
-    if (p > 0. && p < 0.00001) || (p < 1. && p > 0.999995) {
-        percent(p)
-    } else {
-        format!("{:.3}%", p * 100.)
-    }
-}
+pub(super) use crate::desktop::deal::{fit, frequency, gap};
 
 pub(super) fn value(ev: f64) -> String {
     if ev.abs() >= 1e5 || (ev != 0. && ev.abs() < 0.0001) {
         format!("{ev:+.3e}")
     } else {
         format!("{ev:+.4}")
-    }
-}
-
-pub(super) fn gap(p: f64) -> String {
-    if (p > 0. && p < 0.00001) || p >= 1000. {
-        format!("{p:.2e}%")
-    } else {
-        format!("{p:.5}%")
     }
 }
 

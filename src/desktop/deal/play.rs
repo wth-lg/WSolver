@@ -1,5 +1,6 @@
 use super::*;
 use crate::desktop::model::{chips, display_chips};
+use wsolver::reports::flops::strategy::drill;
 use wsolver::{navigation::Method, postflop::sharing::Mode};
 
 fn center(ui: &Ui, p: Pos2, text: &str, size: f32, color: Color32) {
@@ -7,7 +8,7 @@ fn center(ui: &Ui, p: Pos2, text: &str, size: f32, color: Color32) {
         .text(p, Align2::CENTER_CENTER, text, bold(size), color);
 }
 
-pub(super) fn felt(
+pub(in crate::desktop) fn felt(
     ui: &Ui,
     body: Rect,
     line: &Line,
@@ -22,8 +23,8 @@ pub(super) fn felt(
     let x = r.center().x;
     let header = r.shrink2(vec2(24., 7.)).with_max_y(y + 36.);
     let title = format!("{}     ·     {}", line.actor, line.title);
-    table::fit(ui, header, &title, 17., MINT);
-    table::fit(
+    fit(ui, header, &title, 17., MINT);
+    fit(
         ui,
         header.translate(vec2(0., 29.)),
         &line.receipt,
@@ -35,7 +36,7 @@ pub(super) fn felt(
     let height = (h - 130.).min(144.);
     let pitch = height * 0.7 + 8.;
     let middle = r.center().y + 43.;
-    let actor = SEAT[q.player];
+    let actor = line.seats[q.player];
     let hand = format!("YOUR HAND   ·   {actor}");
     for (cx, cards, name) in [
         (x - 1.27 * pitch, &q.board[..], "FLOP"),
@@ -50,7 +51,7 @@ pub(super) fn felt(
             card(ui, Rect::from_center_size(at, vec2(pitch - 8., height)), c);
         }
     }
-    for (i, seat) in SEAT.iter().enumerate() {
+    for (i, seat) in line.seats.iter().enumerate() {
         let cx = r.left() + r.width() * [0.125, 0.875][i];
         let you = i == q.player;
         let title = if you {
@@ -87,7 +88,7 @@ pub(super) fn felt(
             line.receipt,
             card_names(&q.board),
             card_names(&q.cards),
-            SEAT[other],
+            line.seats[other],
             chips(line.paid[other]),
             display_chips(q.behind[other])
         )
@@ -103,7 +104,12 @@ fn tile(r: Rect, n: usize, i: usize) -> Rect {
     rect(x + 6., r.top() + 45., pitch - 12., 90.)
 }
 
-pub(super) fn choose(ui: &Ui, r: Rect, line: &Line, key: impl Fn(Key) -> bool) -> Option<usize> {
+pub(in crate::desktop) fn choose(
+    ui: &Ui,
+    r: Rect,
+    line: &Line,
+    key: impl Fn(Key) -> bool,
+) -> Option<usize> {
     let n = line.actions.len();
     let r = r.translate(vec2(0., 21.));
     center(
@@ -160,7 +166,7 @@ pub(super) fn choose(ui: &Ui, r: Rect, line: &Line, key: impl Fn(Key) -> bool) -
     choice
 }
 
-pub(super) fn feedback(
+pub(in crate::desktop) fn feedback(
     ui: &Ui,
     r: Rect,
     line: &Line,
@@ -188,7 +194,7 @@ pub(super) fn feedback(
             action.name.clone()
         };
         let ev = format!("{} bb EV", bb(m.ev.into()));
-        let mix = format!("{} mix", table::frequency(m.frequency.into()));
+        let mix = format!("{} mix", frequency(m.frequency.into()));
         ui.painter().rect_filled(t, 10, WELL);
         if picked {
             outline(ui, t, 10, action.color);
@@ -229,7 +235,7 @@ pub(super) fn feedback(
     let info = format!(
         "{method}{sharing}   ·   Target met at iteration {}   ·   Whole-game gap {} of pot",
         a.measurement.iterations,
-        table::gap(a.measurement.gap_pct)
+        gap(a.measurement.gap_pct)
     );
     let draws = format!(
         "Share of draws in this set    ·    Board {}    ·    Board + hand {}",
