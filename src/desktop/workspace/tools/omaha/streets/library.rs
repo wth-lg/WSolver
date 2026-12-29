@@ -50,10 +50,30 @@ fn labels(name: &str, tag: &str) -> Result<(), String> {
 const FORMAT: &str = "wsolver-omaha-setup-v1";
 const MAX_COPY: usize = 32 * 1024;
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Transfer {
     format: String,
     setup: Entry,
+}
+
+impl Entry {
+    pub fn from_copy(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_COPY {
+            return Err("Paste only one setup, up to 32 KiB.".into());
+        }
+        let copy: Transfer =
+            serde_json::from_str(text).map_err(|_| "Paste one complete setup from Copy setup.")?;
+        if copy.format != FORMAT {
+            return Err(
+                "This setup format is not supported. Use a copy from this version of WSolver."
+                    .into(),
+            );
+        }
+        labels(&copy.setup.name, &copy.setup.tag)?;
+        copy.setup.recipe.draft()?;
+        Ok(copy.setup)
+    }
 }
 
 impl Book {

@@ -1,6 +1,7 @@
 //! Saving is explicit. Opening produces an editable draft, never a solve.
 mod find;
 mod manage;
+mod paste;
 mod preview;
 
 use super::{
@@ -15,6 +16,7 @@ use eframe::egui::*;
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Page {
     List,
+    Paste,
     Open(usize),
     Manage(usize),
     Remove(usize),
@@ -28,6 +30,7 @@ pub(super) struct Browser {
     message: Option<(String, Color32)>,
     page: Page,
     copied: bool,
+    import: paste::Import,
     rename: manage::Rename,
     filter: find::Filter,
 }
@@ -89,6 +92,7 @@ impl Browser {
             message: None,
             page: Page::List,
             copied: false,
+            import: paste::Import::default(),
             rename: manage::Rename::default(),
             filter: find::Filter::default(),
         };
@@ -111,6 +115,21 @@ impl Browser {
             .show(ctx, |ui| match before {
                 Page::Open(i) => self.confirm(ui, i),
                 Page::Manage(i) | Page::Remove(i) => self.manage(ui, i),
+                Page::Paste => {
+                    if self
+                        .import
+                        .show(ui, self.book.as_mut().expect("open library"))
+                    {
+                        self.message = Some((
+                            "Added to My setups. Choose Open to review the game in the editor."
+                                .into(),
+                            MINT,
+                        ));
+                        self.filter = find::Filter::default();
+                        self.page = Page::List;
+                    }
+                    Ok(Action::Stay)
+                }
                 Page::List => self.list(ui, draft),
             });
         let action = if modal.should_close() && self.page == before {
@@ -127,6 +146,9 @@ impl Browser {
                 Action::Stay
             })
         };
+        if before == Page::Paste && self.page != before {
+            self.import = paste::Import::default();
+        }
         if before != self.page || !matches!(action, Action::Stay) {
             ctx.request_discard("Change the Omaha setup dialog");
         }
@@ -140,6 +162,14 @@ impl Browser {
         heading(ui, at(0., 17.), "Omaha setups", 23., TEXT);
         if button(ui, area(586., 0., 138., 34.), "Back to editor", None) {
             return Ok(Action::Close);
+        }
+        if self.book.is_some()
+            && button(ui, area(320., 0., 134., 34.), "Paste setup", None)
+            && !repeating(ui)
+        {
+            self.import = paste::Import::new();
+            self.message = None;
+            self.page = Page::Paste;
         }
         let notice =
             "Unencrypted on this Mac   ·   Includes ranges and training choices   ·   No results";
