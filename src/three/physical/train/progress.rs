@@ -19,7 +19,7 @@ pub struct Options {
     /// Worker limit. A rank-scanned river can use fewer to fit memory.
     pub workers: usize,
     pub memory_mib: usize,
-    /// Target for the largest individual gain in percent of the starting
+    /// Target for the largest permitted gain in percent of the starting
     /// pot. Zero disables early stopping on quality.
     pub target_pct: f64,
     /// Measure after the first round, on these multiples and at the end.
@@ -47,6 +47,7 @@ pub enum Stop {
 pub struct Solution<T = crate::three::physical::Dense> {
     pub profile: Profile<T>,
     /// Measurement for the returned average. Earlier wins on a tie.
+    /// Fixed actions also apply to each best reply. See [Profile::evaluate_unlocked].
     pub kept: Measurement,
     /// Final measurement, which can be worse in three-player games.
     pub last: Measurement,

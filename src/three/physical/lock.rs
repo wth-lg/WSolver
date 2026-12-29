@@ -1,6 +1,7 @@
 //! Independent strategy restrictions at a private decision. A fixed
 //! percentage for one hand is distinct from a frequency across a range.
 mod bind;
+pub(super) use bind::Entry;
 pub use bind::{Bindings, Rule, Share};
 
 const OPEN: u16 = u16::MAX;
@@ -162,4 +163,61 @@ fn bounded(value: f64) -> f64 {
 
 fn fraction(x: u16) -> f64 {
     f64::from(x) / f64::from(WHOLE)
+}
+
+impl Entry {
+    pub(super) fn hand(&self, offset: usize) -> usize {
+        self.first - offset
+    }
+
+    fn index(&self, offset: usize, i: usize) -> usize {
+        self.hand(offset) + i * usize::from(self.stride)
+    }
+
+    fn read(&self, offset: usize, data: &[f64]) -> [f64; 7] {
+        let mut row = [0.; 7];
+        for (i, v) in row[..self.mix.width as usize].iter_mut().enumerate() {
+            *v = data[self.index(offset, i)];
+        }
+        row
+    }
+
+    fn write(&self, offset: usize, data: &mut [f64], row: &[f64]) {
+        for (i, &v) in row.iter().enumerate() {
+            data[self.index(offset, i)] = v;
+        }
+    }
+
+    pub(super) fn distribute(&self, offset: usize, data: &mut [f64]) {
+        let mut row = self.read(offset, data);
+        let v = &mut row[..self.mix.width as usize];
+        self.mix.fill(v);
+        self.write(offset, data, v);
+    }
+
+    pub(super) fn choices(
+        &self,
+        offset: usize,
+        actions: &mut [f64],
+        current: f64,
+    ) -> Result<(), String> {
+        let mut row = self.read(offset, actions);
+        let v = &mut row[..self.mix.width as usize];
+        self.mix.choices(v, current)?;
+        self.write(offset, actions, v);
+        Ok(())
+    }
+
+    pub(super) fn best(&self, offset: usize, actions: &[f64]) -> Result<f64, String> {
+        let row = self.read(offset, actions);
+        Ok(self.mix.best(&row[..self.mix.width as usize])?)
+    }
+}
+
+impl Bindings {
+    pub(super) fn distribute(&self, data: &mut [f64]) {
+        for row in &self.rows {
+            row.distribute(0, data);
+        }
+    }
 }
