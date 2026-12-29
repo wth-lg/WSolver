@@ -1,7 +1,9 @@
 //! Conditional deal probabilities on the solved starting street.
 
 mod blockers;
+mod changes;
 pub use blockers::{BlockerComparison, BlockerGroup, GroupAction, PinnedAction};
+pub use changes::{ActionChange, HandChange};
 
 use super::{Choice, Decision, Solved};
 use chop_solver::{
@@ -45,7 +47,16 @@ pub struct Distribution<'a> {
 impl<'a> Distribution<'a> {
     /// Actor's mix if the non-acting seat holds these two cards, in either
     /// order. None if the holding cannot occur on this line.
-    pub fn actions_given(&self, [a, b]: [Card; 2]) -> Option<Vec<Frequency<'a>>> {
+    pub fn actions_given(&self, cards: [Card; 2]) -> Option<Vec<Frequency<'a>>> {
+        Some(mix(
+            self.decision,
+            self.report,
+            &self.hands[self.report.player],
+            self.compatible(cards)?,
+        ))
+    }
+
+    fn compatible(&self, [a, b]: [Card; 2]) -> Option<impl Fn(&Hand) -> f64 + use<>> {
         let actor = self.report.player;
         if a == b
             || !self.hands[1 - actor]
@@ -56,13 +67,13 @@ impl<'a> Distribution<'a> {
         }
         // Conditioning fixes the other hand. Weight by own reach alone
         // among compatible hands, or blockers would count twice.
-        Some(mix(self.decision, self.report, &self.hands[actor], |h| {
+        Some(move |h: &Hand| {
             if h.combo.holds(a) || h.combo.holds(b) {
                 0.
             } else {
                 h.reach
             }
-        }))
+        })
     }
 }
 
