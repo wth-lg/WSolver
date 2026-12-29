@@ -29,12 +29,14 @@ impl<T: Storage> Branches<'_, '_, T> {
         let n = self.reach[self.actor].len();
         let count = out.len() / self.stride;
         let nodes = &self.sweep.game.map.blocks[self.first..self.first + count];
-        let workers = work.scans.len();
-        debug_assert!(workers >= 1);
+        let groups = work.scans.len();
+        debug_assert!(groups >= 1);
 
-        if workers == 1 || count == 1 {
+        if groups == 1 || count == 1 {
             let sweep = Sweep {
-                workers,
+                // This sub-sweep stays inside the original pool. The
+                // group count controls further splits, never pool size.
+                workers: groups,
                 ..*self.sweep
             };
             let (next, values) = work.values.split_at_mut(n);
@@ -77,10 +79,10 @@ impl<T: Storage> Branches<'_, '_, T> {
             cells += nodes[cut].span;
             cut += 1;
         }
-        let left = (((cells + cut * leaf) * workers + total / 2) / total).clamp(1, workers - 1);
+        let left = (((cells + cut * leaf) * groups + total / 2) / total).clamp(1, groups - 1);
         let (a, b) = rows.split(cells);
         let (lo, hi) = out.split_at_mut(self.stride * cut);
-        let (p, q) = work.values.split_at_mut(work.values.len() / workers * left);
+        let (p, q) = work.values.split_at_mut(work.values.len() / groups * left);
         let (xs, ys) = work.scans.split_at_mut(left);
         let (first, second) = self.policy.split_at(n * cut);
         let (l, r) = rayon::join(
