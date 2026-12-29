@@ -428,7 +428,7 @@ impl Practice {
                 .record(journal, study, index, hand, choice, grade);
             deal.answer = Some((answer, AnswerView::Summary));
             let id = ui.make_persistent_id((deal.id, label_next));
-            self.answer(index, grade);
+            self.answer(index, choice, grade);
             ui.ctx().request_discard("Show practice answer");
             if key.is_some() || ui.ctx().egui_wants_keyboard_input() {
                 ui.memory_mut(|m| m.request_focus(id));
@@ -436,13 +436,13 @@ impl Practice {
         }
     }
 
-    fn answer(&mut self, node: usize, grade: Grade) {
+    fn answer(&mut self, node: usize, choice: usize, grade: Grade) {
         let Some(deal) = &mut self.deal else { return };
         self.answered += 1;
         if let Some(set) = &mut self.drill
             && !deal.retry
         {
-            set.grades.push(grade);
+            set.record(node, deal.hand, choice, grade);
         }
         if let Some(loss) = grade.loss() {
             self.graded += 1;

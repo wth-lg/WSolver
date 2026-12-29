@@ -17,14 +17,14 @@ pub(super) fn show(
         )
         .backdrop_color(Color32::from_black_alpha(190))
         .show(ui.ctx(), |ui| {
-            let height = if drill.is_some() {
-                244.
+            let size = if drill.is_some() {
+                vec2(620., if on_target(study) { 370. } else { 230. })
             } else {
-                dialog.presets.height()
+                vec2(552., dialog.presets.height())
             };
-            let (_, r) = ui.allocate_space(vec2(552., height));
+            let (_, r) = ui.allocate_space(size);
             let (start, leave) = match drill {
-                Some(set) => (set.results(ui, r), "Free play"),
+                Some(set) => (set.results(ui, r, study), "Free play"),
                 None => {
                     if dialog.presets.overlay(ui, r, &mut dialog.focus) {
                         return false;
@@ -42,79 +42,6 @@ pub(super) fn show(
             }
             start && !repeating(ui)
         })
-}
-
-impl Drill {
-    fn results(&self, ui: &Ui, r: Rect) -> bool {
-        let at = |y| r.min + vec2(0., y);
-        heading(ui, at(15.), "Drill complete", 25., TEXT);
-        right(
-            ui,
-            r.right_top() + vec2(0., 15.),
-            format!("{} answered", self.grades.len()),
-            16.,
-            MINT,
-        );
-        let losses = self.grades.iter().filter_map(|g| g.loss());
-        let count = losses.clone().count();
-        if count == 0 {
-            heading(ui, at(77.), "Target missed  ·  0 graded", 20., GOLD);
-            label(
-                ui,
-                at(113.),
-                "These provisional answers add no EV cost to your session.",
-                15.,
-                TEXT,
-            );
-        } else {
-            let total: f64 = losses.clone().map(f64::from).sum();
-            let misses = self
-                .grades
-                .iter()
-                .filter(|g| matches!(g, Grade::Lower(_)))
-                .count();
-            heading(ui, at(68.), format!("EV cost  {} bb", bb(total)), 21., MINT);
-            label(
-                ui,
-                at(101.),
-                format!(
-                    "{} graded    ·    {} bb per answer",
-                    count,
-                    bb(total / count as f64)
-                ),
-                16.,
-                TEXT,
-            );
-            let note = if misses == 0 {
-                format!("Every choice was within {CLOSE} bb of the best action.")
-            } else {
-                let max = bb(losses.fold(0., f32::max).into());
-                format!(
-                    "Over {CLOSE} bb on {misses} of {count} hands    ·    Largest loss  {max} bb"
-                )
-            };
-            label(
-                ui,
-                at(134.),
-                note,
-                15.,
-                if misses == 0 { TEXT } else { GOLD },
-            );
-        }
-        label(
-            ui,
-            at(176.),
-            "Only first attempts count here. Session and History include retries.",
-            14.,
-            MUTED,
-        );
-        button(
-            ui,
-            rect(r.right() - 150., r.bottom() - 38., 150., 38.),
-            "Play again",
-            Some(MINT),
-        )
-    }
 }
 
 impl Focus {

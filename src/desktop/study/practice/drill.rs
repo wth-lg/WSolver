@@ -1,6 +1,7 @@
 mod disk;
 mod panel;
 mod presets;
+mod recap;
 
 use super::*;
 
@@ -78,7 +79,7 @@ pub(super) struct Drill {
     focus: Focus,
     pub(super) node: usize,
     number: usize,
-    pub(super) grades: Vec<Grade>,
+    picks: Vec<recap::Pick>,
     // Even a History retry before the answer must restore the original question.
     paused: Option<Deal>,
 }
@@ -106,10 +107,19 @@ impl Drill {
             focus,
             node,
             number: 1,
-            grades: vec![],
+            picks: vec![],
             paused: None,
         };
         Some((set, Deal::new(hand)))
+    }
+
+    pub(super) fn record(&mut self, node: usize, hand: usize, action: usize, grade: Grade) {
+        self.picks.push(recap::Pick {
+            node,
+            hand,
+            action,
+            grade,
+        });
     }
 
     pub(super) fn position(&self) -> (usize, usize) {
@@ -126,7 +136,7 @@ impl Drill {
             for i in 0..self.focus.size {
                 let bar = rect(at.x + 160. + i as f32 * step, at.y - 3., step - 3., 6.);
                 ui.painter()
-                    .rect_filled(bar, 3, if i < self.grades.len() { MINT } else { LINE });
+                    .rect_filled(bar, 3, if i < self.picks.len() { MINT } else { LINE });
             }
         }
     }
