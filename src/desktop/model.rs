@@ -234,6 +234,13 @@ fn number(s: &str, name: &str) -> Result<f32, String> {
         .ok_or_else(|| format!("Enter a positive number for {name}."))
 }
 
+pub(super) struct Inputs {
+    pub pot: f32,
+    pub stack: f32,
+    pub threads: usize,
+    pub target: f32,
+}
+
 impl Setup {
     pub fn check_size(&self) -> Result<(), String> {
         let bytes: usize = [
@@ -280,7 +287,7 @@ impl Setup {
         Ok(cards)
     }
 
-    fn spot(&self, count: usize) -> Result<Spot, String> {
+    pub(super) fn inputs(&self) -> Result<Inputs, String> {
         self.limits.validate()?;
         let pot = number(&self.pot, "the pot")?;
         let stack = number(&self.stack, "the effective stack")?;
@@ -293,6 +300,21 @@ impl Setup {
         if !(1..=64).contains(&threads) {
             return Err("Choose between 1 and 64 threads.".into());
         }
+        Ok(Inputs {
+            pot,
+            stack,
+            threads,
+            target,
+        })
+    }
+
+    fn spot(&self, count: usize) -> Result<Spot, String> {
+        let Inputs {
+            pot,
+            stack,
+            threads,
+            target,
+        } = self.inputs()?;
         let mut spec = json!({
             "board": self.board, "pot": pot, "stack": stack, "oop_range": self.oop, "ip_range": self.ip,
             "threads": threads, "target_exploitability": target,

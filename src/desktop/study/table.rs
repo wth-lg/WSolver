@@ -249,7 +249,7 @@ pub(super) fn draw(ui: &Ui, r: Rect, session: &Session) {
     );
 }
 
-fn pot(ui: &Ui, center: Pos2, name: String, width: f32) {
+pub(in crate::desktop) fn pot(ui: &Ui, center: Pos2, name: String, width: f32) {
     let p = ui.painter();
     let font = fit(ui, &name, 17., width - 132.);
     let chips = font.size >= 14.;
