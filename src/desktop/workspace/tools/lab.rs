@@ -1,6 +1,7 @@
 mod chart;
 mod lines;
 mod methods;
+mod overview;
 mod results;
 mod sizes;
 mod solve;
@@ -44,6 +45,7 @@ pub(super) struct Lab {
     draft: Draft,
     view: View,
     sizes: sizes::Comparison,
+    all_methods: bool,
     methods: methods::Methods,
     share: bool,
     job: Option<Job>,
@@ -100,7 +102,11 @@ impl Lab {
                     Ok(Reply::Copy(draft)) => self.draft = draft,
                     Ok(Reply::Solved(report)) => self.result = Some(report),
                     Ok(Reply::Sizes(report)) => self.sizes.report = Some(report),
-                    Ok(Reply::Methods) => {}
+                    Ok(Reply::Methods) => {
+                        if let [a, b, ..] = &self.trace.all[..] {
+                            self.trace.runs = [a.1.clone(), b.1.clone()];
+                        }
+                    }
                     Err(e) => {
                         self.clear_result();
                         self.error = Some(e);
@@ -148,6 +154,7 @@ impl Lab {
             };
             let (start, switch, next) = match self.view {
                 View::Single => ("Run solver", sizes, View::Sizes),
+                View::Methods if self.all_methods => ("Run all 9", sizes, View::Sizes),
                 View::Methods => ("Run both", sizes, View::Sizes),
                 View::Sizes if self.sizes.task == Task::Add => {
                     ("Run test", "Single solve", View::Single)
@@ -163,14 +170,20 @@ impl Lab {
                 return;
             }
             if button(ui, run.with_max_x(split - 4.), start, Some(MINT)) || enter {
-                let [first, second] = self.methods.0;
+                let [first, _] = self.methods.0;
                 self.start(self.draft.configured().and_then(|spot| {
                     let ctx = ui.ctx().clone();
                     if self.view == View::Sizes {
                         self.sizes.run(ctx, spot, first, self.share)
                     } else {
-                        let other = (self.view == View::Methods).then_some(second);
-                        Job::solve(ctx, spot, first, other, self.share)
+                        let order = if self.view != View::Methods {
+                            solve::Order::Single(first)
+                        } else if self.all_methods {
+                            solve::Order::All(self.methods.lineup())
+                        } else {
+                            solve::Order::Pair(self.methods.0)
+                        };
+                        Job::solve(ctx, spot, order, self.share)
                     }
                 }));
                 ui.ctx().request_repaint();
@@ -199,6 +212,7 @@ impl Lab {
     fn switch(&mut self, ui: &Ui, view: View) {
         self.clear_result();
         self.view = view;
+        self.all_methods = false;
         if view == View::Sizes
             && let Some(original) = self.sizes.original.take()
         {
@@ -240,7 +254,15 @@ impl Lab {
         let y = r.bottom() - 277.;
         let pair = self.view == View::Methods;
         let (title, switch, next) = if pair {
-            ("Run in order", "Single solve", View::Single)
+            (
+                if self.all_methods {
+                    "First two runs"
+                } else {
+                    "Run in order"
+                },
+                "Single solve",
+                View::Single,
+            )
         } else {
             ("Method", "Compare methods", View::Methods)
         };
@@ -346,6 +368,8 @@ impl Draft {
         {
             let area = rect(p.x + i as f32 * step, y + 153., step - 6., 33.);
             label(ui, area.left_top() - vec2(0., 13.), name, 13., MUTED);
+            ui.ctx()
+                .accesskit_node_builder(ui.make_persistent_id(name), |node| node.set_label(name));
             changed |= fields::input(ui, area, name, field, false);
             if field.len() > 48 {
                 *field = String::new();

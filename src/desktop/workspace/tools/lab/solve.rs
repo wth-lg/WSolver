@@ -112,7 +112,24 @@ pub(super) struct Memory {
 pub(super) struct Trace {
     pub target: f32,
     pub runs: [Run; 2],
+    pub all: Vec<(Method, Run)>,
     pub size_checks: Vec<Option<Progress>>,
+}
+
+impl Trace {
+    fn run_mut(&mut self, i: usize) -> &mut Run {
+        if self.all.is_empty() {
+            &mut self.runs[i]
+        } else {
+            &mut self.all[i].1
+        }
+    }
+}
+
+pub(super) enum Order {
+    Single(Method),
+    Pair([Method; 2]),
+    All([Method; 9]),
 }
 
 #[derive(Default, Clone)]
@@ -200,15 +217,18 @@ impl Job {
         })
     }
 
-    pub fn solve(
-        ctx: Context,
-        spot: Spot,
-        method: Method,
-        second: Option<Method>,
-        share: bool,
-    ) -> Result<Self, String> {
+    pub fn solve(ctx: Context, spot: Spot, order: Order, share: bool) -> Result<Self, String> {
         Self::start(ctx.clone(), move |cancel, trace| {
-            trace.lock().unwrap().target = spot.target_exploitability;
+            {
+                let mut trace = trace.lock().unwrap();
+                trace.target = spot.target_exploitability;
+                if let Order::All(list) = &order {
+                    trace.all = list
+                        .iter()
+                        .map(|&method| (method, Run::default()))
+                        .collect();
+                }
+            }
             let train = |i: usize, input, method: Method| -> Result<Outcome, String> {
                 let trainer = if share {
                     Trainer::with_suit_sharing(input, cancel)
@@ -223,12 +243,12 @@ impl Job {
                     physical: None,
                     estimate,
                 };
-                trace.lock().unwrap().runs[i].memory = Some(memory);
+                trace.lock().unwrap().run_mut(i).memory = Some(memory);
                 // Keep the first and latest checkpoints as the chart thins out.
                 let mut stride = 10;
                 let outcome = trainer.run(method, cancel, |p| {
                     let mut trace = trace.lock().unwrap();
-                    let run = &mut trace.runs[i];
+                    let run = trace.run_mut(i);
                     run.checks += 1;
                     let points = &mut run.points;
                     let sample =
@@ -247,24 +267,28 @@ impl Job {
                     Method::Standard(_) => physical,
                     Method::Predictive(_) => physical + physical / 2,
                 });
-                trace.lock().unwrap().runs[i].memory = Some(memory);
+                trace.lock().unwrap().run_mut(i).memory = Some(memory);
                 Ok(outcome)
             };
-            let Some(second) = second else {
-                return train(0, spot, method).map(Report::new).map(Reply::Solved);
+            let methods: &[Method] = match &order {
+                Order::Single(method) => {
+                    return train(0, spot, *method).map(Report::new).map(Reply::Solved);
+                }
+                Order::Pair(list) => list,
+                Order::All(list) => list,
             };
-            for (i, method) in [method, second].into_iter().enumerate() {
+            for (i, &method) in methods.iter().enumerate() {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Cancelled. No results kept.".into());
                 }
                 let input = spot.clone();
-                trace.lock().unwrap().runs[i].started = Some(Instant::now());
+                trace.lock().unwrap().run_mut(i).started = Some(Instant::now());
                 ctx.request_repaint();
                 let start = Instant::now();
                 let result = train(i, input, method);
                 let elapsed = start.elapsed();
                 let opening = result.map(Opening::from_outcome);
-                trace.lock().unwrap().runs[i].finished = Some((elapsed, opening));
+                trace.lock().unwrap().run_mut(i).finished = Some((elapsed, opening));
             }
             Ok(Reply::Methods)
         })

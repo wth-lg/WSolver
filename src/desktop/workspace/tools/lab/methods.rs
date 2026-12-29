@@ -24,6 +24,18 @@ impl Default for Methods {
 }
 
 impl Methods {
+    pub(super) fn lineup(&self) -> [Method; 9] {
+        let mut all = METHODS;
+        for (i, m) in self.0.into_iter().enumerate() {
+            let at = all
+                .iter()
+                .position(|&v| method_name(v) == method_name(m))
+                .unwrap();
+            all[i..=at].rotate_right(1);
+        }
+        all
+    }
+
     pub fn controls(&mut self, ui: &mut Ui, r: Rect, pair: bool) -> bool {
         let previous = self.0.map(method_name);
         let count = if pair { 2 } else { 1 };
@@ -109,6 +121,13 @@ impl Lab {
         panel(ui, area);
         let r = area.shrink(18.);
         let p = r.min;
+        if self.method_toggle(ui, r) {
+            return;
+        }
+        if self.all_methods {
+            self.overview(ui, r);
+            return;
+        }
         let runs = &self.trace.runs;
         let names = self.methods.0.map(method_name);
         heading(ui, p + vec2(0., 12.), "Compare methods", 21., TEXT);
@@ -208,6 +227,20 @@ impl Lab {
     }
 }
 
+pub(super) fn elapsed(run: &Run, start: std::time::Instant) -> String {
+    let elapsed = run
+        .finished
+        .as_ref()
+        .map_or_else(|| start.elapsed(), |(t, _)| *t);
+    if elapsed.as_secs() > 0 {
+        format!("{:.3} s", elapsed.as_secs_f64())
+    } else if elapsed.as_micros() < 10 {
+        "<0.01 ms".into()
+    } else {
+        format!("{:.2} ms", elapsed.as_secs_f64() * 1000.)
+    }
+}
+
 pub(super) fn status(run: &Run) -> (&'static str, Color32) {
     match &run.finished {
         Some((_, Ok(result))) => match result.stop {
@@ -270,17 +303,7 @@ fn column(ui: &Ui, r: Rect, method: Method, run: &Run, i: usize) {
         );
         return;
     };
-    let elapsed = run
-        .finished
-        .as_ref()
-        .map_or_else(|| start.elapsed(), |(t, _)| *t);
-    let time = if elapsed.as_secs() > 0 {
-        format!("{:.3} s", elapsed.as_secs_f64())
-    } else if elapsed.as_micros() < 10 {
-        "<0.01 ms".into()
-    } else {
-        format!("{:.2} ms", elapsed.as_secs_f64() * 1000.)
-    };
+    let time = elapsed(run, start);
     if let Some((_, Err(msg))) = &run.finished {
         let msg = msg.replace(
             "above max_memory_mb",
