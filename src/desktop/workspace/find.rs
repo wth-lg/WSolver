@@ -230,6 +230,7 @@ impl Workspace {
                         self.tools.get_or_insert_default().import_tournament()
                     }
                     Destination::OmahaGroups => self.tools.get_or_insert_default().omaha_groups(),
+                    Destination::OmahaLocks => self.tools.get_or_insert_default().omaha_locks(),
                     Destination::OmahaMenu => self.tools.get_or_insert_default().omaha_menu(),
                     Destination::OmahaSizes => self.tools.get_or_insert_default().omaha_sizes(),
                     Destination::OmahaSetups => self.tools.get_or_insert_default().omaha_setups(),
@@ -398,7 +399,7 @@ impl Find {
                             .and_then(|t| t.omaha_group_notice())
                             .unwrap_or(item.hint),
                     ),
-                    Destination::OmahaMenu => (
+                    Destination::OmahaMenu | Destination::OmahaLocks => (
                         true,
                         tools
                             .and_then(|t| t.omaha_menu_notice())

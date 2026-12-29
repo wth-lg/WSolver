@@ -209,6 +209,10 @@ impl Omaha {
         self.streets.menu_notice()
     }
 
+    pub(super) fn open_locks(&mut self) {
+        self.streets.open_locks();
+    }
+
     pub(super) fn open_menu(&mut self) {
         self.streets.bet_menu();
     }

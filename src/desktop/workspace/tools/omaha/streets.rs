@@ -56,6 +56,7 @@ pub(super) struct Panel {
     rerun: Option<training::Training>,
     methods: Option<Box<methods::Sheet>>,
     group_example: bool,
+    lock_example: Option<Box<locks::Lesson>>,
 }
 
 enum State {
@@ -85,6 +86,7 @@ impl Default for Panel {
             rerun: None,
             methods: None,
             group_example: false,
+            lock_example: None,
         }
     }
 }
@@ -169,7 +171,9 @@ impl Solved {
 
 impl Panel {
     fn study_busy(&self) -> Option<&'static str> {
-        if self.rerun.is_some()
+        if self.lock_example.is_some() {
+            Some("Return to the Omaha bluff example.")
+        } else if self.rerun.is_some()
             || self.methods.is_some()
             || self.sizes.is_some()
             || self.editor.is_some()
@@ -191,6 +195,12 @@ impl Panel {
             matches!(self.state, State::Start { .. } if self.solved.is_some())
                 .then_some("Return to the current Omaha solve.")
         })
+    }
+
+    pub fn open_locks(&mut self) {
+        if self.menu_notice().is_none() {
+            self.lock_example = Some(Box::default());
+        }
     }
 
     pub fn bet_menu(&mut self) {
@@ -237,7 +247,9 @@ impl Panel {
     }
 
     pub fn size_notice(&self) -> Option<&'static str> {
-        if self.methods.is_some() {
+        if self.lock_example.is_some() {
+            Some("Return to the Omaha bluff example.")
+        } else if self.methods.is_some() {
             Some("Reopen your Omaha method comparison.")
         } else if self.rerun.is_some() {
             Some("Finish choosing the training method first.")
@@ -253,7 +265,8 @@ impl Panel {
     }
 
     pub fn compare_sizes(&mut self) {
-        if self.rerun.is_some()
+        if self.lock_example.is_some()
+            || self.rerun.is_some()
             || self.methods.is_some()
             || self.sizes.is_some()
             || self.job.is_some()
@@ -274,7 +287,7 @@ impl Panel {
     }
 
     pub fn browse(&mut self) {
-        if self.methods.is_some() {
+        if self.lock_example.is_some() || self.methods.is_some() {
             return;
         }
         self.rerun = None;
@@ -414,6 +427,13 @@ impl Panel {
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("Omaha explorer").max_rect(body));
+        if let Some(example) = &mut self.lock_example {
+            if !example.show(ui, body, gap) {
+                self.lock_example = None;
+                ui.ctx().request_discard("Return to Omaha game");
+            }
+            return;
+        }
         self.poll(ui);
         if let Some(sheet) = &mut self.methods {
             match sheet.show(ui, body, gap, &self.spot) {
