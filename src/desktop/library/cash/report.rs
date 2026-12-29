@@ -1,4 +1,5 @@
 //! One row per verified physical flop. The table uses original deal order for display.
+mod board;
 mod filter;
 mod view;
 use super::{INVALID, Index};
@@ -14,7 +15,9 @@ pub(super) const ENTRY: &str = "Compare flops";
 pub(super) struct Comparison {
     data: Saved,
     filters: filter::Filters,
-    boards: Vec<[u8; 3]>,
+    boards: Vec<board::Board>,
+    detail: Option<board::Board>,
+    return_to: Option<usize>,
     pot: f32,
     paths: [usize; 4],
     active: usize,
@@ -44,7 +47,10 @@ pub(super) fn load(
         }
         let (_, study) = index.open(i)?;
         data.add(&study.solved, cancel).map_err(|_| INVALID)?;
-        boards.push(study.board.try_into().map_err(|_| INVALID)?);
+        boards.push(board::Board {
+            row: i,
+            cards: study.board.try_into().map_err(|_| INVALID)?,
+        });
     }
     // Button response is first on screen. Use exact action keys, never DFS indices.
     let bet = format!("bet:{}", pot / 2.);
@@ -72,6 +78,8 @@ pub(super) fn load(
         data,
         filters: filter::Filters::new(),
         boards,
+        detail: None,
+        return_to: None,
         pot,
         paths,
         active: 0,
@@ -80,10 +88,14 @@ pub(super) fn load(
 }
 
 impl Comparison {
-    fn board(&self, cards: [u8; 3]) -> &[u8; 3] {
-        self.boards
+    pub(super) fn inspecting(&self) -> bool {
+        self.detail.is_some()
+    }
+    fn board(&self, cards: [u8; 3]) -> board::Board {
+        *self
+            .boards
             .iter()
-            .find(|b| cards.iter().all(|c| b.contains(c)))
+            .find(|b| cards.iter().all(|c| b.cards.contains(c)))
             .expect("verified saved board")
     }
 }

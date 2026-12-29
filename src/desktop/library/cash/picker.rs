@@ -47,6 +47,7 @@ enum Loaded {
 
 #[derive(Clone, Copy)]
 enum Task {
+    Inspect(usize),
     Report,
     Practice,
     Compare,
@@ -84,6 +85,14 @@ impl Drop for Book {
 }
 
 impl Book {
+    // A closed, fully measured comparison can be resumed from Home or Library
+    // after opening a row. Never carry a modal or active worker across tabs.
+    pub(in crate::desktop) fn leave(&mut self) {
+        if self.visible || self.job.is_some() || self.report.is_none() {
+            *self = Self::default();
+        }
+    }
+
     fn cancel(&self) {
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
@@ -153,7 +162,17 @@ impl Book {
             .show(ui.ctx(), |ui| {
                 let (_, r) = ui.allocate_space(vec2(890., 596.));
                 if reporting {
-                    report::show(ui, r, self.report.as_deref_mut());
+                    if let Some(report) = self.report.as_deref_mut()
+                        && report.inspecting()
+                    {
+                        if let Some(i) =
+                            report.preview(ui, r, self.job.is_some(), self.error.as_deref())
+                        {
+                            self.start(ui, Task::Inspect(i));
+                        }
+                    } else {
+                        report::show(ui, r, self.report.as_deref_mut());
+                    }
                     return;
                 }
                 if comparing {
@@ -221,14 +240,9 @@ impl Book {
         ui.ctx()
             .accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
         let close = modal.should_close();
-        if close
-            && !busy
-            && !live
-            && self
-                .report
-                .as_mut()
-                .is_some_and(|report| report.dismiss(ui))
-        {
+        if close && !busy && !live && self.report.as_mut().is_some_and(|report| report.back(ui)) {
+            self.cancel();
+            self.error = None;
             return None;
         }
         if close && !busy && !live && self.drill.as_mut().is_some_and(|d| d.back_to_recap(ui)) {
@@ -274,7 +288,13 @@ impl Book {
             return None;
         }
         match result.unwrap_or_else(|_| Err("Couldn’t load Ready cash. Try again.".into())) {
-            Ok(Loaded::Open(result)) => {
+            Ok(Loaded::Open(mut result)) => {
+                if let Task::Inspect(i) = job.task
+                    && let Err(e) = self.report.as_mut()?.enter(i, &mut result)
+                {
+                    self.error = Some(e.into());
+                    return None;
+                }
                 self.visible = false;
                 Some((result.0, Some(result.1)))
             }
@@ -334,6 +354,10 @@ impl Book {
                 let seed = RandomState::new().hash_one(());
                 practice::deal(heads_up()?, boards, seed, &flag).map(Loaded::Play)
             }
+            Task::Inspect(i) => heads_up()?
+                .open(i)
+                .map(|pair| Loaded::Open(Box::new(pair)))
+                .map_err(String::from),
             Task::Open => match deep_row {
                 Some(row) => deep::Index::get()?.open(row),
                 None => heads_up()?.open(selected),

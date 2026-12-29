@@ -264,7 +264,7 @@ impl Workspace {
             self.paused = Some(drill);
         }
         self.page = page;
-        self.cash = Default::default();
+        self.cash.leave();
         self.solutions = None;
         if page == Page::Library {
             self.shelf.refresh();
