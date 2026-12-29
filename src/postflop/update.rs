@@ -185,20 +185,32 @@ pub enum Predictive {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Prediction {
-    observed: f32,
-    next: f32,
-    lambda: f32,
-    average: f32,
+pub(crate) struct Prediction<T = f32> {
+    pub(crate) observed: T,
+    pub(crate) next: T,
+    pub(crate) lambda: T,
+    pub(crate) average: T,
 }
 
 impl Predictive {
     pub(super) fn coefficients(self, round: u32) -> Prediction {
+        let w = self.weights(round);
+        Prediction {
+            observed: w.observed as f32,
+            next: w.next as f32,
+            lambda: w.lambda as f32,
+            average: w.average as f32,
+        }
+    }
+
+    // Use the same round convention at both precisions. Only compact
+    // training rounds the factors to f32 before multiplying the arrays.
+    pub(crate) fn weights(self, round: u32) -> Prediction<f64> {
         let t = f64::from(round);
         let n = t - 1.;
         let keep = |s: f64| {
             let weight = s.powf(2.3);
-            (weight / (weight + 1.)) as f32
+            weight / (weight + 1.)
         };
         let (observed, next, lambda, gamma) = match self {
             Self::PcfrPlus => (1., 1., 1., 2),
@@ -209,7 +221,7 @@ impl Predictive {
             observed,
             next,
             lambda,
-            average: (n / t).powi(gamma) as f32,
+            average: (n / t).powi(gamma),
         }
     }
 }
