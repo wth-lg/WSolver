@@ -20,6 +20,7 @@ pub(super) enum Tool {
     Shove,
     Table,
     Late,
+    Defend,
     Cash,
     Three,
     Omaha,
@@ -108,7 +109,7 @@ impl Tools {
             );
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool
-                || (tool == Tool::Table && self.active == Tool::Late)
+                || (tool == Tool::Table && matches!(self.active, Tool::Late | Tool::Defend))
                 || (tool == Tool::Preflop && self.active == Tool::HeadsUp)
                 || (tool == Tool::Omaha
                     && matches!(
@@ -167,22 +168,41 @@ impl Tools {
                 ""
             }
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
-            Tool::Table | Tool::Late => {
-                let late = self.active == Tool::Late;
+            Tool::Table | Tool::Late | Tool::Defend => {
                 let r = strip.with_min_x(x + gap);
-                let (caption, title, next) = if late {
-                    ("100 bb each   ·   No rake", "Back to Table", Tool::Table)
-                } else {
-                    (self.table.caption(), "Button & blinds", Tool::Late)
-                };
                 let open = r.with_min_x(r.right() - 146.);
-                if button(ui, open, title, (!late).then_some(MINT)) {
-                    self.select(next);
+                let main = self.active == Tool::Table;
+                let title = if main {
+                    "Button & blinds"
+                } else {
+                    "Back to Table"
+                };
+                if button(ui, open, title, main.then_some(MINT)) {
+                    self.select(if main { Tool::Late } else { Tool::Table });
                     ui.ctx().request_discard("Changed table study");
                     return None;
                 }
-                let font = if r.width() < 364. { 13. } else { 15. };
-                label(ui, r.left_center(), caption, font, MUTED);
+                if main {
+                    let drill = r
+                        .with_max_x(open.left() - 8.)
+                        .with_min_x(open.left() - 131.);
+                    if button(ui, drill, "Defend BB", Some(BLUE)) {
+                        self.select(Tool::Defend);
+                        ui.ctx().request_discard("Defend the big blind");
+                        return None;
+                    }
+                    if drill.left() - r.left() >= 210. {
+                        label(ui, r.left_center(), self.table.caption(), 14., MUTED);
+                    }
+                } else {
+                    let status = if self.active == Tool::Late {
+                        "100 bb each   ·   No rake"
+                    } else {
+                        "Big blind   ·   No rake"
+                    };
+                    let font = if r.width() < 364. { 13. } else { 15. };
+                    label(ui, r.left_center(), status, font, MUTED);
+                }
                 ""
             }
             Tool::Omaha | Tool::OmahaRiver | Tool::OmahaLesson | Tool::OmahaPreflop => {
@@ -220,6 +240,7 @@ impl Tools {
             Tool::Shove => self.shove.show(ui, body, gap),
             Tool::Table => self.table.show(ui, body, gap, None),
             Tool::Late => self.table.show_late(ui, body, gap),
+            Tool::Defend => self.table.defend(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),
             Tool::Omaha | Tool::OmahaRiver => {

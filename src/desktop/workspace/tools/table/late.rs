@@ -7,6 +7,10 @@ mod setup;
 mod spots;
 use spots::Spot;
 
+pub(super) fn big_blind(ui: &Ui, r: Rect) {
+    setup::scene(ui, r, 2, None, false);
+}
+
 use super::Screen;
 use crate::desktop::paint::*;
 use eframe::egui::*;

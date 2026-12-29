@@ -33,6 +33,7 @@ pub(super) struct Table {
     screen: Screen<Study>,
     late: late::Lesson,
     wide: sampled::Wide,
+    defense: sampled::Defense,
     explorer: streets::Panel,
     flops: Option<Box<streets::Panel>>,
     cash: Option<Box<streets::Panel>>,
@@ -76,6 +77,10 @@ impl Drop for Table {
 }
 
 impl Table {
+    pub(super) fn defend(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        self.defense.show(ui, body, gap);
+    }
+
     pub(super) fn focus_late(&mut self) {
         self.late.focus = true;
     }

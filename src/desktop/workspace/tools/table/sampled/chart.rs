@@ -13,6 +13,7 @@ use wsolver::table::{
 
 pub(super) struct Panel {
     screen: Screen<Chart>,
+    coverage: Option<String>,
     tries: String,
     history: String,
     node: usize,
@@ -60,7 +61,9 @@ impl Panel {
             history.push_str(&format!("S{} {name}", seat + 1));
             step = step.play(seat, action).unwrap();
         }
-        if history.is_empty() {
+        if profile.example == super::Example::BigBlind {
+            history = "3 folds  ·  BTN 2.5 bb  ·  SB folds".into();
+        } else if history.is_empty() {
             history = "Start of hand   ·   Blinds and antes posted".into();
         }
         Self {
@@ -68,7 +71,13 @@ impl Panel {
             node,
             seat: d.actor,
             screen: Screen::First,
-            tries: "262144".into(),
+            coverage: None,
+            tries: if profile.example == super::Example::BigBlind {
+                "1048576"
+            } else {
+                "262144"
+            }
+            .into(),
             class: model::class_index(combo_cards(hand.combo as usize)),
             combo: 0,
             compare: 1,
@@ -118,26 +127,68 @@ impl Panel {
         ) {
             return false;
         }
-        if button(ui, row.with_max_x(row.left() + 132.), "Back to hand", None)
-            || key(ui, Key::Escape)
-        {
+        let blind = profile.example == super::Example::BigBlind;
+        let back = if blind {
+            "Back to lesson"
+        } else {
+            "Back to hand"
+        };
+        if button(ui, row.with_max_x(row.left() + 132.), back, None) || key(ui, Key::Escape) {
             ui.ctx().request_discard("Resume sampled hand");
             return true;
         }
         heading(
             ui,
             row.left_center() + vec2(150., 0.),
-            format!("Seat {}   /   Hand chart", self.seat + 1),
+            if blind {
+                "Big blind   /   Chart".into()
+            } else {
+                format!("Seat {}   /   Hand chart", self.seat + 1)
+            },
             18.,
             TEXT,
         );
-        label(
+        if fields::input(
             ui,
-            row.left_center() + vec2(366., 0.),
-            "Check-down after preflop  ·  No rake",
-            14.,
-            MUTED,
-        );
+            rect(row.right() - 264., row.top(), 124., row.height()),
+            "Fresh chart tries",
+            &mut self.tries,
+            false,
+        ) {
+            self.screen = Screen::Edited;
+            self.coverage = None;
+        }
+        let mut note = "Check-down after preflop  ·  No rake";
+        if blind && let Screen::Ready(c) = &self.screen {
+            note = self.coverage.get_or_insert_with(|| match c.calls() {
+                Some(p) if p.count() == c.combos.len() => {
+                    format!("All {} hands   ·   100% of reach", p.count())
+                }
+                Some(p) => format!(
+                    "{} hands   ·   {} of reach",
+                    p.count(),
+                    play::percent(p.share(), true)
+                ),
+                None => "No hands meet sample limits".into(),
+            });
+        }
+        let scope = row
+            .with_min_x(row.left() + 341.)
+            .with_max_x(row.right() - 360.);
+        label(ui, scope.left_center(), note, 14., MUTED);
+        if blind {
+            readout(ui, scope, "sampled hand support", || note.to_string());
+            ui.interact(
+                scope,
+                ui.make_persistent_id("reach details"),
+                Sense::hover(),
+            )
+            .on_hover_text(concat!(
+                "Hands with training reach, 30 training deals with opponent reach, ",
+                "30 effective fresh deals and no fallback. The percentage is ",
+                "their share of the measured line."
+            ));
+        }
         label(
             ui,
             row.right_center() - vec2(352., 0.),
@@ -145,10 +196,6 @@ impl Panel {
             14.,
             MUTED,
         );
-        let field = rect(row.right() - 264., row.top(), 124., row.height());
-        if fields::input(ui, field, "Fresh chart tries", &mut self.tries, false) {
-            self.screen = Screen::Edited;
-        }
         if button(
             ui,
             row.with_min_x(row.right() - 130.),
@@ -156,6 +203,7 @@ impl Panel {
             Some(MINT),
         ) {
             self.screen = self.measure(profile);
+            self.coverage = None;
             ui.ctx().request_discard("Measure this decision");
             return false;
         }
