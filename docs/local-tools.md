@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.55 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.56 elsewhere and use the original app to
+resume 0.56 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.57 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2790,6 +2790,25 @@ before rounding, following measured play from the turn. **Deal share**
 counts starting deals with this exact hand, line and river. The mix
 describes how you play once there. **Back to line** or **Esc** restores
 the first river. Comparing cards adds no training rounds.
+
+### Choose an overall rate
+
+In a solved Hold’em Study press **⌘K**, type `bet half` and press Return.
+Pick an opening move and enter a percentage. Choose **Solve overall rate**
+to see the result. The rate applies across the whole range. Each hand
+can play a different mix. A **Range** rule in **Draft** gives every
+selected hand the same mix.
+
+For a first try, open **Library → Player reads → Remove a bluff**.
+Choose **What if? → Overall rate**. Keep **Bet 10 overall** at **50%**,
+solve, then choose **Which hands?**. Select the kings to see their prices.
+**See replies** shows how queens respond. [Follow the numbers](opening-rate.md)
+and [compare learning methods](compare-cfr.md#compare-methods-at-one-rate).
+
+The experiment starts at the first decision even when you open it from
+a reply. Start without hand locks. Existing pins stay in the editor and
+sit out this experiment. A Native Study uses Compact Stock for this run.
+The result stays in the comparison and leaves the original Study in place.
 
 ### Remove the bluffs
 
