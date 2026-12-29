@@ -11,7 +11,7 @@ use chop_solver::cards::{Card, card_name, parse_card, rank, suit};
 use eframe::egui::*;
 use wsolver::{
     equity::omaha::postflop::{
-        Hand, PrizeHand,
+        Hand, Method, PrizeHand,
         navigation::{Explorer, Holding, Next, Position, PrizeExplorer, PrizeNext, Step},
     },
     pot_limit::Action,
@@ -23,7 +23,7 @@ pub(super) const SEAT: [&str; 2] = ["OOP", "IP"];
 #[derive(Clone, Copy)]
 pub(super) enum Policy<'a> {
     Chips(&'a Explorer),
-    Prizes(&'a PrizeExplorer),
+    Prizes(&'a PrizeExplorer<Method>),
 }
 
 pub(super) trait Values {

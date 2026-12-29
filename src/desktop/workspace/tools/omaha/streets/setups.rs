@@ -12,6 +12,9 @@ use super::{
 };
 use crate::desktop::{fields, paint::*};
 use eframe::egui::*;
+use wsolver::equity::omaha::postflop::Method;
+
+const FORECAST_NOTICE: &str = "Ranges saved unencrypted on this Mac   ·   After saving, the library needs WSolver 0.54 or later.";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Page {
@@ -171,8 +174,11 @@ impl Browser {
             self.message = None;
             self.page = Page::Paste;
         }
-        let notice =
-            "Unencrypted on this Mac   ·   Includes ranges and training choices   ·   No results";
+        let notice = if matches!(draft.training.method.schedule(), Method::Predictive(_)) {
+            FORECAST_NOTICE
+        } else {
+            "Unencrypted on this Mac   ·   Includes ranges and training choices   ·   No results"
+        };
         label(ui, at(0., 52.), notice, 14., GOLD);
         readout(ui, area(0., 40., 724., 24.), "storage", || {
             notice.to_owned()

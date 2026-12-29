@@ -31,7 +31,8 @@ pub enum Storage {
     I16,
 }
 
-/// Only compact setups store a training method. Unmarked spots use Native.
+/// Shared method keys for compact Hold’em and exact Omaha setups.
+/// Unmarked Hold’em spots use Native.
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Compact {
     #[serde(rename = "stock")]

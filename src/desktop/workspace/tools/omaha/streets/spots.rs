@@ -7,7 +7,7 @@ use wsolver::{
     equity::omaha::{
         deals, parse_hand,
         postflop::{
-            Betting, Limits, PrizeTrainOptions, TrainOptions,
+            Betting, Limits, Method, PrizeTrainOptions, TrainOptions,
             navigation::{
                 Explorer, Holding, Next, PrizeExplorer, PrizeNext, PrizeOptions, Step, UpdateOrder,
             },
@@ -54,7 +54,7 @@ pub(super) struct Spot {
 pub(super) struct Solved {
     flop: [Card; 3],
     pub chips: Arc<Explorer>,
-    pub prizes: Option<PrizeExplorer>,
+    pub prizes: Option<PrizeExplorer<Method>>,
     pub bluffs: Option<[f64; 2]>,
 }
 
@@ -306,9 +306,9 @@ impl Spot {
         }
     }
 
-    pub fn train_options(&self) -> TrainOptions {
+    pub fn train_options(&self) -> TrainOptions<Method> {
         TrainOptions {
-            schedule: self.training.schedule,
+            schedule: self.training.method.schedule(),
             max_iterations: self.rounds,
             target_pct: Some(self.target),
             max_work: self.work_limit(),
@@ -351,12 +351,12 @@ impl Spot {
                     max_work: PREP_WORK,
                 },
                 training: PrizeTrainOptions {
-                    schedule: self.training.schedule,
+                    schedule: self.training.method.schedule(),
                     max_iterations: self.rounds,
                     target_gain: Some(PRIZE_TARGET),
                     max_bytes: BYTES,
                     max_work: TRAIN_WORK,
-                    ..Default::default()
+                    time_limit: None,
                 },
             };
             Some(

@@ -64,7 +64,7 @@ pub(super) fn details(ui: &mut Ui, origin: Pos2, entry: &Entry) {
         ));
     }
     let training = Training {
-        schedule: g.schedule,
+        method: g.method,
         order: g.order,
     }
     .summary();

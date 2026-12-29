@@ -415,6 +415,12 @@ impl Draft {
             14.,
             MINT,
         );
+        readout(
+            ui,
+            rect(r.right() - 352., y - 14., 194., 28.),
+            "editor method",
+            || self.training.summary(),
+        );
         if button(
             ui,
             rect(r.right() - 146., y - 16., 146., 32.),
