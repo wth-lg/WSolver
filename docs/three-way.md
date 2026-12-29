@@ -49,6 +49,127 @@ is about **0.051 bb** out of the 11 bb starting pot.
    AKo **1.157%** of the time and folds it **92.898%** of the time.
    Each seat sees the same board and a different decision.
 
+## What if Seat 2 folds too often?
+
+In the **All hands** example, choose **Solve study**. From the result,
+choose **Try a lock**. Seat 1 has bet 3 bb. Seat 2 originally folded
+**63.699%** of the time facing this bet. Try making Seat 2 fold
+**75% with every hand**, even pocket aces. A strategy lock fixes
+a percentage for the hands you choose at one decision.
+
+Leave the other three actions on **Auto**. The solver can divide the
+remaining 25% differently for each hand. Who gains more from this
+change, the original bettor or the player on the button?
+
+Choose **Solve & compare**. All three players adjust. Read the changes
+in big blinds from the start of the river.
+
+| Player | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Seat 1 | +3.517 | +4.370 | +0.853 |
+| Seat 2 | +3.665 | +1.804 | −1.861 |
+| Seat 3, button | +3.817 | +4.826 | +1.008 |
+
+**Seat 3 gains the most in this example.** The three changes balance
+because the players split the same 11 bb pot with no rake. Both solves
+used PDCFR+ and the same stopping target. The largest gain for any player
+was **0.464% of the pot at round 225** before and **0.499% at round 100**
+after. Each calculation respects the locks in its own study.
+
+Choose **Moves**. Seat 1 now bets 3 bb much more often. Seat 2 faces
+this decision **68.395%** of the time, up from **9.676%**. The action
+rates below apply only when the bet occurs.
+
+| Seat 2’s response | Before | After | Change in percentage points |
+| --- | ---: | ---: | ---: |
+| Fold | 63.699% | 75.000% | +11.301 |
+| Call 3 bb | 15.435% | 18.716% | +3.282 |
+| Raise to 7.5 bb | 5.683% | 1.157% | −4.526 |
+| Raise to 9 bb | 15.183% | 5.127% | −10.056 |
+
+The changes use unrounded values. Each hand contributes in proportion
+to how often it reaches the decision. A dash means the selected hands
+never get there or have no compatible deals.
+
+### Which number measures the cost of the lock?
+
+Choose **Summary**. Now keep both opponents’ strategies fixed at their
+values from the second solve. Seat 2 earns **+1.804 bb** on average.
+Playing the best possible reply while still folding every hand 75% of
+the time at this decision would earn **+1.832 bb**. The increase is
+**0.029 bb** using unrounded values.
+
+**Extra if free** asks how much more Seat 2 could earn by dropping its
+locks while the opponents keep these same strategies. The unrestricted
+reply earns **+3.917 bb**, another **2.084 bb**. The other seats have no
+locks, so their extra is zero. This unilateral change differs from
+the **1.861 bb** that Seat 2 lost when everyone adjusted. Choose
+**Compare** to return to the two solves.
+
+### Choose your own hands and rates
+
+1. Start with a fresh **All hands → Solve study → Explore hand**. Choose
+   **Bet 3 bb → Lock range** for all of Seat 2’s hands. To select just a
+   few hands, choose **See hands** instead. Enter `QhJh`, choose
+   **Show hand → Lock moves** and switch between one hand, all QJs,
+   top pair and the whole range. The count excludes hands that already
+   have a lock here.
+2. Enter a percentage such as `70.25` beside **Fold**. **0%** rules a
+   move out. **100%** leaves no room for other moves. **Auto** releases a
+   percentage. One Auto move gets the entire remainder. With multiple
+   Auto moves, the solver chooses a split. Use **Cancel** to return to
+   the same cards with the earlier solution intact.
+3. Choose **Review setup → Check setup → Use setup → Solve study**.
+   Choose **Compare** when you added just one lock. Changing another
+   setting such as the pot removes that comparison. Only the small
+   summary of the previous result stays in memory.
+4. In **Explore hand → Bet 3 bb → Range map**, gold outlines mark hands
+   that have a lock. Select one to see the fixed rates. **As played**
+   tries the indicated move once and follows the saved policy afterward.
+   **Best later** also lets that seat drop its locks on later moves.
+   Practice skips a hand when its current action rates are restricted.
+
+To change an existing lock, choose **Back to setup → Edit setup** and
+open the gold lock button. **Edit rates → Use rates → Apply edits**
+stages changes. **Remove lock** marks one rule for removal. Confirm the
+count and check the setup again. Save a copy in **Saved setups** to
+keep the rules across launches. The comparison itself lasts only in
+the current workspace. If you change a board or price, review any
+rules that are no longer valid.
+
+### How a lock enters CFR
+
+The [study file](../examples/three-study-locked.json) holds the ordered
+board, a list of public moves, one-based seat number, selected hands
+and complete action menu. `3bb` means a total commitment on this street.
+A `fixed_bp` of `7500` means 75.00%. Use `null` for Auto. The example
+binds 1,081 private rows using 34,592 additional bytes for those entries.
+An ordinary study can omit `locks`. The solver checks the board, previous
+actions, seat and full price menu before it attaches a rule. Two rules
+cannot cover the same hand at the same decision.
+
+For fixed probabilities p and remaining probability r, each still-open
+move j represents a legal mixture. Its value is the sum of the fixed
+moves’ probability-weighted values plus r times the value of j.
+For example, if a fold is worth zero and a call is worth 8 bb, the
+mixture of 75% folds and 25% calls earns 2 bb. CFR can compare this
+mixture with putting the same remaining 25% on a raise. This gives
+the [update](../src/three/physical/sweep/restricted.rs) and the
+[best reply](../src/three/physical/lock.rs) the same choices. The rule
+also holds on hands with zero reach. All nine schedules use this
+transformation. The kept measurements respect every rule. In
+`result.unlocked`, each player in turn can change their whole strategy
+while the other two keep theirs.
+
+GTO Wizard describes both [nodelocking](https://help.gtowizard.com/how-to-use-nodelocking/)
+and [frequency locking](https://blog.gtowizard.com/announcing_frequency_locking_2_0/).
+These constraints answer different questions. Asking a whole range to
+fold 75% *on average* allows some hands to call every time and others
+to fold every time. WSolver fixes each selected hand separately here.
+An aggregate constraint couples decisions across hands. See
+[Davis, Waugh and Bowling](https://arxiv.org/abs/1809.07893) for a
+more general approach to constrained games.
+
 ## Paint a range and solve again
 
 Keep the **All hands** board and prices from the first exercise. What
@@ -234,6 +355,9 @@ target/release/wsolver three-study examples/three-study-turn.json --compare
 target/release/wsolver three-study examples/three-study-wide.json --estimate
 target/release/wsolver three-study examples/three-study-wide.json --compare
 target/release/wsolver three-study examples/three-study-wide.json --at 2 "3h Qc 9d Tc 5s"
+target/release/wsolver three-study examples/three-study-locked.json --estimate
+target/release/wsolver three-study examples/three-study-locked.json --at 2 "3h Qc 9d Tc 5s"
+target/release/wsolver three-study examples/three-study-locked.json --compare
 ```
 
 Pass `-` for standard input. Start at node zero and follow the `child`
