@@ -8,6 +8,7 @@ pub(super) struct Question {
     pub lesson: bool,
     choice: Option<usize>,
     coverage: String,
+    suits: Option<compare::Suits>,
 }
 
 impl Question {
@@ -29,11 +30,18 @@ impl Question {
             hand,
             lesson,
             choice: None,
+            suits: None,
             coverage,
         })
     }
 
     pub fn show(&mut self, ui: &Ui, c: &Chart, unit: f64, row: Rect, area: Rect, gap: f32) -> bool {
+        if let Some(suits) = &mut self.suits {
+            if suits.show(ui, c, unit, row, area, gap) {
+                self.suits = None;
+            }
+            return false;
+        }
         let back = if self.lesson {
             "Back to lesson"
         } else {
@@ -78,7 +86,24 @@ impl Question {
             })
         });
         if let Some(choice) = self.choice {
-            if reveal(ui, r, cards, choice, unit) && !repeat {
+            reveal(ui, r, cards, choice, unit);
+            let bar = r.with_min_y(r.bottom() - 48.);
+            let compare = button(
+                ui,
+                bar.with_max_x(bar.center().x - 5.),
+                "Compare suits   S",
+                None,
+            ) || key(ui, Key::S);
+            let next = button(
+                ui,
+                bar.with_min_x(bar.center().x + 5.),
+                "Next hand   N",
+                Some(MINT),
+            ) || key(ui, Key::N);
+            if compare && !repeat {
+                self.suits = Some(compare::Suits::new(c, self.hand));
+                ui.ctx().request_discard("Compare suits after answering");
+            } else if next && !repeat {
                 *self = Self::draw(c, self.lesson).expect("same supported chart");
                 ui.ctx().request_discard("Draw another big blind hand");
             }
@@ -190,7 +215,7 @@ fn ask(ui: &Ui, r: Rect) -> Option<usize> {
     picked
 }
 
-fn reveal(ui: &Ui, r: Rect, h: &Combo, choice: usize, unit: f64) -> bool {
+fn reveal(ui: &Ui, r: Rect, h: &Combo, choice: usize, unit: f64) {
     let q = h.row.supported_price().expect("hand drawn from calls");
     let delta = q.difference(1, 0).expect("both actions measured");
     let d = delta.ticks / unit;
@@ -254,10 +279,4 @@ fn reveal(ui: &Ui, r: Rect, h: &Combo, choice: usize, unit: f64) -> bool {
     readout(ui, r.with_max_y(r.bottom() - 60.), "answer", || {
         format!("{speech} {line}. {error}. {reason} {why}")
     });
-    button(
-        ui,
-        r.with_min_y(r.bottom() - 48.),
-        "Next hand   N",
-        Some(MINT),
-    ) || key(ui, Key::N)
 }

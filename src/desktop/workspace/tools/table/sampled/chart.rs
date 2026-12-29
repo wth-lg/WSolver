@@ -1,4 +1,5 @@
 //! One public decision. Closing this panel drops its projection before the line can change.
+mod compare;
 mod hands;
 mod prices;
 mod question;
