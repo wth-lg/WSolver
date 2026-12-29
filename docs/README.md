@@ -4,6 +4,10 @@ Why does a solver call a river bet with queens only half the time?
 Try the [river demo](../examples/river.json), then remove the bluffs. The change in the answer
 shows how much a strategy depends on the hands and actions you give the solver.
 
+[Explore a three-way flop](three-way.md). Follow a check to a set of nines,
+compare the price of betting with the price of changing future play and
+try the same spot with the answer hidden.
+
 The original engine comparison and [Mac experiment](mac-experiment.md)
 are historical. They used the CLI at `0.1.0-alpha.1` (commit `25de672`).
 
