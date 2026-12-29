@@ -69,9 +69,28 @@ impl<T: Send + 'static> Job<T> {
     }
 }
 
-pub(super) fn solve(ctx: Context, study: Study) -> Result<Job<Solution>, String> {
+pub(super) struct Solved {
+    pub solution: Arc<Solution>,
+    /// Additional value of freeing each replying player against the same opponents.
+    pub extra_bb: Option<[f64; 3]>,
+}
+
+pub(super) fn solve(ctx: Context, study: Study) -> Result<Job<Solved>, String> {
     Job::start(ctx, move |stop, progress| {
         let p = study.prepare_auto(stop)?;
-        p.layout.solve_auto(p.options, stop, progress)
+        let solution = p.layout.solve_auto(p.options, stop, progress)?;
+        let extra_bb = if solution.profile.game().locks().is_empty() {
+            None
+        } else {
+            let free = solution.profile.evaluate_unlocked(study.memory_mib, stop)?;
+            Some(std::array::from_fn(|i| {
+                let allowed = solution.kept.values[i].best_response;
+                ((free[i].best_response - allowed) / 100.).max(0.)
+            }))
+        };
+        Ok(Solved {
+            solution: Arc::new(solution),
+            extra_bb,
+        })
     })
 }
