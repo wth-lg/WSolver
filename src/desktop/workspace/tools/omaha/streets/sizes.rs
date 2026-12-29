@@ -1,4 +1,5 @@
 mod table;
+use super::{Draft, Street};
 use super::{Job, Spot, announce, cards, decimal, spots::NODES};
 use crate::desktop::paint::*;
 use chop_solver::cards::parse_board;
@@ -20,10 +21,69 @@ use wsolver::equity::omaha::{
 
 const SIZES: [u8; 4] = [25, 50, 75, 100];
 
+pub(super) enum Action {
+    Stay,
+    Back,
+    Use(Box<Draft>, Option<Box<Spot>>),
+}
+
+fn transfer(draft: &Draft, report: &Report, i: usize, solve: bool) -> Result<Action, String> {
+    // Keep the user's original strings, including fields for earlier streets.
+    let c = &report.rows[i].candidate;
+    let street = match c.game.start {
+        Street::Flop => 0,
+        Street::Turn => 1,
+        Street::River => 2,
+    };
+    let mut next = Box::new(draft.clone());
+    if i != report.current {
+        next.sizes[street][report.seat as usize] =
+            c.percentages.first().copied().unwrap_or(0).to_string();
+    }
+    let (spot, _) = next.spot()?;
+    spot.checked_betting()?;
+    Ok(Action::Use(next, solve.then(|| Box::new(spot))))
+}
+
+fn actions(ui: &Ui, run: Rect, report: &Report, i: usize, draft: &Draft) -> Result<Action, String> {
+    let row = &report.rows[i];
+    let choose = run.with_min_y(run.top() - 34.).with_max_y(run.top() - 4.);
+    if row.result.is_err() {
+        label(
+            ui,
+            choose.left_center(),
+            "Select a completed game",
+            14.,
+            GOLD,
+        );
+        readout(ui, choose, "failed choice", || {
+            "Select a completed game".into()
+        });
+        return Ok(Action::Stay);
+    }
+    let seat = ["OOP", "IP"][report.seat as usize];
+    let mut selection = format!("{seat}   ·   {}", name(&row.candidate));
+    if let Some(pct) = row.candidate.percentages.first() {
+        selection.push_str(&format!("   ·   {pct}% of pot"));
+    }
+    heading(ui, choose.left_center(), &selection, 15., TEXT);
+    readout(ui, choose, "choice", || format!("Selected {selection}"));
+    let edit = run.with_max_x(run.center().x - 4.);
+    let open = run.with_min_x(run.center().x + 4.);
+    let apply = button(ui, edit, "Use in editor", None);
+    let explore = button(ui, open, "Solve & explore", Some(MINT));
+    if (apply || explore) && !super::practice::repeated(ui) {
+        transfer(draft, report, i, explore)
+    } else {
+        Ok(Action::Stay)
+    }
+}
+
 pub(super) struct Study {
     spot: Spot,
     seat: Seat,
     selected: usize,
+    transfer_error: Option<String>,
     job: Option<Job<Report>>,
     plan: Result<Openings, &'static str>,
     progress: Arc<AtomicU64>,
@@ -44,6 +104,7 @@ impl Study {
             spot,
             seat,
             selected: 0,
+            transfer_error: None,
             job: None,
             progress: Default::default(),
             result: None,
@@ -58,6 +119,7 @@ impl Study {
         self.progress = Default::default();
         let progress = self.progress.clone();
         self.result = None;
+        self.transfer_error = None;
         match Job::spawn(ui.ctx().clone(), move |cancel| {
             let deals = spot.plan(cancel)?;
             let options = Options {
@@ -81,7 +143,7 @@ impl Study {
         ui.ctx().request_discard("Run size comparison");
     }
 
-    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> bool {
+    pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32, draft: &Draft) -> Action {
         if let Some(result) = self.job.as_ref().and_then(Job::poll) {
             if let Ok(report) = &result {
                 self.selected = match report.verdict() {
@@ -100,7 +162,7 @@ impl Study {
             panel(ui, area);
         }
         if self.header(ui, top.shrink(18.)) {
-            return true;
+            return Action::Back;
         }
         let left = left.shrink(18.);
         self.settings(ui, left);
@@ -133,7 +195,7 @@ impl Study {
                 self.job = None;
                 ui.ctx().request_discard("Stop size comparison");
             }
-            return false;
+            return Action::Stay;
         }
         match &self.plan {
             Ok(plan) if plan.candidates().len() > 1 => {
@@ -142,12 +204,32 @@ impl Study {
                 } else {
                     "Run comparison"
                 };
-                if button(ui, run, title, Some(MINT)) {
+                let ready = matches!(self.result, Some(Ok(_)));
+                let start = if ready {
+                    rect(left.right() - 128., left.bottom() - 204., 128., 32.)
+                } else {
+                    run
+                };
+                if button(ui, start, title, (!ready).then_some(MINT)) {
                     self.run(ui);
-                    return false;
+                    return Action::Stay;
                 }
                 match &self.result {
-                    Some(Ok(report)) => table::results(ui, r, report, &mut self.selected),
+                    Some(Ok(report)) => {
+                        let previous = self.selected;
+                        table::results(ui, r, report, &mut self.selected);
+                        if self.selected != previous {
+                            self.transfer_error = None;
+                            ui.ctx().request_discard("Change selection");
+                        }
+                        match actions(ui, run, report, self.selected, draft) {
+                            Ok(action) => return action,
+                            Err(e) => {
+                                self.transfer_error = Some(e);
+                                ui.ctx().request_discard("Explain unavailable size");
+                            }
+                        }
+                    }
                     Some(Err(msg)) => warning(ui, r, msg),
                     None => preview(ui, r, plan),
                 }
@@ -159,7 +241,7 @@ impl Study {
             ),
             Err(msg) => warning(ui, r, msg),
         }
-        false
+        Action::Stay
     }
 
     fn header(&self, ui: &Ui, r: Rect) -> bool {
@@ -211,12 +293,22 @@ impl Study {
             if b.clicked() && !current {
                 self.result = None;
                 self.seat = seat;
+                self.transfer_error = None;
                 self.plan = Openings::new(&self.spot.game, seat, &SIZES);
                 ui.ctx().request_discard("Change Omaha opening");
             }
         }
-        let note = "Change just this opening bet. Both players learn a fresh strategy from the start of each game.";
-        paragraph(ui, r.with_min_y(at(134.).y), note, TEXT);
+        let note = self.transfer_error.as_deref().unwrap_or("Change just this opening bet. Both players learn a fresh strategy from the start of each game.");
+        paragraph(
+            ui,
+            r.with_min_y(at(134.).y),
+            note,
+            if self.transfer_error.is_some() {
+                GOLD
+            } else {
+                TEXT
+            },
+        );
         let summary = format!(
             "{}\n{} rounds   ·   {}% goal\nWorkers {}   ·   60 s soft limit total",
             self.spot.training.summary(),
@@ -224,12 +316,12 @@ impl Study {
             self.spot.target,
             self.spot.threads
         );
-        let base = r.bottom() - 155.;
+        let base = r.bottom() - 188.;
         heading(ui, pos2(r.left(), base), "Training", 16., TEXT);
         paragraph(ui, r.with_min_y(base + 15.), &summary, MUTED);
         readout(
             ui,
-            r.with_min_y(at(134.).y).with_max_y(r.bottom() - 50.),
+            r.with_min_y(at(134.).y).with_max_y(r.bottom() - 80.),
             "choices",
             || format!("{note} {summary}"),
         );
