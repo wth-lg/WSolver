@@ -5,6 +5,8 @@
 On one M3 Max, a showdown prototype saved **9.5%** of the time to reach
 the same accuracy target on `As 7d 2c` and **1.9%** on `As Ts 5s`.
 Compact now chooses the calculation automatically. Keep your usual settings.
+A [later change to river prices](#one-pass-for-river-folds-and-calls)
+saved about 5% on two different flops using 0.41.0 as the reference.
 
 In the three-player Rust library, four workers cut median time on two
 small turns. Some runs took longer than the serial solve. One worker
@@ -16,6 +18,76 @@ now train a profile in about 0.4 seconds on this machine.
 For a [four-card Omaha river call](#four-card-omaha-call-charts), a
 change of bet reuses the hands. With both ranges full, a scan at the
 new price takes about 0.14 ms for all callers once the chart is ready.
+
+## One pass for river folds and calls
+
+On `Ah Qc 7d`, the same solution took about **0.84 seconds less** on
+an M3 Max. You can leave Compact on Stock. When you face a river bet,
+every opponent hand blocked by your cards is blocked whether you call
+or fold. [Compact](../src/postflop/train/walk.rs) uses the
+[showdown calculation](../src/equity/sweep.rs) to total the weights
+of the remaining opponents. It multiplies that total by the fold payoff.
+Both actions keep their own price, regret and probability.
+
+**A** was [0.41.0](https://github.com/wth-lg/WSolver/releases/tag/v0.41.0).
+**B** added [paired prices](https://github.com/wth-lg/WSolver/pull/555) to A.
+The first two boards were held out of the initial timing trial.
+Each line gives separate median seconds, the median of the six paired
+time ratios and the final gap as a percentage of the starting pot.
+We timed tree construction through the final strategy report, including
+both best responses. The clock excluded reading the file and writing
+results. All target runs finished within 60 seconds.
+
+| Board | A (s) | B (s) | B/A | Rounds | Gap (% pot) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ah Qc 7d | 15.292 | 14.452 | 0.945 | 170 | 0.094364 |
+| Th 9c 8h | 13.456 | 12.808 | 0.951 | 140 | 0.095710 |
+| 2c 7d 9h 5h | 0.37150 | 0.33986 | 0.918 | 110 | 0.096386 |
+| As 7d 2c 4h Qh | 0.00865 | 0.00874 | 1.010 | 70 | 0.068278 |
+
+The small river was about 1% slower. The two large flops used about
+1,568 MiB per process at peak either way. The median paired ratios for
+peak footprint and resident memory both stayed within 0.01% of 1 on
+those flops. The estimated bytes stayed identical on every board.
+
+### What we checked
+
+- All six target games, including the two pilot boards, had identical
+  gap measurements, EVs, best responses, action values and strategy
+  output. A fresh build of the PR gave the same results.
+- At the two river leaves we compared 8,502,736 individual `f32` values
+  bit for bit with separate evaluations. The cases included different
+  fold and call investments, blocked hands and tiny weights. Rake, prize
+  transfers, zero loss at showdown, very wide weight spans and potential
+  overflow keep separate paths.
+- All nine methods matched the old checkpoints and action reports on
+  four smaller games with two settings each. These checks cover the
+  games we ran. The timing table uses Stock only.
+
+We also measured how much time a stricter early exit could save during
+accuracy checks. Even if the remaining work were free, the median savings
+on the two pilot flops would be only 1.32% and 1.03% in the instrumented
+runs. We left that change out.
+
+### Reproduce the fold and call comparison
+
+Load the [Compact inputs](#compact-inputs) below with
+`Tree::solve_compact_guarded` and the same timer boundaries. On the
+two held-out boards use 300 rounds, 1,176 hands per seat and the
+[range formulas](cfr-screen.md#rebuild-the-inputs). Use Range 4 for
+`Ah Qc 7d`, 5 bb in the pot and 26 behind, with 50/75/100 percent
+bets by street. Use Range 1 for `Th 9c 8h`, 6 bb in the pot and 42 behind,
+with 67/50/75 percent bets. Keep all input weights at nine decimals.
+
+The `order` column in the [paired measurements](fold-call.csv) records
+the alternating launch order. For each board in
+`confirm` and `controls`, discard one warm-up pair and keep all six
+remaining pairs. The controls are the sampled turn (`paid`) and the
+short river (`narrow`). Each river time is the median of nine fresh
+processes per build in that pair. The pilot used `As 7d 2c` and `As Ts 5s` at 20 rounds
+with one warm-up and four measured pairs each. Each pilot board also
+ran once per build to the 0.1% target (`original`). These single pairs
+are useful for checking the output. Use the repeated trials for speed.
 
 ## Heads-up showdowns
 
