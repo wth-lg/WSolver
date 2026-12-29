@@ -1,3 +1,4 @@
+mod deal;
 mod editor;
 mod fields;
 mod library;
