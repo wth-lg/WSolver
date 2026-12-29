@@ -1,9 +1,8 @@
 //! Match the reconciled preflop ledger once, on the receipt worker.
 use super::*;
-use crate::desktop::model::{class, class_index};
+use crate::desktop::library::cash::Family as Line;
 use chop_solver::{cards::parse_board, range::parse_range};
 use history::Kind;
-use std::collections::BTreeMap;
 
 pub(super) struct Arrival {
     pub start: Start,
@@ -15,12 +14,6 @@ impl Arrival {
         let offer = Offer::checked(&start);
         Self { start, offer }
     }
-}
-
-#[derive(Clone, Copy)]
-enum Line {
-    BigBlind,
-    SmallBlind,
 }
 
 impl Line {
@@ -72,73 +65,6 @@ impl Line {
             }
         }
         Err("This preflop line differs from the two 100 bb examples.".into())
-    }
-
-    // Recover the original class weights from the physical setups. No pair
-    // can hit all three disjoint boards. Recheck every surviving combination
-    // on each board before offering the shorter, editable notation.
-    fn ranges(self) -> Result<[String; 2], String> {
-        let mut classes = [BTreeMap::new(), BTreeMap::new()];
-        let mut seen = Vec::new();
-        let mut samples = Vec::new();
-        for source in self.sources() {
-            let s: Setup =
-                serde_json::from_str(source).map_err(|_| "The reference setup is unavailable.")?;
-            let board = parse_board(&s.board)?;
-            if board.len() != 3 || board.iter().any(|c| seen.contains(c)) {
-                return Err("The reference flops overlap.".into());
-            }
-            seen.extend_from_slice(&board);
-            let hands = [parse_range(&s.oop, &[])?, parse_range(&s.ip, &[])?];
-            for (all, seat) in classes.iter_mut().zip(&hands) {
-                for h in seat {
-                    all.insert(class_index(h.cards), h.weight);
-                }
-            }
-            samples.push((board, hands));
-        }
-        let ranges = classes.map(|seat| {
-            seat.into_iter()
-                .map(|(id, w)| {
-                    let name = class(id);
-                    if w == 1. { name } else { format!("{name}:{w}") }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        });
-        for (board, hands) in samples {
-            for (text, expected) in ranges.iter().zip(hands) {
-                if parse_range(text, &board)? != expected {
-                    return Err("The reference weights do not match.".into());
-                }
-            }
-        }
-        Ok(ranges)
-    }
-
-    fn sources(self) -> [&'static str; 3] {
-        macro_rules! setup {
-            ($name:literal) => {
-                include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/assets/cash/sixmax100-v1/",
-                    $name,
-                    ".json"
-                ))
-            };
-        }
-        match self {
-            Self::BigBlind => [
-                setup!("btn-bb-open-call-1"),
-                setup!("btn-bb-open-call-2"),
-                setup!("btn-bb-open-call-3"),
-            ],
-            Self::SmallBlind => [
-                setup!("btn-sb-3bet-call-1"),
-                setup!("btn-sb-3bet-call-2"),
-                setup!("btn-sb-3bet-call-3"),
-            ],
-        }
     }
 }
 
