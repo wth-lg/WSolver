@@ -1,6 +1,7 @@
 mod decision;
 mod deck;
 mod hands;
+mod map;
 mod practice;
 mod table;
 
@@ -48,6 +49,7 @@ struct Step {
 
 pub(super) struct Walk {
     initial_hand: Option<usize>,
+    map: Option<map::Chart>,
     quiz: Option<practice::Quiz>,
     hand: Option<hands::Picker>,
     history: Vec<Step>,
@@ -74,6 +76,7 @@ impl Walk {
         };
         let mut w = Self {
             initial_hand,
+            map: None,
             quiz: None,
             hand: None,
             history: vec![step],
@@ -92,6 +95,7 @@ impl Walk {
         self.read = None;
         self.hand = None;
         self.quiz = None;
+        self.map = None;
         self.card.clear();
         self.error = None;
         let p = self.history.last().unwrap();
@@ -124,6 +128,26 @@ impl Walk {
                 }
                 Err(e) => self.error = Some(e),
             }
+        }
+        if self.hand.is_none()
+            && let (Some(chart), Some(Reading::Act(a))) = (&mut self.map, &self.read)
+        {
+            let step = self.history.last().unwrap();
+            let node = self.result.profile.game().tree().node(step.id).unwrap();
+            match chart.show(ui, r, gap, step, node, a) {
+                map::View::Stay => {}
+                map::View::Back => {
+                    self.map = None;
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Range map")));
+                    ui.ctx().request_discard("Return to betting decisions");
+                }
+                map::View::Inspect(i) => {
+                    self.hand = Some(hands::Picker::at(i));
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to map")));
+                    ui.ctx().request_discard("Inspect an exact hand");
+                }
+            }
+            return false;
         }
         let left = r.with_max_x(r.left() + (r.width() * 0.36).clamp(338., 420.));
         let right = r.with_min_x(left.right() + gap);
@@ -181,13 +205,28 @@ impl Walk {
                     }
                     None
                 } else if let Some(pick) = &mut self.hand {
-                    if pick.show(ui, r, node, a) {
+                    if pick.show(ui, r, node, a, self.map.is_some()) {
                         self.hand = None;
-                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("See hands")));
+                        if let Some(chart) = &mut self.map {
+                            chart.focus = true;
+                        } else {
+                            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("See hands")));
+                        }
                         ui.ctx().request_discard("Return to the full range");
                     }
                     None
                 } else {
+                    if !a.decision.hands.is_empty()
+                        && button(
+                            ui,
+                            rect(r.right() - 397., r.top(), 122., 35.),
+                            "Range map",
+                            None,
+                        )
+                    {
+                        self.map = Some(map::Chart::new(a));
+                        ui.ctx().request_discard("Show hand classes");
+                    }
                     if a.decision.rates.is_some()
                         && node.choices().len() > 1
                         && button(

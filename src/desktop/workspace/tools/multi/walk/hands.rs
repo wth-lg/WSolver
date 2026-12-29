@@ -20,13 +20,29 @@ impl Picker {
             ..Self::default()
         }
     }
-    pub fn show(&mut self, ui: &mut Ui, r: Rect, node: Node<'_>, a: &Analysis) -> bool {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        node: Node<'_>,
+        a: &Analysis,
+        from_map: bool,
+    ) -> bool {
         let d = &a.decision;
         let count = d.hands.len();
         let x = r.left();
         let y = r.top();
         let exit = rect(r.right() - 129., y, 129., 35.);
-        if button(ui, exit, "Range view", None) {
+        if button(
+            ui,
+            exit,
+            if from_map {
+                "Back to map"
+            } else {
+                "Range view"
+            },
+            None,
+        ) {
             return true;
         }
         if count == 0 {
