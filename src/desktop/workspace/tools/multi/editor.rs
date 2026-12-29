@@ -2,6 +2,12 @@ mod bets;
 mod limits;
 mod paint;
 mod preview;
+mod text;
+
+enum Open {
+    Paint(usize),
+    Text(usize),
+}
 
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -17,6 +23,7 @@ use preview::Preview;
 pub(super) struct Editor {
     draft: Study,
     page: Page,
+    sheet: Option<text::Sheet>,
     paint: Option<Box<paint::Draft>>,
     limits: limits::Limits,
     check: Option<Job<Preview>>,
@@ -35,6 +42,7 @@ impl Editor {
             draft: study.clone(),
             page: Page::Table,
             paint: None,
+            sheet: None,
             limits: limits::Limits::new(study),
             check: None,
             preview: None,
@@ -51,6 +59,20 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> Option<Finish> {
+        if let Some(sheet) = &mut self.sheet {
+            if let Some(done) = sheet.show(ui, body) {
+                let seat = sheet.seat;
+                self.sheet = None;
+                if let text::Done::Use(value) = done
+                    && self.draft.ranges[seat] != value
+                {
+                    self.draft.ranges[seat] = value;
+                    self.clear();
+                }
+                ui.ctx().request_discard("Return to seat ranges");
+            }
+            return None;
+        }
         if let Some(draft) = &mut self.paint {
             if let Some(commit) = draft.show(ui, body, gap) {
                 let seat = draft.seat;
@@ -100,22 +122,25 @@ impl Editor {
                 ui.ctx().request_discard("Change setup tab");
             }
         }
-        let mut paint_seat = None;
+        let mut open = None;
         let changed = match self.page {
-            Page::Table => table(ui, r, &mut self.draft, &mut paint_seat),
+            Page::Table => table(ui, r, &mut self.draft, &mut open),
             Page::Bets => bets::show(ui, r, &mut self.draft),
             Page::Limits => self.limits.show(ui, r, &mut self.draft),
         };
         if changed {
             self.clear();
         }
-        if let Some(seat) = paint_seat {
-            match paint::Draft::new(&self.draft, seat) {
-                Ok(draft) => self.paint = Some(Box::new(draft)),
-                Err(e) => {
-                    self.clear();
-                    self.error = Some(e);
-                }
+        if let Some(request) = open {
+            match request {
+                Open::Text(seat) => self.sheet = Some(text::Sheet::new(&self.draft, seat)),
+                Open::Paint(seat) => match paint::Draft::new(&self.draft, seat) {
+                    Ok(draft) => self.paint = Some(Box::new(draft)),
+                    Err(e) => {
+                        self.clear();
+                        self.error = Some(e);
+                    }
+                },
             }
             ui.ctx().request_discard("Edit starting range");
         }
@@ -183,7 +208,7 @@ fn input(ui: &mut Ui, r: Rect, name: &str, text: &mut String, multi: bool) -> bo
     fields::named_input(ui, r, name, name, text, multi)
 }
 
-fn table(ui: &mut Ui, r: Rect, s: &mut Study, paint: &mut Option<usize>) -> bool {
+fn table(ui: &mut Ui, r: Rect, s: &mut Study, open: &mut Option<Open>) -> bool {
     let x = r.left();
     let y = r.top();
     let a = r.width() * 0.44;
@@ -228,13 +253,26 @@ fn table(ui: &mut Ui, r: Rect, s: &mut Study, paint: &mut Option<usize>) -> bool
         let height = step - 36.;
         let top = y + 149. + i as f32 * step;
         let n = i + 1;
+        let full = keyed_button(
+            ui,
+            rect(r.right() - 309., top - 25., 80., 22.),
+            "Full text",
+            None,
+            ("range text", i),
+        );
+        full.widget_info(|| {
+            WidgetInfo::labeled(Role::Button, true, format!("Full text, Seat {n}"))
+        });
+        if full.clicked() {
+            *open = Some(Open::Text(i));
+        }
         if editor_link(
             ui,
             pos2(r.right() - 144., top - 14.),
             "Paint range",
             &format!("Seat {n}"),
         ) {
-            *paint = Some(i);
+            *open = Some(Open::Paint(i));
         }
         changed |= input(
             ui,
