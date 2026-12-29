@@ -2,11 +2,15 @@ mod blinds;
 mod comparison;
 mod draft;
 mod editor;
-#[expect(dead_code, reason = "Omaha library precedes its editor dialog")]
+#[expect(
+    dead_code,
+    reason = "Name changes and removal follow the first save and open controls"
+)]
 mod library;
 mod play;
 mod practice;
 mod recipe;
+mod setups;
 mod spots;
 mod tournament;
 mod training;
@@ -40,6 +44,8 @@ pub(super) struct Panel {
     state: State,
     solved: Option<Box<(Spot, Solved)>>,
     editor: Option<Box<Draft>>,
+    setups: Option<setups::Browser>,
+    editor_id: u64,
     error: Option<String>,
     view: view::View,
     start_page: usize,
@@ -60,6 +66,8 @@ impl Default for Panel {
             state: State::Start { keep_line: false },
             solved: None,
             editor: None,
+            setups: None,
+            editor_id: 0,
             error: None,
             job: None,
             rounds: Default::default(),
@@ -239,14 +247,38 @@ impl Panel {
                     source.title, last.unit, last.rounds, last.status, last.score
                 )
             });
-            match draft.edit(
+            if self.setups.is_some() {
+                ui.disable();
+            }
+            let command = draft.edit(
                 ui,
                 body,
                 gap,
-                progress,
-                retained.as_deref(),
-                &mut self.error,
-            ) {
+                editor::Status {
+                    progress,
+                    retained: retained.as_deref(),
+                    error: &mut self.error,
+                    generation: self.editor_id,
+                },
+            );
+            if let Some(browser) = &mut self.setups {
+                match browser.show(ui.ctx(), draft) {
+                    setups::Action::Stay => return,
+                    setups::Action::Close => {}
+                    setups::Action::Edit(next) => {
+                        *draft = next;
+                        self.error = None;
+                        self.editor_id = self.editor_id.wrapping_add(1);
+                    }
+                }
+                self.setups = None;
+                ui.ctx().request_discard("Return to the Omaha editor");
+                return;
+            }
+            match command {
+                Command::Setups => {
+                    self.setups = Some(setups::Browser::new());
+                }
                 Command::Solve(spot) => self.request(*spot),
                 Command::Back => {
                     if draft.opening.is_some() {
