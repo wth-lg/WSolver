@@ -1,5 +1,6 @@
 use super::*;
 mod list;
+mod repeat;
 
 #[derive(Default)]
 pub(super) struct Browse {
@@ -8,6 +9,7 @@ pub(super) struct Browse {
     view: View,
 }
 
+const RETRY_MISSES: &str = "Retry misses";
 const RETRY_HAND: &str = "Retry hand";
 const REVIEW_HAND: &str = "Review answer";
 
@@ -17,11 +19,15 @@ enum View {
     List,
     Details(Box<history::Answer>),
     Retry,
+    Repeating(repeat::Round),
     Returning(&'static str),
 }
 
 impl Browse {
     pub(super) fn take_retry(&mut self) -> Option<usize> {
+        if let View::Repeating(set) = &self.view {
+            return set.current();
+        }
         if !matches!(self.view, View::Retry) {
             return None;
         }
@@ -30,19 +36,21 @@ impl Browse {
     }
 
     pub(super) fn review(&mut self, ui: &Ui) -> bool {
-        let View::Details(answer) = &self.view else {
-            return false;
+        let (closed, target) = match &self.view {
+            View::Details(answer) => (answer.review(ui, "Back to results", None), REVIEW_HAND),
+            View::Repeating(set) if set.current().is_none() => (set.review(ui), RETRY_MISSES),
+            _ => return false,
         };
         ui.ctx()
             .accesskit_node_builder(ui.unique_id(), |n| n.set_hidden());
-        if answer.review(ui, "Back to results", None) {
-            self.view = View::Returning(REVIEW_HAND);
+        if closed {
+            self.view = View::Returning(target);
             ui.ctx().request_discard("Return to the selected question");
         }
         true
     }
 
-    fn open_answer(&mut self, ui: &Ui, r: Rect, study: &Study, picks: &[Pick]) {
+    fn open_answer(&mut self, ui: &Ui, r: Rect, study: &Study, picks: &[Pick], misses: usize) {
         let Some(pick) = self.row.and_then(|row| picks.get(row)) else {
             return;
         };
@@ -67,6 +75,13 @@ impl Browse {
             "T",
             "Press T to play these cards again. The answer stays hidden until you choose.",
         );
+        let repeat = misses > 0
+            && control(
+                RETRY_MISSES,
+                678.,
+                "M",
+                "Press M to retry every first attempt with a loss over 0.01 bb, in order.",
+            );
         if let View::Returning(focus) = self.view {
             // The parent modal would otherwise close on an Escape repeat.
             ui.input_mut(|i| {
@@ -78,6 +93,8 @@ impl Browse {
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
                 self.view = View::List;
             }
+        } else if repeat || (misses > 0 && shortcut(ui) == Some(Key::M)) {
+            self.view = View::Repeating(repeat::Round::new(picks));
         } else if retry || shortcut(ui) == Some(Key::T) {
             self.view = View::Retry;
         } else if details || shortcut(ui) == Some(Key::R) {
@@ -197,7 +214,7 @@ impl Drill {
             );
             let area = rect(r.left(), r.top() + 171., r.width(), 282.);
             browse.show(ui, area, study, &self.picks);
-            browse.open_answer(ui, r, study, &self.picks);
+            browse.open_answer(ui, r, study, &self.picks, misses);
         }
         let note = "Only first attempts count here. Session and History include retries.";
         label(ui, at(r.height() - 68.), note, 14., MUTED);

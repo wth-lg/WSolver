@@ -138,10 +138,24 @@ impl Drill {
         self.paused.as_ref().is_some_and(|p| p.results.is_some())
     }
 
+    pub(super) fn repeat_progress(&self) -> Option<(usize, usize)> {
+        self.paused
+            .as_ref()?
+            .results
+            .as_ref()?
+            .browse
+            .repeat_progress()
+    }
+
     pub(super) fn progress(&self, ui: &Ui, at: Pos2) {
         let text = format!("Question {} of {}", self.number, self.focus.size);
         heading(ui, at, text, 16., TEXT);
-        if self.is_result_retry() {
+        if let Some((n, total)) = self.repeat_progress() {
+            let area = rect(at.x + 160., at.y - 13., 174., 26.);
+            let step = format!("Retry {n} of {total}");
+            heading(ui, area.left_center(), &step, 15., GOLD);
+            readout(ui, area, "retry position", || step.clone());
+        } else if self.is_result_retry() {
             heading(
                 ui,
                 at + vec2(160., 0.),
@@ -162,7 +176,13 @@ impl Drill {
     }
 
     pub(super) fn next_label(&self) -> &'static str {
-        if self.is_result_retry() {
+        if let Some((n, total)) = self.repeat_progress() {
+            if n < total {
+                "Next retry"
+            } else {
+                "Retry results"
+            }
+        } else if self.is_result_retry() {
             "Back to results"
         } else if self.paused.is_some() {
             "Back to drill"
@@ -196,6 +216,23 @@ impl Practice {
         let Some(drill) = &mut self.drill else {
             return self.next(&study.decisions[current]);
         };
+        if let Some(dialog) = drill.paused.as_mut().and_then(|p| p.results.as_mut()) {
+            let loss = self
+                .deal
+                .as_ref()
+                .and_then(|d| d.answer.as_ref())
+                .and_then(|(answer, _)| answer.loss());
+            if let Some(row) = dialog.browse.advance_repeat(loss) {
+                let pick = drill.picks[row];
+                drill.node = pick.node;
+                drill.number = row + 1;
+                self.deal = Some(Deal {
+                    retry: true,
+                    ..Deal::new(pick.hand)
+                });
+                return;
+            }
+        }
         if let Some(saved) = drill.paused.take() {
             self.deal = Some(saved.original);
             drill.node = saved.node;
