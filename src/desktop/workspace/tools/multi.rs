@@ -87,8 +87,17 @@ impl Workspace {
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
-        if let Some(pair) = &mut self.all_in {
+        if self.editor.is_none()
+            && self.walk.is_none()
+            && let Some(pair) = &mut self.all_in
+        {
             if let Some(choice) = all_in::show(ui, body, gap, pair) {
+                if let all_in::Exit::Explore(i, hero) = choice {
+                    self.walk = pair.explore(i, hero);
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Both boards")));
+                    ui.ctx().request_discard("Inspect the hand on this board");
+                    return;
+                }
                 self.all_in = None;
                 let focus = if let Some(study) = choice.load() {
                     self.accept(study);
@@ -104,9 +113,9 @@ impl Workspace {
         if self.editor.is_none()
             && let Some(w) = &mut self.walk
         {
-            match w.show(ui, body, gap) {
+            match w.show(ui, body, gap, self.all_in.is_some()) {
                 Some(walk::Finish::Compare(rule)) => {
-                    let mut study = self.draft.clone();
+                    let mut study = self.active_study();
                     study.locks.push(rule);
                     self.accept(study);
                     self.compare = true;
@@ -114,14 +123,19 @@ impl Workspace {
                     ui.ctx().request_discard("Compare the fold rule");
                 }
                 Some(walk::Finish::Review(rule)) => {
-                    let mut draft = self.draft.clone();
+                    let mut draft = self.active_study();
                     draft.locks.push(rule);
                     self.editor = Some(editor::Editor::new(&draft));
                     ui.ctx().request_discard("Check the new strategy lock");
                 }
                 Some(walk::Finish::Summary) => {
                     self.walk = None;
-                    ui.memory_mut(|m| m.request_focus(self.challenge.focus(ui)));
+                    let target = if let Some(pair) = &self.all_in {
+                        ui.make_persistent_id(pair.focus())
+                    } else {
+                        self.challenge.focus(ui)
+                    };
+                    ui.memory_mut(|m| m.request_focus(target));
                     ui.ctx().request_discard("Return to the three-way result");
                 }
                 None => {}
@@ -331,9 +345,26 @@ impl Workspace {
         }
     }
 
+    fn active_study(&self) -> Study {
+        self.all_in
+            .as_ref()
+            .and_then(all_in::Pair::selected)
+            .map_or(&self.draft, |(s, _)| s)
+            .clone()
+    }
+
     fn accept(&mut self, study: Study) {
-        self.before = self.result.as_ref().and_then(|report| {
-            impact::Before::capture(&self.draft, &study, &report.solution, self.walk.as_ref()?)
+        let lesson = self.all_in.take();
+        let previous = lesson
+            .as_ref()
+            .and_then(all_in::Pair::selected)
+            .or_else(|| {
+                self.result
+                    .as_ref()
+                    .map(|r| (&self.draft, r.solution.as_ref()))
+            });
+        self.before = previous.and_then(|(old, solution)| {
+            impact::Before::capture(old, &study, solution, self.walk.as_ref()?)
         });
         self.compare = false;
         self.walk = None;

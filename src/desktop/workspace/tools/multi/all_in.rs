@@ -6,6 +6,7 @@ pub(super) use pair::Pair;
 #[derive(Clone, Copy)]
 pub(super) enum Exit {
     Back,
+    Explore(usize, [Card; 2]),
     Flop,
     Turn,
 }
@@ -13,7 +14,7 @@ pub(super) enum Exit {
 impl Exit {
     pub(super) fn load(self) -> Option<Study> {
         let text = match self {
-            Self::Back => return None,
+            Self::Back | Self::Explore(..) => return None,
             Self::Flop => include_str!("../../../../../examples/three-study-all-in-flop.json"),
             Self::Turn => include_str!("../../../../../examples/three-study-all-in-turn.json"),
         };
@@ -101,8 +102,28 @@ pub(super) fn show(ui: &Ui, body: Rect, gap: f32, pair: &mut Pair) -> Option<Exi
                 card_names(board)
             )
         });
-        if !pair.running() && button(ui, r.with_min_y(r.bottom() - 42.), open, Some(accent)) {
-            return Some(exit);
+        if !pair.running() {
+            let mut setup = r.with_min_y(r.bottom() - 42.);
+            let ready = pair.reports[i].is_some();
+            if ready {
+                let view = setup.with_min_x(setup.center().x + 5.);
+                setup.max.x = setup.center().x - 5.;
+                if button(
+                    ui,
+                    view,
+                    if i == 0 {
+                        "Explore flop"
+                    } else {
+                        "Explore turn"
+                    },
+                    Some(accent),
+                ) {
+                    return Some(Exit::Explore(i, hero));
+                }
+            }
+            if button(ui, setup, open, (!ready).then_some(accent)) {
+                return Some(exit);
+            }
         }
     }
     pair.controls(ui, body.with_min_y(body.bottom() - 55.), hero);

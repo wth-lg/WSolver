@@ -64,7 +64,7 @@ pub(super) struct Walk {
     history: Vec<Step>,
     result: Arc<Solution>,
     budget: usize,
-    read: Option<Reading>,
+    read: Option<Arc<Reading>>,
     job: Option<Job<Reading>>,
     error: Option<String>,
     card: String,
@@ -80,7 +80,7 @@ pub(super) struct Selected<'a> {
 impl Walk {
     pub(super) fn selected(&self) -> Option<Selected<'_>> {
         let step = self.history.last()?;
-        let Reading::Act(analysis) = self.read.as_ref()? else {
+        let Reading::Act(analysis) = self.read.as_deref()? else {
             return None;
         };
         let node = self.result.profile.game().tree().node(step.id)?;
@@ -116,6 +116,29 @@ impl Walk {
         initial_hand: Option<usize>,
         guided: bool,
     ) -> Self {
+        let mut w = Self::base(result, budget, initial_hand, guided);
+        w.refresh(ui);
+        w
+    }
+
+    pub(super) fn preview(
+        result: &Arc<Solution>,
+        budget: usize,
+        root: &Arc<Reading>,
+        index: usize,
+    ) -> Self {
+        let mut w = Self::base(result, budget, None, false);
+        w.read = Some(root.clone());
+        w.hand = Some(hands::Picker::at(index));
+        w
+    }
+
+    fn base(
+        result: &Arc<Solution>,
+        budget: usize,
+        initial_hand: Option<usize>,
+        guided: bool,
+    ) -> Self {
         let game = result.profile.game();
         let step = Step {
             id: 0,
@@ -137,7 +160,7 @@ impl Walk {
                 label: format!("Seat 1  ·  {}", decision::name(a, root, child)),
             });
         }
-        let mut w = Self {
+        Self {
             lesson: history.len() > 1,
             edit: None,
             initial_hand,
@@ -151,9 +174,7 @@ impl Walk {
             read: None,
             error: None,
             card: String::new(),
-        };
-        w.refresh(ui);
-        w
+        }
     }
 
     fn refresh(&mut self, ui: &Ui) {
@@ -178,7 +199,7 @@ impl Walk {
         ui.ctx().request_discard("Read a three-way decision");
     }
 
-    pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32) -> Option<Finish> {
+    pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32, paired: bool) -> Option<Finish> {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             match done {
@@ -199,13 +220,13 @@ impl Walk {
                         self.edit = Some(lock::Form::lesson(node, step, a));
                         ui.ctx().request_discard("Show the suggested fold rate");
                     }
-                    self.read = Some(value);
+                    self.read = Some(Arc::new(value));
                 }
                 Err(e) => self.error = Some(e),
             }
         }
         if let Some(form) = &mut self.edit
-            && let Some(Reading::Act(a)) = &self.read
+            && let Some(Reading::Act(a)) = self.read.as_deref()
         {
             let step = self.history.last().unwrap();
             if let Some(done) = form.show(ui, r, gap, step, &self.result, a) {
@@ -226,7 +247,7 @@ impl Walk {
             return None;
         }
         if self.hand.is_none()
-            && let (Some(chart), Some(Reading::Act(a))) = (&mut self.map, &self.read)
+            && let (Some(chart), Some(Reading::Act(a))) = (&mut self.map, self.read.as_deref())
         {
             let step = self.history.last().unwrap();
             let node = self.result.profile.game().tree().node(step.id).unwrap();
@@ -256,7 +277,12 @@ impl Walk {
         let r = right.shrink(20.);
         table::paint(ui, l, game, node, current);
         let y = l.bottom() - 39.;
-        if button(ui, rect(l.left(), y, 108., 39.), "Summary", None) {
+        if button(
+            ui,
+            rect(l.left(), y, 108., 39.),
+            if paired { "Both boards" } else { "Summary" },
+            None,
+        ) {
             return Some(Finish::Summary);
         }
         if let Some(job) = &self.job {
@@ -283,7 +309,7 @@ impl Walk {
                 return None;
             }
         }
-        let next = match &self.read {
+        let next = match self.read.as_deref() {
             Some(Reading::Act(a)) => {
                 if let Some(q) = &mut self.quiz {
                     match q.show(ui, r, node, a) {
