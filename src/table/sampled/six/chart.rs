@@ -1,3 +1,4 @@
+mod focus;
 use super::super::{
     Plan, Sampler,
     chart::{self, Accumulator, Options, Row, Walk},
@@ -5,7 +6,18 @@ use super::super::{
     plan,
 };
 use super::{Action, CLASSES, Profile, SEATS};
+use focus::Focus;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// How the chart obtained private hands. Neither method changes training.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sampling {
+    /// Uniform legal deals, weighted by the actions before this decision.
+    Uniform,
+    /// Likely combinations for the selected line. Weights correct for
+    /// the different proposal, including removal of folded cards.
+    Focused,
+}
 
 /// Held-out prices under a frozen six-seat strategy. Every forced action
 /// uses the same cards. Later moves (including the actor's) use the profile.
@@ -13,6 +25,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Chart {
     pub seed: u64,
     pub interval: Interval,
+    pub sampling: Sampling,
+    /// Estimated probability of seeing this line from the root, including
+    /// all earlier folds. Absent without accepted deals. Sampling noise can
+    /// put this estimate above one. Use this field for both sampling modes.
+    pub line_probability: Option<f64>,
     pub node: usize,
     pub actor: usize,
     /// The column order for every mix, price and paired comparison.
@@ -21,6 +38,8 @@ pub struct Chart {
     /// suits seen with positive opponent reach. A class shares one policy
     /// across its suits, even if only some combinations were seen.
     pub classes: Vec<Row>,
+    /// With focused sampling, weight is a sum of proposal corrections.
+    /// Dividing it by the accepted count does not estimate line probability.
     pub total: Row,
 }
 
@@ -35,6 +54,21 @@ impl Profile {
         o: Options,
         cancel: &AtomicBool,
     ) -> Result<Option<Chart>, String> {
+        self.chart_with(node, o, Sampling::Uniform, cancel)
+    }
+
+    /// As [Self::chart], with an optional importance sampler for rare lines.
+    /// Focused draws use every seat's earlier play, reject any collision,
+    /// and correct each price back to the original conditional distribution.
+    /// Counts reflect accepted proposals. Use [Chart::line_probability] for
+    /// line frequency. Reusing offsets across modes does not pair the deals.
+    pub fn chart_with(
+        &self,
+        node: usize,
+        o: Options,
+        sampling: Sampling,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Chart>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -47,6 +81,10 @@ impl Profile {
         let mut sampler = Sampler::uniform(SEATS, seed, start)?;
         let plan = Plan::new(self.tree(), sampler.ranges(), plan::Task::Chart(o, node))?;
         let walk = Walk::new(&plan, target);
+        let focus = match sampling {
+            Sampling::Uniform => None,
+            Sampling::Focused => Some(Focus::new(self, &walk, &mut sampler)?),
+        };
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(o.threads)
             .stack_size(plan::STACK)
@@ -73,7 +111,7 @@ impl Profile {
                 let hands: [usize; SEATS] =
                     std::array::from_fn(|i| self.classes[deal.combos()[i] as usize] as usize);
                 let showdown = self.opening.showdown(deal.ranks().try_into().unwrap());
-                walk.price(
+                let mut out = walk.price(
                     hands[d.actor],
                     |i| {
                         let decision = &self.decisions[i];
@@ -81,7 +119,11 @@ impl Profile {
                         (row.strategy(), row.coverage.counterfactual > 0)
                     },
                     |leaf| showdown.net(leaf.index()).unwrap()[d.actor] as f64,
-                )
+                )?;
+                if let Some(f) = &focus {
+                    out.weight = f.correct(hands, out.weight);
+                }
+                Some(out)
             },
             |out| {
                 let class = &d.classes[out.hand];
@@ -106,8 +148,17 @@ impl Profile {
                 row
             })
             .collect();
+        let line_probability = (interval.accepted > 0).then(|| {
+            if walk.prefix.is_empty() {
+                1.
+            } else {
+                total_weight * focus.as_ref().map_or(1., |f| f.scale) / f64::from(o.proposals)
+            }
+        });
         Ok((!cancel.load(Ordering::Relaxed)).then(|| Chart {
             seed,
+            sampling,
+            line_probability,
             interval,
             node,
             actor: d.actor,

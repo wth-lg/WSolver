@@ -85,11 +85,39 @@ impl Sampler {
         Ok((Self::new(&table, texts)?, table.ranges))
     }
 
+    // Construct exact ticket tables without serializing the proposal.
+    pub(crate) fn weighted_preflop(ranges: &[Vec<(u16, f32)>]) -> Result<Self, String> {
+        use chop_solver::equity::{COMBOS, combo_cards};
+        if !(2..=SEATS).contains(&ranges.len()) {
+            return Err("Choose 2–9 seats.".into());
+        }
+        let mut hands = Vec::with_capacity(ranges.len());
+        for r in ranges {
+            if r.len() != COMBOS
+                || r.iter()
+                    .any(|&(i, w)| i as usize >= COMBOS || !(w > 0. && w <= 1.))
+            {
+                return Err("Expected a positive weight for every starting hand.".into());
+            }
+            hands.push(
+                r.iter()
+                    .map(|&(i, weight)| Combo {
+                        cards: combo_cards(i as usize),
+                        weight,
+                    })
+                    .collect(),
+            );
+        }
+        Self::tickets(&Table {
+            board: vec![],
+            ranges: hands,
+        })
+    }
+
     pub(super) fn new(table: &Table, texts: &[&str]) -> Result<Self, String> {
-        let mut ranges = Vec::new();
-        for (seat, combos) in table.ranges.iter().enumerate() {
+        for (seat, text) in texts.iter().enumerate() {
             // The native parser drops zeroes. Detect nonzero literals rounded to zero.
-            for weight in texts[seat]
+            for weight in text
                 .split(',')
                 .filter_map(|t| t.split_once(':').map(|(_, w)| w.trim()))
             {
@@ -105,7 +133,13 @@ impl Sampler {
                     ));
                 }
             }
+        }
+        Self::tickets(table)
+    }
 
+    fn tickets(table: &Table) -> Result<Self, String> {
+        let mut ranges = Vec::new();
+        for (seat, combos) in table.ranges.iter().enumerate() {
             // f32 weights are dyadic. A shared power of two gives exact
             // integer tickets (at most 149 doublings across the entire seat).
             let mut scale = 1.;

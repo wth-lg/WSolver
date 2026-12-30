@@ -126,6 +126,26 @@ impl Sampler {
         })
     }
 
+    /// Convert a full-deck stream to independent exact tickets per seat.
+    /// Reject whole deals on collisions. Keep the original combo order.
+    pub(in crate::table) fn reweight(
+        &mut self,
+        weight: impl Fn(usize, u16) -> f32,
+    ) -> Result<(), String> {
+        if !matches!(self.source, Source::FullDeck(_)) {
+            return Err("Only full-deck streams can be reweighted.".into());
+        }
+        let mut ranges = self.ranges.clone();
+        for (i, range) in ranges.iter_mut().enumerate() {
+            for (id, w) in range {
+                *w = weight(i, *id);
+            }
+        }
+        self.source = Source::Ranges(Draw::weighted_preflop(&ranges)?);
+        self.ranges = ranges;
+        Ok(())
+    }
+
     /// Start at zero or resume at a previous batch's exclusive end with the
     /// same seed and ranges. Supply 2–9 ranges of up to 16 KiB each.
     pub fn new(ranges: &[&str], seed: u64, start: u64) -> Result<Self, String> {
