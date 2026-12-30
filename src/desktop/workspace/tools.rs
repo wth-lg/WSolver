@@ -62,6 +62,11 @@ impl Tools {
         }
     }
 
+    pub(super) fn open_raise_sizes(&mut self) {
+        self.select(Tool::Limps);
+        self.table.open_raise_sizes();
+    }
+
     pub(super) fn open_sizing(&mut self) {
         self.select(Tool::ThreeStudy);
         if self.lesson_notice().is_none() {

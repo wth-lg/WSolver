@@ -252,6 +252,9 @@ impl Workspace {
                         self.tools.get_or_insert_default().open_accuracy()
                     }
                     Destination::SizingLesson => self.tools.get_or_insert_default().open_sizing(),
+                    Destination::RaiseSizes => {
+                        self.tools.get_or_insert_default().open_raise_sizes()
+                    }
                     Destination::RiverLesson => self.tools.get_or_insert_default().open_river(),
                     Destination::AllIn => self.tools.get_or_insert_default().open_all_in(),
                     Destination::Calculator(tool) => {

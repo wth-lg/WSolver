@@ -27,6 +27,7 @@ pub(super) enum Destination {
     RiverLesson,
     AccuracyLesson,
     SizingLesson,
+    RaiseSizes,
     Calculator(Tool),
 }
 
@@ -42,6 +43,7 @@ impl Destination {
             Self::OmahaCall { .. } => Page::Equity,
             Self::Calculator(_)
             | Self::AccuracyLesson
+            | Self::RaiseSizes
             | Self::SizingLesson
             | Self::RiverLesson
             | Self::AllIn
@@ -259,6 +261,12 @@ pub(super) const TASKS: &[Task] = &[
         "Limp pots",
         "Walk six seats. Check for free or raise over five limps.",
         "limpers overlimp raising isolation iso small big blind calls tree 6max checkdown cash preflop",
+    ),
+    task(
+        Destination::RaiseSizes,
+        "Preflop raise sizes",
+        "Set one or two opening amounts for six seats. Check what each blind adds.",
+        "raise sizes open raise to opening compare size bet cash 6max 2.5 5 bb multiway custom totals overlimp small big blind isolation iso",
     ),
     task(
         Calculator(Tool::Defend),
