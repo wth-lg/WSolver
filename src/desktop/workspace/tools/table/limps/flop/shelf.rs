@@ -1,4 +1,5 @@
 mod edit;
+mod find;
 mod open;
 use super::{super::methods::name, FULL, bb};
 use crate::desktop::{
@@ -7,9 +8,11 @@ use crate::desktop::{
 };
 use edit::Editor;
 use eframe::egui::*;
+use find::{Collection, Filter, Row};
 
 pub(in super::super::super) struct Shelf {
-    book: Result<Book, String>,
+    book: Result<Collection, String>,
+    mode: Filter,
     filter: String,
     cursor: usize,
     edit: Option<Editor>,
@@ -19,7 +22,8 @@ pub(in super::super::super) struct Shelf {
 impl Shelf {
     pub fn open() -> Self {
         Self {
-            book: Book::load(),
+            book: Collection::load(),
+            mode: Filter::default(),
             filter: String::new(),
             cursor: 0,
             edit: None,
@@ -29,7 +33,8 @@ impl Shelf {
 
     pub fn refresh(&mut self) {
         if self.edit.is_none() {
-            self.book = Book::load();
+            self.book = Collection::load();
+            self.mode = Filter::default();
             self.cursor = 0;
             self.filter.clear();
         }
@@ -55,7 +60,7 @@ impl Shelf {
         if self.edit.is_none() && button(ui, row.with_min_x(row.right() - 122.), "Reload", None) {
             self.refresh();
         }
-        let book = match &mut self.book {
+        let Collection { book, rows: index } = match &mut self.book {
             Ok(book) => book,
             Err(e) => {
                 panel(ui, r);
@@ -72,6 +77,12 @@ impl Shelf {
             }
             return;
         }
+        let help = "You can also search by seat, street or board. Try BB flop or Qs 8h.";
+        let tip = row
+            .with_min_x(row.left() + 164.)
+            .with_max_x(row.right() - 134.);
+        label(ui, tip.left_center(), help, 15., MUTED);
+        readout(ui, tip, "search examples", || help.into());
         let left = r.with_max_x(r.left() + 0.46 * r.width());
         let right = r.with_min_x(left.right() + 14.);
         panel(ui, left);
@@ -91,37 +102,47 @@ impl Shelf {
         );
         search.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Find a drill by name"));
         outline(ui, field, 8, if search.has_focus() { MINT } else { LINE });
-        if search.changed() {
+        let tabs = rect(list.left(), field.bottom() + 10., list.width(), 34.);
+        if self.mode.show(ui, tabs) || search.changed() {
             self.cursor = 0;
         }
-        let needle = self.filter.trim().to_lowercase();
+        let needle = self.filter.to_lowercase();
         let rows = book
             .entries()
             .iter()
-            .filter(|e| e.name.to_lowercase().contains(&needle))
+            .zip(index.iter())
+            .filter(|(_, row)| row.matches(&needle, self.mode))
             .collect::<Vec<_>>();
         if rows.is_empty() {
             let note = if book.entries().is_empty() {
                 "No drills saved yet. Save a decision from practice to see it here."
             } else {
-                "No matching names. Try part of the name or clear the search."
+                "No matching names or spots. Try another term or clear the search and filters."
             };
-            paragraph(ui, list.with_min_y(field.bottom() + 25.), note, MUTED);
+            paragraph(ui, list.with_min_y(tabs.bottom() + 25.), note, MUTED);
             readout(
                 ui,
-                list.with_min_y(field.bottom()),
+                list.with_min_y(tabs.bottom()),
                 "saved drills list",
                 || note.into(),
             );
-            if !book.entries().is_empty()
-                && button(
+            if !book.entries().is_empty() {
+                if button(
                     ui,
                     list.with_min_y(list.bottom() - 42.),
                     "Clear search",
                     Some(BLUE),
-                )
-            {
-                self.filter.clear();
+                ) {
+                    self.filter.clear();
+                    self.mode = Filter::default();
+                    self.cursor = 0;
+                }
+                let title = "Search saved drills";
+                let hint = "Combine a seat and a street like BB flop, or enter cards from the board like Qs 8h. Only the face-up cards are searchable.";
+                heading(ui, detail.left_top() + vec2(0., 20.), title, 22., TEXT);
+                paragraph(ui, detail.with_min_y(detail.top() + 66.), hint, MUTED);
+                readout(ui, detail, "search tips", || format!("{title}. {hint}"));
+                return;
             }
             let at = |x, y| detail.min + vec2(x, y);
             let example = [43, 26, 4];
@@ -147,8 +168,8 @@ impl Shelf {
         }
         let n = rows.len();
         self.cursor = self.cursor.min(n - 1);
-        let h = 65.;
-        let per_page = (((list.height() - 112.) / h) as usize).clamp(1, 9);
+        let h = 60.;
+        let per_page = (((list.height() - 148.) / h) as usize).clamp(1, 9);
         let bottom = list.with_min_y(list.bottom() - 36.);
         let prev = bottom.with_max_x(list.left() + 100.);
         let next = bottom.with_min_x(list.right() - 100.);
@@ -182,10 +203,10 @@ impl Shelf {
         readout(ui, bottom.shrink2(vec2(105., 0.)), "visible names", || {
             count.clone()
         });
-        for (i, e) in rows.iter().enumerate().skip(start).take(per_page) {
+        for (i, (e, row)) in rows.iter().enumerate().skip(start).take(per_page) {
             let slot = rect(
                 list.left(),
-                field.bottom() + 16. + (i - start) as f32 * h,
+                tabs.bottom() + 12. + (i - start) as f32 * h,
                 list.width(),
                 h - 6.,
             );
@@ -209,18 +230,10 @@ impl Shelf {
             }
             let title = slot.shrink2(vec2(13., 0.));
             line(ui, title.with_max_y(title.top() + 34.), &e.name, 17.);
-            let answered = e
-                .exercise
-                .questions
-                .iter()
-                .filter(|q| q.choice.is_some())
-                .count();
-            let place = match e.exercise.bookmark.board().len() {
-                3 => "Flop",
-                4 => "Turn",
-                _ => "River",
-            };
-            let status = format!("{place}   ·   {answered} of 5 answered");
+            let status = format!(
+                "{}   ·   {}   ·   {} of 5 answered",
+                row.street, FULL[row.spot.actor], row.answered
+            );
             ui.painter().text(
                 title.left_bottom() - vec2(0., 16.),
                 Align2::LEFT_CENTER,
@@ -233,14 +246,9 @@ impl Shelf {
                 ui.ctx().request_repaint();
             }
         }
-        let entry = rows[self.cursor];
-        preview(ui, detail, entry);
-        let answered = entry
-            .exercise
-            .questions
-            .iter()
-            .filter(|q| q.choice.is_some())
-            .count();
+        let (entry, row) = rows[self.cursor];
+        preview(ui, detail, entry, row);
+        let answered = row.answered;
         let label = if answered == 5 {
             "Review results".to_owned()
         } else {
@@ -267,7 +275,7 @@ impl Shelf {
             self.play.start(entry.clone(), mode);
             ui.ctx().request_discard("Open saved decision");
         }
-        self.edit = Editor::actions(ui, detail, entry);
+        self.edit = Editor::actions(ui, detail, entry, row);
     }
 }
 
@@ -280,12 +288,12 @@ fn line(ui: &Ui, r: Rect, s: &str, size: f32) {
         .galley(r.left_center() - vec2(0., line.size().y / 2.), line, TEXT);
 }
 
-fn preview(ui: &Ui, r: Rect, e: &Entry) {
+fn preview(ui: &Ui, r: Rect, e: &Entry, row: &Row) {
     let ex = &e.exercise;
-    let Ok(info) = ex.preview() else { return };
+    let info = row.spot;
     let at = |x, y| r.min + vec2(x, y);
     let cards = ex.bookmark.board();
-    let completed = ex.questions.iter().filter(|q| q.choice.is_some()).count();
+    let completed = row.answered;
     let seat = format!("{}   ·   {}", FULL[info.actor], name(info.rule));
     let price = if info.cost == 0 {
         format!("Check or bet {} bb", bb(info.bet))
