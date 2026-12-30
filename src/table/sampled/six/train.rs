@@ -86,6 +86,36 @@ impl Opening {
     }
 }
 
+const LIMIT: u64 = 2_000_000_000;
+
+// Setup and update work shared across deals, followed by the cost of a deal.
+fn work(batches: u32, lanes: usize, rows: usize, cells: usize, discount: bool) -> (u64, u64) {
+    let updates = cells * (4 + 2 * lanes + usize::from(discount));
+    let fixed = u64::from(batches) * updates as u64 + (rows * lanes + cells) as u64;
+    let visits = 2 * (1 + cells / CLASSES) + 16 * SEATS + MASKS;
+    (fixed, visits as u64)
+}
+
+/// Choose the same batch size across update rules. Reserve the most
+/// expensive rule and all eight reduction lanes, even for smaller pools.
+pub(super) fn comparison_batch(node: crate::table::Node<'_>, batches: u32, goal: usize) -> usize {
+    fn dimensions(node: crate::table::Node<'_>) -> (usize, usize) {
+        let children = node.choices();
+        let mut rows = usize::from(node.actor().is_some());
+        let mut edges = children.len();
+        for (_, child) in children {
+            let (r, e) = dimensions(child);
+            rows += r;
+            edges += e;
+        }
+        (rows, edges)
+    }
+    let (rows, edges) = dimensions(node);
+    let (fixed, visits) = work(batches, 8, rows * CLASSES, edges * CLASSES, true);
+    let available = LIMIT.saturating_sub(fixed) / (visits * u64::from(batches));
+    (available as usize / 1024 * 1024).min(goal)
+}
+
 impl Layout<'_> {
     /// Account for all selected branches even if a strategy gives actions
     /// zero probability. Count each edge and node, the deal and winner masks,
@@ -100,12 +130,9 @@ impl Layout<'_> {
     ) -> Result<(), String> {
         let proposals = o.validate()?;
         let n = self.opening.tree.node_count();
-        let visits = 2 * (1 + cells / CLASSES) + 16 * SEATS + MASKS;
-        let adjustment = usize::from(rule.factors(1).is_some());
-        let work = proposals * visits as u64
-            + u64::from(o.batches) * (cells * (4 + 2 * lanes + adjustment)) as u64
-            + (rows * lanes + cells) as u64;
-        if work > 2_000_000_000 {
+        let (fixed, visits) = work(o.batches, lanes, rows, cells, rule.factors(1).is_some());
+        let work = fixed + proposals * visits;
+        if work > LIMIT {
             return Err(format!(
                 "{work} compact work units exceed 2000000000. Reduce batches or deals per batch."
             ));
