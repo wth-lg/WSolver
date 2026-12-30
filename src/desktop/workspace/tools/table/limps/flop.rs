@@ -69,6 +69,8 @@ impl Panel {
         }
         if let Screen::Ready(view) = &mut self.run {
             if view.show(ui, row, left, side, board) {
+                let [h, k] = view.hand;
+                self.cards = Some([h, k, a, b, c]);
                 self.run = Screen::First;
                 ui.ctx().request_discard("Edit flop setup");
             }
