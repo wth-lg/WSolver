@@ -7,7 +7,7 @@ use crate::table::{
 
 // Six players with two possible bets and no raise need 763 public nodes.
 // A raise in a full six-player pot can take this over 10,000 nodes.
-const MAX_NODES: usize = 1024;
+pub(super) const MAX_NODES: usize = 1024;
 
 /// Betting on this public board. Every called hand runs out to showdown.
 /// No later betting rounds enter this study.

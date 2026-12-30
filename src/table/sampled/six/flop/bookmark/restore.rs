@@ -34,13 +34,7 @@ impl Round {
 }
 
 impl Bookmark {
-    /// Refit the policy on the current street. Reconstruct earlier ranges one
-    /// street at a time, releasing each complete strategy before training the
-    /// next. Returns None when cancelled. Bound the file size before decoding.
-    pub fn restore(&self, threads: usize, stop: &AtomicBool) -> Result<Option<Study>, String> {
-        if stop.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
+    pub(super) fn check_shape(&self) -> Result<(), &'static str> {
         let cards = &self.board;
         if !(3..=5).contains(&cards.len())
             || self.streets.len() != cards.len() - 2
@@ -49,14 +43,23 @@ impl Bookmark {
                 .enumerate()
                 .any(|(i, c)| *c >= 52 || cards[..i].contains(c))
         {
-            return Err(
-                "Choose three to five distinct board cards and one record per street.".into(),
-            );
+            return Err("Choose three to five distinct board cards and one record per street.");
         }
         self.preflop.check_line()?;
         for street in &self.streets {
             street.round.check_line()?;
         }
+        Ok(())
+    }
+    /// Refit the policy on the current street. Reconstruct earlier ranges one
+    /// street at a time, releasing each complete strategy before training the
+    /// next. Returns None when cancelled. Bound the file size before decoding.
+    pub fn restore(&self, threads: usize, stop: &AtomicBool) -> Result<Option<Study>, String> {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        self.check_shape()?;
+        let cards = &self.board;
         let (game, defaults) = self.preflop.opening()?;
         let opts = self.preflop.options(defaults, threads)?;
         let mut start = {
