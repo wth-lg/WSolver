@@ -114,6 +114,7 @@ impl Board {
         ui: &mut Ui,
         street: &mut Option<Street>,
         editing: &mut Option<String>,
+        preview: controls::Preview,
     ) -> Option<bool> {
         use controls::options;
         let (_, r) = ui.allocate_space(vec2(500., 492.));
@@ -201,6 +202,7 @@ impl Board {
             return None;
         }
         if let Ok(query) = query {
+            preview.draw(ui, r);
             self.query = query;
             if button(
                 ui,
