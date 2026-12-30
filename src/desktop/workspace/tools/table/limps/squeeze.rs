@@ -28,6 +28,7 @@ impl Setup for ThreeBet {
 pub(in super::super) struct Panel {
     screen: Screen<Lesson<ThreeBet>>,
     pick: Option<usize>,
+    practice: bool,
     editor: Option<editor::Editor>,
 }
 
@@ -80,6 +81,9 @@ impl Panel {
             return;
         }
         if let Screen::Ready(study) = screen {
+            if std::mem::take(&mut self.practice) {
+                study.start_practice();
+            }
             if !study.review(ui, row, left, right) {
                 if button(ui, row.with_max_x(row.left() + 94.), "Raise sizes", None) {
                     self.editor = Some(editor::Editor::new(study.totals));
@@ -111,7 +115,14 @@ impl Panel {
         } else {
             None
         };
-        if intro(ui, right, &mut self.pick, error) {
+        self.practice = button(
+            ui,
+            row.with_min_x(row.right() - 306.)
+                .with_max_x(row.right() - 158.),
+            "Practice squeeze",
+            None,
+        );
+        if self.practice || intro(ui, right, &mut self.pick, error) {
             *screen = train(game, None);
             ui.ctx().request_discard("Train the squeeze");
         }

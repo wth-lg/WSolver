@@ -1,6 +1,7 @@
 //! Follow the legal actions around a six-seat table.
 mod extra;
 mod methods;
+mod practice;
 mod prices;
 mod seats;
 mod sizes;
@@ -107,6 +108,7 @@ struct Lesson<T = Totals> {
     prices: prices::Prices,
     methods: methods::Comparison,
     extra: extra::Extra,
+    practice: practice::Practice,
 }
 
 fn train<T: Setup>(totals: T, previous: Option<&Lesson<T>>) -> Screen<Lesson<T>> {
@@ -133,6 +135,7 @@ fn train<T: Setup>(totals: T, previous: Option<&Lesson<T>>) -> Screen<Lesson<T>>
             profile,
             methods: methods::Comparison::default(),
             extra: extra::Extra::default(),
+            practice: practice::Practice::default(),
         })
     })
 }
@@ -359,6 +362,9 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
 
 impl<T: Setup> Lesson<T> {
     fn review(&mut self, ui: &Ui, row: Rect, left: Rect, right: Rect) -> bool {
+        if self.practicing(ui, row, left, right) {
+            return true;
+        }
         if self.extra.open {
             let before = self.hand;
             self.extra
@@ -462,6 +468,13 @@ impl<T: Setup> Lesson<T> {
             range(ui, left, node, d, &mut self.hand, switch)
         } else {
             seats::draw(ui, left, node, &self.line, T::THREE_BETS);
+            let practice =
+                Rect::from_center_size(left.center_top() + vec2(-16., 30.), vec2(134., 32.));
+            if button(ui, practice, "Practice here", None) {
+                self.start_practice();
+                ui.ctx().request_discard("Hide strategy");
+                return;
+            }
         }
         let title = format!("{} to act", FULL[actor]);
         let paid = node.bets()[actor];
