@@ -10,7 +10,7 @@ pub mod lock;
 mod mass;
 mod orders;
 mod outcomes;
-pub use outcomes::{FinalBoard, HandFilter, RunoutReport};
+pub use outcomes::{CardBreakdown, CardPrice, Distribution, FinalBoard, HandFilter, RunoutReport};
 mod profile;
 pub mod range;
 mod read;
