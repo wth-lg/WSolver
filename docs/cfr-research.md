@@ -845,6 +845,100 @@ zero or fewer than 100 supporting deals respectively. **bb** and
 counts rows without a fitted action. Both the support counts and
 strategies can vary with floating-point arithmetic across builds.
 
+## Which method for a squeeze?
+
+**Start with Linear CFR for this six-seat checkdown.** On this Mac it
+left the smallest measured maximum gain to the fitted replies in each
+of eight matched comparisons. They found larger gains on the bigger
+tree with fewer training deals. You can [play the hand](squeeze.md) or use
+**Compare CFR** on the table to check the default seed (42) for yourself.
+
+[GTO Wizard's preflop description](https://blog.gtowizard.com/introducing-multiway-preflop-solving/)
+and [GTOpen](https://github.com/MatthewPDingle/GTOpen) discuss the
+interaction between betting menus and later play. WSolver checks down
+every called pot in this study. Different later bets, rake, stack depths
+or rules for entering the pot change the game. A comparison with prices
+from those products would need to control those differences first.
+
+With a 1 bb big blind and an opening total of *x*, the next full raise
+must reach *2x − 1* bb. The stack caps the total, including a short
+all-in. See [Poker TDA rule 45](https://www.pokertda.com/view-poker-tda-rules/).
+The menu builder checks each reraise against the biggest open. Earlier
+bets and blinds count toward the call. A reraise can make both the opener
+and a caller act again. Their training averages include their own previous
+reach. Every folded player still takes two cards out of the deck.
+
+| Totals in bb | Public nodes | Decisions | Training | Fit | Test |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2.5 then 10 | 1,272 | 607 | 120 × 4,096 | 524,288 | 131,072 |
+| 2.5 or 5 then 9 or 12 | 4,832 | 2,299 | 16 × 10,240 | 131,072 | 32,768 |
+
+Allowing voluntary limps as well would take the larger tree to
+43,450 nodes. The separate [limp study](overlimps.md) allows multiple
+calls of the big blind and a single round of raises. Both studies
+share training code. The second round of raises adds no side pots
+at equal stacks. The engine reuses chip payouts by public outcome
+and winning subset, with folded contributions included.
+
+### What the numbers measure
+
+For each trained strategy, fit one alternative per seat. Test one
+player changing at a time with fresh cards, scoring the original and
+alternative on the same deals. For each seed, take the largest positive
+mean gain across seats, using zero if all lose. Entries below average
+those maxima over seeds 19450 through 19453 in big blinds per deal.
+A smaller gain means these particular responses found less to exploit.
+
+| Method | One of each | Two of each |
+| --- | ---: | ---: |
+| Linear CFR | 0.06631 | 0.23593 |
+| Classic CFR | 0.13848 | 0.31381 |
+| CFR+ | 0.19796 | 0.37835 |
+| Linear CFR+ | 0.27051 | 0.44558 |
+| DCFR | 0.17018 | 0.30639 |
+| DCFR+ | 0.17966 | 0.35448 |
+
+The menu and budgets change together between columns. Compare methods
+within a column. With only four seeds, avoid ranking small differences.
+The [raw rows](squeeze.csv) give signed seat gains with their paired test
+standard errors. **bb_min**, **co_min** and **btn_min** count the fewest
+supporting training deals among 169 classes at the squeeze, the opener's
+reply and the caller's reply after a fold. **missing_fit** counts
+unfitted class rows over the tree. The `*_ms` fields vary with load.
+
+```sh
+cargo run --locked --release --example squeeze -- study 8 4 > measured.csv
+```
+
+For a separate timing check on an M3 Max, five runs of each default-seed
+game took the following median milliseconds to prepare and train. The
+measurement excludes response fitting, testing and pricing. Every
+decision record matched at one, four and eight workers.
+
+| Totals | One worker | Four workers | Eight workers |
+| --- | ---: | ---: | ---: |
+| One of each | 897.60 | 272.88 | 179.26 |
+| Two of each | 2,170.21 | 726.03 | 410.22 |
+
+### When the same cards are useful
+
+Compare actions on shared cards. To repeat the comparison, keep the
+same trained strategies and use a fresh set of cards. The practice
+check uses the regular **Compare EV** sample and then the same
+proposal count starting at index 90,000,000 or later. The estimates
+keep the blocker and reach corrections. A repeat comparison can
+detect a price that changes sign. It cannot detect every mistake in
+training. [Correlated chance sampling](https://arxiv.org/abs/2607.27035)
+research motivates testing other sampling schedules. Correlating
+successive deals would require rechecking the error calculation.
+
+In a multiplayer game a small measured gain against selected responses
+does not certify a Nash equilibrium. [Multiplayer regret minimization](https://arxiv.org/abs/1305.0034)
+requires care about the strategy profile being evaluated. The recent
+[work on safer multiplayer resolving](https://arxiv.org/abs/2611.25981)
+also requires conditions beyond this test. **Train here** freezes the
+earlier play. Use **Test both** to check how it changed the result.
+
 ## Training, search and reading an opponent
 
 [Sampling](https://proceedings.neurips.cc/paper_files/paper/2009/file/00411460f7c92d2124a67ea0f4cb5f85-Paper.pdf)
