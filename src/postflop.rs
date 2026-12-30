@@ -19,6 +19,15 @@ pub use train::{
     Session, SessionStop, Trainer, Trial, WideStockPlan, inspect, prizes,
 };
 
+// Only the private Mac study store opts into compatible releases. Standalone
+// checkpoints retain the package key and the local single slot checks dyld.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckpointScope {
+    Build,
+    #[cfg(target_os = "macos")]
+    Study,
+}
+
 /// An action in native column order and its child in [Layout::nodes].
 #[derive(Debug, Clone, Copy)]
 pub struct Branch {

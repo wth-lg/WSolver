@@ -1,4 +1,4 @@
-use super::{Layout, Method, Mode, Plan, Schedule, Session, Spot};
+use super::{CheckpointScope, Layout, Method, Mode, Plan, Schedule, Session, Spot};
 use crate::{equity::symmetry::Street, navigation::snapshot, postflop::NodeKind};
 use chop_solver::tree::{Kind, Street as Round};
 use siphasher::sip::SipHasher13;
@@ -56,6 +56,7 @@ pub(in super::super) fn source(spot: &Spot, method: Method) -> Option<u64> {
 }
 
 pub(super) fn geometry(
+    scope: CheckpointScope,
     source: u64,
     requested: Mode,
     layout: &Layout,
@@ -63,7 +64,11 @@ pub(super) fn geometry(
 ) -> Result<u64, String> {
     let tree = layout.tree();
     let mut h = SipHasher13::new();
-    bytes(&mut h, env!("CARGO_PKG_VERSION").as_bytes());
+    match scope {
+        CheckpointScope::Build => bytes(&mut h, env!("CARGO_PKG_VERSION").as_bytes()),
+        #[cfg(target_os = "macos")]
+        CheckpointScope::Study => bytes(&mut h, b"WSolver Stock study"),
+    }
     bytes(&mut h, std::env::consts::ARCH.as_bytes());
     bytes(&mut h, std::env::consts::OS.as_bytes());
     h.write(&source.to_le_bytes());

@@ -4,6 +4,9 @@
 //!
 //! Keep the original Setup JSON intact when starting the session. On reopen,
 //! validate that recipe and build the same tree before calling [restore].
+//! [preview_study] and [save_study] opt into a separate format that can
+//! survive compatible app updates. Keep recipes versioned and the two kinds
+//! of checkpoint in separate directories. Both use [restore] and [remove].
 //! Apply the verified measurement's current cap and target to the draft.
 //! Checksums detect accidental damage. Never import these files.
 //!
@@ -28,7 +31,10 @@ mod disk;
 mod envelope;
 
 use super::{CompactSession, CompactStep, Mode, Tree};
-use crate::{Stop, postflop::SessionStop};
+use crate::{
+    Stop,
+    postflop::{CheckpointScope, SessionStop},
+};
 use disk::{CHANGED, Directory, Revision};
 use std::{
     io::{Read, Seek, SeekFrom},
@@ -42,6 +48,7 @@ pub const MAX_RECIPE_BYTES: usize = 2 << 20;
 
 /// A reviewed generation. Keep this value for explicit replacement or removal.
 pub struct Entry {
+    scope: CheckpointScope,
     id: Revision,
     info: Result<Info, &'static str>,
 }
@@ -75,15 +82,25 @@ impl Entry {
 /// Read only the bounded recipe and fixed metadata. An absent slot returns
 /// `None` without creating any directories.
 pub fn preview(dir: &Path) -> Result<Option<Entry>, String> {
+    preview_for(dir, CheckpointScope::Build)
+}
+
+/// Inspect a private checkpoint made with [save_study]. An unrecognized
+/// model or format never offers a usable recipe.
+pub fn preview_study(dir: &Path) -> Result<Option<Entry>, String> {
+    preview_for(dir, CheckpointScope::Study)
+}
+
+fn preview_for(dir: &Path, scope: CheckpointScope) -> Result<Option<Entry>, String> {
     let Some(dir) = Directory::lock(dir, false)? else {
         return Ok(None);
     };
     let Some((file, id)) = dir.slot()? else {
         return Ok(None);
     };
-    let info = envelope::read(&file, id.bytes);
+    let info = envelope::read(scope, &file, id.bytes);
     dir.check(Some(&id))?;
-    Ok(Some(Entry { id, info }))
+    Ok(Some(Entry { scope, id, info }))
 }
 
 /// Create in an empty slot. Only pass `Some` after confirming replacement of
@@ -98,6 +115,30 @@ pub fn save(
     live: &CompactSession,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
+    save_for(CheckpointScope::Build, dir, replace, recipe, live, cancel)
+}
+
+/// As [save], but allow subsequent Mac builds with matching format,
+/// numeric revision, platform, mode, layout and measured policy. Only
+/// replace an entry from [preview_study]. Keep the original recipe.
+pub fn save_study(
+    dir: &Path,
+    replace: Option<&Entry>,
+    recipe: &[u8],
+    live: &CompactSession,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    save_for(CheckpointScope::Study, dir, replace, recipe, live, cancel)
+}
+
+fn save_for(
+    scope: CheckpointScope,
+    dir: &Path,
+    replace: Option<&Entry>,
+    recipe: &[u8],
+    live: &CompactSession,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
     check(cancel)?;
     if !(1..=MAX_RECIPE_BYTES).contains(&recipe.len()) {
         return Err("Provide the original checkpoint setup within 2 MiB.".into());
@@ -106,6 +147,9 @@ pub fn save(
         return Err("Local Stock checkpoints support at most 2048 MiB.".into());
     }
     if let Some(entry) = replace {
+        if entry.scope != scope {
+            return Err(CHANGED.into());
+        }
         entry.info()?;
     }
     let dir = Directory::lock(dir, replace.is_none())?.ok_or(CHANGED)?;
@@ -116,7 +160,7 @@ pub fn save(
         .unwrap_or_default()
         .as_nanos() as u64;
     let stage = dir.stage(stamp)?;
-    envelope::write(&stage.file, stamp, recipe, live, cancel)?;
+    envelope::write(scope, &stage.file, stamp, recipe, live, cancel)?;
     check(cancel)?;
     stage
         .file
@@ -126,7 +170,7 @@ pub fn save(
     stage.publish(prior)
 }
 
-/// Reopen a reviewed checkpoint on the same build with its original checked
+/// Reopen a reviewed checkpoint with its original checked
 /// tree. The returned navigator has a fresh owner and an audited step.
 pub fn restore(
     dir: &Path,
@@ -141,13 +185,13 @@ pub fn restore(
     if tree.spot().max_memory_mb != info.max_memory_mb {
         return Err("Use the checkpoint’s original solver budget.".into());
     }
-    if id != entry.id || &envelope::read(&file, id.bytes)? != info {
+    if id != entry.id || &envelope::read(entry.scope, &file, id.bytes)? != info {
         return Err(CHANGED.into());
     }
     let offset = envelope::offset(info);
     file.seek(SeekFrom::Start(offset)).map_err(|_| CHANGED)?;
     let reader = file.take(info.bytes - offset - 8);
-    let (live, step) = tree.restore_compact_session(reader, info.requested, cancel)?;
+    let (live, step) = tree.restore_scoped(reader, info.requested, entry.scope, cancel)?;
     let (_, measured) = live.checkpoint_info()?;
     if live.estimated_bytes() != info.live_bytes
         || measured.storage != info.storage

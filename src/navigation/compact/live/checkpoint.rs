@@ -1,5 +1,8 @@
 use super::{CompactSession, CompactStep, Mode, Session, Tree};
-use crate::{Spot, postflop::Measurement};
+use crate::{
+    Spot,
+    postflop::{CheckpointScope, Measurement},
+};
 use std::{
     io::{Read, Write},
     sync::atomic::{AtomicBool, Ordering},
@@ -23,8 +26,17 @@ impl CompactSession {
     /// with the stream. Use trusted private storage and discard failed writes.
     /// See [Session::write_checkpoint] for format and cancellation limits.
     pub fn write_checkpoint(&self, writer: impl Write, cancel: &AtomicBool) -> Result<(), String> {
+        self.write_scoped(writer, CheckpointScope::Build, cancel)
+    }
+
+    pub(in crate::navigation::compact) fn write_scoped(
+        &self,
+        writer: impl Write,
+        scope: CheckpointScope,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
         self.checkpoint_info()?;
-        self.session.write_checkpoint(writer, cancel)
+        self.session.write_for(writer, scope, cancel)
     }
 }
 
@@ -60,9 +72,24 @@ impl Tree {
         requested: Mode,
         cancel: &AtomicBool,
     ) -> Result<(CompactSession, CompactStep), String> {
+        self.restore_scoped(reader, requested, CheckpointScope::Build, cancel)
+    }
+
+    pub(in crate::navigation::compact) fn restore_scoped(
+        self,
+        reader: impl Read,
+        requested: Mode,
+        scope: CheckpointScope,
+        cancel: &AtomicBool,
+    ) -> Result<(CompactSession, CompactStep), String> {
         self.check_compact_input()?;
-        let session =
-            Session::read_navigation_checkpoint(self.spot.clone(), requested, reader, cancel)?;
+        let session = Session::read_navigation_checkpoint(
+            scope,
+            self.spot.clone(),
+            requested,
+            reader,
+            cancel,
+        )?;
         let mut live = self.attach(session)?;
         let (stop, progress, nodes) = live.session.navigation_report()?;
         live.regular = Some(progress);

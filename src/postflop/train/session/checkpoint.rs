@@ -2,6 +2,7 @@ mod identity;
 
 use super::super::{Cuts, Output, Plan};
 use super::*;
+use crate::postflop::CheckpointScope;
 pub(super) use identity::source;
 use siphasher::sip::SipHasher13;
 use std::{
@@ -9,13 +10,15 @@ use std::{
     io::{self, Read, Write},
 };
 
-// WSST, schema 2 (explicit bytes), numeric ABI 1. Bump the ABI on changes to Stock,
-// traversal, discounting, row order, reductions or measurement semantics.
-const VERSION: u64 = u64::from_le_bytes(*b"WSST\x02\0\x01\0");
 const BLOCK: usize = 4096;
 const INVALID: &str = "invalid Compact Stock checkpoint";
 
 impl Session {
+    // WSST, schema 2 (explicit bytes), numeric ABI 1. Bump the ABI on any
+    // change to Stock, traversal, discounting, row order, reductions or
+    // measurement semantics, even if the physical layout stays the same.
+    pub(crate) const STOCK_VERSION: u64 = u64::from_le_bytes(*b"WSST\x02\0\x01\0");
+
     fn checkpoint_state(&self) -> Result<(u64, Measurement<'_>), String> {
         let t = &self.trainer;
         if self.closed || t.rake.enabled() || !t.layout.locks.is_empty() || !t.prices.is_empty() {
@@ -66,9 +69,14 @@ impl Session {
     /// assert_eq!(result.progress.iterations, 80);
     /// # Ok::<(), String>(())
     /// ```
-    pub fn write_checkpoint(
+    pub fn write_checkpoint(&self, writer: impl Write, cancel: &AtomicBool) -> Result<(), String> {
+        self.write_for(writer, CheckpointScope::Build, cancel)
+    }
+
+    pub(crate) fn write_for(
         &self,
         mut writer: impl Write,
+        scope: CheckpointScope,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         check_cancel(cancel)?;
@@ -77,8 +85,8 @@ impl Session {
         let p = measurement.progress;
         let round = p.iterations;
         let header = [
-            VERSION,
-            identity::geometry(source, self.requested, &t.layout, t.sharing.as_ref())?,
+            Self::STOCK_VERSION,
+            identity::geometry(scope, source, self.requested, &t.layout, t.sharing.as_ref())?,
             t.payload_bytes() as u64,
             self.active.as_nanos() as u64,
             p.seconds.to_bits(),
@@ -133,16 +141,17 @@ impl Session {
         reader: impl Read,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        Self::read_for(spot, requested, reader, cancel, false)
+        Self::read_for(spot, requested, reader, cancel, None)
     }
 
     pub(crate) fn read_navigation_checkpoint(
+        scope: CheckpointScope,
         spot: Spot,
         requested: Mode,
         reader: impl Read,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        Self::read_for(spot, requested, reader, cancel, true)
+        Self::read_for(spot, requested, reader, cancel, Some(scope))
     }
 
     fn read_for(
@@ -150,7 +159,7 @@ impl Session {
         requested: Mode,
         mut reader: impl Read,
         cancel: &AtomicBool,
-        navigation: bool,
+        navigation: Option<CheckpointScope>,
     ) -> Result<Self, String> {
         let began = Instant::now();
         check_cancel(cancel)?;
@@ -171,7 +180,7 @@ impl Session {
         ] = header;
         let mut hash = SipHasher13::new();
         hash.write(header.map(u64::to_le_bytes).as_flattened());
-        if version != VERSION || read_word(&mut reader)? != hash.finish() {
+        if version != Self::STOCK_VERSION || read_word(&mut reader)? != hash.finish() {
             return Err("unsupported or damaged Compact Stock checkpoint".into());
         }
         let round = u32::try_from(round).map_err(|_| INVALID)?;
@@ -191,7 +200,7 @@ impl Session {
         {
             return Err(INVALID.into());
         }
-        if navigation {
+        if navigation.is_some() {
             require_scheduled(round)?;
         }
         check_cancel(cancel)?;
@@ -200,7 +209,7 @@ impl Session {
         let start = began.checked_sub(active).ok_or(INVALID)?;
         let (plan, clock) = Trainer::prepare_at(spot, cancel, requested, Cuts::NONE, start)?;
         let quote = plan.estimate(Schedule::Stock)?;
-        if navigation && !quote.fits_live() {
+        if navigation.is_some() && !quote.fits_live() {
             return Err(format!(
                 "live Compact training with a navigator needs {} bytes, above max_memory_mb",
                 quote.live_bytes
@@ -209,7 +218,13 @@ impl Session {
         if !quote.fits_with_reports()
             || payload != quote.payload_bytes as u64
             || geometry
-                != identity::geometry(source, requested, &plan.layout, plan.sharing.as_ref())?
+                != identity::geometry(
+                    navigation.unwrap_or(CheckpointScope::Build),
+                    source,
+                    requested,
+                    &plan.layout,
+                    plan.sharing.as_ref(),
+                )?
         {
             return Err("checkpoint does not match the Compact setup or budget".into());
         }
