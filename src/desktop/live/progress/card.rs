@@ -19,10 +19,10 @@ fn message(ui: &Ui, area: Rect, text: impl ToString, color: Color32) {
     announce(ui, area, &text);
 }
 
-fn background(ui: &mut Ui, title: &str, subtitle: &str) -> Rect {
+fn background(ui: &mut Ui, title: &str, subtitle: &str, size: Vec2) -> Rect {
     let area = ui.max_rect();
     ui.painter().rect_filled(area, 0, BG);
-    let card = Rect::from_center_size(area.center(), vec2(650., 476.));
+    let card = Rect::from_center_size(area.center(), size);
     panel(ui, card);
     let r = card.shrink(28.);
     heading(ui, r.min + vec2(0., 14.), title, 24., TEXT);
@@ -47,7 +47,12 @@ fn escape(ui: &Ui) -> bool {
 }
 
 pub(in crate::desktop::live) fn loading(ui: &mut Ui) -> bool {
-    let r = background(ui, "Reopening progress", "Private study on this Mac");
+    let r = background(
+        ui,
+        "Reopening progress",
+        "Private study on this Mac",
+        vec2(650., 476.),
+    );
     message(
         ui,
         r.with_min_y(r.top() + 98.),
@@ -210,11 +215,22 @@ impl Panel {
                 summary = shelf.subtitle(self.saving);
                 Some(summary.as_str())
             }
-            Ready(Some(review)) | ConfirmDelete(review) => review.name(),
+            Ready(Some(review)) | ConfirmDelete(review) => {
+                summary = format!(
+                    "Study {}   ·   {}",
+                    self.slot.number(),
+                    review.name().unwrap_or("Unavailable")
+                );
+                Some(summary.as_str())
+            }
             _ => None,
         }
         .unwrap_or("Private study on this Mac. Reopen with a compatible version of WSolver.");
-        let r = background(ui, title, subtitle);
+        let size = match &self.state {
+            Listing(shelf) => shelf.size(),
+            _ => vec2(650., 476.),
+        };
+        let r = background(ui, title, subtitle, size);
         let x = r.left();
         let y = r.top();
         let at = |dy, h| rect(x, y + dy, r.width(), h);
@@ -240,7 +256,7 @@ impl Panel {
         let note = at(287., 77.);
         match &self.state {
             Deleting(_) => unreachable!(),
-            Listing(shelf) => return shelf.draw(ui, at(76., 290.), self.saving),
+            Listing(shelf) => return shelf.draw(ui, r, self.saving),
             Checking(_) => label(ui, pos2(x, y + 110.), "Checking this Mac…", 16., TEXT),
             Saving(_) => message(
                 ui,
@@ -313,7 +329,17 @@ impl Panel {
                         message(ui, at(150., 60.), &text, TEXT);
                         (206., "Save on this Mac")
                     };
-                    let fallback = review.as_ref().and_then(|s| s.name()).unwrap_or(&board);
+                    let fallback = review
+                        .as_ref()
+                        .and_then(|s| s.original.as_ref().ok())
+                        .filter(|(name, previous, _)| {
+                            name != &previous
+                                .board
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                        .map_or(board.as_str(), |(name, _, _)| name.as_str());
                     title_input(ui, at(top, 36.), &mut self.name, fallback);
                     let value = if self.name.trim().is_empty() {
                         fallback
@@ -345,7 +371,12 @@ impl Panel {
                                 MUTED,
                             );
                         }
-                        if button(ui, action, name, Some(MINT)) {
+                        if button(
+                            ui,
+                            action,
+                            name,
+                            Some(if review.is_some() { GOLD } else { MINT }),
+                        ) {
                             return Some(Choice::Save(value.to_owned()));
                         }
                     }
