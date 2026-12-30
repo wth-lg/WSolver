@@ -1,4 +1,5 @@
 //! Two river decisions that differ only in the allowed raises.
+mod forced;
 use super::*;
 use wsolver::three::physical::sizing::{Comparison, Menu, Outcome, Ranking};
 
@@ -14,6 +15,7 @@ struct Case {
 
 #[derive(Default)]
 pub(super) struct Lesson {
+    forced: Option<Box<forced::Test>>,
     cases: [Case; 2],
     active: usize,
     job: Option<Job<(Comparison, Ranking)>>,
@@ -25,16 +27,43 @@ pub(super) enum View {
     Edit,
 }
 
+fn setup(active: usize) -> Study {
+    let mut study: Study = from_json(include_bytes!(
+        "../../../../../examples/three-study-sizing.json"
+    ))
+    .expect("sizing lesson");
+    if active == 1 {
+        study.river.push_str(" / all-in");
+    }
+    study
+}
+
+fn river_board(ui: &Ui, felt: Rect) {
+    let (w, height) = (felt.width(), felt.height());
+    ui.painter().rect_filled(felt, 12, rgb(19, 63, 61));
+    static BOARD: std::sync::LazyLock<Vec<chop_solver::cards::Card>> =
+        std::sync::LazyLock::new(|| parse_board(&setup(0).board).expect("sizing board"));
+    let pot = "River    ·    10 bb pot";
+    ui.painter().text(
+        felt.center_top() + vec2(0., 24.),
+        Align2::CENTER_CENTER,
+        pot,
+        bold(17.),
+        TEXT,
+    );
+    for (i, &v) in BOARD.iter().enumerate() {
+        let size = ((w - 53.) / 5.).min((height - 57.) * 0.70);
+        let p = felt.center() + vec2((i as f32 - 2.) * (size + 7.), 17.);
+        card(ui, Rect::from_center_size(p, vec2(size, size * 1.39)), v);
+    }
+    readout(ui, felt, "sizing board", || {
+        format!("Sizing lesson. {pot}. {}", card_names(&BOARD))
+    });
+}
+
 impl Lesson {
     pub(super) fn study(&self) -> Study {
-        let mut study: Study = from_json(include_bytes!(
-            "../../../../../examples/three-study-sizing.json"
-        ))
-        .expect("sizing lesson");
-        if self.active == 1 {
-            study.river.push_str(" / all-in");
-        }
-        study
+        setup(self.active)
     }
     fn start(&mut self, ui: &Ui) {
         let s = self.study();
@@ -57,6 +86,14 @@ impl Lesson {
         }
     }
     pub(super) fn show(&mut self, ui: &Ui, r: Rect, gap: f32) -> View {
+        if let Some(test) = &mut self.forced {
+            if test.show(ui, r, gap) {
+                self.forced = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Force 3 bb")));
+                ui.ctx().request_discard("Return to the size prediction");
+            }
+            return View::Stay;
+        }
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             let case = &mut self.cases[self.active];
@@ -97,6 +134,15 @@ impl Lesson {
                 *case = Case::default();
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(CHOICES[0])));
                 ui.ctx().request_discard("Guess another size");
+            }
+            if button(
+                ui,
+                rect(x + 149., r.bottom() - 41., w - 322., 41.),
+                "Force 3 bb",
+                None,
+            ) {
+                self.forced = Some(Box::new(forced::Test::begin(ui)));
+                ui.ctx().request_discard("Test the same bet on every hand");
             }
             if button(
                 ui,
@@ -158,24 +204,7 @@ impl Lesson {
         heading(ui, pos2(x, y + 18.), "Sizing lesson", 23., TEXT);
         let height = (r.height() * 0.26).clamp(133., 210.);
         let felt = rect(x, y + 54., w, height);
-        ui.painter().rect_filled(felt, 12, rgb(19, 63, 61));
-        let board = parse_board(&self.study().board).unwrap();
-        let pot = "River    ·    10 bb pot";
-        ui.painter().text(
-            felt.center_top() + vec2(0., 24.),
-            Align2::CENTER_CENTER,
-            pot,
-            bold(17.),
-            TEXT,
-        );
-        for (i, &v) in board.iter().enumerate() {
-            let size = ((w - 53.) / 5.).min((height - 57.) * 0.70);
-            let p = felt.center() + vec2((i as f32 - 2.) * (size + 7.), 17.);
-            card(ui, Rect::from_center_size(p, vec2(size, size * 1.39)), v);
-        }
-        readout(ui, felt, "sizing board", || {
-            format!("Sizing lesson. {pot}. {}", card_names(&board))
-        });
+        river_board(ui, felt);
         let stride = ((r.bottom() - felt.bottom() - 196.) / 3.).clamp(37., 76.);
         for (i, (seat, range, stack)) in [
             ("Seat 1", "Aces or nines", "24 bb"),
