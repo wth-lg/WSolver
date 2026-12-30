@@ -1,10 +1,11 @@
 //! Compare update rules with the same deals and retain the current line.
-use super::{EXAMPLE, Opening, Profile, SHORT, Screen, game};
+use super::{Profile, SHORT, Screen};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::AtomicBool,
+    mpsc::{self, Receiver, Sender},
 };
 use wsolver::table::sampled::{
     evaluate::{Options, Seat},
@@ -37,18 +38,16 @@ struct ResultRow {
 
 fn compare(
     current: Arc<Profile>,
-    progress: Arc<AtomicUsize>,
+    results: Sender<ResultRow>,
     cancel: &AtomicBool,
-) -> Result<Vec<ResultRow>, String> {
-    let mut rows = Vec::new();
-    for (i, rule) in METHODS.into_iter().enumerate() {
-        progress.store(i, Ordering::Relaxed);
+) -> Result<(), String> {
+    for rule in METHODS {
         let profile = if current.rule() == rule {
             current.clone()
         } else {
             Arc::new(
-                Opening::new(&game())?
-                    .train_rule(EXAMPLE, rule, cancel)?
+                current
+                    .train_another_rule(rule, cancel)?
                     .ok_or("Training stopped.")?,
             )
         };
@@ -56,17 +55,20 @@ fn compare(
             .evaluate(CHECK, cancel)?
             .ok_or("Comparison stopped.")?
             .seats;
-        rows.push(ResultRow { profile, seats });
+        results
+            .send(ResultRow { profile, seats })
+            .map_err(|_| "Comparison closed.")?;
     }
-    Ok(rows)
+    Ok(())
 }
 
 #[derive(Default)]
 pub(super) struct Comparison {
     open: bool,
     selected: usize,
-    progress: Arc<AtomicUsize>,
-    screen: Screen<Vec<ResultRow>>,
+    rows: Vec<ResultRow>,
+    results: Option<Receiver<ResultRow>>,
+    screen: Screen<()>,
 }
 
 impl Drop for Comparison {
@@ -76,6 +78,21 @@ impl Drop for Comparison {
 }
 
 impl Comparison {
+    fn read_results(&mut self) {
+        if let Some(rx) = &self.results {
+            self.rows.extend(rx.try_iter());
+        }
+    }
+
+    fn inspect(&mut self, ui: &Ui, right: Rect, current: &mut Arc<Profile>) {
+        let selected = &self.rows[self.selected.min(self.rows.len() - 1)];
+        if details(ui, right, selected, current.rule()) {
+            *current = selected.profile.clone();
+            self.open = false;
+            ui.ctx().request_discard("Open selected strategy");
+        }
+    }
+
     pub(super) fn show(
         &mut self,
         ui: &Ui,
@@ -93,32 +110,46 @@ impl Comparison {
             ) {
                 self.open = true;
                 self.selected = METHODS.iter().position(|&x| x == current.rule()).unwrap();
-                if !matches!(self.screen, Screen::Ready(_)) {
+                if !matches!(self.screen, Screen::Running(_) | Screen::Ready(_)) {
                     let p = current.clone();
-                    self.progress.store(0, Ordering::Relaxed);
-                    let next = self.progress.clone();
-                    self.screen = Screen::launch(move |stop| compare(p, next, stop));
+                    self.rows.clear();
+                    let (tx, rx) = mpsc::channel();
+                    self.results = Some(rx);
+                    self.screen = Screen::launch(move |stop| compare(p, tx, stop));
                 }
                 ui.ctx().request_discard("Compare six training rules");
                 return true;
             }
             return false;
         }
-        let i = self.progress.load(Ordering::Relaxed);
+        self.read_results();
+        let i = self.rows.len().min(METHODS.len() - 1);
+        let first = self.rows.is_empty();
+        let status = if first {
+            "Comparing the same deals   ·   Linear CFR   ·   Method 1 of 6".to_owned()
+        } else if self.rows.len() == METHODS.len() {
+            "Finishing comparison…".to_owned()
+        } else {
+            format!("Testing {}   ·   Method {} of 6", name(METHODS[i]), i + 1)
+        };
         if self.screen.running(
             ui,
             row,
-            left.union(right),
+            if first { left.union(right) } else { left },
             "Comparing six CFR methods…",
-            &format!(
-                "Comparing the same deals   ·   {}   ·   Method {} of 6",
-                name(METHODS[i]),
-                i + 1
-            ),
+            &status,
         ) {
-            pending(ui, left.union(right), i);
+            if first {
+                pending(ui, left.union(right), i);
+            } else {
+                ready(ui, left, &self.rows, &mut self.selected);
+                self.inspect(ui, right, current);
+            }
             return true;
         }
+        // A final result may have arrived between reading and joining.
+        self.read_results();
+        self.results = None;
         heading(ui, row.left_center(), "Compare CFR", 21., TEXT);
         let setup = "Same 491,520 training deals   ·   120 updates   ·   Seed 42";
         let top = row
@@ -136,14 +167,9 @@ impl Comparison {
             return true;
         }
         match &self.screen {
-            Screen::Ready(results) => {
-                pick(ui, left, results, &mut self.selected);
-                let selected = &results[self.selected];
-                if details(ui, right, selected, current.rule()) {
-                    *current = selected.profile.clone();
-                    self.open = false;
-                    ui.ctx().request_discard("Open selected strategy");
-                }
+            Screen::Ready(_) => {
+                pick(ui, left, &self.rows, &mut self.selected);
+                self.inspect(ui, right, current);
             }
             Screen::Error(e) => {
                 panel(ui, left.union(right));
@@ -159,6 +185,51 @@ impl Comparison {
         }
         true
     }
+}
+
+fn ready(ui: &Ui, area: Rect, rows: &[ResultRow], selected: &mut usize) {
+    let b = area.shrink(22.);
+    let list = b.with_min_y(b.top() + 74.).with_max_y(b.bottom() - 56.);
+    let step = (list.height() / 6.).min(75.);
+    for (i, rule) in METHODS.into_iter().enumerate() {
+        let r = rect(
+            list.left(),
+            list.top() + step * i as f32,
+            list.width(),
+            step - 6.,
+        );
+        let label = name(rule);
+        if let Some(result) = rows.get(i) {
+            let peak = result
+                .seats
+                .iter()
+                .map(|s| s.change.ticks / 2.)
+                .fold(0., f64::max);
+            let title = format!("{label} ready   ·   Largest gain {peak:.4} bb");
+            let active = (*selected).min(rows.len() - 1) == i;
+            if button(ui, r, &title, active.then_some(MINT)) {
+                *selected = i;
+                ui.ctx().request_discard("Inspect completed method");
+            }
+        } else {
+            ui.painter().rect_filled(r, 8, WELL);
+            heading(ui, r.left_center() + vec2(14., 0.), label, 16., MUTED);
+            let (state, ink) = if i == rows.len() {
+                ("Testing", GOLD)
+            } else {
+                ("Waiting", MUTED)
+            };
+            right(ui, r.right_center() - vec2(14., 0.), state, 15., ink);
+            readout(ui, r, ("pending method", i), || {
+                format!("{label}. {state}.")
+            });
+        }
+    }
+    let tip =
+        "Choose a finished method to see each seat. You can use it now while the others finish.";
+    let footer = b.with_min_y(b.bottom() - 45.);
+    paragraph(ui, footer, tip, MUTED);
+    readout(ui, footer, "completed methods", || tip.into());
 }
 
 fn pending(ui: &Ui, area: Rect, i: usize) {
