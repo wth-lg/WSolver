@@ -10,11 +10,11 @@ pub(super) struct Cell {
     sequence: f64,
 }
 
-impl Plan<'_> {
+impl Cell {
     // Parents precede children. The last action by this actor already
     // contains the product of all their prior action probabilities.
-    pub fn freeze(&self, cells: &mut [Cell], t: f64) {
-        for b in &self.branches {
+    pub(super) fn freeze(branches: &[super::plan::Branch], cells: &mut [Cell], t: f64) {
+        for b in branches {
             for h in 0..b.hands {
                 let own = b
                     .previous

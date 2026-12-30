@@ -149,46 +149,18 @@ impl<'a> Plan<'a> {
                 map[combo as usize] = h;
             }
         }
-        let mut plan = Self {
+        let (branches, leaves) =
+            Branch::layout(tree, leaves as usize, policies, |actor| ranges[actor].len());
+        let plan = Self {
             tree,
             classes: shared.then(|| std::array::from_fn(|id| class_index(id).unwrap() as u8)),
             local,
             cells: cells as usize,
             rows: rows as usize,
             lanes: lanes as usize,
-            branches: Vec::with_capacity((n - leaves) as usize),
-            leaves: Vec::with_capacity(leaves as usize),
+            branches,
+            leaves,
         };
-        let mut prior = vec![[None; MAX_SEATS]; tree.node_count()];
-        let (mut row, mut start) = (0, 0);
-        for i in 0..tree.node_count() {
-            let node = tree.node(i).unwrap();
-            let Some(actor) = node.actor() else {
-                plan.leaves.push(i);
-                continue;
-            };
-            let mut choices = node.choices();
-            let len = choices.len();
-            let first = choices.next().unwrap().1.index();
-            let hands = policies(actor);
-            let history = prior[i];
-            for a in 0..len {
-                prior[first + a] = history;
-                prior[first + a][actor] = Some((start + a, len));
-            }
-            plan.branches.push(Branch {
-                node: i,
-                actor,
-                first,
-                len,
-                hands,
-                row,
-                start,
-                previous: history[actor],
-            });
-            row += ranges[actor].len();
-            start += hands * len;
-        }
         Ok(plan)
     }
 
@@ -262,5 +234,52 @@ impl<'a> Plan<'a> {
             });
         }
         Some(decisions)
+    }
+}
+
+impl Branch {
+    // The policy can pool suit-equivalent hands while coverage still
+    // counts every physical pair. Each column remembers the last action
+    // by the same player, including a limp before facing a raise.
+    pub(super) fn layout(
+        tree: &Tree,
+        leaves: usize,
+        policies: impl Fn(usize) -> usize,
+        coverage: impl Fn(usize) -> usize,
+    ) -> (Vec<Self>, Vec<usize>) {
+        let mut branches = Vec::with_capacity(tree.node_count() - leaves);
+        let mut terminals = Vec::with_capacity(leaves);
+        let mut prior = vec![[None; MAX_SEATS]; tree.node_count()];
+        let (mut row, mut start) = (0, 0);
+        for i in 0..tree.node_count() {
+            let node = tree.node(i).unwrap();
+            let Some(actor) = node.actor() else {
+                terminals.push(i);
+                continue;
+            };
+            let mut choices = node.choices();
+            let len = choices.len();
+            let first = choices.next().unwrap().1.index();
+            let hands = policies(actor);
+            let history = prior[i];
+            for a in 0..len {
+                prior[first + a] = history;
+                prior[first + a][actor] = Some((start + a, len));
+            }
+            branches.push(Branch {
+                node: i,
+                actor,
+                first,
+                len,
+                hands,
+                row,
+                start,
+                previous: history[actor],
+            });
+            row += coverage(actor);
+            start += hands * len;
+        }
+
+        (branches, terminals)
     }
 }
