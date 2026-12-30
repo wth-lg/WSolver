@@ -32,6 +32,7 @@ const LINES: [&str; 3] = [
 ];
 
 struct Study {
+    layer: compare::Layer,
     policy: Arc<Profile>,
     check: Screen<late::evaluate::Evaluation>,
     prices: Arc<Prices>,
@@ -70,6 +71,7 @@ impl Study {
         Ok(Self {
             spots: Spot::list(&policy),
             node,
+            layer: compare::Layer::default(),
             policy: Arc::new(policy),
             check: Screen::First,
             prices: Arc::new(prices),
@@ -311,6 +313,7 @@ impl Lesson {
                 None,
             ) {
                 study.start_drill();
+                study.layer = compare::Layer::default();
                 self.page = Page::Compare;
                 self.focus = true;
                 ui.ctx().request_discard("Compare two runs");
