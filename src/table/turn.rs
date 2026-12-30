@@ -2,6 +2,7 @@
 //! profile fixed, including the reach of all four players who folded.
 
 mod plan;
+mod prices;
 pub use plan::{Chips, Plan};
 mod runouts;
 pub use runouts::Runouts;
