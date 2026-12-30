@@ -16,6 +16,7 @@ use wsolver::table::sampled::six::{
 
 pub(super) struct ResultView {
     study: Arc<Study>,
+    game: Option<super::play::Game>,
     prices: [Prices; 2],
     bet: u32,
     pub(super) hand: [u8; 2],
@@ -41,6 +42,7 @@ pub(super) fn train(
     f: Flop,
     hand: [u8; 2],
     setup: super::settings::Setup,
+    play: bool,
     stop: &AtomicBool,
 ) -> Result<ResultView, String> {
     let id = combo_index(hand[0], hand[1]) as u16;
@@ -54,8 +56,17 @@ pub(super) fn train(
         .train(opts, setup.rule, Sampling::Balanced, stop)?
         .ok_or("Training stopped.")?;
     let prices = study.price_twice(0, id, stop)?.ok_or("Pricing stopped.")?;
+    let study = Arc::new(study);
+    let game = if play {
+        Some(super::play::Game::new(
+            study.practice(1, Some(id), stop)?.ok_or("Stopped.")?,
+        ))
+    } else {
+        None
+    };
     Ok(ResultView {
-        study: Arc::new(study),
+        study,
+        game,
         prices,
         bet,
         hand,
@@ -89,6 +100,17 @@ impl ResultView {
         side: Rect,
         board: [u8; 3],
     ) -> bool {
+        if let Some(game) = &mut self.game {
+            match game.show(ui, row, left, side, board) {
+                super::play::Page::Setup => return true,
+                super::play::Page::Solve => {
+                    self.game = None;
+                    ui.ctx().request_discard("See opening prices");
+                }
+                super::play::Page::Play => {}
+            }
+            return false;
+        }
         let (title, detail) = if self.compare.active {
             (
                 "Loading another method…",
