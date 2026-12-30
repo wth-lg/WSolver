@@ -10,7 +10,7 @@ pub mod sampled;
 mod settlement;
 pub mod streets;
 pub mod train;
-pub use settlement::Settlement;
+pub use settlement::{Pot, Pots, Settlement};
 
 pub const MAX_SEATS: usize = 9;
 pub const MAX_RAISES: usize = 8;

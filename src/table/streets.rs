@@ -25,7 +25,8 @@ pub use board::Start;
 pub use sizes::{Level, Size, Sizes};
 
 use super::{
-    Action, Game, MAX_RAISES, MAX_SEATS, Menu, Settlement, State, append_children, check_budget,
+    Action, Game, MAX_RAISES, MAX_SEATS, Menu, Pots, Settlement, State, append_children,
+    check_budget,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -380,6 +381,17 @@ impl<'a> Node<'a> {
             .find(|&(a, _)| a == action)
             .map(|(_, child)| child)
             .ok_or("action unavailable at this node")
+    }
+
+    /// Main and side pots before the showdown, excluding uncalled money.
+    /// Returns None until betting is complete.
+    pub fn pots(self) -> Option<Pots> {
+        Pots::at(
+            &self.position().round,
+            self.committed(),
+            0,
+            self.tree.starting_pot,
+        )
     }
 
     /// Supply final strengths in seat order, higher wins. Folded values are
