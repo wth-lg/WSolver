@@ -1100,6 +1100,10 @@ On 537 to 868 test deals per run an earlier or original move needed
 a fallback. A range-wide gain, one hand's estimated price and the
 payout on one deal answer three different questions.
 
+[Compare two ways to sample a decision](line-sampling.md) with the
+trained policy fixed, including a river example where more effective
+deals gave a noisier estimate.
+
 ### What the next card changes
 
 A turn estimate assumes no future river bet. On the river, a new choice

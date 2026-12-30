@@ -109,6 +109,9 @@ checking the other five hands.
 [Compare six training methods](cfr-research.md#which-method-on-the-turn-and-river)
 on these two streets with the earlier moves held fixed.
 
+[Try a cutoff decision after four calls](line-sampling.md) and see
+why a large sample may still have very little evidence for one hand.
+
 ## What this exercise solves
 
 The public history starts from a six-seat cash study with equal
