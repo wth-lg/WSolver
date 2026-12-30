@@ -5,7 +5,7 @@ use super::super::{
     evaluate::Interval,
     plan,
 };
-use super::{Action, CLASSES, Profile, SEATS};
+use super::{Action, CLASSES, Continuation, Profile, SEATS};
 use focus::Focus;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,6 +22,21 @@ pub enum Sampling {
     /// This improves coverage of unlikely classes at some cost to the
     /// effective sample size of the whole range.
     Balanced,
+}
+
+impl Continuation {
+    /// Compare actions at a decision in this continuation. Earlier players
+    /// follow the original strategy up to the root and the local strategy
+    /// thereafter. Prices start after both training runs, plus [Options::skip].
+    pub fn chart_with(
+        &self,
+        node: usize,
+        o: Options,
+        sampling: Sampling,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Chart>, String> {
+        self.original().quote(Some(self), node, o, sampling, cancel)
+    }
 }
 
 /// Held-out prices under a frozen six-seat strategy. Every forced action
@@ -74,13 +89,37 @@ impl Profile {
         sampling: Sampling,
         cancel: &AtomicBool,
     ) -> Result<Option<Chart>, String> {
+        self.quote(None, node, o, sampling, cancel)
+    }
+
+    fn quote(
+        &self,
+        local: Option<&Continuation>,
+        node: usize,
+        o: Options,
+        sampling: Sampling,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Chart>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let start = o.start(self.proposals().end)?;
-        let d = self
-            .decision(node)
-            .ok_or("Choose a six-seat preflop decision.")?;
+        let after = local.map_or_else(|| self.proposals().end, |c| c.proposals().end);
+        let start = o.start(after)?;
+        let d = match local {
+            Some(c) => c
+                .decision(node)
+                .ok_or("Choose a decision inside this continuation.")?,
+            None => self
+                .decision(node)
+                .ok_or("Choose a six-seat preflop decision.")?,
+        };
+        // Map the public plan once. Only the prefix above the local root
+        // can use an original decision when pricing a continuation.
+        let table: Vec<_> = self
+            .decisions
+            .iter()
+            .map(|d| local.and_then(|c| c.decision(d.node)).unwrap_or(d))
+            .collect();
         let target = self.tree().node(node).unwrap();
         let seed = self.options.seed;
         let mut sampler = Sampler::uniform(SEATS, seed, start)?;
@@ -90,7 +129,7 @@ impl Profile {
             Sampling::Uniform => None,
             Sampling::Focused | Sampling::Balanced => {
                 let actor = (sampling == Sampling::Balanced).then_some(d.actor);
-                let prefix = walk.prefix.iter().map(|&(i, a)| (&self.decisions[i], a));
+                let prefix = walk.prefix.iter().map(|&(i, a)| (table[i], a));
                 Some(Focus::new(&self.classes, prefix, &mut sampler, actor)?)
             }
         };
@@ -123,7 +162,7 @@ impl Profile {
                 let mut out = walk.price(
                     hands[d.actor],
                     |i| {
-                        let decision = &self.decisions[i];
+                        let decision = table[i];
                         let row = &decision.classes[hands[decision.actor]];
                         (row.strategy(), row.coverage.counterfactual > 0)
                     },
