@@ -1,5 +1,6 @@
 //! One practice hand. Choices depend on the actor's cards and the public
 //! line. The simulation keeps the private draw until a contested showdown.
+mod through;
 use super::{Action, Deal, SEATS, Study, combo_cards};
 use crate::{play::Random, table::streets::Node};
 use std::sync::{
@@ -7,7 +8,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+#[derive(Clone)]
 pub struct Practice {
+    through: bool,
+    previous: Vec<through::Round>,
     study: Arc<Study>,
     deal: Deal,
     index: usize,
@@ -48,6 +52,8 @@ impl Study {
             for &deal in deals {
                 if accept.pick([deal.weight, 1. - deal.weight].into_iter())? == 0 {
                     return Ok(Some(Practice {
+                        through: false,
+                        previous: Vec::new(),
                         study: Arc::clone(self),
                         deal,
                         index: self.plan().tree().root().index(),
@@ -77,7 +83,7 @@ impl Practice {
 
     fn showdown(&self) -> bool {
         let n = self.node();
-        n.actor().is_none() && n.live_mask().count_ones() > 1
+        n.actor().is_none() && !self.waiting() && n.live_mask().count_ones() > 1
     }
 
     /// Only show an opponent's hand if they reached a showdown.
@@ -98,7 +104,7 @@ impl Practice {
     /// Did a sampled prior action or automated reply need the uniform
     /// fallback? Withhold this signal too until all betting is over.
     pub fn fallback(&self) -> Option<bool> {
-        self.node().actor().is_none().then_some(self.fallback)
+        (self.node().actor().is_none() && !self.waiting()).then_some(self.fallback)
     }
 
     /// A learner may play any legal action even if its trained frequency is zero.
@@ -132,6 +138,9 @@ impl Practice {
     /// Actual net ticks for the entire hand. Grade choices separately
     /// using [Study::price_twice] on the public nodes before those actions.
     pub fn payments(&self) -> Option<[i64; SEATS]> {
+        if self.waiting() {
+            return None;
+        }
         self.study.plan().showdown(self.deal.ranks).net(self.index)
     }
 }
