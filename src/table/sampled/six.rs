@@ -149,6 +149,7 @@ pub struct Opening {
 }
 
 struct Payouts {
+    eligible: usize,
     leaves: Vec<Option<Leaf>>,
     nets: Vec<Net>,
 }
@@ -264,7 +265,15 @@ impl Payouts {
                 subset = (subset - 1) & leaf.eligible;
             }
         }
-        Ok(Self { leaves, nets })
+        let eligible = leaves
+            .iter()
+            .flatten()
+            .fold(0, |all, leaf| all | leaf.eligible as usize);
+        Ok(Self {
+            eligible,
+            leaves,
+            nets,
+        })
     }
 
     fn bytes(&self) -> usize {
@@ -277,7 +286,7 @@ impl Payouts {
         let mut best = [0; MASKS];
         let mut winners = [0; MASKS];
         let mut slots = [0; MASKS];
-        for mask in 1..MASKS {
+        let mut score = |mask: usize| {
             let bit = mask & mask.wrapping_neg();
             let prior = mask ^ bit;
             let rank = ranks[bit.trailing_zeros() as usize];
@@ -289,6 +298,17 @@ impl Payouts {
                 std::cmp::Ordering::Less => winners[prior],
             };
             slots[mask] = SLOT[mask][winners[mask] as usize];
+        };
+        if self.eligible == MASKS - 1 {
+            (1..MASKS).for_each(score);
+        } else {
+            // Visit only subsets of seats still eligible for at least one pot.
+            // Increasing mask order keeps the smaller lookup ready for ties.
+            let mut mask = 0usize;
+            while mask != self.eligible {
+                mask = mask.wrapping_sub(self.eligible) & self.eligible;
+                score(mask);
+            }
         }
         Showdown { game: self, slots }
     }
