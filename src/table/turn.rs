@@ -2,6 +2,8 @@
 //! profile fixed, including the reach of all four players who folded.
 
 mod checkdown;
+mod report;
+pub use report::{Breakdown, RiverReport, RiverRow};
 mod inspect;
 pub use inspect::{Decision, Offer, Pair};
 mod train;
