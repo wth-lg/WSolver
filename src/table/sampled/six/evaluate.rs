@@ -54,27 +54,46 @@ impl Frozen for Profile {
     }
 }
 
+const LANES: usize = 8;
+const LIMIT: u64 = 2_000_000_000;
+
 impl Profile {
+    // Count every edge even when the policy assigns it zero probability.
+    // Include selection and every lane's hand-by-leaf payoff sums.
+    fn evaluation_work(&self, proposals: u64) -> u64 {
+        let n = self.tree().node_count();
+        let leaves = n - self.decisions.len();
+        let rows = self.decisions.len() * CLASSES;
+        let hands = CLASSES * SEATS;
+        proposals * (2 * n + 16 * SEATS + MASKS) as u64
+            + (hands * (n + leaves * LANES) + rows * (LANES + 1)) as u64
+    }
+
+    pub(super) fn fit_count(&self, mut fit: u32) -> u32 {
+        // Score a quarter as many deals as the fit. The largest permitted
+        // tree fits at least 131,072 + 32,768. Preserve whole blocks.
+        while self.evaluation_work(u64::from(fit + fit / 4)) > LIMIT {
+            fit /= 2;
+        }
+        fit
+    }
+
     fn evaluation_plan(&self, o: Options) -> Result<Plan<'_>, String> {
         o.validate(self.proposals().end)?;
         let tree = self.tree();
         let n = tree.node_count();
         let leaves = n - self.decisions.len();
-        let lanes = 8;
+        let lanes = LANES;
         let rows = self.decisions.len() * CLASSES;
         let hands = CLASSES * SEATS;
-        // As in compact training, charge nodes and edges even if unreachable.
-        // Include selection and every lane's hand-by-leaf payoff sums.
-        let proposals = u64::from(o.fit) + u64::from(o.test);
-        let work = proposals * (2 * n + 16 * SEATS + MASKS) as u64
-            + (hands * (n + leaves * lanes) + rows * (lanes + 1)) as u64;
-        if work > 2_000_000_000 {
+        let work = self.evaluation_work(u64::from(o.fit) + u64::from(o.test));
+        if work > LIMIT {
             return Err(format!(
                 "{work} compact work units exceed 2000000000. Reduce fit or test deals."
             ));
         }
         // Include outputs, plan, local sampler, stacks, batch results,
-        // lane sums and both passes' public scratch. At most 4096 nodes.
+        // lane sums and both passes' public scratch. At most 4,832 nodes.
         let bytes = (2 << 20)
             + o.threads * STACK
             + n * 1024

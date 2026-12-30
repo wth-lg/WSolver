@@ -1,4 +1,4 @@
-//! Six-handed preflop play with at most one raise, followed by a checkdown.
+//! Six-handed preflop play through one possible reraise, followed by a checkdown.
 //! Prepare winner payouts once and reuse them across every sampled deal.
 //! Folded cards still block the deck and folded chips still enter the pot.
 
@@ -130,7 +130,9 @@ const SEATS: usize = 6;
 const MASKS: usize = 1 << SEATS;
 const SIZES: usize = 2;
 const ACTIONS: usize = SIZES + 2; // Fold and call, or check.
-const MAX_NODES: usize = 4096;
+// Two opening totals × two reraise totals, with calls after the open.
+// The tree builder stops here before allocating any payout rows.
+const MAX_NODES: usize = 4_832;
 type Net = [i64; SEATS];
 
 /// An immutable betting tree with one payout row per possible winning set.
@@ -172,17 +174,19 @@ const SLOT: [[u8; MASKS]; MASKS] = {
 };
 
 impl Opening {
-    /// Requires six seats and one round of raises with up to two totals. Use
-    /// [Game::allow_limps] to include calls before that raise.
+    /// Six players may open and reraise, with up to two totals per menu.
+    /// The general [Tree] enforces bet sizes and reopening. Use
+    /// [Game::allow_limps] for calls before the open. A full game with
+    /// both limps and reraises exceeds this trainer's 4,832-node limit.
     pub fn new(game: &Game) -> Result<Self, &'static str> {
         if game.stacks.len() != SEATS
-            || game.raises.len() > 1
+            || game.raises.len() > 2
             || game
                 .raises
-                .first()
-                .is_some_and(|m| m.to.len() + usize::from(m.all_in) > SIZES)
+                .iter()
+                .any(|m| m.to.len() + usize::from(m.all_in) > SIZES)
         {
-            return Err("Use six seats, at most two opening sizes and no reraises.");
+            return Err("Use six seats, at most one reraise and up to two totals per menu.");
         }
         let tree = Tree::new(game, MAX_NODES)?;
         if tree.root().actor().is_none() {
@@ -202,7 +206,7 @@ impl Opening {
                 eligible,
                 offset: count,
             });
-            // At most 4,096 nodes times 63 possible winning subsets.
+            // At most 4,832 nodes times 63 possible winning subsets.
             count += (1 << eligible.count_ones()) - 1;
         }
         let mut nets = Vec::with_capacity(count as usize);

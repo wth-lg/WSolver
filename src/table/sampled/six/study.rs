@@ -35,7 +35,8 @@ impl Comparison {
 impl Profile {
     /// Budget for fitting and testing one alternative at each seat. The
     /// second opening total nearly doubles the work per deal. Use half
-    /// as many deals for that menu, shared by all six update rules.
+    /// as many deals for that menu and halve again for larger trees
+    /// with reraises. The six update rules use identical intervals.
     pub fn response_options(&self) -> super::super::evaluate::Options {
         let two = self.decisions().iter().any(|d| {
             d.actions
@@ -44,7 +45,7 @@ impl Profile {
                 .count()
                 > 1
         });
-        let fit = if two { 262_144 } else { 524_288 };
+        let fit = self.fit_count(if two { 262_144 } else { 524_288 });
         super::super::evaluate::Options {
             fit,
             test: fit / 4,
