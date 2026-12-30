@@ -99,7 +99,13 @@ impl Desk {
         let (open, resume, start) = if fresh {
             let row = side.with_min_y(side.bottom() - 44.);
             let caption = row.translate(vec2(0., -row.height()));
-            let start = start::links(ui, side.with_max_y(caption.top()), cash);
+            let start = start::links(
+                ui,
+                side.with_max_y(caption.top()),
+                cash,
+                #[cfg(target_os = "macos")]
+                self.live.is_some(),
+            );
             let title = "Another hand in Study";
             label(ui, caption.left_center(), title, 15., MUTED);
             readout(ui, caption, "Study summary", || title.into());
@@ -116,7 +122,13 @@ impl Desk {
                 home.opened,
                 study_first,
             );
-            let start = start::links(ui, side.with_min_y(card.bottom() + gap), cash);
+            let start = start::links(
+                ui,
+                side.with_min_y(card.bottom() + gap),
+                cash,
+                #[cfg(target_os = "macos")]
+                self.live.is_some(),
+            );
             (open, resume, start)
         };
         let tiles = if pinned {
@@ -175,6 +187,22 @@ impl Desk {
                     self.workspace.visit(Page::Library, &mut self.state);
                     self.workspace.browsing = false;
                     self.workspace.solutions = Some(solutions::View::new(ui.ctx()));
+                }
+                #[cfg(target_os = "macos")]
+                Destination::Progress if self.live.is_some() => {
+                    self.workspace.visit(Page::Study, &mut self.state)
+                }
+                #[cfg(target_os = "macos")]
+                Destination::Progress => {
+                    let blocked = waiting
+                        || self.retiring.is_some()
+                        || ui.data(|data| {
+                            data.get_temp::<std::sync::Weak<()>>(Id::unique("What if worker"))
+                                .is_some_and(|job| job.strong_count() > 0)
+                        });
+                    self.progress =
+                        Some(crate::desktop::live::progress::Panel::open(false, blocked));
+                    home.restore = Some("Saved progress");
                 }
                 Destination::Practice => self.workspace.visit(Page::Practice, &mut self.state),
                 Destination::Five => {
