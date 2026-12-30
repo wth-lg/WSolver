@@ -28,7 +28,7 @@ pub struct Decision {
     pub node: usize,
     pub actor: usize,
     pub actions: Vec<Action>,
-    hands: Vec<Class>,
+    pub(super) hands: Vec<Class>,
 }
 
 pub struct Study {
@@ -77,6 +77,15 @@ impl Study {
 }
 
 impl Plan {
+    pub(super) fn fresh(&self, seed: u64, start: u64, count: u64) -> Result<(), String> {
+        let before = self.start().preflop;
+        let end = before.start + u64::from(before.batches) * before.batch_size as u64;
+        if seed == before.seed && start < end && before.start < start + count {
+            return Err("Use fresh deals after preflop training.".into());
+        }
+        Ok(())
+    }
+
     /// Fixed proposal range away from the built-in preflop examples.
     /// Broad trees have fewer batches. All six methods use the same cards.
     pub fn options(&self) -> Options {
@@ -100,11 +109,7 @@ impl Plan {
 
     pub fn estimate(&self, o: Options) -> Result<Estimate, String> {
         let count = o.validate()?;
-        let before = self.start().preflop;
-        let end = before.start + u64::from(before.batches) * before.batch_size as u64;
-        if o.seed == before.seed && o.start < end && before.start < o.start + count {
-            return Err("Use fresh deals after preflop training.".into());
-        }
+        self.fresh(o.seed, o.start, count)?;
         let lanes = o.batch_size.div_ceil(64).min(8);
         let n = self.tree().node_count();
         let decisions = self.payouts.leaves.iter().filter(|x| x.is_none()).count();
