@@ -27,20 +27,9 @@ pub struct Prices {
     pub policy: f64,
 }
 
-impl<T: Storage> Profile<T> {
-    /// Upper bound for the game, profile, one traversal, decision row
-    /// storage and the returned prices. Excludes allocator overhead.
-    pub fn analysis_bytes(&self) -> usize {
-        self.evaluation_bytes() + self.price_bytes()
-    }
-
-    /// Peak storage and affordable pool for one decision, for all its hands.
-    pub fn analysis_cost(&self, workers: usize, memory_mib: usize) -> Result<QueryCost, String> {
-        self.query_cost(workers, memory_mib, self.price_bytes(), "action analysis")
-    }
-
-    fn price_bytes(&self) -> usize {
-        let hands = self.game.cards().hands.each_ref().map(Vec::len);
+impl super::super::Cards {
+    pub(in crate::three::physical) fn price_bytes(&self) -> usize {
+        let hands = self.hands.each_ref().map(Vec::len);
         let n = hands.into_iter().max().unwrap();
         size_of::<Analysis>()
             + 7 * (size_of::<f64>() + size_of::<Action>())
@@ -48,6 +37,24 @@ impl<T: Storage> Profile<T> {
                 + size_of::<Option<Prices>>()
                 + size_of::<bool>()
                 + (1 + 3 * 7) * size_of::<f64>())
+    }
+}
+
+impl<T: Storage> Profile<T> {
+    /// Upper bound for the game, profile, one traversal, decision row
+    /// storage and the returned prices. Excludes allocator overhead.
+    pub fn analysis_bytes(&self) -> usize {
+        self.evaluation_bytes() + self.game.cards().price_bytes()
+    }
+
+    /// Peak storage and affordable pool for one decision, for all its hands.
+    pub fn analysis_cost(&self, workers: usize, memory_mib: usize) -> Result<QueryCost, String> {
+        self.query_cost(
+            workers,
+            memory_mib,
+            self.game.cards().price_bytes(),
+            "action analysis",
+        )
     }
 
     /// Compare every legal action against the same two opposing ranges.
