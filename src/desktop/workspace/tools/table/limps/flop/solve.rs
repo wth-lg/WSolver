@@ -1,4 +1,5 @@
 //! Compare a learned frequency with two separate checks on new deals.
+mod range;
 use super::super::methods::{grouped, name};
 use super::{FULL, Flop, bb, ledger};
 use crate::desktop::paint::*;
@@ -15,6 +16,7 @@ pub(super) struct ResultView {
     prices: [Prices; 2],
     bet: u32,
     hand: [u8; 2],
+    range: range::Panel,
 }
 
 pub(super) fn train(f: Flop, hand: [u8; 2], stop: &AtomicBool) -> Result<ResultView, String> {
@@ -34,11 +36,22 @@ pub(super) fn train(f: Flop, hand: [u8; 2], stop: &AtomicBool) -> Result<ResultV
         prices,
         bet,
         hand,
+        range: range::Panel::default(),
     })
 }
 
 impl ResultView {
-    pub(super) fn show(&self, ui: &Ui, row: Rect, left: Rect, side: Rect, board: [u8; 3]) -> bool {
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        row: Rect,
+        left: Rect,
+        side: Rect,
+        board: [u8; 3],
+    ) -> bool {
+        if self.range.show(ui, row, left, side, board, self.bet) {
+            return false;
+        }
         let f = self.study.plan().start();
         let title = format!(
             "{}   ·   {} training deals",
@@ -51,6 +64,17 @@ impl ResultView {
         });
         if button(ui, row.with_min_x(row.right() - 130.), "Flop setup", None) {
             return true;
+        }
+        if button(
+            ui,
+            rect(row.right() - 263., row.top(), 125., row.height()),
+            "Range grid",
+            Some(BLUE),
+        ) {
+            self.range.open(&self.study, self.hand);
+            ui.ctx()
+                .request_discard("Price the range with all six seats");
+            return false;
         }
         ledger(ui, left, f, board);
         self.comparison(ui, side);
