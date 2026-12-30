@@ -1,6 +1,9 @@
 //! Compare full-width rules on the same frozen six-handed line.
 //! Run `cargo run --locked --release --example two_streets -- compare 8 100 4s Kd`.
 //! Substitute `checkdown` for `compare` to forbid betting on the river.
+//! Run `hand 8 100 4s` to follow Kc Qd. Use `cached` for fast checkdowns.
+#[path = "two_streets/read.rs"]
+mod read;
 use chop_solver::{
     cards::{parse_board, parse_card},
     equity::combo_index,
@@ -118,14 +121,13 @@ fn measure(
     Ok(())
 }
 
-const USAGE: &str =
-    "Choose compare or checkdown, 1–16 workers, 1–10000 rounds and optional turn cards.";
+const USAGE: &str = "Choose hand, compare, checkdown or cached, 1–16 workers, 1–10000 rounds and optional turn cards.";
 fn main() -> Result<(), String> {
     let mut args = env::args().skip(1);
     let mode = args.next().unwrap_or("compare".into());
     let betting = match mode.as_str() {
-        "compare" => true,
-        "checkdown" => false,
+        "compare" | "hand" => true,
+        "checkdown" | "cached" => false,
         _ => return Err(USAGE.into()),
     };
     let threads = args
@@ -153,11 +155,22 @@ fn main() -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let f = flop(threads)?;
+    if mode == "hand" {
+        for c in turns {
+            read::lesson(&joint(&f, &c, true, &pool)?, &c, rounds, &pool)?;
+        }
+        return Ok(());
+    }
     println!(
         "mode,turn,threads,method,round,gap_bb,gap_pot_pct,elapsed_ms,bytes,fallback_hands,final_bb_net,final_btn_net,final_bet_pct,final_kcqd_bet_pct"
     );
     for (i, c) in turns.iter().enumerate() {
         let p = joint(&f, c, betting, &pool)?;
+        let p = if mode == "cached" {
+            read::checked(&p, &pool)?
+        } else {
+            p
+        };
         measure(&p, &mode, c, rounds, &pool, i)?;
     }
     Ok(())
