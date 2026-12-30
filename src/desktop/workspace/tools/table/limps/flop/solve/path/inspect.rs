@@ -53,8 +53,13 @@ impl Review {
         if let Screen::Ready(result) = &self.pricing {
             let (hand, prices) = result.as_ref();
             let n = study.plan().tree().node(node).unwrap();
+            let method = if self.grid.targeted {
+                "   ·   Line"
+            } else {
+                ""
+            };
             let title = format!(
-                "{}   ·   {:?}   ·   {}   ·   {} bb pot",
+                "{}   ·   {:?}   ·   {}   ·   {} bb pot{method}",
                 FULL[prices[0].actor],
                 n.street(),
                 name(study.rule()),
@@ -91,9 +96,15 @@ impl Review {
         }
         if let Some(pair) = self.grid.take_request() {
             let fit = study.clone();
+            let focused = self.grid.targeted;
             self.pricing = Screen::launch(move |stop| {
                 let id = combo_index(pair[0], pair[1]) as u16;
-                let values = fit.price_twice(node, id, stop)?.ok_or("Pricing stopped.")?;
+                let pair_prices = if focused {
+                    fit.line_price_twice(node, id, stop)?
+                } else {
+                    fit.price_twice(node, id, stop)?
+                };
+                let values = pair_prices.ok_or("Pricing stopped.")?;
                 Ok((pair, values))
             });
             ui.ctx().request_discard("Price a specific hand");
