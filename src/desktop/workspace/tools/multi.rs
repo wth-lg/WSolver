@@ -8,6 +8,7 @@ mod overview;
 mod predict;
 mod rates;
 mod river;
+mod sizing;
 mod summary;
 mod walk;
 use std::sync::Arc;
@@ -27,6 +28,7 @@ use wsolver::{
 type Solution = wsolver::three::physical::Solution<Adaptive>;
 
 pub(super) struct Workspace {
+    sizing: Option<Box<sizing::Lesson>>,
     river: Option<river::Lesson>,
     all_in: Option<all_in::Pair>,
     challenge: predict::Challenge,
@@ -61,6 +63,7 @@ impl Default for Workspace {
         Self {
             challenge: Default::default(),
             shelf: None,
+            sizing: None,
             river: None,
             all_in: None,
             example: Some(0),
@@ -79,7 +82,9 @@ impl Default for Workspace {
 
 impl Workspace {
     pub(super) fn lesson_notice(&self) -> Option<&'static str> {
-        if self.river.is_some() {
+        if self.sizing.is_some() {
+            Some("Resume your sizing lesson where you left it.")
+        } else if self.river.is_some() {
             Some("Resume your river lesson where you left it.")
         } else if self.all_in.is_some() {
             Some("Resume your all-in lesson where you left it.")
@@ -92,6 +97,10 @@ impl Workspace {
         } else {
             None
         }
+    }
+
+    pub(super) fn open_sizing(&mut self) {
+        self.sizing = Some(Box::default());
     }
 
     pub(super) fn open_river(&mut self) {
@@ -114,6 +123,28 @@ impl Workspace {
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
+        if self.editor.is_none()
+            && let Some(lesson) = &mut self.sizing
+        {
+            match lesson.show(ui, body, gap) {
+                sizing::View::Stay => {}
+                sizing::View::Close => {
+                    self.sizing = None;
+                    let focus = if self.example == Some(3) {
+                        "Solve study"
+                    } else {
+                        "Sizing lesson"
+                    };
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
+                    ui.ctx().request_discard("Return from the sizing lesson");
+                }
+                sizing::View::Edit => {
+                    self.editor = Some(editor::Editor::new(&lesson.study()));
+                    ui.ctx().request_discard("Check the lesson setup");
+                }
+            }
+            return;
+        }
         if let Some(lesson) = &mut self.river {
             if lesson.show(ui, body, gap) {
                 self.river = None;
@@ -215,10 +246,14 @@ impl Workspace {
                     self.accept(*study);
                 }
                 self.editor = None;
-                let focus = self
-                    .walk
-                    .as_ref()
-                    .map_or("Edit setup", walk::Walk::editor_return);
+                let focus = self.walk.as_ref().map_or(
+                    if self.sizing.is_some() {
+                        "Edit example"
+                    } else {
+                        "Edit setup"
+                    },
+                    walk::Walk::editor_return,
+                );
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
                 ui.ctx().request_discard("Return to three-way setup");
             }
@@ -263,6 +298,18 @@ impl Workspace {
                     self.error.as_deref(),
                     self.overview.lesson.as_deref(),
                 );
+            }
+            if self.example != Some(3)
+                && button(
+                    ui,
+                    rect(r.right() - 299., r.bottom() - 101., 145., 38.),
+                    "Sizing lesson",
+                    None,
+                )
+            {
+                self.open_sizing();
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Bet 3 bb")));
+                ui.ctx().request_discard("Predict which bet to keep");
             }
             if self.example != Some(3)
                 && button(
@@ -416,6 +463,7 @@ impl Workspace {
     }
 
     fn accept(&mut self, study: Study) {
+        self.sizing = None;
         let lesson = self.all_in.take();
         let previous = lesson
             .as_ref()
