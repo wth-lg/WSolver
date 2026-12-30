@@ -137,6 +137,20 @@ fn train<T: Setup>(totals: T, previous: Option<&Lesson<T>>) -> Screen<Lesson<T>>
     })
 }
 
+// Price every action against a check or call when available. A player
+// opening a raise-first-in pot can only fold or raise. The tree lists Fold first.
+fn reference(actions: &[Action]) -> (usize, &'static str) {
+    actions
+        .iter()
+        .enumerate()
+        .find_map(|(i, a)| match a {
+            Action::Check => Some((i, "Check")),
+            Action::Call => Some((i, "Call")),
+            _ => None,
+        })
+        .unwrap_or((0, "Fold"))
+}
+
 fn raise_label(actions: &[Action], a: Action) -> String {
     if let Action::RaiseTo(t) = a
         && matches!(actions, [.., Action::RaiseTo(_), Action::RaiseTo(_)])
@@ -452,10 +466,12 @@ impl<T: Setup> Lesson<T> {
         let title = format!("{} to act", FULL[actor]);
         let paid = node.bets()[actor];
         let owed = node.bets().iter().max().unwrap() - paid;
-        let cost = if owed == 0 {
+        let cost = if d.actions.contains(&Action::Check) {
             "Check for free".to_owned()
-        } else {
+        } else if d.actions.contains(&Action::Call) {
             format!("{} bb to call", bb(owed))
+        } else {
+            "Raise or fold".to_owned()
         };
         let caption = format!(
             "{} bb already in   ·   {cost}   ·   {}",

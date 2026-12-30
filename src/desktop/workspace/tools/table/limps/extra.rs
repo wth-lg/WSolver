@@ -306,23 +306,15 @@ fn details(
         }
     }
 
-    let passive = base
-        .actions
-        .iter()
-        .position(|a| matches!(a, Action::Call | Action::Check))
-        .unwrap();
-    let vs = if base.actions[passive] == Action::Check {
-        "check"
-    } else {
-        "call"
-    };
+    let (reference, base_label) = super::reference(&base.actions);
+    let vs = base_label.to_ascii_lowercase();
     let mut y = 140. + step * base.actions.len() as f32;
     heading(ui, at(8., y), format!("vs {vs}"), 14., MUTED);
     for i in 0..2 {
         right(ui, end(i, y), "Gap bb  ±  SE", 14., MUTED);
     }
     for (j, &a) in base.actions.iter().enumerate() {
-        if j == passive {
+        if j == reference {
             continue;
         }
         y += 25.;
@@ -333,7 +325,7 @@ fn details(
             let pair = row
                 .conditional
                 .as_ref()
-                .and_then(|q| q.difference(j, passive));
+                .and_then(|q| q.difference(j, reference));
             let s = pair.map_or_else(
                 || "—".into(),
                 |x| {
