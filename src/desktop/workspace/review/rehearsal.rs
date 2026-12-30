@@ -14,6 +14,13 @@ pub(super) struct Rehearsal {
     screen: Option<Screen>,
 }
 
+pub(super) enum GradeView<'a> {
+    New,
+    Working,
+    Unavailable,
+    Ready(&'a Analysis),
+}
+
 enum Screen {
     Solving,
     Failed(String),
@@ -82,10 +89,11 @@ impl Rehearsal {
         }
     }
 
-    pub fn show<'a>(
+    pub fn show<'a, 'g>(
         &mut self,
         ctx: &Context,
-        recorded: impl FnOnce(usize) -> (&'a Observed, Option<&'a Analysis>),
+        request: &mut Option<usize>,
+        recorded: impl FnOnce(usize) -> (&'a Observed, GradeView<'g>),
     ) -> bool {
         self.poll();
         let Some(screen) = &mut self.screen else {
@@ -99,7 +107,19 @@ impl Rehearsal {
                 let (_, r) = ui.allocate_space(vec2(800., 540.));
                 if let Screen::Ready(question) = screen && question.comparing {
                     let (_, grade) = recorded(question.index);
-                    if grade.is_none_or(|g| compare::show(ui, r, question, g)) {
+                    let back = match grade {
+                        GradeView::Ready(g) => compare::show(ui, r, question, g),
+                        GradeView::Working => {
+                            let status = "Grading the recorded action…";
+                            let note = "Your grade will also appear in Review. Going back keeps the solve running.";
+                            heading(ui, r.min + vec2(0., 178.), status, 22., TEXT);
+                            label(ui, r.min + vec2(0., 218.), note, 16., MUTED);
+                            readout(ui, rect(r.left(), r.top() + 156., r.width(), 87.), "practice grading", || format!("{status} {note}"));
+                            button(ui, rect(r.left(), r.top() + 264., 174., 40.), "Back to answer", None) && !repeating(ui)
+                        }
+                        GradeView::Unavailable | GradeView::New => true,
+                    };
+                    if back {
                         question.comparing = false;
                         ui.ctx().request_discard("Back to practice feedback");
                     }
@@ -114,7 +134,7 @@ impl Rehearsal {
                     return true;
                 }
                 match screen {
-                    Screen::Ready(question) => question.show(ui, r, recorded),
+                    Screen::Ready(question) => question.show(ui, r, request, recorded),
                     Screen::Solving => {
                         heading(ui, p + vec2(0., 180.), "Solving from the start of the street…", 21., TEXT);
                         let budget = "Target gap 0.1% of pot   ·   Up to 2,000 iterations or 15 seconds of training";
@@ -155,11 +175,12 @@ fn price_gap(value: f32) -> String {
 }
 
 impl Question {
-    fn show<'a>(
+    fn show<'a, 'g>(
         &mut self,
         ui: &mut Ui,
         r: Rect,
-        recorded: impl FnOnce(usize) -> (&'a Observed, Option<&'a Analysis>),
+        request: &mut Option<usize>,
+        recorded: impl FnOnce(usize) -> (&'a Observed, GradeView<'g>),
     ) {
         let p = r.min;
         let d = &self.prefix;
@@ -180,8 +201,7 @@ impl Question {
                 "We use your street-start ranges. Only earlier bets and raises can add sizes to this menu.",
             );
             let rule = "Bet half the pot or raise by half the pot after calling, up to the stack. Up to two raises on this street.";
-            let info =
-                "Rehearse a hand you may have seen. Your Review grade and Session stay unchanged.";
+            let info = "Practice keeps your Session unchanged. After reveal, you can also grade the hand in Review.";
             readout(
                 ui,
                 rect(footer.x, footer.y, r.width(), 62.),
@@ -280,19 +300,31 @@ impl Question {
                 );
                 label(ui, footer + vec2(0., 48.), info, 14., GOLD);
             }
-            if grade.is_some() {
+            if matches!(grade, GradeView::Ready(_) | GradeView::New) {
+                let fresh = matches!(grade, GradeView::New);
                 if button(
                     ui,
                     rect(r.right() - 192., p.y + 492., 192., 42.),
-                    "Compare models",
+                    if fresh {
+                        "Grade & compare"
+                    } else {
+                        "Compare models"
+                    },
                     Some(BLUE),
                 ) && !repeating(ui)
                 {
+                    if fresh {
+                        *request = Some(self.index);
+                    }
                     self.comparing = true;
                     ui.ctx().request_discard("Compare practice and grade");
                 }
             } else {
-                let tip = "For a comparison, grade this decision in Review first.";
+                let tip = if matches!(grade, GradeView::Working) {
+                    "Grading… You can return to Review while it runs."
+                } else {
+                    "No grade. See Review for details."
+                };
                 let space = rect(r.right() - 205., p.y + 488., 205., 50.);
                 paragraph(ui, space, tip, MUTED);
                 readout(ui, space, "grade first", || tip.into());
