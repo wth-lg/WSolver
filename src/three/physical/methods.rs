@@ -1,8 +1,10 @@
 //! Compare two full solves at exactly one public decision. Both fresh
 //! solves use the same tree, limits, private ranges and action constraints.
+mod switch;
 use super::{Analysis, Card, Evaluator, Layout, Measurement, Options, Stop, check, study::Study};
 use crate::postflop::update::METHODS;
 use std::sync::atomic::AtomicBool;
+pub use switch::{Changes, Effect, HandChange, Shared};
 
 #[derive(Debug)]
 pub struct Trial {
@@ -144,6 +146,18 @@ impl Study {
         // second layout exists. Only the selected decision survives.
         let next = run(self.prepare_auto(cancel)?.layout, second, 1)?;
         check(cancel)?;
+        let (a, b) = (&original.analysis, &next.analysis);
+        let row = |h: &super::Hand| (h.index, h.cards, h.lock);
+        if a.actions != b.actions
+            || a.decision.seat != b.decision.seat
+            || a.decision
+                .hands
+                .iter()
+                .map(row)
+                .ne(b.decision.hands.iter().map(row))
+        {
+            return Err("the hands or actions at this decision differ between evaluators".into());
+        }
         Ok(Comparison {
             node,
             board: board.into(),
