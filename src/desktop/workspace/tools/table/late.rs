@@ -105,6 +105,7 @@ enum Page {
     Chart,
     Setup,
     Overview,
+    PracticeMap,
     Check,
     Compare,
     Answer {
@@ -228,18 +229,17 @@ impl Lesson {
         if intro {
             heading(ui, row.left_center(), "Choose a seat", 18., TEXT);
         } else if let Screen::Ready(study) = &mut self.result {
-            if self.page == Page::Overview {
-                let back = ui.is_enabled()
-                    && ui.memory(|m| m.allows_interaction(ui.layer_id()))
-                    && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-                if let Some(node) = study
-                    .overview(ui, row, area, gap, focus)
-                    .or_else(|| back.then_some(study.node))
-                {
-                    self.page = Page::Chart;
-                    study.node = node;
+            if matches!(self.page, Page::Overview | Page::PracticeMap) {
+                let next = study.directory(ui, row, area, gap, focus, self.page);
+                if self.page != next {
+                    self.page = next;
                     self.focus = true;
-                    ui.ctx().request_discard("Show this decision");
+                    ui.ctx()
+                        .request_discard("Open a decision or practice round");
+                } else if self.page == Page::PracticeMap
+                    && matches!(study.practice, Screen::Running(_))
+                {
+                    self.focus = true;
                 }
                 return;
             }

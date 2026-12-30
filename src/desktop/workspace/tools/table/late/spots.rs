@@ -86,23 +86,115 @@ impl Study {
         self.spots.iter().find(|s| s.node == self.node).unwrap()
     }
 
-    pub fn overview(&self, ui: &Ui, row: Rect, area: Rect, gap: f32, focus: bool) -> Option<usize> {
-        heading(ui, row.left_center(), "All 14 spots", 19., TEXT);
-        label(
-            ui,
-            row.left_center() + vec2(145., 0.),
-            "BTN button    ·    SB small blind    ·    BB big blind    ·    Numbers show total bets in bb",
-            15.,
-            MUTED,
-        );
+    pub(super) fn directory(
+        &mut self,
+        ui: &Ui,
+        row: Rect,
+        area: Rect,
+        gap: f32,
+        focus: bool,
+        page: Page,
+    ) -> Page {
+        let practice = page == Page::PracticeMap;
+        let esc = can_focus(ui) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if esc {
+            if practice {
+                self.practice.stop();
+            }
+            return Page::Chart;
+        }
+        if practice
+            && self.practice.running(
+                ui,
+                row,
+                area,
+                "Preparing practice…",
+                "Checking all 14 decisions on a second set of deals",
+            )
+        {
+            return page;
+        }
         if button(
             ui,
             row.with_min_x(row.right() - 146.),
             "Back to chart",
             None,
         ) {
-            return Some(self.node);
+            return Page::Chart;
         }
+        let tab = rect(row.right() - 318., row.top(), 162., row.height());
+        let label = if practice {
+            "All 14 spots"
+        } else {
+            "Practice map"
+        };
+        if button(ui, tab, label, (!practice).then_some(MINT)) {
+            if practice {
+                return Page::Overview;
+            }
+            self.start_drill();
+            return Page::PracticeMap;
+        }
+        let drills = if practice {
+            let Screen::Ready(r) = &self.practice else {
+                let msg = match &self.practice {
+                    Screen::Error(e) if !e.starts_with("Stopped.") => e.as_str(),
+                    _ => "Practice stopped. Your chart is safe.",
+                };
+                panel(ui, area);
+                let b = area.shrink(24.);
+                paragraph(ui, b, msg, GOLD);
+                readout(ui, b, "practice map", || msg.into());
+                if button(
+                    ui,
+                    rect(b.left(), b.top() + 69., 178., 42.),
+                    "Retry practice",
+                    Some(MINT),
+                ) {
+                    self.start_drill();
+                    ui.ctx().request_discard("Prepare the map again");
+                }
+                return page;
+            };
+            Some(r.as_ref())
+        } else {
+            None
+        };
+        if let Some(node) = self.overview(ui, row, area, gap, focus, drills) {
+            self.node = node;
+            if practice && self.open_spot() {
+                return Page::Drill;
+            }
+            return Page::Chart;
+        }
+        page
+    }
+
+    fn overview(
+        &self,
+        ui: &Ui,
+        row: Rect,
+        area: Rect,
+        gap: f32,
+        focus: bool,
+        drills: Option<&drill::Round>,
+    ) -> Option<usize> {
+        let (title, note) = if drills.is_some() {
+            (
+                "Practice map",
+                "Pick a spot to practice. Study only opens the chart.",
+            )
+        } else {
+            (
+                "All 14 spots",
+                "BTN button    ·    SB small blind    ·    BB big blind    ·    Bets in bb",
+            )
+        };
+        heading(ui, row.left_center(), title, 19., TEXT);
+        label(ui, row.left_center() + vec2(145., 0.), note, 15., MUTED);
+        readout(ui, row.with_max_x(row.right() - 325.), "directory", || {
+            format!("{title}. {note}")
+        });
         let width = (area.width() - gap) * 0.5;
         let height = (area.height() + 8.) / 7.;
         let mut choice = None;
@@ -116,9 +208,13 @@ impl Study {
             let selected = s.node == self.node;
             let resp = hit(ui, b, ("spot", s.node));
             let title = format!("{:02}   {}", i + 1, s.actor());
-            let c = self.prices.chart(s.node).unwrap();
-            let odds = chart::rate(c.total.weight / f64::from(c.total.dealt));
-            let info = format!("Pot {} bb   ·   {odds} of deals", s.pot);
+            let (info, ink) = if let Some(r) = drills {
+                r.status(s.node)
+            } else {
+                let c = self.prices.chart(s.node).unwrap();
+                let odds = chart::rate(c.total.weight / f64::from(c.total.dealt));
+                (format!("Pot {} bb   ·   {odds} of deals", s.pot), MUTED)
+            };
             resp.widget_info(|| {
                 WidgetInfo::selected(
                     Role::Button,
@@ -162,7 +258,7 @@ impl Study {
             );
             let left = b.left_center() + vec2(16., -12.);
             heading(ui, left, &title, 16., if selected { MINT } else { TEXT });
-            right(ui, b.right_center() - vec2(16., 12.), info, 14., MUTED);
+            right(ui, b.right_center() - vec2(16., 12.), info, 14., ink);
             label(ui, left + vec2(0., 25.), &s.line, 15., TEXT);
         }
         choice
