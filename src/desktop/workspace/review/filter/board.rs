@@ -3,19 +3,19 @@ mod query;
 use super::*;
 use query::Query;
 
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
-enum Ranks {
-    Distinct,
-    Pairs,
-    Trips,
-}
+use history::board::{Board as Visible, High, Ranks, Suits};
 
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
-enum Suits {
-    Distinct,
-    Two,
-    Three,
-    FourPlus,
+impl High {
+    pub(in crate::desktop) fn label(self) -> &'static str {
+        match self {
+            Self::Ace => "Ace high",
+            Self::King => "King high",
+            Self::Queen => "Queen high",
+            Self::Jack => "Jack high",
+            Self::Ten => "Ten high",
+            Self::NineOrLower => "9 high or lower",
+        }
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -23,49 +23,32 @@ enum Suits {
 pub(super) struct Board {
     ranks: Option<Ranks>,
     suits: Option<Suits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    high: Option<High>,
     #[serde(default, skip_serializing_if = "Query::empty")]
     query: Query,
 }
 
 impl Board {
     pub(super) fn empty(&self) -> bool {
-        self.ranks.is_none() && self.suits.is_none() && self.query.empty()
+        self.ranks.is_none() && self.suits.is_none() && self.high.is_none() && self.query.empty()
     }
 
     pub(super) fn matches(&self, cards: &[String]) -> bool {
         if self.empty() {
             return true;
         }
-        if cards.is_empty() {
+        let Some(board) = Visible::read(cards) else {
             return false;
-        }
-        let mut ranks = [0u8; 13];
-        let mut suits = [0u8; 4];
-        let mut present = 0;
-        for name in cards {
-            let Ok(c) = parse_card(name) else {
-                return false;
-            };
-            present |= 1u64 << c;
-            ranks[rank(c) as usize] += 1;
-            suits[suit(c) as usize] += 1;
-        }
-        self.query.matches(&ranks, present)
-            && self.ranks.is_none_or(|r| {
-                r == match ranks.into_iter().max().unwrap() {
-                    1 => Ranks::Distinct,
-                    2 => Ranks::Pairs,
-                    _ => Ranks::Trips,
-                }
-            })
-            && self.suits.is_none_or(|s| {
-                s == match suits.into_iter().max().unwrap() {
-                    1 => Suits::Distinct,
-                    2 => Suits::Two,
-                    3 => Suits::Three,
-                    _ => Suits::FourPlus,
-                }
-            })
+        };
+        self.query.matches(&board.counts, board.present)
+            && self.ranks.is_none_or(|r| r == board.ranks)
+            && self.suits.is_none_or(|s| s == board.suits)
+            && self.high.is_none_or(|h| h == board.high)
+    }
+
+    pub(super) fn high_label(&self) -> String {
+        self.high.map_or_else(String::new, |h| h.label().to_owned())
     }
 
     pub(super) fn cards(&self) -> String {
@@ -81,7 +64,14 @@ impl Board {
     }
 
     pub(super) fn title(&self) -> String {
-        if self.query.empty() {
+        if let Some(high) = self.high {
+            let more = self.ranks.is_some() || self.suits.is_some() || !self.query.empty();
+            format!(
+                "Board · {}{}",
+                high.label(),
+                if more { " + more" } else { "" }
+            )
+        } else if self.query.empty() {
             format!("Board · {}", self.label())
         } else if self.ranks.is_some() || self.suits.is_some() {
             format!("Board · {} + texture", self.query.text)
@@ -130,7 +120,7 @@ impl Board {
         );
         options(
             ui,
-            row(88.),
+            row(82.),
             street,
             [
                 (None, "Any street"),
@@ -139,10 +129,10 @@ impl Board {
                 (Some(Street::River), "River"),
             ],
         );
-        heading(ui, pos2(x, y + 150.), "Repeated ranks", 15., TEXT);
+        heading(ui, pos2(x, y + 138.), "Repeated ranks", 15., TEXT);
         options(
             ui,
-            row(169.),
+            row(155.),
             &mut self.ranks,
             [
                 (None, "Any ranks"),
@@ -151,10 +141,10 @@ impl Board {
                 (Some(Ranks::Trips), "Trips or more"),
             ],
         );
-        heading(ui, pos2(x, y + 232.), "Most cards in one suit", 15., TEXT);
+        heading(ui, pos2(x, y + 210.), "Most cards in one suit", 15., TEXT);
         options(
             ui,
-            row(252.),
+            row(227.),
             &mut self.suits,
             [
                 (None, "Any suits"),
@@ -164,11 +154,20 @@ impl Board {
                 (Some(Suits::FourPlus), "Four or five"),
             ],
         );
-        paragraph(
+        heading(ui, pos2(x, y + 282.), "Highest card", 15., TEXT);
+        options(
             ui,
-            row(303.),
-            "Two hearts and two clubs count as two. Trips or more includes a full house and four of a kind.",
-            MUTED,
+            row(299.),
+            &mut self.high,
+            [
+                (None, "Any"),
+                (Some(High::Ace), "Ace"),
+                (Some(High::King), "King"),
+                (Some(High::Queen), "Queen"),
+                (Some(High::Jack), "Jack"),
+                (Some(High::Ten), "Ten"),
+                (Some(High::NineOrLower), "9 or less"),
+            ],
         );
         let input = editing.as_mut()?;
         let id = Id::unique("public board search");
@@ -183,6 +182,9 @@ impl Board {
             .accesskit_node_builder(typed.id, |n| n.set_label("Cards on the board"));
         let query = Query::try_from(input.clone());
         let message = match &query {
+            Ok(q) if q.empty() => {
+                "Two hearts and two clubs count as two. Trips or more includes a full house and four of a kind."
+            }
             Ok(_) => {
                 "Find these cards in any order. A means any ace. Ac A needs the ace of clubs and another ace."
             }
