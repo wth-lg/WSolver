@@ -134,6 +134,7 @@ enum Entry<'a> {
     Blinds,
     Board(Street, u32, Option<&'a Sizes>),
     AfterPreflop(&'a [(usize, Action)]),
+    StreetStart(Street, &'a [(usize, Action)]),
     Button,
 }
 
@@ -179,6 +180,31 @@ impl Tree {
         Self::build(game, post, Entry::AfterPreflop(line), max_nodes)
     }
 
+    /// Begin at the first decision of a particular postflop round. Replay
+    /// the complete earlier history using the supplied menus. As in [Tree::new],
+    /// a round with no menu checks through without any actions in the history.
+    /// Only the requested subtree counts against the node budget.
+    ///
+    /// The caller must still condition private hand weights on the history
+    /// and remove cards exposed before this round. This method builds only
+    /// the public betting tree.
+    pub fn at_street(
+        game: &Game,
+        post: &Postflop,
+        line: &[(usize, Action)],
+        target: Street,
+        max_nodes: usize,
+    ) -> Result<Self, &'static str> {
+        if !post
+            .rounds()
+            .iter()
+            .any(|(s, menus)| *s == target && !menus.is_empty())
+        {
+            return Err("choose a configured postflop street");
+        }
+        Self::build(game, post, Entry::StreetStart(target, line), max_nodes)
+    }
+
     fn build(
         game: &Game,
         post: &Postflop,
@@ -214,11 +240,15 @@ impl Tree {
         };
         let line: &[_] = match entry {
             Entry::Blinds | Entry::Board(..) => &[],
-            Entry::AfterPreflop(line) => line,
+            Entry::AfterPreflop(line) | Entry::StreetStart(_, line) => line,
             Entry::Button => &button::FOLDS,
         };
         for &(seat, action) in line {
-            if root.street != Street::Preflop || root.round.actor.is_none() {
+            if let Entry::StreetStart(target, _) = entry {
+                if root.street >= target || root.round.actor.is_none() {
+                    return Err("line goes past the requested street or end of betting");
+                }
+            } else if root.street != Street::Preflop || root.round.actor.is_none() {
                 return Err("line continues after preflop betting ended");
             }
             if root.round.actor.map(usize::from) != Some(seat) {
@@ -228,6 +258,11 @@ impl Tree {
                 .children(game, post, seat)
                 .find(|child| child.round.incoming == Some(action))
                 .ok_or("action unavailable at this node")?;
+        }
+        if let Entry::StreetStart(target, _) = entry
+            && (root.street != target || root.round.actor.is_none())
+        {
+            return Err("line does not reach the requested street");
         }
         if matches!(entry, Entry::AfterPreflop(_)) {
             if root.round.actor.is_none() {
