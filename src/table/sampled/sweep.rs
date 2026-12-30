@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) struct Cell {
     pub regret: f64,
     pub sum: f64,
-    policy: f64,
+    pub(super) policy: f64,
     sequence: f64,
 }
 

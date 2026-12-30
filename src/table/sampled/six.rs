@@ -2,7 +2,87 @@
 //! Prepare winner payouts once and reuse them across every sampled deal.
 //! Folded cards still block the deck and folded chips still enter the pot.
 
-use crate::table::{Game, Tree};
+mod train;
+mod walk;
+pub use train::EXAMPLE;
+
+use super::{Coverage, Options};
+use crate::table::{Action, Game, Tree, heads_up::CLASSES};
+use chop_solver::equity::COMBOS;
+use std::ops::Range;
+
+/// A starting class from AA to 22 in the usual 13 by 13 order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Class {
+    /// Counts over all suit combinations in this class, without permutations.
+    pub coverage: Coverage,
+    seen: u16,
+    len: u8,
+    mix: [f64; 3],
+}
+impl Class {
+    /// Number of distinct physical combinations seen with positive opponent reach.
+    pub fn trained_combos(&self) -> usize {
+        self.seen.count_ones() as usize
+    }
+
+    /// In decision order. Uniform if counterfactual coverage is zero.
+    pub fn strategy(&self) -> &[f64] {
+        &self.mix[..self.len as usize]
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Decision {
+    pub node: usize,
+    pub actor: usize,
+    pub actions: Vec<Action>,
+    /// One strategy per class. All 169 classes remain present.
+    pub classes: Vec<Class>,
+}
+
+/// A sampled average strategy bound to its original betting tree.
+/// This records no equilibrium or best-response guarantee.
+pub struct Profile {
+    opening: Opening,
+    options: Options,
+    decisions: Vec<Decision>,
+    by_node: Vec<usize>,
+    classes: [u8; COMBOS],
+    bits: [u16; COMBOS],
+}
+
+impl Profile {
+    pub fn tree(&self) -> &Tree {
+        self.opening.tree()
+    }
+    pub fn options(&self) -> Options {
+        self.options
+    }
+    pub fn proposals(&self) -> Range<u64> {
+        let o = self.options;
+        o.start..o.start + u64::from(o.batches) * o.batch_size as u64
+    }
+    pub fn decisions(&self) -> &[Decision] {
+        &self.decisions
+    }
+    /// An out-of-range index or a terminal has no decision.
+    pub fn decision(&self, node: usize) -> Option<&Decision> {
+        self.decisions.get(*self.by_node.get(node)?)
+    }
+    /// Was this combination dealt with positive opponent reach at least once?
+    /// This says nothing about how often it was dealt or the accuracy of its price.
+    pub fn observed(&self, node: usize, combo: u16) -> Option<bool> {
+        let h = self.hand(node, combo)?;
+        Some(h.seen & self.bits[combo as usize] != 0)
+    }
+    /// Map a native combo index to its shared policy at this node.
+    pub fn hand(&self, node: usize, combo: u16) -> Option<&Class> {
+        self.decision(node)?
+            .classes
+            .get(*self.classes.get(combo as usize)? as usize)
+    }
+}
 
 const SEATS: usize = 6;
 const MASKS: usize = 1 << SEATS;
