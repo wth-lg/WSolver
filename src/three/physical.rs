@@ -22,6 +22,7 @@ pub use read::{Deck, Next, Outcome, Reading};
 pub use runouts::Runouts;
 pub use scanned::Scanned;
 pub use showdown::{BoardRanks, Scan, TerminalPay};
+pub mod sizing;
 mod street;
 pub mod study;
 pub use street::{StreetCard, StreetGroup, StreetReport};
