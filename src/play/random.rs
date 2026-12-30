@@ -1,6 +1,7 @@
 //! Deterministic draws for a local drill only.
 use chop_solver::cards::Card;
 
+#[derive(Clone)]
 pub(crate) struct Random(pub u64);
 
 impl Random {
