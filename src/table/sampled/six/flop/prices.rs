@@ -154,11 +154,17 @@ impl Study {
         } else {
             0
         };
+        let stats = if known.is_some() {
+            1
+        } else {
+            COMBOS + CLASSES + 1
+        };
         let bytes = extra
             + (4 << 20)
             + o.threads * STACK
             + BLOCK * (size_of::<Deal>() + size_of::<Outcome>())
-            + (COMBOS + CLASSES + 1) * (size_of::<Accumulator>() + 1024);
+            + stats * size_of::<Accumulator>()
+            + (COMBOS + CLASSES + 1) * 1024;
         if bytes > o.max_memory_mb << 20 {
             return Err("Increase the memory limit for flop prices.".into());
         }
@@ -188,18 +194,27 @@ impl Study {
             .build()
             .map_err(|e| e.to_string())?;
         let mut total = Accumulator::default();
-        let mut classes: Vec<_> = (0..CLASSES).map(|_| Accumulator::default()).collect();
-        let mut combos: Vec<_> = (0..COMBOS).map(|_| Accumulator::default()).collect();
-        for (h, row) in combos.iter_mut().enumerate() {
-            if known.is_some_and(|id| h != id as usize) {
-                continue;
+        // With a pinned pair the combo, class and entire sample coincide.
+        // Keep just one set of paired moments until the report is ready.
+        let mut grid = if let Some(id) = known {
+            let row = self
+                .hand(node, id)
+                .ok_or("No trained range for this hand.")?;
+            total.include(row.coverage, 1);
+            None
+        } else {
+            let blank = |n| (0..n).map(|_| Accumulator::default()).collect::<Vec<_>>();
+            let mut combos = blank(COMBOS);
+            let mut classes = blank(CLASSES);
+            for (h, row) in combos.iter_mut().enumerate() {
+                if let Some(r) = self.hand(node, h as u16) {
+                    row.include(r.coverage, 1);
+                    classes[class_index(h).unwrap()].include(r.coverage, 1);
+                    total.include(r.coverage, 1);
+                }
             }
-            if let Some(r) = self.hand(node, h as u16) {
-                row.include(r.coverage, 1);
-                classes[class_index(h).unwrap()].include(r.coverage, 1);
-                total.include(r.coverage, 1);
-            }
-        }
+            Some((combos, classes))
+        };
         let mut accepted = 0;
         let mut values = Vec::with_capacity(BLOCK);
         while chance.position() < start + attempts {
@@ -224,13 +239,11 @@ impl Study {
                 let h = v.hand;
                 let c = &d.hands[h];
                 let missing = c.coverage.counterfactual == 0;
-                for out in [
-                    &mut combos[h],
-                    &mut classes[class_index(h).unwrap()],
-                    &mut total,
-                ] {
-                    out.record(c.strategy(), missing, v);
+                if let Some((combos, classes)) = &mut grid {
+                    combos[h].record(c.strategy(), missing, v);
+                    classes[class_index(h).unwrap()].record(c.strategy(), missing, v);
                 }
+                total.record(c.strategy(), missing, v);
             }
         }
         let mass = total.weight();
@@ -239,16 +252,33 @@ impl Study {
             proposals: start..start + attempts,
             accepted,
         };
-        Ok((!cancel.load(Ordering::Relaxed)).then(|| Prices {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let total = finish(total);
+        let (combos, classes) = if let Some((combos, classes)) = grid {
+            (
+                combos.into_iter().map(finish).collect(),
+                classes.into_iter().map(finish).collect(),
+            )
+        } else {
+            let id = known.unwrap() as usize;
+            let mut combos = vec![Row::default(); COMBOS];
+            let mut classes = vec![Row::default(); CLASSES];
+            combos[id] = total.clone();
+            classes[class_index(id).unwrap()] = total.clone();
+            (combos, classes)
+        };
+        Ok(Some(Prices {
             node,
             actor,
             known,
             seed: train.seed,
             interval,
             actions: d.actions.clone(),
-            total: finish(total),
-            combos: combos.into_iter().map(finish).collect(),
-            classes: classes.into_iter().map(finish).collect(),
+            total,
+            combos,
+            classes,
         }))
     }
 }

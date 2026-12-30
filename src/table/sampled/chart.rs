@@ -70,7 +70,7 @@ pub struct Combo {
     pub row: Row,
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     /// Zero means outside the actor's input range.
     pub combos: usize,
@@ -91,7 +91,7 @@ pub struct Row {
     pub conditional: Option<Conditional>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Conditional {
     /// Fraction of total line weight, including deals using fallback policies.
     pub share: f64,
