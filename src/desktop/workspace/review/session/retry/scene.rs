@@ -14,6 +14,9 @@ pub(super) fn earlier(ui: &Ui, p: Pos2, streets: &[history::Frame], d: &Decision
         bold(14.),
         MINT,
     );
+    // macOS exposes the active dialog's children, but can omit a separate
+    // popup layer. Attach only the visible history rows to the dialog.
+    let dialog = ui;
     Popup::from_toggle_button_response(&b)
         .frame(
             Frame::new()
@@ -33,9 +36,11 @@ pub(super) fn earlier(ui: &Ui, p: Pos2, streets: &[history::Frame], d: &Decision
                         15.,
                         TEXT,
                     );
-                    readout(ui, title, ("past street", i), || {
-                        format!("{:?}", street.street)
-                    });
+                    if ui.is_rect_visible(title) {
+                        readout(dialog, title, ("past street", i), || {
+                            format!("{:?}", street.street)
+                        });
+                    }
                     for (j, a) in street.actions.iter().enumerate() {
                         let (_, row) = ui.allocate_space(vec2(284., 20.));
                         if !ui.is_rect_visible(row) {
@@ -49,7 +54,7 @@ pub(super) fn earlier(ui: &Ui, p: Pos2, streets: &[history::Frame], d: &Decision
                             (format!("Seat {}", a.seat), MUTED)
                         };
                         let action = replay::describe(a, d.big_blind_cents);
-                        readout(ui, row, ("past action", i, j), || {
+                        readout(dialog, row, ("past action", i, j), || {
                             format!("{who}. {action}")
                         });
                         label(ui, row.left_center(), who, 14., color);
