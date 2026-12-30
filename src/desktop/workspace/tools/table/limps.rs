@@ -5,7 +5,7 @@ mod prices;
 mod seats;
 use super::{
     Screen,
-    hands::{Grid, color, rate},
+    hands::{Grid, action_color, color, rate},
 };
 use crate::desktop::{model::class, paint::*};
 use eframe::egui::*;
@@ -76,6 +76,21 @@ pub(super) struct Lesson {
     extra: extra::Extra,
 }
 
+fn raise_label(actions: &[Action], a: Action) -> String {
+    if let Action::RaiseTo(t) = a
+        && matches!(actions, [.., Action::RaiseTo(_), Action::RaiseTo(_)])
+    {
+        return format!("Raise {}", bb(t));
+    }
+    match a {
+        Action::Check => "Check",
+        Action::Call => "Call",
+        Action::Fold => "Fold",
+        Action::RaiseTo(_) => "Raise",
+    }
+    .to_owned()
+}
+
 fn range(ui: &Ui, r: Rect, node: Node<'_>, d: &Decision, hand: &mut usize, focus: bool) {
     panel(ui, r);
     let b = r.shrink(16.);
@@ -104,20 +119,23 @@ fn range(ui: &Ui, r: Rect, node: Node<'_>, d: &Decision, hand: &mut usize, focus
     );
     let y = b.bottom() - 36.;
     for (i, &a) in d.actions.iter().enumerate() {
-        let label = match a {
-            Action::Check => "Check",
-            Action::Call => "Call",
-            Action::Fold => "Fold",
-            Action::RaiseTo(_) => "Raise",
-        };
+        let label = raise_label(&d.actions, a);
         let x = b.left() + i as f32 * b.width() / d.actions.len() as f32;
         ui.painter()
-            .rect_filled(rect(x, y - 5., 16., 10.), 3, color(a));
+            .rect_filled(rect(x, y - 5., 16., 10.), 3, action_color(&d.actions, a));
         heading(ui, pos2(x + 24., y), label, 14., TEXT);
     }
     let tip = "Browse with the arrow keys   ·   s same suit   ·   o different suits";
     label(ui, b.left_bottom() - vec2(0., 9.), tip, 14., MUTED);
-    readout(ui, b.with_min_y(y - 12.), "grid help", || tip.to_owned());
+    readout(ui, b.with_min_y(y - 12.), "grid help", || {
+        let labels = d
+            .actions
+            .iter()
+            .map(|&a| raise_label(&d.actions, a))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("Bars from left to right in big blinds. {labels}. {tip}")
+    });
 }
 
 fn intro(ui: &Ui, r: Rect, error: Option<&str>) -> bool {
@@ -409,15 +427,28 @@ impl Lesson {
             "actor",
             || format!("{mix}. Sample cards, {}. {help}", card_names(&cards)),
         );
+        let step = if d.actions.len() == 4 {
+            ((r.height() - 255.) / 4.).min(62.)
+        } else {
+            62.
+        };
         for (i, (a, child)) in node.choices().enumerate() {
             let extra = bb(child.bets()[actor] - paid);
             let (name, ink) = match a {
                 Action::Fold => ("Fold".into(), color(a)),
                 Action::Check => ("Check".into(), MINT),
                 Action::Call => (format!("Call {extra} bb"), MINT),
-                Action::RaiseTo(t) => (format!("Raise to {} bb", bb(t)), GOLD),
+                Action::RaiseTo(t) => (
+                    format!("Raise to {} bb", bb(t)),
+                    action_color(&d.actions, a),
+                ),
             };
-            let tile = rect(r.left(), r.top() + 196. + i as f32 * 62., r.width(), 54.);
+            let tile = rect(
+                r.left(),
+                r.top() + 196. + i as f32 * step,
+                r.width(),
+                step - 7.,
+            );
             let response = hit(ui, tile, ("move", node.index(), i));
             ui.painter().rect_filled(
                 tile,

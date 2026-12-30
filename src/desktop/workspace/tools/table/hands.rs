@@ -11,6 +11,18 @@ pub(super) fn color(a: Action) -> Color32 {
     }
 }
 
+pub(super) fn action_color(actions: &[Action], a: Action) -> Color32 {
+    if let Action::RaiseTo(to) = a
+        && actions
+            .iter()
+            .any(|x| matches!(*x,Action::RaiseTo(n) if n<to))
+    {
+        CORAL
+    } else {
+        color(a)
+    }
+}
+
 pub(super) fn rate(p: f64) -> String {
     if p > 0. && p < 0.001 {
         "<0.1%".into()
@@ -106,7 +118,7 @@ impl Grid<'_> {
                         ui.painter().rect_filled(
                             rect(x, t.bottom(), width, b.bottom() - t.bottom()),
                             0,
-                            color(a),
+                            action_color(self.actions, a),
                         );
                     }
                     x += width;

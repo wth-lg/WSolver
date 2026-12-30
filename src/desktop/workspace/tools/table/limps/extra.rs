@@ -3,7 +3,8 @@ mod read;
 mod replies;
 mod test;
 use super::{
-    Action, FULL, Profile, Screen, bb, class, color, example, methods, prices::signed, range, rate,
+    Action, FULL, Profile, Screen, action_color, bb, class, color, example, methods,
+    prices::signed, raise_label, range, rate,
 };
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -237,6 +238,7 @@ fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize, guide: &mut read::Guid
     }
     let mut notes = [false; 2];
     let mut effective = None;
+    let step = if base.actions.len() == 4 { 38. } else { 49. };
     for (j, &a) in base.actions.iter().enumerate() {
         let name = match a {
             Action::Fold => "Fold".into(),
@@ -244,11 +246,11 @@ fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize, guide: &mut read::Guid
             Action::Check => "Check".into(),
             Action::RaiseTo(n) => format!("Raise to {}", bb(n)),
         };
-        let top = 127. + j as f32 * 49.;
-        let ink = color(a);
+        let top = 127. + j as f32 * step;
+        let ink = action_color(&base.actions, a);
         ui.painter()
-            .rect_filled(rect(r.left(), r.top() + top, r.width(), 44.), 8, WELL);
-        heading(ui, at(8., top + 21.), &name, 15., ink);
+            .rect_filled(rect(r.left(), r.top() + top, r.width(), step - 5.), 8, WELL);
+        heading(ui, at(8., top + (step - 5.) * 0.5), &name, 15., ink);
         spoken.push_str(&format!("{name}. "));
         for (i, row) in rows.iter().enumerate() {
             let v = row.conditional.as_ref();
@@ -263,7 +265,7 @@ fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize, guide: &mut read::Guid
             let p = d.classes[h].strategy()[j];
             let freq = if trained { rate(p) } else { "—".into() };
             let width = r.width() * 0.32;
-            let idx = end(i, top + 18.);
+            let idx = end(i, top + (step - 13.) * 0.5);
             let left = idx.x - width;
             label(ui, pos2(left, idx.y), &freq, 15., TEXT);
             right(ui, idx, &net, 15., TEXT);
@@ -292,7 +294,7 @@ fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize, guide: &mut read::Guid
     } else {
         "call"
     };
-    let mut y = 140. + 49. * base.actions.len() as f32;
+    let mut y = 140. + step * base.actions.len() as f32;
     heading(ui, at(8., y), format!("vs {vs}"), 14., MUTED);
     for i in 0..2 {
         right(ui, end(i, y), "Gap bb  ±  SE", 14., MUTED);
@@ -302,8 +304,8 @@ fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize, guide: &mut read::Guid
             continue;
         }
         y += 25.;
-        let name = if a == Action::Fold { "Fold" } else { "Raise" };
-        heading(ui, at(8., y), name, 15., color(a));
+        let name = raise_label(&base.actions, a);
+        heading(ui, at(8., y), &name, 15., action_color(&base.actions, a));
         spoken.push_str(&format!("{name} minus {vs}. "));
         for (i, row) in rows.iter().enumerate() {
             let pair = row
