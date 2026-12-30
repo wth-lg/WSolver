@@ -137,6 +137,54 @@ with zero, one and two reversals. Here is every reversal across both sets.
 | 42 | 4,096 and 8,192 | 6 | 42o | 0.18839 |
 | 42 | 8,192 | 4 | KJs | 0.01234 |
 
+## Does more even coverage help?
+
+**Keep the original random deals.** A pilot made rare hands appear much
+more regularly in a training batch. On new deals there was no clear
+improvement in the trained strategies.
+
+[Li, Chen and Huang](https://arxiv.org/abs/2607.27035) spread chance
+outcomes across repeated visits to the same node.
+[Guo and Ye](https://arxiv.org/abs/2608.14761) study how the order
+of public outcomes affects learning. Here we tried a different idea
+for *private* cards. We reset the schedule every time the strategy
+changes. Neither paper establishes how well this experiment should
+work in a three-player game.
+
+For each of the last three seats we spread the offers across all
+1,326 card pairs in starting-hand order. Each seat gets a fresh
+random offset per batch. We shuffle the order between seats. If an
+offer hits a card already used, we redraw the entire pair uniformly
+from the remaining deck. Each free pair has the same chance on a
+single deal with these unrestricted ranges. Deals within a batch are
+correlated. This procedure needs a separate analysis for weighted ranges.
+
+In the pilot we checked 3,115,008 combinations of seat, training batch
+and hand class. Ordinary deals missed the class entirely in **67,501**
+cases. Balanced offers missed it in **1,152**.
+
+On 16 unused seeds we trained each rule on 1,048,576 deals. We fitted
+the responses on 8,388,608 more and scored them on another 1,048,576.
+Both later stages used ordinary deals. A lower gain means the fitted
+opponent found less room to improve.
+
+| Change from ordinary deals (bb) | Median paired change | 95% resampling interval |
+| --- | ---: | ---: |
+| Largest gain | +0.001146 | −0.002081 to +0.003464 |
+| Mean gain | −0.000043 | −0.001330 to +0.001409 |
+
+The largest gain fell on seven seeds and rose on nine. Both intervals
+include zero. We lacked evidence for a change. A stronger response
+could still find a bigger gain.
+
+The [Rust study and raw results](https://github.com/wth-lg/WSolver/releases/download/v0.70.0/WSolver-0.70.0-chance-study.tar.gz)
+include the patch, seeds, baseline commit and resampling recipe.
+The upper endpoint for mean gain is +0.0014094964. The original
+archive displayed +0.001410 after rounding twice. This table rounds
+once from the raw values.
+Use a separate checkout of [0.70.0](https://github.com/wth-lg/WSolver/tree/v0.70.0)
+to repeat the experiment.
+
 ## Rerun on a Mac
 
 The original measurements used an M3 Max, four workers, macOS 27.3,

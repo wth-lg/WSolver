@@ -4043,6 +4043,10 @@ shares strategies across similar flops and checks down the turn and river.
   or pressing **1** or **2**. Use [Change cards](button-and-blinds.md#try-your-own-cards)
   to choose a seat, two private cards and the flop. **Back to chart**
   brings back the same preflop decision.
+- **Compare runs** prices the same hand on two sets of deals. Choose
+  **Compare moves** for a [breakdown of the lead](button-and-blinds.md#why-does-one-hand-qualify-and-another-miss).
+- **All 14 spots → Practice map** opens [one decision at a time](button-and-blinds.md#practice-one-decision).
+  After choosing a move, use **Compare answer** to see how much it mattered.
 - **Try 6 hands** deals a short practice round after fitting a second
   strategy. Review the chart behind any answer or retry missed hands.
 - **Check strategy** measures one player's change on new deals against
