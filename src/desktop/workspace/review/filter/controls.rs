@@ -100,6 +100,7 @@ impl Filter {
             filtered.then_some(MINT),
         ) {
             TextEdit::store_state(ui.ctx(), Id::unique("note search"), Default::default());
+            self.editing_board = false;
             self.draft = Some(self.criteria.clone());
         }
         let mut changed = self.search(ui, rect(x, y + 40., r.width(), 34.));
@@ -110,7 +111,19 @@ impl Filter {
             let modal = Modal::new(Id::unique("review filters"))
                 .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
                 .backdrop_color(Color32::from_black_alpha(185))
-                .show(ui.ctx(), |ui| draft.show(ui, &self.marks.tags));
+                .show(ui.ctx(), |ui| {
+                    let outcome = if self.editing_board {
+                        draft
+                            .board
+                            .show(ui, &mut draft.street, &mut self.editing_board)
+                    } else {
+                        draft.show(ui, &self.marks.tags, &mut self.editing_board)
+                    };
+                    if outcome == Some(true) {
+                        draft.note = draft.note.trim().to_owned();
+                    }
+                    outcome
+                });
             match modal.inner {
                 Some(true) if draft != self.criteria => {
                     self.labels = draft.labels();
@@ -158,7 +171,7 @@ impl Filter {
     }
 }
 
-fn options<T: Copy + PartialEq, const N: usize>(
+pub(super) fn options<T: Copy + PartialEq, const N: usize>(
     ui: &Ui,
     r: Rect,
     choice: &mut T,
@@ -210,10 +223,15 @@ impl Criteria {
         if !self.note.is_empty() {
             marks.push("Note search".into());
         }
-        [tags.join(" · "), line_text(&self.line), marks.join(" · ")]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect()
+        [
+            tags.join(" · "),
+            self.board.label(),
+            line_text(&self.line),
+            marks.join(" · "),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect()
     }
 
     fn marks(&mut self, ui: &mut Ui, r: Rect, tags: &[annotations::Tag]) {
@@ -245,7 +263,12 @@ impl Criteria {
         );
     }
 
-    fn show(&mut self, ui: &mut Ui, tags: &[annotations::Tag]) -> Option<bool> {
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        tags: &[annotations::Tag],
+        editing_board: &mut bool,
+    ) -> Option<bool> {
         let height = if self.records == Records::Errors {
             196.
         } else {
@@ -273,6 +296,7 @@ impl Criteria {
             self.line.clear();
             self.hero = false;
             self.street = None;
+            self.board = Board::default();
             paragraph(
                 ui,
                 r.with_min_y(y + 101.),
@@ -281,18 +305,49 @@ impl Criteria {
             );
         } else {
             heading(ui, pos2(x, y + 108.), "Street reached", 15., TEXT);
-            options(
-                ui,
-                row(128.),
-                &mut self.street,
-                [
-                    (None, "Any street"),
-                    (Some(Street::Preflop), "Preflop"),
-                    (Some(Street::Flop), "Flop"),
-                    (Some(Street::Turn), "Turn"),
-                    (Some(Street::River), "River"),
-                ],
-            );
+            if self.street != Some(Street::Preflop) {
+                let active = !self.board.empty();
+                let title = if active {
+                    format!("Board · {}", self.board.label())
+                } else {
+                    "Board filters".to_owned()
+                };
+                let width = if active { 322. } else { 132. };
+                if button(
+                    ui,
+                    rect(r.right() - width, y + 90., width, 31.),
+                    &title,
+                    active.then_some(MINT),
+                ) {
+                    *editing_board = true;
+                }
+            }
+            if self.board.empty() {
+                options(
+                    ui,
+                    row(128.),
+                    &mut self.street,
+                    [
+                        (None, "Any street"),
+                        (Some(Street::Preflop), "Preflop"),
+                        (Some(Street::Flop), "Flop"),
+                        (Some(Street::Turn), "Turn"),
+                        (Some(Street::River), "River"),
+                    ],
+                );
+            } else {
+                options(
+                    ui,
+                    row(128.),
+                    &mut self.street,
+                    [
+                        (None, "Any postflop"),
+                        (Some(Street::Flop), "Flop"),
+                        (Some(Street::Turn), "Turn"),
+                        (Some(Street::River), "River"),
+                    ],
+                );
+            }
             heading(ui, pos2(x, y + 192.), "Action line", 15., TEXT);
             let line = row(213.);
             ui.painter().rect_filled(line, 7, WELL);
@@ -369,7 +424,6 @@ impl Criteria {
             "Apply",
             Some(MINT),
         ) {
-            self.note = self.note.trim().to_owned();
             return Some(true);
         }
         None
