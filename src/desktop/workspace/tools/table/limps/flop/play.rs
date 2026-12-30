@@ -1,12 +1,17 @@
 //! Play from the first seat. Reveal the selected strategy only after the hand.
+mod review;
 mod table;
+use super::Screen;
 use super::{FULL, SHORT, bb};
 use crate::desktop::paint::*;
 use eframe::egui::*;
+use std::sync::Arc;
+use wsolver::table::sampled::six::flop::Study;
 use wsolver::table::{Action, sampled::six::flop::Practice};
 
 pub(super) struct Game {
     hand: Practice,
+    review: Screen<review::Report>,
     error: Option<&'static str>,
 }
 pub(super) enum Page {
@@ -30,9 +35,18 @@ fn key(ui: &Ui, k: Key) -> bool {
         && ui.input_mut(|input| input.consume_key(Modifiers::NONE, k))
 }
 
+impl Drop for Game {
+    fn drop(&mut self) {
+        self.review.stop();
+    }
+}
 impl Game {
     pub(super) fn new(hand: Practice) -> Self {
-        Self { hand, error: None }
+        Self {
+            hand,
+            error: None,
+            review: Screen::First,
+        }
     }
     fn play(&mut self, a: Action) -> Result<(), &'static str> {
         self.hand.choose(a)?;
@@ -54,7 +68,24 @@ impl Game {
         left: Rect,
         side: Rect,
         board: [u8; 3],
+        study: &Arc<Study>,
     ) -> Page {
+        if self.review.running(
+            ui,
+            row,
+            left.union(side),
+            "Reviewing each move…",
+            "Checking your choices on two separate sets of deals",
+        ) {
+            return Page::Play;
+        }
+        if let Screen::Ready(report) = &self.review {
+            if report.show(ui, row, left, side) {
+                self.review = Screen::First;
+                ui.ctx().request_discard("Return to the deal");
+            }
+            return Page::Play;
+        }
         heading(ui, row.left_center(), "Flop practice", 19., TEXT);
         if button(ui, row.with_min_x(row.right() - 140.), "Flop setup", None)
             || key(ui, Key::Escape)
@@ -122,8 +153,26 @@ impl Game {
                 if fallback { GOLD } else { MUTED },
             );
             spoken.push_str(note);
-            if button(ui, buttons, "See opening prices", Some(MINT)) {
+            if let Screen::Error(e) = &self.review {
+                paragraph(ui, b.with_min_y(at(297.).y), e, CORAL);
+                spoken.push_str(e);
+            }
+            if button(
+                ui,
+                buttons.with_max_x(b.center().x - 4.),
+                "See opening prices",
+                None,
+            ) {
                 return Page::Solve;
+            }
+            if button(
+                ui,
+                buttons.with_min_x(b.center().x + 4.),
+                "Review my moves",
+                Some(MINT),
+            ) {
+                self.review = review::open(h, Arc::clone(study));
+                ui.ctx().request_discard("Review my decisions");
             }
         } else {
             let cost = n.bets().iter().copied().max().unwrap() - n.bets()[hero];
