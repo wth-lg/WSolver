@@ -7,6 +7,7 @@ mod chart;
 mod continuation;
 mod drill;
 mod evaluate;
+pub mod flop;
 mod reach;
 mod reraise;
 mod study;
@@ -142,6 +143,7 @@ type Net = [i64; SEATS];
 /// An immutable betting tree with one payout row per possible winning set.
 /// Side pots require the general [crate::table::Node::settle] path.
 pub struct Opening {
+    game: Game,
     tree: Tree,
     leaves: Vec<Option<Leaf>>,
     nets: Vec<Net>,
@@ -225,7 +227,12 @@ impl Opening {
                 subset = (subset - 1) & leaf.eligible;
             }
         }
-        Ok(Self { tree, leaves, nets })
+        Ok(Self {
+            game: game.clone(),
+            tree,
+            leaves,
+            nets,
+        })
     }
 
     pub fn tree(&self) -> &Tree {
