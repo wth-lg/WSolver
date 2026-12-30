@@ -1,4 +1,5 @@
 //! Inspect and compare exact three-way postflop studies locally.
+mod runouts;
 use chop_solver::cards::{card_name, parse_board};
 use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, time::Instant};
@@ -169,6 +170,7 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
             json!({"estimate":estimate(&study.prepare_auto(cancel)?)})
         }
         [flag] if flag == "--compare" => compare(study.clone(), cancel)?,
+        [flag, rest @ ..] if flag == "--runouts" => runouts::report(&study, rest, cancel)?,
         _ => {
             let started = Instant::now();
             let plan = study.prepare_auto(cancel)?;
@@ -184,7 +186,7 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
                 }
                 _ => {
                     return Err(
-                        "use three-study FILE [--estimate | --compare | --at NODE BOARD]".into(),
+                        "use three-study FILE [--estimate | --compare | --at NODE BOARD | --runouts NODE BOARD]".into(),
                     );
                 }
             };

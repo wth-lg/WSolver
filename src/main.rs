@@ -17,6 +17,7 @@ fn usage() -> String {
     format!(
         "usage: wsolver demo | (solve|estimate|preflop|three) FILE
        wsolver three-study FILE [--estimate | --compare | --at NODE BOARD]
+       wsolver three-study FILE --runouts NODE BOARD [--turn CARD] [--hands SEAT RANGE]
        wsolver solve-compact FILE METHOD
        wsolver solve-frequency FILE METHOD ACTION PERCENT [--mirror]
        wsolver compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT [--mirror]]
