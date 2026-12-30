@@ -11,10 +11,21 @@ pub(super) fn name(step: &Step) -> &'static str {
     }
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Metric {
+    #[default]
+    Net,
+    Change,
+    Chance,
+}
+
 #[derive(Default)]
 pub(super) struct Report {
     job: Option<Job<RunoutReport>>,
+    data: Option<RunoutReport>,
     view: Option<CardBreakdown>,
+    turn: Option<CardPrice>,
+    metric: Metric,
     seat: usize,
     selected: Option<Card>,
     error: Option<String>,
@@ -47,8 +58,14 @@ impl Report {
     ) -> bool {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
-            match done.and_then(|r| r.next_cards(None)) {
-                Ok(view) => self.view = Some(view),
+            match done.and_then(|r| {
+                let view = r.next_cards(None)?;
+                Ok((r, view))
+            }) {
+                Ok((data, view)) => {
+                    self.data = Some(data);
+                    self.view = Some(view);
+                }
                 Err(e) => self.error = Some(e),
             }
         }
@@ -56,7 +73,11 @@ impl Report {
         let r = r.shrink(20.);
         let x = r.left();
         let y = r.top();
-        let title = if step.board.len() == 3 {
+        let mut board = step.board.clone();
+        if let Some(turn) = self.turn {
+            board.push(turn.card);
+        }
+        let title = if board.len() == 3 {
             "Turn cards"
         } else {
             "River cards"
@@ -95,10 +116,55 @@ impl Report {
             }
             return false;
         };
-        let note = format!("{} possible  ·  After the all-in", view.rows.len());
+        if step.board.len() == 3 {
+            let action = rect(back.left() - 154., back.top(), 142., back.height());
+            let label = if self.turn.is_some() {
+                "Back to turns"
+            } else {
+                "See rivers"
+            };
+            let current = view.rows.iter().find(|v| Some(v.card) == self.selected);
+            let can_visit = current.is_some_and(|r| r.value.net.is_some());
+            if (can_visit || self.turn.is_some()) && button(ui, action, label, Some(MINT)) {
+                let turn = if self.turn.is_some() {
+                    None
+                } else {
+                    current.copied()
+                };
+                match self.data.as_ref().unwrap().next_cards(turn.map(|v| v.card)) {
+                    Ok(next) => {
+                        self.selected = self.turn.map(|c| c.card);
+                        self.turn = turn;
+                        self.view = Some(next);
+                        let target = if turn.is_none() {
+                            "See rivers"
+                        } else {
+                            "Back to turns"
+                        };
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
+                        ui.ctx().request_discard("Change street in the same line");
+                    }
+                    Err(e) => {
+                        self.error = Some(e);
+                        self.view = None;
+                    }
+                }
+                return false;
+            }
+        }
+        let note = if let Some(turn) = self.turn {
+            format!(
+                "{} possible  ·  {}   {}",
+                view.rows.len(),
+                card_names(&[turn.card]),
+                frequency(turn.value.probability.unwrap())
+            )
+        } else {
+            format!("{} possible  ·  After the all-in", view.rows.len())
+        };
         label(ui, pos2(x, y + 51.), &note, 15., MUTED);
-        for (i, &c) in step.board.iter().enumerate() {
-            let offset = (i as f32 - (step.board.len() - 1) as f32 * 0.5) * 45.;
+        for (i, &c) in board.iter().enumerate() {
+            let offset = (i as f32 - (board.len() - 1) as f32 * 0.5) * 45.;
             card(
                 ui,
                 Rect::from_center_size(pos2(r.center().x + offset, y + 29.), vec2(39., 55.)),
@@ -107,11 +173,11 @@ impl Report {
         }
         readout(
             ui,
-            rect(x, y, r.width() - 175., 64.),
+            rect(x, y, r.width() - 310., 64.),
             "all-in cards",
-            || format!("{title}. {note}. Board {}", card_names(&step.board)),
+            || format!("{title}. {note}. Board {}", card_names(&board)),
         );
-        let seat_y = y + 80.;
+        let seat_y = y + 83.;
         for i in 0..3 {
             let bounds = rect(x + i as f32 * 94., seat_y, 90., 38.);
             let label = format!("Seat {}", i + 1);
@@ -133,17 +199,39 @@ impl Report {
             || "No average".into(),
             |v| format!("Average   {} bb", net_bb(v[self.seat] / 100.)),
         );
-        let hint = "Net bb   ·   Green above average, red below";
+        for (i, (metric, name)) in [
+            (Metric::Net, "Net bb"),
+            (Metric::Change, "Change"),
+            (Metric::Chance, "Chance"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tab = rect(r.right() - (2 - i) as f32 * 94. - 90., seat_y, 90., 38.);
+            let response = hit(ui, tab, ("card metric", i));
+            if response.clicked() {
+                self.metric = metric;
+                ui.ctx().request_discard("Compare card values or odds");
+            }
+            let color = nav_tab(ui, &response, name, self.metric == metric);
+            ui.painter()
+                .text(tab.center(), Align2::CENTER_CENTER, name, bold(15.), color);
+        }
+        let hint = match self.metric {
+            Metric::Chance => "Blue highlights the most likely cards",
+            Metric::Change => "Change in bb from average",
+            Metric::Net => "Green above average, red below",
+        };
         heading(ui, pos2(x + 302., seat_y + 19.), &baseline, 16., TEXT);
-        right(ui, pos2(r.right(), seat_y + 19.), hint, 14., MUTED);
+        label(ui, pos2(x, y + 69.), hint, 13., MUTED);
         readout(
             ui,
-            rect(x + 295., seat_y, r.width() - 295., 38.),
+            rect(x + 295., seat_y, r.width() - 590., 38.),
             "price basis",
             || format!("Seat {}. {baseline}. {hint}", self.seat + 1),
         );
         let area = r.with_min_y(seat_y + 53.).with_max_y(r.bottom() - 91.);
-        grid::show(ui, area, view, self.seat, &mut self.selected);
+        grid::show(ui, area, view, self.seat, self.metric, &mut self.selected);
         if let Some(row) = view.rows.iter().find(|v| Some(v.card) == self.selected) {
             detail(ui, r.with_min_y(r.bottom() - 75.), row, self.seat, view.net);
         }
