@@ -26,6 +26,7 @@ pub(super) enum Tool {
     FlopDrill,
     ThroughDrill,
     CallDrill,
+    JointStudy,
     SavedDrills,
     Defend,
     Cash,
@@ -206,6 +207,7 @@ impl Tools {
                             | Tool::FlopDrill
                             | Tool::ThroughDrill
                             | Tool::CallDrill
+                            | Tool::JointStudy
                             | Tool::SavedDrills
                             | Tool::Defend
                     ))
@@ -275,6 +277,7 @@ impl Tools {
             | Tool::FlopDrill
             | Tool::ThroughDrill
             | Tool::CallDrill
+            | Tool::JointStudy
             | Tool::SavedDrills
             | Tool::Defend => {
                 let r = strip.with_min_x(x + gap);
@@ -329,6 +332,7 @@ impl Tools {
                             | Tool::FlopDrill
                             | Tool::ThroughDrill
                             | Tool::CallDrill
+                            | Tool::JointStudy
                             | Tool::SavedDrills
                     ) {
                         "100 bb each   ·   No rake"
@@ -338,9 +342,11 @@ impl Tools {
                     let font = if r.width() < 364. { 13. } else { 15. };
                     let shortcut = match self.active {
                         Tool::ThreeBets => Some(("Play a flop", Tool::FlopDrill)),
-                        Tool::FlopDrill | Tool::ThroughDrill | Tool::CallDrill | Tool::Limps => {
-                            Some(("Saved drills", Tool::SavedDrills))
-                        }
+                        Tool::FlopDrill
+                        | Tool::ThroughDrill
+                        | Tool::CallDrill
+                        | Tool::JointStudy
+                        | Tool::Limps => Some(("Saved drills", Tool::SavedDrills)),
                         Tool::SavedDrills => Some(("Call or fold?", Tool::CallDrill)),
                         _ => None,
                     };
@@ -425,6 +431,7 @@ impl Tools {
             Tool::ThreeBets => self.table.squeeze(ui, body, gap),
             Tool::FlopDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Flop),
             Tool::ThroughDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Through),
+            Tool::JointStudy => self.table.flop_drill(ui, body, gap, table::Lesson::Joint),
             Tool::CallDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Call),
             Tool::SavedDrills => self.table.saved_drills(ui, body),
             Tool::Defend => self.table.defend(ui, body, gap),
