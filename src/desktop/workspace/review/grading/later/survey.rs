@@ -1,4 +1,5 @@
-//! One recorded move, one trainer in memory and one row per method.
+//! Compare actions across methods on a single recorded decision.
+mod actions;
 use super::*;
 use session::retry;
 use view::{amount, average, percent};
@@ -7,6 +8,7 @@ use view::{amount, average, percent};
 pub(super) struct Survey {
     from: usize,
     next: Option<usize>,
+    action: Option<usize>,
 }
 
 impl Comparison {
@@ -14,6 +16,7 @@ impl Comparison {
         self.survey = Some(Survey {
             from: self.active,
             next: None,
+            action: None,
         });
         self.choosing = false;
         self.best_later = false;
@@ -44,25 +47,16 @@ impl Comparison {
                 self.load(ui.ctx(), grade, i);
             }
         }
-        let d = &grade.decision;
-        let name = retry::action(
-            d.observed.kind,
-            d.observed.to_bb as f32,
-            d.observed.to_call_bb,
-        );
         let p = r.min;
         let at = |x, y| p + vec2(x, y);
-        heading(ui, at(0., 17.), "All methods", 23., TEXT);
-        let move_name = format!("{:?}   ·   Recorded   ·   {name}", d.street);
-        fit(ui, rect(p.x + 165., p.y, 385., 34.), &move_name, 17., MINT);
-        let status = format!(
-            "Average play   ·   Same ranges and sizes   ·   Target {}% of pot   ·   No rake",
-            self.goal.percent(grade)
+        let action = actions::controls(
+            ui,
+            p,
+            grade,
+            self.goal,
+            self.survey.as_mut().unwrap(),
+            &mut self.best_later,
         );
-        label(ui, at(0., 58.), &status, 15., MUTED);
-        readout(ui, rect(p.x, p.y, 557., 72.), "survey title", || {
-            format!("All methods. {move_name}. {status}.")
-        });
         if !self.busy()
             && missing > 0
             && button(
@@ -106,7 +100,15 @@ impl Comparison {
                 met += 1;
             }
             hypothetical |= matches!(answer, Some(Ok(report)) if report.joint==0.);
-            show_row(ui, row, slot.method, answer, active);
+            show_row(
+                ui,
+                row,
+                slot.method,
+                answer,
+                active,
+                action,
+                self.best_later,
+            );
         }
         let count = self.slots.len();
         let stats = format!(
@@ -117,7 +119,8 @@ impl Comparison {
             Some(job) if job.cancelled() => "Stopping… Your completed results will stay here.".to_string(),
             Some(_) => format!("Running {}. Stop at any time to keep completed results.", self.slots[self.active].method.title),
             None if missing>0 => format!("Run one method at a time. Allow up to {} rounds or {} seconds per method.", grade.spot["max_iterations"],grade.spot["max_seconds"]),
-            None => "The gap covers the whole game. Close choices for this hand can still change as training continues.".to_string(),
+            None if self.best_later => "Best later play. You choose the best replies against each fixed average opponent. Frequencies stay the same.".to_string(),
+            None => "The gap covers the whole game. Both players follow their average play after this move. No rake.".to_string(),
         };
         if hypothetical {
             let note = "* Your exact hand never reaches this line under this strategy.";
@@ -147,7 +150,15 @@ impl Comparison {
     }
 }
 
-fn show_row(ui: &mut Ui, r: Rect, method: Choice, answer: Option<&Answer>, active: bool) {
+fn show_row(
+    ui: &mut Ui,
+    r: Rect,
+    method: Choice,
+    answer: Option<&Answer>,
+    active: bool,
+    action: (Kind, f32),
+    best: bool,
+) {
     let p = r.left_center();
     let at = |x| p + vec2(x, 0.);
     let title = method.title;
@@ -181,10 +192,25 @@ fn show_row(ui: &mut Ui, r: Rect, method: Choice, answer: Option<&Answer>, activ
     let gap = percent(report.progress.exploitability_pct);
     let rounds = report.progress.iterations;
     let count = method.trial.averaged_rounds(rounds);
-    let a = &report.actions[report.recorded];
+    let Some(a) = report
+        .actions
+        .iter()
+        .find(|a| (a.action.kind, a.action.amount) == action)
+    else {
+        let error = "Wager unavailable";
+        label(ui, at(659.), error, 14., GOLD);
+        readout(ui, r, ("survey row", method.key), || {
+            format!("{title}. {error}")
+        });
+        return;
+    };
     let freq = pair::frequency(a.frequency);
     let (ev, loss) = a.values.map_or(("—".into(), "—".into()), |v| {
-        (amount(f64::from(v.profile)), amount(v.profile_loss))
+        if best {
+            (amount(f64::from(v.best_later)), amount(v.best_later_loss))
+        } else {
+            (amount(f64::from(v.profile)), amount(v.profile_loss))
+        }
     });
     for (x, value) in [
         (406., &gap),
