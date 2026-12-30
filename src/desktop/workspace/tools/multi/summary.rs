@@ -107,12 +107,12 @@ pub(super) fn limits(ui: &Ui, r: Rect, s: &Study, error: Option<&str>) {
         count(s.workers, "worker"),
         s.memory_mib
     );
-    let end = r.with_min_y(r.bottom() - 72.);
+    let end = r.with_min_y(r.bottom() - 72.).with_max_x(r.right() - 155.);
     if let Some(e) = error {
         paragraph(ui, end, e, CORAL);
         readout(ui, end, "error", || e.to_owned());
     } else {
-        let line = |dy| rect(x, end.top() + dy, r.width(), 24.);
+        let line = |dy| rect(x, end.top() + dy, end.width(), 24.);
         crate::desktop::deal::fit(ui, line(10.), &controls, 15., BLUE);
         crate::desktop::deal::fit(ui, line(36.), &budget, 14., MUTED);
         readout(ui, end, "controls", || format!("{controls}. {budget}"));

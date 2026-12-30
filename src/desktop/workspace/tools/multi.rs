@@ -1,3 +1,4 @@
+mod all_in;
 mod editor;
 mod impact;
 mod job;
@@ -25,6 +26,7 @@ use wsolver::{
 type Solution = wsolver::three::physical::Solution<Adaptive>;
 
 pub(super) struct Workspace {
+    all_in: bool,
     challenge: predict::Challenge,
     shelf: Option<library::Shelf>,
     example: Option<usize>,
@@ -57,6 +59,7 @@ impl Default for Workspace {
         Self {
             challenge: Default::default(),
             shelf: None,
+            all_in: false,
             example: Some(0),
             editor: None,
             overview: overview::Ranges::new(&draft),
@@ -84,6 +87,20 @@ impl Workspace {
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
+        if self.all_in {
+            if let Some(choice) = all_in::show(ui, body, gap) {
+                self.all_in = false;
+                let focus = if let Some(study) = choice.load() {
+                    self.accept(study);
+                    "Solve study"
+                } else {
+                    "All-in lesson"
+                };
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
+                ui.ctx().request_discard("Return from the all-in lesson");
+            }
+            return;
+        }
         if self.editor.is_none()
             && let Some(w) = &mut self.walk
         {
@@ -182,6 +199,16 @@ impl Workspace {
                     self.error.as_deref(),
                     self.overview.lesson.as_deref(),
                 );
+            }
+            if button(
+                ui,
+                rect(r.right() - 145., r.bottom() - 58., 145., 38.),
+                "All-in lesson",
+                Some(BLUE),
+            ) {
+                self.all_in = true;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Open turn")));
+                ui.ctx().request_discard("Compare the flop and turn");
             }
             if button(
                 ui,
