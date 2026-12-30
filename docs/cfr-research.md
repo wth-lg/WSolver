@@ -1040,6 +1040,79 @@ the earlier incentives. [Safe multiplayer subgame resolving](https://arxiv.org/a
 gives conditions for bounding the effect of an update against a blueprint.
 This exercise has no such certificate.
 
+## Which method on the turn and river?
+
+**Keep a choice of methods.** Linear CFR had the smallest average
+measured gain on all three flops above. On the [six later decisions](streets.md)
+the leaders changed. For example, with two players left after a squeeze,
+try **DCFR+** on the 4♠ turn or **CFR+** on the 7♣ river. In the
+six-player pot try **Linear CFR** first. Change one setting at a time
+in **Turn settings** or **River settings**. Recheck the individual hand.
+
+The numbers are big blinds per deal. For each method and seed, take
+the highest of zero and the six signed gains from changing just one
+seat's play. Average these maxima across four seeds. **Lower is better**
+against the specific responses tried. The bold number is the smallest
+average in its row. Compare across a row since the pot sizes differ.
+
+| Pot and street | Linear CFR | Classic CFR | CFR+ | Linear CFR+ | DCFR | DCFR+ |
+|---|---:|---:|---:|---:|---:|---:|
+| Squeeze, turn 46 bb | 0.19600 | 0.28674 | 0.12531 | 0.30990 | 0.12054 | **0.10961** |
+| Squeeze, river 92 bb | 1.56599 | 1.51798 | **0.78514** | 1.53562 | 1.23911 | 1.12832 |
+| Call, turn 8 bb | **0.01302** | 0.09748 | 0.12923 | 0.19169 | 0.08661 | 0.12830 |
+| Call, river 20 bb | 0.16611 | 0.18649 | **0.15291** | 0.31296 | 0.17314 | 0.15964 |
+| Limps, turn 6 bb | **0.14529** | 0.20918 | 0.27939 | 0.30469 | 0.23750 | 0.26720 |
+| Limps, river 6 bb | **0.07608** | 0.17303 | 0.19483 | 0.23269 | 0.15168 | 0.18468 |
+
+Count each game and seed separately and Linear CFR led 13 of 24 times,
+CFR+ led 7, DCFR+ led 3 and DCFR led 1. Four seeds are too few to settle
+close races, especially with a maximum that favors noisy positive estimates.
+
+### Replay the comparisons
+
+Start from Q♠ 8♥ 3♣ in the same three preflop games. Keep all earlier
+actions and probabilities fixed, including the hands of players who
+folded as possible blockers. Earlier postflop strategies use Linear CFR
+with seed 42. Even the river run for CFR+ follows a **Linear CFR turn**.
+Every new bet is half the pot. There are no raises or rake in this study.
+
+- **Squeeze.** Big blind checks, button bets 11.5 bb, big blind calls.
+  On 4♠ repeat with a 23 bb bet. Deal 7♣.
+- **Call.** Big blind, cutoff and button check. On A♦ the big blind
+  bets 4 bb and both others call. Deal 7♠.
+- **Limps.** Everyone checks twice, first on the flop and again on 9♥.
+  Deal T♥.
+
+Run the [Rust example](../examples/after_call/streets.rs) with eight
+workers and seeds 30310 through 30313. Compare [all 144 rows](streets.csv).
+As above, each rule gets the same deal proposals for a given problem
+and seed, and the response is fitted separately from its evaluation.
+The two timings in milliseconds vary with hardware and load.
+
+```sh
+cargo run --locked --release --example after_call -- later 8 4
+```
+
+Look at `kq_count` before interpreting `kq_bet`. On the six-player river
+only 59 to 66 training deals supported K♣ Q♦ for the first player.
+The bet frequency varied from 0.05% to 68.19% across rules and seeds.
+On 537 to 868 test deals per run an earlier or original move needed
+a fallback. A range-wide gain, one hand's estimated price and the
+payout on one deal answer three different questions.
+
+### What the next card changes
+
+A turn estimate assumes no future river bet. On the river, a new choice
+can change the final pot. As [depth-limited solving](https://arxiv.org/abs/1805.08195)
+explains, a continuation in a game with private hands can depend on both
+players' strategies. Summing the two gaps would mix different assumptions
+about play. The [Rust postflop interpreter](https://github.com/b-inary/postflop-solver/blob/main/src/game/interpreter.rs)
+also tracks public actions, cards and range weights. Here the draw still
+has to account for six distinct private hands. No safety certificate
+from [multiplayer resolving](https://arxiv.org/abs/2611.25981) is available
+for these independent fits. There is no bound on the value of changing
+the entire strategy.
+
 ## Training, search and reading an opponent
 
 [Sampling](https://proceedings.neurips.cc/paper_files/paper/2009/file/00411460f7c92d2124a67ea0f4cb5f85-Paper.pdf)
