@@ -168,9 +168,15 @@ impl Workspace {
                     ui.ctx().request_discard("Compare the fold rule");
                 }
                 Some(walk::Finish::Review(rule)) => {
+                    let from_sizes = w.reviewing_sizes();
                     let mut draft = self.active_study();
                     draft.locks.push(rule);
-                    self.editor = Some(editor::Editor::new(&draft));
+                    self.editor = Some(if from_sizes {
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Done")));
+                        editor::Editor::review_sizes(&draft)
+                    } else {
+                        editor::Editor::new(&draft)
+                    });
                     ui.ctx().request_discard("Check the new strategy lock");
                 }
                 Some(walk::Finish::Summary) => {
@@ -209,11 +215,10 @@ impl Workspace {
                     self.accept(*study);
                 }
                 self.editor = None;
-                let focus = if self.walk.is_some() {
-                    "Lock moves"
-                } else {
-                    "Edit setup"
-                };
+                let focus = self
+                    .walk
+                    .as_ref()
+                    .map_or("Edit setup", walk::Walk::editor_return);
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(focus)));
                 ui.ctx().request_discard("Return to three-way setup");
             }

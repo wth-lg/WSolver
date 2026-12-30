@@ -20,6 +20,12 @@ impl Review {
         }
     }
 
+    pub(super) fn newest(len: usize) -> Self {
+        Self {
+            index: len - 1,
+            ..Self::new(len)
+        }
+    }
     pub fn apply(&mut self, rules: &mut Vec<Rule>) {
         for (rule, edit) in rules.iter_mut().zip(&mut self.edited) {
             if let Some(r) = edit.take() {

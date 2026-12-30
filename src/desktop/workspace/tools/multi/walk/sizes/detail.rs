@@ -10,7 +10,8 @@ pub(super) fn show(
     node: Node<'_>,
     c: &Comparison,
     i: usize,
-) -> bool {
+    menu: &Menu,
+) -> Exit {
     let main = r.with_max_x(r.center().x - 7.);
     let side = r.with_min_x(r.center().x + 7.);
     panel(ui, main);
@@ -25,7 +26,7 @@ pub(super) fn show(
     ) || (ui.memory(|m| m.allows_interaction(ui.layer_id()))
         && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)))
     {
-        return true;
+        return Exit::Back;
     }
     let row = &c.rows[i];
     let reference = &c.reference;
@@ -145,7 +146,21 @@ pub(super) fn show(
     paragraph(ui, foot, note, MUTED);
     readout(ui, foot, "scope", || note.into());
     decision_values(ui, r, node, c, row);
-    false
+    let footer = r.with_min_y(r.bottom() - 43.);
+    let area = footer.with_max_x(r.right() - 185.);
+    let tip = "Check the new lock before changing the study.";
+    paragraph(ui, area, tip, MUTED);
+    readout(ui, area, "review tip", || tip.into());
+    if button(
+        ui,
+        footer.with_min_x(r.right() - 174.),
+        "Review setup",
+        Some(MINT),
+    ) && let Ok(Some(rule)) = menu.restriction(&row.sizes)
+    {
+        return Exit::Review(rule);
+    }
+    Exit::Stay
 }
 
 fn decision_values(ui: &Ui, r: Rect, node: Node<'_>, c: &Comparison, row: &Trial) {
@@ -207,7 +222,9 @@ fn decision_values(ui: &Ui, r: Rect, node: Node<'_>, c: &Comparison, row: &Trial
         });
     }
     let text = "Reach is how often the line is played on this board. The mix of hands getting here can change.";
-    let foot = r.with_min_y(r.top() + 98. + (c.actions.len() + 2) as f32 * 38.);
+    let foot = r
+        .with_min_y(r.top() + 94. + (c.actions.len() + 2) as f32 * 38.)
+        .with_max_y(r.bottom() - 49.);
     paragraph(ui, foot, text, MUTED);
     readout(ui, foot, "why reach", || text.into());
 }

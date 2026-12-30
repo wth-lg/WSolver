@@ -63,6 +63,13 @@ impl Editor {
         }
     }
 
+    pub(super) fn review_sizes(study: &Study) -> Self {
+        Self {
+            locks: Some(locks::Review::newest(study.locks.len())),
+            ..Self::new(study)
+        }
+    }
+
     pub(super) fn range(study: &Study, seat: usize) -> Self {
         let mut edit = Self::new(study);
         edit.sheet = Some(text::Sheet::new(study, seat));
