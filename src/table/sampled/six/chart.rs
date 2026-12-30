@@ -90,7 +90,8 @@ impl Profile {
             Sampling::Uniform => None,
             Sampling::Focused | Sampling::Balanced => {
                 let actor = (sampling == Sampling::Balanced).then_some(d.actor);
-                Some(Focus::new(self, &walk, &mut sampler, actor)?)
+                let prefix = walk.prefix.iter().map(|&(i, a)| (&self.decisions[i], a));
+                Some(Focus::new(&self.classes, prefix, &mut sampler, actor)?)
             }
         };
         let pool = rayon::ThreadPoolBuilder::new()

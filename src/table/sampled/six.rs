@@ -4,6 +4,7 @@
 
 mod chart;
 mod evaluate;
+mod reach;
 mod train;
 mod walk;
 pub use crate::table::late::Rule;
