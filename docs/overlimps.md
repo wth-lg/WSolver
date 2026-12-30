@@ -3,6 +3,9 @@
 Open **Tools → Table → Limp pots → Train six seats**. You can also press
 **Command-K**, type `limp pots` and press Return. Everything runs on this Mac.
 
+If the training run rarely saw your hand, try [extra training](retraining.md).
+Compare responses and test both plans before changing your play.
+
 ## Follow the chips
 
 A **limp** is a call of the big blind before anyone raises. **bb** means
