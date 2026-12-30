@@ -206,6 +206,7 @@ impl Panel {
             Listing(_) if self.saving => "Where should we save?",
             Listing(_) => "Your live studies",
             ConfirmDelete(_) => "Delete saved progress?",
+            ConfirmExample => "Start a live example?",
             _ if self.saving => "Save progress",
             _ => "Saved progress",
         };
@@ -256,6 +257,88 @@ impl Panel {
         let note = at(287., 77.);
         match &self.state {
             Deleting(_) => unreachable!(),
+            ConfirmExample | Ready(None) if !self.saving && !self.browsing => {
+                let confirm = matches!(self.state, ConfirmExample);
+                let title = if confirm {
+                    "Would you call with queens?"
+                } else {
+                    "No saved progress yet"
+                };
+                let head = at(75., 34.);
+                heading(ui, head.left_center(), title, 20., TEXT);
+                announce(ui, head, title);
+                if confirm {
+                    let (board, queens) = crate::desktop::library::first::cards();
+                    let cards = at(122., 90.);
+                    ui.painter().rect_filled(cards, 12, WELL);
+                    for (i, c) in board.iter().chain(&queens).enumerate() {
+                        let offset = if i < 5 { 18. } else { 183. };
+                        card(
+                            ui,
+                            rect(x + offset + 57. * i as f32, y + 133., 50., 67.),
+                            *c,
+                        );
+                    }
+                    label(ui, pos2(x + 343., y + 166.), "You hold", 15., MUTED);
+                    announce(
+                        ui,
+                        cards,
+                        &format!(
+                            "Board {}. You hold {}.",
+                            card_names(board),
+                            card_names(&queens)
+                        ),
+                    );
+                    message(
+                        ui,
+                        at(226., 58.),
+                        "Face a 10 bb bet with 20 bb in the pot. Stop after one round to try saving. The first estimate is too early to rely on.",
+                        TEXT,
+                    );
+                    message(
+                        ui,
+                        note,
+                        "Start example closes your current Study and discards unsaved edits. Saved studies stay on this Mac.",
+                        GOLD,
+                    );
+                } else {
+                    message(
+                        ui,
+                        at(119., 66.),
+                        "Save the strategy as it learns. Continue later from the same round, with the time you have left.",
+                        TEXT,
+                    );
+                    let sample = at(184., 98.);
+                    ui.painter().rect_filled(sample, 12, WELL);
+                    let steps = "Try a river with pocket queens";
+                    heading(ui, sample.min + vec2(18., 25.), steps, 17., MINT);
+                    announce(ui, sample.with_max_y(sample.top() + 39.), steps);
+                    message(
+                        ui,
+                        sample.shrink(18.).with_min_y(sample.top() + 44.),
+                        "After one round, choose Refine live → Save progress. Give it a name and choose Save on this Mac.",
+                        TEXT,
+                    );
+                    message(
+                        ui,
+                        note,
+                        "For your own hand, choose Compact solver → Stock → Start live in Solve settings. Save at round 1 or a multiple of 10 before time runs out.",
+                        MUTED,
+                    );
+                }
+                return button(
+                    ui,
+                    action,
+                    if confirm {
+                        "Start example"
+                    } else {
+                        "Try one round"
+                    },
+                    Some(MINT),
+                )
+                .then_some(Choice::Example);
+            }
+            ConfirmExample => unreachable!(),
             Listing(shelf) => return shelf.draw(ui, r, self.saving),
             Checking(_) => label(ui, pos2(x, y + 110.), "Checking this Mac…", 16., TEXT),
             Saving(_) => message(
@@ -299,12 +382,11 @@ impl Panel {
                         return None;
                     }
                 } else if !self.saving {
-                    heading(ui, pos2(x, y + 113.), "No saved progress yet", 20., TEXT);
                     message(
                         ui,
-                        at(143., 135.),
-                        "Choose Compact solver and Stock in Solve settings, then Start live. Choose Pause or open Refine live after a result. Use Save progress at round 1 or a multiple of 10 before time runs out.",
-                        TEXT,
+                        details,
+                        "This study is no longer here. Go back to check the list again.",
+                        MUTED,
                     );
                     return None;
                 }
