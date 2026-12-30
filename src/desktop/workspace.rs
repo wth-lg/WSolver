@@ -370,17 +370,9 @@ impl Workspace {
                 status::solved(ui, status_area, self.page, study, None);
             }
         } else if self.page == Page::Review {
-            right(
-                ui,
-                pos2(end - 204., y),
-                if actions.width() >= 314. {
-                    "On this Mac only"
-                } else {
-                    "On this Mac"
-                },
-                14.,
-                MUTED,
-            );
+            if actions.width() >= 390. {
+                right(ui, pos2(end - 302., y), "On this Mac", 14., MUTED);
+            }
         } else if self.page == Page::Equity {
             right(ui, pos2(end - 136., y), "Study stays unchanged", 14., MUTED);
         } else if matches!(self.page, Page::Tools | Page::Home) {

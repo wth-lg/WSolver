@@ -257,6 +257,10 @@ impl Workspace {
                     Destination::Calculator(tool) => {
                         self.tools.get_or_insert_default().select(tool)
                     }
+                    Destination::BoardReport => self
+                        .review
+                        .get_or_insert_with(review::Table::new)
+                        .open_board_report(),
                     Destination::Tab(Page::Library) => self.browsing = false,
                     Destination::PlayerReads => {
                         self.browsing = false;
@@ -546,6 +550,7 @@ impl Task {
         let destination = match page {
             Page::Home if matches!(self.destination, Destination::Lesson(_)) => "Lesson",
             Page::Home => "Home",
+            Page::Review => "Review",
             Page::Library => "Library",
             Page::Study => "Study",
             Page::Tools => "Tools",

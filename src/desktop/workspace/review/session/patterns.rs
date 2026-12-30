@@ -28,6 +28,22 @@ pub(super) struct Page {
 }
 
 impl Queue {
+    pub(super) fn start_board_report(
+        &mut self,
+        ui: &Ui,
+        records: &[Record],
+        filter: &filter::Filter,
+    ) {
+        self.patterns = None;
+        self.show_patterns(
+            ui,
+            records,
+            filter.active().then_some(filter),
+            GroupBy::Board,
+        );
+        self.focus = None;
+    }
+
     pub(super) fn pattern_button(&mut self, ui: &Ui, r: Rect, records: &[Record]) -> bool {
         if !button(ui, r, "Decision patterns", Some(BLUE)) || repeating(ui) {
             return false;
