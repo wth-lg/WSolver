@@ -6,6 +6,7 @@ use super::{Page, Tool, home::Topic};
 pub(super) enum Destination {
     Tab(Page),
     Lesson(Topic),
+    BoardReport,
     Personal,
     Five,
     WhatIf,
@@ -33,6 +34,7 @@ impl Destination {
     pub(super) fn page(self) -> Page {
         match self {
             Self::Tab(page) => page,
+            Self::BoardReport => Page::Review,
             Self::Lesson(_) => Page::Home,
             Self::Personal | Self::Five => Page::Practice,
             Self::WhatIf | Self::OpeningRate => Page::Study,
@@ -115,6 +117,12 @@ pub(super) const TASKS: &[Task] = &[
         "Review",
         "Replay a sample or choose Import hands for your own history.",
         "reviewing hand hands import replay history pokerstars pokercraft grade session",
+    ),
+    task(
+        Destination::BoardReport,
+        "Board report",
+        "Group decisions in your Review hands by the board you saw.",
+        "review session decision patterns texture suits losses graded high cards filters hand history",
     ),
     task(
         Tab(Page::Equity),

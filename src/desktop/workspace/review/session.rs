@@ -82,6 +82,7 @@ enum Preview {
 #[derive(Default)]
 pub(super) struct Queue {
     pub open: bool,
+    open_board: bool,
     restored: bool,
     confirming_reset: bool,
     // Two sample requests target the same choice with different ranges.
@@ -262,6 +263,11 @@ impl Queue {
 }
 
 impl Table {
+    pub(in super::super) fn open_board_report(&mut self) {
+        self.queue.open = true;
+        self.queue.open_board = !self.queue.busy();
+    }
+
     pub(super) fn session(&mut self, ui: &mut Ui, bar: Rect) {
         self.grade.poll();
         self.queue.poll();
@@ -271,6 +277,10 @@ impl Table {
         let b = bar
             .with_min_x(bar.right() - 192.)
             .with_max_x(bar.right() - 116.);
+        let boards = bar.with_min_x(bar.right() - 294.).with_max_x(b.left() - 8.);
+        if !self.queue.busy() && button(ui, boards, "Board report", None) && !repeating(ui) {
+            self.open_board_report();
+        }
         let q = &mut self.queue;
         if button(ui, b, "Session", q.report.is_some().then_some(MINT)) {
             q.open = true;
@@ -315,14 +325,24 @@ impl Table {
                     }
                     None
                 } else {
-                    q.draw(
+                    let open_board = std::mem::take(&mut q.open_board);
+                    if open_board {
+                        q.start_board_report(ui, &self.hands, &self.filter);
+                    }
+                    let jump = q.draw(
                         ui,
                         &self.hands,
                         self.source,
                         self.grade.busy(),
                         &self.filter,
                         (self.selected, self.cursor),
-                    )
+                    );
+                    if open_board {
+                        // Let the modal register its controls before requesting focus.
+                        q.focus = Some(ui.make_persistent_id("By board"));
+                        ui.ctx().request_repaint();
+                    }
+                    jump
                 }
             });
         if let Some(jump) = modal.inner {
