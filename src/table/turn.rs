@@ -1,6 +1,8 @@
 //! Heads-up turn and river after a six-handed start. Keep the earlier
 //! profile fixed, including the reach of all four players who folded.
 
+mod plan;
+pub use plan::{Chips, Plan};
 mod runouts;
 pub use runouts::Runouts;
 
