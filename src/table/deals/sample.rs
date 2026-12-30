@@ -50,6 +50,39 @@ impl Sample {
         }
     }
 
+    /// All private cards still block the board and identify strategy rows.
+    /// Only seats in the supplied mask have comparable ranks in this sample.
+    pub(in crate::table) fn score_live(board: [Card; 5], hands: &[[Card; 2]], live: u16) -> Self {
+        if live.count_ones() as usize == hands.len() {
+            return Self::score(board, hands);
+        }
+        let mut combos = [0; MAX_SEATS];
+        let mut kept = [[0; 2]; MAX_SEATS];
+        let mut seats = [0usize; MAX_SEATS];
+        let mut count = 0;
+        for (seat, &hand) in hands.iter().enumerate() {
+            combos[seat] = index(hand);
+            if live & (1 << seat) != 0 {
+                kept[count] = hand;
+                seats[count] = seat;
+                count += 1;
+            }
+        }
+        let order = finish(
+            board.into_iter().fold(Cards::default(), Cards::add),
+            &kept[..count],
+        );
+        let mut ranks = [0; MAX_SEATS];
+        for i in 0..count {
+            ranks[seats[i]] = order[i];
+        }
+        Self {
+            combos,
+            ranks,
+            seats: hands.len() as u8,
+        }
+    }
+
     /// Native combo indices in seat order.
     pub fn combos(&self) -> &[u16] {
         &self.combos[..self.seats as usize]

@@ -222,6 +222,18 @@ impl Chance {
         pool: &ThreadPool,
         cancel: &AtomicBool,
     ) -> Result<Option<&[Deal]>, String> {
+        self.for_payouts(count, pool, cancel, (1 << SEATS) - 1)
+    }
+
+    // The entire study shares one initial live set. All hands remain
+    // in the deal and in the corrections, even when no pot uses their rank.
+    pub(super) fn for_payouts(
+        &mut self,
+        count: usize,
+        pool: &ThreadPool,
+        cancel: &AtomicBool,
+        live: u16,
+    ) -> Result<Option<&[Deal]>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -243,7 +255,7 @@ impl Chance {
                     }
                     *slot = draw
                         .draw(seed, start + i as u64, |board, hands| {
-                            let sample = Sample::score(board, hands);
+                            let sample = Sample::score_live(board, hands, live);
                             let mut weight = 1.;
                             let mut fallback = 0;
                             for (s, &id) in sample.combos().iter().enumerate() {

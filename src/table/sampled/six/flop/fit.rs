@@ -194,7 +194,9 @@ impl Plan {
             .collect();
         let (mut accepted, mut fallback) = (0, 0);
         for t in 1..=o.batches {
-            let Some(deals) = chance.next_batch(o.batch_size, &pool, cancel)? else {
+            let Some(deals) =
+                chance.for_payouts(o.batch_size, &pool, cancel, self.start().live_mask())?
+            else {
                 return Ok(None);
             };
             accepted += deals.len() as u64;
