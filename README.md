@@ -12,12 +12,18 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.64.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.63 or earlier,
+This guide covers **0.65.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.64 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
+
+**Does a bet give away the river?** Press **Command-K**, type
+`river lesson` and press **Return**. The players see the last card
+and you see only the bet. Make a guess and choose **Test my guess**.
+Choose **Explore suits → Clubs → J♣** to [follow the evidence](docs/river-lesson.md)
+from all 48 possible rivers to a single card.
 
 **Would you shove more often with a straight?** Press **Command-K**,
 type `all-in lesson` and press **Return**. Choose **Solve both**. The
@@ -402,7 +408,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.64.0, build 68).
+The script builds and verifies `target/WSolver.app` (0.65.0, build 69).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

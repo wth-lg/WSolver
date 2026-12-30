@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.63 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.64 elsewhere and use the original app to
+resume 0.64 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.65 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2901,6 +2901,20 @@ deal result. Choose **Deal again** for a fresh draw or **Esc** to return
 to the comparison. These hands stay out of Practice history.
 
 ## Follow three players
+
+Press **Command-K**, type `river lesson` and press **Return** to
+[guess a hidden suit](river-lesson.md). Solve after making a prediction.
+**Explore suits** reuses the result. Choose a suit and then a card to see
+how often the next player calls. **Show values** includes the rest of
+the betting. **Lesson** on the hand screen goes back to your answer.
+
+In an ordinary three-way flop or turn study, choose **Explore hand** and
+follow the bets until it’s time for another card. Use **Compare turns**
+or **Compare rivers** before the deal, or try it again after making bets
+on the new street. **Explain odds** shows how the bets affect the chance
+of seeing the selected card. **Filter hands** keeps only deals matching
+a seat’s cards. **Sort cards** opens a list by value or move frequency.
+Choose **Most likely** to order by card probability instead.
 
 For a short [all-in exercise](all-ins.md), press **Command-K**, type
 `all-in lesson` and press **Return**. Choose **Solve both** to compare
