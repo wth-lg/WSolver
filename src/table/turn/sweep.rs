@@ -73,7 +73,11 @@ impl Plan {
         let [x, y] = self.cards.chance.hands().map(<[_]>::len);
         let m = x.max(y);
         let all = self.tree.node_count() * (x + y + 2 * m);
-        let bytes = all + (all + 24 * m) * self.cards.rivers.len();
+        let bytes = if self.cache.is_some() {
+            all
+        } else {
+            all + (all + 24 * m) * self.cards.rivers.len()
+        };
         bytes * size_of::<f64>()
     }
 
@@ -214,7 +218,11 @@ impl Engine {
         let n = plan.tree.node_count();
         let h = plan.cards.chance.hands().map(<[_]>::len);
         let turn = Work::new(n, h, false);
-        let rivers = plan.cards.cards().map(|_| Work::new(n, h, true)).collect();
+        let rivers = if plan.cache.is_some() {
+            Vec::new()
+        } else {
+            plan.cards.cards().map(|_| Work::new(n, h, true)).collect()
+        };
         Ok(Self { plan, turn, rivers })
     }
 
@@ -231,6 +239,18 @@ impl Engine {
         best: bool,
     ) -> bool {
         let p = &self.plan;
+        if let Some(cache) = &p.cache {
+            if stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            p.forward(policy, &[], &mut self.turn);
+            cache.prices(p, s, &mut self.turn, pool);
+            if best {
+                self.turn.best.copy_from_slice(&self.turn.values);
+            }
+            p.backward(s, false, policy, &mut self.turn, best);
+            return !stop.load(Ordering::Relaxed);
+        }
         let done = pool.install(|| {
             self.rivers.par_iter_mut().enumerate().all(|(i, w)| {
                 if stop.load(Ordering::Relaxed) {

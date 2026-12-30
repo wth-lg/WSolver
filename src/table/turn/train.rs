@@ -172,10 +172,13 @@ impl Tables<'_> {
 }
 
 impl Plan {
-    /// Matrix, scratch and four strategy arrays. Excludes small metadata,
+    /// Matrix, optional checkdown cache, scratch and four strategy arrays. Excludes small metadata,
     /// hand lists, the folded-card tables and the worker pool itself.
     pub fn training_bytes(&self) -> usize {
-        self.cards.chance.matrix_bytes() + self.sweep_bytes() + 4 * self.cells() * size_of::<f64>()
+        self.cards.chance.matrix_bytes()
+            + self.sweep_bytes()
+            + 4 * self.cells() * size_of::<f64>()
+            + self.cache.as_ref().map_or(0, |v| v.bytes())
     }
 
     fn average(&self, src: &[f64], dst: &mut [f64]) {
