@@ -114,6 +114,49 @@ impl Sampler {
         })
     }
 
+    /// Draw all seats, including folders, with the flop already removed.
+    /// Each remaining physical combo enters a seat's table at most once.
+    pub(crate) fn on_flop(
+        board: [Card; 3],
+        seats: usize,
+        mut weight: impl FnMut(usize, u16) -> f32,
+    ) -> Result<Self, String> {
+        use chop_solver::equity::{COMBOS, combo_cards};
+        if !(2..=SEATS).contains(&seats)
+            || board
+                .iter()
+                .enumerate()
+                .any(|(i, &c)| c >= 52 || board[..i].contains(&c))
+        {
+            return Err("Check the seat count and the three flop cards.".into());
+        }
+        let mut ranges = Vec::with_capacity(seats);
+        for s in 0..seats {
+            let mut hands = Vec::new();
+            for id in 0..COMBOS {
+                let cards = combo_cards(id);
+                if cards.iter().any(|c| board.contains(c)) {
+                    continue;
+                }
+                let w = weight(s, id as u16);
+                if !(0. ..=1.).contains(&w) {
+                    return Err("The flop weights must be between zero and one.".into());
+                }
+                if w > 0. {
+                    hands.push(Combo { cards, weight: w });
+                }
+            }
+            if hands.is_empty() {
+                return Err(format!("No hands at seat {} can reach this flop.", s + 1));
+            }
+            ranges.push(hands);
+        }
+        Self::tickets(&Table {
+            board: board.into(),
+            ranges,
+        })
+    }
+
     pub(super) fn new(table: &Table, texts: &[&str]) -> Result<Self, String> {
         for (seat, text) in texts.iter().enumerate() {
             // The native parser drops zeroes. Detect nonzero literals rounded to zero.
