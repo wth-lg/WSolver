@@ -2703,39 +2703,77 @@ street in Study, replacing Study or quitting releases the trainer.
 
 ### Save live progress
 
-**Before updating**, keep the exact build that made your save. To
-resume 0.73 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.74 elsewhere and use the original app to
-resume. Both builds share one slot. Finish the old run before replacing
-the save.
+Make room for up to **eight live studies** on this Mac. **Saved progress**
+keeps the learned strategy so you can train longer. **Saved solutions**
+opens finished reports you can study or practice.
 
-1. Try step 1 of [Refine a live solve](#refine-a-live-solve) with **Stock**.
-   At the round limit, choose **Refine live → Save progress → Save on this Mac**.
-   Wait for **Progress saved**. This keeps one private checkpoint with
-   the setup, learned strategy and time left. Save again to keep later
-   rounds. **Replace save** permanently replaces the previous one.
-2. After quitting, use the same app build on this Mac. Choose **Study →
-   Solve settings → Saved progress**. Check the board, ranges and round.
-   **File** is the saved size on disk. **Live estimate** is solver memory
-   for reopening. Our queens save used 692 bytes and estimated 0.025 MiB
-   of memory. For a rough disk estimate before saving, look at **Learned
-   tables** under **Estimate** and allow extra space for the setup.
-   A large flop can use over 1 GiB on disk. Allow room for both files
-   during replacement.
-3. **Back** keeps your work. **Replace Study** closes the current result
-   and discards unsaved edits before loading, even if you cancel the load.
-   The file stays in place. Loading uses some of the remaining time.
-   Choose **Refine live** to continue the queens example from round 1.
-   For a paused save, choose **Resume**.
-4. To free the slot, choose **Saved progress → Delete progress… →
-   Delete permanently**. This leaves Study and saved solutions alone.
+**Before updating**, keep the app that made your save. To
+resume 0.74 progress or an earlier run, use the exact build that saved
+it. Keep that app in its own Finder folder and unpack 0.75 elsewhere.
+Those older builds share one slot. WSolver 0.75 leaves it alone.
 
-**Save progress** appears while paused or in **Refine live** at round 1
-or a multiple of 10, with time left. Start with **Compact solver → Stock →
-Start live** from a full street setup without locks or rake. A regular
-**Solve spot** has no live trainer. To share a result, [export a saved
-solution](#export-a-saved-solution-on-mac). The `.wsol` contains the
-report and setup. Training from it starts fresh.
+#### Save your first round
+
+1. Open **Home → Saved progress**. You can also press **Command-K**,
+   type `saved progress` and press Return. If you have no saves, choose
+   **Try one round** to preview the river. **Start example** discards
+   unsaved Study edits and runs one round. You can also follow step 1 of
+   [Refine a live solve](#refine-a-live-solve) at any time.
+2. Open **Refine live**. The gap is **18.75%** of the pot, far above the
+   0.03% target. Use this answer to learn the controls. Choose **Save
+   progress**. If you already have a save, choose **Save as new**.
+   Type `Round one` or leave the name blank to use the board. Choose
+   **Save on this Mac** and wait for **Progress saved**.
+3. Quit and reopen the app, or choose **Back → End live**. Go to
+   **Home → Saved progress**. Select your study if you see several.
+   Check the board, ranges, round and time. **Back** leaves Study
+   untouched. **Replace Study** discards unsaved edits and closes the
+   current result before loading, even if you cancel the load.
+4. Choose **Refine live → Continue**. The suggestion takes you to
+   round 10. Open **Refine live** and choose **Continue** once more.
+   In our example the gap was **5.617418%** at round 10 and
+   **1.326143%** at round 20. It can rise along the way. To try the
+   target, type `2000` under **Total rounds** before continuing.
+
+#### Keep two versions
+
+At round 20, choose **Refine live → Save progress → Save as new**.
+Name this one `Round twenty` and choose **Save on this Mac**. After
+**End live** you can revisit either round. While a live study is open,
+the **Live study** shortcut on Home takes you back to Study.
+
+- To replace an earlier save, choose it instead of **Save as new**.
+  Check the old and new rounds, then choose **Replace save**. This
+  permanently replaces the previous file. Later rounds are saved only
+  when you ask. **Cancel save** keeps training open.
+- To remove a file, choose **Saved progress**, review that study and
+  choose **Delete progress… → Delete permanently**. This leaves the
+  current Study and any saved solutions alone.
+- On a paused run choose **Resume**. Loading uses some of the remaining
+  time. If a file is busy or unreadable, try the app that saved it.
+  Another study can still be available.
+
+#### When can I save?
+
+Choose **Study → Solve settings → Compact solver → Stock → Start live**
+from a full street setup without locks or rake. **Save progress** appears
+while paused or in **Refine live** at round 1 or a multiple of 10, with
+time left. The round limit stays editable. A regular **Solve spot** has
+no live trainer.
+
+**File** shows disk usage. **Live estimate** shows solver memory for
+reopening. Our `Round one` save used 733 bytes on disk and estimated
+0.025 MiB of memory. A large flop can take over 1 GiB on disk. Look at
+**Learned tables** under **Estimate** and allow extra space for the
+setup and both files during replacement.
+
+The app keeps the studies locally in
+`~/Library/Application Support/WSolver/Live Studies`. Compatible app
+updates can reopen them after checking the format, solver, settings
+and measured strategy. Keep your original app until you can reopen
+your studies. These files are unencrypted and intended for this Mac.
+To share a report, [export a saved solution](#export-a-saved-solution-on-mac).
+The `.wsol` includes the setup. Training from it starts fresh.
 
 ### Inspect a live strategy
 
@@ -5468,8 +5506,9 @@ Use a full street start without rake, locks or root values. Keep the
 original spot and requested sharing mode with the stream. The navigation
 API supports round one and multiples of ten via
 `CompactSession::write_checkpoint` and `Tree::restore_compact_session`.
-Use trusted local storage. The Mac app [reopens its own save](#save-live-progress)
-and has no import command for Rust checkpoint files.
+Use trusted local storage. The [Mac studies](#save-live-progress) use
+separate directories and versioned recipes with `navigation::local::save_study`,
+`preview_study` and `restore`. The app has no Rust checkpoint import command.
 
 The [desktop estimate](#estimate-compact-memory) uses
 `postflop::Preflight::new` to plan the layout before allocating training
