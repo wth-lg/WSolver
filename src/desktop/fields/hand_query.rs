@@ -1,21 +1,26 @@
 /// Same rank, class, single-card and exact-hand search across Hold’em comparisons.
 pub(in crate::desktop) struct HandQuery(String);
 
+/// Accept the same suits and ten notation for private and public cards.
+pub(in crate::desktop) fn card_tokens(input: &str) -> String {
+    let text: String = input
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '\u{fe0e}' | '\u{fe0f}'))
+        .map(|c| match c.to_ascii_lowercase() {
+            '♣' => 'c',
+            '♦' => 'd',
+            '♥' => 'h',
+            '♠' => 's',
+            lower @ ('c' | 'd' | 'h' | 's' | 'o') => lower,
+            _ => c.to_ascii_uppercase(),
+        })
+        .collect();
+    text.replace("10", "T")
+}
+
 impl HandQuery {
     pub(in crate::desktop) fn new(input: &str) -> Self {
-        let text: String = input
-            .chars()
-            .filter(|c| !c.is_whitespace() && !matches!(c, '\u{fe0e}' | '\u{fe0f}'))
-            .map(|c| match c.to_ascii_lowercase() {
-                '♣' => 'c',
-                '♦' => 'd',
-                '♥' => 'h',
-                '♠' => 's',
-                lower @ ('c' | 'd' | 'h' | 's' | 'o') => lower,
-                _ => c.to_ascii_uppercase(),
-            })
-            .collect();
-        Self(text.replace("10", "T"))
+        Self(card_tokens(input))
     }
 
     pub(in crate::desktop) fn matches(&self, name: &str) -> bool {

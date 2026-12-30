@@ -180,7 +180,7 @@ pub(super) struct Filter {
     pub outside: usize,
     pub rejected: usize,
     draft: Option<Criteria>,
-    editing_board: bool,
+    editing_board: Option<String>,
     reset_editor: bool,
     pub reset_scroll: bool,
 }

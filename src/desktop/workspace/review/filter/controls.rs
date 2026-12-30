@@ -100,7 +100,7 @@ impl Filter {
             filtered.then_some(MINT),
         ) {
             TextEdit::store_state(ui.ctx(), Id::unique("note search"), Default::default());
-            self.editing_board = false;
+            self.editing_board = None;
             self.draft = Some(self.criteria.clone());
         }
         let mut changed = self.search(ui, rect(x, y + 40., r.width(), 34.));
@@ -112,7 +112,7 @@ impl Filter {
                 .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
                 .backdrop_color(Color32::from_black_alpha(185))
                 .show(ui.ctx(), |ui| {
-                    let outcome = if self.editing_board {
+                    let outcome = if self.editing_board.is_some() {
                         draft
                             .board
                             .show(ui, &mut draft.street, &mut self.editing_board)
@@ -226,6 +226,7 @@ impl Criteria {
         [
             tags.join(" · "),
             self.board.label(),
+            self.board.cards_label(),
             line_text(&self.line),
             marks.join(" · "),
         ]
@@ -267,7 +268,7 @@ impl Criteria {
         &mut self,
         ui: &mut Ui,
         tags: &[annotations::Tag],
-        editing_board: &mut bool,
+        editing_board: &mut Option<String>,
     ) -> Option<bool> {
         let height = if self.records == Records::Errors {
             196.
@@ -308,7 +309,7 @@ impl Criteria {
             if self.street != Some(Street::Preflop) {
                 let active = !self.board.empty();
                 let title = if active {
-                    format!("Board · {}", self.board.label())
+                    self.board.title()
                 } else {
                     "Board filters".to_owned()
                 };
@@ -319,7 +320,12 @@ impl Criteria {
                     &title,
                     active.then_some(MINT),
                 ) {
-                    *editing_board = true;
+                    TextEdit::store_state(
+                        ui.ctx(),
+                        Id::unique("public board search"),
+                        Default::default(),
+                    );
+                    *editing_board = Some(self.board.cards());
                 }
             }
             if self.board.empty() {
