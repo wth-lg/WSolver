@@ -26,6 +26,7 @@ pub struct Plan {
     pub(super) tree: Tree,
     pub(super) chips: Chips,
     pub(super) rows: Vec<Option<Choice>>,
+    pub(super) cache: Option<super::checkdown::Cache>,
     pub(super) pay: [Vec<super::prices::Pay>; 2],
     pub(super) turn: usize,
     pub(super) river: usize,
@@ -108,6 +109,7 @@ impl Plan {
             river,
             rows,
             pay,
+            cache: None,
         })
     }
 
