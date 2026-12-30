@@ -118,13 +118,17 @@ pub(super) fn show(
     if let Some(c) = pick
         && button(ui, action, "Deal card", Some(MINT))
     {
-        let mut board = current.board.clone();
-        board.push(c.card);
-        return Some(Step {
-            id: current.id,
-            board,
-            label: format!("Dealt {}", card_name(c.card)),
-        });
+        return Some(deal(current, c.card));
     }
     None
+}
+
+pub(super) fn deal(current: &Step, c: Card) -> Step {
+    let mut board = current.board.clone();
+    board.push(c);
+    Step {
+        id: current.id,
+        board,
+        label: format!("Dealt {}", card_name(c)),
+    }
 }
