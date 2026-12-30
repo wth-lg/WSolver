@@ -5,6 +5,27 @@ use query::Query;
 
 use history::board::{Board as Visible, High, Ranks, Suits};
 
+impl Ranks {
+    pub(in crate::desktop) fn label(self) -> &'static str {
+        match self {
+            Self::Distinct => "Unpaired",
+            Self::Pairs => "One or two pairs",
+            Self::Trips => "Trips or more",
+        }
+    }
+}
+
+impl Suits {
+    pub(in crate::desktop) fn label(self) -> &'static str {
+        match self {
+            Self::Distinct => "All suits different",
+            Self::Two => "2 of a suit",
+            Self::Three => "3 of a suit",
+            Self::FourPlus => "4+ of a suit",
+        }
+    }
+}
+
 impl High {
     pub(in crate::desktop) fn label(self) -> &'static str {
         match self {
@@ -81,18 +102,7 @@ impl Board {
     }
 
     pub(super) fn label(&self) -> String {
-        let ranks = self.ranks.map(|r| match r {
-            Ranks::Distinct => "Unpaired",
-            Ranks::Pairs => "One or two pairs",
-            Ranks::Trips => "Trips or more",
-        });
-        let suits = self.suits.map(|s| match s {
-            Suits::Distinct => "All suits different",
-            Suits::Two => "2 of a suit",
-            Suits::Three => "3 of a suit",
-            Suits::FourPlus => "4+ of a suit",
-        });
-        [ranks, suits]
+        [self.ranks.map(Ranks::label), self.suits.map(Suits::label)]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()

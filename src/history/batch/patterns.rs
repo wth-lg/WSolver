@@ -4,6 +4,7 @@ use super::{Record, Report, Request, Status, Street, duplicates};
 use crate::history::{
     Hand, Kind, Outcome,
     analysis::{WagerIssue, wager_issue},
+    board::{Board, Ranks, Suits},
     review::Reason,
 };
 use std::collections::HashMap;
@@ -25,15 +26,30 @@ pub(crate) struct Patterns {
 
 pub(crate) const RESPONSES: [&str; 5] = ["Check", "Bet", "Fold", "Call", "Raise"];
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum GroupBy {
+    Line,
+    Board,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Pattern {
+    Line {
+        position: (usize, usize),
+        blind: i64,
+        price: i64,
+    },
+    Board(Ranks, Suits),
+}
+
 pub(crate) struct Group {
     pub street: Street,
-    /// One-based order among seats live at street start, starting left of the button.
-    pub position: (usize, usize),
-    pub blind: i64,
-    pub price: i64,
+    pub pattern: Pattern,
     pub rows: Vec<Choice>,
-    /// A prefix strictly grows after each move, so each grade here is also a distinct hand.
+    pub hands: usize,
     pub graded: Vec<usize>,
+    pub graded_hands: usize,
+    last_graded: Option<usize>,
     pub responses: [usize; 5],
     pub total: f64,
     pub largest: f64,
@@ -73,7 +89,11 @@ impl Group {
     }
 
     fn add(&mut self, choice: Choice) {
+        // The scan consumes all moves for a single source record before the next one.
+        self.hands += usize::from(self.rows.last().is_none_or(|row| row.hand != choice.hand));
         if let (Some(item), Ok(loss)) = (choice.request, &choice.result) {
+            self.graded_hands += usize::from(self.last_graded != Some(choice.hand));
+            self.last_graded = Some(choice.hand);
             self.graded.push(item);
             self.total += loss;
             self.largest = self.largest.max(*loss);
@@ -113,6 +133,7 @@ impl Patterns {
         records: &[Record],
         requests: &[Request],
         report: Option<&Report>,
+        group_by: GroupBy,
         indices: impl Iterator<Item = usize>,
         matches_choice: impl Fn(&crate::history::Frame, usize) -> bool,
     ) -> Self {
@@ -146,6 +167,15 @@ impl Patterns {
             let mut prefix = 0;
             for frame in hand.streets.iter().skip(1) {
                 let street = frame.street;
+                let texture = match group_by {
+                    GroupBy::Line => None,
+                    GroupBy::Board => {
+                        let Some(board) = Board::read(&frame.board) else {
+                            continue;
+                        };
+                        Some(Pattern::Board(board.ranks, board.suits))
+                    }
+                };
 
                 for (action, a) in frame.actions.iter().enumerate() {
                     let response = match a.kind {
@@ -156,39 +186,48 @@ impl Patterns {
                         Kind::Raise { .. } => 4,
                         _ => continue,
                     };
-                    let position = position(hand, street, a.seat);
                     let ours = a.seat == hero;
-                    // Intern the ordered public postflop line. Exact payments plus previous
-                    // payments determine raise-to amounts. The current response enters only
-                    // the *next* prefix. Even long raise sequences use linear space.
-                    let key = (
-                        prefix,
-                        street as u8,
-                        position,
-                        ours,
-                        response,
-                        a.amount,
-                        a.all_in,
-                    );
                     let prior = prefix;
-                    let next = prefixes.len() + 1;
-                    prefix = *prefixes.entry(key).or_insert(next);
+                    let pattern = if let Some(board) = texture {
+                        a.to_call.map(|_| board)
+                    } else {
+                        let position = position(hand, street, a.seat);
+                        // Intern the ordered public postflop line. Exact payments plus previous
+                        // payments determine raise-to amounts. The current response enters only
+                        // the *next* prefix. Even long raise sequences use linear space.
+                        let key = (
+                            prefix,
+                            street as u8,
+                            position,
+                            ours,
+                            response,
+                            a.amount,
+                            a.all_in,
+                        );
+                        let next = prefixes.len() + 1;
+                        prefix = *prefixes.entry(key).or_insert(next);
+                        a.to_call.map(|price| Pattern::Line {
+                            position,
+                            blind: hand.big_blind,
+                            price,
+                        })
+                    };
                     if !ours || !matches_choice(frame, action) {
                         continue;
                     }
-                    let Some(price) = a.to_call else {
+                    let Some(pattern) = pattern else {
                         out.missing_price += 1;
                         continue;
                     };
-                    let blind = hand.big_blind;
-                    let key = (prior, street as u8, position, blind, price);
+                    let key = (prior, street as u8, pattern);
                     let i = *groups.entry(key).or_insert_with(|| {
                         out.groups.push(Group {
                             street,
-                            position,
-                            blind,
-                            price,
+                            pattern,
                             rows: vec![],
+                            hands: 0,
+                            graded_hands: 0,
+                            last_graded: None,
                             graded: vec![],
                             responses: [0; 5],
                             total: 0.,
