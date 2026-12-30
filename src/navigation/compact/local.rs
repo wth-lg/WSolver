@@ -1,4 +1,4 @@
-//! One private Stock checkpoint on macOS. Use a dedicated local directory
+//! One private Compact checkpoint on macOS. Use a dedicated local directory
 //! without symlinks. Operations take a nonblocking directory lock. Run them
 //! on a worker. Only cooperating callers and trusted storage are supported.
 //!
@@ -33,7 +33,10 @@ mod envelope;
 use super::{CompactSession, CompactStep, Mode, Tree};
 use crate::{
     Stop,
-    postflop::{CheckpointScope, SessionStop},
+    postflop::{
+        CheckpointScope, SessionStop,
+        update::{Method, Schedule},
+    },
 };
 use disk::{CHANGED, Directory, Revision};
 use std::{
@@ -57,6 +60,8 @@ pub struct Entry {
 #[derive(PartialEq)]
 pub struct Info {
     pub recipe: Vec<u8>,
+    /// Original update rule. Validate it against the application recipe.
+    pub method: Method,
     pub requested: Mode,
     pub storage: Mode,
     pub active_seconds: f64,
@@ -103,7 +108,7 @@ fn preview_for(dir: &Path, scope: CheckpointScope) -> Result<Option<Entry>, Stri
     Ok(Some(Entry { scope, id, info }))
 }
 
-/// Create in an empty slot. Only pass `Some` after confirming replacement of
+/// Create a same-build Stock save in an empty slot. Only pass `Some` after confirming replacement of
 /// that exact preview. The caller supplies the original recipe unchanged.
 /// The Mac solver budget may be at most 2048 MiB. Allow extra disk space for
 /// the previous file until the new file is published.
@@ -118,7 +123,7 @@ pub fn save(
     save_for(CheckpointScope::Build, dir, replace, recipe, live, cancel)
 }
 
-/// As [save], but allow subsequent Mac builds with matching format,
+/// As [save], but support every Compact method and later Mac builds with matching format,
 /// numeric revision, platform, mode, layout and measured policy. Only
 /// replace an entry from [preview_study]. Keep the original recipe.
 pub fn save_study(
@@ -143,8 +148,12 @@ fn save_for(
     if !(1..=MAX_RECIPE_BYTES).contains(&recipe.len()) {
         return Err("Provide the original checkpoint setup within 2 MiB.".into());
     }
-    if live.checkpoint_info()?.0.max_memory_mb > envelope::MAX_MIB as usize {
-        return Err("Local Stock checkpoints support at most 2048 MiB.".into());
+    let (spot, m) = live.checkpoint_info()?;
+    if scope == CheckpointScope::Build && m.method != Method::Standard(Schedule::Stock) {
+        return Err("Use save_study for methods other than Stock.".into());
+    }
+    if spot.max_memory_mb > envelope::MAX_MIB as usize {
+        return Err("Local checkpoints support at most 2048 MiB.".into());
     }
     if let Some(entry) = replace {
         if entry.scope != scope {
@@ -194,6 +203,7 @@ pub fn restore(
     let (live, step) = tree.restore_scoped(reader, info.requested, entry.scope, cancel)?;
     let (_, measured) = live.checkpoint_info()?;
     if live.estimated_bytes() != info.live_bytes
+        || measured.method != info.method
         || measured.storage != info.storage
         || measured.requested != info.requested
         || measured.max_iterations != info.cap

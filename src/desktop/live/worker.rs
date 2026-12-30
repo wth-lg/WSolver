@@ -117,7 +117,7 @@ impl Trainer {
             bytes: self.live.estimated_bytes(),
             revision: self.live.revision(),
             #[cfg(target_os = "macos")]
-            can_save: self.live.checkpoint_info().is_ok(),
+            can_save: !self.recipe.is_empty() && self.live.checkpoint_info().is_ok(),
         })
     }
 }

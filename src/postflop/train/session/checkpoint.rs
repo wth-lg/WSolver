@@ -64,9 +64,6 @@ impl Session {
 
     pub(crate) fn navigation_checkpoint(&self) -> Result<Measurement<'_>, String> {
         let (_, measurement) = self.checkpoint_state()?;
-        if measurement.method != Method::Standard(Schedule::Stock) {
-            return Err("Navigator checkpoints require Stock.".into());
-        }
         require_scheduled(measurement.progress.iterations)?;
         Ok(measurement)
     }
@@ -232,9 +229,6 @@ impl Session {
             return Err(INVALID.into());
         }
         if navigation.is_some() {
-            if method != Method::Standard(Schedule::Stock) {
-                return Err(INVALID.into());
-            }
             require_scheduled(round)?;
         }
         check_cancel(cancel)?;
