@@ -3,8 +3,10 @@
 //! model. Folded hands and all their earlier decisions still affect the deal.
 
 mod chance;
+mod fit;
 mod plan;
 pub use chance::{Chance, Deal};
+pub use fit::{Decision, Estimate, Study};
 pub use plan::Plan;
 
 use super::{Action, CLASSES, COMBOS, Game, Profile, SEATS};
@@ -35,6 +37,7 @@ struct Weight {
 /// keep independently of the whole preflop strategy. Amounts are ticks.
 #[derive(Clone)]
 pub struct Flop {
+    preflop: super::Options,
     game: Game,
     line: Vec<(usize, Action)>,
     board: [Card; 3],
@@ -99,6 +102,7 @@ impl Profile {
             return Err("A seat never plays this line. Try another preflop choice.");
         }
         Ok(Flop {
+            preflop: self.options(),
             game: game.clone(),
             line: line.to_vec(),
             board,

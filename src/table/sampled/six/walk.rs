@@ -73,6 +73,38 @@ impl Lane {
         true
     }
 
+    pub fn flop(
+        &mut self,
+        plan: &super::flop::Plan,
+        branches: &[Branch],
+        by_node: &[usize],
+        cells: &[Cell],
+        deals: &[super::flop::Deal],
+        cancel: &AtomicBool,
+    ) -> bool {
+        self.delta.fill(0.);
+        for d in deals {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            let hand = d.hands.map(usize::from);
+            for (seat, &id) in hand.iter().enumerate() {
+                self.dealt[id][seat] += 1;
+            }
+            Walk {
+                branches,
+                by_node,
+                weight: d.weight,
+                cells,
+                hand,
+                bits: [1; SEATS],
+                showdown: plan.showdown(d.ranks),
+            }
+            .value(self, 0, [1.; SEATS]);
+        }
+        true
+    }
+
     pub fn report(lanes: &[Self], cells: &[Cell], b: &Branch, h: usize) -> Class {
         let mut coverage = Coverage::default();
         let mut seen = 0;

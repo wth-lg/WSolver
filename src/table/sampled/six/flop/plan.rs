@@ -14,7 +14,7 @@ const MAX_NODES: usize = 1024;
 pub struct Plan {
     start: Flop,
     tree: Tree,
-    payouts: Payouts,
+    pub(super) payouts: Payouts,
 }
 
 impl Flop {
