@@ -1,6 +1,7 @@
 //! A checked prefix and opaque recipe precede the unchanged WSST stream.
 //! The last word binds both to the stream header and its trailing checksum.
-use super::{CompactSession, Info, MAX_RECIPE_BYTES, Mode, SessionStop, Stop};
+use super::{CheckpointScope, CompactSession, Info, MAX_RECIPE_BYTES, Mode, SessionStop, Stop};
+use crate::postflop::Session;
 use siphasher::sip::SipHasher13;
 use std::{
     fs::File,
@@ -12,8 +13,15 @@ use std::{
 };
 
 const MAGIC: u64 = u64::from_le_bytes(*b"WSLSTOCK");
-const FORMAT: u64 = 2;
-const CORE: u64 = u64::from_le_bytes(*b"WSST\x02\0\x01\0");
+fn format(scope: CheckpointScope) -> [u64; 2] {
+    match scope {
+        CheckpointScope::Build => [2, build()],
+        // Study envelope and recipe family. The inner stream carries the
+        // independent numeric ABI and must agree before we offer a restore.
+        CheckpointScope::Study => [3, u64::from_le_bytes(*b"STUDY001")],
+    }
+}
+
 pub(super) const MAX_MIB: u64 = 2048;
 type Header = [u64; 10];
 const PREFIX: u64 = size_of::<Header>() as u64;
@@ -63,6 +71,7 @@ fn binding(header: Header, recipe: &[u8], core: Header, trailer: u64) -> u64 {
 }
 
 pub(super) fn write(
+    scope: CheckpointScope,
     file: &File,
     stamp: u64,
     recipe: &[u8],
@@ -70,10 +79,11 @@ pub(super) fn write(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let (spot, m) = live.checkpoint_info()?;
+    let [format, app] = format(scope);
     let header = [
         MAGIC,
-        FORMAT,
-        build(),
+        format,
+        app,
         stamp,
         recipe.len() as u64,
         spot.max_memory_mb as u64,
@@ -87,7 +97,7 @@ pub(super) fn write(
         .write_all(header.map(u64::to_le_bytes).as_flattened())
         .map_err(|_| IO)?;
     output.write_all(recipe).map_err(|_| IO)?;
-    live.write_checkpoint(&mut output, cancel)?;
+    live.write_scoped(&mut output, scope, cancel)?;
     output.flush().map_err(|_| IO)?;
     let offset = PREFIX + recipe.len() as u64;
     let core = words(file, offset).map_err(|_| IO)?;
@@ -111,11 +121,11 @@ fn mode(value: u64) -> Result<Mode, &'static str> {
     }
 }
 
-pub(super) fn read(file: &File, bytes: u64) -> Result<Info, &'static str> {
+pub(super) fn read(scope: CheckpointScope, file: &File, bytes: u64) -> Result<Info, &'static str> {
     let header: Header = words(file, 0).map_err(|_| INVALID)?;
     let [
         _,
-        format,
+        version,
         app,
         _,
         len,
@@ -125,7 +135,7 @@ pub(super) fn read(file: &File, bytes: u64) -> Result<Info, &'static str> {
         storage,
         gap,
     ] = header;
-    if format != FORMAT || app != build() {
+    if [version, app] != format(scope) {
         return Err(VERSION);
     }
     if !(1..=MAX_RECIPE_BYTES as u64).contains(&len) || !(1..=MAX_MIB).contains(&mb) {
@@ -155,7 +165,7 @@ pub(super) fn read(file: &File, bytes: u64) -> Result<Info, &'static str> {
         _,
         _,
     ] = core;
-    if version != CORE {
+    if version != Session::STOCK_VERSION {
         return Err(VERSION);
     }
     let active_seconds = Duration::from_nanos(nanos).as_secs_f64();
