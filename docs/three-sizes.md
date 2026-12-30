@@ -109,7 +109,7 @@ board='3h Qc 9d Tc 5s'
 ```
 
 The [example](../examples/three-study-sizing.json) uses PDCFR+, up to
-six workers, 512 MiB per game and 2,000 rounds per solve. It checks
+six workers, 512 MiB for solving and 2,000 rounds per solve. It checks
 after one round and every 25 rounds for a maximum gain of 0.025% of
 the starting pot. To allow all-in raises, edit a copy and set
 `"river": "3bb, 8bb, all-in / all-in"`. To force the 3 bb bet,
@@ -142,7 +142,7 @@ you edit the tree.
   by how often each hand reaches that decision. The frequency removed
   from the original mix is a separate statistic.
 * **Comparison** solves the original game and each distinct subset of
-  the requested size, one at a time. Five prices and **Keep 2** take
+  the requested size. Five prices and **Keep 2** take
   eleven games. The time limit applies to each solve. The `rule` on a
   trial can be appended to a copy of the original study’s `locks`.
 * **Status** reports a measured leader only if all games reached the
@@ -199,6 +199,61 @@ cargo run --locked --release --example three_sizes -- 3 > sizing.csv
 For larger ranges, see the [nine full rivers](three-way.md#which-method-finished-first-on-full-rivers).
 To compare learning rules with different memory costs and update orders,
 see [Which CFR research helps?](cfr-research.md).
+
+## How much faster is it to run the games together?
+
+In **Compare sizes**, look beside **Back to sizes**. The limit tells
+you how many games can run together. The result also shows the estimated
+space for the new solves. WSolver keeps your open study and reserves its
+space first. For the lesson with no raises and six workers, setting
+**Memory** to 6, 10 or 512 MiB in the app allowed one, three or four
+games at a time. The four together needed an estimated 8.2 MiB.
+
+The app and `--keep` can share spare workers across independent games
+when there is one river board, each game trains on one worker, and
+there is no time cap. Otherwise they run the games in sequence. Set
+`"workers": 1` to do that explicitly. Earlier streets and wide river
+ranges can already use several workers **within** a game. With a time
+cap, each game gets its own clock.
+
+For a batch, WSolver checks every game against an equal share of the
+memory budget, including a 2 MiB stack for each concurrent game. The
+CLI's `game_limit` is the maximum number of simultaneous games.
+`batch_peak_bytes` covers solver data and extra worker stacks, excluding
+the process itself, inputs, summaries and allocator overhead. The CLI
+doesn't keep a study open while running the comparison, so it can
+sometimes fit an extra game. You can stop a comparison and retry it.
+The app shows the results once every game finishes.
+
+| Method | No raises (ms) | Speedup | All-in raises (ms) | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| PDCFR+ | 7.984 | 3.20× | 34.557 | 3.54× |
+| PCFR+ | 13.788 | 3.53× | 53.925 | 3.67× |
+| Half | 22.435 | 2.85× | 90.355 | 3.03× |
+| Stock | 119.415 | 2.28× | 312.554 | 3.98× |
+| HS-15 | 118.865 | 2.18× | 314.476 | 3.97× |
+| HS-30 | 119.038 | 2.16× | 314.688 | 3.97× |
+| CFR+ | 119.683 | 2.69× | 312.734 | 3.98× |
+| DCFR+ | 119.140 | 2.20× | 315.866 | 3.95× |
+| DCFR | 119.369 | 2.43× | 310.128 | 4.01× |
+
+[Download the parallel runs](three-sizes-parallel.csv). Each row
+in that file used up to four games at a time. For each cell above,
+take the median of three runs on the same Mac. Speedup divides the
+earlier serial median by that time. For example, with raises PDCFR+
+took **34.557 ms** instead of 122.334 ms. These separate runs include
+timing noise. Even the 4.01× reading on four workers can vary with
+system load. Neither these timings nor the fastest method transfer
+automatically to other games.
+
+All 54 comparisons matched the [serial results](three-sizes.csv)
+on the reported returns, bet rates, rounds, gains and decisions.
+Running more games at once allowed the slower methods to finish sooner.
+The methods that missed the accuracy target still missed it.
+
+```sh
+cargo run --locked --release --example three_sizes -- 3 --parallel > together.csv
+```
 
 ## Why solve every game?
 
