@@ -36,6 +36,7 @@ pub(super) struct Table {
     late: late::Lesson,
     limps: limps::Panel,
     squeeze: limps::Squeeze,
+    flop_drill: Option<limps::Squeeze>,
     wide: sampled::Wide,
     defense: sampled::Defense,
     explorer: streets::Panel,
@@ -89,6 +90,12 @@ impl Table {
     pub(super) fn limps(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let mut view = ui.new_child(UiBuilder::new().id_salt("six-seat limps").max_rect(body));
         limps::show(&mut view, body, gap, &mut self.limps);
+    }
+    pub(super) fn flop_drill(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        let mut view = ui.new_child(UiBuilder::new().id_salt("flop drill").max_rect(body));
+        self.flop_drill
+            .get_or_insert_with(limps::Squeeze::after_call)
+            .show(&mut view, body, gap);
     }
     pub(super) fn squeeze(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let mut view = ui.new_child(UiBuilder::new().id_salt("squeeze").max_rect(body));
