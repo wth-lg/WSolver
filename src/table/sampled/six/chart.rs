@@ -123,7 +123,11 @@ impl Profile {
         let target = self.tree().node(node).unwrap();
         let seed = self.options.seed;
         let mut sampler = Sampler::uniform(SEATS, seed, start)?;
-        let plan = Plan::new(self.tree(), sampler.ranges(), plan::Task::Chart(o, node))?;
+        let plan = Plan::new(
+            self.tree(),
+            sampler.ranges(),
+            plan::Task::LookupChart(o, node),
+        )?;
         let walk = Walk::new(&plan, target);
         let focus = match sampling {
             Sampling::Uniform => None,

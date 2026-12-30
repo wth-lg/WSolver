@@ -16,6 +16,7 @@ pub(super) enum Task {
     Train(Options, Dealing),
     Evaluate(evaluate::Options, bool),
     Chart(chart::Options, usize),
+    LookupChart(chart::Options, usize),
 }
 
 pub(super) struct Branch {
@@ -71,7 +72,9 @@ impl<'a> Plan<'a> {
         let s = ranges.len() as u64;
         let (batch, threads, mb) = match task {
             Task::Train(o, _) => (o.batch_size, o.threads, o.max_memory_mb),
-            Task::Chart(o, _) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
+            Task::Chart(o, _) | Task::LookupChart(o, _) => {
+                (evaluate::BLOCK, o.threads, o.max_memory_mb)
+            }
             Task::Evaluate(o, _) => (evaluate::BLOCK, o.threads, o.max_memory_mb),
         };
         let batch = batch as u64;
@@ -90,10 +93,11 @@ impl<'a> Plan<'a> {
                             + cells * 8
                             + rows * size_of::<Coverage>() as u64),
             ),
-            Task::Chart(o, node) => {
+            Task::Chart(o, node) | Task::LookupChart(o, node) => {
                 let target = tree.node(node).expect("checked chart decision");
                 let hands = ranges[target.actor().unwrap()].len() as u64;
-                let (work, bytes) = chart::budget(target, o, hands);
+                let lookup = matches!(task, Task::LookupChart(..));
+                let (work, bytes) = chart::budget(target, o, hands, lookup);
                 (
                     work + cells + rows + n,
                     bytes + n * size_of::<usize>() as u64,
@@ -136,7 +140,7 @@ impl<'a> Plan<'a> {
             let phase = match task {
                 Task::Train(..) => "training",
                 Task::Evaluate(..) => "evaluation",
-                Task::Chart(..) => "chart",
+                Task::Chart(..) | Task::LookupChart(..) => "chart",
             };
             return Err(format!(
                 "Estimated {bytes} bytes exceed the {mb} MiB {phase} budget."

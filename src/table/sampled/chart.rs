@@ -341,18 +341,27 @@ impl<'a> Walk<'a> {
 
 // Charge all possible continuations regardless of the frozen frequencies.
 // At most 2^18 nodes, nine seats, 1326 hands per range and 20M proposals.
-pub(super) fn budget(target: Node<'_>, options: Options, hands: u64) -> (u64, u64) {
-    fn cost(n: Node<'_>, s: u64) -> u64 {
+pub(super) fn budget(target: Node<'_>, options: Options, hands: u64, lookup: bool) -> (u64, u64) {
+    fn cost(n: Node<'_>, leaf: u64) -> u64 {
         if n.actor().is_none() {
-            return s * s;
+            return leaf;
         }
-        2 + n.choices().map(|(_, c)| cost(c, s)).sum::<u64>()
+        2 + n.choices().map(|(_, c)| cost(c, leaf)).sum::<u64>()
     }
     let seats = target.bets().len() as u64;
     let actions = target.choices().len() as u64;
+    // The six-seat opening prepares winners for every mask once per deal.
+    // A leaf then looks up the payout slot and reads its net amount.
+    // Other games settle every pot against the live players at each leaf.
+    let (prepare, leaf) = if lookup {
+        (1 << seats, 2)
+    } else {
+        (0, seats * seats)
+    };
     let per_deal = 16 * seats
+        + prepare
         + DEPTH as u64
-        + cost(target, seats)
+        + cost(target, leaf)
         + 3 * (actions + actions * (actions + 1) / 2);
     let rows = hands + CLASSES as u64 + 1;
     let bytes =
