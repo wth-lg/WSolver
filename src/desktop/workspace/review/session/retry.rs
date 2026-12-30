@@ -222,6 +222,20 @@ impl Drill {
         ui.painter()
             .hline(r.x_range(), p.y + 478., Stroke::new(1., LINE));
         if self.picked.is_some() {
+            readout(
+                ui,
+                rect(p.x, p.y + 486., 418., 54.),
+                "first attempts",
+                || {
+                    format!(
+                        "First attempts only. {} of {} answered. EV loss {}. Recorded {}.",
+                        self.answered,
+                        self.order.len(),
+                        loss(self.cost),
+                        loss(self.recorded)
+                    )
+                },
+            );
             label(
                 ui,
                 p + vec2(0., 502.),
@@ -245,17 +259,15 @@ impl Drill {
                 TEXT,
             );
         } else {
-            label(
-                ui,
-                p + vec2(0., 510.),
-                if self.answered > self.index {
-                    "Practice freely. Your first attempt is already counted."
-                } else {
-                    "Only your first attempt counts. You can retry each decision."
-                },
-                15.,
-                MUTED,
-            );
+            let note = if self.answered > self.index {
+                "Practice freely. Your first attempt is already counted."
+            } else {
+                "Only your first attempt counts. You can retry each decision."
+            };
+            label(ui, p + vec2(0., 510.), note, 15., MUTED);
+            readout(ui, rect(p.x, p.y + 494., 545., 32.), "retry rules", || {
+                note.into()
+            });
             right(
                 ui,
                 pos2(r.right(), p.y + 510.),
@@ -309,6 +321,13 @@ impl Question<'_> {
             } else {
                 ("Same EV loss".into(), TEXT)
             };
+            readout(ui, area.with_max_y(area.top() + 75.), "retry loss", || {
+                format!(
+                    "{title}. Your loss {}. Recorded loss {}.",
+                    loss(cost(choice)),
+                    loss(recorded)
+                )
+            });
             heading(ui, area.min + vec2(0., 19.), title, 22., color);
             label(
                 ui,
@@ -350,6 +369,9 @@ pub fn choices(
     note: &str,
 ) -> Option<usize> {
     let p = r.min;
+    readout(ui, r.with_max_y(p.y + 77.), "retry prompt", || {
+        format!("What would you do? Choose an action or press its number key. {note}")
+    });
     heading(ui, p + vec2(0., 20.), "What would you do?", 22., TEXT);
     label(
         ui,
@@ -431,40 +453,34 @@ pub fn feedback(
             _ => "",
         };
         let mid = row.center().y;
-        label(ui, pos2(x + 10., mid), name(i), 15., color);
+        let action = name(i);
+        let frequency = match a.probability * 100. {
+            v if v > 0. && v < 0.005 => "<0.01%".into(),
+            v if a.probability < 1. && v >= 99.995 => ">99.99%".into(),
+            v => format!("{v:.2}%"),
+        };
+        let ev = format!("{:.4}", a.ev_bb + 0.);
+        readout(ui, row, ("retry price", i), || {
+            let who = match tag {
+                "Both" => " Your choice matches the recording.",
+                "You" => " Your choice.",
+                "Recorded" => " Recorded choice.",
+                _ => "",
+            };
+            format!("{action}.{who} Frequency {frequency}. EV {ev} bb.")
+        });
+        label(ui, pos2(x + 10., mid), action, 15., color);
         right(ui, pos2(x + 226., mid), tag, 13., MUTED);
-        right(
-            ui,
-            pos2(r.right() - 115., mid),
-            match a.probability * 100. {
-                v if v > 0. && v < 0.005 => "<0.01%".into(),
-                v if a.probability < 1. && v >= 99.995 => ">99.99%".into(),
-                v => format!("{v:.2}%"),
-            },
-            14.,
-            color,
-        );
-        right(
-            ui,
-            pos2(r.right() - 10., mid),
-            format!("{:.4}", a.ev_bb + 0.),
-            15.,
-            color,
-        );
+        right(ui, pos2(r.right() - 115., mid), frequency, 14., color);
+        right(ui, pos2(r.right() - 10., mid), ev, 15., color);
     }
-    heading(
-        ui,
-        pos2(x, r.top() + 339.),
-        format!("Highest EV   ·   {}   ·   {:.4} bb", name(top), best + 0.),
-        16.,
-        MINT,
-    );
-    paragraph(
-        ui,
-        r.with_min_y(r.top() + 363.),
-        "EV is your average net payoff from this street’s start. Frequency shows how often the model plays each action.",
-        MUTED,
-    );
+    let summary = format!("Highest EV   ·   {}   ·   {:.4} bb", name(top), best + 0.);
+    let note = "EV is your average net payoff from this street’s start. Frequency shows how often the model plays each action.";
+    readout(ui, r.with_min_y(r.top() + 324.), "retry best", || {
+        format!("{summary}. {note}")
+    });
+    heading(ui, pos2(x, r.top() + 339.), summary, 16., MINT);
+    paragraph(ui, r.with_min_y(r.top() + 363.), note, MUTED);
 }
 
 pub fn shortcut(ui: &Ui) -> Option<Key> {
