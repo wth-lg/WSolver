@@ -101,6 +101,7 @@ enum StateOfFile {
     Listing(Box<shelf::Shelf>),
     Ready(Option<Box<Review>>),
     ConfirmDelete(Box<Review>),
+    ConfirmExample,
     Deleting(JoinHandle<Result<(), String>>),
     Saving(Read<(), String>),
     Notice(Result<&'static str, String>),
@@ -110,6 +111,7 @@ enum Choice {
     Back,
     Remove,
     Load,
+    Example,
     Save(String),
     Pick(Slot),
     Browse,
@@ -153,7 +155,7 @@ impl Panel {
                 if let Some(answer) = job.poll() {
                     self.state = Notice(match answer {
                         Ok(()) => Ok(
-                            "Progress saved. Reopen it from Study → Solve settings → Saved progress.",
+                            "Progress saved on this Mac. After End live or a restart, choose Home → Saved progress.",
                         ),
                         Err(e) if e.contains("cancelled") => Ok(
                             "Save cancelled. Your live session and saved progress are unchanged.",
@@ -213,6 +215,18 @@ impl Desk {
             (Choice::Browse, _) => {
                 panel.name.clear();
                 shelf::check(Request::All, panel.saving)
+            }
+            (Choice::Example, Ready(None)) if !panel.saving && !panel.browsing => ConfirmExample,
+            (Choice::Back, ConfirmExample) => Ready(None),
+            (Choice::Example, ConfirmExample) => {
+                let mut setup = crate::desktop::library::CATCH.setup();
+                setup.limits.compact = Some(Compact::Stock);
+                setup.limits.max_iterations = 1;
+                self.workspace.enter_live_study(&mut self.state);
+                self.parents.clear();
+                self.setup = setup;
+                self.start_live(ui.ctx());
+                return;
             }
             (Choice::Back, ConfirmDelete(review)) => Ready(Some(review)),
             (Choice::Back, Saving(job)) => {
