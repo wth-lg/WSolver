@@ -28,7 +28,7 @@ pub(super) struct Report {
     error: Option<String>,
     data: Option<StreetReport>,
     moves: Vec<String>,
-    ranking: Option<(compare::List, CardBreakdown)>,
+    ranking: Option<(compare::List, Option<CardBreakdown>)>,
     explanation: Option<odds::Page>,
     show_values: bool,
     seat: usize,
@@ -121,7 +121,16 @@ impl Report {
                 .filter
                 .as_ref()
                 .map_or_else(|| "All hands".into(), filter::Selection::label);
-            let target = match list.show(ui, r, &self.before.board, values, self.seat, &scope) {
+            let source = if let Some(values) = values {
+                compare::Display::Net(values, self.seat)
+            } else {
+                compare::Display::Action(
+                    self.data.as_ref().unwrap(),
+                    self.action,
+                    &self.moves[self.action],
+                )
+            };
+            let target = match list.table(ui, r, &self.before.board, source, &scope) {
                 compare::Pick::Stay => return Exit::Stay,
                 compare::Pick::Back => ui.make_persistent_id("Sort cards"),
                 compare::Pick::Card(card) => {
@@ -131,7 +140,7 @@ impl Report {
             };
             self.ranking = None;
             ui.memory_mut(|m| m.request_focus(target));
-            ui.ctx().request_discard("Return to the card values");
+            ui.ctx().request_discard("Return to the selected card");
             return Exit::Stay;
         }
         if let Some(page) = &mut self.explanation {
@@ -297,8 +306,7 @@ impl Report {
             readout(ui, r, "no cards", || info.to_owned());
             return Exit::Stay;
         }
-        if self.show_values
-            && data.net.is_some()
+        if data.rates.is_some()
             && button(
                 ui,
                 rect(r.right() - 380., y + 2., 91., 39.),
@@ -306,9 +314,14 @@ impl Report {
                 None,
             )
         {
-            self.ranking = data
-                .prices()
-                .map(|values| (compare::List::default(), values));
+            self.ranking = Some((
+                compare::List::default(),
+                if self.show_values {
+                    data.prices()
+                } else {
+                    None
+                },
+            ));
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to grid")));
             ui.ctx()
                 .request_discard("Sort cards or group them by rank or suit");
