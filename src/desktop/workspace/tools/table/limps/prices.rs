@@ -123,7 +123,7 @@ impl Prices {
     }
 }
 
-fn signed(t: f64) -> String {
+pub(super) fn signed(t: f64) -> String {
     if t.abs() < 0.001 {
         "0.000".to_owned()
     } else {

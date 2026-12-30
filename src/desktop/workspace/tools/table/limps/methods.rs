@@ -87,7 +87,7 @@ impl Comparison {
         if !self.open {
             if button(
                 ui,
-                rect(row.left() + 724., row.top(), 134., row.height()),
+                rect(row.left() + 654., row.top(), 116., row.height()),
                 "Compare CFR",
                 None,
             ) {

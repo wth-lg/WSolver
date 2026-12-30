@@ -1,4 +1,5 @@
 //! Follow the real legal actions around a cash table with up to five limps.
+mod extra;
 mod methods;
 mod prices;
 mod seats;
@@ -61,6 +62,7 @@ fn train(stop: &AtomicBool) -> Result<Lesson, String> {
         profile: Arc::new(profile),
         prices: prices::Prices::default(),
         methods: methods::Comparison::default(),
+        extra: extra::Extra::default(),
     })
 }
 
@@ -71,6 +73,7 @@ pub(super) struct Lesson {
     profile: Arc<Profile>,
     prices: prices::Prices,
     methods: methods::Comparison,
+    extra: extra::Extra,
 }
 
 fn range(ui: &Ui, r: Rect, node: Node<'_>, d: &Decision, hand: &mut usize, focus: bool) {
@@ -189,10 +192,19 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, screen: &mut Screen<Lesson
     let left = area.with_max_x(area.left() + area.width() * 0.524);
     let right = area.with_min_x(left.right() + gap);
     if let Screen::Ready(study) = screen {
+        if study.extra.open {
+            let before = study.hand;
+            study.extra.show(ui, row, left, right, &mut study.hand);
+            if study.hand != before {
+                study.prices.all = false;
+            }
+            return;
+        }
         let before = study.profile.rule();
         if study.methods.show(ui, row, left, right, &mut study.profile) {
             if before != study.profile.rule() {
                 study.prices = prices::Prices::default();
+                study.extra = extra::Extra::default();
             }
             return;
         }
@@ -222,9 +234,9 @@ impl Lesson {
             .enumerate()
         {
             let r = rect(
-                row.left() + 116. + i as f32 * 115.,
+                row.left() + 100. + i as f32 * 106.,
                 row.top(),
-                109.,
+                100.,
                 row.height(),
             );
             let line = preset(i);
@@ -233,8 +245,7 @@ impl Lesson {
                 ui.ctx().request_discard("Change opening line");
             }
         }
-        if !self.line.is_empty()
-            && button(ui, row.with_min_x(row.right() - 135.), "Undo move", None)
+        if !self.line.is_empty() && button(ui, row.with_min_x(row.right() - 99.), "Undo move", None)
         {
             self.line.pop();
             ui.ctx().request_discard("Undo last seat");
@@ -276,10 +287,22 @@ impl Lesson {
             }
             return;
         };
+        if !self.line.is_empty()
+            && button(
+                ui,
+                rect(row.left() + 776., row.top(), 107., row.height()),
+                "Train here",
+                Some(BLUE),
+            )
+        {
+            self.extra.start(&self.profile, node.index());
+            ui.ctx().request_discard("Compare extra training");
+            return;
+        }
         let d = self.profile.decision(node.index()).unwrap();
         let switch = button(
             ui,
-            rect(row.left() + 578., row.top(), 138., row.height()),
+            rect(row.left() + 524., row.top(), 124., row.height()),
             if self.grid {
                 "Show table"
             } else {
