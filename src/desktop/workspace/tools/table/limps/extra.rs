@@ -1,5 +1,6 @@
 //! Compare two policies at the first decision of a separate local study.
 mod read;
+mod replies;
 use super::{
     Action, FULL, Profile, Screen, bb, class, color, example, methods, prices::signed, range, rate,
 };
@@ -13,6 +14,7 @@ pub(super) struct Extra {
     pub open: bool,
     original: bool,
     guide: read::Guide,
+    walk: Option<replies::Walk>,
     focus: bool,
     screen: Screen<Comparison>,
 }
@@ -26,6 +28,7 @@ impl Drop for Extra {
 impl Extra {
     pub fn start(&mut self, profile: &Arc<Profile>, node: usize) {
         self.open = true;
+        self.walk = None;
         self.guide = read::Guide::default();
         self.focus = true;
         self.original = false;
@@ -57,6 +60,14 @@ impl Extra {
         let escape = ui.is_enabled()
             && ui.memory(|m| m.allows_interaction(ui.layer_id()))
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if escape && let Some(w) = &mut self.walk {
+            if !w.previous() {
+                self.walk = None;
+            }
+            self.focus = true;
+            ui.ctx().request_discard("Step back through replies");
+            return;
+        }
         if escape && self.guide.open {
             self.guide.open = false;
             self.focus = true;
@@ -108,8 +119,37 @@ impl Extra {
             local.options().batches,
             methods::name(profile.rule())
         );
-        label(ui, top.left_center(), &settings, 15., MUTED);
-        readout(ui, top, "extra run", || settings.clone());
+        let info = top.with_max_x(top.right() - 157.);
+        let label_text = if info.width() >= 340. {
+            settings.clone()
+        } else {
+            format!(
+                "{} deals   ·   {}",
+                local.accepted(),
+                methods::name(profile.rule())
+            )
+        };
+        label(ui, info.left_center(), &label_text, 14., MUTED);
+        readout(ui, info, "extra run", || settings.clone());
+        let action = if self.walk.is_some() {
+            "See prices"
+        } else {
+            "Follow replies"
+        };
+        if button(ui, top.with_min_x(top.right() - 146.), action, Some(MINT)) {
+            self.walk = if self.walk.is_some() {
+                None
+            } else {
+                Some(replies::Walk::new(*hand))
+            };
+            self.focus = true;
+            ui.ctx().request_discard("Inspect this continuation");
+            return;
+        }
+        if let Some(w) = &mut self.walk {
+            w.show(ui, [left, side], c, self.original, &mut self.focus);
+            return;
+        }
 
         let d = if self.original {
             profile.decision(root)
