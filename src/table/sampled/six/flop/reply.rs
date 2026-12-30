@@ -138,7 +138,9 @@ impl Study {
         let mut accepted = 0;
         while chance.position() < end {
             let count = BLOCK.min((end - chance.position()) as usize);
-            let Some(deals) = chance.next_batch(count, &pool, cancel)? else {
+            let Some(deals) =
+                chance.for_payouts(count, &pool, cancel, self.plan().start().live_mask())?
+            else {
                 return Ok(None);
             };
             accepted += deals.len() as u32;

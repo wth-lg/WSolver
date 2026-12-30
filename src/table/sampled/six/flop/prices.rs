@@ -219,7 +219,9 @@ impl Study {
         let mut values = Vec::with_capacity(BLOCK);
         while chance.position() < start + attempts {
             let count = BLOCK.min((start + attempts - chance.position()) as usize);
-            let Some(deals) = chance.next_batch(count, &pool, cancel)? else {
+            let Some(deals) =
+                chance.for_payouts(count, &pool, cancel, self.plan().start().live_mask())?
+            else {
                 return Ok(None);
             };
             accepted += deals.len() as u32;

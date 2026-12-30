@@ -120,7 +120,8 @@ impl Replies<'_> {
         let mut rows: [Accumulator; SEATS] = std::array::from_fn(|_| Accumulator::default());
         while chance.position() < end {
             let count = BLOCK.min((end - chance.position()) as usize);
-            let Some(deals) = chance.next_batch(count, &pool, cancel)? else {
+            let Some(deals) = chance.for_payouts(count, &pool, cancel, plan.start().live_mask())?
+            else {
                 return Ok(None);
             };
             accepted += deals.len() as u32;
