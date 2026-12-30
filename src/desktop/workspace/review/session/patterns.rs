@@ -244,6 +244,26 @@ impl Queue {
             return None;
         }
         let Some(i) = page.detail else {
+            if page.data.grades > 0
+                && let Some(report) = &self.report
+                && button(
+                    ui,
+                    rect(p.x, p.y + 505., 134., 34.),
+                    "Retry report",
+                    Some(MINT),
+                )
+                && !repeating(ui)
+            {
+                let grades: Vec<_> = page
+                    .data
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.graded.iter().copied())
+                    .collect();
+                self.retry = retry::Drill::new(report, Some(&grades));
+                self.focus = Some(ui.make_persistent_id("Retry report"));
+                return None;
+            }
             if let Some(i) = page.overview(ui, r, records, &mut self.focus) {
                 page.detail = Some(i);
                 page.member = 0;
@@ -574,13 +594,33 @@ impl Page {
             14.,
             TEXT,
         );
-        label(
-            ui,
-            p + vec2(0., 522.),
-            "EV loss (bb) uses grades that met target. A dash means no grade.",
-            14.,
-            MUTED,
-        );
+        if data.grades == 0 {
+            label(
+                ui,
+                p + vec2(0., 522.),
+                if data.opportunities == 0 {
+                    "Select All hands or change your filters to look for choices."
+                } else {
+                    "A dash means no grade. Open Details to queue decisions."
+                },
+                14.,
+                MUTED,
+            );
+        } else {
+            let count = if data.grades == 1 {
+                "1 grade".into()
+            } else {
+                format!("{} grades", data.grades)
+            };
+            let note = format!("{count} across all pages. A dash means no grade.");
+            fit(
+                ui,
+                rect(p.x + 144., p.y + 507., 362., 30.),
+                &note,
+                14.,
+                MUTED,
+            );
+        }
         if pages(ui, r, &mut self.start, self.order.len()) {
             *focus = Some(ui.make_persistent_id(("pattern", self.order[self.start])));
         }

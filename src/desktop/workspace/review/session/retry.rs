@@ -135,6 +135,7 @@ impl Drill {
         r: Rect,
         report: &Report,
         records: &[Record],
+        back: &str,
     ) -> bool {
         let row = &report.rows[self.order[self.index]];
         let Status::Graded {
@@ -162,15 +163,10 @@ impl Drill {
             scene::earlier(ui, p, &hand.streets[..d.street as usize], d);
         }
         let key = shortcut(ui);
-        if button(
-            ui,
-            rect(r.right() - 152., p.y, 152., 34.),
-            "Back to session",
-            None,
-        ) {
+        if button(ui, rect(r.right() - 152., p.y, 152., 34.), back, None) {
             return true;
         }
-        self.footer(ui, r);
+        self.footer(ui, r, back);
         let question = Question {
             decision: d,
             actions,
@@ -221,7 +217,7 @@ impl Drill {
         false
     }
 
-    fn footer(&self, ui: &Ui, r: Rect) {
+    fn footer(&self, ui: &Ui, r: Rect, back: &str) {
         let p = r.min;
         ui.painter()
             .hline(r.x_range(), p.y + 478., Stroke::new(1., LINE));
@@ -263,7 +259,7 @@ impl Drill {
             right(
                 ui,
                 pos2(r.right(), p.y + 510.),
-                "Esc   ·   Back to session",
+                format!("Esc   ·   {back}"),
                 14.,
                 MUTED,
             );
