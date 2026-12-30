@@ -22,7 +22,7 @@ pub(super) struct Picker {
     settings: Option<Box<Draft>>,
 }
 
-fn card_at(i: u8) -> u8 {
+pub(super) fn card_at(i: u8) -> u8 {
     (12 - i % 13) * 4 + i / 13
 }
 
