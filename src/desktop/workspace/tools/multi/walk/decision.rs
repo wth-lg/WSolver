@@ -23,7 +23,14 @@ pub(super) fn can_lock(a: &Analysis, node: Node<'_>) -> bool {
     node.choices().len() > 1 && a.decision.hands.iter().any(|h| h.lock.is_none())
 }
 
-pub(super) fn show(ui: &Ui, r: Rect, p: &Step, node: Node<'_>, a: &Analysis) -> Option<Step> {
+pub(super) fn show(
+    ui: &Ui,
+    r: Rect,
+    p: &Step,
+    node: Node<'_>,
+    a: &Analysis,
+    sizes: bool,
+) -> Option<Step> {
     let d = &a.decision;
     let x = r.left();
     let y = r.top();
@@ -120,7 +127,9 @@ pub(super) fn show(ui: &Ui, r: Rect, p: &Step, node: Node<'_>, a: &Analysis) -> 
         }
     }
     let n = d.hands.iter().filter(|h| h.lock.is_some()).count();
-    let hint = if n == 0 {
+    let hint = if sizes {
+        "Net is the result in bb if every hand takes this move, then plays as solved.".into()
+    } else if n == 0 {
         "Net shows what this seat would earn from the start if every hand took that move and then followed the strategy.".into()
     } else {
         let status = if n == 1 { "has" } else { "have" };
@@ -130,7 +139,9 @@ pub(super) fn show(ui: &Ui, r: Rect, p: &Step, node: Node<'_>, a: &Analysis) -> 
         )
     };
     let mut band = r.with_min_y(r.bottom() - 58.);
-    if can_lock(a, node) {
+    if sizes {
+        band.max.x -= 289.;
+    } else if can_lock(a, node) {
         band.max.x -= 145.;
     }
     paragraph(ui, band, &hint, MUTED);
