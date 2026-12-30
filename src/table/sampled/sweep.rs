@@ -15,6 +15,30 @@ impl Cell {
     // contains the product of all their prior action probabilities.
     pub(super) fn freeze(branches: &[super::plan::Branch], cells: &mut [Cell], t: f64) {
         for b in branches {
+            if b.len == 2 {
+                // The most common menu is check/bet or fold/call.
+                // Preserve both divisions and the parent's reach.
+                let (before, rest) = cells.split_at_mut(b.start);
+                let (pairs, _) = rest[..2 * b.hands].as_chunks_mut::<2>();
+                for (h, [left, right]) in pairs.iter_mut().enumerate() {
+                    let own = b
+                        .previous
+                        .map_or(1., |(offset, stride)| before[offset + h * stride].sequence);
+                    let x = left.regret.max(0.);
+                    let y = right.regret.max(0.);
+                    let sum = x + y;
+                    (left.policy, right.policy) = if sum > 0. {
+                        (x / sum, y / sum)
+                    } else {
+                        (0.5, 0.5)
+                    };
+                    left.sequence = own * left.policy;
+                    right.sequence = own * right.policy;
+                    left.sum += t * left.sequence;
+                    right.sum += t * right.sequence;
+                }
+                continue;
+            }
             for h in 0..b.hands {
                 let own = b
                     .previous
