@@ -101,17 +101,34 @@ impl Draft {
             &mut self.range,
             false,
         );
-        for (i, (name, v)) in [
-            ("One hand  ·  KhJd", "KhJd"),
-            ("All offsuit KJ", "KJo"),
-            ("Aces and kings", "AA,KK"),
-        ]
-        .into_iter()
-        .enumerate()
+        let seat = &cards.hands()[self.seat];
+        let left = 52 - cards.start().len();
+        let samples = if all_in
+            && seat.len() == left * (left - 1) / 2
+            && ["Kh", "Jd"]
+                .iter()
+                .all(|s| !step.board.contains(&parse_card(s).unwrap()))
         {
+            vec![
+                ("One hand  ·  KhJd".to_owned(), "KhJd".to_owned()),
+                ("All offsuit KJ".into(), "KJo".into()),
+                ("Aces and kings".into(), "AA,KK".into()),
+            ]
+        } else {
+            seat.iter()
+                .map(|h| h.cards)
+                .filter(|[a, b]| !step.board.contains(a) && !step.board.contains(b))
+                .take(3)
+                .map(|[a, b]| {
+                    let text = format!("{}{}", card_name(a), card_name(b));
+                    (format!("One hand  ·  {text}"), text)
+                })
+                .collect()
+        };
+        for (i, (name, v)) in samples.into_iter().enumerate() {
             let a = rect(x + i as f32 * 160., y + 266., 152., 34.);
-            if button(ui, a, name, None) {
-                self.range = v.to_string();
+            if button(ui, a, &name, None) {
+                self.range = v;
                 ui.ctx().request_discard("Preview chosen hands");
             }
         }

@@ -1,5 +1,6 @@
 mod decision;
 mod deck;
+mod filter;
 mod hands;
 mod lock;
 mod map;
@@ -235,7 +236,7 @@ impl Walk {
         }
         if let Some(page) = &mut self.street {
             let step = self.history.last().unwrap();
-            match page.show(ui, r) {
+            match page.show(ui, r, &self.result, self.budget) {
                 street::Exit::Stay => {}
                 street::Exit::Close => {
                     let source = street::name(page.before.board.len());
