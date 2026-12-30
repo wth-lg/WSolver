@@ -35,7 +35,7 @@ impl Panel {
         ui: &Ui,
         row: Rect,
         area: Rect,
-        board: [u8; 3],
+        board: &[u8],
         study: &Study,
     ) -> bool {
         if !self.open {
@@ -160,11 +160,11 @@ fn table(ui: &Ui, r: Rect, f: &Flop, test: &Test, selected: &mut usize) {
     readout(ui, foot, "retained moves", || note.into());
 }
 
-fn detail(ui: &Ui, r: Rect, f: &Flop, test: &Test, board: [u8; 3], s: usize) {
+fn detail(ui: &Ui, r: Rect, f: &Flop, test: &Test, board: &[u8], s: usize) {
     panel(ui, r);
     let b = r.shrink(19.);
     let at = |y| b.min + vec2(0., y);
-    for (i, c) in board.into_iter().enumerate() {
+    for (i, c) in board.iter().copied().enumerate() {
         card(ui, rect(b.left() + i as f32 * 46., b.top(), 41., 58.), c);
     }
     let seat = FULL[s];
@@ -179,7 +179,11 @@ fn detail(ui: &Ui, r: Rect, f: &Flop, test: &Test, board: [u8; 3], s: usize) {
     heading(ui, at(87.), seat, 22., TEXT);
     heading(ui, at(120.), &change, 19., if live { MINT } else { MUTED });
     let advice = if !live {
-        "This seat folded before the flop. Its payment stays in the pot and its cards stay out of the deck."
+        if board.len() == 3 {
+            "This seat folded before the flop. Its payment stays in the pot and its cards stay out of the deck."
+        } else {
+            "This seat folded earlier. Its payment stays in the pot and its cards stay out of the deck."
+        }
     } else {
         match data.gain.standard_error {
             Some(e) if gain > 2. * e => {
@@ -212,8 +216,9 @@ fn detail(ui: &Ui, r: Rect, f: &Flop, test: &Test, board: [u8; 3], s: usize) {
     paragraph(ui, b.with_min_y(at(324.).y), note, MUTED);
     readout(ui, b, "reply detail", || {
         format!(
-            "Flop {}. {seat}. {change}. {advice} {counts}. {support} {note}",
-            card_names(&board)
+            "{:?} {}. {seat}. {change}. {advice} {counts}. {support} {note}",
+            f.street(),
+            card_names(board)
         )
     });
 }

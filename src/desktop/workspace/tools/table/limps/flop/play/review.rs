@@ -1,19 +1,21 @@
 //! Price the decisions the learner actually faced, holding the public line
 //! and their hand fixed. Never use the simulated opponents or final board.
 use super::super::super::methods::name;
-use super::{Arc, Practice, Screen, bb, key, verb};
+use super::super::solve::ResultView;
+use super::{Arc, Practice, Screen, Study, bb, key, verb};
 use crate::desktop::paint::*;
 use chop_solver::equity::combo_index;
 use eframe::egui::*;
 use wsolver::table::{Action, sampled::six::flop::Prices};
 
 pub(super) struct Report {
+    analysis: Screen<ResultView>,
     selected: usize,
     hand: [u8; 2],
     streets: Vec<Round>,
 }
 struct Round {
-    method: &'static str,
+    study: Arc<Study>,
     board: Vec<u8>,
     moves: Vec<Move>,
 }
@@ -72,7 +74,7 @@ pub(super) fn open(h: &Practice, flop: [u8; 3]) -> Screen<Report> {
                 streets.push(Round {
                     board,
                     moves,
-                    method: name(study.rule()),
+                    study,
                 });
             }
         }
@@ -80,6 +82,7 @@ pub(super) fn open(h: &Practice, flop: [u8; 3]) -> Screen<Report> {
             return Err("Complete the deal before reviewing your moves.".into());
         }
         Ok(Report {
+            analysis: Screen::First,
             selected: 0,
             hand: [a, b],
             streets,
@@ -140,7 +143,7 @@ impl Move {
         }
     }
 
-    fn show(&self, ui: &Ui, r: Rect, i: usize) {
+    fn show(&self, ui: &Ui, r: Rect, i: usize, method: &str) {
         panel(ui, r);
         let b = r.shrink(21.);
         let pt = |x: f32, y| b.min + vec2(b.width() * x, y);
@@ -196,7 +199,10 @@ impl Move {
                 values[0], values[1], values[2], values[3]
             ));
         }
-        let trained = format!("{} training deals for this choice", self.training);
+        let trained = format!(
+            "{} training deals for this choice   ·   {method}",
+            self.training
+        );
         label(ui, pt(0., 267.), &trained, 14., MUTED);
         paragraph(ui, b.with_min_y(pt(0., 302.).y), reason, ink);
         let note = "Gap is yours minus the other move. SE estimates sampling noise. Prices assume everyone checks on later streets.";
@@ -209,6 +215,43 @@ impl Move {
 
 impl Report {
     pub(super) fn show(&mut self, ui: &Ui, row: Rect, left: Rect, right: Rect) -> bool {
+        if self.analysis.running(
+            ui,
+            row,
+            left.union(right),
+            "Opening street…",
+            "Pricing the opening move on the same two samples",
+        ) {
+            return false;
+        }
+        match &mut self.analysis {
+            Screen::Ready(view) => {
+                let flop = self.streets[0].board[..3].try_into().unwrap();
+                if view.show(ui, row, left, right, flop) {
+                    self.analysis = Screen::First;
+                    ui.ctx().request_discard("Resume the original review");
+                }
+                return false;
+            }
+            Screen::Error(message) => {
+                let area = left.union(right);
+                panel(ui, area);
+                paragraph(ui, area.shrink(24.), message.as_str(), CORAL);
+                readout(ui, area, "street failed", || message.clone());
+                if button(
+                    ui,
+                    row.with_min_x(row.right() - 144.),
+                    "Back to review",
+                    None,
+                ) || key(ui, Key::Escape)
+                {
+                    self.analysis = Screen::First;
+                    ui.ctx().request_discard("Keep the deal");
+                }
+                return false;
+            }
+            _ => {}
+        }
         let before = self.selected;
         if key(ui, Key::ArrowLeft) {
             self.selected = self.selected.saturating_sub(1);
@@ -243,24 +286,30 @@ impl Report {
                 v,
             );
         }
-        label(
+        let method = name(r.study.rule());
+        if button(
             ui,
-            cards.right_center() + vec2(5., 0.),
-            r.method,
-            15.,
-            MUTED,
-        );
+            rect(row.right() - 297., row.top(), 149., row.height()),
+            ["Study flop", "Study turn", "Study river"][r.board.len() - 3],
+            Some(BLUE),
+        ) {
+            let study = Arc::clone(&r.study);
+            let pair = self.hand;
+            self.analysis = Screen::launch(move |stop| ResultView::opening(study, pair, stop));
+            ui.ctx().request_discard("Open street analysis");
+            return false;
+        }
         readout(ui, cards, "decision cards", || {
             format!(
                 "Your cards {}. Board {}. {}. Each street uses its own strategy. Do not add the gaps.",
                 card_names(&self.hand),
                 card_names(&r.board),
-                r.method
+                method
             )
         });
-        r.moves[0].show(ui, left, 0);
+        r.moves[0].show(ui, left, 0, method);
         if let Some(second) = r.moves.get(1) {
-            second.show(ui, right, 1);
+            second.show(ui, right, 1, method);
         } else {
             panel(ui, right);
             let b = right.shrink(23.);

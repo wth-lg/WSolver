@@ -58,7 +58,7 @@ impl Panel {
         row: Rect,
         left: Rect,
         side: Rect,
-        board: [u8; 3],
+        board: &[u8],
         study: &Study,
     ) -> bool {
         if !self.visible {
@@ -135,7 +135,7 @@ impl Panel {
         });
         panel(ui, side);
         let b = side.shrink(20.);
-        for (i, c) in board.into_iter().enumerate() {
+        for (i, c) in board.iter().copied().enumerate() {
             card(ui, rect(b.left() + i as f32 * 44., b.top(), 39., 55.), c);
         }
         let hand = class(self.selected);
@@ -144,10 +144,26 @@ impl Panel {
             std::cmp::Ordering::Less => "Same suit",
             std::cmp::Ordering::Greater => "Different suits",
         };
-        heading(ui, b.min + vec2(149., 14.), &hand, 22., TEXT);
-        label(ui, b.min + vec2(149., 41.), kind, 14., MUTED);
+        heading(
+            ui,
+            b.min + vec2(17. + 44. * board.len() as f32, 14.),
+            &hand,
+            22.,
+            TEXT,
+        );
+        label(
+            ui,
+            b.min + vec2(17. + 44. * board.len() as f32, 41.),
+            kind,
+            14.,
+            MUTED,
+        );
         readout(ui, b.with_max_y(b.top() + 58.), "range board", || {
-            format!("Flop {}. {hand}. {kind}.", card_names(&board))
+            format!(
+                "{:?} {}. {hand}. {kind}.",
+                study.plan().start().street(),
+                card_names(board)
+            )
         });
         if self.specific {
             if self.selected != previous {
@@ -176,7 +192,7 @@ impl Panel {
             "All hands",
             &prices.total,
         );
-        let note = "Net bb includes preflop. Each hand counts in proportion to how often it reaches this flop.";
+        let note = "Net bb includes preflop. Each hand counts in proportion to how often it reaches this board.";
         let below = b.with_min_y(b.top() + 72. + h * 2.);
         paragraph(ui, below, note, MUTED);
         readout(ui, below, "range weighting", || note.into());

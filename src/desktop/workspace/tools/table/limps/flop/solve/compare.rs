@@ -93,7 +93,7 @@ impl Panel {
         ui: &Ui,
         row: Rect,
         area: Rect,
-        board: [u8; 3],
+        board: &[u8],
         hand: [u8; 2],
         study: &Study,
     ) -> bool {
@@ -230,11 +230,11 @@ fn list(ui: &Ui, r: Rect, rows: &[Row], selected: &mut usize, hand: [u8; 2]) {
     readout(ui, below, "what to compare", || hint.into());
 }
 
-fn detail(ui: &Ui, r: Rect, data: &Row, board: [u8; 3], hand: [u8; 2], scope: &str) {
+fn detail(ui: &Ui, r: Rect, data: &Row, board: &[u8], hand: [u8; 2], scope: &str) {
     panel(ui, r);
     let b = r.shrink(19.);
     let at = |y| b.min + vec2(0., y);
-    for (i, c) in hand.into_iter().chain(board).enumerate() {
+    for (i, c) in hand.into_iter().chain(board.iter().copied()).enumerate() {
         let x = b.left() + i as f32 * 50. + if i > 1 { 19. } else { 0. };
         card(ui, rect(x, b.top(), 45., 63.), c);
     }
@@ -269,7 +269,7 @@ fn detail(ui: &Ui, r: Rect, data: &Row, board: [u8; 3], hand: [u8; 2], scope: &s
         format!(
             "{} on {}. {rule}. {title}. {note} {warning} {scope}",
             card_names(&hand),
-            card_names(&board)
+            card_names(board)
         )
     });
 }
