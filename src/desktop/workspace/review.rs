@@ -207,13 +207,12 @@ impl Table {
             }
             return draft.map(Transfer::Draft);
         }
-        if self.grade.rehearsal.show(ui.ctx(), |index| {
+        if self.grade.show_practice(ui.ctx(), |index| {
             &self.hands[self.selected]
                 .review
                 .as_ref()
                 .expect("review decision")
                 .decisions[index]
-                .observed
         }) {
             return None;
         }
