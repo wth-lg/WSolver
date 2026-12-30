@@ -1,4 +1,5 @@
 //! Inspect the exact chance distribution on the current all-in line.
+mod compare;
 mod filter;
 mod grid;
 mod line;
@@ -23,6 +24,7 @@ enum Metric {
 
 #[derive(Default)]
 pub(super) struct Report {
+    list: Option<compare::List>,
     line: Option<line::History>,
     edit: Option<filter::Draft>,
     filter: Option<filter::Selection>,
@@ -113,6 +115,28 @@ impl Report {
                 Ok((data,view))=>{self.data=Some(data);self.view=Some(view);},
                 Err(e)=>self.error=Some(e),
             }
+        }
+        if let (Some(list), Some(view)) = (&mut self.list, &self.view) {
+            let mut board = step.board.clone();
+            if let Some(t) = self.turn {
+                board.push(t.card);
+            }
+            let scope = self
+                .filter
+                .as_ref()
+                .map_or_else(|| "All hands".into(), filter::Selection::label);
+            let target = match list.show(ui, r, &board, view, self.seat, &scope) {
+                compare::Pick::Stay => return false,
+                compare::Pick::Back => ui.make_persistent_id("Compare"),
+                compare::Pick::Card(c) => {
+                    self.selected = Some(c);
+                    ui.make_persistent_id(("price card", c))
+                }
+            };
+            self.list = None;
+            ui.memory_mut(|m| m.request_focus(target));
+            ui.ctx().request_discard("Return to the deck");
+            return false;
         }
         panel(ui, r);
         let r = r.shrink(20.);
@@ -234,7 +258,19 @@ impl Report {
         }
         if button(
             ui,
-            rect(x + 164., back.top(), 118., back.height()),
+            rect(x + 253., back.top(), 109., back.height()),
+            "Compare",
+            Some(BLUE),
+        ) {
+            self.list = Some(compare::List::default());
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to grid")));
+            ui.ctx()
+                .request_discard("Compare cards by value and likelihood");
+            return false;
+        }
+        if button(
+            ui,
+            rect(x + 148., back.top(), 97., back.height()),
             "View line",
             None,
         ) {
