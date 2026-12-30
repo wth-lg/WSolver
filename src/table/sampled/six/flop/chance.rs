@@ -1,7 +1,7 @@
 //! Sampling the earlier line given the board and optionally one private hand.
 //! Future cards and opposing hands are for simulation and scoring only.
 use super::super::Sampling;
-use super::{COMBOS, Flop, SEATS};
+use super::{COMBOS, Decision, Flop, Prior, SEATS};
 use crate::{
     equity::multiway::sample::{Abort, Sampler},
     table::deals::sample::{MAX_BATCH, Sample},
@@ -66,11 +66,98 @@ impl Flop {
         sampling: Sampling,
         known: Option<(usize, u16)>,
     ) -> Result<Chance, String> {
+        self.using_priors(seed, start, sampling, known, |s, id| self.prior(s, id))
+    }
+
+    /// Reweight before drawing rather than traversing a rare prefix for
+    /// every new deal. For a fixed public line each seat's reach is a
+    /// function only of its own cards. The shared deck still couples seats.
+    pub(super) fn given_line(
+        &self,
+        seed: u64,
+        start: u64,
+        known: Option<(usize, u16)>,
+        path: &[(&Decision, usize)],
+    ) -> Result<Chance, String> {
+        let mut reached = Vec::with_capacity(SEATS * COMBOS);
+        for s in 0..SEATS {
+            reached.extend((0..COMBOS).map(|i| self.prior(s, i as u16)));
+        }
+        for &(d, action) in path {
+            let row = &mut reached[d.actor * COMBOS..(d.actor + 1) * COMBOS];
+            for (prior, h) in row.iter_mut().zip(&d.hands) {
+                let Some(prior) = prior else { continue };
+                let p = h.strategy()[action];
+                let product = prior.likelihood * p;
+                if !product.is_finite() || (prior.likelihood > 0. && p > 0. && !product.is_normal())
+                {
+                    return Err("This line is too rare to price reliably.".into());
+                }
+                prior.likelihood = product;
+                prior.fallback |= h.coverage.counterfactual == 0;
+            }
+        }
+        // Conditional prices are unchanged by a constant per seat.
+        // Scale the largest compatible ticket to one, including when
+        // every hand takes this path with very small probability.
+        for (s, row) in reached.as_chunks_mut::<COMBOS>().0.iter_mut().enumerate() {
+            if let Some((seat, id)) = known
+                && seat == s
+            {
+                let Some(Some(p)) = row.get_mut(id as usize) else {
+                    return Err("This hand cannot reach this line.".into());
+                };
+                if p.likelihood <= 0. {
+                    return Err("This hand cannot reach this line.".into());
+                }
+                p.likelihood = 1.;
+                continue;
+            }
+            let largest = row
+                .iter()
+                .flatten()
+                .map(|p| p.likelihood)
+                .fold(0., f64::max);
+            if largest == 0. {
+                return Err("One seat cannot reach this line. Try a different move.".into());
+            }
+            for p in row.iter_mut().flatten() {
+                p.likelihood /= largest;
+            }
+        }
+        let chance = self.using_priors(seed, start, Sampling::Focused, known, |s, id| {
+            reached[s * COMBOS + id as usize]
+        })?;
+        // The error estimate needs the squared joint correction. Bound it
+        // before drawing so underflow cannot look like a card collision.
+        let mut lower = 1.;
+        for row in chance.corrections.as_chunks::<COMBOS>().0 {
+            let smallest = row
+                .iter()
+                .map(|c| c.scale)
+                .filter(|&q| q > 0.)
+                .fold(1., f64::min);
+            lower *= smallest;
+        }
+        if !(lower * lower).is_normal() {
+            return Err("This line is too rare to price reliably.".into());
+        }
+        Ok(chance)
+    }
+
+    fn using_priors(
+        &self,
+        seed: u64,
+        start: u64,
+        sampling: Sampling,
+        known: Option<(usize, u16)>,
+        prior: impl Fn(usize, u16) -> Option<Prior>,
+    ) -> Result<Chance, String> {
         if start >= Sampler::END {
             return Err("No deals remain in this stream.".into());
         }
         if let Some((seat, id)) = known
-            && !self.prior(seat, id).is_some_and(|p| p.likelihood > 0.)
+            && !prior(seat, id).is_some_and(|p| p.likelihood > 0.)
         {
             return Err("This hand cannot reach the selected board.".into());
         }
@@ -82,7 +169,7 @@ impl Flop {
             for (s, v) in mean.iter_mut().enumerate() {
                 if self.live_mask() & (1 << s) != 0 {
                     *v = (0..COMBOS)
-                        .filter_map(|i| self.prior(s, i as u16))
+                        .filter_map(|i| prior(s, i as u16))
                         .map(|p| p.likelihood)
                         .sum::<f64>()
                         / pairs as f64;
@@ -93,7 +180,7 @@ impl Flop {
             if known.is_some_and(|(seat, combo)| s == seat && combo != id) {
                 return 0.;
             }
-            let prior = self.prior(s, id).unwrap();
+            let prior = prior(s, id).unwrap();
             let target = prior.likelihood;
             if target == 0. {
                 return 0.;

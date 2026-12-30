@@ -113,6 +113,31 @@ impl Study {
         o: Options,
         cancel: &AtomicBool,
     ) -> Result<Option<Prices>, String> {
+        self.estimate_prices(node, known, o, cancel, false)
+    }
+
+    /// Price a decision with proposals conditioned on all earlier public
+    /// actions. This can help when very few deals reach a late decision.
+    /// Do not compare unnormalized weights across the two estimators.
+    /// Reserve a separate skip when comparing with [Self::prices].
+    pub fn line_prices(
+        &self,
+        node: usize,
+        known: Option<u16>,
+        o: Options,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Prices>, String> {
+        self.estimate_prices(node, known, o, cancel, true)
+    }
+
+    fn estimate_prices(
+        &self,
+        node: usize,
+        known: Option<u16>,
+        o: Options,
+        cancel: &AtomicBool,
+        focus: bool,
+    ) -> Result<Option<Prices>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -124,29 +149,44 @@ impl Study {
         let attempts = u64::from(o.proposals);
         self.plan().fresh(train.seed, start, attempts)?;
         const BLOCK: usize = 8192;
-        let bytes = (4 << 20)
+        let extra = if focus {
+            super::SEATS * COMBOS * size_of::<Option<super::Prior>>()
+        } else {
+            0
+        };
+        let bytes = extra
+            + (4 << 20)
             + o.threads * STACK
             + BLOCK * (size_of::<Deal>() + size_of::<Outcome>())
             + (COMBOS + CLASSES + 1) * (size_of::<Accumulator>() + 1024);
         if bytes > o.max_memory_mb << 20 {
             return Err("Increase the memory limit for flop prices.".into());
         }
-        let work = attempts * (192 + 2 * self.plan().tree().node_count() as u64);
+        let mut path = self.path(node);
+        let work = attempts * (192 + 2 * self.plan().tree().node_count() as u64)
+            + if focus {
+                (COMBOS * (path.len() + super::SEATS)) as u64
+            } else {
+                0
+            };
         if work > 2_000_000_000 {
             return Err("Reduce the number of flop pricing deals.".into());
         }
-        let mut chance = self.plan().start().chance(
-            train.seed,
-            start,
-            Sampling::Focused,
-            known.map(|h| (actor, h)),
-        )?;
+        let f = self.plan().start();
+        let pinned = known.map(|id| (actor, id));
+        let mut chance = if focus && !path.is_empty() {
+            let chance = f.given_line(train.seed, start, pinned, &path)?;
+            // The corrected tickets already include every prefix move.
+            path.clear();
+            chance
+        } else {
+            f.chance(train.seed, start, Sampling::Focused, pinned)?
+        };
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(o.threads)
             .stack_size(STACK)
             .build()
             .map_err(|e| e.to_string())?;
-        let path = self.path(node);
         let mut total = Accumulator::default();
         let mut classes: Vec<_> = (0..CLASSES).map(|_| Accumulator::default()).collect();
         let mut combos: Vec<_> = (0..COMBOS).map(|_| Accumulator::default()).collect();
