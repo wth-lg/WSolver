@@ -287,10 +287,10 @@ impl Walk {
                 Err(e) => self.error = Some(e),
             }
         }
-        if let Some(page) = &mut self.sizes {
+        if let (Some(page), Some(Reading::Act(a))) = (&mut self.sizes, self.read.as_deref()) {
             let step = self.history.last().unwrap();
             let node = self.result.profile.game().tree().node(step.id).unwrap();
-            if page.show(ui, r, gap, step, node) {
+            if page.show(ui, r, gap, step, node, a) {
                 self.sizes = None;
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Compare sizes")));
                 ui.ctx().request_discard("Return to this seat");
