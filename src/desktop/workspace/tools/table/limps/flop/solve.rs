@@ -1,5 +1,6 @@
 //! Compare a learned frequency with two separate checks on new deals.
 mod range;
+mod replies;
 use super::super::methods::{grouped, name};
 use super::{FULL, Flop, Screen, bb, ledger};
 use crate::desktop::paint::*;
@@ -18,6 +19,7 @@ pub(super) struct ResultView {
     pub(super) hand: [u8; 2],
     pending: Screen<Selection>,
     range: range::Panel,
+    replies: replies::Panel,
 }
 
 struct Selection {
@@ -50,6 +52,7 @@ pub(super) fn train(f: Flop, hand: [u8; 2], stop: &AtomicBool) -> Result<ResultV
         hand,
         pending: Screen::First,
         range: range::Panel::default(),
+        replies: replies::Panel::default(),
     })
 }
 
@@ -81,6 +84,12 @@ impl ResultView {
                 self.range.failure = Some(message);
             }
             _ => {}
+        }
+        if self
+            .replies
+            .show(ui, row, left.union(side), board, &self.study)
+        {
+            return false;
         }
         if self.range.show(ui, row, left, side, board, &self.study) {
             if let Some(cards) = self.range.take_request() {
@@ -116,6 +125,16 @@ impl ResultView {
             self.range.open(&self.study, self.hand, self.bet);
             ui.ctx()
                 .request_discard("Price the range with all six seats");
+            return false;
+        }
+        if button(
+            ui,
+            rect(row.right() - 399., row.top(), 128., row.height()),
+            "Test replies",
+            None,
+        ) {
+            self.replies.open(&self.study);
+            ui.ctx().request_discard("Fit one reply at a time");
             return false;
         }
         ledger(ui, left, f, board);
