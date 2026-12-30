@@ -6,6 +6,13 @@ and choose **Solve study**. This is a three-player no-limit Hold’em cash
 game with a 10 big blind (bb) pot and no rake. Every player starts with
 two possible hands. You can change any of them.
 
+## Compare two methods
+
+Try the [accuracy lesson](three-methods.md) to see why two methods can
+meet their goals and play the same pair of queens differently. From
+**Explore hand**, choose **Compare methods** to repeat the experiment on
+your own decision. Try **Compare actions → Compare hands** for prices.
+
 ## Keep one bet size
 
 Try [Sizing lesson](three-sizes.md) to see why a small river bet can
