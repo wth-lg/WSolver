@@ -51,7 +51,12 @@ impl Log {
             board: [&flop[..], &h.board()[3..]].concat(),
             stacks: std::array::from_fn(|i| g.stacks[i]),
         };
-        log.round(0, paid, 63, blind, start.line());
+        let mut rounds = start.completed_rounds();
+        log.round(0, paid, 63, blind, rounds.next().unwrap());
+        for (i, line) in rounds.enumerate() {
+            let e = log.entries.last().unwrap();
+            log.round(i + 1, e.paid, e.live, [0; 6], line);
+        }
         debug_assert_eq!(log.entries.last().unwrap().paid, *start.committed());
         for (i, line) in h
             .past()
@@ -60,7 +65,13 @@ impl Log {
             .enumerate()
         {
             let e = log.entries.last().unwrap();
-            log.round(i + 1, e.paid, e.live, [0; 6], line);
+            log.round(
+                i + start.community().len() - 2,
+                e.paid,
+                e.live,
+                [0; 6],
+                line,
+            );
         }
         log.current = log.entries.len() - 1;
         debug_assert_eq!(log.entries[log.current].paid, h.node().committed());
