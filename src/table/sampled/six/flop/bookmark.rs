@@ -1,5 +1,6 @@
 //! Versioned public input for a decision. Worker counts and memory limits
 //! belong to the machine replaying it. No policy or private deal goes on disk.
+mod restore;
 use super::{
     super::{EXAMPLE, Options, Rule, Sampling, TWO_SIZES, ThreeBet},
     Action, Card, Game, SEATS, Study,
