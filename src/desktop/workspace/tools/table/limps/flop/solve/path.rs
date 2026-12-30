@@ -1,4 +1,5 @@
 //! Inspect a public line without seeing any private deal.
+mod deck;
 use super::super::{FULL, SHORT, bb, contributions};
 use super::{Study, name};
 use crate::desktop::paint::*;
@@ -8,6 +9,7 @@ use wsolver::table::Action;
 #[derive(Default)]
 pub(super) struct Path {
     line: Vec<(usize, Action)>,
+    deck: Option<deck::Picker>,
 }
 
 fn key(ui: &Ui, k: Key) -> bool {
@@ -35,6 +37,13 @@ impl Path {
         board: [u8; 3],
         study: &Study,
     ) -> bool {
+        if let Some(deck) = &mut self.deck {
+            if deck.show(ui, row, left.union(side), board, study, &self.line) {
+                self.deck = None;
+                ui.ctx().request_discard("Return to actions");
+            }
+            return false;
+        }
         let f = study.plan().start();
         let title = format!(
             "{:?}   ·   {}   ·   Follow actions",
@@ -147,6 +156,18 @@ impl Path {
                     "Betting is over. The private cards decide the winner.".into(),
                 )
             } else {
+                let label = if f.community().len() == 3 {
+                    "Choose turn"
+                } else {
+                    "Choose river"
+                };
+                if button(ui, b.with_min_y(b.bottom() - 50.), label, Some(MINT))
+                    || key(ui, Key::Enter)
+                {
+                    self.deck = Some(deck::Picker::default());
+                    ui.ctx().request_discard("Continue from this line");
+                    return false;
+                }
                 (
                     "Round complete".into(),
                     format!(
