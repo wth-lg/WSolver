@@ -1,0 +1,243 @@
+//! A fresh reference and each same-count alternative, one game at a time.
+use super::*;
+use std::sync::Mutex;
+use wsolver::three::physical::sizing::{Comparison, Outcome, Progress, Ranking};
+
+pub(super) enum Run {
+    Working(Job<Comparison>, Arc<Mutex<Progress>>),
+    Stopped(String),
+    Ready(Box<Comparison>, Ranking),
+}
+
+impl Run {
+    pub(super) fn new(ui: &Ui, s: &Study, menu: &Menu, count: usize, total: usize) -> Self {
+        if s.memory_mib == 0 {
+            return Self::Stopped("The open result leaves less than 1 full MiB for a second solver. Raise Memory in Solver or choose a smaller study.".into());
+        }
+        let (s, menu, ctx) = (s.clone(), menu.clone(), ui.ctx().clone());
+        let progress = Arc::new(Mutex::new(Progress {
+            index: 0,
+            total,
+            measurement: None,
+        }));
+        let view = progress.clone();
+        match Job::start(ctx.clone(), move |cancel, _| {
+            menu.compare(&s, count, cancel, |p| {
+                *view.lock().unwrap() = p;
+                ctx.request_repaint();
+            })
+        }) {
+            Ok(job) => Self::Working(job, progress),
+            Err(e) => Self::Stopped(e),
+        }
+    }
+    pub(super) fn finished(&self) -> bool {
+        matches!(self, Self::Ready(..))
+    }
+    pub(super) fn show(&mut self, ui: &Ui, r: Rect, step: &Step, limit: usize) -> bool {
+        if let Self::Working(job, _) = self
+            && let Some(answer) = job.poll()
+        {
+            *self = match answer {
+                Ok(c) => match c.rank(0.) {
+                    Ok(r) => Self::Ready(Box::new(c), r),
+                    Err(e) => Self::Stopped(e.into()),
+                },
+                Err(e) => Self::Stopped(e),
+            };
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to sizes")));
+            ui.ctx().request_discard("Read the size comparison");
+        }
+        panel(ui, r);
+        let r = r.shrink(20.);
+        let (x, y) = (r.left(), r.top());
+        let escape = ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let b = rect(r.right() - 166., y, 166., 38.);
+        if let Self::Working(job, status) = self {
+            if button(
+                ui,
+                b,
+                if job.stopping() {
+                    "Stopping…"
+                } else {
+                    "Stop comparison"
+                },
+                None,
+            ) || escape
+            {
+                job.stop();
+                ui.ctx().request_discard("Stop after current work");
+            }
+            let p = *status.lock().unwrap();
+            let count = format!("Solving game {} of {}", p.index + 1, p.total);
+            heading(ui, pos2(x, y + 19.), &count, 23., TEXT);
+            let strip = rect(x, y + 63., r.width(), 7.);
+            ui.painter().rect_filled(strip, 4, WELL);
+            ui.painter().rect_filled(
+                strip.with_max_x(x + r.width() * p.index as f32 / p.total as f32),
+                4,
+                MINT,
+            );
+            let status = p.measurement.map_or_else(
+                || "Preparing game…".into(),
+                |m| {
+                    format!(
+                        "Round {}   ·   Largest gain {:.4}% of pot",
+                        m.round, m.worst_pct
+                    )
+                },
+            );
+            label(ui, pos2(x, y + 104.), &status, 16., MINT);
+            let note = format!(
+                "First we solve the original game, then each option in your list. All three players can adapt from the start. Each solve has up to {limit} MiB alongside your open study."
+            );
+            paragraph(
+                ui,
+                rect(x, y + 137., r.width().min(640.), 89.),
+                &note,
+                MUTED,
+            );
+            readout(ui, rect(x, y, r.width() - 180., 219.), "retraining", || {
+                format!("{count}. {status}. {note}")
+            });
+            return false;
+        }
+        if button(ui, b, "Back to sizes", None) || escape {
+            return true;
+        }
+        match self {
+            Self::Stopped(reason) => {
+                heading(ui, pos2(x, y + 19.), "Comparison stopped", 23., TEXT);
+                paragraph(
+                    ui,
+                    rect(x, y + 68., r.width().min(630.), 233.),
+                    &*reason,
+                    MUTED,
+                );
+                readout(ui, r, "stopped", || format!("Comparison stopped. {reason}"));
+            }
+            Self::Ready(c, rank) => results(ui, r, step, c, rank),
+            _ => unreachable!(),
+        }
+        false
+    }
+}
+
+fn delta(v: f64) -> String {
+    if v == 0. {
+        "0".into()
+    } else if v.abs() < 0.01 {
+        "≈ 0".into()
+    } else if v > 0. {
+        format!("+{}", value(v))
+    } else {
+        value(v)
+    }
+}
+
+fn results(ui: &Ui, r: Rect, step: &Step, c: &Comparison, rank: &Ranking) {
+    let (x, y, w) = (r.left(), r.top(), r.width());
+    let title = format!("After everyone adapts   ·   Seat {}", c.seat + 1);
+    heading(ui, pos2(x, y + 20.), &title, 23., TEXT);
+    for (i, &card_id) in step.board.iter().enumerate() {
+        card(ui, rect(x + 402. + i as f32 * 36., y, 30., 42.), card_id);
+    }
+    let msg = match rank.outcome {
+        Outcome::OffTarget => "Accuracy target missed. Treat this order as provisional.".into(),
+        Outcome::Unplayed => {
+            "Some strategies never reach this spot. No reliable comparison.".into()
+        }
+        Outcome::Close => "Too close to separate the top two.".into(),
+        Outcome::Single => "One alternative to the original game.".into(),
+        Outcome::Ahead(i) => format!(
+            "{} bb leads among the smaller sets.",
+            list(&c.rows[i].sizes)
+        ),
+    };
+    let side = format!(
+        "Original return   {} bb",
+        value(c.reference.kept.values[c.seat].policy)
+    );
+    deal::fit(
+        ui,
+        rect(x, y + 56., w - 279., 26.),
+        &msg,
+        17.,
+        if matches!(rank.outcome, Outcome::Ahead(_)) {
+            MINT
+        } else {
+            GOLD
+        },
+    );
+    right(ui, pos2(r.right(), y + 69.), &side, 16., TEXT);
+    let note = "Overall change counts every deal from the start. Change here counts only deals reaching this spot in each game.";
+    label(ui, pos2(x, y + 104.), note, 14., MUTED);
+    readout(ui, rect(x, y, w - 170., 118.), "size verdict", || {
+        format!(
+            "{title}. Board {}. {msg} {side}. {note}",
+            card_names(&step.board)
+        )
+    });
+    let pos = |f: f32, y| pos2(x + f * w, y);
+    let h = y + 145.;
+    heading(ui, pos(0.014, h), "Keep (bb)", 14., MUTED);
+    for (d, s) in [
+        (0.42, "Return (bb)"),
+        (0.589, "Overall change (bb)"),
+        (0.771, "Change here (bb)"),
+        (0.984, "Max gain (bb)"),
+    ] {
+        right(ui, pos(d, h), s, 14., MUTED);
+    }
+    let height = ((r.height() - 235.) / rank.order.len() as f32).min(70.);
+    for (j, &i) in rank.order.iter().enumerate() {
+        let row = &c.rows[i];
+        let diff = c.difference(i).unwrap();
+        let line = rect(x, y + 162. + j as f32 * height, w, height - 4.);
+        let mid = line.center().y;
+        let leader = rank.outcome == Outcome::Ahead(i);
+        ui.painter()
+            .rect_filled(line, 8, if leader { rgb(24, 57, 61) } else { WELL });
+        let amounts = list(&row.sizes);
+        deal::fit(
+            ui,
+            rect(x + 14., mid - 12., w * 0.267, 24.),
+            &amounts,
+            15.,
+            if leader { MINT } else { TEXT },
+        );
+        let result = value(row.kept.values[c.seat].policy);
+        let change = delta(diff.from_start[c.seat]);
+        let cond = diff
+            .conditional
+            .map_or_else(|| "Unplayed".to_owned(), delta);
+        let gain = value(row.largest_gain());
+        for (d, s) in [
+            (0.42, &result),
+            (0.589, &change),
+            (0.771, &cond),
+            (0.984, &gain),
+        ] {
+            right(ui, pos(d, mid), s, 15., TEXT);
+        }
+        readout(ui, line, ("adapted", i), || {
+            format!(
+                "Keep {amounts}. Return {result} bb. Change {change} bb. Change here {cond}. Max gain {gain} bb."
+            )
+        });
+    }
+    let lead = rank.lead.map_or_else(
+        || "No runner-up".into(),
+        |v| format!("Top two differ by {} bb", value(v)),
+    );
+    let rule = format!(
+        "{lead}    ·    Largest gain across all games {} bb",
+        value(rank.largest_gain)
+    );
+    let help = "Max gain is how much one player can improve alone within the rules. It sets a comparison threshold, with no guarantee of equilibrium.";
+    let foot = r.with_min_y(r.bottom() - 64.);
+    heading(ui, foot.left_top() + vec2(0., 12.), &rule, 15., TEXT);
+    paragraph(ui, foot.with_min_y(foot.top() + 29.), help, MUTED);
+    readout(ui, foot, "resolution", || format!("{rule}. {help}"));
+}

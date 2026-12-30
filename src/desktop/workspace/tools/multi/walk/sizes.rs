@@ -1,8 +1,9 @@
 //! Compare keeping fewer bets at the prices of the displayed strategy.
 mod changes;
+mod retrain;
 use super::*;
 use crate::desktop::deal;
-use wsolver::three::physical::sizing::{Review, Row};
+use wsolver::three::physical::sizing::{Menu, Review, Row};
 
 pub(super) fn available(a: &Analysis) -> bool {
     a.decision.rates.is_some()
@@ -14,13 +15,20 @@ pub(super) struct Page {
     review: Review,
     selected: usize,
     hands: Option<changes::Table>,
+    study: Study,
+    menu: Menu,
+    run: Option<retrain::Run>,
+    comparing: bool,
 }
 
 fn amounts(row: &Row) -> String {
-    if row.sizes.is_empty() {
+    list(&row.sizes)
+}
+fn list(sizes: &[u32]) -> String {
+    if sizes.is_empty() {
         return "None".into();
     }
-    row.sizes
+    sizes
         .iter()
         .copied()
         .map(bb)
@@ -40,18 +48,37 @@ fn value(ticks: f64) -> String {
 }
 
 impl Page {
-    pub(super) fn new(ui: &Ui, review: Review) -> Self {
+    pub(super) fn new(
+        ui: &Ui,
+        review: Review,
+        menu: Menu,
+        source: &Study,
+        solution: &Solution,
+    ) -> Self {
+        // The displayed profile and the current action prices stay alive while
+        // comparing. Its traversal buffers were released after reading the row.
+        let p = &solution.profile;
+        let held = p.game().profile_bytes() + (p.analysis_bytes() - p.evaluation_bytes());
+        let mut study = source.clone();
+        study.memory_mib = source.memory_mib.saturating_sub(held.div_ceil(1 << 20));
         let keep = usize::from(review.rows.len() > 2);
         ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(format!("Keep {keep}"))));
         let mut p = Self {
             review,
             selected: 0,
             hands: None,
+            study,
+            menu,
+            run: None,
+            comparing: false,
         };
         p.choose(keep);
         p
     }
     fn choose(&mut self, k: usize) {
+        if self.review.rows[self.selected].sizes.len() != k {
+            self.run = None;
+        }
         self.selected = self
             .review
             .rows
@@ -71,6 +98,19 @@ impl Page {
         node: Node<'_>,
         a: &Analysis,
     ) -> bool {
+        if self.comparing
+            && let Some(run) = &mut self.run
+        {
+            if run.show(ui, r, step, self.study.memory_mib) {
+                self.comparing = false;
+                if !run.finished() {
+                    self.run = None;
+                }
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Re-solve")));
+                ui.ctx().request_discard("Return to the local prices");
+            }
+            return false;
+        }
         if let Some(t) = &mut self.hands {
             if t.show(ui, r, step, node, &self.review.rows[self.selected]) {
                 self.hands = None;
@@ -174,6 +214,33 @@ impl Page {
             self.hands = Some(changes::Table::new(hands));
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("By hand loss")));
             ui.ctx().request_discard("Inspect hands that lose a size");
+        }
+        let keep = row.sizes.len();
+        if keep < self.menu.sizes().len() {
+            let total = 1 + self
+                .review
+                .rows
+                .iter()
+                .filter(|r| r.sizes.len() == keep)
+                .count();
+            let title = if self.run.is_some() {
+                "See comparison".into()
+            } else {
+                format!("Re-solve {total} games")
+            };
+            let b = keyed_button(
+                ui,
+                rect(r.right() - 191., r.bottom() - 40., 191., 40.),
+                &title,
+                Some(MINT),
+                "Re-solve",
+            );
+            b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), &title));
+            if b.on_hover_text("Solve the original game and every option in this list. Each player can adapt from the start.").clicked(){
+                self.run.get_or_insert_with(||retrain::Run::new(ui,&self.study,&self.menu,keep,total));
+                self.comparing=true;
+                ui.ctx().request_discard("Compare independently trained strategies");
+            }
         }
         false
     }

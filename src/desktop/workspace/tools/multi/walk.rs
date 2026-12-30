@@ -56,8 +56,8 @@ struct Step {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Origin {
-    Study,
+pub(super) enum Origin<'a> {
+    Study(&'a Study),
     Pair,
     River,
 }
@@ -261,7 +261,7 @@ impl Walk {
         ui.ctx().request_discard("Read a three-way decision");
     }
 
-    pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32, origin: Origin) -> Option<Finish> {
+    pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32, origin: Origin<'_>) -> Option<Finish> {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             match done {
@@ -423,7 +423,7 @@ impl Walk {
             ui,
             rect(l.left(), y, 108., 39.),
             match origin {
-                Origin::Study => "Summary",
+                Origin::Study(_) => "Summary",
                 Origin::Pair => "Both boards",
                 Origin::River => "Lesson",
             },
@@ -548,8 +548,9 @@ impl Walk {
                         ui.ctx()
                             .request_discard("Set rates on the rest of this range");
                     }
-                    let sizes = origin == Origin::Study && sizes::available(a);
-                    if sizes
+                    let sizes = matches!(origin, Origin::Study(_)) && sizes::available(a);
+                    if let Origin::Study(source) = origin
+                        && sizes
                         && button(
                             ui,
                             rect(r.right() - 274., r.bottom() - 49., 134., 39.),
@@ -557,8 +558,19 @@ impl Walk {
                             Some(BLUE),
                         )
                         && let Ok(review) = a.sizes()
+                        && let Ok(menu) = wsolver::three::physical::sizing::Menu::from_game(
+                            game,
+                            current.id,
+                            &current.board,
+                        )
                     {
-                        self.sizes = Some(Box::new(sizes::Page::new(ui, review)));
+                        self.sizes = Some(Box::new(sizes::Page::new(
+                            ui,
+                            review,
+                            menu,
+                            source,
+                            &self.result,
+                        )));
                         ui.ctx().request_discard("Show local bet alternatives");
                     }
                     decision::show(ui, r, current, node, a, sizes)

@@ -156,7 +156,7 @@ impl Workspace {
             let origin = if self.all_in.is_some() {
                 walk::Origin::Pair
             } else {
-                walk::Origin::Study
+                walk::Origin::Study(&self.draft)
             };
             match w.show(ui, body, gap, origin) {
                 Some(walk::Finish::Compare(rule)) => {
