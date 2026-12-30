@@ -122,10 +122,10 @@ fn resume(entry: Entry, mode: Start, first: u32, stop: &AtomicBool) -> Result<Ga
     } else {
         restored.current
     };
-    let answers = if mode == Start::Resume {
-        restored.answers.as_slice()
-    } else {
+    let answers = if mode == Start::Fresh {
         &[]
+    } else {
+        restored.answers.as_slice()
     };
     let drill = Drill::resumed(entry, round, hand, answers, mode == Start::Repeat);
     Ok(Game {

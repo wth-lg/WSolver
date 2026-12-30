@@ -84,7 +84,7 @@ impl Drill {
         );
         game.round = round;
         game.set = session::Set::resumed(e, answers, repeat);
-        if answers.len() == wsolver::table::sampled::six::flop::Exercise::SIZE {
+        if !repeat && answers.len() == wsolver::table::sampled::six::flop::Exercise::SIZE {
             game.result = Screen::Ready(Box::new(answers[answers.len() - 1]));
         }
         game.source = Some(entry);
