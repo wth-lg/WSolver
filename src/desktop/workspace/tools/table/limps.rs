@@ -1,12 +1,15 @@
 //! Follow the real legal actions around a cash table with up to five limps.
 mod seats;
-use super::Screen;
+use super::{
+    Screen,
+    hands::{Grid, color, rate},
+};
 use crate::desktop::{model::class, paint::*};
 use eframe::egui::*;
 use std::sync::{LazyLock, atomic::AtomicBool};
 use wsolver::table::{
     Action, Game, Menu, Node, Tree,
-    sampled::six::{EXAMPLE, Opening, Profile},
+    sampled::six::{Decision, EXAMPLE, Opening, Profile},
 };
 
 const SHORT: [&str; 6] = ["UTG", "HJ", "CO", "BTN", "SB", "BB"];
@@ -52,6 +55,7 @@ fn train(stop: &AtomicBool) -> Result<Lesson, String> {
     Ok(Lesson {
         line: preset(2),
         hand: 27,
+        grid: false,
         profile,
     })
 }
@@ -59,7 +63,52 @@ fn train(stop: &AtomicBool) -> Result<Lesson, String> {
 pub(super) struct Lesson {
     line: Line,
     hand: usize,
+    grid: bool,
     profile: Profile,
+}
+
+fn range(ui: &Ui, r: Rect, node: Node<'_>, d: &Decision, hand: &mut usize, focus: bool) {
+    panel(ui, r);
+    let b = r.shrink(16.);
+    let pot = bb(node.bets().iter().sum());
+    let active = node.live_mask().count_ones();
+    let who = format!("{} hands", FULL[d.actor]);
+    let state = format!("Pot {pot} bb   ·   {active} in");
+    heading(ui, b.min + vec2(0., 12.), &who, 18., TEXT);
+    right(ui, b.right_top() + vec2(0., 12.), &state, 15., MUTED);
+    readout(ui, b.with_max_y(b.top() + 32.), "spot", || {
+        format!("{who}. {state}.")
+    });
+    Grid {
+        actions: &d.actions,
+        focus,
+        pool: None,
+    }
+    .draw(
+        ui,
+        b.with_min_y(b.top() + 42.).with_max_y(b.bottom() - 62.),
+        hand,
+        |i| {
+            let row = &d.classes[i];
+            (row.coverage.counterfactual > 0).then(|| row.strategy())
+        },
+    );
+    let y = b.bottom() - 36.;
+    for (i, &a) in d.actions.iter().enumerate() {
+        let label = match a {
+            Action::Check => "Check",
+            Action::Call => "Call",
+            Action::Fold => "Fold",
+            Action::RaiseTo(_) => "Raise",
+        };
+        let x = b.left() + i as f32 * b.width() / d.actions.len() as f32;
+        ui.painter()
+            .rect_filled(rect(x, y - 5., 16., 10.), 3, color(a));
+        heading(ui, pos2(x + 24., y), label, 14., TEXT);
+    }
+    let tip = "Browse with the arrow keys   ·   s same suit   ·   o different suits";
+    label(ui, b.left_bottom() - vec2(0., 9.), tip, 14., MUTED);
+    readout(ui, b.with_min_y(y - 12.), "grid help", || tip.to_owned());
 }
 
 fn intro(ui: &Ui, r: Rect, error: Option<&str>) -> bool {
@@ -177,10 +226,11 @@ impl Lesson {
             ui.ctx().request_discard("Undo last seat");
         }
         let node = self.profile.tree().replay(&self.line).unwrap();
-        seats::draw(ui, left, node, &self.line);
+
         panel(ui, right);
         let r = right.shrink(20.);
         let Some(actor) = node.actor() else {
+            seats::draw(ui, left, node, &self.line);
             let count = node.live_mask().count_ones();
             let (title, detail) = if count == 1 {
                 let winner = node.live_mask().trailing_zeros() as usize;
@@ -213,6 +263,25 @@ impl Lesson {
             return;
         };
         let d = self.profile.decision(node.index()).unwrap();
+        let switch = button(
+            ui,
+            rect(row.left() + 664., row.top(), 166., row.height()),
+            if self.grid {
+                "Show table"
+            } else {
+                "All 169 hands"
+            },
+            Some(MINT),
+        );
+        if switch {
+            self.grid = !self.grid;
+            ui.ctx().request_discard("Change hand view");
+        }
+        if self.grid {
+            range(ui, left, node, d, &mut self.hand, switch)
+        } else {
+            seats::draw(ui, left, node, &self.line);
+        }
         let title = format!("{} to act", FULL[actor]);
         let paid = node.bets()[actor];
         let owed = node.bets().iter().max().unwrap() - paid;
@@ -251,13 +320,31 @@ impl Lesson {
         }
         let row = &d.classes[self.hand];
         let mix = format!("{}   ·   Trained frequency", class(self.hand));
-        let help = if row.coverage.counterfactual == 0 {
-            "No training support for this hand."
+        let seen = row.coverage.counterfactual;
+        let help = if seen == 0 {
+            "No training support for this hand.".to_owned()
         } else {
-            "Choose a move to follow the table."
+            let combos = if self.hand / 13 == self.hand % 13 {
+                6
+            } else if self.hand / 13 < self.hand % 13 {
+                4
+            } else {
+                12
+            };
+            let deals = if seen == 1 { "deal" } else { "deals" };
+            format!(
+                "{seen} supporting {deals}   ·   {}/{combos} combos",
+                row.trained_combos()
+            )
         };
         heading(ui, r.min + vec2(87., 139.), &mix, 16., TEXT);
-        label(ui, r.min + vec2(87., 163.), help, 14., MUTED);
+        label(
+            ui,
+            r.min + vec2(87., 163.),
+            &help,
+            14.,
+            if seen < 100 { GOLD } else { MUTED },
+        );
         readout(ui, r.with_max_y(r.top() + 174.), "actor", || {
             format!(
                 "{title}. {caption}. {mix}. Sample cards, {}. {help}",
@@ -267,7 +354,7 @@ impl Lesson {
         for (i, (a, child)) in node.choices().enumerate() {
             let extra = bb(child.bets()[actor] - paid);
             let (name, ink) = match a {
-                Action::Fold => ("Fold".into(), BLUE),
+                Action::Fold => ("Fold".into(), color(a)),
                 Action::Check => ("Check".into(), MINT),
                 Action::Call => (format!("Call {extra} bb"), MINT),
                 Action::RaiseTo(t) => (format!("Raise to {} bb", bb(t)), GOLD),
@@ -337,21 +424,17 @@ impl Lesson {
                 return;
             }
         }
-        let text = "The cards illustrate one hand per seat. Each player keeps their whole range. No betting on or after the flop.";
+        let text = if self.grid {
+            "Support counts deals where opponents could play this line. Gold flags fewer than 100. No bar means no training support."
+        } else if seen < 100 {
+            "Few deals support this hand. Treat these frequencies with caution. Each seat keeps its whole range. No postflop bets."
+        } else {
+            "Choose a move to continue. Each seat keeps its whole range. No betting on or after the flop."
+        };
         paragraph(ui, r.with_min_y(r.bottom() - 56.), text, MUTED);
         readout(ui, r.with_min_y(r.bottom() - 56.), "hand context", || {
             text.to_owned()
         });
-    }
-}
-
-fn rate(v: f64) -> String {
-    if v > 0. && v < 0.001 {
-        "<0.1%".into()
-    } else if v < 1. && v > 0.999 {
-        ">99.9%".into()
-    } else {
-        format!("{:.1}%", v * 100.)
     }
 }
 
