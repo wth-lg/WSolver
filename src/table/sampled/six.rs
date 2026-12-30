@@ -5,6 +5,7 @@
 mod challenge;
 mod chart;
 mod continuation;
+mod drill;
 mod evaluate;
 mod reach;
 mod reraise;
@@ -15,6 +16,7 @@ pub use crate::table::late::Rule;
 pub use challenge::{Challenge, Gains};
 pub use chart::{Chart, Sampling};
 pub use continuation::{Continuation, TrainingDraws};
+pub use drill::{Drill, Grade, Outcome};
 pub use evaluate::{Evaluation, Reply, Response};
 pub use reraise::{Situation, ThreeBet};
 pub use study::Comparison;

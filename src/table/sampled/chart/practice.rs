@@ -14,7 +14,7 @@ impl Row {
         self.supported()
     }
 
-    fn supported(&self) -> Option<&Conditional> {
+    pub(in crate::table::sampled) fn supported(&self) -> Option<&Conditional> {
         let v = self.conditional.as_ref()?;
         (self.trained == self.combos
             && self.training.reached > 0
