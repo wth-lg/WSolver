@@ -3,6 +3,7 @@
 //! hands blocked until the hand is over.
 
 mod adaptive;
+mod batch;
 pub use adaptive::{Adaptive, Evaluator, Selection};
 mod game;
 mod layout;
@@ -21,7 +22,9 @@ pub use read::{Deck, Next, Outcome, Reading};
 pub use runouts::Runouts;
 pub use scanned::Scanned;
 pub use showdown::{BoardRanks, Scan, TerminalPay};
+mod street;
 pub mod study;
+pub use street::{StreetCard, StreetReport};
 mod sweep;
 pub use profile::{Decision, Hand, Info, Profile};
 pub use sweep::prices::{Analysis, Prices};

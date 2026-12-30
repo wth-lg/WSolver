@@ -2,11 +2,8 @@
 mod cards;
 pub use cards::{CardBreakdown, CardPrice, Distribution};
 
-use super::{
-    Board, Card, Profile, QueryCost, Storage, check, orders::STACK, read::Totals, runouts::Forced,
-};
+use super::{Board, Card, Profile, QueryCost, Storage, check, read::Totals, runouts::Forced};
 use chop_solver::equity::{COMBOS, combo_index};
-use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
 impl super::Cards {
@@ -163,9 +160,6 @@ impl<T: Storage> Profile<T> {
         workers: usize,
         memory_mib: usize,
     ) -> Result<QueryCost, String> {
-        if !(1..=32).contains(&workers) {
-            return Err("use 1–32 card workers".into());
-        }
         let game = &self.game;
         let cards = game.cards();
         let count = forced.count();
@@ -178,18 +172,15 @@ impl<T: Storage> Profile<T> {
             + size_of::<[bool; COMBOS]>()
             + count * (size_of::<FinalBoard>() + size_of::<Sample>());
         let worker = size_of::<Totals>() + load.bytes(1) + usize::from(load.by_hand) * lane;
-        if !(1..=4096).contains(&memory_mib) || fixed + worker > memory_mib << 20 {
-            return Err(format!(
-                "the runout report needs {} MiB. Use 1–4096 MiB or a smaller tree.",
-                (fixed + worker).div_ceil(1 << 20)
-            ));
-        }
         let units = if load.by_hand { n } else { cards.triples() };
-        let useful = (units * count / 8_000).max(1);
-        let affordable = ((memory_mib << 20) - fixed) / (worker + STACK);
-        let workers = workers.min(useful).min(affordable.max(1));
-        let bytes = fixed + workers * (worker + if workers > 1 { STACK } else { 0 });
-        Ok(QueryCost { workers, bytes })
+        QueryCost::cards(
+            fixed,
+            worker,
+            units * count,
+            workers,
+            memory_mib,
+            "runout report",
+        )
     }
 
     /// Price the remaining cards after a contested flop or turn terminal.
@@ -258,16 +249,7 @@ impl<T: Storage> Profile<T> {
             };
             Ok(())
         };
-        if cost.workers == 1 {
-            samples.iter_mut().enumerate().try_for_each(sample)?;
-        } else {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(cost.workers)
-                .stack_size(STACK)
-                .build()
-                .map_err(|e| e.to_string())?;
-            pool.install(|| samples.par_iter_mut().enumerate().try_for_each(sample))?;
-        }
+        cost.fill(&mut samples, sample)?;
         let mut rows = Vec::with_capacity(count);
         let (mut prior, mut mass) = (0., 0.);
         let mut net = [0.; 3];

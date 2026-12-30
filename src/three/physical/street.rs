@@ -1,0 +1,158 @@
+//! Conditional action frequencies across the next deal. Earlier actions
+//! stay fixed. No new regrets, best responses or hand reports are built.
+use super::{Board, Card, Profile, QueryCost, Storage, check, mass::Pool, profile::Support};
+use std::sync::atomic::AtomicBool;
+
+/// A decision immediately after revealing one more card. Each vector
+/// of rates uses the legal action order at this node.
+#[derive(Debug)]
+pub struct StreetReport {
+    pub visible: Board,
+    pub cost: QueryCost,
+    pub seat: usize,
+    /// Probability of the betting line given the cards already visible.
+    pub reach: Option<f64>,
+    /// Action frequencies before revealing the next card.
+    pub rates: Option<Vec<f64>>,
+    /// Feasible cards, including those ruled out by earlier bets.
+    pub rows: Vec<StreetCard>,
+}
+
+#[derive(Debug)]
+pub struct StreetCard {
+    pub card: Card,
+    /// None if the entire line is unplayed. Zero if only this card's
+    /// compatible deals are absent from the strategy on this line.
+    pub probability: Option<f64>,
+    /// Frequencies for the hands reaching this decision on this card.
+    pub rates: Option<Vec<f64>>,
+}
+
+#[derive(Clone, Default)]
+struct Sample {
+    prior: f64,
+    mass: f64,
+    actions: [f64; 7],
+}
+
+fn rates(actions: &[f64], mass: f64) -> Option<Vec<f64>> {
+    (mass > 0.).then(|| actions.iter().map(|x| x / mass).collect())
+}
+
+impl<T: Storage> Profile<T> {
+    /// Estimate the retained game, card results and private workers for
+    /// [Self::next_actions]. A single worker runs on the caller's stack.
+    pub fn street_cost(
+        &self,
+        node: usize,
+        board: &[Card],
+        workers: usize,
+        memory_mib: usize,
+    ) -> Result<QueryCost, String> {
+        let game = &self.game;
+        let blocks = &game.map.blocks;
+        let b = blocks.get(node).ok_or("unknown betting node")?;
+        let seat = b.actor.ok_or("choose an upcoming decision")?;
+        let cards = game.cards();
+        if cards.lookup(board).is_none()
+            || b.len != board.len() + 1
+            || blocks[b.parent].len > board.len()
+        {
+            return Err("choose a decision awaiting its next public card".into());
+        }
+        let n = cards.hands().iter().map(Vec::len).sum::<usize>();
+        let fixed = game.profile_bytes()
+            + size_of::<StreetReport>()
+            + size_of::<[Vec<f64>; 3]>()
+            + n * size_of::<f64>()
+            + 52 * size_of::<Sample>()
+            + (52 - board.len()) * size_of::<StreetCard>()
+            + (53 - board.len()) * b.width * size_of::<f64>();
+        let by_hand = game.table.work(game.stats()).by_hand;
+        let worker = size_of::<Support>()
+            + cards.hands()[seat].len() * (size_of::<bool>() + size_of::<f64>())
+            + usize::from(by_hand) * (size_of::<Pool>() + 3 * Pool::MATRIX_BYTES);
+        let units = if by_hand { n } else { cards.triples() };
+        QueryCost::cards(
+            fixed,
+            worker,
+            units * (52 - board.len()),
+            workers,
+            memory_mib,
+            "street report",
+        )
+    }
+
+    /// Show how the next card changes the first actor's strategy. Use
+    /// a child awaiting one public card and the board before the deal.
+    pub fn next_actions(
+        &self,
+        node: usize,
+        board: &[Card],
+        workers: usize,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<StreetReport, String> {
+        check(cancel)?;
+        let cost = self.street_cost(node, board, workers, memory_mib)?;
+        let game = &self.game;
+        let visible = game.cards().lookup(board).unwrap();
+        let b = game.map.blocks[node];
+        let seat = b.actor.unwrap();
+        let reach = self.reaches(node, board);
+        let mut samples = vec![Sample::default(); 52];
+        cost.fill(&mut samples, |(i, out)| {
+            check(cancel)?;
+            if board.contains(&(i as Card)) {
+                return Ok(());
+            }
+            let mut cards = [0; 5];
+            cards[..board.len()].copy_from_slice(board);
+            cards[board.len()] = i as Card;
+            let next = &cards[..b.len];
+            let cols = game.columns(node, next).unwrap();
+            let support = game.table.support(seat, next, &reach, cancel)?;
+            out.prior = support.board_mass;
+            for (h, (&other, &own)) in support.opposing.iter().zip(&reach[seat]).enumerate() {
+                let w = other * own;
+                if w == 0. {
+                    continue;
+                }
+                out.mass += w;
+                for a in 0..b.width {
+                    out.actions[a] += w * self.probability(cols, h, a);
+                }
+            }
+            Ok(())
+        })?;
+        let mut total = Sample::default();
+        // Each private deal permits exactly 52 - visible - 6 cards.
+        // Thus summing unnormalized masses gives a common denominator.
+        for s in &samples {
+            total.prior += s.prior;
+            total.mass += s.mass;
+            for i in 0..b.width {
+                total.actions[i] += s.actions[i];
+            }
+        }
+        let mut rows = Vec::with_capacity(52 - board.len());
+        for (i, s) in samples.into_iter().enumerate() {
+            if s.prior > 0. {
+                rows.push(StreetCard {
+                    card: i as Card,
+                    probability: (total.mass > 0.).then(|| s.mass / total.mass),
+                    rates: rates(&s.actions[..b.width], s.mass),
+                });
+            }
+        }
+        check(cancel)?;
+        Ok(StreetReport {
+            visible,
+            cost,
+            seat,
+            reach: (total.prior > 0.).then(|| (total.mass / total.prior).min(1.)),
+            rates: rates(&total.actions[..b.width], total.mass),
+            rows,
+        })
+    }
+}

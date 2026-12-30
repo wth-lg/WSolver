@@ -125,7 +125,7 @@ impl<T: Storage> Profile<T> {
         &self.policy
     }
 
-    fn probability(&self, columns: Columns, hand: usize, action: usize) -> f64 {
+    pub(super) fn probability(&self, columns: Columns, hand: usize, action: usize) -> f64 {
         columns.cell(hand, action).map_or(1., |i| self.policy[i])
     }
 
