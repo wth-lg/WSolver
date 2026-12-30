@@ -9,6 +9,7 @@ mod game;
 mod layout;
 pub mod lock;
 mod mass;
+pub mod methods;
 mod orders;
 mod outcomes;
 pub use outcomes::{CardBreakdown, CardPrice, Distribution, FinalBoard, HandFilter, RunoutReport};
