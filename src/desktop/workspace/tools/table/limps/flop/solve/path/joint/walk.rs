@@ -1,4 +1,5 @@
 //! One public history. Each player has an independent example.
+mod practice;
 mod prices;
 mod report;
 mod river;
@@ -28,6 +29,7 @@ pub(super) struct Walk {
     pending: Screen<Step>,
     grid: Option<Box<hands::GridView>>,
     estimate: Option<bool>,
+    drill: Option<practice::Drill>,
     picker: Option<river::Picker>,
     report: Option<Screen<report::Cards>>,
 }
@@ -73,6 +75,7 @@ impl Walk {
             pending: Screen::First,
             grid: None,
             estimate: None,
+            drill: None,
             picker: None,
             report: None,
         }
@@ -220,6 +223,27 @@ impl Walk {
                 ui.ctx()
                     .request_discard("Change only this player’s example");
             }
+            return false;
+        }
+        if let Some(drill) = &mut self.drill {
+            let d = &self.path.last().unwrap().prices.as_ref().unwrap().0;
+            if drill.show(ui, [row, area], &self.solution, d, &board, &self.path) {
+                self.drill = None;
+                ui.ctx().request_discard("Restore the same decision");
+            }
+            return false;
+        }
+        if let Some((d, _)) = &here.prices
+            && d.reach > 0.
+            && (button(
+                ui,
+                rect(row.right() - 740., row.top(), 136., row.height()),
+                "Practice here",
+                Some(MINT),
+            ) || key(ui, Key::P))
+        {
+            self.drill = Some(practice::Drill::new(d, 0));
+            ui.ctx().request_discard("Practise this decision");
             return false;
         }
         if let Some(now) = &mut self.estimate {

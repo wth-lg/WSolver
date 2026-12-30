@@ -4,6 +4,75 @@ use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::Action;
 
+pub(super) fn public(
+    ui: &mut Ui,
+    area: Rect,
+    plan: &wsolver::table::turn::Plan,
+    path: &[super::Step],
+    board: &[u8],
+    hint: &str,
+) -> Rect {
+    let here = path.last().unwrap();
+    let chips = plan.chips();
+    let node = plan.tree().node(here.id).unwrap();
+    let seats = plan.runouts().chance().seats();
+    let pot = chips.pot + node.committed().iter().sum::<u32>();
+    let mid = area.left() + area.width() * 0.435;
+    let a = area.with_max_x(mid - 7.);
+    let b = area.with_min_x(mid + 7.);
+    panel(ui, a);
+    panel(ui, b);
+    let a = a.shrink(19.);
+    let b = b.shrink(21.);
+    let felt = a.with_max_y(a.top() + (a.height() * 0.36).min(214.));
+    ui.painter().rect_filled(felt, 10, rgb(14, 56, 60));
+    let total = format!("{} bb in the pot", bb(pot));
+    heading(ui, felt.min + vec2(15., 23.), &total, 18., TEXT);
+    let w = ((felt.width() - 54.) / 5.).min((felt.height() - 59.) * 0.72);
+    let x = felt.center().x - (5. * w + 28.) / 2.;
+    for i in 0..5 {
+        let r = rect(x + (w + 7.) * i as f32, felt.top() + 45., w, w / 0.72);
+        if let Some(&c) = board.get(i) {
+            card(ui, r, c)
+        } else {
+            outline(ui, r, 6, rgb(69, 126, 126));
+        }
+    }
+    readout(ui, felt, "follow board", || {
+        format!("{total}. Board {}.", card_names(board))
+    });
+    let y = felt.bottom() + 32.;
+    for (s, seat) in seats.into_iter().enumerate() {
+        let r = rect(a.left(), y - 14. + s as f32 * 29., a.width(), 28.);
+        let money = format!("{} bb left", bb(chips.left[s] - node.committed()[s]));
+        let name = FULL[seat];
+        let ink = if node.actor() == Some(s) { MINT } else { TEXT };
+        heading(ui, r.left_center(), name, 16., ink);
+        right(ui, r.right_center(), &money, 16., ink);
+        readout(ui, r, ("follow stack", s), || format!("{name}. {money}."));
+    }
+    let line = y + 59.;
+    ui.painter().hline(a.x_range(), line, Stroke::new(1., LINE));
+    let r = a.with_min_y(line + 10.);
+    if path.len() == 1 {
+        paragraph(ui, r, hint, MUTED);
+        readout(ui, r, "follow keys", || hint.into());
+    }
+    for (i, item) in path.iter().skip(1).enumerate() {
+        let rr = rect(r.left(), r.top() + i as f32 * 25., r.width(), 25.);
+        let text = format!("{}   {}", i + 1, item.event);
+        label(
+            ui,
+            rr.left_center(),
+            &text,
+            15.,
+            if i + 2 == path.len() { TEXT } else { MUTED },
+        );
+        readout(ui, rr, ("follow move", i), || text.clone());
+    }
+    b
+}
+
 impl Walk {
     pub(super) fn table(&self, ui: &mut Ui, row: Rect, area: Rect) -> Option<usize> {
         let plan = self.solution.plan();
@@ -22,70 +91,14 @@ impl Walk {
         heading(ui, row.left_center(), &title, 19., TEXT);
         readout(
             ui,
-            row.with_max_x(row.left() + 270.),
+            row.with_max_x(row.left() + 215.),
             "follow street",
             || title.clone(),
         );
-        let mid = area.left() + area.width() * 0.435;
-        let a = area.with_max_x(mid - 7.);
-        let b = area.with_min_x(mid + 7.);
-        panel(ui, a);
-        panel(ui, b);
-        let a = a.shrink(19.);
-        let b = b.shrink(21.);
+        let hint =
+            "Choose either action to see the reply. Press 1 or 2 to play, or use the buttons.";
+        let b = public(ui, area, plan, &self.path, &board, hint);
         let pt = |y| b.min + vec2(0., y);
-        let felt = a.with_max_y(a.top() + (a.height() * 0.36).min(214.));
-        ui.painter().rect_filled(felt, 10, rgb(14, 56, 60));
-        let total = format!("{} bb in the pot", bb(pot));
-        heading(ui, felt.min + vec2(15., 23.), &total, 18., TEXT);
-        let w = ((felt.width() - 54.) / 5.).min((felt.height() - 59.) * 0.72);
-        let x = felt.center().x - (5. * w + 28.) / 2.;
-        for i in 0..5 {
-            let r = rect(x + (w + 7.) * i as f32, felt.top() + 45., w, w / 0.72);
-            if let Some(&c) = board.get(i) {
-                card(ui, r, c)
-            } else {
-                outline(ui, r, 6, rgb(69, 126, 126));
-            }
-        }
-        readout(ui, felt, "follow board", || {
-            format!("{total}. Board {}.", card_names(&board))
-        });
-        let y = felt.bottom() + 32.;
-        for (s, seat) in seats.into_iter().enumerate() {
-            let r = rect(a.left(), y - 14. + s as f32 * 29., a.width(), 28.);
-            let money = format!("{} bb left", bb(chips.left[s] - node.committed()[s]));
-            let name = FULL[seat];
-            let ink = if node.actor() == Some(s) { MINT } else { TEXT };
-            heading(ui, r.left_center(), name, 16., ink);
-            right(ui, r.right_center(), &money, 16., ink);
-            readout(ui, r, ("follow stack", s), || format!("{name}. {money}."));
-        }
-        let line = y + 59.;
-        ui.painter().hline(a.x_range(), line, Stroke::new(1., LINE));
-        let r = a.with_min_y(line + 10.);
-        if self.path.len() == 1 {
-            let hint =
-                "Choose either action to see the reply. Press 1 or 2 to play, or use the buttons.";
-            paragraph(ui, r, hint, MUTED);
-            readout(ui, r, "follow keys", || hint.into());
-        }
-        for (i, item) in self.path.iter().skip(1).enumerate() {
-            let rr = rect(r.left(), r.top() + i as f32 * 25., r.width(), 25.);
-            let text = format!("{}   {}", i + 1, item.event);
-            label(
-                ui,
-                rr.left_center(),
-                &text,
-                15.,
-                if i + 2 == self.path.len() {
-                    TEXT
-                } else {
-                    MUTED
-                },
-            );
-            readout(ui, rr, ("follow move", i), || text.clone());
-        }
         let Some((d, pair)) = &here.prices else {
             let (heading_text, caption) = if node.live_mask().count_ones() == 1 {
                 let seat = seats[node.live_mask().trailing_zeros() as usize];
