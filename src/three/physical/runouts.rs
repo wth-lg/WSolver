@@ -132,30 +132,55 @@ impl Runouts {
             }
             return Ok(());
         }
-        // No more actions. The flop needs each unordered pair once.
-        // For a known turn, only visit its own 48 candidate rivers.
-        let flop = b.cards().len() == 3;
-        let (count, legal) = if flop {
-            (self.ranks.len(), 903.)
-        } else {
-            (48, 42.)
-        };
-        for j in 0..count {
+        let forced = Forced::new(b);
+        for j in 0..forced.count() {
             check(cancel)?;
-            let i = if flop {
-                j
-            } else {
-                self.cards
-                    .board(5, 48 * b.index() + j)
-                    .unwrap()
-                    .showdown()
-                    .unwrap()
-            };
+            let i = forced.board(&self.cards, j).showdown().unwrap();
             self.ranks[i].accumulate(pay, scan, reach, out.each_mut().map(|v| &mut **v), cancel)?;
         }
         for v in out.into_iter().flatten() {
-            *v /= legal;
+            *v /= forced.legal();
         }
         Ok(())
+    }
+}
+
+// A forced showdown has no decisions between its remaining cards.
+// The numerator includes every public candidate. Each compatible deal
+// blocks six private cards and therefore uses the smaller divisor.
+#[derive(Clone, Copy)]
+pub(super) enum Forced {
+    Pair,
+    River(usize),
+}
+
+impl Forced {
+    pub(super) fn new(board: Board) -> Self {
+        match board.cards().len() {
+            3 => Self::Pair,
+            4 => Self::River(board.index() * 48),
+            _ => unreachable!("forced boards start on the flop or turn"),
+        }
+    }
+
+    pub(super) fn count(self) -> usize {
+        match self {
+            Self::Pair => 49 * 48 / 2,
+            Self::River(_) => 48,
+        }
+    }
+
+    pub(super) fn legal(self) -> f64 {
+        match self {
+            Self::Pair => 43. * 42. / 2.,
+            Self::River(_) => 42.,
+        }
+    }
+
+    pub(super) fn board(self, cards: &Cards, j: usize) -> Board {
+        match self {
+            Self::Pair => cards.final_board(j),
+            Self::River(start) => cards.board(5, start + j).unwrap(),
+        }
     }
 }
