@@ -3,10 +3,7 @@ use session::retry;
 
 impl Comparison {
     pub fn show(&mut self, ctx: &Context, grade: &Analysis) -> bool {
-        let running = self
-            .job
-            .as_ref()
-            .is_some_and(|(c, _)| !c.load(Ordering::Relaxed));
+        let running = self.job.as_ref().is_some_and(|job| !job.cancelled());
         if self.slots.is_empty() {
             return false;
         }
@@ -16,6 +13,9 @@ impl Comparison {
             .backdrop_color(BG)
             .show(ctx, |ui| {
                 let (_, r) = ui.allocate_space(vec2(900., 550.));
+                if self.checking() {
+                    return self.check_status(ui, r, grade);
+                }
                 if self.choosing {
                     if let Some(index) = self.choose(ui, r, grade) {
                         if self.first == Some(index) { self.first = None; }
@@ -94,7 +94,13 @@ impl Comparison {
                 false
             });
         if modal.inner || modal.should_close() {
-            if self.choosing {
+            if self.checking() {
+                if let Some(job) = &self.job {
+                    job.cancel();
+                }
+                self.issue = None;
+                ctx.request_discard("Keep earlier comparison");
+            } else if self.choosing {
                 self.first = None;
                 self.choosing = false;
                 ctx.request_discard("Back to prices");
@@ -112,7 +118,7 @@ impl Comparison {
 }
 
 // Compact reports unsupported numeric scales as text, including f32 bounds.
-fn explanation(reason: &str) -> &str {
+pub(super) fn explanation(reason: &str) -> &str {
     if reason.contains("weight") {
         "Compact cannot represent this mix of range weights reliably. Check for very small weights and grade again if you change the ranges."
     } else if reason.contains("f32") {
