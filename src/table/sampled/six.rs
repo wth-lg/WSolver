@@ -7,6 +7,7 @@ mod chart;
 mod continuation;
 mod evaluate;
 mod reach;
+mod reraise;
 mod study;
 mod train;
 mod walk;
@@ -15,6 +16,7 @@ pub use challenge::{Challenge, Gains};
 pub use chart::{Chart, Sampling};
 pub use continuation::{Continuation, TrainingDraws};
 pub use evaluate::{Evaluation, Reply, Response};
+pub use reraise::{Situation, ThreeBet};
 pub use study::Comparison;
 pub use train::{EXAMPLE, TWO_SIZES};
 
