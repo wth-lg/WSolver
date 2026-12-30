@@ -1,5 +1,7 @@
 //! One reconciled snapshot plus explicit street-start ranges. The model
 //! never receives the rest of the history or the opponent's shown cards.
+pub(crate) mod later;
+
 use super::{
     Outcome, Record, Street,
     review::{Decision, Observed, Position, Prefix},

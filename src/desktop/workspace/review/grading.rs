@@ -490,7 +490,7 @@ fn report(
     queued_job: bool,
     fresh: bool,
 ) -> bool {
-    let Grade::Graded { observed_index, .. } = &result.grade else {
+    let Grade::Graded { .. } = &result.grade else {
         verdict::show(ui, r, result, fresh);
         return false;
     };
@@ -514,7 +514,7 @@ fn report(
         )
         && !repeating(ui)
     {
-        later.start(ui.ctx(), result, *observed_index);
+        later.start(ui.ctx(), result);
     }
     retry
 }
