@@ -1,7 +1,7 @@
 //! Sort the displayed street. Every probability remains conditional on
 //! the same hand filter and betting history as the grid.
 use super::*;
-use wsolver::three::physical::Distribution;
+use wsolver::three::physical::{CardBreakdown, Distribution};
 
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Group {

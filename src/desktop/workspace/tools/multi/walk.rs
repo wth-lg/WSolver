@@ -1,3 +1,4 @@
+mod compare;
 mod decision;
 mod deck;
 mod filter;
