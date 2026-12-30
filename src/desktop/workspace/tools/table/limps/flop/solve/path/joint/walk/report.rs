@@ -1,3 +1,4 @@
+mod rank;
 use super::super::super::deck::card_at;
 use super::super::result::rate;
 use super::{FULL, Screen, ThreadPoolBuilder, Walk, bb, id, key, wager};
@@ -18,6 +19,7 @@ pub(super) struct Cards {
     bet: u32,
     private: bool,
     metric: Measure,
+    list: Option<rank::Filters>,
     index: u8,
 }
 
@@ -52,6 +54,7 @@ impl Walk {
                 hand: pair,
                 private: false,
                 metric: Measure::Bet,
+                list: None,
                 index: 51,
             };
             view.shift(1);
@@ -110,6 +113,20 @@ impl Cards {
         }
         heading(ui, row.left_center(), "River report", 19., TEXT);
         let btn = |x: f32, w| rect(row.right() - x, row.top(), w, row.height());
+        let toggle = if self.list.is_some() {
+            "Card grid"
+        } else {
+            "Rank cards"
+        };
+        if button(ui, btn(850., 116.), toggle, None) || key(ui, Key::L) {
+            self.list = if self.list.is_none() {
+                Some(rank::Filters::default())
+            } else {
+                None
+            };
+            ui.ctx().request_discard("Change the river view");
+        }
+        let previous = (self.private, self.metric);
         let have = self.data.hand.is_some();
         if button(
             ui,
@@ -128,6 +145,9 @@ impl Cards {
             );
         if have && (private || key(ui, Key::H)) {
             self.private = private || !self.private;
+            if let Some(f) = &mut self.list {
+                f.page = 0
+            }
             if self.get(self.index).is_none() {
                 self.shift(1)
             }
@@ -152,14 +172,21 @@ impl Cards {
                 ui.ctx().request_discard("Change river measure");
             }
         }
-        for (k, step) in [
-            (Key::ArrowLeft, 51),
-            (Key::ArrowRight, 1),
-            (Key::ArrowUp, 39),
-            (Key::ArrowDown, 13),
-        ] {
-            if key(ui, k) {
-                self.shift(step)
+        if let Some(f) = &mut self.list
+            && previous != (self.private, self.metric)
+        {
+            f.page = 0;
+        }
+        if self.list.is_none() {
+            for (k, step) in [
+                (Key::ArrowLeft, 51),
+                (Key::ArrowRight, 1),
+                (Key::ArrowUp, 39),
+                (Key::ArrowDown, 13),
+            ] {
+                if key(ui, k) {
+                    self.shift(step)
+                }
             }
         }
         let weighted = if self.private {
@@ -218,6 +245,11 @@ impl Cards {
         let grid = area
             .with_min_y(top.bottom() + 10.)
             .with_max_y(footer.top() - 10.);
+        if let Some(mut f) = self.list {
+            let click = f.draw(ui, area.with_min_y(grid.top()), self, board, total);
+            self.list = Some(f);
+            return click.map(Some);
+        }
         let step = vec2((grid.width() + 5.) / 13., (grid.height() + 5.) / 4.);
         for i in 0..52 {
             let start = grid.min + vec2(f32::from(i % 13) * step.x, f32::from(i / 13) * step.y);
