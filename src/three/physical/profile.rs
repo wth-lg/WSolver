@@ -129,15 +129,28 @@ impl<T: Storage> Profile<T> {
         columns.cell(hand, action).map_or(1., |i| self.policy[i])
     }
 
-    pub(super) fn reaches(&self, mut node: usize, board: &[Card]) -> [Vec<f64>; 3] {
+    pub(super) fn reaches(&self, node: usize, board: &[Card]) -> [Vec<f64>; 3] {
         let mut reach = self
             .game
             .cards()
             .hands
             .each_ref()
             .map(|v| v.iter().map(|h| f64::from(h.weight)).collect::<Vec<_>>());
+        self.actions_since(0, node, board, &mut reach);
+        reach
+    }
+
+    /// Multiply the strategy factors along a known branch starting at
+    /// an ancestor. Only the acting seat's own reach changes at each step.
+    pub(super) fn actions_since(
+        &self,
+        ancestor: usize,
+        mut node: usize,
+        board: &[Card],
+        reach: &mut [Vec<f64>; 3],
+    ) {
         let blocks = &self.game.map.blocks;
-        while node != 0 {
+        while node != ancestor {
             let parent = blocks[node].parent;
             let b = blocks[parent];
             let action = node - b.first;
@@ -147,7 +160,6 @@ impl<T: Storage> Profile<T> {
             }
             node = parent;
         }
-        reach
     }
 
     pub fn inspect(
