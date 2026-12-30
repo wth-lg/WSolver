@@ -2,7 +2,9 @@
 //! the remaining private hands and the river. Weights are physical hands
 //! in the same 1,326-row order as `chop_solver::equity::combo_index`.
 
+mod four;
 use super::{Card, combo_index};
+pub use four::FourFolds;
 
 const N: usize = 48;
 type Row = [f64; N];
