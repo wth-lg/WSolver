@@ -14,6 +14,15 @@ pub(super) struct Row {
     pub values: [Option<f64>; 3],
 }
 
+impl Group {
+    pub(super) fn key(self, c: u8) -> u8 {
+        match self {
+            Self::Card => c,
+            Self::Rank => c / 4,
+            Self::Suit => c % 4,
+        }
+    }
+}
 impl Row {
     fn net(key: u8, count: usize, value: Distribution) -> Self {
         Self {
@@ -53,7 +62,7 @@ impl Display<'_> {
             let rank = group == Group::Rank;
             (0..if rank { 13 } else { 4 })
                 .filter_map(|key| {
-                    let include = |c: u8| if rank { c / 4 == key } else { c % 4 == key };
+                    let include = |c: u8| group.key(c) == key;
                     match self {
                         Self::Net(data, _) => {
                             let count = data.rows.iter().filter(|v| include(v.card)).count();

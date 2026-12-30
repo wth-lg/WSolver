@@ -23,6 +23,7 @@ enum Order {
 #[derive(Default)]
 pub(super) struct List {
     group: Group,
+    focus: Option<u8>,
     order: Order,
     page: usize,
 }
@@ -127,18 +128,40 @@ impl List {
             );
             response.clicked()
         };
-        for (i, (name, group)) in [
-            ("Cards", Group::Card),
-            ("Ranks", Group::Rank),
-            ("Suits", Group::Suit),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if tab(x + 116. * i as f32, name, group == self.group) {
-                self.group = group;
-                self.page = 0;
-                ui.ctx().request_discard("Group next cards");
+        let per = ((r.height() - 205.) / 41.).max(1.) as usize;
+        if let Some(key) = self.focus {
+            let back = if self.group == Group::Rank {
+                "All ranks"
+            } else {
+                "All suits"
+            };
+            if button(ui, rect(x, y + 76., 124., 39.), back, None) {
+                self.focus = None;
+                self.page = source
+                    .rows(self.group, self.order)
+                    .iter()
+                    .position(|v| v.key == key)
+                    .unwrap_or(0)
+                    / per;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("open group", key))));
+                ui.ctx()
+                    .request_discard("Return to this group in the current order");
+                return Pick::Stay;
+            }
+        } else {
+            for (i, (name, group)) in [
+                ("Cards", Group::Card),
+                ("Ranks", Group::Rank),
+                ("Suits", Group::Suit),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if tab(x + 116. * i as f32, name, group == self.group) {
+                    self.group = group;
+                    self.page = 0;
+                    ui.ctx().request_discard("Group next cards");
+                }
             }
         }
         for (i, (name, order)) in [
@@ -159,8 +182,33 @@ impl List {
                 ui.ctx().request_discard("Sort next cards");
             }
         }
-        let rows = source.rows(self.group, self.order);
-        let per = ((r.height() - 205.) / 41.).max(1.) as usize;
+        let group = if self.focus.is_some() {
+            Group::Card
+        } else {
+            self.group
+        };
+        let mut rows = source.rows(group, self.order);
+        if let Some(key) = self.focus {
+            rows.retain(|r| self.group.key(r.key) == key);
+            let chance = rows.iter().filter_map(|r| r.probability).sum::<f64>();
+            let count = if rows.len() == 1 {
+                "1 card".to_string()
+            } else {
+                format!("{} cards", rows.len())
+            };
+            let caption = format!(
+                "{}   ·   {count}   ·   {} of this line",
+                self.name(key),
+                frequency(chance.min(1.))
+            );
+            heading(ui, pos2(x + 147., y + 95.), &caption, 16., MINT);
+            readout(
+                ui,
+                rect(x + 140., y + 76., r.width() - 490., 39.),
+                "card group",
+                || caption.clone(),
+            );
+        }
         let pages = rows.len().div_ceil(per).max(1);
         self.page = self.page.min(pages - 1);
         let start = per * self.page;
@@ -188,7 +236,7 @@ impl List {
         label(
             ui,
             pos2(x + 13., head),
-            match self.group {
+            match group {
                 Group::Card => "Card",
                 Group::Rank => "Rank",
                 Group::Suit => "Suit",
@@ -225,7 +273,12 @@ impl List {
         for (i, row) in rows.iter().skip(start).take(per).enumerate() {
             let cell = rect(x, y + 158. + i as f32 * 41., r.width(), 37.);
             let mid = cell.center().y;
-            let name = self.name(row.key);
+            let exact = group == Group::Card;
+            let name = if exact {
+                card_names(&[row.key])
+            } else {
+                self.name(row.key)
+            };
             let odds = row.probability.map_or_else(|| "—".into(), frequency);
             let count = if row.count == 1 {
                 "1 card".into()
@@ -238,19 +291,32 @@ impl List {
                 format!("{name}, {count}. {odds} chance.")
             };
             let mut bg = WELL;
-            let exact = self.group == Group::Card;
-            if exact {
-                let response = hit(ui, cell, ("price row", row.key));
-                if response.clicked() {
+            let (id, verb) = if exact {
+                ("price row", "Inspect")
+            } else {
+                ("open group", "Show")
+            };
+            let response = hit(ui, cell, (id, row.key));
+            if response.clicked() {
+                if exact {
                     return Pick::Card(row.key);
                 }
-                if response.hovered() || response.has_focus() {
-                    bg = rgb(40, 54, 76);
-                }
-                response.widget_info(|| {
-                    WidgetInfo::labeled(Role::Button, true, format!("Inspect {name}"))
-                });
+                self.focus = Some(row.key);
+                self.page = 0;
+                let back = if group == Group::Rank {
+                    "All ranks"
+                } else {
+                    "All suits"
+                };
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(back)));
+                ui.ctx().request_discard("Inspect the cards in this group");
+                return Pick::Stay;
             }
+            if response.hovered() || response.has_focus() {
+                bg = rgb(40, 54, 76);
+            }
+            response
+                .widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{verb} {name}")));
             ui.painter().rect_filled(cell, 7, bg);
             if exact {
                 card_badge(ui, rect(x + 13., mid - 12., 41., 24.), row.key);
@@ -258,6 +324,7 @@ impl List {
             } else {
                 heading(ui, pos2(x + 14., mid), &name, 15., TEXT);
                 label(ui, pos2(x + 112., mid), &count, 14., MUTED);
+                label(ui, pos2(x + 190., mid), "›", 22., MINT);
             }
             right(ui, pos2(col(0), mid), &odds, 15., TEXT);
             for k in 0..3 {
@@ -312,12 +379,14 @@ impl List {
             readout(ui, cell, ("compared", i), || text.clone());
         }
         let bottom = r.bottom() - 37.;
-        let hint = if rates {
+        let hint = if self.focus.is_some() {
+            "Each chance is a share of the whole line. Choose a card to see it in the grid."
+        } else if group != Group::Card {
+            "Choose a group to see its cards. Each card counts in proportion to its chance."
+        } else if rates {
             "Line rate is the chance of these bets. Change is in percentage points."
-        } else if self.group == Group::Card {
-            "Choose a card to see it in the grid."
         } else {
-            "Each card counts in proportion to its chance."
+            "Choose a card to see it in the grid."
         };
         label(ui, pos2(x, bottom + 18.), hint, 14., MUTED);
         let page = format!("Page {} of {pages}", self.page + 1);
