@@ -6,7 +6,7 @@ use wsolver::three::physical::sizing::{Comparison, Outcome, Progress, Ranking};
 pub(super) enum Run {
     Working(Job<Comparison>, Arc<Mutex<Progress>>),
     Stopped(String),
-    Ready(Box<Comparison>, Ranking),
+    Ready(Box<Comparison>, Ranking, Option<usize>),
 }
 
 impl Run {
@@ -34,19 +34,36 @@ impl Run {
     pub(super) fn finished(&self) -> bool {
         matches!(self, Self::Ready(..))
     }
-    pub(super) fn show(&mut self, ui: &Ui, r: Rect, step: &Step, limit: usize) -> bool {
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        step: &Step,
+        node: Node<'_>,
+        limit: usize,
+    ) -> bool {
         if let Self::Working(job, _) = self
             && let Some(answer) = job.poll()
         {
             *self = match answer {
                 Ok(c) => match c.rank(0.) {
-                    Ok(r) => Self::Ready(Box::new(c), r),
+                    Ok(r) => Self::Ready(Box::new(c), r, None),
                     Err(e) => Self::Stopped(e.into()),
                 },
                 Err(e) => Self::Stopped(e),
             };
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to sizes")));
             ui.ctx().request_discard("Read the size comparison");
+        }
+        if let Self::Ready(c, _, selected) = self
+            && let Some(i) = *selected
+        {
+            if detail::show(ui, r, step, node, c, i) {
+                *selected = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("adapted", i))));
+                ui.ctx().request_discard("Return to the compared sizes");
+            }
+            return false;
         }
         panel(ui, r);
         let r = r.shrink(20.);
@@ -117,14 +134,20 @@ impl Run {
                 );
                 readout(ui, r, "stopped", || format!("Comparison stopped. {reason}"));
             }
-            Self::Ready(c, rank) => results(ui, r, step, c, rank),
+            Self::Ready(c, rank, selected) => {
+                if let Some(i) = results(ui, r, step, c, rank) {
+                    *selected = Some(i);
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to results")));
+                    ui.ctx().request_discard("Compare every seat");
+                }
+            }
             _ => unreachable!(),
         }
         false
     }
 }
 
-fn delta(v: f64) -> String {
+pub(super) fn delta(v: f64) -> String {
     if v == 0. {
         "0".into()
     } else if v.abs() < 0.01 {
@@ -136,7 +159,7 @@ fn delta(v: f64) -> String {
     }
 }
 
-fn results(ui: &Ui, r: Rect, step: &Step, c: &Comparison, rank: &Ranking) {
+fn results(ui: &Ui, r: Rect, step: &Step, c: &Comparison, rank: &Ranking) -> Option<usize> {
     let (x, y, w) = (r.left(), r.top(), r.width());
     let title = format!("After everyone adapts   ·   Seat {}", c.seat + 1);
     heading(ui, pos2(x, y + 20.), &title, 23., TEXT);
@@ -171,7 +194,7 @@ fn results(ui: &Ui, r: Rect, step: &Step, c: &Comparison, rank: &Ranking) {
         },
     );
     right(ui, pos2(r.right(), y + 69.), &side, 16., TEXT);
-    let note = "Overall change counts every deal from the start. Change here counts only deals reaching this spot in each game.";
+    let note = "Overall change counts every deal. Change here counts only deals that reach this spot. Pick a row to compare all three seats.";
     label(ui, pos2(x, y + 104.), note, 14., MUTED);
     readout(ui, rect(x, y, w - 170., 118.), "size verdict", || {
         format!(
@@ -197,12 +220,26 @@ fn results(ui: &Ui, r: Rect, step: &Step, c: &Comparison, rank: &Ranking) {
         let line = rect(x, y + 162. + j as f32 * height, w, height - 4.);
         let mid = line.center().y;
         let leader = rank.outcome == Outcome::Ahead(i);
-        ui.painter()
-            .rect_filled(line, 8, if leader { rgb(24, 57, 61) } else { WELL });
+        let click = hit(ui, line, ("adapted", i));
+        ui.painter().rect_filled(
+            line,
+            8,
+            if click.hovered() {
+                rgb(36, 49, 66)
+            } else if leader {
+                rgb(24, 57, 61)
+            } else {
+                WELL
+            },
+        );
+        if click.has_focus() {
+            outline(ui, line, 8, TEXT);
+        }
+        heading(ui, pos2(x + 10., mid - 1.), "›", 20., BLUE);
         let amounts = list(&row.sizes);
         deal::fit(
             ui,
-            rect(x + 14., mid - 12., w * 0.267, 24.),
+            rect(x + 29., mid - 12., w * 0.251, 24.),
             &amounts,
             15.,
             if leader { MINT } else { TEXT },
@@ -221,11 +258,20 @@ fn results(ui: &Ui, r: Rect, step: &Step, c: &Comparison, rank: &Ranking) {
         ] {
             right(ui, pos(d, mid), s, 15., TEXT);
         }
-        readout(ui, line, ("adapted", i), || {
-            format!(
-                "Keep {amounts}. Return {result} bb. Change {change} bb. Change here {cond}. Max gain {gain} bb."
-            )
-        });
+        let title = if row.sizes.is_empty() {
+            "Inspect passive moves".into()
+        } else {
+            format!("Inspect {amounts} bb")
+        };
+        let description = format!(
+            "Keep {amounts}. Return {result} bb. Change {change} bb. Change here {cond}. Max gain {gain} bb."
+        );
+        click.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
+        ui.ctx()
+            .accesskit_node_builder(click.id, |n| n.set_description(description.clone()));
+        if click.clicked() {
+            return Some(i);
+        }
     }
     let lead = rank.lead.map_or_else(
         || "No runner-up".into(),
@@ -240,4 +286,5 @@ fn results(ui: &Ui, r: Rect, step: &Step, c: &Comparison, rank: &Ranking) {
     heading(ui, foot.left_top() + vec2(0., 12.), &rule, 15., TEXT);
     paragraph(ui, foot.with_min_y(foot.top() + 29.), help, MUTED);
     readout(ui, foot, "resolution", || format!("{rule}. {help}"));
+    None
 }

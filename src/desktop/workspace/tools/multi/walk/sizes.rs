@@ -1,5 +1,6 @@
 //! Compare keeping fewer bets at the prices of the displayed strategy.
 mod changes;
+mod detail;
 mod retrain;
 use super::*;
 use crate::desktop::deal;
@@ -101,7 +102,7 @@ impl Page {
         if self.comparing
             && let Some(run) = &mut self.run
         {
-            if run.show(ui, r, step, self.study.memory_mib) {
+            if run.show(ui, r, step, node, self.study.memory_mib) {
                 self.comparing = false;
                 if !run.finished() {
                     self.run = None;
