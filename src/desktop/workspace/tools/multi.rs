@@ -78,7 +78,7 @@ impl Default for Workspace {
 }
 
 impl Workspace {
-    pub(super) fn all_in_notice(&self) -> Option<&'static str> {
+    pub(super) fn lesson_notice(&self) -> Option<&'static str> {
         if self.river.is_some() {
             Some("Resume your river lesson where you left it.")
         } else if self.all_in.is_some() {
@@ -92,6 +92,10 @@ impl Workspace {
         } else {
             None
         }
+    }
+
+    pub(super) fn open_river(&mut self) {
+        self.river = Some(Default::default());
     }
 
     pub(super) fn open_all_in(&mut self) {
@@ -113,7 +117,12 @@ impl Workspace {
         if let Some(lesson) = &mut self.river {
             if lesson.show(ui, body, gap) {
                 self.river = None;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("River lesson")));
+                let target = if self.example == Some(3) {
+                    "Solve study"
+                } else {
+                    "River lesson"
+                };
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
                 ui.ctx().request_discard("Return from the river lesson");
             }
             return;
@@ -253,7 +262,7 @@ impl Workspace {
                     None,
                 )
             {
-                self.river = Some(Default::default());
+                self.open_river();
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("More clubs")));
                 ui.ctx().request_discard("Predict the river");
             }
