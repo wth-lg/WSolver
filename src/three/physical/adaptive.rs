@@ -176,11 +176,12 @@ impl Observe for Adaptive {
         id: Option<usize>,
         b: Board,
         r: &[Vec<f64>; 3],
+        initial: Option<&[Vec<f64>; 3]>,
         cancel: &AtomicBool,
     ) -> Result<Totals, String> {
         match self {
-            Self::Deals(d) => d.totals(id, b, r, cancel),
-            Self::Hands(h) => h.totals(id, b, r, cancel),
+            Self::Deals(d) => d.totals(id, b, r, initial, cancel),
+            Self::Hands(h) => h.totals(id, b, r, initial, cancel),
         }
     }
 }
