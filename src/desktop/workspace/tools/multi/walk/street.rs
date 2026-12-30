@@ -1,5 +1,6 @@
 //! Look at the same decision over every compatible next card.
 mod grid;
+mod odds;
 mod values;
 use super::*;
 use wsolver::three::physical::{HandFilter, StreetReport};
@@ -27,6 +28,7 @@ pub(super) struct Report {
     error: Option<String>,
     data: Option<StreetReport>,
     moves: Vec<String>,
+    explanation: Option<odds::Page>,
     show_values: bool,
     seat: usize,
     action: usize,
@@ -67,6 +69,7 @@ impl Report {
             error: None,
             data: None,
             moves,
+            explanation: None,
             show_values: false,
             seat: node.actor().unwrap(),
             action,
@@ -109,7 +112,16 @@ impl Report {
         r: Rect,
         result: &Arc<Solution>,
         budget: usize,
+        history: &[Step],
     ) -> Exit {
+        if let Some(page) = &mut self.explanation {
+            if page.show(ui, r) {
+                self.explanation = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Explain odds")));
+                ui.ctx().request_discard("Return to the same card");
+            }
+            return Exit::Stay;
+        }
         if let Some(draft) = &mut self.edit {
             let cards = result.profile.game().cards();
             if let Some(exit) = draft.show(ui, r, &self.before, cards, self.filter.is_some(), false)
@@ -298,10 +310,45 @@ impl Report {
         } else {
             grid::Metric::Action(self.action, action)
         };
-        label(ui, pos2(x, y + 131.), &note, 15., MUTED);
+        let card_row = data.rows.iter().find(|v| Some(v.card) == self.selected);
+        let rare = card_row.is_some_and(|c| odds::rare(data, c));
+        let note = if rare {
+            let what = if pricing {
+                format!("Seat {} net from the start.", self.seat + 1)
+            } else {
+                format!(
+                    "Seat {}  ·  {action}   {} on average.",
+                    data.seat + 1,
+                    grid::rate(data.rates.as_ref().map(|p| p[self.action]))
+                )
+            };
+            format!("{what} Rare line. Small changes in play can shift these results.")
+        } else {
+            note
+        };
+        if let Some(row) = card_row
+            && button(
+                ui,
+                rect(r.right() - 125., y + 114., 125., 34.),
+                "Explain odds",
+                None,
+            )
+        {
+            self.explanation = Some(odds::Page::new(self, history, data, row));
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to cards")));
+            ui.ctx().request_discard("Explain the odds on this line");
+            return Exit::Stay;
+        }
+        label(
+            ui,
+            pos2(x, y + 131.),
+            &note,
+            15.,
+            if rare { GOLD } else { MUTED },
+        );
         readout(
             ui,
-            rect(x, y + 116., r.width(), 30.),
+            rect(x, y + 116., r.width() - 135., 30.),
             "average action",
             || note.clone(),
         );
@@ -322,7 +369,7 @@ impl Report {
                 let line = format!(
                     "Before any bets   {}     ·     Chance of this line on this card   {}",
                     frequency(row.prior_probability),
-                    crate::desktop::deal::frequency(row.reach)
+                    frequency(row.reach)
                 );
                 (detail, line)
             };
