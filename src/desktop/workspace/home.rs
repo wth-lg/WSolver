@@ -464,7 +464,7 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
     use tools::Tool;
     let left = r.left() + 93.;
     let right = r.right() - 350.;
-    if right - left < 371. {
+    if right - left < 431. {
         return None;
     }
     let choices = [
@@ -483,8 +483,13 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             "Play to river",
             "Play up to three rounds with the same cards. Review each choice.",
         ),
+        (
+            Tool::SavedDrills,
+            "Saved drills",
+            "Continue a saved decision, replay the same questions or draw fresh hands.",
+        ),
     ];
-    let w = ((right - left - 14.) / 3.).min(143.);
+    let w = ((right - left - 21.) / 4.).min(143.);
     for (i, (tool, title, hint)) in choices.into_iter().enumerate() {
         let tile = rect(left + i as f32 * (w + 7.), y - 17., w, 34.);
         let hot = hit(ui, tile, title);
@@ -508,9 +513,9 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             return Some(tool);
         }
     }
-    if right - left > 3. * w + 38. {
+    if right - left > 4. * w + 45. {
         ui.painter()
-            .hline(left + 3. * w + 30. ..=right, y, Stroke::new(1., LINE));
+            .hline(left + 4. * w + 37. ..=right, y, Stroke::new(1., LINE));
     }
     None
 }

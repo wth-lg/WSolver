@@ -304,8 +304,8 @@ pub(super) const TASKS: &[Task] = &[
     task(
         Calculator(Tool::SavedDrills),
         "Saved drills",
-        "Find a postflop decision on this Mac. Preview, copy or rename it.",
-        "practice library manage saved drills collection postflop rename copy delete bookmark",
+        "Continue a postflop drill, replay the same hands or try fresh cards.",
+        "practice library manage saved drills replay again new hands resume collection postflop rename copy delete bookmark",
     ),
     task(
         Calculator(Tool::ThreeBets),
