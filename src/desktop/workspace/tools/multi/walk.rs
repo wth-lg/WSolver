@@ -8,6 +8,7 @@ mod map;
 mod practice;
 mod runouts;
 mod shortcut;
+mod sizes;
 mod street;
 mod table;
 pub(super) use shortcut::Calls;
@@ -68,6 +69,7 @@ pub(super) enum Finish {
 }
 
 pub(super) struct Walk {
+    sizes: Option<Box<sizes::Page>>,
     street: Option<street::Report>,
     report: Option<runouts::Report>,
     edit: Option<lock::Form>,
@@ -220,6 +222,7 @@ impl Walk {
         Self {
             lesson: history.len() > 1,
             street: None,
+            sizes: None,
             report: None,
             edit: None,
             initial_hand,
@@ -283,6 +286,16 @@ impl Walk {
                 }
                 Err(e) => self.error = Some(e),
             }
+        }
+        if let Some(page) = &mut self.sizes {
+            let step = self.history.last().unwrap();
+            let node = self.result.profile.game().tree().node(step.id).unwrap();
+            if page.show(ui, r, gap, step, node) {
+                self.sizes = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Compare sizes")));
+                ui.ctx().request_discard("Return to this seat");
+            }
+            return None;
         }
         if let Some(page) = &mut self.street {
             let step = self.history.last().unwrap();
@@ -535,7 +548,20 @@ impl Walk {
                         ui.ctx()
                             .request_discard("Set rates on the rest of this range");
                     }
-                    decision::show(ui, r, current, node, a)
+                    let sizes = origin == Origin::Study && sizes::available(a);
+                    if sizes
+                        && button(
+                            ui,
+                            rect(r.right() - 274., r.bottom() - 49., 134., 39.),
+                            "Compare sizes",
+                            Some(BLUE),
+                        )
+                        && let Ok(review) = a.sizes()
+                    {
+                        self.sizes = Some(Box::new(sizes::Page::new(ui, review)));
+                        ui.ctx().request_discard("Show local bet alternatives");
+                    }
+                    decision::show(ui, r, current, node, a, sizes)
                 }
             }
             Some(Reading::Deal(cards)) => {
