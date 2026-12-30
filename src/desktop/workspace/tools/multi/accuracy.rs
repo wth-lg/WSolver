@@ -27,10 +27,15 @@ struct Answer {
     weight: f64,
 }
 
-fn solve(goal: f64, stop: &AtomicBool) -> Result<Answer, String> {
+fn setup(goal: f64) -> Study {
     let mut s = example(3);
     s.rounds = 5000;
     s.target_pct = goal;
+    s
+}
+
+fn solve(goal: f64, stop: &AtomicBool) -> Result<Answer, String> {
+    let s = setup(goal);
     let board = parse_board(&s.board).expect("river board");
     let c = s.compare_at(0, &board, "pcfr-plus", stop, |_| {})?;
     let d = &c.trials()[0].analysis;
@@ -78,8 +83,14 @@ fn focus(ui: &Ui, title: &str) {
     ui.ctx().request_discard("Show the next accuracy step");
 }
 
+pub(super) enum View {
+    Stay,
+    Close,
+    Edit(Box<Study>),
+}
+
 impl Lesson {
-    pub(super) fn show(&mut self, ui: &Ui, body: Rect, gap: f32) -> bool {
+    pub(super) fn show(&mut self, ui: &Ui, body: Rect, gap: f32) -> View {
         if !self.ready {
             self.ready = true;
             focus(ui, PICKS[0]);
@@ -128,7 +139,21 @@ impl Lesson {
             if button(ui, r.with_min_y(r.bottom() - 44.), "Stop solves", None) || esc {
                 j.stop();
             }
-            return false;
+            return View::Stay;
+        }
+        let measured = self.tighter.active.map_or_else(
+            || self.answer.is_some(),
+            |i| self.tighter.saved[i].is_some(),
+        );
+        if measured
+            && button(
+                ui,
+                rect(r.right() - 146., r.top(), 146., 37.),
+                "Edit this study",
+                None,
+            )
+        {
+            return View::Edit(Box::new(setup(goal)));
         }
         if self.tighter.active.is_some() {
             if button(
@@ -147,10 +172,10 @@ impl Lesson {
             {
                 self.start(ui, goal);
             }
-            return false;
+            return View::Stay;
         }
         if button(ui, rect(l.right() - 90., l.top(), 90., 38.), "Back", None) || esc {
-            return true;
+            return View::Close;
         }
         let (x, y, w) = (r.left(), r.top(), r.width());
         let bottom = r.with_min_y(r.bottom() - 43.);
@@ -171,7 +196,7 @@ impl Lesson {
                 *self = Self::default();
                 focus(ui, PICKS[0]);
             }
-            return false;
+            return View::Stay;
         }
         let title = "Will they play alike?";
         let question = "You act first with pocket queens. Two methods aim for the same accuracy. How far apart will their chances of betting 3 bb be with this hand?";
@@ -216,7 +241,7 @@ impl Lesson {
         if self.pick.is_some() && button(ui, bottom, "Check my pick", Some(MINT)) {
             self.start(ui, GOAL);
         }
-        false
+        View::Stay
     }
 
     fn start(&mut self, ui: &Ui, goal: f64) {
@@ -312,9 +337,12 @@ impl Answer {
         paragraph(ui, rect(x, y + 48., w, 49.), &note, MUTED);
         let action = "Bet 3 bb with pocket queens";
         heading(ui, pos2(x, y + 115.), action, 18., TEXT);
-        readout(ui, r.with_max_y(y + 134.), "prediction answer", || {
-            format!("{title}. {note} {action}")
-        });
+        readout(
+            ui,
+            r.with_min_y(y + 44.).with_max_y(y + 134.),
+            "prediction answer",
+            || format!("{title}. {note} {action}"),
+        );
         let step = ((r.height() - 339.) / 2.).min(115.);
         for (i, v) in self.runs.iter().enumerate() {
             let color = [MINT, BLUE][i];

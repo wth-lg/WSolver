@@ -61,9 +61,12 @@ impl Page {
         heading(ui, pos2(x + 10., y + 119.), bet, 15., TEXT);
         right(ui, pos2(left, y + 119.), "0.5% goal", 15., MUTED);
         right(ui, pos2(end, y + 119.), format!("{p}% goal"), 15., MINT);
-        readout(ui, r.with_max_y(y + 38.), "tighter goal", || {
-            format!("{title}. {bet}. First goal {GOAL}%. Selected goal {p}%.")
-        });
+        readout(
+            ui,
+            r.with_max_x(r.right() - 151.).with_max_y(y + 38.),
+            "tighter goal",
+            || format!("{title}. {bet}. First goal {GOAL}%. Selected goal {p}%."),
+        );
         let h = ((r.height() - 319.) / 5.).min(65.);
         for (i, name) in [
             original.runs[0].name,
