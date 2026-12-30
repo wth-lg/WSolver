@@ -3,6 +3,9 @@
 You have K♣ Q♦ on Q♠ 8♥ 3♣. The button called your raise. You have
 90 big blinds (bb) left and the pot is 23 bb. You act first.
 
+Want to bet on later streets? [Play the full hand](streets.md) with
+**Command-K → Play to river**. This page covers the shorter flop lesson.
+
 ## Try it before reading on
 
 1. Press **Command-K**, type `play flop` and press Return. You can also
@@ -96,7 +99,7 @@ rules. They cannot tell you that a strategy is optimal.
 
 The six-seat preflop study assumes a checkdown after the final call.
 This exercise freezes those earlier ranges and starts a separate flop
-study. Folded players still remove cards. The Mac lesson permits checks,
+study. Folded players still remove cards. The short lesson permits checks,
 one bet, calls and folds. No raises, turn or river bets, rake or tournament
 payouts enter this exercise. Repricing the flop leaves the preflop
 recommendation unchanged. These sampled games have no certificate of
