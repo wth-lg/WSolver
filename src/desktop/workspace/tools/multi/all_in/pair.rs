@@ -56,6 +56,8 @@ impl Report {
 #[derive(Default)]
 pub(in super::super) struct Pair {
     pub(super) reports: [Option<Report>; 2],
+    pub(super) picker: Option<picker::Picker>,
+    pub(super) chosen: Option<[Card; 2]>,
     viewing: usize,
     job: Option<Job<Report>>,
     error: Option<String>,
@@ -176,7 +178,7 @@ impl Pair {
     }
 
     pub(super) fn controls(&mut self, ui: &Ui, r: Rect, hero: [Card; 2]) {
-        let mut foot = r.with_max_x(r.right() - 195.);
+        let foot = r.with_max_x(r.right() - 195.);
         let b = r.with_min_x(r.right() - 180.).with_max_y(r.top() + 42.);
         let mut text = "These are two separate studies. All three seats start with every available hand. After this betting round, the remaining cards run out with no more bets.".to_owned();
         if let Some(j) = &self.job {
@@ -195,13 +197,25 @@ impl Pair {
                 ui.ctx().request_discard("Stop comparison");
             }
         } else if let [Some(f), Some(t)] = &self.reports {
-            foot = r;
+            if button(ui, b, "Change hand", Some(GOLD)) {
+                self.picker = Some(Default::default());
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Keep current")));
+                ui.ctx()
+                    .request_discard("Pick any hand that fits both boards");
+            }
             if let (Some((a, _)), Some((b, _))) = (f.answer(hero), t.answer(hero)) {
                 let delta = (b[1] - a[1]) * 100.;
-                let change = if delta < 0. { "less" } else { "more" };
+                let change = if delta.abs() < 0.001 {
+                    "The two shove rates are within 0.001 percentage points of each other.".into()
+                } else {
+                    let direction = if delta < 0. { "less" } else { "more" };
+                    format!(
+                        "This hand shoves {:.3} percentage points {direction} often on the turn.",
+                        delta.abs()
+                    )
+                };
                 text = format!(
-                    "This hand shoves {:.3} percentage points {change} often on the turn. Amounts show the average net result of each move. Each board starts with all hands and no later betting.",
-                    delta.abs()
+                    "{change} Amounts show the average net result of each move. Each board starts with all hands and no later betting."
                 );
             }
         } else {
