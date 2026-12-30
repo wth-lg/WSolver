@@ -1,4 +1,5 @@
 mod pair;
+mod picker;
 use super::*;
 use chop_solver::cards::{Card, parse_card};
 pub(super) use pair::Pair;
@@ -31,12 +32,35 @@ fn deal(ui: &Ui, area: Rect, cards: &[Card], height: f32) {
     }
 }
 
+fn escape(ui: &Ui) -> bool {
+    ui.memory(|m| m.allows_interaction(ui.layer_id()))
+        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+}
+
 pub(super) fn show(ui: &Ui, body: Rect, gap: f32, pair: &mut Pair) -> Option<Exit> {
     pair.poll(ui);
     let back = rect(body.right() - 145., body.top() + 18., 145., 36.);
-    let hero = ["Kh", "Jd"].map(|v| parse_card(v).unwrap());
+    let cards = parse_board("3h Qc 9d Tc").unwrap();
+    if let Some(p) = &mut pair.picker {
+        if let Some(choice) = p.show(ui, body, gap, &cards) {
+            if let picker::Choice::Use(hand) = choice {
+                pair.chosen = Some(hand);
+            }
+            pair.picker = None;
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Change hand")));
+            ui.ctx().request_discard("Compare selected hand");
+        }
+        return None;
+    }
+    let initial = ["Kh", "Jd"].map(|v| parse_card(v).unwrap());
+    let hero = pair.chosen.unwrap_or(initial);
     deal(ui, rect(body.left(), body.top(), 104., 74.), &hero, 62.);
-    let title = "Would you shove more often with a straight?";
+    let example = initial.iter().all(|c| hero.contains(c));
+    let title = if example {
+        "Would you shove more often with a straight?"
+    } else {
+        "How does the ten change your play?"
+    };
     let note =
         "Seat 1 can check or bet the full 17 bb into 11 bb. The other stacks are 9 bb and 23 bb.";
     let x = body.left() + 119.;
@@ -45,14 +69,10 @@ pub(super) fn show(ui: &Ui, body: Rect, gap: f32, pair: &mut Pair) -> Option<Exi
     readout(ui, body.with_max_y(body.top() + 74.), "question", || {
         format!("You hold {}. {title} {note}", card_names(&hero))
     });
-    if button(ui, back, "Back to setup", None)
-        || (ui.memory(|m| m.allows_interaction(ui.layer_id()))
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)))
-    {
+    if button(ui, back, "Back to setup", None) || escape(ui) {
         return Some(Exit::Back);
     }
 
-    let cards = parse_board("3h Qc 9d Tc").unwrap();
     let w = (body.width() - gap) * 0.5;
     let h = body.height() - 169.;
     for i in 0..2 {
@@ -81,7 +101,15 @@ pub(super) fn show(ui: &Ui, body: Rect, gap: f32, pair: &mut Pair) -> Option<Exi
             )
         };
         let board = &cards[..3 + i];
-        heading(ui, r.left_top() + vec2(0., 13.), street, 21., TEXT);
+        let made = wsolver::equity::features::describe(board, hero)
+            .expect("legal shared hand")
+            .label();
+        let title = if example {
+            street.to_owned()
+        } else {
+            format!("{street}  ·  {made}")
+        };
+        heading(ui, r.left_top() + vec2(0., 13.), &title, 19., TEXT);
         let status = pair.status(i, count);
         right(ui, r.right_top() + vec2(0., 13.), &status, 14., accent);
         let felt = r.with_min_y(r.top() + 42.).with_max_y(r.bottom() - 130.);
@@ -96,11 +124,13 @@ pub(super) fn show(ui: &Ui, body: Rect, gap: f32, pair: &mut Pair) -> Option<Exi
             label(ui, pos2(r.left(), r.bottom() - 72.), detail, 14., MUTED);
             r.with_max_y(r.bottom() - 50.)
         };
+        let strength = if example {
+            format!("{description}. {detail}")
+        } else {
+            format!("{made}.")
+        };
         readout(ui, details, ("street", i), || {
-            format!(
-                "{street}. {}. {description}. {detail} {status}.",
-                card_names(board)
-            )
+            format!("{street}. {}. {strength} {status}.", card_names(board))
         });
         if !pair.running() {
             let mut setup = r.with_min_y(r.bottom() - 42.);
