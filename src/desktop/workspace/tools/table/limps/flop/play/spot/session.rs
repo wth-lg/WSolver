@@ -12,9 +12,17 @@ pub(super) struct Set {
     replay: bool,
     rounds: Vec<u32>,
     schedule: Vec<u32>,
+    saved: Vec<Assessment>,
 }
 impl Set {
     pub(super) fn resumed(ex: &Exercise, answers: &[Assessment], repeat: bool) -> Self {
+        if repeat {
+            return Self {
+                schedule: ex.questions.iter().map(|q| q.round).collect(),
+                saved: answers.to_vec(),
+                ..Self::default()
+            };
+        }
         let current = answers.len().min(SIZE - 1);
         Self {
             current,
@@ -32,11 +40,7 @@ impl Set {
                 .collect(),
             selected: (answers.len() == SIZE).then_some(current),
             replay: false,
-            schedule: if repeat {
-                ex.questions.iter().map(|q| q.round).collect()
-            } else {
-                Vec::new()
-            },
+            ..Self::default()
         }
     }
 
@@ -81,6 +85,7 @@ impl Set {
             self.first.clear();
             self.rounds.clear();
             self.schedule.clear();
+            self.saved.clear();
         }
         self.schedule
             .get(self.current)
@@ -119,6 +124,38 @@ impl Set {
     pub(super) fn miss(&mut self, i: usize) -> u32 {
         self.selected = Some(i);
         self.rounds[i]
+    }
+
+    fn comparison(&self) -> String {
+        if self.saved.is_empty() {
+            return "Retries leave your first answer in place. A new set clears this list.".into();
+        }
+        let mut n = 0;
+        let mut before = 0.;
+        let mut now = 0.;
+        for (i, (prior, (_, current))) in self.saved.iter().zip(&self.first).enumerate() {
+            if self.schedule.get(i) == self.rounds.get(i)
+                && let (Some(a), Some(b)) = (prior.loss_ticks(), current.loss_ticks())
+            {
+                before += a;
+                now += b;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return "No matching graded choices yet. Both attempts need a grade.".into();
+        }
+        let units = 2. * f64::from(n);
+        let which = if n == 1 {
+            "1 matched choice".into()
+        } else {
+            format!("{n} matched choices")
+        };
+        format!(
+            "Cost per choice   ·   {which}\nSaved {:.2} bb   ·   Replay {:.2} bb",
+            before / units,
+            now / units
+        )
     }
 
     pub(super) fn results(
@@ -223,7 +260,7 @@ impl Set {
         };
         heading(ui, pt(0., 13.), &score, 17., TEXT);
         label(ui, pt(0., 43.), &avg, 15., MUTED);
-        let note = "Retries leave your first answer in place. A new set clears this list.";
+        let note = self.comparison();
         readout(ui, b.with_max_y(pt(0., 63.).y), "set summary", || {
             format!("{score}. {avg}. {note}")
         });
