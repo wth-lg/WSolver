@@ -1,3 +1,4 @@
+mod changes;
 mod pair;
 mod picker;
 use super::*;
@@ -41,6 +42,31 @@ pub(super) fn show(ui: &Ui, body: Rect, gap: f32, pair: &mut Pair) -> Option<Exi
     pair.poll(ui);
     let back = rect(body.right() - 145., body.top() + 18., 145., 36.);
     let cards = parse_board("3h Qc 9d Tc").unwrap();
+    if pair.picker.is_none()
+        && let Some(list) = &mut pair.changes
+    {
+        if list.visible {
+            if let Some(pick) = list.show(ui, body, &cards) {
+                if let picker::Choice::Use(hand) = pick {
+                    pair.chosen = Some(hand);
+                }
+                list.visible = false;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("See changes")));
+                ui.ctx().request_discard("Return from shove changes");
+            }
+            return None;
+        }
+        if button(
+            ui,
+            back.translate(vec2(-155., 0.)),
+            "See changes",
+            Some(BLUE),
+        ) {
+            list.visible = true;
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to hand")));
+            ui.ctx().request_discard("Browse shove changes");
+        }
+    }
     if let Some(p) = &mut pair.picker {
         if let Some(choice) = p.show(ui, body, gap, &cards) {
             if let picker::Choice::Use(hand) = choice {

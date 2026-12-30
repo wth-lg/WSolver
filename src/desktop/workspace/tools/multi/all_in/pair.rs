@@ -56,6 +56,7 @@ impl Report {
 #[derive(Default)]
 pub(in super::super) struct Pair {
     pub(super) reports: [Option<Report>; 2],
+    pub(super) changes: Option<changes::List>,
     pub(super) picker: Option<picker::Picker>,
     pub(super) chosen: Option<[Card; 2]>,
     viewing: usize,
@@ -147,7 +148,16 @@ impl Pair {
                     self.reports[1] = Some(report);
                     self.start(ui);
                 }
-                Ok(report) => self.reports[0] = Some(report),
+                Ok(report) => {
+                    self.reports[0] = Some(report);
+                    if let [Some(f), Some(t)] = &self.reports
+                        && let (Reading::Act(a), Reading::Act(b)) =
+                            (f.first.as_ref(), t.first.as_ref())
+                    {
+                        self.changes =
+                            Some(changes::List::new(&a.decision.hands, &b.decision.hands));
+                    }
+                }
                 Err(e) => self.error = Some(e),
             }
         }
@@ -205,7 +215,7 @@ impl Pair {
             }
             if let (Some((a, _)), Some((b, _))) = (f.answer(hero), t.answer(hero)) {
                 let delta = (b[1] - a[1]) * 100.;
-                let change = if delta.abs() < 0.001 {
+                let change = if delta.abs() <= 0.001 {
                     "The two shove rates are within 0.001 percentage points of each other.".into()
                 } else {
                     let direction = if delta < 0. { "less" } else { "more" };
