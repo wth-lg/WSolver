@@ -12,12 +12,18 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.68.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.67 or earlier,
+This guide covers **0.69.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.68 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
+
+**Call or raise with pocket eights?** Open **Review → Practice decision**
+on the sample river. Choose **Call 9 bb → Reveal recorded action →
+Grade & compare → Check at 0.001%**. See why a
+[closer look changes the top move](docs/session-speed.md#check-a-close-choice).
+For a longer queue, try [grading up to four decisions at once](docs/session-speed.md).
 
 **Which river decisions cost the most?** In **Review**, choose **Session →
 Load sample queue → Grade session**. Choose **Close → Board report → By
@@ -427,7 +433,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.68.0, build 72).
+The script builds and verifies `target/WSolver.app` (0.69.0, build 73).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

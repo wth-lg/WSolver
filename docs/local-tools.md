@@ -2694,8 +2694,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.67 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.68 elsewhere and use the original app to
+resume 0.68 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.69 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
