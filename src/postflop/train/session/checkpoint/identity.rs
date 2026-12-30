@@ -26,8 +26,7 @@ fn samples(h: &mut SipHasher13, values: &[f32]) {
 
 // These fields can be replaced by weight normalization and line expansion.
 pub(in super::super) fn source(spot: &Spot, method: Method) -> Option<u64> {
-    if !matches!(method, Method::Standard(Schedule::Stock))
-        || !spot.locks.is_empty()
+    if !spot.locks.is_empty()
         || spot.root_values
         || !spot.after.is_empty()
         || spot.oop_range.len() + spot.ip_range.len() > crate::MAX_INPUT_BYTES
@@ -43,6 +42,11 @@ pub(in super::super) fn source(spot: &Spot, method: Method) -> Option<u64> {
             left.checked_sub(s.len() + 1)
         })?;
     let mut h = SipHasher13::new();
+    // Keep the original Stock identity. For every other method bind
+    // the tagged update rule even when its layout is identical.
+    if method != Method::Standard(Schedule::Stock) {
+        h.write(&Session::checkpoint_version(method).to_le_bytes());
+    }
     bytes(&mut h, spot.oop_range.as_bytes());
     bytes(&mut h, spot.ip_range.as_bytes());
     indices(&mut h, &[spot.lines.len()]);
