@@ -1,7 +1,7 @@
 use super::*;
 use crate::desktop::model::class;
 
-fn color(a: Action) -> Color32 {
+pub(super) fn color(a: Action) -> Color32 {
     match a {
         Action::Fold => rgb(129, 157, 198),
         Action::Call | Action::Check => MINT,
@@ -28,7 +28,7 @@ pub(super) fn hand(i: usize) -> [u8; 2] {
     ]
 }
 
-fn grid(ui: &Ui, r: Rect, c: &Chart, selected: &mut usize, focus: bool) {
+pub(super) fn grid(ui: &Ui, r: Rect, c: &Chart, selected: &mut usize, focus: bool) {
     let size = (r.size() + vec2(2., 2.)) / 13.;
     let tile = |i: usize| {
         Rect::from_min_size(
