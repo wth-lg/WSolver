@@ -104,7 +104,7 @@ impl Game {
         ) {
             return Page::Play;
         }
-        if let Screen::Ready(report) = &self.review {
+        if let Screen::Ready(report) = &mut self.review {
             if report.show(ui, row, left, side) {
                 self.review = Screen::First;
                 ui.ctx().request_discard("Return to the deal");
@@ -245,7 +245,7 @@ impl Game {
                 Some(MINT),
             ) {
                 self.next = Screen::First;
-                self.review = review::open(h, Arc::clone(study));
+                self.review = review::open(h, board);
                 ui.ctx().request_discard("Review my decisions");
             }
         } else {
