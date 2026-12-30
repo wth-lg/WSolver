@@ -6,6 +6,7 @@ mod map;
 mod practice;
 mod runouts;
 mod shortcut;
+mod street;
 mod table;
 pub(super) use shortcut::Calls;
 
@@ -58,6 +59,7 @@ pub(super) enum Finish {
 }
 
 pub(super) struct Walk {
+    street: Option<street::Report>,
     report: Option<runouts::Report>,
     edit: Option<lock::Form>,
     lesson: bool,
@@ -166,6 +168,7 @@ impl Walk {
         }
         Self {
             lesson: history.len() > 1,
+            street: None,
             report: None,
             edit: None,
             initial_hand,
@@ -229,6 +232,23 @@ impl Walk {
                 }
                 Err(e) => self.error = Some(e),
             }
+        }
+        if let Some(page) = &mut self.street {
+            let step = self.history.last().unwrap();
+            match page.show(ui, r, step) {
+                street::Exit::Stay => {}
+                street::Exit::Close => {
+                    self.street = None;
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(street::name(step))));
+                    ui.ctx().request_discard("Return to the card picker");
+                }
+                street::Exit::Deal(c) => {
+                    self.street = None;
+                    self.history.push(deck::deal(step, c));
+                    self.refresh(ui);
+                }
+            }
+            return None;
         }
         if let Some(report) = &mut self.report {
             let step = self.history.last().unwrap();
@@ -424,7 +444,27 @@ impl Walk {
                     decision::show(ui, r, current, node, a)
                 }
             }
-            Some(Reading::Deal(cards)) => deck::show(ui, r, current, cards, &mut self.card),
+            Some(Reading::Deal(cards)) => {
+                if !cards.next.is_empty()
+                    && node.actor().is_some()
+                    && button(
+                        ui,
+                        rect(r.right() - 158., r.top(), 158., 37.),
+                        street::name(current),
+                        Some(MINT),
+                    )
+                {
+                    self.street = Some(street::Report::new(
+                        ui,
+                        &self.result,
+                        current,
+                        self.budget,
+                        parse_card(self.card.trim()).ok(),
+                    ));
+                    ui.ctx().request_discard("Compare actions by next card");
+                }
+                deck::show(ui, r, current, cards, &mut self.card)
+            }
             Some(Reading::End(out)) => {
                 table::outcome(ui, r, game, node, out);
                 if node.live_mask().count_ones() > 1
