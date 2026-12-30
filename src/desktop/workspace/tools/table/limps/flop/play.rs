@@ -1,5 +1,6 @@
 //! Play from the first seat. Reveal the selected strategy only after the hand.
 mod deal;
+mod showdown;
 mod table;
 use deal::Next;
 mod review;
@@ -13,6 +14,7 @@ use wsolver::table::{Action, sampled::six::flop::Practice};
 
 pub(super) struct Game {
     hand: Practice,
+    result: Option<usize>,
     round: u32,
     next: Screen<Next>,
     review: Screen<review::Report>,
@@ -51,6 +53,7 @@ impl Game {
         Self {
             hand,
             round,
+            result: None,
             next: Screen::First,
             error: None,
             review: Screen::First,
@@ -106,6 +109,28 @@ impl Game {
                 self.review = Screen::First;
                 ui.ctx().request_discard("Return to the deal");
             }
+            return Page::Play;
+        }
+        if let Some(selected) = &mut self.result {
+            if showdown::show(ui, row, left, side, &self.hand, selected) {
+                self.result = None;
+                ui.ctx().request_discard("Return to the hand");
+            }
+            return Page::Play;
+        }
+        if let Some(pay) = self.hand.payments()
+            && button(
+                ui,
+                rect(row.right() - 309., row.top(), 161., row.height()),
+                "Why this result?",
+                Some(BLUE),
+            )
+        {
+            self.result = pay
+                .iter()
+                .zip(self.hand.node().committed())
+                .position(|(&value, &paid)| value + i64::from(paid) > 0);
+            ui.ctx().request_discard("Explain the payout");
             return Page::Play;
         }
         let round = format!("Flop practice   ·   Deal {}", self.round);
