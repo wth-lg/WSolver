@@ -1,29 +1,25 @@
-//! A fresh reference and each same-count alternative, one game at a time.
+//! A fresh reference and each same-count alternative within one resource budget.
 use super::*;
 use std::sync::Mutex;
-use wsolver::three::physical::sizing::{Comparison, Outcome, Progress, Ranking};
+use wsolver::three::physical::sizing::{Activity, Batch, Outcome, Ranking};
 
 pub(super) enum Run {
-    Working(Job<Comparison>, Arc<Mutex<Progress>>),
+    Working(Job<Batch>, Arc<Mutex<Option<Activity>>>),
     Stopped(String),
-    Ready(Box<Comparison>, Ranking, Option<usize>),
+    Ready(Box<Batch>, Ranking, Option<usize>),
 }
 
 impl Run {
-    pub(super) fn new(ui: &Ui, s: &Study, menu: &Menu, count: usize, total: usize) -> Self {
+    pub(super) fn new(ui: &Ui, s: &Study, menu: &Menu, count: usize) -> Self {
         if s.memory_mib == 0 {
             return Self::Stopped("The open result leaves less than 1 full MiB for a second solver. Raise Memory in Solver or choose a smaller study.".into());
         }
         let (s, menu, ctx) = (s.clone(), menu.clone(), ui.ctx().clone());
-        let progress = Arc::new(Mutex::new(Progress {
-            index: 0,
-            total,
-            measurement: None,
-        }));
+        let progress = Arc::new(Mutex::new(None));
         let view = progress.clone();
         match Job::start(ctx.clone(), move |cancel, _| {
-            menu.compare(&s, count, cancel, |p| {
-                *view.lock().unwrap() = p;
+            menu.compare_batch(&s, count, cancel, |p| {
+                *view.lock().unwrap() = Some(p);
                 ctx.request_repaint();
             })
         }) {
@@ -47,10 +43,11 @@ impl Run {
             && let Some(answer) = job.poll()
         {
             *self = match answer {
-                Ok(c) => match c.rank(0.) {
+                Ok(c) => match c.comparison.rank(0.) {
                     Ok(r) => Self::Ready(Box::new(c), r, None),
                     Err(e) => Self::Stopped(e.into()),
                 },
+                Err(_) if job.stopping() => Self::Stopped("Your setup is still here. Choose Back to sizes to try again or change the number of sizes.".into()),
                 Err(e) => Self::Stopped(e),
             };
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to sizes")));
@@ -59,7 +56,7 @@ impl Run {
         if let Self::Ready(c, _, selected) = self
             && let Some(i) = *selected
         {
-            match detail::show(ui, r, step, node, c, i, menu) {
+            match detail::show(ui, r, step, node, &c.comparison, i, menu) {
                 Exit::Back => {
                     *selected = None;
                     ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("adapted", i))));
@@ -90,28 +87,48 @@ impl Run {
                 job.stop();
                 ui.ctx().request_discard("Stop after current work");
             }
-            let p = *status.lock().unwrap();
-            let count = format!("Solving game {} of {}", p.index + 1, p.total);
+            let (count, portion, status) = match *status.lock().unwrap() {
+                None => (
+                    "Preparing comparison".to_owned(),
+                    0.,
+                    "Checking which games fit in memory…".to_owned(),
+                ),
+                Some(Activity::Serial(p)) => {
+                    let detail = p.measurement.map_or_else(
+                        || "Preparing game…".to_owned(),
+                        |m| {
+                            format!(
+                                "Round {}   ·   Largest gain {:.4}% of pot",
+                                m.round, m.worst_pct
+                            )
+                        },
+                    );
+                    (
+                        format!("Solving game {} of {}", p.index + 1, p.total),
+                        p.index as f32 / p.total as f32,
+                        detail,
+                    )
+                }
+                Some(Activity::Parallel {
+                    completed,
+                    total,
+                    limit: games,
+                }) => (
+                    format!("{completed} of {total} games complete"),
+                    completed as f32 / total as f32,
+                    format!("Solving up to {games} games together"),
+                ),
+            };
             heading(ui, pos2(x, y + 19.), &count, 23., TEXT);
             let strip = rect(x, y + 63., r.width(), 7.);
             ui.painter().rect_filled(strip, 4, WELL);
-            ui.painter().rect_filled(
-                strip.with_max_x(x + r.width() * p.index as f32 / p.total as f32),
-                4,
-                MINT,
-            );
-            let status = p.measurement.map_or_else(
-                || "Preparing game…".into(),
-                |m| {
-                    format!(
-                        "Round {}   ·   Largest gain {:.4}% of pot",
-                        m.round, m.worst_pct
-                    )
-                },
-            );
+            if portion > 0. {
+                ui.painter()
+                    .rect_filled(strip.with_max_x(x + r.width() * portion), 4, MINT);
+            }
             label(ui, pos2(x, y + 104.), &status, 16., MINT);
             let note = format!(
-                "First we solve the original game, then each option in your list. All three players can adapt from the start. Each solve has up to {limit} MiB alongside your open study."
+                "Each game starts fresh so all three players can adjust. The comparison shares up to {limit} MiB alongside your open study. Each game has its own accuracy check."
             );
             paragraph(
                 ui,
@@ -163,13 +180,32 @@ pub(super) fn delta(v: f64) -> String {
     }
 }
 
-fn results(ui: &Ui, r: Rect, step: &Step, c: &Comparison, rank: &Ranking) -> Option<usize> {
+fn results(ui: &Ui, r: Rect, step: &Step, batch: &Batch, rank: &Ranking) -> Option<usize> {
+    let c = &batch.comparison;
     let (x, y, w) = (r.left(), r.top(), r.width());
     let title = format!("After everyone adapts   ·   Seat {}", c.seat + 1);
     heading(ui, pos2(x, y + 20.), &title, 23., TEXT);
     for (i, &card_id) in step.board.iter().enumerate() {
         card(ui, rect(x + 402. + i as f32 * 36., y, 30., 42.), card_id);
     }
+    let how = if batch.limit == 1 {
+        "One game at a time".into()
+    } else {
+        format!("Up to {} games at once", batch.limit)
+    };
+    let storage = format!("{:.1} MiB estimated", batch.peak_bytes as f64 / 1048576.);
+    let info = rect(r.right() - 373., y, 191., 42.);
+    right(ui, info.right_top() + vec2(0., 10.), &how, 14., BLUE);
+    right(
+        ui,
+        info.right_bottom() - vec2(0., 10.),
+        &storage,
+        14.,
+        MUTED,
+    );
+    readout(ui, info, "comparison resources", || {
+        format!("{how}. {storage} for solving these games.")
+    });
     let msg = match rank.outcome {
         Outcome::OffTarget => "Accuracy target missed. Treat this order as provisional.".into(),
         Outcome::Unplayed => {
