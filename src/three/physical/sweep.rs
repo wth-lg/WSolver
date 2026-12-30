@@ -2,6 +2,7 @@ use crate::three::physical::{Scan, Storage};
 mod forced;
 mod parallel;
 pub(super) mod prices;
+pub(super) mod query;
 mod restricted;
 mod river;
 
@@ -22,7 +23,7 @@ impl<T: Storage> Profile<T> {
     /// player can react to their own hand and the public history alone.
     /// There is no equilibrium guarantee in a three-player game.
     pub fn evaluate(&self, memory_mib: usize, cancel: &AtomicBool) -> Result<[Values; 3], String> {
-        self.responses(memory_mib, cancel, true)
+        self.evaluate_with_workers(1, memory_mib, cancel)
     }
 
     /// Independently free each responding seat. The other two keep their
@@ -33,30 +34,49 @@ impl<T: Storage> Profile<T> {
         memory_mib: usize,
         cancel: &AtomicBool,
     ) -> Result<[Values; 3], String> {
-        self.responses(memory_mib, cancel, false)
+        self.evaluate_unlocked_with_workers(1, memory_mib, cancel)
+    }
+
+    /// As [Self::evaluate], using at most the requested number of workers.
+    /// See [Self::evaluation_cost] for the pool that fits.
+    pub fn evaluate_with_workers(
+        &self,
+        workers: usize,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<[Values; 3], String> {
+        self.responses(workers, memory_mib, cancel, true)
+    }
+
+    /// As [Self::evaluate_unlocked], retaining the same summation order.
+    pub fn evaluate_unlocked_with_workers(
+        &self,
+        workers: usize,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<[Values; 3], String> {
+        self.responses(workers, memory_mib, cancel, false)
     }
 
     fn responses(
         &self,
+        workers: usize,
         memory_mib: usize,
         cancel: &AtomicBool,
         respect: bool,
     ) -> Result<[Values; 3], String> {
         check(cancel)?;
-        self.game.table.work(self.game.stats()).check()?;
-        if !(1..=4096).contains(&memory_mib) || self.evaluation_bytes() > memory_mib << 20 {
-            return Err(format!(
-                "evaluation needs {} MiB. Use 1–4096 MiB or a smaller tree.",
-                self.evaluation_bytes().div_ceil(1 << 20)
-            ));
-        }
-        let sweep = Sweep::new(&self.game, cancel);
+        let cost = self.evaluation_cost(workers, memory_mib)?;
+        check(cancel)?;
+        let sweep = Sweep::with_workers(&self.game, cancel, cost.workers)?;
         let mut work = sweep.workspace();
-        if respect {
-            sweep.run(self.policy(), &mut work)?;
-        } else {
-            sweep.plain(self.policy(), &mut work)?;
-        }
+        sweep.install(|| {
+            if respect {
+                sweep.run(self.policy(), &mut work)
+            } else {
+                sweep.plain(self.policy(), &mut work)
+            }
+        })?;
         Ok(sweep.values(&work))
     }
 }
