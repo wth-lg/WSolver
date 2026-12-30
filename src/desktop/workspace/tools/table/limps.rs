@@ -1,0 +1,361 @@
+//! Follow the real legal actions around a cash table with up to five limps.
+mod seats;
+use super::Screen;
+use crate::desktop::{model::class, paint::*};
+use eframe::egui::*;
+use std::sync::{LazyLock, atomic::AtomicBool};
+use wsolver::table::{
+    Action, Game, Menu, Node, Tree,
+    sampled::six::{EXAMPLE, Opening, Profile},
+};
+
+const SHORT: [&str; 6] = ["UTG", "HJ", "CO", "BTN", "SB", "BB"];
+const FULL: [&str; 6] = [
+    "Under the gun",
+    "Hijack",
+    "Cutoff",
+    "Button",
+    "Small blind",
+    "Big blind",
+];
+const HANDS: [usize; 5] = [0, 1, 27, 99, 163];
+type Line = Vec<(usize, Action)>;
+
+fn bb(n: u32) -> String {
+    format!("{}", n as f64 / 2.)
+}
+fn game() -> Game {
+    Game {
+        stacks: vec![200; 6],
+        button: 3,
+        small_blind: 1,
+        big_blind: 2,
+        ante: 0,
+        allow_limps: true,
+        raises: vec![Menu {
+            to: vec![5],
+            all_in: false,
+        }],
+    }
+}
+fn preset(i: usize) -> Line {
+    let mut line: Line = (0..[0, 2, 5, 5][i]).map(|s| (s, Action::Call)).collect();
+    if i == 3 {
+        line.push((5, Action::RaiseTo(5)));
+    }
+    line
+}
+fn train(stop: &AtomicBool) -> Result<Lesson, String> {
+    let profile = Opening::new(&game())?
+        .train(EXAMPLE, stop)?
+        .ok_or("Training stopped.")?;
+    Ok(Lesson {
+        line: preset(2),
+        hand: 27,
+        profile,
+    })
+}
+
+pub(super) struct Lesson {
+    line: Line,
+    hand: usize,
+    profile: Profile,
+}
+
+fn intro(ui: &Ui, r: Rect, error: Option<&str>) -> bool {
+    panel(ui, r);
+    let b = r.shrink(23.);
+    let at = |y| b.min + vec2(0., y);
+    heading(ui, at(10.), "BIG BLIND", 13., MINT);
+    heading(ui, at(50.), "Five calls. Your turn.", 26., TEXT);
+    paragraph(
+        ui,
+        b.with_min_y(at(80.).y),
+        "You have already posted 1 bb. Everyone matched it. What happens if you check or raise?",
+        TEXT,
+    );
+    for (i, (title, tip)) in [
+        ("Check for free", "See a flop with six players."),
+        (
+            "Raise to 2.5 bb",
+            "Add 1.5 bb. The first caller gets another turn.",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tile = Rect::from_min_size(at(142. + 82. * i as f32), vec2(b.width(), 72.));
+        ui.painter().rect_filled(tile, 10, WELL);
+        heading(
+            ui,
+            tile.left_top() + vec2(14., 22.),
+            title,
+            16.,
+            [MINT, GOLD][i],
+        );
+        label(ui, tile.left_top() + vec2(14., 49.), tip, 14., MUTED);
+    }
+    let note = error.unwrap_or(
+        "Train all six seats on 491,520 local deals. One raise size, no rake and no postflop bets.",
+    );
+    paragraph(
+        ui,
+        b.with_min_y(b.bottom() - 112.),
+        note,
+        if error.is_some() { CORAL } else { MUTED },
+    );
+    readout(ui, b.with_max_y(b.bottom() - 57.), "introduction", || {
+        format!("Five calls. Your turn. Check for free, or add 1.5 bb to raise to 2.5 bb. {note}")
+    });
+    button(
+        ui,
+        b.with_min_y(b.bottom() - 46.),
+        if error.is_some() {
+            "Retry training"
+        } else {
+            "Train six seats"
+        },
+        Some(MINT),
+    )
+}
+
+pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, screen: &mut Screen<Lesson>) {
+    let row = body.with_max_y(body.top() + 36.);
+    let area = body.with_min_y(row.bottom() + gap);
+    if screen.running(
+        ui,
+        row,
+        area,
+        "Training six seats…",
+        "Dealing 491,520 hands on this Mac",
+    ) {
+        return;
+    }
+    let left = area.with_max_x(area.left() + area.width() * 0.524);
+    let right = area.with_min_x(left.right() + gap);
+    heading(ui, row.left_center(), "Limp pots", 20., TEXT);
+    if let Screen::Ready(study) = screen {
+        study.show(ui, row, left, right);
+        return;
+    }
+    static TABLE: LazyLock<Tree> = LazyLock::new(|| Tree::new(&game(), 2048).unwrap());
+    let line = preset(2);
+    seats::draw(ui, left, TABLE.replay(&line).unwrap(), &line);
+    let error = if let Screen::Error(e) = screen {
+        Some(e.as_str())
+    } else {
+        None
+    };
+    if intro(ui, right, error) {
+        *screen = Screen::launch(train);
+        ui.ctx().request_discard("Train six seats");
+    }
+}
+
+impl Lesson {
+    fn show(&mut self, ui: &Ui, row: Rect, left: Rect, right: Rect) {
+        for (i, name) in ["First to act", "Two limps", "Five limps", "Face a raise"]
+            .into_iter()
+            .enumerate()
+        {
+            let r = rect(
+                row.left() + 129. + i as f32 * 130.,
+                row.top(),
+                122.,
+                row.height(),
+            );
+            let line = preset(i);
+            if button(ui, r, name, (self.line == line).then_some(BLUE)) {
+                self.line = line;
+                ui.ctx().request_discard("Change opening line");
+            }
+        }
+        if !self.line.is_empty()
+            && button(ui, row.with_min_x(row.right() - 135.), "Undo move", None)
+        {
+            self.line.pop();
+            ui.ctx().request_discard("Undo last seat");
+        }
+        let node = self.profile.tree().replay(&self.line).unwrap();
+        seats::draw(ui, left, node, &self.line);
+        panel(ui, right);
+        let r = right.shrink(20.);
+        let Some(actor) = node.actor() else {
+            let count = node.live_mask().count_ones();
+            let (title, detail) = if count == 1 {
+                let winner = node.live_mask().trailing_zeros() as usize;
+                let won = node.bets().iter().sum::<u32>() - node.bets()[winner];
+                (
+                    format!("{} wins the pot", FULL[winner]),
+                    format!(
+                        "Everyone else folded. The winner gets back {} bb and wins {} bb from the other seats.",
+                        bb(node.bets()[winner]),
+                        bb(won)
+                    ),
+                )
+            } else {
+                (format!("{count} players see the flop"),"No more betting in this study. The solver deals five board cards and divides the pot among the best hands.".to_owned())
+            };
+            heading(ui, r.min + vec2(0., 24.), &title, 22., TEXT);
+            paragraph(ui, r.with_min_y(r.top() + 53.), &detail, MUTED);
+            readout(ui, r.with_max_y(r.top() + 130.), "last move", || {
+                format!("{title}. {detail}")
+            });
+            if button(
+                ui,
+                r.with_min_y(r.bottom() - 46.),
+                "Return to five limps",
+                Some(MINT),
+            ) {
+                self.line = preset(2);
+                ui.ctx().request_discard("Restart overlimps");
+            }
+            return;
+        };
+        let d = self.profile.decision(node.index()).unwrap();
+        let title = format!("{} to act", FULL[actor]);
+        let paid = node.bets()[actor];
+        let owed = node.bets().iter().max().unwrap() - paid;
+        let cost = if owed == 0 {
+            "Check for free".to_owned()
+        } else {
+            format!("{} bb to call", bb(owed))
+        };
+        let caption = format!("{} bb already in   ·   {cost}", bb(paid));
+        heading(ui, r.min + vec2(0., 14.), &title, 22., TEXT);
+        label(ui, r.min + vec2(0., 45.), &caption, 15., MUTED);
+        let width = (r.width() - 24.) / 5.;
+        for (i, h) in HANDS.into_iter().enumerate() {
+            if button(
+                ui,
+                rect(
+                    r.left() + (width + 6.) * i as f32,
+                    r.top() + 72.,
+                    width,
+                    34.,
+                ),
+                &class(h),
+                (self.hand == h).then_some(BLUE),
+            ) {
+                self.hand = h;
+                ui.ctx().request_discard("Sample another hand");
+            }
+        }
+        let cards = example(self.hand);
+        for (i, c) in cards.into_iter().enumerate() {
+            card(
+                ui,
+                rect(r.left() + i as f32 * 38., r.top() + 126., 34., 48.),
+                c,
+            );
+        }
+        let row = &d.classes[self.hand];
+        let mix = format!("{}   ·   Trained frequency", class(self.hand));
+        let help = if row.coverage.counterfactual == 0 {
+            "No training support for this hand."
+        } else {
+            "Choose a move to follow the table."
+        };
+        heading(ui, r.min + vec2(87., 139.), &mix, 16., TEXT);
+        label(ui, r.min + vec2(87., 163.), help, 14., MUTED);
+        readout(ui, r.with_max_y(r.top() + 174.), "actor", || {
+            format!(
+                "{title}. {caption}. {mix}. Sample cards, {}. {help}",
+                card_names(&cards)
+            )
+        });
+        for (i, (a, child)) in node.choices().enumerate() {
+            let extra = bb(child.bets()[actor] - paid);
+            let (name, ink) = match a {
+                Action::Fold => ("Fold".into(), BLUE),
+                Action::Check => ("Check".into(), MINT),
+                Action::Call => (format!("Call {extra} bb"), MINT),
+                Action::RaiseTo(t) => (format!("Raise to {} bb", bb(t)), GOLD),
+            };
+            let tile = rect(r.left(), r.top() + 196. + i as f32 * 62., r.width(), 54.);
+            let response = hit(ui, tile, ("move", node.index(), i));
+            ui.painter().rect_filled(
+                tile,
+                10,
+                if response.hovered() {
+                    rgb(37, 51, 66)
+                } else {
+                    WELL
+                },
+            );
+            outline(
+                ui,
+                tile,
+                10,
+                if response.has_focus() {
+                    TEXT
+                } else if response.hovered() {
+                    ink
+                } else {
+                    LINE
+                },
+            );
+            let val = if row.coverage.counterfactual > 0 {
+                rate(row.strategy()[i])
+            } else {
+                "Untrained".into()
+            };
+            if row.coverage.counterfactual > 0 {
+                let base = rect(
+                    tile.left() + 14.,
+                    tile.bottom() - 10.,
+                    tile.width() - 28.,
+                    3.,
+                );
+                ui.painter().rect_filled(base, 2, LINE);
+                let len = base.width() * row.strategy()[i] as f32;
+                if len >= 0.5 {
+                    ui.painter()
+                        .rect_filled(base.with_max_x(base.left() + len), 2, ink);
+                }
+            }
+            let add = if matches!(a, Action::RaiseTo(_)) {
+                format!("Add {extra} bb")
+            } else {
+                String::new()
+            };
+            heading(ui, tile.left_center() + vec2(14., -3.), &name, 16., ink);
+            label(ui, tile.left_center() + vec2(156., -3.), &add, 14., MUTED);
+            ui.painter().text(
+                tile.right_center() - vec2(16., 3.),
+                Align2::RIGHT_CENTER,
+                &val,
+                bold(16.),
+                TEXT,
+            );
+            response.widget_info(|| {
+                WidgetInfo::labeled(Role::Button, true, format!("{name}   {add}   {val}"))
+            });
+            if response.clicked() {
+                self.line.push((actor, a));
+                ui.ctx().request_discard("Next seat");
+                return;
+            }
+        }
+        let text = "The cards illustrate one hand per seat. Each player keeps their whole range. No betting on or after the flop.";
+        paragraph(ui, r.with_min_y(r.bottom() - 56.), text, MUTED);
+        readout(ui, r.with_min_y(r.bottom() - 56.), "hand context", || {
+            text.to_owned()
+        });
+    }
+}
+
+fn rate(v: f64) -> String {
+    if v > 0. && v < 0.001 {
+        "<0.1%".into()
+    } else if v < 1. && v > 0.999 {
+        ">99.9%".into()
+    } else {
+        format!("{:.1}%", v * 100.)
+    }
+}
+
+fn example(i: usize) -> [u8; 2] {
+    let (x, y) = ((i / 13) as u8, (i % 13) as u8);
+    [4 * (12 - x.min(y)), 4 * (12 - x.max(y)) + u8::from(x >= y)]
+}
