@@ -3,6 +3,7 @@
 pub mod draft;
 mod grade;
 pub(crate) mod patterns;
+mod schedule;
 
 use super::{
     Record, Street,
@@ -27,7 +28,18 @@ pub struct Session {
 }
 
 #[derive(Default, Serialize)]
+pub struct Parallel {
+    pub requested_jobs: usize,
+    pub peak_jobs: usize,
+    pub peak_workers: usize,
+    pub peak_estimated_mib: f64,
+}
+
+#[derive(Default, Serialize)]
 pub struct Report {
+    /// Scheduling high-water marks. Included for multi-job requests only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<Parallel>,
     pub max_seconds: f64,
     pub rake_bb: f64,
     /// Later successfully replayed copies in the history, selected or not.
@@ -132,8 +144,23 @@ impl Session {
     pub fn analyze(
         &self,
         records: &[Record],
-        mut cancel: impl FnMut(usize) -> bool,
+        cancel: impl FnMut(usize) -> bool,
     ) -> Result<Report, String> {
+        self.analyze_with_jobs(records, 1, cancel)
+    }
+
+    /// Run up to four independent grades at once. The combined limits are
+    /// eight solver workers and 1,024 MiB of estimated trees. Cancellation
+    /// prevents new work. In-flight grades finish against the shared deadline.
+    pub fn analyze_with_jobs(
+        &self,
+        records: &[Record],
+        jobs: usize,
+        cancel: impl FnMut(usize) -> bool,
+    ) -> Result<Report, String> {
+        if !(1..=4).contains(&jobs) {
+            return Err("session jobs must be between 1 and 4".into());
+        }
         let seconds = self.max_seconds.unwrap_or(30.);
         if !(seconds > 0. && seconds <= 120.) {
             return Err("max_seconds must be positive and at most 120".into());
@@ -150,7 +177,7 @@ impl Session {
             ..Report::default()
         };
         let mut seen = HashMap::new();
-        let mut cancelled = false;
+        let mut entries = Vec::with_capacity(self.requests.len());
         for (i, request) in self.requests.iter().enumerate() {
             let hand_index = request.hand_index;
             let decision_index = request.decision_index;
@@ -158,9 +185,7 @@ impl Session {
             let review = record.and_then(|r| r.review.as_ref());
             let decision = review.and_then(|r| r.decisions.get(decision_index));
             let previous = *seen.entry((hand_index, decision_index)).or_insert(i);
-            let limits = request.assumptions.limits();
-            cancelled = cancelled || cancel(i);
-            let status = if previous != i {
+            let error = if previous != i {
                 Status::DuplicateRequest {
                     first_request_index: previous,
                 }
@@ -174,17 +199,13 @@ impl Session {
                 Status::Failed {
                     reason: "hand could not be replayed",
                 }
-            } else if let Some(decision) = decision {
-                if cancelled {
-                    Status::Cancelled
-                } else if Instant::now() >= deadline {
-                    Status::BudgetExhausted
-                } else {
-                    match grade::prepare(decision, request, &limits, deadline) {
-                        Ok(plan) => grade::run(plan, decision, &limits, deadline),
-                        Err(status) => status,
-                    }
-                }
+            } else if decision.is_some() {
+                entries.push(schedule::Entry {
+                    request,
+                    decision,
+                    status: None,
+                });
+                continue;
             } else if review.is_some_and(|r| r.decisions.is_empty()) {
                 Status::Unsupported {
                     reason: "no review decisions. Check replay omissions.",
@@ -194,6 +215,22 @@ impl Session {
                     reason: "decision_index out of range",
                 }
             };
+            entries.push(schedule::Entry {
+                request,
+                decision,
+                status: Some(error),
+            });
+        }
+
+        let peak = schedule::run(&mut entries, jobs, deadline, cancel);
+        report.parallel = (jobs > 1).then_some(peak);
+        // Aggregate only in request order, even when later decisions finish first.
+        for (i, entry) in entries.into_iter().enumerate() {
+            let decision = entry.decision;
+            let status = entry.status.unwrap_or(Status::Cancelled);
+            let hand_index = entry.request.hand_index;
+            let decision_index = entry.request.decision_index;
+            let limits = entry.request.assumptions.limits();
             report.counts.record(&status);
             if let (Some(d), Status::Graded { ev_loss_bb, .. }) = (decision, &status) {
                 report.record_loss(i, d, *ev_loss_bb);

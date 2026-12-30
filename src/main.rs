@@ -26,7 +26,7 @@ fn usage() -> String {
        wsolver compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT [--mirror]]
        wsolver replay FILE
        wsolver analyze HISTORY REQUEST.json
-       wsolver session HISTORY REQUESTS.json
+       wsolver session HISTORY REQUESTS.json [--jobs 1-4]
        wsolver omaha-calls FILE
 Try wsolver three-study examples/three-study.json for a three-way flop in big blinds.
 Read an action's child node with --at NODE BOARD. Quote ordered cards, including the start.
@@ -130,15 +130,24 @@ fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
                 .map_err(|e| e.to_string())
         }
         [cmd] if cmd == "--help" || cmd == "-h" => Ok(usage()),
-        [cmd, file, request] if cmd == "analyze" || cmd == "session" => {
+        [cmd, file, request, options @ ..]
+            if cmd == "session" || (cmd == "analyze" && options.is_empty()) =>
+        {
             if file == "-" && request == "-" {
                 return Err("only one input can use stdin".into());
             }
             let input = read_input(request)?;
             if cmd == "session" {
+                let jobs = match options {
+                    [] => 1,
+                    [flag, count] if flag == "--jobs" => count
+                        .parse::<usize>()
+                        .map_err(|_| "session jobs must be between 1 and 4")?,
+                    _ => return Err("expected session HISTORY REQUESTS.json [--jobs 1-4]".into()),
+                };
                 let session = history::batch::Session::from_json(&input)?;
                 let records = read_history(file)?;
-                let report = session.analyze(&records, |_| false)?;
+                let report = session.analyze_with_jobs(&records, jobs, |_| false)?;
                 serde_json::to_string(&report).map_err(|e| e.to_string())
             } else {
                 let request: history::analysis::Request = from_json(&input)?;
