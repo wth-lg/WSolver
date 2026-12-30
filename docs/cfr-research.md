@@ -559,6 +559,94 @@ to the other. The two-error rule can mislead on a small sample. Use the
 [worked example](local-tools.md#check-a-six-seat-strategy) to see the
 underlying counts and the difference between frequency and value.
 
+## Six players and five limps
+
+[Limp pots](overlimps.md) studies a **cash checkdown**. Its 1,360 public
+nodes include 664 decisions. A player can call, then face a raise later
+in the round. A lookup by seat or pot alone loses that distinction.
+[GTO Wizard's custom preflop update](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/)
+motivated the five-call example. Its broader game settings and betting
+after the flop are outside this experiment.
+
+The [poker AI article](https://poker-ai.org/how-cfr-shapes-the-future-of-online-poker-ai/)
+gives a useful history. Choosing a rule also requires specifying the
+sample distribution, update order, averaging and comparison budget.
+Here each batch freezes one profile. Every training deal has six pairs
+of private cards and one common board. The traversal accumulates regret
+with opponent reach and weights the reported strategy by the acting
+player's own reach. A previous limp therefore affects the average when
+a raise comes back around. Even a folded player blocks cards.
+
+The [linear and discounted schedules](https://arxiv.org/abs/1809.04040),
+[regret matching plus](https://arxiv.org/abs/1407.5042) and
+[discounted CFR+ study](https://arxiv.org/abs/2404.13891) motivate the
+six rules. These are simultaneous sampled updates. Clipping and discount
+apply once after each batch. Linear weights both regret and strategy
+by the batch number. DCFR uses 1.5, 0 and 2 for positive regrets,
+negative regrets and averaging. DCFR+ clips negative regrets and uses
+averaging power 4. [The matched comparison](overlimps.md#compare-cfr-methods)
+supports keeping Linear at this budget. It does not settle which method
+to use in a different game.
+
+### Where the speed comes from
+
+The learner shares a strategy across suits in these unrestricted
+preflop classes and tracks which physical combinations actually
+contributed. Split-pot payouts use the eligible seats and their
+showdown ranks. The solver reuses these results at terminals instead
+of pricing a side pot at every visit. This opening model excludes
+side pots. Parallel lanes reduce their changes in a fixed order.
+
+[Partial pruning](https://www.cs.cmu.edu/~sandholm/www/regret-basedPruning.nips15.withAppendix.pdf)
+saves work without dropping a legal move based on the sign of regret.
+If Alice plays an action with zero probability, her opponents'
+regret updates below it have zero weight. Alice still needs the value
+of that action. Continue for her alone. If a second player then takes
+a zero-probability action, everyone has a zero factor from someone
+else. Skip that path for this deal. All actions remain available next
+batch.
+
+On the M3 Max this reduced median training time from 232 to 218 ms
+over 11 interleaved pairs with eight workers and 120 batches of 4,096
+deals. Across five worker and schedule configurations, 34 of 35 pairs
+were faster. The reported profiles agreed. The ordinary, more general
+table solver keeps its original allocation and work limits.
+
+### What if one hand rarely appears?
+
+After five calls, weighting uniformly dealt hands by every prior action
+can leave very little information. For each seat, let *r* be the
+product of that seat's earlier action probabilities for each possible
+hand. Focused sampling proposes hands in proportion to *r*. It rounds
+each weight up to a positive multiple of 2⁻²⁴. On any card collision
+the entire proposed tuple contributes zero. After a legal tuple, deal
+the board from the remaining deck.
+
+For a returning player we mix *r* equally with its mean over the 1,326
+physical hands before rounding. This gives a uniform component to
+the proposal, following the idea of
+[defensive mixtures](https://doi.org/10.1080/00401706.1995.10484303).
+Pairs, suited hands and offsuit hands have different numbers of
+combinations. Averaging over 169 classes would set the wrong mixing
+proportions.
+
+If *q* denotes the rounded weights, use the product of *r/q* over all
+six seats for each accepted deal. This ratio uses the original *r*,
+including earlier folds. Prices divide the sum of weighted returns by
+the sum of weights. To estimate line probability, sum the weights over
+accepted deals, divide by **attempts**, then multiply by the product
+of the six ticket totals divided by the number of legal ordered hand
+tuples. See [Owen on importance sampling](https://artowen.su.domains/mc/Ch-var-is.pdf).
+The correction affects estimates only. It adds no training observations.
+
+A [six-player strategy check](overlimps.md#compare-cfr-methods) fits one
+alternative per seat and tests each separately. A small measured gain
+does not establish a best-response bound. In particular, a more
+profitable action against a fixed profile is no proof that replacing
+that branch improves play throughout the game. See the
+[multiplayer CFR analysis](https://arxiv.org/abs/1305.0034) and
+[Li and Huang's conditional result for multiplayer resolving](https://arxiv.org/abs/2611.25981).
+
 ## Training, search and reading an opponent
 
 [Sampling](https://proceedings.neurips.cc/paper_files/paper/2009/file/00411460f7c92d2124a67ea0f4cb5f85-Paper.pdf)
