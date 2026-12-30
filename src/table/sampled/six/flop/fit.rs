@@ -97,8 +97,11 @@ impl Plan {
     /// Fixed proposal range away from the built-in preflop examples.
     /// Broad trees have fewer batches. All six methods use the same cards.
     pub fn options(&self) -> Options {
-        let n = self.tree().node_count();
-        let batches = match n {
+        Self::defaults(self.tree().node_count(), self.start().community().len() - 3)
+    }
+
+    pub(super) fn defaults(nodes: usize, index: usize) -> Options {
+        let batches = match nodes {
             0..=64 => 80,
             65..=192 => 48,
             193..=400 => 32,
@@ -107,7 +110,7 @@ impl Plan {
         };
         Options {
             seed: 42,
-            start: 150_000_000 + 20_000_000 * (self.start().community().len() as u64 - 3),
+            start: 150_000_000 + 20_000_000 * index as u64,
             batches,
             batch_size: 32_768,
             threads: 8,

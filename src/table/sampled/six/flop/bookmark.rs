@@ -1,11 +1,13 @@
 //! Versioned public input for a decision. Worker counts and memory limits
 //! belong to the machine replaying it. No policy or private deal goes on disk.
+mod preview;
 mod restore;
 use super::{
     super::{EXAMPLE, Options, Rule, Sampling, TWO_SIZES, ThreeBet},
     Action, Card, Game, SEATS, Study,
 };
 use crate::table::Menu;
+pub use preview::DrillSpot;
 use serde::{Deserialize, Serialize};
 
 type Line = Vec<(usize, Action)>;

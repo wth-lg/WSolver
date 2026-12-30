@@ -14,7 +14,7 @@ mod prices;
 mod reply;
 pub use advance::StreetTraining;
 pub use assessment::{Assessment, Comparison, Grade, PriceSource};
-pub use bookmark::Bookmark;
+pub use bookmark::{Bookmark, DrillSpot};
 pub use chance::{Chance, Deal};
 pub use checks::Budgets;
 pub use fit::{Decision, Estimate, Study};
