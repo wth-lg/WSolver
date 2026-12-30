@@ -1,9 +1,11 @@
 //! Conditional action frequencies across the next deal. Earlier actions
 //! stay fixed. The optional continuation follows the original strategy.
+mod groups;
 use super::{
     Board, Card, HandFilter, Profile, QueryCost, Storage, check, mass::Pool, outcomes::Population,
     profile::Support, sweep::Sweep,
 };
+pub use groups::StreetGroup;
 use std::sync::atomic::AtomicBool;
 
 /// A decision on the following street. Each vector
