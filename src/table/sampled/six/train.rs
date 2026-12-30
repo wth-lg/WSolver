@@ -24,48 +24,6 @@ pub const EXAMPLE: Options = Options {
 };
 
 impl Opening {
-    /// Account for the entire tree even if a later strategy gives actions
-    /// zero probability. Count each edge and node, the deal and winner masks,
-    /// and class updates on every lane. Include both output and scratch.
-    fn budget(
-        &self,
-        o: Options,
-        rule: Rule,
-        lanes: usize,
-        rows: usize,
-        cells: usize,
-    ) -> Result<(), String> {
-        let proposals = o.validate()?;
-        let n = self.tree.node_count();
-        let visits = 2 * n + 16 * SEATS + MASKS;
-        let adjustment = usize::from(rule.factors(1).is_some());
-        let work = proposals * visits as u64
-            + u64::from(o.batches) * (cells * (4 + 2 * lanes + adjustment)) as u64
-            + (rows * lanes + cells) as u64;
-        if work > 2_000_000_000 {
-            return Err(format!(
-                "{work} compact work units exceed 2000000000. Reduce batches or deals per batch."
-            ));
-        }
-        // Up to 2,048 nodes. Allow 1 KiB per node for prior links, tree
-        // storage, per-node vectors and indices and 2 MiB for the sampler.
-        let bytes = (2 << 20)
-            + o.threads * STACK
-            + self.payout_bytes()
-            + n * 1024
-            + o.batch_size * size_of::<Sample>()
-            + cells * size_of::<Cell>()
-            + rows * size_of::<Class>()
-            + lanes * Lane::bytes(rows, cells);
-        if bytes > o.max_memory_mb << 20 {
-            return Err(format!(
-                "Estimated {bytes} bytes exceed the {} MiB six-seat training budget.",
-                o.max_memory_mb
-            ));
-        }
-        Ok(())
-    }
-
     /// Batched linear CFR on full-deck deals. Same samples, fixed lane
     /// boundaries, own-reach averaging and regret updates as
     /// [crate::table::sampled::solve_symmetric]. Keep pooled coverage,
@@ -89,19 +47,8 @@ impl Opening {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let lanes = o.batch_size.div_ceil(64).min(8);
         let n = self.tree.node_count();
         let leaves = self.leaves.iter().flatten().count();
-        let rows = (n - leaves) * CLASSES;
-        // Each non-root node is the result of exactly one player action.
-        let count = (n - 1) * CLASSES;
-        self.budget(o, rule, lanes, rows, count)?;
-        let mut sampler = Sampler::uniform(SEATS, o.seed, o.start)?;
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(o.threads)
-            .stack_size(STACK)
-            .build()
-            .map_err(|e| e.to_string())?;
         let (branches, _) = Branch::layout(&self.tree, leaves, |_| CLASSES, |_| CLASSES);
         let mut by_node = vec![usize::MAX; n];
         for (i, b) in branches.iter().enumerate() {
@@ -122,6 +69,81 @@ impl Opening {
             classes: &classes,
             bits: &bits,
         };
+        let sampler = Sampler::uniform(SEATS, o.seed, o.start)?;
+        let Some(decisions) = layout.fit(o, rule, sampler, cancel)? else {
+            return Ok(None);
+        };
+        Ok(Some(Profile {
+            opening: self,
+            options: o,
+            rule,
+            decisions,
+            by_node,
+            classes,
+            bits,
+        }))
+    }
+}
+
+impl Layout<'_> {
+    /// Account for the entire tree even if a later strategy gives actions
+    /// zero probability. Count each edge and node, the deal and winner masks,
+    /// and class updates on every lane. Include both output and scratch.
+    fn budget(
+        &self,
+        o: Options,
+        rule: Rule,
+        lanes: usize,
+        rows: usize,
+        cells: usize,
+    ) -> Result<(), String> {
+        let proposals = o.validate()?;
+        let n = self.opening.tree.node_count();
+        let visits = 2 * (1 + cells / CLASSES) + 16 * SEATS + MASKS;
+        let adjustment = usize::from(rule.factors(1).is_some());
+        let work = proposals * visits as u64
+            + u64::from(o.batches) * (cells * (4 + 2 * lanes + adjustment)) as u64
+            + (rows * lanes + cells) as u64;
+        if work > 2_000_000_000 {
+            return Err(format!(
+                "{work} compact work units exceed 2000000000. Reduce batches or deals per batch."
+            ));
+        }
+        // Up to 2,048 nodes. Allow 1 KiB per node for prior links, tree
+        // storage, per-node vectors and indices and 2 MiB for the sampler.
+        let bytes = (2 << 20)
+            + o.threads * STACK
+            + self.opening.payout_bytes()
+            + n * 1024
+            + o.batch_size * size_of::<Sample>()
+            + cells * size_of::<Cell>()
+            + rows * size_of::<Class>()
+            + lanes * Lane::bytes(rows, cells);
+        if bytes > o.max_memory_mb << 20 {
+            return Err(format!(
+                "Estimated {bytes} bytes exceed the {} MiB six-seat training budget.",
+                o.max_memory_mb
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn fit(
+        &self,
+        o: Options,
+        rule: Rule,
+        mut sampler: Sampler,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Vec<Decision>>, String> {
+        let lanes = o.batch_size.div_ceil(64).min(8);
+        let rows = self.branches.len() * CLASSES;
+        let count = self.branches.iter().map(|b| b.len).sum::<usize>() * CLASSES;
+        self.budget(o, rule, lanes, rows, count)?;
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(o.threads)
+            .stack_size(STACK)
+            .build()
+            .map_err(|e| e.to_string())?;
         let mut cells = vec![Cell::default(); count];
         let mut workers: Vec<_> = (0..lanes).map(|_| Lane::new(rows, count)).collect();
         for t in 1..=o.batches {
@@ -129,11 +151,11 @@ impl Opening {
                 return Ok(None);
             };
             let deals = batch.deals;
-            Cell::freeze(&branches, &mut cells, rule.average_weight(t));
+            Cell::freeze(self.branches, &mut cells, rule.average_weight(t));
             let done = pool.install(|| {
                 workers.par_iter_mut().enumerate().all(|(i, lane)| {
                     let cut = |j: usize| deals.len() * j / lanes;
-                    lane.visit(&layout, &cells, &deals[cut(i)..cut(i + 1)], cancel)
+                    lane.visit(self, &cells, &deals[cut(i)..cut(i + 1)], cancel)
                 })
             });
             if !done || cancel.load(Ordering::Relaxed) {
@@ -161,12 +183,13 @@ impl Opening {
                     })
             });
         }
-        let mut decisions = Vec::with_capacity(branches.len());
-        for b in &branches {
+        let mut decisions = Vec::with_capacity(self.branches.len());
+        for b in self.branches {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(None);
             }
             let actions = self
+                .opening
                 .tree
                 .node(b.node)
                 .unwrap()
@@ -183,14 +206,6 @@ impl Opening {
                 classes,
             });
         }
-        Ok((!cancel.load(Ordering::Relaxed)).then_some(Profile {
-            opening: self,
-            options: o,
-            rule,
-            decisions,
-            by_node,
-            classes,
-            bits,
-        }))
+        Ok((!cancel.load(Ordering::Relaxed)).then_some(decisions))
     }
 }
