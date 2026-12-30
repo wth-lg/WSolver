@@ -10,6 +10,7 @@ pub mod sampled;
 mod settlement;
 pub mod streets;
 pub mod train;
+pub mod turn;
 pub use settlement::{Pot, Pots, Settlement};
 
 pub const MAX_SEATS: usize = 9;
