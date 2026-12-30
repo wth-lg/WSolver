@@ -132,16 +132,26 @@ impl Workspace {
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
-        if let Some(lesson) = &mut self.accuracy {
-            if lesson.show(ui, body, gap) {
-                self.accuracy = None;
-                let target = if self.example == Some(3) {
-                    "Solve study"
-                } else {
-                    "Accuracy lesson"
-                };
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
-                ui.ctx().request_discard("Return from the accuracy lesson");
+        if self.editor.is_none()
+            && let Some(lesson) = &mut self.accuracy
+        {
+            match lesson.show(ui, body, gap) {
+                accuracy::View::Stay => {}
+                accuracy::View::Edit(study) => {
+                    self.editor = Some(editor::Editor::new(&study));
+                    ui.ctx()
+                        .request_discard("Review the selected accuracy setup");
+                }
+                accuracy::View::Close => {
+                    self.accuracy = None;
+                    let target = if self.example == Some(3) {
+                        "Solve study"
+                    } else {
+                        "Accuracy lesson"
+                    };
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
+                    ui.ctx().request_discard("Return from the accuracy lesson");
+                }
             }
             return;
         }
@@ -269,7 +279,9 @@ impl Workspace {
                 }
                 self.editor = None;
                 let focus = self.walk.as_ref().map_or(
-                    if self.sizing.is_some() {
+                    if self.accuracy.is_some() {
+                        "Edit this study"
+                    } else if self.sizing.is_some() {
                         "Edit example"
                     } else {
                         "Edit setup"
@@ -497,6 +509,7 @@ impl Workspace {
     }
 
     fn accept(&mut self, study: Study) {
+        self.accuracy = None;
         self.sizing = None;
         let lesson = self.all_in.take();
         let previous = lesson
