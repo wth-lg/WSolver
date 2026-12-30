@@ -1,7 +1,7 @@
 //! Deterministic draws for a local drill only.
 use chop_solver::cards::Card;
 
-pub(super) struct Random(pub u64);
+pub(crate) struct Random(pub u64);
 
 impl Random {
     // SplitMix64, with one stream per practice hand.

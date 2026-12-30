@@ -6,12 +6,14 @@ mod chance;
 mod checks;
 mod fit;
 mod plan;
+mod play;
 mod prices;
 mod reply;
 pub use chance::{Chance, Deal};
 pub use checks::Budgets;
 pub use fit::{Decision, Estimate, Study};
 pub use plan::Plan;
+pub use play::Practice;
 pub use prices::Prices;
 pub use reply::{Replies, Seat, Test};
 
