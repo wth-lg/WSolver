@@ -1,5 +1,6 @@
 //! Inspect and compare exact three-way postflop studies locally.
 mod runouts;
+mod street;
 use chop_solver::cards::{card_name, parse_board};
 use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, time::Instant};
@@ -8,7 +9,7 @@ use wsolver::{
     postflop::update::METHODS,
     table::{Action, streets::Node},
     three::physical::{
-        Adaptive, Evaluator, Measurement, Profile, Solution, Stop,
+        Adaptive, Cards, Evaluator, Measurement, Profile, Solution, Stop,
         study::{AutoPlan, Study},
     },
 };
@@ -16,6 +17,32 @@ use wsolver::{
 const SCOPE: &str = "Unilateral changes against both fixed opponents in the entered tree. No multiplayer convergence guarantee.";
 
 const LOCKED: &str = "Kept and last measure best replies respecting all fixed action shares. Unlocked frees only the replying seat. Action prices choose the indicated move once. Best follow-up is unrestricted for the acting seat. No multiplayer convergence guarantee.";
+
+struct Selection<'a> {
+    seat: usize,
+    text: &'a str,
+    hands: Vec<[u8; 2]>,
+}
+
+fn select<'a>(
+    cards: &Cards,
+    board: &[u8],
+    id: &str,
+    text: &'a str,
+) -> Result<Selection<'a>, String> {
+    let seat = match id {
+        "1" => 0,
+        "2" => 1,
+        "3" => 2,
+        _ => return Err("choose seat 1, 2 or 3".into()),
+    };
+    let hands = cards.matching_hands(seat, board, text)?;
+    Ok(Selection { seat, text, hands })
+}
+
+fn big_blinds(net: Option<[f64; 3]>) -> Option<[f64; 3]> {
+    net.map(|v| v.map(|t| t / 100.))
+}
 
 fn estimate(plan: &AutoPlan) -> Value {
     let l = &plan.layout;
@@ -170,6 +197,7 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
             json!({"estimate":estimate(&study.prepare_auto(cancel)?)})
         }
         [flag] if flag == "--compare" => compare(study.clone(), cancel)?,
+        [flag, rest @ ..] if flag == "--street" => street::report(&study, rest, cancel)?,
         [flag, rest @ ..] if flag == "--runouts" => runouts::report(&study, rest, cancel)?,
         _ => {
             let started = Instant::now();
@@ -186,7 +214,7 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
                 }
                 _ => {
                     return Err(
-                        "use three-study FILE [--estimate | --compare | --at NODE BOARD | --runouts NODE BOARD]".into(),
+                        "use three-study FILE [--estimate | --compare | --at NODE BOARD | --runouts NODE BOARD | --street NODE BOARD]".into(),
                     );
                 }
             };
