@@ -23,7 +23,8 @@ can resume it. The old and new apps share one save slot.
 type `all-in lesson` and press **Return**. Choose **Solve both**. The
 turn finishes first. Choose **See changes** to explore the hands that
 shove more often or less often. [Read the prices and compare methods](docs/all-ins.md)
-for these two independent three-way games.
+for these two independent three-way games. Choose **If both call** on
+the flop and [try turning a ten](docs/runouts.md) after the bets go in.
 
 **Who bets small most often, a straight, a pair or ace high?** Press
 **Command-K**, type `three-way study` and press **Return**. Choose

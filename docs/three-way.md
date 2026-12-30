@@ -13,7 +13,9 @@ Choose **All-in lesson → Solve both** from the setup. The turn has
 accounting for the players’ cards. **Change hand** keeps the same two
 solutions. **See changes** shows which hands shove more often on each
 board. [Walk through both decisions](all-ins.md) or [compare the nine
-methods](all-ins.md#which-method-reached-the-goal-first).
+methods](all-ins.md#which-method-reached-the-goal-first). For the same
+hand after two calls, choose **If both call** and [compare turn and
+river cards](runouts.md).
 
 ## Try every hand on the river
 

@@ -33,6 +33,9 @@ reached after observing flop play would generally have different ranges.
 There are no raises, no rake and no more bets on later streets. A player
 who faces an all-in can call for less. The solver accounts for side pots.
 
+- **If both call** follows your shove and both calls for the selected hand.
+  [Compare every possible next card](runouts.md) and find out why a
+  profitable shove can lose money against two callers.
 - **Explore flop** or **Explore turn** opens that exact hand. Use **Range
   view** to follow a bet or **Try a hand** to practise. **Both boards**
   returns without training again.
