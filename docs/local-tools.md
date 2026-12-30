@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.61 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.62 elsewhere and use the original app to
+resume 0.62 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.63 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2901,6 +2901,14 @@ deal result. Choose **Deal again** for a fresh draw or **Esc** to return
 to the comparison. These hands stay out of Practice history.
 
 ## Follow three players
+
+For a short [all-in exercise](all-ins.md), press **Command-K**, type
+`all-in lesson` and press **Return**. Choose **Solve both** to compare
+king high with a straight. **See changes** sorts every shared hand by
+its shove frequency or the change between boards. **Explore turn**
+opens the selected hand with the prices already calculated. These
+are independent decisions. Each player starts with all available
+hands on each board.
 
 Press **Command-K**, type `three-way study` and press **Return** for a
 [custom flop, turn or river](three-way.md). Edit all three ranges and
