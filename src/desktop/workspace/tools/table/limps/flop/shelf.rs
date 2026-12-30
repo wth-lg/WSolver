@@ -1,4 +1,5 @@
 mod edit;
+mod open;
 use super::{super::methods::name, FULL, bb};
 use crate::desktop::{
     paint::*,
@@ -12,6 +13,7 @@ pub(in super::super::super) struct Shelf {
     filter: String,
     cursor: usize,
     edit: Option<Editor>,
+    play: open::Panel,
 }
 
 impl Shelf {
@@ -21,6 +23,7 @@ impl Shelf {
             filter: String::new(),
             cursor: 0,
             edit: None,
+            play: open::Panel::default(),
         }
     }
 
@@ -35,6 +38,12 @@ impl Shelf {
     pub fn show(&mut self, ui: &mut Ui, body: Rect) {
         let row = body.with_max_y(body.top() + 36.);
         let r = body.with_min_y(row.bottom() + 12.);
+        if self.play.show(ui, row, r) {
+            if self.play.closed() {
+                self.refresh();
+            }
+            return;
+        }
         let title = "Saved drills";
         heading(ui, row.left_center(), title, 21., TEXT);
         readout(
@@ -216,6 +225,22 @@ impl Shelf {
         }
         let entry = rows[self.cursor];
         preview(ui, detail, entry);
+        let answered = entry
+            .exercise
+            .questions
+            .iter()
+            .filter(|q| q.choice.is_some())
+            .count();
+        let label = if answered == 5 {
+            "Review results".to_owned()
+        } else {
+            format!("Continue at hand {}", answered + 1)
+        };
+        let launch = rect(detail.left(), detail.bottom() - 98., detail.width(), 45.);
+        if button(ui, launch, &label, Some(MINT)) {
+            self.play.start(entry.clone());
+            ui.ctx().request_discard("Continue saved drill");
+        }
         self.edit = Editor::actions(ui, detail, entry);
     }
 }

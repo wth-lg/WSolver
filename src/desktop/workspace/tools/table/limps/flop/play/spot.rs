@@ -19,6 +19,7 @@ pub(in super::super) struct Drill {
     set: session::Set,
     saving: Option<Box<save::Form>>,
     source: Option<crate::desktop::store::drills::Entry>,
+    from_library: bool,
     paused: Option<Saved>,
     continuation: Option<Box<super::Game>>,
     log: Option<super::timeline::Log>,
@@ -46,6 +47,10 @@ impl Drill {
         line: &[(usize, Action)],
         example: [u8; 2],
     ) -> Self {
+        Self::at(line, example, draw(study, line, 0, None))
+    }
+
+    fn at(line: &[(usize, Action)], example: [u8; 2], deal: Screen<Practice>) -> Self {
         Self {
             line: line.to_vec(),
             paused: None,
@@ -57,10 +62,33 @@ impl Drill {
             set: session::Set::default(),
             saving: None,
             source: None,
-            deal: draw(study, line, 0, None),
+            from_library: false,
+            deal,
             detail: false,
             result: Screen::First,
         }
+    }
+
+    pub(in super::super) fn resumed(
+        entry: crate::desktop::store::drills::Entry,
+        round: u32,
+        hand: Practice,
+        answers: &[Assessment],
+    ) -> Self {
+        let e = &entry.exercise;
+        let mut game = Self::at(
+            e.bookmark.decisions(),
+            e.example,
+            Screen::Ready(Box::new(hand)),
+        );
+        game.round = round;
+        game.set = session::Set::resumed(e, answers);
+        if answers.len() == wsolver::table::sampled::six::flop::Exercise::SIZE {
+            game.result = Screen::Ready(Box::new(answers[answers.len() - 1]));
+        }
+        game.source = Some(entry);
+        game.from_library = true;
+        game
     }
 
     fn pause(&mut self, question: Screen<Practice>) {
@@ -200,6 +228,8 @@ impl Drill {
             "Back to drill"
         } else if revisit {
             "Back to results"
+        } else if self.from_library {
+            "Saved drills"
         } else {
             "Back to line"
         };
