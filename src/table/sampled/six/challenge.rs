@@ -40,6 +40,7 @@ struct Line<'a> {
     weights: &'a Reach,
 }
 impl Frozen for Line<'_> {
+    const FIXED_SEATS: Option<usize> = Some(SEATS);
     fn root_weight(&self, hands: &[usize]) -> Option<f64> {
         Some(
             hands
