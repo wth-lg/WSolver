@@ -13,6 +13,26 @@ pub(super) struct Round {
 }
 
 impl Round {
+    pub(super) fn status(&self, node: usize) -> (String, Color32) {
+        if let Some(s) = self.spots.get(&node) {
+            let d = &s.drill;
+            let n = d.count();
+            let retry = if s.retry { "Retry" } else { "Resume" };
+            if d.current().is_some() {
+                return (
+                    format!("{retry}   ·   {} of {n} tried", d.answers().len()),
+                    GOLD,
+                );
+            }
+            let tag = if s.retry { "Retry score" } else { "Score" };
+            return (format!("{tag}   ·   {} of {n}", d.score()), BLUE);
+        }
+        match self.mixed.drill.count_at(node) {
+            0 => ("Study only".to_owned(), MUTED),
+            n => (format!("Try 6   ·   {n} qualify"), MINT),
+        }
+    }
+
     fn current(&self) -> &Session {
         match self.active {
             Some(node) => &self.spots[&node],
@@ -103,6 +123,13 @@ impl Study {
         if !button(ui, b, label, Some(MINT)) {
             return false;
         }
+        self.open_spot()
+    }
+    pub(super) fn open_spot(&mut self) -> bool {
+        let Screen::Ready(r) = &mut self.practice else {
+            return false;
+        };
+        let node = self.node;
         if let std::collections::btree_map::Entry::Vacant(e) = r.spots.entry(node) {
             let Ok(drill) = r.mixed.drill.at_decision(node, self.selected, 184) else {
                 return false;
