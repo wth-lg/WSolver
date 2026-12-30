@@ -33,6 +33,7 @@ struct Item {
 }
 
 pub struct Drill {
+    decision: Option<usize>,
     bank: Vec<Item>,
     recent: Vec<usize>,
     round: Vec<Item>,
@@ -53,6 +54,7 @@ impl Prices {
             })
             .collect();
         let mut drill = Drill {
+            decision: None,
             bank,
             recent: vec![],
             round: vec![],
@@ -65,6 +67,96 @@ impl Prices {
 }
 
 impl Drill {
+    /// Number of eligible starting classes at one decision in this bank.
+    pub fn count_at(&self, node: usize) -> usize {
+        self.bank
+            .iter()
+            .filter(|item| item.exercise.node == node)
+            .count()
+    }
+
+    /// If every eligible example has the same answer, report it after
+    /// a completed round so results can explain the selection.
+    pub fn only_answer(&self) -> Option<crate::table::Action> {
+        if self.current().is_some() {
+            return None;
+        }
+        let action = self.bank.first()?.exercise.action;
+        self.bank
+            .iter()
+            .all(|x| x.exercise.action == action)
+            .then_some(action)
+    }
+
+    /// Make a separate round for one decision. Prefer other classes to the
+    /// hand just seen on the chart. Take up to six and include different
+    /// passing actions when available. A position can have only one kind
+    /// of answer. This selection is deliberately different from deal reach.
+    pub fn at_decision(&self, node: usize, shown: usize, key: u64) -> Result<Self, &'static str> {
+        let bank: Vec<_> = self
+            .bank
+            .iter()
+            .copied()
+            .filter(|x| x.exercise.node == node)
+            .collect();
+        if bank.is_empty() {
+            return Err("No practice hands passed both runs at this decision.");
+        }
+        let mut d = Self {
+            bank,
+            recent: vec![shown],
+            round: Vec::new(),
+            cursor: 0,
+            answers: Vec::with_capacity(LENGTH),
+            decision: Some(node),
+        };
+        d.deal(key)?;
+        Ok(d)
+    }
+
+    /// The only allowed decision, or None for the mixed six-hand round.
+    pub fn decision(&self) -> Option<usize> {
+        self.decision
+    }
+
+    fn deal_decision(&mut self, key: u64) {
+        let shuffle = |x: &Item, stage: u8| {
+            let mut h = DefaultHasher::new();
+            (key, stage, x.exercise.node, x.exercise.class).hash(&mut h);
+            h.finish()
+        };
+        let mut pool = self.bank.clone();
+        pool.sort_by_cached_key(|x| shuffle(x, 0));
+        let mut chosen = Vec::<Item>::with_capacity(LENGTH);
+        for repeat in [false, true] {
+            for vary in [true, false] {
+                for &item in &pool {
+                    if chosen.len() == LENGTH {
+                        break;
+                    }
+                    let e = item.exercise;
+                    if self.recent.contains(&e.class) == repeat
+                        && !chosen.iter().any(|x| {
+                            x.exercise.class == e.class || (vary && x.exercise.action == e.action)
+                        })
+                    {
+                        chosen.push(item);
+                    }
+                }
+            }
+        }
+        // The selection order would reveal which questions have different answers.
+        chosen.sort_by_cached_key(|x| shuffle(x, 1));
+        self.start(chosen);
+    }
+
+    fn start(&mut self, chosen: Vec<Item>) {
+        self.recent = chosen.iter().map(|x| x.exercise.class).collect();
+        self.round = chosen;
+        self.answers.clear();
+        self.cursor = 0;
+    }
+
     /// Number of questions, including those already answered. A retry
     /// includes only the mistakes from the just-completed attempt.
     pub fn count(&self) -> usize {
@@ -135,11 +227,16 @@ impl Drill {
         true
     }
 
-    /// Start a fresh six, avoiding all six previous classes even after
-    /// retrying a smaller set. An unsuccessful request leaves the round intact.
+    /// Start a new set after completing a round. A mixed drill avoids all
+    /// six previous classes even after retrying. A single decision uses
+    /// all available fresh classes before repeating. Errors keep progress.
     pub fn deal(&mut self, key: u64) -> Result<(), &'static str> {
         if self.current().is_some() {
             return Err("Finish the current round first.");
+        }
+        if self.decision.is_some() {
+            self.deal_decision(key);
+            return Ok(());
         }
         let mut pool = self
             .bank
@@ -187,10 +284,7 @@ impl Drill {
                 }
             }
             if chosen.len() == LENGTH && lines.len() >= 4 && moves.len() >= 3 {
-                self.recent = chosen.iter().map(|x| x.exercise.class).collect();
-                self.round = chosen;
-                self.answers.clear();
-                self.cursor = 0;
+                self.start(chosen);
                 return Ok(());
             }
         }
