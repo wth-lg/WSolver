@@ -28,6 +28,7 @@ pub(super) enum Lesson {
     Flop,
     Through,
     Call,
+    Joint,
 }
 
 struct Job<T> {
@@ -46,6 +47,7 @@ pub(super) struct Table {
     flop_drill: Option<limps::Squeeze>,
     through_drill: Option<limps::Squeeze>,
     call_drill: Option<limps::Squeeze>,
+    joint_study: Option<limps::Squeeze>,
     saved_drills: Option<Box<limps::Shelf>>,
     wide: sampled::Wide,
     defense: sampled::Defense,
@@ -125,6 +127,7 @@ impl Table {
         let panel = match lesson {
             Lesson::Flop => &mut self.flop_drill,
             Lesson::Through => &mut self.through_drill,
+            Lesson::Joint => &mut self.joint_study,
             Lesson::Call => &mut self.call_drill,
         };
         panel

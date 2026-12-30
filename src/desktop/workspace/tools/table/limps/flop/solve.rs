@@ -79,6 +79,7 @@ impl Drop for ResultView {
 pub(super) enum Launch {
     Play { through: bool },
     Call,
+    Joint([u8; 3]),
     Solve,
 }
 
@@ -115,9 +116,11 @@ pub(super) fn train(
     }
     .view(bet, "Flop setup");
     view.game = game;
-    if matches!(mode, Launch::Call) {
-        view.path = Some(path::Path::facing_bet(&view.study, hand)?);
-    }
+    view.path = match mode {
+        Launch::Call => Some(path::Path::facing_bet(&view.study, hand, None)?),
+        Launch::Joint(board) => Some(path::Path::facing_bet(&view.study, hand, Some(board))?),
+        _ => None,
+    };
     Ok(view)
 }
 

@@ -43,6 +43,24 @@ impl Picker {
             settings: None,
         }
     }
+    pub(super) fn four_of_spades(
+        pair: [u8; 2],
+        study: &Study,
+        line: &[(usize, Action)],
+        board: [u8; 3],
+    ) -> Result<Self, String> {
+        let mut picker = Self::new(pair, study);
+        picker.change(chop_solver::cards::parse_card("4s")?, study, line);
+        let preview = picker.choice.as_ref().unwrap();
+        let f = preview.next.as_ref().map_err(|e| e.to_string())?;
+        picker.comparison = Some(Box::new(super::joint::Panel::new(
+            f,
+            board,
+            preview.example,
+            picker.setup.bet(f),
+        )));
+        Ok(picker)
+    }
     fn change(&mut self, c: u8, study: &Study, line: &[(usize, Action)]) {
         self.solve = Screen::First;
         let next = study.advance(line, c);

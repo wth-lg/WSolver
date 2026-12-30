@@ -302,6 +302,12 @@ pub(super) const TASKS: &[Task] = &[
         "practice here drill call or fold pot odds cash 6max big blind half pot five hands quick quiz",
     ),
     task(
+        Calculator(Tool::JointStudy),
+        "Turn and river",
+        "See how a future bet changes the turn. Follow bets or try five hands.",
+        "two streets 2 joint turn river report compare future bets dcfr",
+    ),
+    task(
         Calculator(Tool::SavedDrills),
         "Saved drills",
         "Continue a postflop drill, replay the same hands or try fresh cards.",

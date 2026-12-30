@@ -36,13 +36,14 @@ impl Panel {
     /// Separate shortcut. Keep the learner’s current squeeze study intact.
     pub(super) fn practice(profile: &Profile, line: &Line, lesson: super::super::Lesson) -> Self {
         use super::super::Lesson;
+        let mut panel = Self::default();
+        let [h, k, a, b, c] = panel.selected();
         let mode = match lesson {
             Lesson::Flop => Launch::Play { through: false },
             Lesson::Through => Launch::Play { through: true },
             Lesson::Call => Launch::Call,
+            Lesson::Joint => Launch::Joint([a, b, c]),
         };
-        let mut panel = Self::default();
-        let [h, k, a, b, c] = panel.selected();
         let setup = panel.setup;
         panel.run = match profile.flop(line, [a, b, c]) {
             Ok(start) => Screen::launch(move |stop| solve::train(start, [h, k], setup, mode, stop)),

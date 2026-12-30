@@ -43,7 +43,11 @@ impl Path {
             line: Vec::new(),
         }
     }
-    pub(super) fn facing_bet(study: &Arc<Study>, pair: [u8; 2]) -> Result<Self, String> {
+    pub(super) fn facing_bet(
+        study: &Arc<Study>,
+        pair: [u8; 2],
+        continue_to_turn: Option<[u8; 3]>,
+    ) -> Result<Self, String> {
         let mut path = Self::new(pair);
         let root = study.plan().tree().root();
         let blind = root.actor().ok_or("No player to check.")?;
@@ -59,7 +63,14 @@ impl Path {
             return Err("This line has no big blind call.".into());
         }
         path.line.extend([(blind, Action::Check), (button, bet)]);
-        path.drill = Some(Box::new(Drill::new(study, &path.line, pair)));
+        if let Some(board) = continue_to_turn {
+            path.line.push((blind, Action::Call));
+            path.deck = Some(Box::new(deck::Picker::four_of_spades(
+                pair, study, &path.line, board,
+            )?));
+        } else {
+            path.drill = Some(Box::new(Drill::new(study, &path.line, pair)));
+        }
         Ok(path)
     }
     pub(super) fn show(
