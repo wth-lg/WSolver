@@ -13,6 +13,27 @@ pub(super) struct Set {
     rounds: Vec<u32>,
 }
 impl Set {
+    pub(super) fn resumed(ex: &Exercise, answers: &[Assessment]) -> Self {
+        let current = answers.len().min(SIZE - 1);
+        Self {
+            current,
+            first: ex
+                .questions
+                .iter()
+                .zip(answers)
+                .map(|(q, &answer)| (q.hand, answer))
+                .collect(),
+            rounds: ex
+                .questions
+                .iter()
+                .take(answers.len())
+                .map(|q| q.round)
+                .collect(),
+            selected: (answers.len() == SIZE).then_some(current),
+            replay: false,
+        }
+    }
+
     pub(super) fn record(&mut self, round: u32, pair: [u8; 2], m: Assessment) {
         if self.first.len() == self.current {
             self.first.push((pair, m));
