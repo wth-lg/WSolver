@@ -3,6 +3,7 @@
 //! model. Folded hands and all their earlier decisions still affect the deal.
 
 mod advance;
+mod assessment;
 mod chance;
 mod checks;
 mod fit;
@@ -10,6 +11,7 @@ mod plan;
 mod play;
 mod prices;
 mod reply;
+pub use assessment::{Assessment, Comparison, Grade, PriceSource};
 pub use chance::{Chance, Deal};
 pub use checks::Budgets;
 pub use fit::{Decision, Estimate, Study};
