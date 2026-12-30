@@ -1955,8 +1955,15 @@ payout can follow a different odd-cent rule.
    **8♥ 8♦**, try **Call 9 bb** into 27 bb. In this model the call earns
    about 0.092 bb less on average than **Raise to 27 bb**.
 2. Choose **Reveal recorded action**. The recorded fold costs 8.857 bb
-   against the best move here. A recorded size outside this menu gets
-   no grade. **Back to Review** leaves your grade and Session unchanged.
+   against the best move here. A different bet size gets no estimated
+   loss in this menu unless the model offers it.
+3. Choose **Grade & compare** to grade the recording in Review. With a
+   grade already open, choose **Compare models**. On this hand the
+   grade favors the call. Practice favors the raise by a small amount.
+4. Choose **Check at 0.001%**. Both estimates now favor calling by less
+   than 0.005 bb. [See why the leader can change](session-speed.md#check-a-close-choice).
+   **Show 0.1%** restores the starter view. The extra check leaves your
+   original grade and Session unchanged.
 
 Practice runs a fresh Native solve without rake using your street-start
 ranges and only the play before your choice. You can bet half the pot or
@@ -1966,8 +1973,10 @@ can add sizes. Practice allows up to two raises on this street.
 the raise limit. Here it allows just one raise. **Try this decision**
 and Session retries reuse the original grade’s menu and values.
 
-**Cancel** or **Esc** discards a pending result. The solve finishes in
-the background before another can start.
+While practice is starting, **Cancel** or **Esc** discards the
+pending result. A grade you request after reveal stays in Review even
+if you leave the comparison. **Stop check** discards a tighter check.
+The current solve finishes in the background before another can start.
 
 ## Open a graded hand in Study
 
@@ -2105,9 +2114,12 @@ To [add your own hands](#combine-hand-histories), paste or drop
 
 Find a heads-up postflop decision, enter both players’ ranges at the
 start of that street and choose **Queue decision**. Add up to 32 choices.
-**Grade session** starts the solves. Cancellation takes effect between
-choices. Editing the queue clears the breakdown. Grade again after a
-change. With no grades there is no total.
+**Grade session** starts the solves. To try a larger queue, choose
+**1 at a time → Up to 4** before grading. Jobs share a time budget
+and reserve up to eight workers and 1,024 MiB of estimated tree memory
+in total. Running jobs can finish after you cancel. Editing the queue
+clears the breakdown. Grade again after a change. With no grades there
+is no total. See [when extra jobs help](session-speed.md).
 
 ### Resume a saved queue
 
@@ -2130,9 +2142,11 @@ Try it once with the three example hands.
 with the queue option checked. Opening **Saved copies** directly leaves
 the option off. Both save the entire hand list, including hidden text,
 notes, tags, filters and replay step. Including the queue adds the selected
-time limit, up to 32 requests and both players’ range text for each
-request. Everything in the copy is unencrypted. Save under another name
-to keep later edits. Older versions cannot read copies that include a queue.
+time limit, speed, up to 32 requests and both players’ range text for
+each request. Everything in the copy is unencrypted. Save under another
+name to keep later edits. Speed settings above one require 0.69 or later.
+Older queue copies reopen at one job. Choose **1 at a time** before
+saving to keep the queue readable by 0.68.
 
 #### Keep the current hand list
 
@@ -4791,7 +4805,12 @@ reason before changing the ranges or budget.
 
 ### Rank decisions in Terminal
 
-**Session** processes 1–32 requests in order. In [the sample](../examples/session.json),
+**Session** accepts 1–32 requests and returns them in input order.
+Append `--jobs 2`, `--jobs 3` or `--jobs 4` to let independent solves overlap.
+The default and `--jobs 1` use the original serial format. With two to
+four jobs, `parallel` reports `requested_jobs`, `peak_jobs`, `peak_workers`
+and `peak_estimated_mib`. Estimates cover tree reservations. Measure
+the whole process for actual memory use. In [the sample](../examples/session.json),
 the same three choices as in [Review](#review-a-session) cost 9.229 bb in total.
 Pine’s fold tops `ranked` at 9.184 bb. Check `rows` for one unsupported choice and one
 `duplicate_request`. Only graded choices enter `total_ev_loss_bb` and
