@@ -24,8 +24,12 @@ pub(crate) fn parse(args: &[String]) -> Result<Plan, String> {
     };
     let methods = match args {
         [] if !tight => vec![],
+        [flag, key] if flag == "--later" && key == "all" => choices().collect(),
         [flag, key] if flag == "--later" => vec![find(key)?],
         [flag, key, second, other] if flag == "--later" && second == "--versus" => {
+            if key == "all" || other == "all" {
+                return Err("use --later all on its own or name two methods with --versus".into());
+            }
             let pair = vec![find(key)?, find(other)?];
             if key == other {
                 return Err("choose two different methods for --versus".into());
@@ -33,7 +37,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Plan, String> {
             pair
         }
         _ => return Err(
-            "expected analyze HISTORY REQUEST.json [--later METHOD [--versus METHOD] [--tight]]"
+            "expected analyze HISTORY REQUEST.json [--later METHOD [--versus METHOD] [--tight]] or --later all [--tight]"
                 .into(),
         ),
     };

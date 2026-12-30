@@ -53,7 +53,8 @@ Methods over the memory limit after base setup are marked memory_limit and skipp
 Use - for stdin. Try wsolver replay examples/replay.txt
 For a local no-rake solve, run wsolver analyze examples/replay.txt examples/analyze.json
 Append --later stock --versus dcfr-plus to compare the same move under two Compact updates.
-Use the keys above or wop-cfr (at least 501 rounds). Each run gets a separate 15-second limit.
+Use keys above or wop-cfr (at least 501 rounds). Use --later all to price all ten in order.
+Each run gets up to 15 seconds. The Native grade runs once.
 Add --tight at the end to ask for a 0.001% gap in the later runs at the same round limit.
 Read native for the original grade and later for average and best later play against each fixed opponent.
 Try wsolver session examples/replay.txt examples/session.json for a ranked, no-rake report.
