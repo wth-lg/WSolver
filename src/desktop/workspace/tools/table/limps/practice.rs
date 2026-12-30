@@ -1,7 +1,9 @@
 //! Conceal both the training mix and the paired prices until a move is chosen.
+mod session;
 use super::{Action, FULL, Lesson, Node, Screen, Setup, bb, class, example, seats};
 use crate::desktop::paint::*;
 use eframe::egui::*;
+use session::Page;
 use std::sync::Arc;
 use wsolver::table::sampled::six::{Drill, Grade, Outcome};
 
@@ -17,7 +19,8 @@ impl Drop for Practice {
 struct Hand {
     drill: Drill,
     hand: usize,
-    picked: Option<Grade>,
+    page: Page,
+    history: Vec<(usize, Grade)>,
 }
 
 impl<T: Setup> Lesson<T> {
@@ -37,7 +40,8 @@ impl<T: Setup> Lesson<T> {
             Ok(Hand {
                 drill,
                 hand,
-                picked: None,
+                page: Page::Ask,
+                history: Vec::new(),
             })
         });
     }
@@ -97,7 +101,14 @@ impl<T: Setup> Lesson<T> {
                     ui.ctx().request_discard("Practice the first seat");
                 }
             }
-            Screen::Ready(h) => h.show(ui, r, node, self.hand),
+            Screen::Ready(h) => {
+                if let Some(hand) = h.round(ui, row, r, node, self.hand) {
+                    self.practice = Practice::default();
+                    self.hand = hand;
+                    self.prices = super::prices::Prices::new(&self.profile);
+                    ui.ctx().request_discard("Study this hand");
+                }
+            }
             _ => (),
         }
         true
@@ -146,7 +157,12 @@ impl Hand {
         readout(ui, r.with_max_y(r.top() + 70.), "hidden hand", || {
             format!("{title}. Sample cards, {}. {sub}", card_names(&cards))
         });
-        if let Some(grade) = self.picked {
+        let current = match self.page {
+            Page::Answer => self.history.last(),
+            Page::Review(i) => self.history.get(i),
+            _ => None,
+        };
+        if let Some(&(_, grade)) = current {
             self.feedback(ui, r.with_min_y(r.top() + 88.), node, grade);
             return;
         }
@@ -165,12 +181,17 @@ impl Hand {
             if button(ui, tile, &name, None)
                 || allow_keys && ui.input_mut(|input| input.consume_key(Modifiers::NONE, keys[i]))
             {
-                self.picked = self.drill.grade(self.hand, i);
+                let grade = self
+                    .drill
+                    .grade(self.hand, i)
+                    .expect("eligible class and legal move");
+                self.history.push((self.hand, grade));
+                self.page = Page::Answer;
                 ui.ctx().request_discard("Show both prices");
                 return;
             }
         }
-        let hint = if self.hand == selected {
+        let hint = if !self.history.is_empty() || self.drill.eligible().contains(&selected) {
             "Pick a move or press its number. We compare the same options on two sets of cards. No postflop bets."
         } else {
             "The selected hand had too little support. Try this one instead. No postflop bets."
@@ -208,7 +229,8 @@ impl Hand {
             answer.push_str(&format!("{line}. {se}. "));
         }
         let note = "Positive favors your move. A clear result needs a gap over two standard errors on both samples. Both use the same training and no postflop bets.";
-        paragraph(ui, r.with_min_y(at(226.).y), note, MUTED);
-        readout(ui, r, "feedback", || format!("{answer}{note}"));
+        let body = r.with_max_y(r.bottom() - 50.);
+        paragraph(ui, body.with_min_y(at(226.).y), note, MUTED);
+        readout(ui, body, "feedback", || format!("{answer}{note}"));
     }
 }
