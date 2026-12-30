@@ -4,6 +4,10 @@ Why does a solver call a river bet with queens only half the time?
 Try the [river demo](../examples/river.json), then remove the bluffs. The change in the answer
 shows how much a strategy depends on the hands and actions you give the solver.
 
+[Why do two methods play the same hand differently?](hand-methods.md)
+Compare all ten methods on a recorded choice. Check the gap, keep the
+wager fixed and change how you respond to a raise.
+
 [Check a close choice](session-speed.md#check-a-close-choice) with
 pocket eights. Keep the game fixed and see how much the estimate moves.
 [Time a queue](session-speed.md) with one to four independent solves.

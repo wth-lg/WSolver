@@ -100,6 +100,19 @@ time on two of the seven games where both always reached the target.
 
 ## What a small gap tells you
 
+The [recorded-hand experiment](hand-methods.md) prices the same
+call with ten methods. Seven reach 0.001% on sample #103. Their
+estimates of a call differ by less than 0.004 bb while their calling
+frequencies span 35 percentage points. Keep the method and opponent
+paired when comparing losses. Another player’s average strategy can
+change both the best reply and the value of taking it.
+
+[Recent work on the last iterate](https://arxiv.org/abs/2611.36410)
+analyzes a local convergence regime for scale-invariant predictive
+regret matching in matrix games. A turn with hidden cards and several
+decisions per player falls outside that model. WSolver keeps the
+average strategy and measures a fresh best response against it.
+
 [Try the same pocket eights twice](session-speed.md#check-a-close-choice).
 With two raises allowed, the most frequent action is a call. The move
 with the highest estimated EV changes from a raise to a call as the

@@ -1978,6 +1978,16 @@ pending result. A grade you request after reveal stays in Review even
 if you leave the comparison. **Stop check** discards a tighter check.
 The current solve finishes in the background before another can start.
 
+## Compare a recorded decision across methods
+
+After **Grade decision**, open **Compare later play**. Start with
+**Compare methods → HS-15** for two columns. For a wider comparison
+choose **Back to prices → Choose method → All methods**. Select the
+move to inspect, then run the missing methods. **Average play** follows
+each row’s measured strategy. **Best later play** improves your future
+replies against the same opponent. Try **Check all at 0.001%** on
+[the pocket eights example](hand-methods.md). The grade stays unchanged.
+
 ## Open a graded hand in Study
 
 1. Open **Review**. Start on sample **#103**, decision **5 of 5**.
@@ -5414,6 +5424,15 @@ cards) to `Preflight::continuation_bytes` and
 Both columns hold the opponent’s average strategy fixed. `profile_loss`
 assumes you follow the model later. `best_later_loss` lets you take the
 best allowed replies later. Each compares moves under its own rule.
+
+To include delayed averaging, use
+`Preflight::trial_continuation_bytes` and
+`Trainer::run_trial_with_continuation` with the same selection and
+`Trial`. Use `Trial::Regular(method)` for the nine regular choices.
+`Trial::Wop` needs at least 501 rounds. Read
+`Trial::averaged_rounds` for the number included in the average.
+The [hand comparison](hand-methods.md#reproduce-the-prices) uses
+the same API to price the exact cards and the recorded line.
 
 For example, take `8h8d` in `88` against `AA` on `Ts 7d 3c`, pot 6 bb,
 57 behind. Allow half-pot bets on every street and one raise on the
