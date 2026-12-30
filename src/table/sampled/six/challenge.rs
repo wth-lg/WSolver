@@ -1,7 +1,7 @@
 //! Fit against each continuation, then switch one player at a time on fresh deals.
 use super::super::{
     Plan, Sampler,
-    chart::{Accumulator, Estimate, Outcome},
+    chart::{Accumulator, Estimate},
     evaluate::{BLOCK, Fit, Frozen, Interval, Options, Scoring, draw},
     plan::{Branch, STACK},
 };
@@ -9,7 +9,7 @@ use super::{CLASSES, Continuation, Decision, MASKS, Profile, SEATS, reach::Reach
 use crate::table::{MAX_SEATS, deals::sample::Sample};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Two independently fitted alternatives, each tested against its own
+/// Two separately fitted alternatives, each tested against its own
 /// opponents. The estimates are signed changes in net ticks. A negative
 /// gain means the fitted alternative did worse on the test deals.
 #[derive(Debug, PartialEq)]
@@ -80,12 +80,42 @@ fn select(plan: &Plan, fit: Fit, stop: &AtomicBool) -> Option<Switch> {
     Some(Switch { actions, counts })
 }
 
+const LANES: usize = 8;
+const LIMIT: u64 = 2_000_000_000;
+
+// Fixed reduction work and cost per proposal across both profiles.
+fn work(nodes: usize, branches: usize) -> (u64, u64) {
+    let leaves = nodes - branches;
+    let hands = SEATS * CLASSES;
+    let rows = branches * CLASSES;
+    (
+        2 * (hands * (nodes + leaves * LANES) + rows * (LANES + 1)) as u64,
+        2 * (2 * nodes + 16 * SEATS + MASKS) as u64,
+    )
+}
+
 impl Continuation {
+    pub(super) fn test_options(&self) -> Options {
+        let options = self.options();
+        let decisions = self.decisions();
+        let nodes = 1 + decisions.iter().map(|d| d.actions.len()).sum::<usize>();
+        let (fixed, each) = work(nodes, decisions.len());
+        // Fit twice as many deals as we score. Round down to whole blocks.
+        let blocks = (LIMIT - fixed) / (3 * each * BLOCK as u64);
+        let test = (blocks.min(192) * BLOCK as u64) as u32;
+        Options {
+            fit: 2 * test,
+            test,
+            threads: options.threads,
+            max_memory_mb: options.max_memory_mb,
+        }
+    }
+
     fn challenge_plan(&self, o: Options) -> Result<Plan<'_>, String> {
         let p = self.original();
         let tree = p.tree();
         let n = tree.node_count();
-        let lanes = 8;
+        let lanes = LANES;
         let (branches, leaves) = Branch::below(
             tree,
             self.root(),
@@ -97,10 +127,9 @@ impl Continuation {
         let rows = branches.len() * CLASSES;
         let hands = SEATS * CLASSES;
         let attempts = u64::from(o.fit) + u64::from(o.test);
-        let work = 2
-            * (attempts * (2 * nodes + 16 * SEATS + MASKS) as u64
-                + (hands * (nodes + leaves.len() * lanes) + rows * (lanes + 1)) as u64);
-        if work > 2_000_000_000 {
+        let (fixed, each) = work(nodes, branches.len());
+        let work = fixed + each * attempts;
+        if work > LIMIT {
             return Err(format!(
                 "{work} work units exceed 2000000000. Reduce fit or test deals."
             ));
@@ -159,9 +188,7 @@ impl Continuation {
         let tickets = weights.tickets(&p.classes, &mut source)?;
         // The seat changing play can deviate only from this decision onward.
         // Include even its OWN earlier action probabilities in the deal weight.
-        for (x, q) in weights.0.iter_mut().flatten().zip(tickets.iter().flatten()) {
-            *x /= f64::from(*q);
-        }
+        weights.correct(&tickets);
         let original = Line {
             base: p,
             rows: plan
@@ -213,18 +240,7 @@ impl Continuation {
                     .map(|(i, &combo)| weights.0[i][p.classes[combo as usize] as usize])
                     .product();
                 for ((stat, l), r) in stats.iter_mut().zip(x).zip(y) {
-                    // Treat the two gains as a pair of prices. Only the two
-                    // values and their difference are read, never a policy mix.
-                    let mut pair = Outcome {
-                        hand: 0,
-                        weight: w,
-                        prefix: false,
-                        suffix: false,
-                        ticks: Default::default(),
-                    };
-                    pair.ticks[0] = l.deviation - l.baseline;
-                    pair.ticks[1] = r.deviation - r.baseline;
-                    stat.record(&[0.5; 2], false, &pair);
+                    stat.observe(w, &[l.deviation - l.baseline, r.deviation - r.baseline]);
                 }
             }
             true

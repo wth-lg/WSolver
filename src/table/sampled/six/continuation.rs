@@ -140,9 +140,7 @@ impl Profile {
         // across actions and batches. It scales their entire regret row
         // equally and cancels in regret matching. Own reach in the average
         // starts anew at the selected public decision.
-        for (x, q) in ratio.0.iter_mut().flatten().zip(tickets.iter().flatten()) {
-            *x /= f64::from(*q);
-        }
+        ratio.correct(&tickets);
         let layout = Layout {
             opening: &self.opening,
             branches: &branches,

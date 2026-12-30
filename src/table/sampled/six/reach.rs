@@ -27,6 +27,12 @@ impl Reach {
         }
     }
 
+    pub fn correct(&mut self, tickets: &[[f32; CLASSES]; SEATS]) {
+        for (x, q) in self.0.iter_mut().flatten().zip(tickets.iter().flatten()) {
+            *x /= f64::from(*q);
+        }
+    }
+
     // Sampling tickets stay strictly positive even at zero target reach.
     // The caller corrects with the original probabilities and these exact
     // ticket weights, including the hands of players who folded.

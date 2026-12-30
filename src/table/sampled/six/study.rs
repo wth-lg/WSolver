@@ -1,6 +1,6 @@
 //! A bounded comparison for the local six-seat lesson.
 use super::super::chart::Options;
-use super::{Chart, Continuation, Profile, Sampling, TrainingDraws};
+use super::{Challenge, Chart, Continuation, Profile, Sampling, TrainingDraws};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -13,6 +13,23 @@ pub struct Comparison {
     pub continuation: Continuation,
     pub original: Chart,
     pub retrained: Chart,
+}
+
+impl Comparison {
+    /// Fit and score after both price checks. Use the same proposal offsets
+    /// across the preset's methods. Call [Continuation::challenge] directly
+    /// to reserve other intervals or choose different limits.
+    pub fn test(&self, stop: &AtomicBool) -> Result<Option<Challenge>, String> {
+        let c = &self.continuation;
+        let start = 50_000_000u64
+            .max(self.original.interval.proposals.end)
+            .max(self.retrained.interval.proposals.end);
+        c.challenge(
+            start.saturating_sub(c.proposals().end),
+            c.test_options(),
+            stop,
+        )
+    }
 }
 
 impl Profile {
