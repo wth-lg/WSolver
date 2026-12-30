@@ -10,6 +10,8 @@ use std::sync::{
 
 #[derive(Clone)]
 pub struct Practice {
+    hero: usize,
+    entered_after: usize,
     through: bool,
     previous: Vec<through::Round>,
     study: Arc<Study>,
@@ -30,20 +32,64 @@ impl Study {
         hand: Option<u16>,
         cancel: &AtomicBool,
     ) -> Result<Option<Practice>, String> {
+        self.deal(None, round, hand, cancel)
+    }
+
+    /// Start in the acting seat after these public moves on this street.
+    /// Each round has its own block of 4096 attempts away from ordinary
+    /// practice. The same round and inputs repeat the deal.
+    pub fn practice_at(
+        self: &Arc<Self>,
+        line: &[(usize, Action)],
+        round: u32,
+        hand: Option<u16>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Practice>, String> {
+        self.deal(Some(line), round, hand, cancel)
+    }
+
+    fn deal(
+        self: &Arc<Self>,
+        line: Option<&[(usize, Action)]>,
+        round: u32,
+        hand: Option<u16>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Practice>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
         let o = self.options();
         let end = o.start + u64::from(o.batches) * o.batch_size as u64;
         const ATTEMPTS: u64 = 4096;
-        let start = end + (1 << 27) + u64::from(round) * ATTEMPTS;
+        let here = self.plan().tree().replay(line.unwrap_or_default())?;
+        let hero = here
+            .actor()
+            .ok_or("Choose a decision before the betting round ends.")?;
+        // Each region spans 2^44 proposals across all u32 round numbers.
+        let region = if line.is_some() { 1 << 45 } else { 1 << 27 };
+        let start = end + region + u64::from(round) * ATTEMPTS;
         self.plan().fresh(o.seed, start, ATTEMPTS)?;
-        let mut chance = self.plan().start().for_play(o.seed, start, hand)?;
+        let f = self.plan().start();
+        let mut chance = if line.is_some() {
+            f.given_line(
+                o.seed,
+                start,
+                hand.map(|id| (hero, id)),
+                &self.path(here.index()),
+            )?
+        } else {
+            f.for_play(o.seed, start, hand)?
+        };
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
             .build()
             .map_err(|e| e.to_string())?;
-        let stream = o.seed ^ u64::from(round).wrapping_mul(0xa076_1d64_78bd_642f);
+        let salt = if line.is_some() {
+            0x20d0_6c15_e932_a945
+        } else {
+            0
+        };
+        let stream = o.seed ^ salt ^ u64::from(round).wrapping_mul(0xa076_1d64_78bd_642f);
         let mut accept = Random(stream ^ 0x91e1_0da5_c79e_7b1d);
         while chance.position() < start + ATTEMPTS {
             let Some(deals) = chance.next_batch(32, &pool, cancel)? else {
@@ -52,12 +98,14 @@ impl Study {
             for &deal in deals {
                 if accept.pick([deal.weight, 1. - deal.weight].into_iter())? == 0 {
                     return Ok(Some(Practice {
+                        hero,
+                        entered_after: line.unwrap_or_default().len(),
                         through: false,
                         previous: Vec::new(),
                         study: Arc::clone(self),
                         deal,
-                        index: self.plan().tree().root().index(),
-                        history: Vec::new(),
+                        index: here.index(),
+                        history: line.unwrap_or_default().to_vec(),
                         moves: Random(stream ^ 0x7ac3_4499_b235_eb23),
                         fallback: deal.fallback != 0,
                     }));
@@ -70,7 +118,12 @@ impl Study {
 
 impl Practice {
     pub fn hero(&self) -> usize {
-        self.study.plan().start().first()
+        self.hero
+    }
+
+    /// Number of actions on the initial street that preceded this drill.
+    pub fn entered_after(&self) -> usize {
+        self.entered_after
     }
 
     pub fn node(&self) -> Node<'_> {

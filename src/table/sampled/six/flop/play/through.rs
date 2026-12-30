@@ -11,7 +11,7 @@ pub(super) struct Round {
 impl Practice {
     /// Choose before the first move. By default practice plays a single street.
     pub fn play_to_river(&mut self, yes: bool) -> Result<(), &'static str> {
-        if !self.history.is_empty() || !self.previous.is_empty() {
+        if self.history.len() != self.entered_after || !self.previous.is_empty() {
             return Err("Choose how far to play before the first action.");
         }
         self.through = yes;
@@ -31,6 +31,8 @@ impl Practice {
 
     /// Return each street's original policy for review after the hand.
     /// Evaluate moves separately under the assumptions of that street.
+    /// Skip the first [Self::entered_after] actions of the first round
+    /// when grading, since they were part of the initial situation.
     /// Empty during play and while waiting for another card.
     pub fn review(&self) -> impl Iterator<Item = (&Arc<Study>, &[(usize, Action)])> {
         let count = if self.payments().is_some() {
