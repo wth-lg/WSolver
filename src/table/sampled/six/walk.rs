@@ -10,6 +10,7 @@ pub(super) struct Layout<'a> {
     pub by_node: &'a [usize],
     pub classes: &'a [u8; COMBOS],
     pub bits: &'a [u16; COMBOS],
+    pub initial: Option<&'a super::reach::Reach>,
 }
 
 pub(super) struct Lane {
@@ -53,6 +54,9 @@ impl Lane {
                 // Count all dealt cards, even on paths pruned below.
                 self.dealt[seat][h] += 1;
             }
+            let reach = layout.initial.map_or([1.; SEATS], |prior| {
+                std::array::from_fn(|seat| prior.0[seat][hand[seat]])
+            });
             let showdown = layout.opening.showdown(deal.ranks().try_into().unwrap());
             Walk {
                 layout,
@@ -61,7 +65,7 @@ impl Lane {
                 bits,
                 showdown,
             }
-            .value(self, 0, [1.; SEATS]);
+            .value(self, layout.branches[0].node, reach);
         }
         true
     }
