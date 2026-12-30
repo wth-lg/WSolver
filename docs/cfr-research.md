@@ -1040,6 +1040,10 @@ the earlier incentives. [Safe multiplayer subgame resolving](https://arxiv.org/a
 gives conditions for bounding the effect of an update against a blueprint.
 This exercise has no such certificate.
 
+The [Mac timing comparison](speed.md#practice-a-sampled-decision)
+repeats these 72 training and response cases and five pricing
+scenarios after the engine changes. The six update rules are unchanged.
+
 ## Which method on the turn and river?
 
 **Keep a choice of methods.** Linear CFR had the smallest average

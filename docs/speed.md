@@ -557,3 +557,98 @@ command-line exports with one and four workers matched byte for byte.
 The full JSON takes about 37 MB. One four-worker command including
 serialization to `/dev/null` took 0.07 seconds wall time and peaked
 at 44,859,392 resident bytes. Timing a real file also includes storage.
+
+## Practice a sampled decision
+
+How long does the solver take to price a single hand? On this Mac, the
+median dropped from 2.96 ms to 2.33 ms with the build queue idle.
+A typical question compares **two** such samples. Drawing a hand,
+preparing the earlier strategies and painting the screen take extra time.
+
+I measured the same deals again during builds and desktop checks. In
+that run both hand and range pricing got slower overall. Use the table
+to judge a particular workload. The two sessions alone cannot isolate
+the cause of a difference.
+
+### What changed
+
+- With a known pair, draw the other seats around those cards. Avoid
+  repeated work on the one fixed combination.
+- For two legal actions, compute the positive regret shares directly.
+  Keep the same six update rules and the same fallback for zero mass.
+- Rank the live seats once per deal. Skip payout work for impossible
+  subsets of players. Cards of earlier folders still block the deck.
+
+All 24 runs agreed with the [training and response data](after-call.csv)
+and [decision prices](reached.csv) on every field except time. That
+includes the gains, estimated errors, deals accepted and fallback counts.
+This checks a finite set of reproducible positions at the precision
+of those files. A faster iteration alone says nothing about equilibrium.
+
+### Results on Apple silicon
+
+Each time is a median in milliseconds. **Saved** is the median of the
+percentage saved on each matched input. A negative number means more
+time. **Faster** counts inputs with a lower median in the new build.
+
+| Session | Work | Game | Before (ms) | After (ms) | Saved | Faster |
+|---|---|---|---:|---:|---:|---:|
+| quiet | train | squeeze | 91.20 | 72.79 | 20.3% | 24/24 |
+| quiet | train | call | 109.24 | 92.85 | 15.1% | 24/24 |
+| quiet | train | limps | 199.45 | 192.00 | 3.6% | 24/24 |
+| quiet | train | all | 109.24 | 92.85 | 15.1% | 72/72 |
+| quiet | reply | squeeze | 56.17 | 46.45 | 17.2% | 24/24 |
+| quiet | reply | call | 63.92 | 56.41 | 11.8% | 24/24 |
+| quiet | reply | limps | 317.08 | 320.24 | -0.6% | 4/24 |
+| quiet | reply | all | 63.92 | 56.41 | 11.8% | 52/72 |
+| quiet | fixed | all | 2.96 | 2.33 | 22.3% | 80/80 |
+| quiet | range | all | 12.34 | 11.46 | 12.1% | 32/40 |
+| busy | train | squeeze | 123.13 | 76.37 | 38.1% | 24/24 |
+| busy | train | call | 115.96 | 100.00 | 10.5% | 22/24 |
+| busy | train | limps | 231.19 | 234.82 | 1.2% | 13/24 |
+| busy | train | all | 132.17 | 100.00 | 18.0% | 59/72 |
+| busy | reply | squeeze | 77.21 | 49.78 | 30.2% | 24/24 |
+| busy | reply | call | 69.60 | 62.26 | 11.9% | 21/24 |
+| busy | reply | limps | 392.96 | 423.62 | -3.7% | 10/24 |
+| busy | reply | all | 84.11 | 62.26 | 16.6% | 55/72 |
+| busy | fixed | all | 3.18 | 3.29 | -1.3% | 35/80 |
+| busy | range | all | 13.39 | 15.16 | -14.3% | 3/40 |
+
+- **Train** uses the flop Q♠ 8♥ 3♣ and one half-pot size. Squeeze
+  leaves two players in a 23 bb pot, call leaves three in 8 bb,
+  limps leaves six in 6 bb. Each uses six methods and four seeds
+  (28190 to 28193). **Reply** fits and checks responses to each
+  strategy on fresh deals. See the [method comparison](cfr-research.md#which-method-after-the-call).
+- **Fixed** prices K♣ Q♦. **Range** prices all eligible hands. The
+  KQo summary comes from the range calculation and contributes no
+  extra time here. There are five [decisions](line-sampling.md),
+  four repeats and two sampling methods per decision. Each repeat
+  has one range and two fixed-hand calls per method. In the
+  [raw timings](drill-speed.csv), input `4-2` means repeat four,
+  second fixed-hand call.
+
+### Repeat on this Mac
+
+Measured December 30, 2026 on a 16-core M3 Max with 64 GiB of memory,
+macOS 27.3 and rustc 1.99.1. I built separate source archives of
+[0.79.0](https://github.com/wth-lg/WSolver/commit/4d6fba3850479f282de7b4d72cb5d858ec01fb7b)
+and [the engine after #1105](https://github.com/wth-lg/WSolver/commit/c8ae2cbd584390da32f19bc395bd0bf497a95f7b).
+Use these commands in each archive with eight solver workers.
+
+```sh
+cargo build --locked --release --example after_call
+target/release/examples/after_call study 8 4
+target/release/examples/after_call reach 8 4
+```
+
+For each session, run each pair six times, alternating which binary
+goes first. The unprefixed timing columns are from the quiet session
+with builds idle. The `busy_` columns are from the earlier session
+with other builds and app checks in progress. Background system
+activity continued in both.
+
+For each of the 264 inputs, take the median of six times per binary
+and calculate `100 × (1 − after / before)`. Then take the median
+of each column across inputs in the group. The median of those
+percentages can differ from the percentage calculated from the
+two displayed times.
