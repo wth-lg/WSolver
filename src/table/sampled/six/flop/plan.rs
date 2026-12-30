@@ -79,6 +79,11 @@ impl Plan {
     pub fn start(&self) -> &Flop {
         &self.start
     }
+    /// Betting choices from the flop through the current board. A street
+    /// keeps its complete menu even when all players checked.
+    pub fn menus(&self) -> &Postflop {
+        &self.menus
+    }
     pub fn tree(&self) -> &Tree {
         &self.tree
     }

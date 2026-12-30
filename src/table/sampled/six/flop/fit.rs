@@ -80,8 +80,12 @@ impl Study {
 impl Plan {
     pub(super) fn fresh(&self, seed: u64, start: u64, count: u64) -> Result<(), String> {
         let s = self.start();
-        for before in std::iter::once(&s.preflop).chain(s.previous.iter().flat_map(|h| &h.training))
-        {
+        for before in std::iter::once(&s.preflop).chain(
+            s.previous
+                .iter()
+                .flat_map(|h| &h.training)
+                .map(|p| &p.options),
+        ) {
             let end = before.start + u64::from(before.batches) * before.batch_size as u64;
             if seed == before.seed && start < end && before.start < start.saturating_add(count) {
                 return Err("Use fresh deals after earlier training.".into());

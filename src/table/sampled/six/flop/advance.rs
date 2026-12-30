@@ -1,12 +1,44 @@
 //! Condition on a completed public betting round and one new board card.
 //! Retain physical reach weights without keeping the previous solver alive.
-use super::{super::Options, Action, Arc, COMBOS, Card, Flop, Prior, SEATS, Study, combo_cards};
+use super::{
+    super::{Options, Rule, Sampling},
+    Action, Arc, COMBOS, Card, Flop, Prior, SEATS, Study, combo_cards,
+};
 use crate::table::streets::Postflop;
+
+/// The actual fit for one round, including alternatives that no one took.
+#[derive(Clone, Copy, Debug)]
+pub struct StreetTraining {
+    pub rule: Rule,
+    pub sampling: Sampling,
+    pub options: Options,
+}
+
+impl Study {
+    fn current_training(&self) -> StreetTraining {
+        StreetTraining {
+            rule: self.rule(),
+            sampling: self.sampling(),
+            options: self.options(),
+        }
+    }
+
+    /// Postflop fits in order, ending with the current study. The original
+    /// size choices on each street are available from [super::Plan::menus].
+    pub fn street_training(&self) -> impl DoubleEndedIterator<Item = StreetTraining> + '_ {
+        self.plan()
+            .start()
+            .previous
+            .iter()
+            .flat_map(|h| h.training.iter().copied())
+            .chain(std::iter::once(self.current_training()))
+    }
+}
 
 pub(super) struct History {
     pub hands: Box<[[Prior; COMBOS]]>,
     pub menus: Postflop,
-    pub training: Vec<Options>,
+    pub training: Vec<StreetTraining>,
     pub starts: [usize; 2],
 }
 
@@ -14,7 +46,7 @@ impl History {
     pub fn bytes(&self) -> usize {
         size_of::<Self>()
             + size_of_val(&*self.hands)
-            + self.training.capacity() * size_of::<Options>()
+            + self.training.capacity() * size_of::<StreetTraining>()
             + [&self.menus.flop, &self.menus.turn, &self.menus.river]
                 .into_iter()
                 .map(|v| {
@@ -112,7 +144,7 @@ impl Study {
             .unwrap_or_default();
         let mut starts = next.previous.as_ref().map_or([0; 2], |h| h.starts);
         starts[next.board.len() - 3] = next.line.len();
-        training.push(self.options());
+        training.push(self.current_training());
         next.previous = Some(Arc::new(History {
             hands,
             starts,
