@@ -12,12 +12,18 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.67.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.66 or earlier,
+This guide covers **0.68.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.67 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
+
+**Which river decisions cost the most?** In **Review**, choose **Session →
+Load sample queue → Grade session**. Choose **Close → Board report → By
+high card → Total loss**. Open **Details** for the queen-high river and
+choose **Retry graded**. [Replay the fold with pocket eights](docs/board-report.md)
+to compare the price of calling with what actually happened.
 
 **Will two methods play the same cards alike?** Press **Command-K**,
 type `accuracy lesson` and press **Return**. Predict how far apart
@@ -421,7 +427,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.67.0, build 71).
+The script builds and verifies `target/WSolver.app` (0.68.0, build 72).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
