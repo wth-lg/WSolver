@@ -1,4 +1,5 @@
 //! Cache small hand reports only while this comparison is open.
+mod accuracy;
 mod choose;
 mod pair;
 mod view;
@@ -48,7 +49,8 @@ impl Slot {
 
 #[derive(Default)]
 pub(super) struct Comparison {
-    job: Option<(Arc<AtomicBool>, Receiver<Answer>)>,
+    job: Option<accuracy::Job>,
+    issue: Option<String>,
     slots: Vec<Slot>,
     active: usize,
     choosing: bool,
@@ -69,9 +71,10 @@ impl Comparison {
     }
 
     pub fn close(&mut self) {
-        if let Some((cancel, _)) = &self.job {
-            cancel.store(true, Ordering::Relaxed);
+        if let Some(job) = &self.job {
+            job.cancel();
         }
+        self.issue = None;
         self.first = None;
         self.slots.clear();
         self.choosing = false;
@@ -97,38 +100,6 @@ impl Comparison {
             return;
         }
         slot.answers[self.goal as usize] = None;
-        let trial = slot.method.trial;
-        let input = Input::from_grade(grade);
-        let input = match self.goal {
-            Goal::Original => input,
-            Goal::Tight => input.and_then(Input::tighter),
-        };
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        self.job = Some((cancel.clone(), rx));
-        let ctx = ctx.clone();
-        thread::spawn(move || {
-            let answer = input.and_then(|i| i.run(trial, &cancel));
-            let _ = tx.send(answer);
-            ctx.request_repaint();
-        });
-    }
-
-    // A cancelled worker keeps the solve slot until its reply drains.
-    pub fn poll(&mut self) {
-        let Some((cancel, rx)) = &self.job else {
-            return;
-        };
-        let answer = match rx.try_recv() {
-            Ok(answer) => answer,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => {
-                Err("The comparison stopped. Try smaller ranges.".into())
-            }
-        };
-        if !cancel.load(Ordering::Relaxed) {
-            self.slots[self.active].answers[self.goal as usize] = Some(answer);
-        }
-        self.job = None;
+        self.solve(ctx, grade, self.goal, &[index]);
     }
 }

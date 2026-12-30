@@ -78,6 +78,28 @@ impl Comparison {
         readout(ui, r.with_max_y(p.y + 73.), "pair title", || {
             format!("Compare methods. {summary}.")
         });
+        if Goal::Original.percent(grade) > TIGHT_TARGET {
+            let next = self.goal.other();
+            let pair = [first, self.active];
+            let title = if pair
+                .iter()
+                .all(|&i| matches!(self.slots[i].answer(next), Some(Ok(_))))
+            {
+                format!("Show both at {}%", next.percent(grade))
+            } else {
+                format!("Check both at {}%", next.percent(grade))
+            };
+            if button(
+                ui,
+                rect(r.right() - 199., p.y + 40., 199., 32.),
+                &title,
+                None,
+            ) && !repeating(ui)
+            {
+                self.solve(ui.ctx(), grade, next, &pair);
+                return;
+            }
+        }
         cards(ui, at(0., 81.), d);
         label(ui, at(0., 226.), "Move", 14., MUTED);
         for (column, index) in [first, self.active].into_iter().enumerate() {
