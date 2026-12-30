@@ -2,6 +2,9 @@
 //! with "call" or "limps" for a different table, or "study 8 4" for CSV.
 //! Use "journey 8 1" to play deal 1 or "later 8 4" for later-street CSV.
 //! Use "reach 8 4" to compare conditional prices over four fresh draws.
+//! Use "drill 8" or "cutoff 8" for five questions. Add 12122 to replay five moves.
+#[path = "after_call/drill.rs"]
+mod drill;
 #[path = "after_call/reach.rs"]
 mod reach;
 #[path = "after_call/streets.rs"]
@@ -50,7 +53,12 @@ fn prepare(mode: &str, threads: usize) -> Result<Arc<Plan>, String> {
             game.allow_limps = true;
             (0..5).map(|s| (s, Call)).chain([(5, Check)]).collect()
         }
-        _ => return Err("Choose squeeze, call, limps, study, journey, later or reach.".into()),
+        _ => {
+            return Err(
+                "Choose squeeze, call, limps, study, journey, later, reach, drill or cutoff."
+                    .into(),
+            );
+        }
     };
     build(&game, &line, threads)
 }
@@ -204,6 +212,13 @@ fn main() -> Result<(), String> {
         .ok()
         .filter(|n| (1..=16).contains(n))
         .ok_or("Choose 1 to 16 workers.")?;
+    if matches!(mode.as_str(), "drill" | "cutoff") {
+        let moves = args.next();
+        if args.next().is_some() {
+            return Err(format!("Use {mode} [workers] [five moves]."));
+        }
+        return drill::play(threads, mode == "cutoff", moves.as_deref());
+    }
     if mode == "journey" {
         let i = args
             .next()
