@@ -2,8 +2,10 @@
 //! Prepare winner payouts once and reuse them across every sampled deal.
 //! Folded cards still block the deck and folded chips still enter the pot.
 
+mod chart;
 mod train;
 mod walk;
+pub use chart::Chart;
 pub use train::EXAMPLE;
 
 use super::{Coverage, Options};
