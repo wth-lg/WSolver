@@ -14,6 +14,7 @@ struct Preview {
     example: [u8; 2],
 }
 pub(super) struct Picker {
+    comparison: Option<Box<super::joint::Panel>>,
     choice: Option<Preview>,
     pair: [u8; 2],
     solve: Screen<ResultView>,
@@ -36,6 +37,7 @@ impl Picker {
         Self {
             pair,
             choice: None,
+            comparison: None,
             solve: Screen::First,
             setup: Setup::half(study.rule()),
             settings: None,
@@ -86,6 +88,13 @@ impl Picker {
         line: &[(usize, Action)],
     ) -> bool {
         let area = left.union(side);
+        if let Some(panel) = &mut self.comparison {
+            if panel.show(ui, row, area) {
+                self.comparison = None;
+                ui.ctx().request_discard("Keep the same turn selected");
+            }
+            return false;
+        }
         if self.solve.running(ui,row,area,"Solving the next street…","Keeping earlier choices fixed. Training all six ranges, then pricing the example pair."){
             return false;
         }
@@ -229,6 +238,24 @@ impl Picker {
             ) {
                 self.settings = Some(Box::new(Draft::new(setup, f)));
                 ui.ctx().request_discard("Change this street");
+                return false;
+            }
+            if f.community().len() == 4
+                && f.live_mask().count_ones() == 2
+                && (button(
+                    ui,
+                    rect(row.right() - 481., row.top(), 166., row.height()),
+                    "Include river",
+                    Some(MINT),
+                ) || key(ui, Key::B))
+            {
+                self.comparison = Some(Box::new(super::joint::Panel::new(
+                    f,
+                    board,
+                    *example,
+                    setup.bet(f),
+                )));
+                ui.ctx().request_discard("Compare both streets");
                 return false;
             }
             let fee = bb(setup.bet(f));
