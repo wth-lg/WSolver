@@ -1,5 +1,7 @@
 //! Count public ranks and suits at one point in the replay.
+mod query;
 use super::*;
+use query::Query;
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum Ranks {
@@ -21,11 +23,13 @@ enum Suits {
 pub(super) struct Board {
     ranks: Option<Ranks>,
     suits: Option<Suits>,
+    #[serde(default, skip_serializing_if = "Query::empty")]
+    query: Query,
 }
 
 impl Board {
     pub(super) fn empty(&self) -> bool {
-        self.ranks.is_none() && self.suits.is_none()
+        self.ranks.is_none() && self.suits.is_none() && self.query.empty()
     }
 
     pub(super) fn matches(&self, cards: &[String]) -> bool {
@@ -37,27 +41,53 @@ impl Board {
         }
         let mut ranks = [0u8; 13];
         let mut suits = [0u8; 4];
+        let mut present = 0;
         for name in cards {
             let Ok(c) = parse_card(name) else {
                 return false;
             };
+            present |= 1u64 << c;
             ranks[rank(c) as usize] += 1;
             suits[suit(c) as usize] += 1;
         }
-        self.ranks.is_none_or(|r| {
-            r == match ranks.into_iter().max().unwrap() {
-                1 => Ranks::Distinct,
-                2 => Ranks::Pairs,
-                _ => Ranks::Trips,
-            }
-        }) && self.suits.is_none_or(|s| {
-            s == match suits.into_iter().max().unwrap() {
-                1 => Suits::Distinct,
-                2 => Suits::Two,
-                3 => Suits::Three,
-                _ => Suits::FourPlus,
-            }
-        })
+        self.query.matches(&ranks, present)
+            && self.ranks.is_none_or(|r| {
+                r == match ranks.into_iter().max().unwrap() {
+                    1 => Ranks::Distinct,
+                    2 => Ranks::Pairs,
+                    _ => Ranks::Trips,
+                }
+            })
+            && self.suits.is_none_or(|s| {
+                s == match suits.into_iter().max().unwrap() {
+                    1 => Suits::Distinct,
+                    2 => Suits::Two,
+                    3 => Suits::Three,
+                    _ => Suits::FourPlus,
+                }
+            })
+    }
+
+    pub(super) fn cards(&self) -> String {
+        self.query.text.clone()
+    }
+
+    pub(super) fn cards_label(&self) -> String {
+        if self.query.empty() {
+            String::new()
+        } else {
+            format!("Board · {}", self.query.text)
+        }
+    }
+
+    pub(super) fn title(&self) -> String {
+        if self.query.empty() {
+            format!("Board · {}", self.label())
+        } else if self.ranks.is_some() || self.suits.is_some() {
+            format!("Board · {} + texture", self.query.text)
+        } else {
+            self.cards_label()
+        }
     }
 
     pub(super) fn label(&self) -> String {
@@ -83,10 +113,10 @@ impl Board {
         &mut self,
         ui: &mut Ui,
         street: &mut Option<Street>,
-        editing: &mut bool,
+        editing: &mut Option<String>,
     ) -> Option<bool> {
         use controls::options;
-        let (_, r) = ui.allocate_space(vec2(500., 412.));
+        let (_, r) = ui.allocate_space(vec2(500., 492.));
         let x = r.left();
         let y = r.top();
         let row = |offset| rect(x, y + offset, r.width(), 34.);
@@ -139,24 +169,56 @@ impl Board {
             "Two hearts and two clubs count as two. Trips or more includes a full house and four of a kind.",
             MUTED,
         );
+        let input = editing.as_mut()?;
+        let id = Id::unique("public board search");
+        let typed = Filter::query_field(
+            ui,
+            row(353.),
+            id,
+            input,
+            "Any board, or type Ac 7h 2, QQ or 10s",
+        );
+        ui.ctx()
+            .accesskit_node_builder(typed.id, |n| n.set_label("Cards on the board"));
+        let query = Query::try_from(input.clone());
+        let message = match &query {
+            Ok(_) => {
+                "Find these cards in any order. A means any ace. Ac A needs the ace of clubs and another ace."
+            }
+            Err(error) => error,
+        };
+        let color = if query.is_err() { CORAL } else { MUTED };
+        paragraph(ui, row(398.), message, color);
         let bottom = r.bottom() - 36.;
         if button(ui, rect(x, bottom, 124., 36.), "Clear board", None) {
             *self = Self::default();
+            input.clear();
+            TextEdit::store_state(ui.ctx(), id, Default::default());
+            return None;
         }
-        if button(
-            ui,
-            rect(r.right() - 245., bottom, 120., 36.),
-            "All filters",
-            None,
-        ) {
-            *editing = false;
+        if button(ui, rect(x + 134., bottom, 94., 36.), "Cancel", None) {
+            ui.close();
+            return None;
         }
-        button(
-            ui,
-            rect(r.right() - 113., bottom, 113., 36.),
-            "Apply",
-            Some(MINT),
-        )
-        .then_some(true)
+        if let Ok(query) = query {
+            self.query = query;
+            if button(
+                ui,
+                rect(r.right() - 245., bottom, 120., 36.),
+                "All filters",
+                None,
+            ) {
+                *editing = None;
+            }
+            if button(
+                ui,
+                rect(r.right() - 113., bottom, 113., 36.),
+                "Apply",
+                Some(MINT),
+            ) {
+                return Some(true);
+            }
+        }
+        None
     }
 }
