@@ -54,7 +54,7 @@ impl Prices {
                 .filter(|d| d.actor == c.actor && d.actions == c.actions)
                 .ok_or("Use the same decisions in both charts.")?;
             for class in 0..c.classes.len() {
-                if let (Some(mut x), Some(y)) = (candidate(c, class), candidate(other, class))
+                if let (Ok(mut x), Ok(y)) = (c.practice_check(class), other.practice_check(class))
                     && x.column == y.column
                 {
                     x.frequency = x.frequency.min(y.frequency);
@@ -67,46 +67,106 @@ impl Prices {
     }
 }
 
-fn candidate(c: &Chart, class: usize) -> Option<Exercise> {
-    const MIN_GAP_BB: f64 = 0.05;
-    const TICKS_PER_BB: f64 = 4.;
-    let row = c.classes.get(class)?;
-    let q = row.conditional.as_ref()?;
-    let mix = q.mix.as_ref()?;
-    if c.actions.len() < 2
-        || mix.len() != c.actions.len()
-        || q.values.len() != c.actions.len()
-        || !q.effective_samples.is_finite()
-        || !q.share.is_finite()
-        || row.training.reached < 64
-        || q.actor_fallback != 0
-        || q.prefix_fallback != 0
-        || q.effective_samples < 100.
-        || q.share < 0.001
-    {
-        return None;
-    }
-    let column = mix.iter().position(|p| (0.8..=1.0).contains(p))?;
-    let low = c.continuation(class, column)?.low;
-    let mut margin = f64::INFINITY;
-    for j in 0..c.actions.len() {
-        if j != column {
-            let high = c.continuation(class, j)?.high;
-            let se = q.difference(column, j)?.standard_error?;
-            let gap = low - high - 3. * se;
-            if !gap.is_finite() || gap <= MIN_GAP_BB * TICKS_PER_BB {
-                return None;
-            }
-            margin = margin.min(gap);
+/// First reason a single chart cannot support a practice answer.
+/// More than one check can fail for the same class.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Skip {
+    /// Invalid row, missing price inputs or unavailable paired error.
+    Unavailable,
+    /// The class did not reach this decision in pricing.
+    OffPath,
+    /// The player or an earlier move used play without training support.
+    Untrained,
+    /// Below 0.1% of the hands at this decision.
+    Rare,
+    /// Fewer than 64 training deals reached the decision with this class.
+    FewTraining,
+    /// Fewer than 100 effective pricing deals.
+    FewPricing,
+    /// No single action has at least 80% of the play.
+    Mixed,
+    /// The most frequent action fell short against at least one alternative.
+    /// Indices follow chart order. The weakest adjusted margin can be negative.
+    InsufficientEdge {
+        column: usize,
+        rival: usize,
+        margin: f64,
+    },
+}
+
+impl Chart {
+    /// Apply the [Prices::practice] checks to one class in one run.
+    /// An exercise needs the same qualifying move on a second run.
+    /// All margins use quarter-blind ticks.
+    pub fn practice_check(&self, class: usize) -> Result<Exercise, Skip> {
+        let row = self.classes.get(class).ok_or(Skip::Unavailable)?;
+        let q = row.conditional.as_ref().ok_or(Skip::OffPath)?;
+        if q.actor_fallback != 0 || q.prefix_fallback != 0 {
+            return Err(Skip::Untrained);
         }
+        let mix = q.mix.as_ref().ok_or(Skip::Unavailable)?;
+        if self.actions.len() < 2
+            || mix.len() != self.actions.len()
+            || q.values.len() != self.actions.len()
+            || !q.effective_samples.is_finite()
+            || !q.share.is_finite()
+        {
+            return Err(Skip::Unavailable);
+        }
+        if q.share < 0.001 {
+            return Err(Skip::Rare);
+        }
+        if row.training.reached < 64 {
+            return Err(Skip::FewTraining);
+        }
+        if q.effective_samples < 100. {
+            return Err(Skip::FewPricing);
+        }
+        let column = mix
+            .iter()
+            .position(|p| (0.8..=1.0).contains(p))
+            .ok_or(Skip::Mixed)?;
+        let low = self
+            .continuation(class, column)
+            .ok_or(Skip::Unavailable)?
+            .low;
+        let mut margin = f64::INFINITY;
+        let mut rival = 0;
+        for j in 0..self.actions.len() {
+            if j == column {
+                continue;
+            }
+            let high = self.continuation(class, j).ok_or(Skip::Unavailable)?.high;
+            let se = q
+                .difference(column, j)
+                .and_then(|d| d.standard_error)
+                .ok_or(Skip::Unavailable)?;
+            let gap = low - high - 3. * se;
+            if !gap.is_finite() {
+                return Err(Skip::Unavailable);
+            }
+            if gap < margin {
+                margin = gap;
+                rival = j;
+            }
+        }
+        const MIN_GAP_BB: f64 = 0.05;
+        const TICKS_PER_BB: f64 = 4.;
+        if margin <= MIN_GAP_BB * TICKS_PER_BB {
+            return Err(Skip::InsufficientEdge {
+                column,
+                rival,
+                margin,
+            });
+        }
+        Ok(Exercise {
+            node: self.node,
+            actor: self.actor,
+            class,
+            column,
+            action: self.actions[column],
+            frequency: mix[column],
+            margin,
+        })
     }
-    Some(Exercise {
-        node: c.node,
-        actor: c.actor,
-        class,
-        column,
-        action: *c.actions.get(column)?,
-        frequency: mix[column],
-        margin,
-    })
 }
