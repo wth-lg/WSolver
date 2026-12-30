@@ -1,4 +1,5 @@
 //! A full-range river where agreement depends on what you measure.
+mod tighter;
 use super::*;
 use chop_solver::cards::{Card, parse_card};
 use std::sync::atomic::AtomicBool;
@@ -22,6 +23,7 @@ struct Run {
 struct Answer {
     runs: [Run; 2],
     overall: f64,
+    per_hand: f64,
     weight: f64,
 }
 
@@ -52,9 +54,11 @@ fn solve(goal: f64, stop: &AtomicBool) -> Result<Answer, String> {
         pass: t.stop == Stop::Target,
         bet: t.analysis.decision.hands[hand].policy[bet] * 100.,
     });
+    let changes = c.changes().ok_or("Cannot compare the two ranges")?;
     Ok(Answer {
         runs,
-        overall: c.changes().ok_or("Cannot compare the two ranges")?.distance * 100.,
+        overall: changes.distance * 100.,
+        per_hand: changes.shared.ok_or("No shared hands")?.distance * 100.,
         weight: d.decision.hands[hand].share.unwrap() * 100.,
     })
 }
@@ -65,6 +69,7 @@ pub(super) struct Lesson {
     pick: Option<usize>,
     job: Option<Job<Answer>>,
     answer: Option<Answer>,
+    tighter: tighter::Page,
     error: Option<String>,
 }
 
@@ -83,12 +88,24 @@ impl Lesson {
             self.job = None;
             match done {
                 Ok(v) => {
-                    self.answer = Some(v);
-                    focus(ui, "Try again");
+                    if let Some(i) = self.tighter.active {
+                        self.tighter.saved[i] = Some(v);
+                        focus(ui, "First result");
+                    } else {
+                        self.answer = Some(v);
+                        focus(ui, "Tighten goal");
+                    }
                 }
                 Err(e) => {
                     self.error = Some(e);
-                    focus(ui, "Check my pick");
+                    focus(
+                        ui,
+                        if self.tighter.active.is_some() {
+                            "Solve this goal"
+                        } else {
+                            "Check my pick"
+                        },
+                    );
                 }
             }
         }
@@ -98,7 +115,8 @@ impl Lesson {
         panel(ui, l);
         panel(ui, r);
         let (l, r) = (l.shrink(20.), r.shrink(21.));
-        board(ui, l);
+        let goal = self.tighter.goal();
+        board(ui, l, goal);
         let esc = ui.memory(|m| m.allows_interaction(ui.layer_id()))
             && ui.input_mut(|v| v.consume_key(Modifiers::NONE, Key::Escape));
         if let Some(j) = &self.job {
@@ -112,6 +130,25 @@ impl Lesson {
             }
             return false;
         }
+        if self.tighter.active.is_some() {
+            if button(
+                ui,
+                rect(l.right() - 112., l.top(), 112., 38.),
+                "First result",
+                None,
+            ) || esc
+            {
+                self.tighter.active = None;
+                self.error = None;
+                focus(ui, "Tighten goal");
+            } else if self
+                .tighter
+                .show(ui, r, self.answer.as_ref().unwrap(), &mut self.error)
+            {
+                self.start(ui, goal);
+            }
+            return false;
+        }
         if button(ui, rect(l.right() - 90., l.top(), 90., 38.), "Back", None) || esc {
             return true;
         }
@@ -119,7 +156,18 @@ impl Lesson {
         let bottom = r.with_min_y(r.bottom() - 43.);
         if let Some(answer) = &self.answer {
             answer.reveal(ui, r, self.pick.unwrap());
-            if button(ui, bottom, "Try again", Some(MINT)) {
+            if button(ui, bottom.with_min_x(x + 150.), "Tighten goal", Some(MINT)) {
+                self.tighter.active = Some(2);
+                focus(
+                    ui,
+                    if self.tighter.saved[2].is_some() {
+                        "First result"
+                    } else {
+                        "Solve this goal"
+                    },
+                );
+            }
+            if button(ui, bottom.with_max_x(x + 140.), "Try again", None) {
                 *self = Self::default();
                 focus(ui, PICKS[0]);
             }
@@ -166,20 +214,24 @@ impl Lesson {
         );
         readout(ui, hint, "prediction help", || help.into());
         if self.pick.is_some() && button(ui, bottom, "Check my pick", Some(MINT)) {
-            self.error = None;
-            match Job::start(ui.ctx().clone(), |stop, _| solve(GOAL, stop)) {
-                Ok(j) => {
-                    self.job = Some(j);
-                    focus(ui, "Stop solves");
-                }
-                Err(e) => self.error = Some(e),
-            }
+            self.start(ui, GOAL);
         }
         false
     }
+
+    fn start(&mut self, ui: &Ui, goal: f64) {
+        self.error = None;
+        match Job::start(ui.ctx().clone(), move |stop, _| solve(goal, stop)) {
+            Ok(j) => {
+                self.job = Some(j);
+                focus(ui, "Stop solves");
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
 }
 
-fn board(ui: &Ui, l: Rect) {
+fn board(ui: &Ui, l: Rect, pct: f64) {
     let (x, y, w) = (l.left(), l.top(), l.width());
     let title = "Accuracy lesson";
     heading(ui, pos2(x, y + 18.), title, 22., TEXT);
@@ -217,12 +269,16 @@ fn board(ui: &Ui, l: Rect) {
         }
     }
     let stakes = "Stacks of 17, 9 and 23 bb. Every player starts with all possible hands.";
-    let goal = "Goal   ·   0.5% of the pot";
-    let note = "Keep two players’ strategies fixed. Can the third gain more than 0.055 bb per deal on average by changing their play? To pass, the answer must be no for all three seats.";
+    let goal = format!("Goal   ·   {pct}% of the pot");
+    let cap = crate::desktop::deal::bb(pct * 11. / 100.);
+    let cap = cap.trim_end_matches('0');
+    let note = format!(
+        "Keep two players’ strategies fixed. Can the third gain more than {cap} bb per deal on average by changing their play? To pass, the answer must be no for all three seats."
+    );
     let y = felt.bottom();
     paragraph(ui, rect(x, y + 15., w, 55.), stakes, MUTED);
-    heading(ui, pos2(x, y + 92.), goal, 18., MINT);
-    paragraph(ui, rect(x, y + 117., w, 97.), note, TEXT);
+    heading(ui, pos2(x, y + 92.), &goal, 18., MINT);
+    paragraph(ui, rect(x, y + 117., w, 97.), &note, TEXT);
     readout(ui, l.with_min_y(felt.top()), "accuracy board", || {
         format!(
             "{title}. {name}. {}. {hero}. {}. {stakes} {goal}. {note}",
