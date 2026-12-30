@@ -145,6 +145,10 @@ type Net = [i64; SEATS];
 pub struct Opening {
     game: Game,
     tree: Tree,
+    payouts: Payouts,
+}
+
+struct Payouts {
     leaves: Vec<Option<Leaf>>,
     nets: Vec<Net>,
 }
@@ -157,7 +161,7 @@ struct Leaf {
 
 /// One ranking applied to all terminal nodes of an [Opening].
 pub struct Showdown<'a> {
-    game: &'a Opening,
+    game: &'a Payouts,
     slots: [u8; MASKS],
 }
 
@@ -198,10 +202,44 @@ impl Opening {
         if tree.root().actor().is_none() {
             return Err("Forced posts leave no decisions.");
         }
-        let mut leaves = vec![None; tree.node_count()];
+        let payouts = Payouts::prepare(
+            tree.node_count(),
+            |i| tree.node(i).unwrap().pots(),
+            |i, ranks| tree.node(i).unwrap().settle(ranks),
+        )?;
+        Ok(Self {
+            game: game.clone(),
+            tree,
+            payouts,
+        })
+    }
+
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    /// Heap buffers for payout lookup, excluding the tree and allocator.
+    pub fn payout_bytes(&self) -> usize {
+        self.payouts.bytes()
+    }
+
+    /// Higher ranks win. Only equality and ordering matter.
+    pub fn showdown(&self, ranks: [u8; SEATS]) -> Showdown<'_> {
+        self.payouts.showdown(ranks)
+    }
+}
+
+impl Payouts {
+    fn prepare(
+        nodes: usize,
+        pots: impl Fn(usize) -> Option<crate::table::Pots>,
+        settle: impl Fn(usize, &[bool; SEATS]) -> Result<crate::table::Settlement, &'static str>,
+    ) -> Result<Self, &'static str> {
+        debug_assert!(nodes <= MAX_NODES);
+        let mut leaves = vec![None; nodes];
         let mut count = 0u32;
         for (i, slot) in leaves.iter_mut().enumerate() {
-            let Some(pots) = tree.node(i).unwrap().pots() else {
+            let Some(pots) = pots(i) else {
                 continue;
             };
             let [pot] = pots.layers() else {
@@ -218,35 +256,24 @@ impl Opening {
         let mut nets = Vec::with_capacity(count as usize);
         for (i, &slot) in leaves.iter().enumerate() {
             let Some(leaf) = slot else { continue };
-            let node = tree.node(i).unwrap();
             let mut subset = leaf.eligible;
             while subset != 0 {
                 let ranks: [bool; SEATS] = std::array::from_fn(|s| subset & (1 << s) != 0);
-                let paid = node.settle(&ranks)?;
+                let paid = settle(i, &ranks)?;
                 nets.push(std::array::from_fn(|s| paid.net[s]));
                 subset = (subset - 1) & leaf.eligible;
             }
         }
-        Ok(Self {
-            game: game.clone(),
-            tree,
-            leaves,
-            nets,
-        })
+        Ok(Self { leaves, nets })
     }
 
-    pub fn tree(&self) -> &Tree {
-        &self.tree
-    }
-
-    /// Heap buffers for payout lookup, excluding the tree and allocator.
-    pub fn payout_bytes(&self) -> usize {
+    fn bytes(&self) -> usize {
         self.leaves.capacity() * size_of::<Option<Leaf>>() + self.nets.capacity() * size_of::<Net>()
     }
 
     /// Higher ranks win. Only equality and ordering matter. Remove the
     /// lowest seat bit to reuse a smaller set's best rank and tied winners.
-    pub fn showdown(&self, ranks: [u8; SEATS]) -> Showdown<'_> {
+    fn showdown(&self, ranks: [u8; SEATS]) -> Showdown<'_> {
         let mut best = [0; MASKS];
         let mut winners = [0; MASKS];
         let mut slots = [0; MASKS];
