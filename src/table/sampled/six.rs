@@ -23,6 +23,32 @@ use crate::table::{Action, Game, Tree, heads_up::CLASSES};
 use chop_solver::equity::COMBOS;
 use std::{ops::Range, sync::Arc};
 
+/// Convert a total in big blinds to ticks for the 100 bb six-seat lesson.
+/// A big blind is two ticks. This is the amount to raise *to*, before
+/// subtracting a blind or a previous call.
+pub fn raise_to_ticks(text: &str) -> Result<u32, &'static str> {
+    let error = "Enter 2 to 100 bb in steps of 0.5, for example 3.5.";
+    let value = text.trim();
+    let (integer, fraction) = match value.split_once('.') {
+        Some((_, "")) => return Err(error),
+        Some(pair) => pair,
+        None => (value, ""),
+    };
+    if !integer.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(error);
+    }
+    let whole = integer
+        .parse::<u32>()
+        .ok()
+        .filter(|x| (2..=100).contains(x))
+        .ok_or(error)?;
+    match fraction.trim_end_matches('0') {
+        "" => Ok(2 * whole),
+        "5" if whole < 100 => Ok(2 * whole + 1),
+        _ => Err(error),
+    }
+}
+
 /// A starting class from AA to 22 in the usual 13 by 13 order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Class {
