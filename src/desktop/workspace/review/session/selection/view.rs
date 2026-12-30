@@ -25,50 +25,65 @@ impl Preview {
         }
         let at = |x, y| p + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
-        heading(ui, at(0., 17.), "Add matches", 23., TEXT);
-        label(
-            ui,
-            at(167., 18.),
-            format!(
-                "{} of {} records in Review",
-                filter.hits.len(),
-                records.len()
-            ),
-            14.,
-            MUTED,
-        );
-        if filter.street() == Some(Street::Preflop) {
+        if let Some(title) = &self.group {
+            heading(ui, at(0., 17.), "Add group", 23., TEXT);
+            fit(ui, area(150., 0., 460., 34.), title, 16., MINT);
+            let choices = self.drafts[self.street].rows.len();
+            let amount = if choices == 1 {
+                "1 decision".into()
+            } else {
+                format!("{choices} decisions")
+            };
+            right(ui, at(800., 18.), &amount, 15., TEXT);
+            readout(ui, area(0., 0., 800., 34.), "add group", || {
+                format!("Add group. {title}. {amount}.")
+            });
+        } else {
+            heading(ui, at(0., 17.), "Add matches", 23., TEXT);
             label(
                 ui,
-                at(0., 96.),
-                "Grading starts on the flop. Change the preflop filter in Review to add choices.",
-                16.,
-                TEXT,
+                at(167., 18.),
+                format!(
+                    "{} of {} records in Review",
+                    filter.hits.len(),
+                    records.len()
+                ),
+                14.,
+                MUTED,
             );
-            return button(ui, area(648., 497., 152., 38.), "Back", None).then_some(false);
-        }
-        if let Some(street) = filter.street() {
-            right(
-                ui,
-                at(800., 18.),
-                format!("Review filter  ·  {street:?} only"),
-                15.,
-                MINT,
-            );
-        } else {
-            for (i, street) in STREETS.into_iter().enumerate() {
-                let b = area(500. + i as f32 * 102., 0., 96., 34.);
-                if button(
+            if filter.street() == Some(Street::Preflop) {
+                label(
                     ui,
-                    b,
-                    &format!("{street:?}"),
-                    (i == self.street).then_some(MINT),
-                ) && self.street != i
-                    && !repeating(ui)
-                {
-                    self.street = i;
-                    self.reset_fields = true;
-                    self.collect(records, filter, queue);
+                    at(0., 96.),
+                    "Grading starts on the flop. Change the preflop filter in Review to add choices.",
+                    16.,
+                    TEXT,
+                );
+                return button(ui, area(648., 497., 152., 38.), "Back", None).then_some(false);
+            }
+            if let Some(street) = filter.street() {
+                right(
+                    ui,
+                    at(800., 18.),
+                    format!("Review filter  ·  {street:?} only"),
+                    15.,
+                    MINT,
+                );
+            } else {
+                for (i, street) in STREETS.into_iter().enumerate() {
+                    let b = area(500. + i as f32 * 102., 0., 96., 34.);
+                    if button(
+                        ui,
+                        b,
+                        &format!("{street:?}"),
+                        (i == self.street).then_some(MINT),
+                    ) && self.street != i
+                        && !repeating(ui)
+                    {
+                        self.street = i;
+                        self.reset_fields = true;
+                        self.collect(records, filter, queue);
+                    }
                 }
             }
         }
@@ -125,7 +140,9 @@ impl Preview {
             draft.saved = None;
             self.validate(records);
         }
-        let scope = if filter.targets_action() {
+        let scope = if self.group.is_some() {
+            "Only decisions in this group"
+        } else if filter.targets_action() {
             "Every matching hero action on this street"
         } else {
             "All your decisions on this street"
@@ -216,12 +233,25 @@ impl Preview {
         );
         let error = if left == 0 {
             Some("Session full. Remove a decision before adding another.")
+        } else if self.group.is_some()
+            && skipped == rows.len()
+            && rows.iter().all(|r| r.skip.is_some())
+        {
+            Some("No decisions to add. See the reason beside each move.")
         } else if let Some(error) = draft.error.as_deref() {
             Some(error)
         } else if count > left {
-            Some("Too many selected. Deselect some or narrow your Review filter.")
+            Some(if self.group.is_some() {
+                "Too many selected. Deselect some decisions to fit the queue."
+            } else {
+                "Too many selected. Deselect some or narrow your Review filter."
+            })
         } else if count == 0 {
-            Some("Select a decision or change the street, filters or ranges.")
+            Some(if self.group.is_some() {
+                "Select a decision or adjust the ranges for this group."
+            } else {
+                "Select a decision or change the street, filters or ranges."
+            })
         } else {
             None
         };
@@ -237,6 +267,14 @@ impl Preview {
             14.,
             if error.is_some() { GOLD } else { MUTED },
         );
+        if self.group.is_some() {
+            readout(ui, area(0., 445., 522., 88.), "group selection", || {
+                format!(
+                    "{eligible} eligible. {count} selected. {excluded} excluded. {skipped} skipped. {left} places left. {}",
+                    error.unwrap_or(note)
+                )
+            });
+        }
         if button(ui, area(534., 497., 102., 38.), "Cancel", None) {
             return Some(false);
         }
