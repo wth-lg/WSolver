@@ -1,5 +1,4 @@
 //! Inspect the exact chance distribution on the current all-in line.
-mod compare;
 mod grid;
 mod line;
 use super::*;

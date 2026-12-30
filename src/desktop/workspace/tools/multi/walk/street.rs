@@ -3,7 +3,7 @@ mod grid;
 mod odds;
 mod values;
 use super::*;
-use wsolver::three::physical::{HandFilter, StreetReport};
+use wsolver::three::physical::{CardBreakdown, HandFilter, StreetReport};
 
 pub(super) fn name(visible: usize) -> &'static str {
     if visible == 3 {
@@ -28,6 +28,7 @@ pub(super) struct Report {
     error: Option<String>,
     data: Option<StreetReport>,
     moves: Vec<String>,
+    ranking: Option<(compare::List, CardBreakdown)>,
     explanation: Option<odds::Page>,
     show_values: bool,
     seat: usize,
@@ -69,6 +70,7 @@ impl Report {
             error: None,
             data: None,
             moves,
+            ranking: None,
             explanation: None,
             show_values: false,
             seat: node.actor().unwrap(),
@@ -114,6 +116,24 @@ impl Report {
         budget: usize,
         history: &[Step],
     ) -> Exit {
+        if let Some((list, values)) = &mut self.ranking {
+            let scope = self
+                .filter
+                .as_ref()
+                .map_or_else(|| "All hands".into(), filter::Selection::label);
+            let target = match list.show(ui, r, &self.before.board, values, self.seat, &scope) {
+                compare::Pick::Stay => return Exit::Stay,
+                compare::Pick::Back => ui.make_persistent_id("Sort cards"),
+                compare::Pick::Card(card) => {
+                    self.selected = Some(card);
+                    ui.make_persistent_id(("strategy card", card))
+                }
+            };
+            self.ranking = None;
+            ui.memory_mut(|m| m.request_focus(target));
+            ui.ctx().request_discard("Return to the card values");
+            return Exit::Stay;
+        }
         if let Some(page) = &mut self.explanation {
             if page.show(ui, r) {
                 self.explanation = None;
@@ -275,6 +295,23 @@ impl Report {
                 "No deal fits these hands and this board. Try a different hand or show all hands.";
             paragraph(ui, rect(x, y + 92., r.width(), 84.), info, MUTED);
             readout(ui, r, "no cards", || info.to_owned());
+            return Exit::Stay;
+        }
+        if self.show_values
+            && data.net.is_some()
+            && button(
+                ui,
+                rect(r.right() - 380., y + 2., 91., 39.),
+                "Sort cards",
+                None,
+            )
+        {
+            self.ranking = data
+                .prices()
+                .map(|values| (compare::List::default(), values));
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to grid")));
+            ui.ctx()
+                .request_discard("Sort cards or group them by rank or suit");
             return Exit::Stay;
         }
         let subtitle = format!(
