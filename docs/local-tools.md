@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.62 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.63 elsewhere and use the original app to
+resume 0.63 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.64 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2909,6 +2909,11 @@ its shove frequency or the change between boards. **Explore turn**
 opens the selected hand with the prices already calculated. These
 are independent decisions. Each player starts with all available
 hands on each board.
+
+Choose **If both call** to [see every possible next card](runouts.md)
+after your shove and two calls. Select **View line** for the betting,
+main pot and side pot. Choose **Compare** to find the best and worst
+cards for each player. Use **Both boards** to return to the lesson.
 
 Press **Command-K**, type `three-way study` and press **Return** for a
 [custom flop, turn or river](three-way.md). Edit all three ranges and
