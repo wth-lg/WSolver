@@ -48,15 +48,22 @@ pub(super) struct Tools {
 }
 
 impl Tools {
-    pub(super) fn all_in_notice(&self) -> Option<&'static str> {
+    pub(super) fn lesson_notice(&self) -> Option<&'static str> {
         self.multi
             .as_deref()
-            .and_then(multi::Workspace::all_in_notice)
+            .and_then(multi::Workspace::lesson_notice)
+    }
+
+    pub(super) fn open_river(&mut self) {
+        self.select(Tool::ThreeStudy);
+        if self.lesson_notice().is_none() {
+            self.multi.get_or_insert_default().open_river();
+        }
     }
 
     pub(super) fn open_all_in(&mut self) {
         self.select(Tool::ThreeStudy);
-        if self.all_in_notice().is_none() {
+        if self.lesson_notice().is_none() {
             self.multi.get_or_insert_default().open_all_in();
         }
     }
