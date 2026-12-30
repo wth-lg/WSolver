@@ -2,10 +2,12 @@
 //! This holds the ranges reaching it and all later play fixed. Each hand
 //! picks its own best remaining action. Values are in solver ticks.
 mod menu;
+mod summary;
 mod trials;
 use super::{Analysis, Card};
 use crate::table::Action;
 pub use menu::Menu;
+pub use summary::{Difference, Outcome, Ranking};
 pub use trials::{Comparison, Progress, Trial};
 
 /// The hand with the largest individual drop, before scaling by its share.

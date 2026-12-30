@@ -53,6 +53,14 @@ pub struct Comparison {
     pub rows: Vec<Trial>,
 }
 
+impl Trial {
+    /// Largest permitted gain from changing one player's entire strategy
+    /// while the other players stay fixed. Measured in ticks from the start.
+    pub fn largest_gain(&self) -> f64 {
+        self.kept.values.iter().map(|v| v.gain()).fold(0., f64::max)
+    }
+}
+
 impl Menu {
     /// All distinct strict subsets of a given size, in bit-mask order.
     /// A count of zero leaves only the legal passive moves.
