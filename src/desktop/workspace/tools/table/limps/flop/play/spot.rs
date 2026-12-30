@@ -2,6 +2,7 @@
 //! against fresh deals after the player has answered.
 mod lesson;
 mod pair;
+mod save;
 mod session;
 use super::super::super::methods::name;
 use super::{Action, Arc, FULL, Practice, SHORT, Screen, Study, bb, key, review, table, verb};
@@ -16,6 +17,8 @@ pub(in super::super) struct Drill {
     example: [u8; 2],
     choosing: Option<pair::Picker>,
     set: session::Set,
+    saving: Option<Box<save::Form>>,
+    source: Option<crate::desktop::store::drills::Entry>,
     paused: Option<Saved>,
     continuation: Option<Box<super::Game>>,
     log: Option<super::timeline::Log>,
@@ -52,6 +55,8 @@ impl Drill {
             example,
             choosing: None,
             set: session::Set::default(),
+            saving: None,
+            source: None,
             deal: draw(study, line, 0, None),
             detail: false,
             result: Screen::First,
@@ -122,11 +127,39 @@ impl Drill {
             ui.ctx().request_discard("Return from deck");
             return false;
         }
+        if let Some(form) = &mut self.saving {
+            if form.show(ui, row, left.union(side), &mut self.source) {
+                self.saving = None;
+                ui.ctx().request_discard("Return to practice");
+            }
+            return false;
+        }
         let revisit = self.paused.is_some();
         let fixed = revisit && self.set.selected().is_none();
         if !revisit {
             if let (Screen::Ready(h), Screen::Ready(m)) = (&self.deal, &self.result) {
                 self.set.record(self.round, h.cards(h.hero()).unwrap(), **m);
+            }
+            if self.set.selected().is_none()
+                && let Screen::Ready(h) = &self.deal
+                && (button(
+                    ui,
+                    rect(row.right() - 795., row.top(), 111., row.height()),
+                    "Save drill",
+                    None,
+                ) || key(ui, Key::D))
+            {
+                let questions = self.set.questions(self.round, h.cards(h.hero()).unwrap());
+                let draft = study.bookmark(board, &self.line).map(|bookmark| {
+                    wsolver::table::sampled::six::flop::Exercise {
+                        bookmark,
+                        example: self.example,
+                        questions,
+                    }
+                });
+                self.saving = Some(Box::new(save::Form::open(draft)));
+                ui.ctx().request_discard("Save this drill");
+                return false;
             }
             if self.set.results(ui, row, left, side, study, board) {
                 if let Some((_, round)) = self.set.selected()
@@ -150,10 +183,16 @@ impl Drill {
         } else {
             self.set.caption()
         };
-        heading(ui, row.left_center(), &title, 18., TEXT);
+        let narrow = !revisit && row.width() < 1080.;
+        let shown = if narrow {
+            title.replace("Practice here   ·   ", "Hand ")
+        } else {
+            title.clone()
+        };
+        heading(ui, row.left_center(), &shown, 18., TEXT);
         readout(
             ui,
-            row.with_max_x(row.left() + 272.),
+            row.with_max_x(row.left() + if narrow { 180. } else { 272. }),
             "practice line",
             || title.clone(),
         );
