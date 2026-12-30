@@ -74,6 +74,7 @@ impl Drill {
         round: u32,
         hand: Practice,
         answers: &[Assessment],
+        repeat: bool,
     ) -> Self {
         let e = &entry.exercise;
         let mut game = Self::at(
@@ -82,7 +83,7 @@ impl Drill {
             Screen::Ready(Box::new(hand)),
         );
         game.round = round;
-        game.set = session::Set::resumed(e, answers);
+        game.set = session::Set::resumed(e, answers, repeat);
         if answers.len() == wsolver::table::sampled::six::flop::Exercise::SIZE {
             game.result = Screen::Ready(Box::new(answers[answers.len() - 1]));
         }
@@ -280,8 +281,7 @@ impl Drill {
                     let round = if let Some(i) = miss {
                         self.set.miss(i)
                     } else {
-                        self.set.next();
-                        self.round = self.round.wrapping_add(1);
+                        self.round = self.set.next(self.round);
                         self.round
                     };
                     self.deal = draw(study, &self.line, round, None);

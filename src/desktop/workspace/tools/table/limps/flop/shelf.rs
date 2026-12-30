@@ -237,9 +237,25 @@ impl Shelf {
             format!("Continue at hand {}", answered + 1)
         };
         let launch = rect(detail.left(), detail.bottom() - 98., detail.width(), 45.);
-        if button(ui, launch, &label, Some(MINT)) {
-            self.play.start(entry.clone());
-            ui.ctx().request_discard("Continue saved drill");
+        let help = "Replay set starts over on the same deals. New hands keeps this spot and draws again. Save to keep changes.";
+        let note = detail
+            .with_min_y(detail.top() + 266.)
+            .with_max_y(launch.top() - 6.);
+        paragraph(ui, note, help, MUTED);
+        readout(ui, note, "replay choices", || help.into());
+        let w = ((launch.width() - 190.) / 2.).min(158.);
+        let fresh = launch.with_min_x(launch.right() - w);
+        let repeat = fresh.translate(vec2(-w - 8., 0.));
+        let keep = launch.with_max_x(repeat.left() - 8.);
+        let mode = button(ui, keep, &label, Some(MINT)).then_some(open::Start::Resume);
+        let replay = button(ui, repeat, "Replay set", Some(BLUE));
+        let draw = button(ui, fresh, "New hands", None);
+        let mode = mode
+            .or_else(|| replay.then_some(open::Start::Repeat))
+            .or_else(|| draw.then_some(open::Start::Fresh));
+        if let Some(mode) = mode {
+            self.play.start(entry.clone(), mode);
+            ui.ctx().request_discard("Open saved decision");
         }
         self.edit = Editor::actions(ui, detail, entry);
     }

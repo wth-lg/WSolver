@@ -8,7 +8,17 @@ use std::sync::{Arc, atomic::AtomicBool};
 use wsolver::table::sampled::six::flop::{Exercise, Study};
 
 #[derive(Default)]
-pub(super) struct Panel(Screen<Game>);
+pub(super) struct Panel {
+    view: Screen<Game>,
+    last_new: u32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Start {
+    Resume,
+    Repeat,
+    Fresh,
+}
 
 struct Game {
     drill: Drill,
@@ -18,21 +28,37 @@ struct Game {
 
 impl Drop for Panel {
     fn drop(&mut self) {
-        self.0.stop();
+        self.view.stop();
     }
 }
 
 impl Panel {
-    pub fn start(&mut self, entry: Entry) {
-        self.0 = Screen::launch(move |stop| resume(entry, stop));
+    pub fn start(&mut self, entry: Entry, mode: Start) {
+        let mut first = 0;
+        if mode == Start::Fresh {
+            let questions = &entry.exercise.questions;
+            let through = questions
+                .last()
+                .unwrap()
+                .round
+                .saturating_add((Exercise::SIZE - questions.len()) as u32);
+            let previous = self.last_new.max(through);
+            let Some(end) = previous.checked_add(Exercise::SIZE as u32) else {
+                self.view = Screen::Error("No draws left for a new set.".into());
+                return;
+            };
+            first = previous + 1;
+            self.last_new = end;
+        }
+        self.view = Screen::launch(move |stop| resume(entry, mode, first, stop));
     }
 
     pub fn closed(&self) -> bool {
-        matches!(self.0, Screen::First)
+        matches!(self.view, Screen::First)
     }
 
     pub fn show(&mut self, ui: &mut Ui, row: Rect, body: Rect) -> bool {
-        if self.0.running(
+        if self.view.running(
             ui,
             row,
             body,
@@ -41,7 +67,7 @@ impl Panel {
         ) {
             return true;
         }
-        let close = match &mut self.0 {
+        let close = match &mut self.view {
             Screen::Ready(game) => {
                 let left = body.with_max_x(body.left() + body.width() * 0.524);
                 let side = body.with_min_x(left.right() + 12.);
@@ -62,14 +88,14 @@ impl Panel {
             _ => return false,
         };
         if close {
-            self.0 = Screen::First;
+            self.view = Screen::First;
             ui.ctx().request_discard("Return to saved drills");
         }
         true
     }
 }
 
-fn resume(entry: Entry, stop: &AtomicBool) -> Result<Game, String> {
+fn resume(entry: Entry, mode: Start, first: u32, stop: &AtomicBool) -> Result<Game, String> {
     if !Book::load()?.entries().contains(&entry) {
         return Err("This drill changed. Return to Saved drills and choose it again.".into());
     }
@@ -79,7 +105,16 @@ fn resume(entry: Entry, stop: &AtomicBool) -> Result<Game, String> {
     let mut round = ex.questions.last().unwrap().round;
     let study = restored.study;
     let n = restored.answers.len();
-    let hand = if n == ex.questions.len() && n < Exercise::SIZE {
+    let hand = if mode != Start::Resume {
+        round = if mode == Start::Repeat {
+            ex.questions[0].round
+        } else {
+            first
+        };
+        study
+            .practice_at(ex.bookmark.decisions(), round, None, stop)?
+            .ok_or("Stopped.")?
+    } else if n == ex.questions.len() && n < Exercise::SIZE {
         round = round.checked_add(1).ok_or("No draws left in this set.")?;
         study
             .practice_at(ex.bookmark.decisions(), round, None, stop)?
@@ -87,7 +122,12 @@ fn resume(entry: Entry, stop: &AtomicBool) -> Result<Game, String> {
     } else {
         restored.current
     };
-    let drill = Drill::resumed(entry, round, hand, &restored.answers);
+    let answers = if mode == Start::Resume {
+        restored.answers.as_slice()
+    } else {
+        &[]
+    };
+    let drill = Drill::resumed(entry, round, hand, answers, mode == Start::Repeat);
     Ok(Game {
         drill,
         board,
