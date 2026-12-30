@@ -1,0 +1,183 @@
+use super::*;
+use wsolver::{table::Action, three::physical::Analysis};
+
+pub(super) struct Report {
+    pub solution: Arc<Solution>,
+    first: Analysis,
+}
+
+impl Report {
+    fn answer(&self, [a, b]: [Card; 2]) -> Option<([f64; 2], [f64; 2])> {
+        let (i, hand) = self
+            .first
+            .decision
+            .hands
+            .iter()
+            .enumerate()
+            .find(|(_, h)| h.cards == [a, b] || h.cards == [b, a])?;
+        let price = self.first.prices[i].as_ref()?;
+        Some((
+            [hand.policy[0], hand.policy[1]],
+            [price.after[0] / 100., price.after[1] / 100.],
+        ))
+    }
+
+    pub(super) fn rows(&self, ui: &Ui, r: Rect, hero: [Card; 2], side: usize) {
+        let Some((p, ev)) = self.answer(hero) else {
+            return;
+        };
+        for (i, (name, tone)) in [("Check", MINT), ("Shove", GOLD)].into_iter().enumerate() {
+            let y = r.bottom() - 103. + 32. * i as f32;
+            let bar = rect(r.left() + 66., y - 4., r.width() - 265., 8.);
+            ui.painter().rect_filled(bar, 4, WELL);
+            ui.painter().rect_filled(
+                bar.with_max_x(bar.left() + bar.width() * p[i] as f32),
+                4,
+                tone,
+            );
+            let rate = walk::frequency(p[i]);
+            let net = format!("{:+.3} bb", ev[i]);
+            heading(ui, pos2(r.left(), y), name, 16., tone);
+            right(ui, pos2(r.right() - 110., y), &rate, 16., TEXT);
+            right(ui, pos2(r.right(), y), &net, 16., TEXT);
+            readout(
+                ui,
+                rect(r.left(), y - 14., r.width(), 28.),
+                ("move", side, i),
+                || format!("{name}. {rate}. Average net {net}."),
+            );
+        }
+    }
+}
+
+#[derive(Default)]
+pub(in super::super) struct Pair {
+    pub(super) reports: [Option<Report>; 2],
+    job: Option<Job<Report>>,
+    error: Option<String>,
+}
+
+impl Pair {
+    fn start(&mut self, ui: &Ui) {
+        self.error = None;
+        let next = if self.reports[1].is_some() {
+            Exit::Flop
+        } else {
+            Exit::Turn
+        };
+        let study = next.load().unwrap();
+        match Job::start(ui.ctx().clone(), move |stop, progress| {
+            let p = study.prepare_auto(stop)?;
+            let solution = p.layout.solve_auto(p.options, stop, progress)?;
+            let game = solution.profile.game();
+            if !game
+                .tree()
+                .root()
+                .choices()
+                .map(|(a, _)| a)
+                .eq([Action::Check, Action::RaiseTo(1700)])
+            {
+                return Err("This study requires a check or a 17 bb shove.".into());
+            }
+            let first = solution.profile.analyze_with_workers(
+                0,
+                game.cards().start(),
+                solution.workers,
+                study.memory_mib,
+                stop,
+            )?;
+            Ok(Report {
+                solution: Arc::new(solution),
+                first,
+            })
+        }) {
+            Ok(job) => self.job = Some(job),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub(super) fn poll(&mut self, ui: &Ui) {
+        if let Some(done) = self.job.as_ref().and_then(Job::poll) {
+            self.job = None;
+            match done {
+                Ok(report) if self.reports[1].is_none() => {
+                    self.reports[1] = Some(report);
+                    self.start(ui);
+                }
+                Ok(report) => self.reports[0] = Some(report),
+                Err(e) => self.error = Some(e),
+            }
+        }
+    }
+
+    pub(super) fn running(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub(super) fn status(&self, side: usize, count: &str) -> String {
+        if let Some(report) = &self.reports[side] {
+            let m = report.solution.kept;
+            format!("Round {}   ·   Largest gain {:.3}%", m.round, m.worst_pct)
+        } else if let Some(job) = &self.job {
+            if side == 0 && self.reports[1].is_none() {
+                "Up next".into()
+            } else if let Some(m) = job.progress() {
+                format!(
+                    "Computing   ·   Round {}   ·   {:.3}%",
+                    m.round, m.worst_pct
+                )
+            } else {
+                "Preparing cards…".into()
+            }
+        } else {
+            count.into()
+        }
+    }
+
+    pub(super) fn controls(&mut self, ui: &Ui, r: Rect, hero: [Card; 2]) {
+        let mut foot = r.with_max_x(r.right() - 195.);
+        let b = r.with_min_x(r.right() - 180.).with_max_y(r.top() + 42.);
+        let mut text = "These are two separate studies. All three seats start with every available hand. After this betting round, the remaining cards run out with no more bets.".to_owned();
+        if let Some(j) = &self.job {
+            text = "Solving the turn first, then the flop. Each board starts with all hands. The goal is a largest possible gain of 0.5% of the pot or less for any one player changing strategy.".into();
+            if button(
+                ui,
+                b,
+                if j.stopping() {
+                    "Stopping…"
+                } else {
+                    "Stop comparison"
+                },
+                None,
+            ) {
+                j.stop();
+                ui.ctx().request_discard("Stop comparison");
+            }
+        } else if let [Some(f), Some(t)] = &self.reports {
+            foot = r;
+            if let (Some((a, _)), Some((b, _))) = (f.answer(hero), t.answer(hero)) {
+                let delta = (b[1] - a[1]) * 100.;
+                let change = if delta < 0. { "less" } else { "more" };
+                text = format!(
+                    "This hand shoves {:.3} percentage points {change} often on the turn. Amounts show the average net result of each move. Each board starts with all hands and no later betting.",
+                    delta.abs()
+                );
+            }
+        } else {
+            if let Some(e) = &self.error {
+                text.clone_from(e);
+            }
+            let name = if self.reports[1].is_some() {
+                "Retry flop"
+            } else {
+                "Solve both"
+            };
+            if button(ui, b, name, Some(GOLD)) {
+                self.start(ui);
+                ui.ctx().request_discard("Solve both boards");
+            }
+        }
+        paragraph(ui, foot, &text, MUTED);
+        readout(ui, foot, "fresh ranges", || text.clone());
+    }
+}
