@@ -1,4 +1,4 @@
-use super::{Choice, Plan, Report, Sample};
+use super::{Choice, Frozen, Plan, Report, Sample};
 use crate::table::{MAX_SEATS, heads_up::CLASSES};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,20 +10,20 @@ struct Lane {
     payoffs: Vec<f64>,
 }
 
-pub(super) struct Fit {
+pub(in crate::table::sampled) struct Fit {
     lanes: Vec<Lane>,
     offset: [usize; MAX_SEATS + 1],
 }
 
 impl Fit {
-    pub fn new(plan: &Plan, ranges: &[Vec<(u16, f32)>]) -> Self {
+    pub fn new(plan: &Plan, widths: impl Iterator<Item = usize>) -> Self {
         let mut offset = [0; MAX_SEATS + 1];
         let mut hands = 0;
-        for (seat, r) in ranges.iter().enumerate() {
+        for (seat, width) in widths.enumerate() {
             hands += if plan.classes.is_some() {
                 CLASSES
             } else {
-                r.len()
+                width
             };
             offset[seat + 1] = hands;
         }
@@ -40,7 +40,7 @@ impl Fit {
     pub fn add(
         &mut self,
         plan: &Plan,
-        profile: &Report,
+        profile: &impl Frozen,
         deals: &[Sample],
         cancel: &AtomicBool,
     ) -> bool {
@@ -59,13 +59,13 @@ impl Fit {
                     for (seat, &id) in deal.combos().iter().enumerate() {
                         hand[seat] = plan.local[seat][id as usize];
                     }
-                    for (b, d) in plan.branches.iter().zip(&profile.decisions) {
+                    for (i, b) in plan.branches.iter().enumerate() {
                         let h = hand[b.actor];
                         let parent = lane.reach[b.node];
                         lane.samples[b.row + h] += u32::from(parent[b.actor] > 0.);
                         // Each seat can change all its own decisions, including
                         // edges that had zero probability in the trained profile.
-                        for (a, p) in d.hands[h].strategy.iter().enumerate() {
+                        for (a, p) in profile.strategy(i, h).iter().enumerate() {
                             let child = &mut lane.reach[b.first + a];
                             for i in 0..seats {
                                 child[i] = if i == b.actor {
@@ -77,7 +77,7 @@ impl Fit {
                         }
                     }
                     let policy = plan.policy_ids(deal, hand);
-                    for (l, (leaf, net)) in plan.settlements(deal).enumerate() {
+                    for (l, (leaf, net)) in profile.settlements(plan, deal).enumerate() {
                         for i in 0..seats {
                             let base = (self.offset[i] + policy[i]) * plan.leaves.len();
                             lane.payoffs[base + l] += lane.reach[leaf][i] * net[i] as f64;
@@ -98,12 +98,36 @@ impl Fit {
                     actor: d.actor,
                     combo: h.combo,
                     training: h.coverage,
-                    fit_samples: self.lanes.iter().map(|lane| lane.samples[row]).sum(),
+                    fit_samples: self.samples(row),
                     class_samples: None,
                     action: None,
                 });
             }
         }
+        self.select_columns(plan, cancel, |index, members, best| {
+            let row = plan.branches[index].row;
+            let samples: u32 = members.iter().map(|&i| choices[row + i].fit_samples).sum();
+            for &i in members {
+                let c = &mut choices[row + i];
+                c.class_samples = plan.classes.as_ref().map(|_| samples);
+                c.action = (samples > 0).then_some(profile.decisions[index].actions[best]);
+            }
+        })?;
+        Some(choices)
+    }
+
+    pub fn samples(&self, row: usize) -> u32 {
+        self.lanes.iter().map(|lane| lane.samples[row]).sum()
+    }
+
+    // Pool suits only when the fit has more observation rows than
+    // policy rows. Give the caller the chosen column and its members.
+    pub fn select_columns(
+        &self,
+        plan: &Plan,
+        cancel: &AtomicBool,
+        mut assign: impl FnMut(usize, &[usize], usize),
+    ) -> Option<()> {
         let mut value = vec![0.; plan.tree.node_count()];
         for seat in 0..plan.local.len() {
             let hands = self.offset[seat + 1] - self.offset[seat];
@@ -127,27 +151,19 @@ impl Fit {
                 for (l, &leaf) in plan.leaves.iter().enumerate() {
                     value[leaf] = self.lanes.iter().map(|lane| lane.payoffs[base + l]).sum();
                 }
-                for (b, d) in plan.branches.iter().zip(&profile.decisions).rev() {
+                for (index, b) in plan.branches.iter().enumerate().rev() {
                     let children = &value[b.first..b.first + b.len];
                     // Opponent probabilities are already in the leaf sums.
                     value[b.node] = if b.actor != seat {
                         children.iter().sum()
                     } else {
-                        let samples: u32 = members
-                            .iter()
-                            .map(|&i| choices[b.row + i].fit_samples)
-                            .sum();
                         let mut best = 0;
                         for a in 1..b.len {
                             if children[a] > children[best] {
                                 best = a;
                             }
                         }
-                        for &i in members {
-                            let choice = &mut choices[b.row + i];
-                            choice.class_samples = plan.classes.as_ref().map(|_| samples);
-                            choice.action = (samples > 0).then_some(d.actions[best]);
-                        }
+                        assign(index, members, best);
                         // Without opponent reach every child sum is zero.
                         // Leave the original strategy in place on test deals.
                         children[best]
@@ -155,6 +171,6 @@ impl Fit {
                 }
             }
         }
-        Some(choices)
+        Some(())
     }
 }

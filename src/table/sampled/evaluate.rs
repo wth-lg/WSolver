@@ -6,6 +6,8 @@
 mod fit;
 mod profile;
 mod score;
+pub(super) use fit::Fit;
+pub(super) use score::Scoring;
 
 use super::{Action, Coverage, Plan, Report, STREAM_END, Sampler, Tree, plan};
 use crate::table::{MAX_SEATS, deals::sample::Sample};
@@ -92,6 +94,26 @@ pub struct Evaluation {
     pub seats: Option<Vec<Seat>>,
 }
 
+impl Options {
+    pub(super) fn validate(self, after: u64) -> Result<(), String> {
+        let options = self;
+        let attempts = u64::from(options.fit) + u64::from(options.test);
+        if options.fit == 0
+            || options.test == 0
+            || attempts > 20_000_000
+            || !(1..=16).contains(&options.threads)
+            || !(1..=256).contains(&options.max_memory_mb)
+        {
+            return Err("Use positive fit and test counts totaling at most 20000000 proposals, 1–16 workers and 1–256 MiB.".into());
+        }
+        if after > STREAM_END - attempts {
+            return Err("Insufficient proposals after training for both intervals.".into());
+        }
+
+        Ok(())
+    }
+}
+
 impl Report {
     /// Evaluate a trained profile synchronously on its original tree. Fit begins
     /// at the first unused proposal. Rerunning replays these same intervals.
@@ -130,18 +152,7 @@ impl Report {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let attempts = u64::from(options.fit) + u64::from(options.test);
-        if options.fit == 0
-            || options.test == 0
-            || attempts > 20_000_000
-            || !(1..=16).contains(&options.threads)
-            || !(1..=256).contains(&options.max_memory_mb)
-        {
-            return Err("Use positive fit and test counts totaling at most 20000000 proposals, 1–16 workers and 1–256 MiB.".into());
-        }
-        if self.proposals.end > STREAM_END - attempts {
-            return Err("Insufficient proposals after training for both intervals.".into());
-        }
+        options.validate(self.proposals.end)?;
         if self.iterations == 0
             || self.accepted == 0
             || self.ranges.len() != tree.root().bets().len()
@@ -156,7 +167,7 @@ impl Report {
             .stack_size(plan::STACK)
             .build()
             .map_err(|e| e.to_string())?;
-        let mut fit_data = fit::Fit::new(&plan, source.ranges());
+        let mut fit_data = Fit::new(&plan, source.ranges().iter().map(Vec::len));
         let Some(fit) = draw(&mut source, options.fit, &pool, cancel, |deals| {
             fit_data.add(&plan, self, deals, cancel)
         })?
@@ -166,9 +177,24 @@ impl Report {
         let Some(choices) = fit_data.select(&plan, self, cancel) else {
             return Ok(None);
         };
-        let mut scoring = score::Scoring::new(&plan);
+        let mut scoring = Scoring::new(&plan);
         let Some(test) = draw(&mut source, options.test, &pool, cancel, |deals| {
-            scoring.add(&plan, self, &choices, deals, cancel)
+            scoring.add(
+                &plan,
+                self,
+                |i, row| {
+                    let action = choices[row].action?;
+                    Some(
+                        self.decisions[i]
+                            .actions
+                            .iter()
+                            .position(|&a| a == action)
+                            .unwrap(),
+                    )
+                },
+                deals,
+                cancel,
+            )
         })?
         else {
             return Ok(None);
@@ -184,12 +210,29 @@ impl Report {
     }
 }
 
-impl Plan<'_> {
+// Both storage formats use the same counterfactual fit and paired score.
+// Lookup is by public decision index and the acting player's private row.
+pub(super) trait Frozen: Sync {
+    fn strategy(&self, decision: usize, hand: usize) -> &[f64];
+    fn settlements(
+        &self,
+        plan: &Plan,
+        deal: &Sample,
+    ) -> impl Iterator<Item = (usize, [i64; MAX_SEATS])>;
+}
+impl Frozen for Report {
+    fn strategy(&self, decision: usize, hand: usize) -> &[f64] {
+        &self.decisions[decision].hands[hand].strategy
+    }
     // Both phases use the same integer settlement, including odd chips and
     // short calls. The plan and sampler have matching seat counts.
-    fn settlements(&self, deal: &Sample) -> impl Iterator<Item = (usize, [i64; MAX_SEATS])> {
-        self.leaves.iter().map(move |&leaf| {
-            let node = self.tree.node(leaf).unwrap();
+    fn settlements(
+        &self,
+        plan: &Plan,
+        deal: &Sample,
+    ) -> impl Iterator<Item = (usize, [i64; MAX_SEATS])> {
+        plan.leaves.iter().map(move |&leaf| {
+            let node = plan.tree.node(leaf).unwrap();
             (
                 leaf,
                 node.settle(deal.ranks())
