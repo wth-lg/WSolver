@@ -12,15 +12,26 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.78.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.79.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. Versions 0.75 through 0.78 share eight newer slots.
-For studies using any method besides Stock, open 0.76 through 0.78.
+can resume it. Versions 0.75 through 0.79 share eight newer slots.
+For studies using any method besides Stock, open 0.76 through 0.79.
 
 ## Mac quick start
 
-**How would you play top pair?** Press **Command-K**, type `play flop` and
+**Would you bet top pair on the turn?** Press **Command-K**, type
+`play river` and press Return. On the first deal, press **1** to check
+and **2** to call. Press **Return** for the turn. Repeat **1** and **2**,
+press **Return** for the river, then **1** to check. Choose **Review my
+moves** to see where betting earned more. [Follow the same hand](docs/streets.md)
+from the blinds through the payout, or [try a different bet and card](docs/streets.md#follow-a-different-line).
+Each decision estimate assumes no more betting after its street.
+[Compare six methods](docs/cfr-research.md#which-method-on-the-turn-and-river)
+across six decisions or [check a rare call](docs/line-sampling.md)
+with a new sample.
+
+**Just want to try the flop?** Press **Command-K**, type `play flop` and
 press Return. Check with **1**, then call with **2**. Choose **Why this
 result?** to see the best five cards. Choose **Back to deal → Review
 my moves** to compare your choices on two fresh samples. Repeat your pair
@@ -511,7 +522,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.78.0, build 82).
+The script builds and verifies `target/WSolver.app` (0.79.0, build 83).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

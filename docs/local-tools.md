@@ -6,6 +6,11 @@ On **Home**, pick a card lesson under **Guided lessons**, then choose
 In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
+- Open **Command-K → Play to river**. [Play one hand](streets.md)
+  from the flop to the river. Open **Action history** to trace the
+  bets, then **Review my moves** to price each decision. Use
+  **Follow actions → Inspect range** from a solved flop to
+  [check a rare decision](line-sampling.md).
 - Open **Command-K → Play a flop**. [Try a check and a call](after-call.md)
   from the big blind, inspect the best five and review each move.
   To keep your own preflop actions, choose **Study this flop** after
@@ -2713,10 +2718,10 @@ opens finished reports you can study or practice.
 
 **Before updating**, keep the app that made your save. To
 resume 0.74 progress or an earlier run, use the exact build that saved
-it. Keep that app in its own Finder folder and unpack 0.78 elsewhere.
-Those older builds share one slot. WSolver 0.78 leaves it alone.
-Versions 0.75 through 0.78 share eight newer slots. Stock works in all
-four versions. The other eight methods require 0.76 through 0.78.
+it. Keep that app in its own Finder folder and unpack 0.79 elsewhere.
+Those older builds share one slot. WSolver 0.79 leaves it alone.
+Versions 0.75 through 0.79 share eight newer slots. Stock works in all
+five versions. The other eight methods require 0.76 through 0.79.
 
 #### Save your first round
 
