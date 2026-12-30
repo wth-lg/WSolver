@@ -1,5 +1,6 @@
 //! Follow the legal actions around a six-seat table.
 mod extra;
+mod flop;
 mod methods;
 mod practice;
 mod prices;
@@ -109,6 +110,7 @@ struct Lesson<T = Totals> {
     methods: methods::Comparison,
     extra: extra::Extra,
     practice: practice::Practice,
+    flop: Option<flop::Panel>,
 }
 
 fn train<T: Setup>(totals: T, previous: Option<&Lesson<T>>) -> Screen<Lesson<T>> {
@@ -136,6 +138,7 @@ fn train<T: Setup>(totals: T, previous: Option<&Lesson<T>>) -> Screen<Lesson<T>>
             methods: methods::Comparison::default(),
             extra: extra::Extra::default(),
             practice: practice::Practice::default(),
+            flop: None,
         })
     })
 }
@@ -362,6 +365,13 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
 
 impl<T: Setup> Lesson<T> {
     fn review(&mut self, ui: &Ui, row: Rect, left: Rect, right: Rect) -> bool {
+        if let Some(panel) = &mut self.flop {
+            if panel.show(ui, row, left, right, &self.profile, &self.line) {
+                self.flop = None;
+                ui.ctx().request_discard("Restore the last preflop action");
+            }
+            return true;
+        }
         if self.practicing(ui, row, left, right) {
             return true;
         }
@@ -430,7 +440,25 @@ impl<T: Setup> Lesson<T> {
             readout(ui, r.with_max_y(r.top() + 130.), "last move", || {
                 format!("{title}. {detail}")
             });
-            if button(ui, r.with_min_y(r.bottom() - 46.), T::RETURN, Some(MINT)) {
+            let back = r.with_min_y(r.bottom() - 46.);
+            let can_bet = count > 1 && node.bets().iter().all(|&paid| paid < 200);
+            if can_bet {
+                let intro = r.with_min_y(r.top() + 153.).with_max_y(back.top() - 72.);
+                let hint = "Want to play on? Take these bets and all six ranges into a separate flop study. Your preflop results stay the same.";
+                paragraph(ui, intro, hint, TEXT);
+                readout(ui, intro, "Continue past preflop", || hint.into());
+                if button(
+                    ui,
+                    back.translate(vec2(0., -56.)),
+                    "Study this flop",
+                    Some(MINT),
+                ) {
+                    self.flop = Some(flop::Panel::default());
+                    ui.ctx().request_discard("Study the flop after this action");
+                    return;
+                }
+            }
+            if button(ui, back, T::RETURN, (!can_bet).then_some(MINT)) {
                 self.line = self.totals.preset(2);
                 ui.ctx().request_discard("Return to the big blind");
             }
