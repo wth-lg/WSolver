@@ -72,7 +72,7 @@ impl Comparison {
         }
         let summary = format!(
             "Same ranges and bet sizes   ·   No rake   ·   Target {}% of pot   ·   EV and loss in big blinds",
-            grade.spot["target_exploitability"]
+            self.goal.percent(grade)
         );
         label(ui, at(0., 56.), &summary, 15., MUTED);
         readout(ui, r.with_max_y(p.y + 73.), "pair title", || {
@@ -82,7 +82,7 @@ impl Comparison {
         label(ui, at(0., 226.), "Move", 14., MUTED);
         for (column, index) in [first, self.active].into_iter().enumerate() {
             let slot = &self.slots[index];
-            let Some(Ok(report)) = &slot.answer else {
+            let Some(Ok(report)) = slot.answer(self.goal) else {
                 continue;
             };
             let m = slot.method;

@@ -4,7 +4,7 @@ mod pair;
 mod view;
 
 use super::*;
-use history::analysis::later::{Choice, Input, Report, choices};
+use history::analysis::later::{Choice, Input, Report, TIGHT_TARGET, choices};
 use std::sync::atomic::{AtomicBool, Ordering};
 use wsolver::postflop::{ContinuationAction, Trial};
 
@@ -12,7 +12,38 @@ type Answer = Result<Report, String>;
 
 struct Slot {
     method: Choice,
-    answer: Option<Answer>,
+    answers: [Option<Answer>; 2],
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Goal {
+    #[default]
+    Original,
+    Tight,
+}
+
+impl Goal {
+    fn other(self) -> Self {
+        match self {
+            Self::Original => Self::Tight,
+            Self::Tight => Self::Original,
+        }
+    }
+
+    fn percent(self, grade: &Analysis) -> f64 {
+        match self {
+            Self::Original => grade.spot["target_exploitability"]
+                .as_f64()
+                .expect("graded target"),
+            Self::Tight => TIGHT_TARGET,
+        }
+    }
+}
+
+impl Slot {
+    fn answer(&self, goal: Goal) -> Option<&Answer> {
+        self.answers[goal as usize].as_ref()
+    }
 }
 
 #[derive(Default)]
@@ -23,6 +54,7 @@ pub(super) struct Comparison {
     choosing: bool,
     first: Option<usize>,
     best_later: bool,
+    goal: Goal,
 }
 
 impl Drop for Comparison {
@@ -46,10 +78,11 @@ impl Comparison {
     }
 
     pub fn start(&mut self, ctx: &Context, grade: &Analysis) {
+        self.goal = Goal::Original;
         self.slots = choices()
             .map(|method| Slot {
                 method,
-                answer: None,
+                answers: [None, None],
             })
             .collect();
         self.load(ctx, grade, 0);
@@ -60,12 +93,16 @@ impl Comparison {
         self.active = index;
         let slot = &mut self.slots[index];
         ctx.request_discard("Open hand prices");
-        if matches!(slot.answer, Some(Ok(_))) {
+        if matches!(slot.answer(self.goal), Some(Ok(_))) {
             return;
         }
-        slot.answer = None;
+        slot.answers[self.goal as usize] = None;
         let trial = slot.method.trial;
         let input = Input::from_grade(grade);
+        let input = match self.goal {
+            Goal::Original => input,
+            Goal::Tight => input.and_then(Input::tighter),
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         self.job = Some((cancel.clone(), rx));
@@ -90,7 +127,7 @@ impl Comparison {
             }
         };
         if !cancel.load(Ordering::Relaxed) {
-            self.slots[self.active].answer = Some(answer);
+            self.slots[self.active].answers[self.goal as usize] = Some(answer);
         }
         self.job = None;
     }
