@@ -274,6 +274,7 @@ impl Desk {
         if let State::Ready(s) = &self.state {
             readers.push(Arc::downgrade(&s.study.solved));
         }
+        self.workspace.enter_live_study(&mut self.state);
         self.release_live();
         self.parents.clear();
         self.state = State::Editing;

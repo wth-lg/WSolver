@@ -89,9 +89,20 @@ impl eframe::App for Desk {
             ui,
             &mut self.state,
             &self.setup,
-            self.report.is_some() || self.retiring.is_some(),
+            self.report.is_some()
+                || self.retiring.is_some()
+                || ui.data(|data| {
+                    data.get_temp::<std::sync::Weak<()>>(Id::unique("What if worker"))
+                        .is_some_and(|job| job.strong_count() > 0)
+                }),
             self.live.is_some(),
+            #[cfg(target_os = "macos")]
+            &mut self.progress,
         );
+        #[cfg(target_os = "macos")]
+        if self.progress.is_some() {
+            return;
+        }
         if matches!(self.workspace.page, Page::Study | Page::Practice)
             && !ui.memory(|m| m.allows_interaction(ui.layer_id()))
         {
@@ -257,6 +268,11 @@ fn playable(state: &State) -> bool {
 }
 
 impl Workspace {
+    #[cfg(target_os = "macos")]
+    pub(super) fn enter_live_study(&mut self, state: &mut State) {
+        self.visit(Page::Study, state);
+    }
+
     fn visit(&mut self, page: Page, state: &mut State) {
         if page == Page::Home {
             self.home.pin = None;

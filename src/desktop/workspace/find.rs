@@ -84,6 +84,7 @@ impl Workspace {
         study: &super::super::model::Setup,
         busy: bool,
         live: bool,
+        #[cfg(target_os = "macos")] progress: &mut Option<super::super::live::progress::Panel>,
     ) {
         // Holding Return must neither launch a newly enabled result nor answer its first question.
         if self.find.is_some() {
@@ -175,7 +176,7 @@ impl Workspace {
             }
             _ => Experiment::NoStudy,
         };
-        let cash = if live {
+        let blocked = if live {
             Some("Open Refine live in Study, then choose End live.")
         } else if busy || matches!(state, State::Running { .. }) {
             Some("Wait for the current Study job to finish.")
@@ -196,7 +197,7 @@ impl Workspace {
                     quick,
                     what_if,
                     self.tools.as_ref(),
-                    cash,
+                    blocked,
                 )
             });
         let close = modal.should_close();
@@ -212,6 +213,12 @@ impl Workspace {
                 if matches!(target, Destination::Personal) {
                     self.personal.browse();
                     ui.ctx().request_discard("Open personal drills");
+                    return;
+                }
+                #[cfg(target_os = "macos")]
+                if matches!(target, Destination::Progress) {
+                    *progress = Some(super::super::live::progress::Panel::open(false, false));
+                    ui.ctx().request_discard("Review saved progress");
                     return;
                 }
                 self.find_opener = None;
@@ -303,7 +310,7 @@ impl Find {
         quick: (bool, &str),
         what_if: Experiment,
         tools: Option<&tools::Tools>,
-        cash: Option<&str>,
+        blocked: Option<&str>,
     ) -> Option<Destination> {
         let (_, r) = ui.allocate_space(vec2(668., 94.));
         let p = r.min;
@@ -470,9 +477,11 @@ impl Find {
                     Destination::CfrMethods { long } => tools
                         .and_then(|tools| tools.method_notice(long))
                         .unwrap_or((true, item.hint)),
+                    #[cfg(target_os = "macos")]
+                    Destination::Progress => blocked.map_or((true, item.hint), |why| (false, why)),
                     Destination::Cash(
                         library::cash::Start::Report | library::cash::Start::Practice,
-                    ) => cash.map_or((true, item.hint), |msg| (false, msg)),
+                    ) => blocked.map_or((true, item.hint), |msg| (false, msg)),
                     Destination::Tab(Page::Practice) if !can_practice => (false, NEED_STUDY),
                     _ => (true, item.hint),
                 };
