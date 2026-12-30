@@ -122,7 +122,30 @@ struct Sample {
     net: [f64; 3],
 }
 
+pub(super) struct Population {
+    pub reach: [Vec<f64>; 3],
+    pub initial: Option<[Vec<f64>; 3]>,
+}
+
 impl<T: Storage> Profile<T> {
+    pub(super) fn observed(
+        &self,
+        node: usize,
+        board: &[Card],
+        filter: Option<HandFilter<'_>>,
+    ) -> Result<Population, String> {
+        let mut reach = self.reaches(node, board);
+        let initial = if let Some(filter) = filter {
+            let mut base = self.reaches(0, board);
+            filter.apply(board, self.game.cards(), &mut base, &mut reach)?;
+            Some(base)
+        } else {
+            None
+        };
+
+        Ok(Population { reach, initial })
+    }
+
     fn runout_plan(&self, node: usize, board: &[Card]) -> Result<(usize, Forced, Board), String> {
         let game = &self.game;
         let block = game.map.blocks.get(node).ok_or("unknown betting node")?;
@@ -227,14 +250,7 @@ impl<T: Storage> Profile<T> {
         let game = &self.game;
         let cards = game.cards();
         let count = forced.count();
-        let mut reach = self.reaches(node, board);
-        let initial = if let Some(filter) = filter {
-            let mut base = self.reaches(0, board);
-            filter.apply(board, cards, &mut base, &mut reach)?;
-            Some(base)
-        } else {
-            None
-        };
+        let Population { reach, initial } = self.observed(node, board, filter)?;
         let mut samples = vec![Sample::default(); count];
         let sample = |(i, out): (usize, &mut Sample)| -> Result<(), String> {
             check(cancel)?;

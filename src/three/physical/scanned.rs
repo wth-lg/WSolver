@@ -199,13 +199,14 @@ impl Condition for Scanned {
         seat: usize,
         board: &[Card],
         reach: &[Vec<f64>; 3],
+        initial: Option<&[Vec<f64>; 3]>,
         cancel: &AtomicBool,
     ) -> Result<Support, String> {
         let mut pool = Pool::new();
         let blocked = mask(board);
         let mut possible = vec![false; reach[seat].len()];
         let mut opposing = vec![0.; possible.len()];
-        let board_mass = population(&mut pool, self.cards(), blocked, None, seat, |i, x| {
+        let board_mass = population(&mut pool, self.cards(), blocked, initial, seat, |i, x| {
             possible[i] = x > 0.
         });
         check(cancel)?;

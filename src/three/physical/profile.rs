@@ -168,7 +168,7 @@ impl<T: Storage> Profile<T> {
             possible,
             opposing,
             board_mass,
-        } = g.table.support(seat, board, &reach, cancel)?;
+        } = g.table.support(seat, board, &reach, None, cancel)?;
         let mass = opposing
             .iter()
             .zip(&reach[seat])
@@ -224,6 +224,7 @@ pub trait Condition {
         seat: usize,
         board: &[Card],
         reach: &[Vec<f64>; 3],
+        initial: Option<&[Vec<f64>; 3]>,
         cancel: &AtomicBool,
     ) -> Result<Support, String>;
 }
@@ -234,6 +235,7 @@ impl Condition for super::game::Dense {
         seat: usize,
         board: &[Card],
         reach: &[Vec<f64>; 3],
+        initial: Option<&[Vec<f64>; 3]>,
         cancel: &AtomicBool,
     ) -> Result<Support, String> {
         let mask = board.iter().fold(0u64, |m, &c| m | (1 << c));
@@ -251,12 +253,17 @@ impl Condition for super::game::Dense {
                 continue;
             }
             let ids = t.map(usize::from);
+            if initial.is_some_and(|r| (0..3).any(|p| r[p][ids[p]] == 0.)) {
+                continue;
+            }
             let h = ids[seat];
             possible[h] = true;
             opposing[h] += reach[x][ids[x]] * reach[y][ids[y]];
             board_mass += [0, 1, 2]
                 .iter()
-                .map(|&s| f64::from(ranges[s][ids[s]].weight))
+                .map(|&s| {
+                    initial.map_or_else(|| f64::from(ranges[s][ids[s]].weight), |r| r[s][ids[s]])
+                })
                 .product::<f64>();
         }
         Ok(Support {
