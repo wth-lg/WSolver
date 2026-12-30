@@ -1,6 +1,9 @@
 //! Conditional action frequencies across the next deal. Earlier actions
 //! stay fixed. No new regrets, best responses or hand reports are built.
-use super::{Board, Card, Profile, QueryCost, Storage, check, mass::Pool, profile::Support};
+use super::{
+    Board, Card, HandFilter, Profile, QueryCost, Storage, check, mass::Pool, outcomes::Population,
+    profile::Support,
+};
 use std::sync::atomic::AtomicBool;
 
 /// A decision immediately after revealing one more card. Each vector
@@ -41,7 +44,8 @@ fn rates(actions: &[f64], mass: f64) -> Option<Vec<f64>> {
 
 impl<T: Storage> Profile<T> {
     /// Estimate the retained game, card results and private workers for
-    /// [Self::next_actions]. A single worker runs on the caller's stack.
+    /// [Self::next_actions] or [Self::filtered_actions]. A single worker
+    /// runs on the caller's stack.
     pub fn street_cost(
         &self,
         node: usize,
@@ -63,8 +67,9 @@ impl<T: Storage> Profile<T> {
         let n = cards.hands().iter().map(Vec::len).sum::<usize>();
         let fixed = game.profile_bytes()
             + size_of::<StreetReport>()
-            + size_of::<[Vec<f64>; 3]>()
-            + n * size_of::<f64>()
+            + size_of::<Population>()
+            + 2 * n * size_of::<f64>()
+            + size_of::<[bool; chop_solver::equity::COMBOS]>()
             + 52 * size_of::<Sample>()
             + (52 - board.len()) * size_of::<StreetCard>()
             + (53 - board.len()) * b.width * size_of::<f64>();
@@ -93,13 +98,28 @@ impl<T: Storage> Profile<T> {
         memory_mib: usize,
         cancel: &AtomicBool,
     ) -> Result<StreetReport, String> {
+        self.filtered_actions(node, board, None, workers, memory_mib, cancel)
+    }
+
+    /// Observe a subset of one seat's original holdings, including a
+    /// folded seat. Restrict the population without changing anyone's
+    /// strategy. The filter must fit the board before the upcoming card.
+    pub fn filtered_actions(
+        &self,
+        node: usize,
+        board: &[Card],
+        filter: Option<HandFilter<'_>>,
+        workers: usize,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<StreetReport, String> {
         check(cancel)?;
         let cost = self.street_cost(node, board, workers, memory_mib)?;
         let game = &self.game;
         let visible = game.cards().lookup(board).unwrap();
         let b = game.map.blocks[node];
         let seat = b.actor.unwrap();
-        let reach = self.reaches(node, board);
+        let Population { reach, initial } = self.observed(node, board, filter)?;
         let mut samples = vec![Sample::default(); 52];
         cost.fill(&mut samples, |(i, out)| {
             check(cancel)?;
@@ -111,7 +131,9 @@ impl<T: Storage> Profile<T> {
             cards[board.len()] = i as Card;
             let next = &cards[..b.len];
             let cols = game.columns(node, next).unwrap();
-            let support = game.table.support(seat, next, &reach, cancel)?;
+            let support = game
+                .table
+                .support(seat, next, &reach, initial.as_ref(), cancel)?;
             out.prior = support.board_mass;
             for (h, (&other, &own)) in support.opposing.iter().zip(&reach[seat]).enumerate() {
                 let w = other * own;

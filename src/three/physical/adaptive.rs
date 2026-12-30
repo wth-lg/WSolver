@@ -162,11 +162,12 @@ impl Condition for Adaptive {
         s: usize,
         b: &[Card],
         r: &[Vec<f64>; 3],
+        initial: Option<&[Vec<f64>; 3]>,
         cancel: &AtomicBool,
     ) -> Result<Support, String> {
         match self {
-            Self::Deals(d) => d.support(s, b, r, cancel),
-            Self::Hands(h) => h.support(s, b, r, cancel),
+            Self::Deals(d) => d.support(s, b, r, initial, cancel),
+            Self::Hands(h) => h.support(s, b, r, initial, cancel),
         }
     }
 }
