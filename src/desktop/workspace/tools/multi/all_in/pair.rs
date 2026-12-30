@@ -4,7 +4,7 @@ use wsolver::{table::Action, three::physical::Reading};
 pub(super) struct Report {
     pub solution: Arc<Solution>,
     first: Arc<Reading>,
-    study: Study,
+    pub(super) study: Study,
 }
 
 impl Report {
@@ -60,6 +60,7 @@ pub(in super::super) struct Pair {
     pub(super) picker: Option<picker::Picker>,
     pub(super) chosen: Option<[Card; 2]>,
     viewing: usize,
+    pub(super) calls: Option<(usize, walk::Calls)>,
     job: Option<Job<Report>>,
     error: Option<String>,
 }

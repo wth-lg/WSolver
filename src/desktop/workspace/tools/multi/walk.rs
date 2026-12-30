@@ -5,7 +5,9 @@ mod lock;
 mod map;
 mod practice;
 mod runouts;
+mod shortcut;
 mod table;
+pub(super) use shortcut::Calls;
 
 use super::*;
 use crate::desktop::fields;
@@ -230,7 +232,14 @@ impl Walk {
         }
         if let Some(report) = &mut self.report {
             let step = self.history.last().unwrap();
-            if report.show(ui, r, &self.result, &self.history, self.budget) {
+            if report.show(
+                ui,
+                r,
+                &self.result,
+                &self.history,
+                self.budget,
+                "Back to result",
+            ) {
                 self.report = None;
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(runouts::name(step))));
                 ui.ctx().request_discard("Return to the all-in result");
