@@ -94,6 +94,50 @@ pub enum Skip {
     },
 }
 
+/// Cost of allowing for missing play and sampling variation on one run.
+/// All four fields are measured in quarter-blind ticks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edge {
+    /// Estimated net of the first move minus that of the second.
+    pub lead: f64,
+    /// One paired standard error with both policies frozen.
+    pub standard_error: f64,
+    /// Worst drop in this comparison from unseen later play on these deals.
+    pub continuation_cost: f64,
+    /// Lead after the continuation cost and three paired standard errors.
+    pub adjusted: f64,
+}
+
+impl Chart {
+    /// Inspect any two distinct action columns at this decision.
+    /// Earlier moves keep their original reach weights. The paired error
+    /// describes the original difference, not the continuation endpoints.
+    /// This comparison alone does not qualify a hand for practice.
+    pub fn practice_edge(&self, class: usize, column: usize, rival: usize) -> Option<Edge> {
+        if column == rival || column >= self.actions.len() || rival >= self.actions.len() {
+            return None;
+        }
+        let info = self.classes.get(class)?.conditional.as_ref()?;
+        let low = self.continuation(class, column)?.low;
+        let high = self.continuation(class, rival)?.high;
+        let standard_error = info.difference(column, rival)?.standard_error?;
+        let first = info.values.get(column)?.ticks;
+        let second = info.values.get(rival)?.ticks;
+        let lead = first - second;
+        let continuation_cost = (first - low) + (high - second);
+        let adjusted = low - high - 3. * standard_error;
+        if !lead.is_finite() || !continuation_cost.is_finite() || !adjusted.is_finite() {
+            return None;
+        }
+        Some(Edge {
+            lead,
+            standard_error,
+            continuation_cost,
+            adjusted,
+        })
+    }
+}
+
 impl Chart {
     /// Apply the [Prices::practice] checks to one class in one run.
     /// An exercise needs the same qualifying move on a second run.
@@ -126,25 +170,16 @@ impl Chart {
             .iter()
             .position(|p| (0.8..=1.0).contains(p))
             .ok_or(Skip::Mixed)?;
-        let low = self
-            .continuation(class, column)
-            .ok_or(Skip::Unavailable)?
-            .low;
         let mut margin = f64::INFINITY;
         let mut rival = 0;
         for j in 0..self.actions.len() {
             if j == column {
                 continue;
             }
-            let high = self.continuation(class, j).ok_or(Skip::Unavailable)?.high;
-            let se = q
-                .difference(column, j)
-                .and_then(|d| d.standard_error)
-                .ok_or(Skip::Unavailable)?;
-            let gap = low - high - 3. * se;
-            if !gap.is_finite() {
-                return Err(Skip::Unavailable);
-            }
+            let gap = self
+                .practice_edge(class, column, j)
+                .ok_or(Skip::Unavailable)?
+                .adjusted;
             if gap < margin {
                 margin = gap;
                 rival = j;
