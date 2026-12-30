@@ -1,4 +1,5 @@
 //! One public history. Each player has an independent example.
+mod prices;
 mod report;
 mod river;
 mod table;
@@ -26,6 +27,7 @@ pub(super) struct Walk {
     path: Vec<Step>,
     pending: Screen<Step>,
     grid: Option<Box<hands::GridView>>,
+    estimate: Option<bool>,
     picker: Option<river::Picker>,
     report: Option<Screen<report::Cards>>,
 }
@@ -70,6 +72,7 @@ impl Walk {
             path: vec![root],
             pending: Screen::First,
             grid: None,
+            estimate: None,
             picker: None,
             report: None,
         }
@@ -217,6 +220,26 @@ impl Walk {
                 ui.ctx()
                     .request_discard("Change only this player’s example");
             }
+            return false;
+        }
+        if let Some(now) = &mut self.estimate {
+            let (d, pair) = here.prices.as_ref().unwrap();
+            if prices::show(ui, [row, area], &self.solution, d, *pair, &board, now) {
+                self.estimate = None;
+                ui.ctx().request_discard("Return to the action");
+            }
+            return false;
+        }
+        if here.prices.is_some()
+            && (button(
+                ui,
+                rect(row.right() - 594., row.top(), 126., row.height()),
+                "Read prices",
+                None,
+            ) || key(ui, Key::E))
+        {
+            self.estimate = Some(false);
+            ui.ctx().request_discard("Explain the money");
             return false;
         }
         if button(
