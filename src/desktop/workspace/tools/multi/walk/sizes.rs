@@ -12,6 +12,12 @@ pub(super) fn available(a: &Analysis) -> bool {
         && a.decision.hands.iter().all(|h| h.lock.is_none())
 }
 
+pub(super) enum Exit {
+    Stay,
+    Back,
+    Review(wsolver::three::physical::lock::Rule),
+}
+
 pub(super) struct Page {
     review: Review,
     selected: usize,
@@ -98,19 +104,22 @@ impl Page {
         step: &Step,
         node: Node<'_>,
         a: &Analysis,
-    ) -> bool {
+    ) -> Exit {
         if self.comparing
             && let Some(run) = &mut self.run
         {
-            if run.show(ui, r, step, node, self.study.memory_mib) {
-                self.comparing = false;
-                if !run.finished() {
-                    self.run = None;
+            match run.show(ui, r, step, node, self.study.memory_mib, &self.menu) {
+                Exit::Back => {
+                    self.comparing = false;
+                    if !run.finished() {
+                        self.run = None;
+                    }
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Re-solve")));
+                    ui.ctx().request_discard("Return to the local prices");
                 }
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Re-solve")));
-                ui.ctx().request_discard("Return to the local prices");
+                next => return next,
             }
-            return false;
+            return Exit::Stay;
         }
         if let Some(t) = &mut self.hands {
             if t.show(ui, r, step, node, &self.review.rows[self.selected]) {
@@ -118,7 +127,7 @@ impl Page {
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Affected hands")));
                 ui.ctx().request_discard("Return to the selected bets");
             }
-            return false;
+            return Exit::Stay;
         }
         let main = r.with_max_x(r.left() + r.width() * 0.58);
         let side = r.with_min_x(main.right() + gap);
@@ -199,7 +208,7 @@ impl Page {
         ) || (ui.memory(|m| m.allows_interaction(ui.layer_id()))
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)))
         {
-            return true;
+            return Exit::Back;
         }
         self.detail(ui, r, node);
         let row = &self.review.rows[self.selected];
@@ -243,7 +252,7 @@ impl Page {
                 ui.ctx().request_discard("Compare independently trained strategies");
             }
         }
-        false
+        Exit::Stay
     }
 
     fn rows(&mut self, ui: &Ui, r: Rect) {

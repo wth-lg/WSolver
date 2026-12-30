@@ -95,6 +95,20 @@ pub(super) struct Selected<'a> {
 }
 
 impl Walk {
+    pub(super) fn reviewing_sizes(&self) -> bool {
+        self.sizes.is_some()
+    }
+
+    pub(super) fn editor_return(&self) -> &'static str {
+        if self.reviewing_sizes() {
+            "Review setup"
+        } else if self.hand.is_some() {
+            "Lock moves"
+        } else {
+            "Lock range"
+        }
+    }
+
     pub(super) fn selected(&self) -> Option<Selected<'_>> {
         let step = self.history.last()?;
         let Reading::Act(analysis) = self.read.as_deref()? else {
@@ -290,10 +304,14 @@ impl Walk {
         if let (Some(page), Some(Reading::Act(a))) = (&mut self.sizes, self.read.as_deref()) {
             let step = self.history.last().unwrap();
             let node = self.result.profile.game().tree().node(step.id).unwrap();
-            if page.show(ui, r, gap, step, node, a) {
-                self.sizes = None;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Compare sizes")));
-                ui.ctx().request_discard("Return to this seat");
+            match page.show(ui, r, gap, step, node, a) {
+                sizes::Exit::Stay => {}
+                sizes::Exit::Review(rule) => return Some(Finish::Review(rule)),
+                sizes::Exit::Back => {
+                    self.sizes = None;
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Compare sizes")));
+                    ui.ctx().request_discard("Return to this seat");
+                }
             }
             return None;
         }

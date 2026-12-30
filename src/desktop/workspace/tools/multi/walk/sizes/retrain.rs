@@ -41,7 +41,8 @@ impl Run {
         step: &Step,
         node: Node<'_>,
         limit: usize,
-    ) -> bool {
+        menu: &Menu,
+    ) -> Exit {
         if let Self::Working(job, _) = self
             && let Some(answer) = job.poll()
         {
@@ -58,12 +59,15 @@ impl Run {
         if let Self::Ready(c, _, selected) = self
             && let Some(i) = *selected
         {
-            if detail::show(ui, r, step, node, c, i) {
-                *selected = None;
-                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("adapted", i))));
-                ui.ctx().request_discard("Return to the compared sizes");
+            match detail::show(ui, r, step, node, c, i, menu) {
+                Exit::Back => {
+                    *selected = None;
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("adapted", i))));
+                    ui.ctx().request_discard("Return to the compared sizes");
+                }
+                other => return other,
             }
-            return false;
+            return Exit::Stay;
         }
         panel(ui, r);
         let r = r.shrink(20.);
@@ -118,10 +122,10 @@ impl Run {
             readout(ui, rect(x, y, r.width() - 180., 219.), "retraining", || {
                 format!("{count}. {status}. {note}")
             });
-            return false;
+            return Exit::Stay;
         }
         if button(ui, b, "Back to sizes", None) || escape {
-            return true;
+            return Exit::Back;
         }
         match self {
             Self::Stopped(reason) => {
@@ -143,7 +147,7 @@ impl Run {
             }
             _ => unreachable!(),
         }
-        false
+        Exit::Stay
     }
 }
 
