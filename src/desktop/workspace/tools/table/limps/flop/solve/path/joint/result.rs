@@ -125,10 +125,14 @@ impl ResultView {
         } else {
             "Four folded ranges included.".into()
         };
+        let config = spot.config;
         let help = format!(
-            "DCFR+   ·   {} rounds   ·   No rake",
+            "{}   ·   {} rounds   ·   No rake",
+            config.name(),
             self.both.solved.rounds()
         );
+        let terms = format!("River   ·   {}   ·   No raises", config.amount());
+        label(ui, pos2(a.left(), a.bottom() - 60.), &terms, 15., TEXT);
         label(ui, pos2(a.left(), a.bottom() - 35.), &help, 14., MUTED);
         label(
             ui,
@@ -139,7 +143,7 @@ impl ResultView {
         );
         readout(ui, a, "turn seat", || {
             format!(
-                "Board {}. {pot}. {stack}. {first} holds {}. {id}. {range}. {alt}. {help}. {context}",
+                "Board {}. {pot}. {stack}. {first} holds {}. {id}. {range}. {alt}. {terms}. {help}. {context}",
                 card_names(&spot.board),
                 card_names(&spot.pair)
             )
