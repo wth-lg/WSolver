@@ -296,6 +296,12 @@ pub(super) const TASKS: &[Task] = &[
         "play full hand river turn cash practice trainer through streets 23 bb hold em deal action history",
     ),
     task(
+        Calculator(Tool::CallDrill),
+        "Call or fold?",
+        "Face the same bet with five different hands. See what each choice costs.",
+        "practice here drill call or fold pot odds cash 6max big blind half pot five hands quick quiz",
+    ),
+    task(
         Calculator(Tool::ThreeBets),
         "3-bet pots",
         "Face a raise and a call in the big blind. Try a squeeze.",

@@ -42,6 +42,25 @@ impl Path {
             line: Vec::new(),
         }
     }
+    pub(super) fn facing_bet(study: &Arc<Study>, pair: [u8; 2]) -> Result<Self, String> {
+        let mut path = Self::new(pair);
+        let root = study.plan().tree().root();
+        let blind = root.actor().ok_or("No player to check.")?;
+        let checked = root
+            .play(blind, Action::Check)
+            .map_err(|_| "No check available.")?;
+        let button = checked.actor().ok_or("No player to bet.")?;
+        let (bet, reply) = checked
+            .choices()
+            .find(|(a, _)| matches!(a, Action::RaiseTo(_)))
+            .ok_or("No bet available.")?;
+        if reply.actor() != Some(blind) || reply.play(blind, Action::Call).is_err() {
+            return Err("This line has no big blind call.".into());
+        }
+        path.line.extend([(blind, Action::Check), (button, bet)]);
+        path.drill = Some(Box::new(Drill::new(study, &path.line, pair)));
+        Ok(path)
+    }
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
