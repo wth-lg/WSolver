@@ -1,0 +1,193 @@
+//! Inspect the exact chance distribution on the current all-in line.
+mod grid;
+use super::*;
+use wsolver::three::physical::{CardBreakdown, CardPrice, RunoutReport};
+
+pub(super) fn name(step: &Step) -> &'static str {
+    if step.board.len() == 3 {
+        "See turns"
+    } else {
+        "See rivers"
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Report {
+    job: Option<Job<RunoutReport>>,
+    view: Option<CardBreakdown>,
+    seat: usize,
+    selected: Option<Card>,
+    error: Option<String>,
+}
+
+impl Report {
+    pub fn new(ui: &Ui, result: &Arc<Solution>, step: &Step, budget: usize) -> Self {
+        let mut report = Self::default();
+        let (id, board) = (step.id, step.board.clone());
+        let solved = Arc::clone(result);
+        match Job::start(ui.ctx().clone(), move |cancel, _| {
+            solved
+                .profile
+                .forced_outcomes_with_workers(id, &board, solved.workers, budget, cancel)
+        }) {
+            Ok(job) => report.job = Some(job),
+            Err(e) => report.error = Some(e),
+        }
+        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to result")));
+        report
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        result: &Arc<Solution>,
+        step: &Step,
+        budget: usize,
+    ) -> bool {
+        if let Some(done) = self.job.as_ref().and_then(Job::poll) {
+            self.job = None;
+            match done.and_then(|r| r.next_cards(None)) {
+                Ok(view) => self.view = Some(view),
+                Err(e) => self.error = Some(e),
+            }
+        }
+        panel(ui, r);
+        let r = r.shrink(20.);
+        let x = r.left();
+        let y = r.top();
+        let title = if step.board.len() == 3 {
+            "Turn cards"
+        } else {
+            "River cards"
+        };
+        heading(ui, pos2(x, y + 19.), title, 25., TEXT);
+        let back = rect(r.right() - 148., y + 3., 148., 39.);
+        if button(ui, back, "Back to result", None) {
+            return true;
+        }
+        if let Some(job) = &self.job {
+            paragraph(
+                ui,
+                rect(x, y + 72., r.width(), 58.),
+                "Pricing the remaining cards on this line…",
+                MUTED,
+            );
+            if button(ui, rect(x, y + 145., 145., 39.), "Stop pricing", None) {
+                job.stop();
+            }
+            return false;
+        }
+        let Some(view) = &self.view else {
+            let error = self
+                .error
+                .as_deref()
+                .unwrap_or("Could not price these cards.");
+            paragraph(ui, rect(x, y + 72., r.width(), 68.), error, CORAL);
+            readout(ui, r, "price error", || error.to_owned());
+            if button(
+                ui,
+                rect(x, y + 145., 145., 39.),
+                "Retry pricing",
+                Some(MINT),
+            ) {
+                *self = Self::new(ui, result, step, budget);
+            }
+            return false;
+        };
+        let note = format!("{} possible  ·  After the all-in", view.rows.len());
+        label(ui, pos2(x, y + 51.), &note, 15., MUTED);
+        for (i, &c) in step.board.iter().enumerate() {
+            let offset = (i as f32 - (step.board.len() - 1) as f32 * 0.5) * 45.;
+            card(
+                ui,
+                Rect::from_center_size(pos2(r.center().x + offset, y + 29.), vec2(39., 55.)),
+                c,
+            );
+        }
+        readout(
+            ui,
+            rect(x, y, r.width() - 175., 64.),
+            "all-in cards",
+            || format!("{title}. {note}. Board {}", card_names(&step.board)),
+        );
+        let seat_y = y + 80.;
+        for i in 0..3 {
+            let bounds = rect(x + i as f32 * 94., seat_y, 90., 38.);
+            let label = format!("Seat {}", i + 1);
+            let response = hit(ui, bounds, ("view seat", i));
+            if response.clicked() {
+                self.seat = i;
+                ui.ctx().request_discard("View a different seat");
+            }
+            let color = nav_tab(ui, &response, &label, self.seat == i);
+            ui.painter().text(
+                bounds.center(),
+                Align2::CENTER_CENTER,
+                label,
+                bold(15.),
+                color,
+            );
+        }
+        let baseline = view.net.map_or_else(
+            || "No average".into(),
+            |v| format!("Average   {} bb", net_bb(v[self.seat] / 100.)),
+        );
+        let hint = "Net bb   ·   Green above average, red below";
+        heading(ui, pos2(x + 302., seat_y + 19.), &baseline, 16., TEXT);
+        right(ui, pos2(r.right(), seat_y + 19.), hint, 14., MUTED);
+        readout(
+            ui,
+            rect(x + 295., seat_y, r.width() - 295., 38.),
+            "price basis",
+            || format!("Seat {}. {baseline}. {hint}", self.seat + 1),
+        );
+        let area = r.with_min_y(seat_y + 53.).with_max_y(r.bottom() - 91.);
+        grid::show(ui, area, view, self.seat, &mut self.selected);
+        if let Some(row) = view.rows.iter().find(|v| Some(v.card) == self.selected) {
+            detail(ui, r.with_min_y(r.bottom() - 75.), row, self.seat, view.net);
+        }
+        false
+    }
+}
+
+fn detail(ui: &Ui, r: Rect, row: &CardPrice, seat: usize, avg: Option<[f64; 3]>) {
+    let x = r.left();
+    let y = r.top();
+    ui.painter().rect_filled(r, 11, WELL);
+    card(ui, rect(x + 14., y + 10., 39., 54.), row.card);
+    let odds = row
+        .value
+        .probability
+        .map_or_else(|| "No odds".into(), |p| format!("{} chance", frequency(p)));
+    heading(ui, pos2(x + 69., y + 24.), &odds, 16., TEXT);
+    let change = match (row.value.net, avg) {
+        (Some(v), Some(avg)) => format!("{} bb vs average", net_bb((v[seat] - avg[seat]) / 100.)),
+        _ => "No deals on this line".into(),
+    };
+    label(ui, pos2(x + 69., y + 51.), &change, 15., MUTED);
+    let width = (r.width() - 308.) / 3.;
+    let mut text = format!(
+        "{}. {odds}. Seat {} {change}.",
+        card_names(&[row.card]),
+        seat + 1
+    );
+    for i in 0..3 {
+        let left = x + 303. + width * i as f32;
+        let name = format!("Seat {}", i + 1);
+        let value = row
+            .value
+            .net
+            .map_or_else(|| "—".into(), |v| format!("{} bb", net_bb(v[i] / 100.)));
+        label(
+            ui,
+            pos2(left, y + 23.),
+            &name,
+            14.,
+            if i == seat { MINT } else { MUTED },
+        );
+        heading(ui, pos2(left, y + 50.), &value, 17., TEXT);
+        text += &format!(" {name} {value}.");
+    }
+    readout(ui, r, "selected outcome", || text.clone());
+}

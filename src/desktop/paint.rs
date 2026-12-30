@@ -364,6 +364,22 @@ impl Deck {
     }
 }
 
+/// A compact face-up card for reports with a number below each rank.
+pub(super) fn card_badge(ui: &Ui, r: Rect, c: Card) {
+    let mid = r.center();
+    let scale = r.height() / 22.;
+    let (color, _) = Deck::current(ui).inks(suit(c));
+    ui.painter().rect_filled(r, 5, rgb(248, 250, 254));
+    ui.painter().text(
+        mid - vec2(7. * scale, 0.),
+        Align2::CENTER_CENTER,
+        rank_char(rank(c)),
+        bold(15. * scale),
+        color,
+    );
+    pip(ui, mid + vec2(6. * scale, 0.), suit(c), 6. * scale, color);
+}
+
 pub fn card(ui: &Ui, r: Rect, c: Card) {
     let p = ui.painter();
     p.rect_filled(r.translate(vec2(0., 3.)), 7, Color32::from_black_alpha(70));

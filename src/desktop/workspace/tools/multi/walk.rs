@@ -4,6 +4,7 @@ mod hands;
 mod lock;
 mod map;
 mod practice;
+mod runouts;
 mod table;
 
 use super::*;
@@ -55,6 +56,7 @@ pub(super) enum Finish {
 }
 
 pub(super) struct Walk {
+    report: Option<runouts::Report>,
     edit: Option<lock::Form>,
     lesson: bool,
     initial_hand: Option<usize>,
@@ -162,6 +164,7 @@ impl Walk {
         }
         Self {
             lesson: history.len() > 1,
+            report: None,
             edit: None,
             initial_hand,
             map: None,
@@ -224,6 +227,15 @@ impl Walk {
                 }
                 Err(e) => self.error = Some(e),
             }
+        }
+        if let Some(report) = &mut self.report {
+            let step = self.history.last().unwrap();
+            if report.show(ui, r, &self.result, step, self.budget) {
+                self.report = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(runouts::name(step))));
+                ui.ctx().request_discard("Return to the all-in result");
+            }
+            return None;
         }
         if let Some(form) = &mut self.edit
             && let Some(Reading::Act(a)) = self.read.as_deref()
@@ -406,6 +418,20 @@ impl Walk {
             Some(Reading::Deal(cards)) => deck::show(ui, r, current, cards, &mut self.card),
             Some(Reading::End(out)) => {
                 table::outcome(ui, r, node, out);
+                if node.live_mask().count_ones() > 1
+                    && node.board_len() < 5
+                    && out.net.is_some()
+                    && button(
+                        ui,
+                        rect(r.right() - 145., r.top(), 145., 39.),
+                        runouts::name(current),
+                        Some(MINT),
+                    )
+                {
+                    self.report =
+                        Some(runouts::Report::new(ui, &self.result, current, self.budget));
+                    ui.ctx().request_discard("Price the remaining cards");
+                }
                 None
             }
             None => {
