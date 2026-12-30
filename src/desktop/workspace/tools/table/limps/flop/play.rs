@@ -1,0 +1,189 @@
+//! Play from the first seat. Reveal the selected strategy only after the hand.
+mod table;
+use super::{FULL, SHORT, bb};
+use crate::desktop::paint::*;
+use eframe::egui::*;
+use wsolver::table::{Action, sampled::six::flop::Practice};
+
+pub(super) struct Game {
+    hand: Practice,
+    error: Option<&'static str>,
+}
+pub(super) enum Page {
+    Setup,
+    Play,
+    Solve,
+}
+
+fn verb(a: Action) -> String {
+    match a {
+        Action::Check => "Check".into(),
+        Action::Fold => "Fold".into(),
+        Action::Call => "Call".into(),
+        Action::RaiseTo(x) => format!("Bet {} bb", bb(x)),
+    }
+}
+
+fn key(ui: &Ui, k: Key) -> bool {
+    ui.is_enabled()
+        && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, k))
+}
+
+impl Game {
+    pub(super) fn new(hand: Practice) -> Self {
+        Self { hand, error: None }
+    }
+    fn play(&mut self, a: Action) -> Result<(), &'static str> {
+        self.hand.choose(a)?;
+        while self
+            .hand
+            .node()
+            .actor()
+            .is_some_and(|s| s != self.hand.hero())
+        {
+            self.hand.reply()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        row: Rect,
+        left: Rect,
+        side: Rect,
+        board: [u8; 3],
+    ) -> Page {
+        heading(ui, row.left_center(), "Flop practice", 19., TEXT);
+        if button(ui, row.with_min_x(row.right() - 140.), "Flop setup", None)
+            || key(ui, Key::Escape)
+        {
+            return Page::Setup;
+        }
+        let h = &self.hand;
+        table::draw(ui, left, h, board);
+        panel(ui, side);
+        let b = side.shrink(20.);
+        let at = |y| b.min + vec2(0., y);
+        let hero = h.hero();
+        let mine = h.cards(hero).unwrap();
+        let n = h.node();
+        for (i, v) in mine.into_iter().enumerate() {
+            card(ui, rect(b.left() + i as f32 * 60., b.top(), 54., 76.), v);
+        }
+        let title = if let Some(pay) = h.payments() {
+            format!("Net {:+.1} bb", pay[hero] as f64 / 2.)
+        } else {
+            "Your move".into()
+        };
+        heading(ui, at(24.) + vec2(133., 0.), &title, 24., TEXT);
+        let seat = if let Some(pay) = h.payments() {
+            format!(
+                "{}   ·   End {:.1} bb",
+                FULL[hero],
+                100. + pay[hero] as f64 / 2.
+            )
+        } else {
+            format!(
+                "{}   ·   {} bb left",
+                FULL[hero],
+                bb(200 - n.committed()[hero])
+            )
+        };
+        label(ui, at(56.) + vec2(133., 0.), &seat, 15., MUTED);
+        let mut spoken = format!("{title}. {seat}. {}.", card_names(&mine));
+        let line = if h.history().is_empty() {
+            "You go first. Nobody has bet yet.".into()
+        } else {
+            h.history()
+                .iter()
+                .map(|&(s, a)| format!("{} {}", SHORT[s], verb(a)))
+                .collect::<Vec<_>>()
+                .join("  ·  ")
+        };
+        let strip = b.with_min_y(at(98.).y).with_max_y(at(193.).y);
+        paragraph(ui, strip, &line, TEXT);
+        spoken.push_str(&format!(" {}. ", line.trim_end_matches('.')));
+        let buttons = b.with_min_y(b.bottom() - 49.);
+        if let Some(message) = self.error {
+            paragraph(ui, b.with_min_y(at(205.).y), message, CORAL);
+            spoken.push_str(message);
+        } else if let Some(fallback) = h.fallback() {
+            let note = if fallback {
+                "An earlier move or reply used equal chances because it lacked samples. This hand is for illustration."
+            } else {
+                "Net counts every chip you put in, including preflop. A win or loss on one deal tells you little about a decision."
+            };
+            paragraph(
+                ui,
+                b.with_min_y(at(205.).y),
+                note,
+                if fallback { GOLD } else { MUTED },
+            );
+            spoken.push_str(note);
+            if button(ui, buttons, "See opening prices", Some(MINT)) {
+                return Page::Solve;
+            }
+        } else {
+            let cost = n.bets().iter().copied().max().unwrap() - n.bets()[hero];
+            let pot: u32 = n.committed().iter().sum();
+            let tip = if cost == 0 {
+                "Check for free or bet. If everyone checks, see the last two cards. There are no raises or later bets.".to_string()
+            } else {
+                format!(
+                    "Call {} bb to stay in the hand. The pot grows from {} to {} bb. Fold and you give up the pot.",
+                    bb(cost),
+                    bb(pot),
+                    bb(pot + cost)
+                )
+            };
+            paragraph(ui, b.with_min_y(at(205.).y), &tip, MUTED);
+            spoken.push_str(&tip);
+            if cost != 0 {
+                let fraction = cost as f32 / (pot + cost) as f32;
+                let track = rect(b.left(), buttons.top() - 69., b.width(), 8.);
+                let share = format!("You add {:.1}% of the pot after calling", fraction * 100.);
+                label(ui, track.left_top() - vec2(0., 18.), &share, 14., TEXT);
+                ui.painter().rect_filled(track, 4, rgb(47, 65, 82));
+                ui.painter().rect_filled(
+                    track.with_max_x(track.left() + track.width() * fraction),
+                    4,
+                    MINT,
+                );
+                spoken.push_str(&format!(" {share}."));
+            }
+            label(
+                ui,
+                buttons.left_top() - vec2(0., 23.),
+                "Press 1 or 2, or choose a move",
+                14.,
+                MUTED,
+            );
+            let actions = n.choices().map(|(a, _)| a).collect::<Vec<_>>();
+            for (i, a) in actions.into_iter().enumerate() {
+                let tile = if i == 0 {
+                    buttons.with_max_x(buttons.center().x - 5.)
+                } else {
+                    buttons.with_min_x(buttons.center().x + 5.)
+                };
+                let label = if a == Action::Call {
+                    format!("Call {} bb", bb(cost))
+                } else {
+                    verb(a)
+                };
+                if button(ui, tile, &label, Some([BLUE, MINT][i]))
+                    || key(ui, [Key::Num1, Key::Num2][i])
+                {
+                    self.error = self.play(a).err();
+                    ui.ctx().request_discard("Advance the hand");
+                    return Page::Play;
+                }
+            }
+        }
+        readout(ui, b.with_max_y(buttons.top() - 4.), "flop drill", || {
+            spoken.clone()
+        });
+        Page::Play
+    }
+}

@@ -1,4 +1,5 @@
 //! Read a completed preflop round without editing its decisions.
+mod play;
 mod settings;
 mod solve;
 use super::super::late::{CardDraft, CardEdit};
@@ -226,15 +227,24 @@ impl Panel {
         };
         paragraph(ui, info, note, ink);
         readout(ui, info, "flop limits", || note.into());
+        let buttons = b.with_min_y(b.bottom() - 44.);
+        let play = button(
+            ui,
+            buttons.with_max_x(b.center().x - 5.),
+            "Play this flop",
+            Some(BLUE),
+        );
         if button(
             ui,
-            b.with_min_y(b.bottom() - 44.),
+            buttons.with_min_x(b.center().x + 5.),
             "Solve this flop",
             Some(MINT),
-        ) {
+        ) || play
+        {
             let start = f.clone();
             let setup = self.setup;
-            self.run = Screen::launch(move |cancel| solve::train(start, [h, k], setup, cancel));
+            self.run =
+                Screen::launch(move |cancel| solve::train(start, [h, k], setup, play, cancel));
             ui.ctx().request_discard("Train on this flop");
         }
     }
