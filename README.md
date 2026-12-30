@@ -12,13 +12,23 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.76.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.77.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. Versions 0.75 and 0.76 share a separate set of eight slots.
-Use 0.76 to open studies that use a method other than Stock.
+can resume it. Versions 0.75 through 0.77 share eight newer slots.
+For studies using any method besides Stock, open 0.76 or 0.77.
 
 ## Mac quick start
+
+**Would you raise with king–queen?** Press **Command-K**, type `squeeze`,
+press Return and choose **Practice squeeze**. Use **1**, **2** or **3**
+to fold, call or raise. Choose **Next hand** to play up to five hands,
+then **See results**. Close decisions stay ungraded. Choose **Study this
+hand → Compare EV → Explain EV** from a reviewed decision to see what
+each move costs. [Try different raise sizes](docs/squeeze.md#try-another-amount)
+or [compare six training methods](docs/cfr-research.md#which-method-for-a-squeeze).
+This six-player game stops betting after the preflop calls. It has no rake
+or fourth bet.
 
 **Want to stop now and keep training later?** Choose **Home → Saved
 progress → Try one round → Start example** on a first visit. Choose
@@ -491,7 +501,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.76.0, build 80).
+The script builds and verifies `target/WSolver.app` (0.77.0, build 81).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

@@ -2709,10 +2709,10 @@ opens finished reports you can study or practice.
 
 **Before updating**, keep the app that made your save. To
 resume 0.74 progress or an earlier run, use the exact build that saved
-it. Keep that app in its own Finder folder and unpack 0.76 elsewhere.
-Those older builds share one slot. WSolver 0.76 leaves it alone.
-Stock studies saved with 0.75 use the new slots too. Both versions
-share these slots. Open studies made with the other methods in 0.76.
+it. Keep that app in its own Finder folder and unpack 0.77 elsewhere.
+Those older builds share one slot. WSolver 0.77 leaves it alone.
+Versions 0.75, 0.76 and 0.77 share eight newer slots. Stock works in all
+three versions. The other eight methods require 0.76 or 0.77.
 
 #### Save your first round
 
