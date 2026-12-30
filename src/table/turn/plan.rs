@@ -26,6 +26,7 @@ pub struct Plan {
     pub(super) tree: Tree,
     pub(super) chips: Chips,
     pub(super) rows: Vec<Option<Choice>>,
+    pub(super) pay: [Vec<super::prices::Pay>; 2],
     pub(super) turn: usize,
     pub(super) river: usize,
 }
@@ -98,6 +99,7 @@ impl Plan {
             .checked_mul(cards.cards().len())
             .and_then(|r| r.checked_add(turn))
             .ok_or("The turn and river layout is too large.")?;
+        let pay = super::prices::outcomes(&tree)?;
         Ok(Self {
             cards,
             chips,
@@ -105,6 +107,7 @@ impl Plan {
             turn,
             river,
             rows,
+            pay,
         })
     }
 
