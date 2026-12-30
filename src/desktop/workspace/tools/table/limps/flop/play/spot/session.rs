@@ -1,8 +1,8 @@
 use super::{Assessment, FULL, Study, key, name, review, verb};
 use crate::desktop::paint::*;
 use eframe::egui::*;
-use wsolver::table::sampled::six::flop::Grade;
-const SIZE: usize = 5;
+use wsolver::table::sampled::six::flop::{Exercise, Grade, Question};
+const SIZE: usize = Exercise::SIZE;
 
 #[derive(Default)]
 pub(super) struct Set {
@@ -18,6 +18,26 @@ impl Set {
             self.first.push((pair, m));
             self.rounds.push(round);
         }
+    }
+    pub(super) fn questions(&self, round: u32, hand: [u8; 2]) -> Vec<Question> {
+        let mut items = self
+            .first
+            .iter()
+            .zip(&self.rounds)
+            .map(|(&(hand, m), &round)| Question {
+                round,
+                hand,
+                choice: Some(m.chosen),
+            })
+            .collect::<Vec<_>>();
+        if items.len() == self.current {
+            items.push(Question {
+                round,
+                hand,
+                choice: None,
+            });
+        }
+        items
     }
     pub(super) fn retry(&mut self) {
         self.replay = true;
