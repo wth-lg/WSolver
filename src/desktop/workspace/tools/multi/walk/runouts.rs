@@ -1,7 +1,8 @@
 //! Inspect the exact chance distribution on the current all-in line.
+mod filter;
 mod grid;
 use super::*;
-use wsolver::three::physical::{CardBreakdown, CardPrice, RunoutReport};
+use wsolver::three::physical::{CardBreakdown, CardPrice, HandFilter, RunoutReport};
 
 pub(super) fn name(step: &Step) -> &'static str {
     if step.board.len() == 3 {
@@ -21,6 +22,8 @@ enum Metric {
 
 #[derive(Default)]
 pub(super) struct Report {
+    edit: Option<filter::Draft>,
+    filter: Option<filter::Selection>,
     job: Option<Job<RunoutReport>>,
     data: Option<RunoutReport>,
     view: Option<CardBreakdown>,
@@ -33,13 +36,30 @@ pub(super) struct Report {
 
 impl Report {
     pub fn new(ui: &Ui, result: &Arc<Solution>, step: &Step, budget: usize) -> Self {
-        let mut report = Self::default();
+        Self::start(ui, result, step, budget, None)
+    }
+    fn start(
+        ui: &Ui,
+        result: &Arc<Solution>,
+        step: &Step,
+        budget: usize,
+        filter: Option<filter::Selection>,
+    ) -> Self {
+        let mut report = Self {
+            filter: filter.clone(),
+            seat: filter.as_ref().map_or(0, |f| f.draft.seat),
+            ..Self::default()
+        };
         let (id, board) = (step.id, step.board.clone());
         let solved = Arc::clone(result);
         match Job::start(ui.ctx().clone(), move |cancel, _| {
+            let selection = filter.as_ref().map(|f| HandFilter {
+                seat: f.draft.seat,
+                hands: &f.hands,
+            });
             solved
                 .profile
-                .forced_outcomes_with_workers(id, &board, solved.workers, budget, cancel)
+                .filtered_outcomes(id, &board, selection, solved.workers, budget, cancel)
         }) {
             Ok(job) => report.job = Some(job),
             Err(e) => report.error = Some(e),
@@ -56,17 +76,29 @@ impl Report {
         step: &Step,
         budget: usize,
     ) -> bool {
+        if let Some(form) = &mut self.edit {
+            let cards = result.profile.game().cards();
+            if let Some(exit) = form.show(ui, r, step, cards, self.filter.is_some()) {
+                match exit {
+                    filter::Exit::Cancel => {
+                        self.edit = None;
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Filter hands")));
+                    }
+                    filter::Exit::Clear => *self = Self::new(ui, result, step, budget),
+                    filter::Exit::Apply(f) => {
+                        *self = Self::start(ui, result, step, budget, Some(f))
+                    }
+                }
+                ui.ctx().request_discard("Return to the all-in cards");
+            }
+            return false;
+        }
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
-            match done.and_then(|r| {
-                let view = r.next_cards(None)?;
-                Ok((r, view))
-            }) {
-                Ok((data, view)) => {
-                    self.data = Some(data);
-                    self.view = Some(view);
-                }
-                Err(e) => self.error = Some(e),
+            match done.and_then(|r|{let view=r.next_cards(None)?;Ok((r,view))}){
+                Ok((_,view)) if view.net.is_none()=>self.error=Some(if view.rows.is_empty(){"No compatible deal includes these hands."}else{"These hands never take this betting line. There are no conditional odds or prices."}.into()),
+                Ok((data,view))=>{self.data=Some(data);self.view=Some(view);},
+                Err(e)=>self.error=Some(e),
             }
         }
         panel(ui, r);
@@ -99,6 +131,37 @@ impl Report {
             }
             return false;
         }
+        if button(
+            ui,
+            rect(back.left() - 154., back.top(), 142., back.height()),
+            "Filter hands",
+            if self.filter.is_some() {
+                Some(GOLD)
+            } else {
+                None
+            },
+        ) {
+            self.edit = Some(self.filter.as_ref().map_or_else(
+                || filter::Draft {
+                    seat: self.seat,
+                    ..Default::default()
+                },
+                |f| f.draft.clone(),
+            ));
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Hands to observe")));
+            ui.ctx().request_discard("Select hands to observe");
+            return false;
+        }
+        if let Some(f) = &self.filter {
+            let note = f.label();
+            right(ui, pos2(back.right(), y + 62.), &note, 14., GOLD);
+            readout(
+                ui,
+                rect(back.left() - 160., y + 46., 308., 31.),
+                "observer",
+                || format!("Filtered hands. {note}"),
+            );
+        }
         let Some(view) = &self.view else {
             let error = self
                 .error
@@ -108,8 +171,12 @@ impl Report {
             readout(ui, r, "price error", || error.to_owned());
             if button(
                 ui,
-                rect(x, y + 145., 145., 39.),
-                "Retry pricing",
+                rect(x, y + 145., 156., 39.),
+                if self.filter.is_some() {
+                    "Show all hands"
+                } else {
+                    "Retry pricing"
+                },
                 Some(MINT),
             ) {
                 *self = Self::new(ui, result, step, budget);
@@ -117,7 +184,7 @@ impl Report {
             return false;
         };
         if step.board.len() == 3 {
-            let action = rect(back.left() - 154., back.top(), 142., back.height());
+            let action = rect(r.right() - 145., r.bottom() - 59., 145., 43.);
             let label = if self.turn.is_some() {
                 "Back to turns"
             } else {
@@ -233,7 +300,18 @@ impl Report {
         let area = r.with_min_y(seat_y + 53.).with_max_y(r.bottom() - 91.);
         grid::show(ui, area, view, self.seat, self.metric, &mut self.selected);
         if let Some(row) = view.rows.iter().find(|v| Some(v.card) == self.selected) {
-            detail(ui, r.with_min_y(r.bottom() - 75.), row, self.seat, view.net);
+            let bar = r.with_min_y(r.bottom() - 75.);
+            detail(
+                ui,
+                if step.board.len() == 3 {
+                    bar.with_max_x(r.right() - 158.)
+                } else {
+                    bar
+                },
+                row,
+                self.seat,
+                view.net,
+            );
         }
         false
     }
