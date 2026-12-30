@@ -44,13 +44,17 @@ impl Grader {
     // The active grade belongs to this editor. A replay step or range change
     // invalidates it. Only expose it after the player reveals the recording.
     pub(super) fn show_practice<'a>(
-        &'a mut self,
+        &mut self,
         ctx: &Context,
-        current: impl FnOnce(usize) -> &'a Decision,
+        current: impl Fn(usize) -> &'a Decision,
     ) -> bool {
+        use rehearsal::GradeView;
+        self.poll();
         let result = &self.result;
+        let busy = self.job.is_some();
+        let mut request = None;
         let [oop, ip] = &self.ranges;
-        self.rehearsal.show(ctx, |index| {
+        let visible = self.rehearsal.show(ctx, &mut request, |index| {
             let d = current(index);
             let grade = result
                 .as_ref()
@@ -64,8 +68,18 @@ impl Grader {
                         && g.spot["oop_range"].as_str() == Some(oop.as_str())
                         && g.spot["ip_range"].as_str() == Some(ip.as_str())
                 });
-            (&d.observed, grade)
-        })
+            let view = match grade {
+                Some(g) => GradeView::Ready(g),
+                None if busy => GradeView::Working,
+                None if result.is_some() => GradeView::Unavailable,
+                None => GradeView::New,
+            };
+            (&d.observed, view)
+        });
+        if let Some(index) = request {
+            self.start(ctx, current(index));
+        }
+        visible
     }
 
     pub fn overlay(&mut self, ctx: &Context, records: &[Record], selected: usize) -> bool {
