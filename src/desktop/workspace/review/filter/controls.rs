@@ -264,6 +264,7 @@ impl Criteria {
         }
         [
             tags.join(" · "),
+            self.board.high_label(),
             self.board.label(),
             self.board.cards_label(),
             line_text(&self.line),

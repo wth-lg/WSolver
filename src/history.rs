@@ -4,6 +4,7 @@ mod acr;
 pub mod analysis;
 pub mod batch;
 mod betting;
+pub(crate) mod board;
 mod date;
 pub use date::{Date, Played};
 pub mod ohh;
