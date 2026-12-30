@@ -1,6 +1,6 @@
 use super::*;
 use crate::desktop::{
-    field,
+    fields::named_input,
     limits::memory,
     model::{Compact, chips, schedule_name},
 };
@@ -39,6 +39,15 @@ pub(super) fn percent(value: f64) -> String {
     }
 }
 
+fn stock_saves(setup: &Setup) -> bool {
+    cfg!(target_os = "macos") && setup.limits.compact == Some(Compact::Stock)
+}
+
+fn entry(ui: &mut Ui, r: Rect, name: &str, value: &mut String) {
+    label(ui, r.left_top() - vec2(0., 15.), name, 13., MUTED);
+    named_input(ui, r, name, name, value, false);
+}
+
 impl Draft {
     pub fn new(setup: &Setup, p: Progress) -> Self {
         let goal = setup.goal().unwrap();
@@ -50,7 +59,14 @@ impl Draft {
                 chips(goal)
             },
             cap: if p.iterations == cap && !fixed(setup) {
-                (cap * 2).min(100_000)
+                let next = (cap * 2).min(100_000);
+                if stock_saves(setup) {
+                    // The first example ends on round 1. A limit of 2
+                    // would strand the next result between save points.
+                    next.next_multiple_of(10)
+                } else {
+                    next
+                }
             } else {
                 cap
             }
@@ -84,12 +100,11 @@ impl Draft {
     fn draw(&mut self, ui: &mut Ui, r: Rect, setup: &Setup, p: Progress) -> Option<Action> {
         let x = r.left();
         let y = r.top();
-        field(
+        entry(
             ui,
             rect(x, y + 24., 188., 38.),
             "New target (%)",
             &mut self.goal,
-            false,
         );
         if fixed(setup) {
             heading(
@@ -106,17 +121,20 @@ impl Draft {
                 MUTED,
             );
         } else {
-            field(
+            entry(
                 ui,
                 rect(x + 206., y + 24., 188., 38.),
                 "Total rounds",
                 &mut self.cap,
-                false,
             );
             paragraph(
                 ui,
                 rect(x + 414., y + 23., r.width() - 414., 45.),
-                "Time left carries over.",
+                if stock_saves(setup) {
+                    "Save at 10, 20, 30…\nTime carries over."
+                } else {
+                    "Time left carries over."
+                },
                 MUTED,
             );
         }
@@ -251,6 +269,12 @@ impl Analysis {
         {
             let start = 18. + i as f32 * 190.;
             label(ui, at(start, 101.), name, 14., MUTED);
+            let stat = ui.interact(
+                rect(x + start, y + 85., 180., 70.),
+                ui.make_persistent_id(("live measurement", name)),
+                Sense::hover(),
+            );
+            stat.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{name} {value}")));
             heading(ui, at(start, 134.), value, 20., TEXT);
         }
         let track = rect(x + 18., y + 160., r.width() - 36., 4.);
