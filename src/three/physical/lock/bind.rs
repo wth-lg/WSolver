@@ -1,7 +1,7 @@
 use super::Mix;
 use crate::{
     table::Action,
-    three::physical::{Card, Columns, Game, Layout, Storage, check, range},
+    three::physical::{Card, Cards, Columns, Game, Layout, Storage, check, layout::Map, range},
 };
 use chop_solver::{
     cards::{card_name, parse_board},
@@ -51,18 +51,29 @@ impl Rule {
         hands: String,
         shares: &[Option<u16>],
     ) -> Result<Self, String> {
-        let cols = game
-            .columns(id, board)
+        Self::at_map(&game.map, game.cards(), id, board, hands, shares)
+    }
+
+    pub(in crate::three::physical) fn at_map(
+        map: &Map,
+        cards: &Cards,
+        id: usize,
+        board: &[Card],
+        hands: String,
+        shares: &[Option<u16>],
+    ) -> Result<Self, String> {
+        let cols = map
+            .columns(cards, id, board)
             .ok_or("choose a decision on this board")?;
         if cols.actions != shares.len() {
             return Err("give a share for every legal action".into());
         }
         Mix::new(shares)?;
-        let tree = game.tree();
+        let tree = &map.tree;
         let mut line = vec![];
         let mut current = id;
         while current != 0 {
-            let parent = game.map.blocks[current].parent;
+            let parent = map.blocks[current].parent;
             let (action, _) = tree
                 .node(parent)
                 .unwrap()
@@ -99,7 +110,10 @@ impl Rule {
 
     /// Validate the public line, including the full ordered board and
     /// prices. A changed menu must not apply an old percentage to a new bet.
-    fn resolve(&self, layout: &Layout) -> Result<(Columns, Vec<Card>, Mix), String> {
+    pub(in crate::three::physical) fn resolve(
+        &self,
+        layout: &Layout,
+    ) -> Result<(usize, Columns, Vec<Card>, Mix), String> {
         if self.board.len() > 64 {
             return Err("board exceeds 64 bytes".into());
         }
@@ -126,7 +140,7 @@ impl Rule {
             return Err("the legal actions or prices have changed".into());
         }
         let shares = self.actions.iter().map(|a| a.fixed_bp).collect::<Vec<_>>();
-        Ok((cols, board, Mix::new(&shares)?))
+        Ok((node.index(), cols, board, Mix::new(&shares)?))
     }
 }
 
@@ -180,7 +194,7 @@ impl Layout {
         for (i, r) in rules.iter().enumerate() {
             check(cancel)?;
             let msg = |e: String| format!("lock {}: {e}", i + 1);
-            let (cols, board, mix) = r.resolve(self).map_err(msg)?;
+            let (_, cols, board, mix) = r.resolve(self).map_err(msg)?;
             let selected = range::read(&r.hands).map_err(msg)?;
             if selected.iter().any(|&w| w != 0. && w != 1.) {
                 return Err(msg("select hands without fractional weights".into()));
