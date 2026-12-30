@@ -106,6 +106,9 @@ fit all six hands and the board without a repeated card. Even folded
 players remove cards. A range count for one seat is a count before
 checking the other five hands.
 
+[Compare six training methods](cfr-research.md#which-method-on-the-turn-and-river)
+on these two streets with the earlier moves held fixed.
+
 ## What this exercise solves
 
 The public history starts from a six-seat cash study with equal
