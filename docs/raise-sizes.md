@@ -93,6 +93,9 @@ splits ties. [The one-size lesson](overlimps.md) still opens with
 **Train six seats** on a first visit. This simplified game leaves out
 several ways real opponents can respond.
 
+To reraise after a raise and a call, [try a squeeze](squeeze.md). This opens
+a separate game and keeps your limp study.
+
 ## Run the same study in Rust
 
 From the source directory, run any of these commands.
