@@ -180,6 +180,7 @@ pub(super) struct Filter {
     pub outside: usize,
     pub rejected: usize,
     draft: Option<Criteria>,
+    preview: Option<(Criteria, usize)>,
     editing_board: Option<String>,
     reset_editor: bool,
     pub reset_scroll: bool,
@@ -189,6 +190,14 @@ pub(super) struct Filter {
 fn identity(r: &Record) -> Option<history::Identity<'_>> {
     r.identity()
         .or_else(|| r.id.as_deref().map(history::text_identity))
+}
+
+#[derive(Default)]
+struct Counts {
+    matched: usize,
+    undated: usize,
+    outside: usize,
+    rejected: usize,
 }
 
 impl Filter {
@@ -289,29 +298,36 @@ impl Filter {
     }
 
     fn refresh(&mut self, records: &[Record]) {
-        let note = self.criteria.note.trim().to_lowercase();
+        let mut hits = std::mem::take(&mut self.hits);
+        hits.clear();
+        let counts = self.scan(records, &self.criteria, |hit| hits.push(hit));
+        self.hits = hits;
+        self.undated = counts.undated;
+        self.outside = counts.outside;
+        self.rejected = counts.rejected;
+        self.revision += 1;
+        self.reset_scroll = true;
+    }
+
+    fn scan(&self, records: &[Record], criteria: &Criteria, mut accept: impl FnMut(Hit)) -> Counts {
+        let mut counts = Counts::default();
+        let note = criteria.note.trim().to_lowercase();
         let query = self.query.trim().to_lowercase();
         let id_query = query
             .strip_prefix('#')
             .unwrap_or(&query)
             .to_ascii_uppercase();
         let cards = query.split_whitespace().collect::<String>();
-        self.revision += 1;
-        self.hits.clear();
-        self.undated = 0;
-        self.outside = 0;
-        self.rejected = 0;
-        self.reset_scroll = true;
         for (index, (record, key)) in records.iter().zip(&self.keys).enumerate() {
             match &record.played {
                 None => {
-                    self.undated += 1;
+                    counts.undated += 1;
                     if self.dates.is_some() {
                         continue;
                     }
                 }
                 Some(stamp) if self.dates.is_some_and(|s| !s.contains(stamp.day)) => {
-                    self.outside += 1;
+                    counts.outside += 1;
                     continue;
                 }
                 _ => {}
@@ -334,30 +350,32 @@ impl Filter {
             {
                 continue;
             }
-            if !self
-                .criteria
-                .scope
-                .matches(self.marks.rows.get(&index), &note)
-            {
+            if !criteria.scope.matches(self.marks.rows.get(&index), &note) {
                 continue;
             }
-            if self.criteria.records == Records::Duplicates && !key.duplicate {
+            if criteria.records == Records::Duplicates && !key.duplicate {
                 continue;
             }
             let cursor = match &record.outcome {
-                Outcome::Replayed { hand } if self.criteria.records != Records::Errors => {
-                    let Some(target) = self.criteria.target(hand) else {
+                Outcome::Replayed { hand } if criteria.records != Records::Errors => {
+                    let Some(target) = criteria.target(hand) else {
                         continue;
                     };
                     target
                 }
-                Outcome::Error { .. } if self.street().is_none() && !self.targets_action() => {
+                Outcome::Error { .. }
+                    if criteria.street.is_none()
+                        && criteria.board.empty()
+                        && criteria.line.is_empty() =>
+                {
                     Cursor::default()
                 }
                 _ => continue,
             };
-            self.rejected += usize::from(record.review.is_none());
-            self.hits.push(Hit { index, cursor });
+            counts.rejected += usize::from(record.review.is_none());
+            counts.matched += 1;
+            accept(Hit { index, cursor });
         }
+        counts
     }
 }

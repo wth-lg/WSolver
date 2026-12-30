@@ -28,9 +28,31 @@ fn line_text(line: &[Step]) -> String {
     line.iter().map(Step::name).collect::<Vec<_>>().join(" › ")
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Preview {
+    matched: usize,
+    total: usize,
+}
+
+impl Preview {
+    pub(super) fn draw(self, ui: &mut Ui, r: Rect) {
+        let text = format!("Matches   ·   {} of {} records", self.matched, self.total);
+        let color = if self.matched == 0 { GOLD } else { MINT };
+        let mut count = ui.new_child(
+            UiBuilder::new()
+                .max_rect(rect(r.right() - 240., r.top(), 240., 26.))
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        count
+            .add(Label::new(RichText::new(text).size(14.).strong().color(color)).selectable(false));
+    }
+}
+
 impl Filter {
     pub fn dismiss(&mut self) {
         self.draft = None;
+        self.editing_board = None;
+        self.preview = None;
         self.calendar = None;
     }
 
@@ -102,12 +124,18 @@ impl Filter {
             TextEdit::store_state(ui.ctx(), Id::unique("note search"), Default::default());
             self.editing_board = None;
             self.draft = Some(self.criteria.clone());
+            self.preview = Some((self.criteria.clone(), self.hits.len()));
         }
         let mut changed = self.search(ui, rect(x, y + 40., r.width(), 34.));
         changed |= dates_changed;
         let mut clear =
             self.active() && editor_link(ui, pos2(r.right(), y + 94.), "Clear", "review clear");
         if let Some(mut draft) = self.draft.take() {
+            let (prior, matched) = self.preview.take().unwrap_or_default();
+            let preview = Preview {
+                matched,
+                total: records.len(),
+            };
             let modal = Modal::new(Id::unique("review filters"))
                 .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
                 .backdrop_color(Color32::from_black_alpha(185))
@@ -115,9 +143,9 @@ impl Filter {
                     let outcome = if self.editing_board.is_some() {
                         draft
                             .board
-                            .show(ui, &mut draft.street, &mut self.editing_board)
+                            .show(ui, &mut draft.street, &mut self.editing_board, preview)
                     } else {
-                        draft.show(ui, &self.marks.tags, &mut self.editing_board)
+                        draft.show(ui, &self.marks.tags, &mut self.editing_board, preview)
                     };
                     if outcome == Some(true) {
                         draft.note = draft.note.trim().to_owned();
@@ -131,7 +159,18 @@ impl Filter {
                     changed = true;
                 }
                 Some(false) => clear = self.active(),
-                None if !modal.should_close() => self.draft = Some(draft),
+                None if !modal.should_close() => {
+                    self.preview = Some(if draft != prior || changed {
+                        let matches = self.scan(records, &draft, |_| {}).matched;
+                        if matches != matched {
+                            ui.ctx().request_discard("Filter count changed");
+                        }
+                        (draft.clone(), matches)
+                    } else {
+                        (prior, matched)
+                    });
+                    self.draft = Some(draft);
+                }
                 _ => {}
             }
         }
@@ -269,6 +308,7 @@ impl Criteria {
         ui: &mut Ui,
         tags: &[annotations::Tag],
         editing_board: &mut Option<String>,
+        preview: Preview,
     ) -> Option<bool> {
         let height = if self.records == Records::Errors {
             196.
@@ -281,6 +321,7 @@ impl Criteria {
         let y = r.top();
         let row = |offset| rect(x, y + offset, r.width(), 34.);
         heading(ui, pos2(x, y + 13.), "Filter hands", 22., TEXT);
+        preview.draw(ui, r);
         options(
             ui,
             row(44.),
