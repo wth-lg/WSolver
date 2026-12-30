@@ -1,5 +1,12 @@
 # Which CFR research helps you study a hand?
 
+**When the big blind and button reach the turn after four earlier folds,**
+[compare a river bet against a checkdown](two-streets.md). In this
+[six-seat example](two-streets.csv) DCFR+ had the smallest measured gap
+after 100 rounds on all nine tested turns with river betting. The earlier
+choices stay fixed. The same hand bets nearly every time in one game
+and mixes in the other.
+
 **For heads-up play, start with Stock and compare on your own spot.** In a [nine-method Mac comparison](compact-experiment.md),
 all three predictors reached the target sooner than Stock on a small river.
 On a turn with raises, Stock took less time and used less memory for its tables.
