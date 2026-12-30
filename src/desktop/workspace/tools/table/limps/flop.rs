@@ -273,10 +273,13 @@ fn ledger(ui: &Ui, r: Rect, f: &Flop, board: [u8; 3]) {
     let p = ui.painter();
     let hero = b.with_max_y(b.top() + (b.height() * 0.32).clamp(117., 176.));
     p.rect_filled(hero, 14, rgb(20, 66, 66));
-    let h = (hero.height() - 32.).min(106.);
+    let board = [&board[..], &f.community()[3..]].concat();
+    let h = (hero.height() - 32.)
+        .min(106.)
+        .min(((hero.width() - 148.) / board.len() as f32 - 6.) / 0.70);
     let w = h * 0.70;
     let x = hero.left() + 18.;
-    for (i, c) in board.into_iter().enumerate() {
+    for (i, &c) in board.iter().enumerate() {
         card(
             ui,
             rect(x + i as f32 * (w + 6.), hero.center().y - h * 0.5, w, h),
@@ -284,7 +287,10 @@ fn ledger(ui: &Ui, r: Rect, f: &Flop, board: [u8; 3]) {
         );
     }
     let pot = format!("{} bb", bb(f.pot() as u32));
-    let center = pos2((x + 3. * (w + 6.) + hero.right()) * 0.5, hero.center().y);
+    let center = pos2(
+        (x + board.len() as f32 * (w + 6.) + hero.right()) * 0.5,
+        hero.center().y,
+    );
     p.text(
         center - vec2(0., 19.),
         Align2::CENTER_CENTER,
@@ -300,7 +306,11 @@ fn ledger(ui: &Ui, r: Rect, f: &Flop, board: [u8; 3]) {
         TEXT,
     );
     let players = f.live_mask().count_ones();
-    let mut spoken = format!("Flop {}. Pot {pot}. {players} players.", card_names(&board));
+    let mut spoken = format!(
+        "{:?} {}. Pot {pot}. {players} players.",
+        f.street(),
+        card_names(&board)
+    );
     let label_y = hero.bottom() + 26.;
     let column = |fraction: f32, y: f32| pos2(b.left() + b.width() * fraction, y);
     heading(

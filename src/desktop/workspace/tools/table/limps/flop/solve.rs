@@ -16,6 +16,7 @@ use wsolver::table::sampled::six::{
 
 pub(super) struct ResultView {
     study: Arc<Study>,
+    back: &'static str,
     game: Option<super::play::Game>,
     prices: [Prices; 2],
     bet: u32,
@@ -69,20 +70,31 @@ pub(super) fn train(
     } else {
         None
     };
-    Ok(ResultView {
+    let mut view = Selection {
         study,
-        game,
         prices,
-        bet,
-        hand,
-        pending: Screen::First,
-        range: range::Panel::default(),
-        compare: compare::Panel::default(),
-        replies: replies::Panel::default(),
-    })
+        cards: hand,
+    }
+    .view(bet, "Flop setup");
+    view.game = game;
+    Ok(view)
 }
 
 impl Selection {
+    fn view(self, bet: u32, back: &'static str) -> ResultView {
+        ResultView {
+            study: self.study,
+            back,
+            game: None,
+            prices: self.prices,
+            bet,
+            hand: self.cards,
+            pending: Screen::First,
+            range: range::Panel::default(),
+            compare: compare::Panel::default(),
+            replies: replies::Panel::default(),
+        }
+    }
     fn price(study: Arc<Study>, cards: [u8; 2], stop: &AtomicBool) -> Result<Self, String> {
         let id = combo_index(cards[0], cards[1]) as u16;
         let prices = study.price_twice(0, id, stop)?.ok_or("Pricing stopped.")?;
@@ -94,6 +106,23 @@ impl Selection {
     }
 }
 impl ResultView {
+    pub(super) fn opening(
+        study: Arc<Study>,
+        cards: [u8; 2],
+        stop: &AtomicBool,
+    ) -> Result<Self, String> {
+        let bet = study
+            .plan()
+            .tree()
+            .root()
+            .choices()
+            .find_map(|(a, _)| match a {
+                wsolver::table::Action::RaiseTo(n) => Some(n),
+                _ => None,
+            })
+            .ok_or("No opening wager.")?;
+        Ok(Selection::price(study, cards, stop)?.view(bet, "Back to review"))
+    }
     pub(super) fn rule(&self) -> Rule {
         self.study.rule()
     }
@@ -159,9 +188,10 @@ impl ResultView {
             }
             _ => {}
         }
+        let cards = [&board[..], &self.study.plan().start().community()[3..]].concat();
         if self
             .compare
-            .show(ui, row, left.union(side), board, self.hand, &self.study)
+            .show(ui, row, left.union(side), &cards, self.hand, &self.study)
         {
             if let Some(rule) = self.compare.apply.take() {
                 let previous = self.study.clone();
@@ -180,11 +210,11 @@ impl ResultView {
         }
         if self
             .replies
-            .show(ui, row, left.union(side), board, &self.study)
+            .show(ui, row, left.union(side), &cards, &self.study)
         {
             return false;
         }
-        if self.range.show(ui, row, left, side, board, &self.study) {
+        if self.range.show(ui, row, left, side, &cards, &self.study) {
             if let Some(cards) = self.range.take_request() {
                 let study = self.study.clone();
                 self.pending = Screen::launch(move |stop| Selection::price(study, cards, stop));
@@ -202,7 +232,7 @@ impl ResultView {
         readout(ui, row.with_max_x(row.left() + 365.), "flop method", || {
             title.clone()
         });
-        if button(ui, row.with_min_x(row.right() - 130.), "Flop setup", None) {
+        if button(ui, row.with_min_x(row.right() - 130.), self.back, None) {
             return true;
         }
         if button(
@@ -234,7 +264,7 @@ impl ResultView {
         ) {
             self.compare.open(&self.study, self.bet);
             ui.ctx()
-                .request_discard("Compare update rules on the same flop");
+                .request_discard("Compare update rules on the same board");
             return false;
         }
         ledger(ui, left, f, board);
@@ -368,7 +398,7 @@ impl ResultView {
             }
         };
         paragraph(ui, b.with_min_y(at(292.).y), advice, ink);
-        let note = "Net includes preflop bets. Standard error (SE) estimates how much the gap can vary on new cards with the same strategy.";
+        let note = "Net includes all earlier bets. Standard error (SE) estimates how much the gap can vary on new cards with the same strategy.";
         paragraph(ui, b.with_min_y(b.bottom() - 67.), note, MUTED);
         readout(ui, b, "flop prices", || format!("{spoken} {advice} {note}"));
     }
