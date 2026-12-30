@@ -1,5 +1,5 @@
 //! Inspect both profiles without changing the line used for pricing.
-use super::{Action, Comparison, FULL, bb, class, color, example, range, rate};
+use super::{Action, Comparison, FULL, action_color, bb, class, color, example, range, rate};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::{Node, sampled::six::Class};
@@ -124,9 +124,9 @@ impl Walk {
             "reply cards",
             || format!("{title}. Example cards, {}. {support}.", card_names(&cards)),
         );
-        self.actions(ui, r, n, rows, original, focus);
+        let step = self.actions(ui, r, n, rows, original, focus);
         let help = "Change is in percentage points. Gold flags fewer than 100 supporting deals. A dash means none. Sample cards just select a row. Each seat keeps its own range.";
-        let tip = r.with_min_y(at(164. + 71. * before.actions.len() as f32).y);
+        let tip = r.with_min_y(at(164. + step * before.actions.len() as f32).y);
         paragraph(ui, tip, help, MUTED);
         readout(ui, tip, "reply help", || help.into());
     }
@@ -160,7 +160,7 @@ impl Walk {
         rows: [&Class; 2],
         original: bool,
         focus: &mut bool,
-    ) {
+    ) -> f32 {
         let at = |y| r.min + vec2(0., y);
         let actor = n.actor().unwrap();
         let seen = rows.map(|r| r.coverage.counterfactual);
@@ -168,6 +168,12 @@ impl Walk {
         for (x, h) in cols.into_iter().zip(["Original", "New", "Change"]) {
             right(ui, at(137.) + vec2(x, 0.), h, 14., MUTED);
         }
+        let actions: Vec<_> = n.choices().map(|(a, _)| a).collect();
+        let step = if actions.len() == 4 {
+            ((r.height() - 228.) / 4.).min(71.)
+        } else {
+            71.
+        };
         for (i, (a, next)) in n.choices().enumerate() {
             let name = match a {
                 Action::Fold => "Fold".into(),
@@ -175,10 +181,10 @@ impl Walk {
                 Action::Call => format!("Call {} bb", bb(next.bets()[actor] - n.bets()[actor])),
                 Action::RaiseTo(x) => format!("Raise to {} bb", bb(x)),
             };
-            let tile = Rect::from_min_size(at(156. + 71. * i as f32), vec2(r.width(), 63.));
+            let tile = Rect::from_min_size(at(156. + step * i as f32), vec2(r.width(), step - 8.));
             let hit = hit(ui, tile, ("follow", n.index(), i));
             ui.painter().rect_filled(tile, 10, WELL);
-            let ink = color(a);
+            let ink = action_color(&actions, a);
             outline(
                 ui,
                 tile,
@@ -244,9 +250,10 @@ impl Walk {
                 self.path.push((actor, a));
                 *focus = true;
                 ui.ctx().request_discard("See the reply");
-                return;
+                break;
             }
         }
+        step
     }
 }
 

@@ -1,71 +1,74 @@
 //! Read a paired price in words without turning it into a recommendation.
-use super::{Action, Comparison, rate};
+use super::{Action, Comparison, bb, rate};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 
 #[derive(Default)]
 pub(super) struct Guide {
     pub open: bool,
-    fold: bool,
+    selected: Option<usize>,
 }
 
 impl Guide {
-    pub fn show(&mut self, ui: &Ui, r: Rect, c: &Comparison, hand: usize) {
-        let original = &c.original;
-        let actions = &original.actions;
+    fn comparison(&mut self, ui: &Ui, r: Rect, actions: &[Action]) -> (usize, usize) {
         let base = actions
             .iter()
             .position(|a| matches!(a, Action::Call | Action::Check))
             .unwrap();
-        let passive = if actions[base] == Action::Check {
-            "check"
-        } else {
-            "call"
-        };
-        let mut choices = [(0, false, ""); 2];
-        let mut n = 0;
-        for (i, &a) in actions.iter().enumerate() {
-            if i == base {
-                continue;
+        let mut pairs = Vec::with_capacity(4);
+        for i in 0..actions.len() {
+            if i != base {
+                pairs.push((i, base));
             }
-            let fold = a == Action::Fold;
-            choices[n] = (i, fold, if fold { "Fold" } else { "Raise" });
-            n += 1;
         }
-        let choices = &choices[..n];
-        let at = |y| r.min + vec2(0., y);
-        let width = (r.width() - 8.) * 0.5;
-        if choices.len() == 2 {
-            for (index, &(_, fold, name)) in choices.iter().enumerate() {
-                let tab = rect(r.left() + index as f32 * (width + 8.), r.top(), width, 35.);
-                if button(
-                    ui,
-                    tab,
-                    &format!("{name} vs {passive}"),
-                    (fold == self.fold).then_some(MINT),
-                ) {
-                    self.fold = fold;
+        let two = matches!(actions, [.., Action::RaiseTo(_), Action::RaiseTo(_)]);
+        if two {
+            pairs.push((actions.len() - 1, actions.len() - 2));
+        }
+        // Start with the two sizes when both are available, otherwise
+        // show the raise against a call or check before explaining folds.
+        let selected = self.selected.get_or_insert(pairs.len() - 1);
+        let label = |i: usize| match actions[i] {
+            Action::Fold => "Fold".to_owned(),
+            Action::Call => "call".to_owned(),
+            Action::Check => "check".to_owned(),
+            Action::RaiseTo(t) if two => bb(t),
+            Action::RaiseTo(_) => "Raise".to_owned(),
+        };
+        let width = (r.width() + 6.) / pairs.len() as f32;
+        for (i, &(a, b)) in pairs.iter().enumerate() {
+            let choice = format!("{} vs {}", label(a), label(b));
+            if pairs.len() == 1 {
+                heading(ui, r.min + vec2(0., 17.), choice, 17., MINT);
+            } else {
+                let tab = rect(r.left() + i as f32 * width, r.top(), width - 6., 35.);
+                if button(ui, tab, &choice, (*selected == i).then_some(MINT)) {
+                    *selected = i;
                     ui.ctx().request_discard("Explain this price");
                 }
             }
-        } else {
-            heading(
-                ui,
-                at(17.),
-                format!("{} vs {passive}", choices[0].2),
-                17.,
-                MINT,
-            );
         }
-        let &(action, _, name) = choices
-            .iter()
-            .find(|x| x.1 == self.fold)
-            .unwrap_or(&choices[0]);
-        let movement = if name == "Fold" { "Folding" } else { "Raising" };
-        let against = if passive == "check" {
-            "checking"
-        } else {
-            "calling"
+        pairs[*selected]
+    }
+
+    pub fn show(&mut self, ui: &Ui, r: Rect, c: &Comparison, hand: usize) {
+        let original = &c.original;
+        let actions = original.actions.as_slice();
+        let at = |y| r.min + vec2(0., y);
+        let (action, base) = self.comparison(ui, r, actions);
+        let two = matches!(actions, [.., Action::RaiseTo(_), Action::RaiseTo(_)]);
+        let (name, movement) = match actions[action] {
+            Action::Fold => ("Fold".into(), "Folding".into()),
+            Action::RaiseTo(t) if two => (
+                format!("Raise to {} bb", bb(t)),
+                format!("Raising to {} bb", bb(t)),
+            ),
+            _ => ("Raise".into(), "Raising".into()),
+        };
+        let against = match actions[base] {
+            Action::RaiseTo(t) => format!("{} bb", bb(t)),
+            Action::Check => "checking".to_owned(),
+            _ => "calling".to_owned(),
         };
         let mut warning = None;
         let mut thin = false;
@@ -120,7 +123,13 @@ impl Guide {
                     "unknown".into(),
                 )
             };
-            heading(ui, text.min + vec2(0., 34.), &line, 15., TEXT);
+            heading(
+                ui,
+                text.min + vec2(0., 34.),
+                &line,
+                if two { 14. } else { 15. },
+                TEXT,
+            );
             let support = format!("{count} supporting deals   ·   Gap SE {error}");
             crate::desktop::paint::label(
                 ui,

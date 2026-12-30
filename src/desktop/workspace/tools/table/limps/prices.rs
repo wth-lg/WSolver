@@ -1,5 +1,5 @@
 //! Prices use fresh proposals shared by all actions at one decision.
-use super::{Action, Profile, Screen, bb, class, color, rate};
+use super::{Action, Profile, Screen, action_color, bb, class, rate};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use std::sync::Arc;
@@ -167,7 +167,13 @@ fn draw(ui: &Ui, r: Rect, c: &Chart, hand: Option<usize>) {
         let top = 32. + i as f32 * step;
         let tile = rect(r.left(), r.top() + top, r.width(), step - 5.);
         ui.painter().rect_filled(tile, 7, WELL);
-        heading(ui, tile.left_center() + vec2(9., 0.), &name, 15., color(a));
+        heading(
+            ui,
+            tile.left_center() + vec2(9., 0.),
+            &name,
+            15.,
+            action_color(&c.actions, a),
+        );
         for (x, s) in [(0.48, &net), (0.76, &gap), (1., &se)] {
             right(ui, col(x, top + (step - 5.) * 0.5), s, 15., TEXT);
         }
