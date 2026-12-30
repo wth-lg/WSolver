@@ -1,6 +1,9 @@
 //! Choose a public card. No private range is pinned by the opening example.
-use super::{Action, FULL, Study, bb, key};
+use super::super::super::settings::Setup;
+use super::super::{Launch, ResultView, Screen, train};
+use super::{Action, FULL, Study, bb, key, name};
 use crate::desktop::paint::*;
+use chop_solver::equity::{combo_cards, combo_index};
 use eframe::egui::*;
 use wsolver::table::sampled::six::flop::Flop;
 
@@ -8,35 +11,64 @@ struct Preview {
     card: u8,
     next: Result<Flop, &'static str>,
     counts: [usize; 3],
+    example: [u8; 2],
 }
-#[derive(Default)]
 pub(super) struct Picker {
     choice: Option<Preview>,
+    pair: [u8; 2],
+    solve: Screen<ResultView>,
 }
 
 fn card_at(i: u8) -> u8 {
     (12 - i % 13) * 4 + i / 13
 }
 
+impl Drop for Picker {
+    fn drop(&mut self) {
+        self.solve.stop();
+    }
+}
+
 impl Picker {
+    pub(super) fn new(pair: [u8; 2]) -> Self {
+        Self {
+            pair,
+            choice: None,
+            solve: Screen::First,
+        }
+    }
     fn change(&mut self, c: u8, study: &Study, line: &[(usize, Action)]) {
+        self.solve = Screen::First;
         let next = study.advance(line, c);
+        let mut example = self.pair;
+        let mut best = 0.;
         let mut counts = [0, 0, 0];
         if let Ok(f) = &next {
             for id in 0..1326 {
                 if let Some(p) = f.prior(f.first(), id) {
                     counts[0] += 1;
                     if p.likelihood > 0. {
+                        if p.likelihood > best {
+                            example = combo_cards(id as usize);
+                            best = p.likelihood;
+                        }
                         counts[1] += 1;
                         counts[2] += usize::from(p.fallback);
                     }
                 }
+            }
+            let id = combo_index(self.pair[0], self.pair[1]) as u16;
+            if f.first() == study.plan().start().first()
+                && f.prior(f.first(), id).is_some_and(|p| p.likelihood > 0.)
+            {
+                example = self.pair;
             }
         }
         self.choice = Some(Preview {
             card: c,
             next,
             counts,
+            example,
         });
     }
 
@@ -44,11 +76,22 @@ impl Picker {
         &mut self,
         ui: &Ui,
         row: Rect,
-        area: Rect,
+        [left, side]: [Rect; 2],
         board: [u8; 3],
         study: &Study,
         line: &[(usize, Action)],
     ) -> bool {
+        let area = left.union(side);
+        if self.solve.running(ui,row,area,"Solving the next street…","Keeping earlier choices fixed. Training all six ranges, then pricing the example pair."){
+            return false;
+        }
+        if let Screen::Ready(view) = &mut self.solve {
+            if view.show(ui, row, left, side, board) {
+                self.solve = Screen::First;
+                ui.ctx().request_discard("Return to the card selection");
+            }
+            return false;
+        }
         let old = study.plan().start().community();
         let mut cards = [&board[..], &old[3..]].concat();
         let title = if old.len() == 3 {
@@ -145,8 +188,56 @@ impl Picker {
         readout(ui, top, "next board", || {
             format!("{title}. Board {}. {state} {hint}.", card_names(&cards))
         });
-        paragraph(ui, bottom.shrink2(vec2(10., 0.)), &tip, ink);
-        readout(ui, bottom, "next ranges", || tip.clone());
+        let mut note = bottom.shrink2(vec2(10., 0.));
+        if let Some(Preview {
+            next: Ok(f),
+            example,
+            ..
+        }) = &self.choice
+        {
+            let action = if old.len() == 3 {
+                "Solve turn"
+            } else {
+                "Solve river"
+            };
+            let cta = rect(bottom.right() - 166., bottom.center().y - 22., 156., 44.);
+            let same = self.pair == *example && study.plan().start().first() == f.first();
+            let label = if same { "Example" } else { "New example" };
+            let mut setup = Setup::default();
+            setup.rule = study.rule();
+            let fee = bb(setup.bet(f));
+            let summary = format!(
+                "{label} {}   ·   {}   ·   Check or bet {fee} bb",
+                card_names(example),
+                name(study.rule())
+            );
+            note.set_right(cta.left() - 18.);
+            heading(ui, note.left_top() + vec2(0., 10.), &summary, 15., MINT);
+            readout(
+                ui,
+                note.with_max_y(note.top() + 21.),
+                "next example",
+                || summary.clone(),
+            );
+            note.set_top(note.top() + 29.);
+            if button(ui, cta, action, Some(MINT)) || key(ui, Key::Enter) {
+                let f = f.clone();
+                let cards = *example;
+                self.solve = Screen::launch(move |stop| {
+                    let mut view = train(f, cards, setup, Launch::Solve, stop)?;
+                    view.back = "Back to cards";
+                    Ok(view)
+                });
+                ui.ctx().request_discard("Solve from this board");
+                return false;
+            }
+        }
+        let (tip, ink) = match &self.solve {
+            Screen::Error(e) => (e.as_str(), CORAL),
+            _ => (tip.as_str(), ink),
+        };
+        paragraph(ui, note, tip, ink);
+        readout(ui, note, "next ranges", || tip.into());
         false
     }
 }

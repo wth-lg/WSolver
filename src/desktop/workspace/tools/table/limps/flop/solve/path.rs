@@ -6,10 +6,10 @@ use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::Action;
 
-#[derive(Default)]
 pub(super) struct Path {
     line: Vec<(usize, Action)>,
-    deck: Option<deck::Picker>,
+    deck: Option<Box<deck::Picker>>,
+    pair: [u8; 2],
 }
 
 fn key(ui: &Ui, k: Key) -> bool {
@@ -28,6 +28,13 @@ fn verb(action: Action, price: u32) -> String {
 }
 
 impl Path {
+    pub(super) fn new(pair: [u8; 2]) -> Self {
+        Self {
+            pair,
+            deck: None,
+            line: Vec::new(),
+        }
+    }
     pub(super) fn show(
         &mut self,
         ui: &Ui,
@@ -38,7 +45,7 @@ impl Path {
         study: &Study,
     ) -> bool {
         if let Some(deck) = &mut self.deck {
-            if deck.show(ui, row, left.union(side), board, study, &self.line) {
+            if deck.show(ui, row, [left, side], board, study, &self.line) {
                 self.deck = None;
                 ui.ctx().request_discard("Return to actions");
             }
@@ -164,7 +171,7 @@ impl Path {
                 if button(ui, b.with_min_y(b.bottom() - 50.), label, Some(MINT))
                     || key(ui, Key::Enter)
                 {
-                    self.deck = Some(deck::Picker::default());
+                    self.deck = Some(Box::new(deck::Picker::new(self.pair)));
                     ui.ctx().request_discard("Continue from this line");
                     return false;
                 }
