@@ -3,16 +3,18 @@ mod extra;
 mod methods;
 mod prices;
 mod seats;
+mod sizes;
 use super::{
     Screen,
     hands::{Grid, action_color, color, rate},
 };
 use crate::desktop::{model::class, paint::*};
 use eframe::egui::*;
-use std::sync::{Arc, LazyLock, atomic::AtomicBool};
+use sizes::Totals;
+use std::sync::{Arc, LazyLock};
 use wsolver::table::{
     Action, Game, Menu, Node, Tree,
-    sampled::six::{Decision, EXAMPLE, Opening, Profile},
+    sampled::six::{Decision, Opening, Profile, Rule},
 };
 
 const SHORT: [&str; 6] = ["UTG", "HJ", "CO", "BTN", "SB", "BB"];
@@ -30,7 +32,7 @@ type Line = Vec<(usize, Action)>;
 fn bb(n: u32) -> String {
     format!("{}", n as f64 / 2.)
 }
-fn game() -> Game {
+fn game(totals: Totals) -> Game {
     Game {
         stacks: vec![200; 6],
         button: 3,
@@ -39,34 +41,35 @@ fn game() -> Game {
         ante: 0,
         allow_limps: true,
         raises: vec![Menu {
-            to: vec![5],
+            to: totals.amounts().collect(),
             all_in: false,
         }],
     }
 }
-fn preset(i: usize) -> Line {
+fn preset(i: usize, totals: Totals) -> Line {
     let mut line: Line = (0..[0, 2, 5, 5][i]).map(|s| (s, Action::Call)).collect();
     if i == 3 {
-        line.push((5, Action::RaiseTo(5)));
+        line.push((5, Action::RaiseTo(totals.high())));
     }
     line
 }
-fn train(stop: &AtomicBool) -> Result<Lesson, String> {
-    let profile = Opening::new(&game())?
-        .train(EXAMPLE, stop)?
-        .ok_or("Training stopped.")?;
-    Ok(Lesson {
-        line: preset(2),
-        hand: 27,
-        grid: false,
-        profile: Arc::new(profile),
-        prices: prices::Prices::default(),
-        methods: methods::Comparison::default(),
-        extra: extra::Extra::default(),
-    })
+#[derive(Default)]
+pub(super) struct Panel {
+    screen: Screen<Lesson>,
+    editor: Option<sizes::Editor>,
 }
 
-pub(super) struct Lesson {
+impl Panel {
+    pub(super) fn stop(&self) {
+        self.screen.stop();
+        if let Some(editor) = &self.editor {
+            editor.pending.stop();
+        }
+    }
+}
+
+struct Lesson {
+    totals: Totals,
     line: Line,
     hand: usize,
     grid: bool,
@@ -74,6 +77,32 @@ pub(super) struct Lesson {
     prices: prices::Prices,
     methods: methods::Comparison,
     extra: extra::Extra,
+}
+
+fn train(totals: Totals, previous: Option<&Lesson>) -> Screen<Lesson> {
+    let mut line = previous.map_or_else(|| preset(2, totals), |p| p.line.clone());
+    let hand = previous.map_or(27, |p| p.hand);
+    let grid = previous.is_some_and(|p| p.grid);
+    let rule = previous.map_or(Rule::Linear, |p| p.profile.rule());
+    if let Some(i) = totals.removed(&line) {
+        line.truncate(i);
+    }
+    Screen::launch(move |stop| {
+        let profile = Opening::new(&game(totals))?
+            .train_rule(totals.options(), rule, stop)?
+            .ok_or("Training stopped.")?;
+        profile.tree().replay(&line)?;
+        Ok(Lesson {
+            totals,
+            line,
+            hand,
+            grid,
+            profile: Arc::new(profile),
+            prices: prices::Prices::default(),
+            methods: methods::Comparison::default(),
+            extra: extra::Extra::default(),
+        })
+    })
 }
 
 fn raise_label(actions: &[Action], a: Action) -> String {
@@ -195,9 +224,36 @@ fn intro(ui: &Ui, r: Rect, error: Option<&str>) -> bool {
     )
 }
 
-pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, screen: &mut Screen<Lesson>) {
+pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
     let row = body.with_max_y(body.top() + 36.);
     let area = body.with_min_y(row.bottom() + gap);
+    let screen = &mut app.screen;
+    if let Some(editor) = &mut app.editor {
+        if editor.pending.running(
+            ui,
+            row,
+            area,
+            "Training six seats…",
+            "Training a new game with these opening totals",
+        ) {
+            return;
+        }
+        if matches!(editor.pending, Screen::Ready(_)) {
+            *screen = std::mem::take(&mut editor.pending);
+            app.editor = None;
+            ui.ctx().request_discard("Show new game");
+        } else {
+            let previous = match &*screen {
+                Screen::Ready(old) => Some(old.as_ref()),
+                _ => None,
+            };
+            if editor.show(ui, row, area, gap, previous) {
+                app.editor = None;
+                ui.ctx().request_discard("Close sizes");
+            }
+            return;
+        }
+    }
     if screen.running(
         ui,
         row,
@@ -226,13 +282,27 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, screen: &mut Screen<Lesson
             }
             return;
         }
-        heading(ui, row.left_center(), "Limp pots", 20., TEXT);
+        if button(ui, row.with_max_x(row.left() + 94.), "Raise sizes", None) {
+            app.editor = Some(sizes::Editor::new(study.totals));
+            ui.ctx().request_discard("Edit opening totals");
+            return;
+        }
         study.show(ui, row, left, right);
         return;
     }
     heading(ui, row.left_center(), "Limp pots", 20., TEXT);
-    static TABLE: LazyLock<Tree> = LazyLock::new(|| Tree::new(&game(), 2048).unwrap());
-    let line = preset(2);
+    if button(
+        ui,
+        row.with_min_x(row.right() - 148.),
+        "Raise sizes",
+        Some(BLUE),
+    ) {
+        app.editor = Some(sizes::Editor::new(sizes::BASE));
+        ui.ctx().request_discard("Set opening totals");
+        return;
+    }
+    static TABLE: LazyLock<Tree> = LazyLock::new(|| Tree::new(&game(sizes::BASE), 2048).unwrap());
+    let line = preset(2, sizes::BASE);
     seats::draw(ui, left, TABLE.replay(&line).unwrap(), &line);
     let error = if let Screen::Error(e) = screen {
         Some(e.as_str())
@@ -240,7 +310,7 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, screen: &mut Screen<Lesson
         None
     };
     if intro(ui, right, error) {
-        *screen = Screen::launch(train);
+        *screen = train(sizes::BASE, None);
         ui.ctx().request_discard("Train six seats");
     }
 }
@@ -257,7 +327,7 @@ impl Lesson {
                 100.,
                 row.height(),
             );
-            let line = preset(i);
+            let line = preset(i, self.totals);
             if button(ui, r, name, (self.line == line).then_some(BLUE)) {
                 self.line = line;
                 ui.ctx().request_discard("Change opening line");
@@ -300,7 +370,7 @@ impl Lesson {
                 "Return to five limps",
                 Some(MINT),
             ) {
-                self.line = preset(2);
+                self.line = preset(2, self.totals);
                 ui.ctx().request_discard("Restart overlimps");
             }
             return;

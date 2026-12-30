@@ -34,7 +34,7 @@ pub(super) struct Table {
     payouts: Payouts,
     screen: Screen<Study>,
     late: late::Lesson,
-    limps: Screen<limps::Lesson>,
+    limps: limps::Panel,
     wide: sampled::Wide,
     defense: sampled::Defense,
     explorer: streets::Panel,
