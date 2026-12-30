@@ -1,4 +1,6 @@
 //! Price one recorded move against a fresh, fixed Compact opponent.
+pub(crate) mod report;
+
 use super::{Analysis, Decision, Grade, Position, Stop, parse_card};
 use std::{sync::atomic::AtomicBool, time::Instant};
 use wsolver::{
@@ -7,7 +9,32 @@ use wsolver::{
     postflop::{ContinuationAction, Preflight, Progress, Selection, Trainer, Trial, sharing::Mode},
 };
 
+/// Stable keys for one-shot runs with an exact hand price.
+#[derive(Clone, Copy)]
+pub(crate) struct Choice {
+    pub(crate) trial: Trial,
+    pub(crate) title: &'static str,
+    pub(crate) key: &'static str,
+}
+
+pub(crate) fn choices() -> impl Iterator<Item = Choice> {
+    wsolver::postflop::update::METHODS
+        .iter()
+        .map(|&(m, title, key)| Choice {
+            trial: m.into(),
+            title,
+            key,
+        })
+        .chain([Choice {
+            trial: Trial::Wop,
+            title: "WOP-CFR",
+            key: "wop-cfr",
+        }])
+}
+
 pub(crate) struct Report {
+    pub(crate) estimated_bytes: usize,
+    pub(crate) wall_seconds: f64,
     pub(crate) actions: Vec<ContinuationAction>,
     pub(crate) recorded: usize,
     pub(crate) progress: Progress,
@@ -123,6 +150,8 @@ impl Input {
             |_| {},
         )?;
         Ok(Report {
+            estimated_bytes: bytes,
+            wall_seconds: start.elapsed().as_secs_f64(),
             actions: r.actions,
             recorded,
             progress: r.outcome.progress,
