@@ -1,4 +1,5 @@
 //! Run with no arguments for the big blind after five limps.
+//! Use response to compare coverage when the first caller faces a raise.
 //! To reproduce a comparison, use pilot, schedules or rules, optionally
 //! followed by the worker count and number of seeds to keep.
 use std::{env, sync::atomic::AtomicBool, time::Instant};
@@ -28,6 +29,59 @@ fn opening() -> Result<Opening, String> {
             all_in: false,
         }],
     })?)
+}
+
+fn response(threads: usize) -> Result<(), String> {
+    let cancel = AtomicBool::new(false);
+    let p = opening()?
+        .train(Options { threads, ..EXAMPLE }, &cancel)?
+        .ok_or("Training stopped.")?;
+    let mut line: Vec<_> = (0..5).map(|actor| (actor, Action::Call)).collect();
+    line.push((5, Action::RaiseTo(5)));
+    let node = p.tree().replay(&line)?.index();
+    let opts = chart::Options {
+        skip: u64::from(FIT + SCORE),
+        proposals: 262_144,
+        threads,
+        ..Default::default()
+    };
+    println!("Five limps. Big blind raises to 2.5 bb. First caller faces another 1.5 bb.");
+    println!(
+        "Seed {}. No rake or later betting. Same proposal indices, different deals by method.",
+        EXAMPLE.seed
+    );
+    for how in [Sampling::Focused, Sampling::Balanced] {
+        let c = p
+            .chart_with(node, opts, how, &cancel)?
+            .ok_or("Pricing stopped.")?;
+        let seen = c.classes.iter().filter(|h| h.conditional.is_some()).count();
+        println!(
+            "{how:?}   {:?}   {} accepted   {seen}/169 classes",
+            c.interval.proposals, c.interval.accepted
+        );
+        for (name, row) in [
+            ("Range", &c.total),
+            ("KQo", &c.classes[27]),
+            ("76s", &c.classes[99]),
+        ] {
+            let Some(v) = &row.conditional else {
+                println!("{name}   No estimate");
+                continue;
+            };
+            let gap = v.difference(0, 1).ok_or("Expected a fold and a call.")?;
+            let se = gap
+                .standard_error
+                .map_or_else(|| "n/a".to_owned(), |s| format!("{:.3}", s / 2.));
+            println!(
+                "{name}   Effective {:.1}   Call net {:+.3} bb   Fold minus call {:+.3} bb   SE {se} bb",
+                v.effective_samples,
+                v.values[1].ticks / 2.,
+                gap.ticks / 2.
+            );
+        }
+    }
+    println!("Errors cover the price samples only. A rare path can have sparse training.");
+    Ok(())
 }
 
 fn line(threads: usize) -> Result<(), String> {
@@ -156,12 +210,14 @@ fn main() -> Result<(), String> {
     let methods = [Linear, Classic, Plus, LinearPlus, Discount, DiscountPlus].map(|r| (r, 120));
     let (first, limit, cases): (u64, usize, &[(Rule, u32)]) = match mode {
         "line" if args.len() <= 2 => return line(workers),
+        "response" if args.len() <= 2 => return response(workers),
         "pilot" => (42, 8, &plans),
         "schedules" => (1249, 24, &plans),
         "rules" => (4200, 12, &methods),
         _ => {
             return Err(
-                "Use line [workers] or pilot, schedules or rules [workers] [seeds].".into(),
+                "Use line or response [workers] or pilot, schedules or rules [workers] [seeds]."
+                    .into(),
             );
         }
     };
