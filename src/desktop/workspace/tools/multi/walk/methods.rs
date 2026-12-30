@@ -1,4 +1,5 @@
 //! Two fresh strategies for this exact board and action history.
+mod hands;
 mod moves;
 mod scores;
 use super::*;
@@ -20,7 +21,13 @@ pub(super) struct Page {
     study: Study,
     selected: usize,
     stage: Stage,
-    moves: bool,
+    view: View,
+}
+
+enum View {
+    Scores,
+    Moves,
+    Hands(hands::Page),
 }
 
 fn focus(ui: &Ui, s: &str) {
@@ -67,7 +74,7 @@ impl Page {
             study,
             selected,
             stage: Stage::Choose,
-            moves: false,
+            view: View::Scores,
         }
     }
 
@@ -101,14 +108,31 @@ impl Page {
             };
             focus(ui, "Back to play");
         }
-        if self.moves
-            && let Stage::Ready(c) = &self.stage
-        {
-            if moves::show(ui, r, gap, step, node, c) {
-                self.moves = false;
-                focus(ui, "Compare actions");
+        if let Stage::Ready(c) = &self.stage {
+            match &mut self.view {
+                View::Hands(page) => {
+                    if page.show(ui, r, c) {
+                        self.view = View::Moves;
+                        focus(ui, "Compare hands");
+                    }
+                    return false;
+                }
+                View::Moves => {
+                    match moves::show(ui, r, gap, step, node, c) {
+                        moves::Exit::Scores => {
+                            self.view = View::Scores;
+                            focus(ui, "Compare actions");
+                        }
+                        moves::Exit::Hands => {
+                            self.view = View::Hands(hands::Page::new(c));
+                            focus(ui, "Back to actions");
+                        }
+                        moves::Exit::Stay => {}
+                    }
+                    return false;
+                }
+                View::Scores => {}
             }
-            return false;
         }
         let split = r.left() + (r.width() * 0.417).min(492.);
         let left = r.with_max_x(split);
@@ -182,7 +206,7 @@ impl Page {
                 "Compare actions",
                 Some(MINT),
             ) {
-                self.moves = true;
+                self.view = View::Moves;
                 focus(ui, "Back to scores");
             }
             return false;

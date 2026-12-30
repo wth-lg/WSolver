@@ -1,7 +1,7 @@
 //! Compare the move frequencies and the effect of copying one decision.
 use super::*;
 
-fn signed(v: f64) -> String {
+pub(super) fn signed(v: f64) -> String {
     if v == 0. {
         "0".into()
     } else if v.abs() < 0.00005 {
@@ -15,6 +15,11 @@ fn signed(v: f64) -> String {
     }
 }
 
+pub(super) enum Exit {
+    Stay,
+    Scores,
+    Hands,
+}
 pub(super) fn show(
     ui: &Ui,
     r: Rect,
@@ -22,7 +27,7 @@ pub(super) fn show(
     step: &Step,
     node: Node<'_>,
     c: &Comparison,
-) -> bool {
+) -> Exit {
     let split = r.left() + (r.width() - gap) * 0.542;
     let l = r.with_max_x(split);
     let side = r.with_min_x(split + gap);
@@ -110,13 +115,12 @@ pub(super) fn show(
         None,
     ) || escape(ui)
     {
-        return true;
+        return Exit::Scores;
     }
-    effects(ui, r, c);
-    false
+    effects(ui, r, c)
 }
 
-fn effects(ui: &Ui, r: Rect, c: &Comparison) {
+fn effects(ui: &Ui, r: Rect, c: &Comparison) -> Exit {
     let (x, y, w) = (r.left(), r.top(), r.width());
     heading(ui, pos2(x, y + 20.), "What changed?", 22., TEXT);
     let change = c.changes();
@@ -129,7 +133,7 @@ fn effects(ui: &Ui, r: Rect, c: &Comparison) {
         let band = r.with_min_y(y + 75.);
         paragraph(ui, band, reason, MUTED);
         readout(ui, band, "no shared play", || reason.into());
-        return;
+        return Exit::Stay;
     };
     let h = ((r.height() - 396.) / 3.).clamp(38., 61.);
     for (i, (title, v)) in [
@@ -199,4 +203,14 @@ fn effects(ui: &Ui, r: Rect, c: &Comparison) {
         format!("{desc} Copy one decision.")
     });
     readout(ui, rect(x, top + 214., w, 60.), "copy rule", || note.into());
+    if button(
+        ui,
+        rect(x, r.bottom() - 40., w, 40.),
+        "Compare hands",
+        Some(MINT),
+    ) {
+        Exit::Hands
+    } else {
+        Exit::Stay
+    }
 }
