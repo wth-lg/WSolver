@@ -322,6 +322,13 @@ Try a different plan at each seat on the same test deals. Select
 how often each hand plays. The results show what the new plan earned
 over all hands at that seat.
 
+Open **Tools → Table → [Limp pots](docs/overlimps.md) → Train six seats**.
+After five calls, checking costs nothing. Raising to 2.5 bb costs
+another 1.5 bb. Try either move, then choose **Undo move**.
+Use **All 169 hands** to browse the range, **Compare EV** for fresh
+estimates and **Compare CFR** to test six methods on the same deals.
+This lesson has one raise size, no rake and no postflop bets.
+
 Open **Tools → Table → [Button & blinds](docs/button-and-blinds.md)**.
 Choose **Big blind → Train all three seats**. You have ace-king facing
 a 2.5 bb open. You already posted 1 bb. Choose
