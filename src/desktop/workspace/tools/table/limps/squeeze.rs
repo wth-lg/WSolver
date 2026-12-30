@@ -29,6 +29,7 @@ pub(in super::super) struct Panel {
     screen: Screen<Lesson<ThreeBet>>,
     pick: Option<usize>,
     practice: bool,
+    after_call: bool,
     editor: Option<editor::Editor>,
 }
 
@@ -39,6 +40,15 @@ impl Drop for Panel {
 }
 
 impl Panel {
+    pub(in super::super) fn after_call() -> Self {
+        let mut panel = Self::default();
+        panel.start_flop();
+        panel
+    }
+    fn start_flop(&mut self) {
+        self.after_call = true;
+        self.screen = train(ThreeBet::default(), None);
+    }
     pub(in super::super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let row = body.with_max_y(body.top() + 36.);
         let area = body.with_min_y(row.bottom() + gap);
@@ -80,7 +90,29 @@ impl Panel {
         ) {
             return;
         }
+        if self.after_call
+            && let Screen::Error(message) = screen
+        {
+            panel(ui, area);
+            paragraph(ui, area.shrink(24.), message.as_str(), CORAL);
+            readout(ui, area, "flop drill error", || message.clone());
+            if button(
+                ui,
+                row.with_max_x(row.left() + 186.),
+                "Retry flop practice",
+                Some(MINT),
+            ) {
+                self.start_flop();
+                ui.ctx().request_discard("Repeat flop practice");
+            }
+            return;
+        }
         if let Screen::Ready(study) = screen {
+            if std::mem::take(&mut self.after_call) {
+                study.line = study.totals.line(Caller);
+                study.line.push((3, super::Action::Call));
+                study.flop = Some(super::flop::Panel::practice(&study.profile, &study.line));
+            }
             if std::mem::take(&mut self.practice) {
                 study.start_practice();
             }

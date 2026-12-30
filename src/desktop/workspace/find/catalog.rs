@@ -284,6 +284,12 @@ pub(super) const TASKS: &[Task] = &[
         "raise sizes open raise to opening compare size bet cash 6max 2.5 5 bb multiway custom totals overlimp small big blind isolation iso",
     ),
     task(
+        Calculator(Tool::FlopDrill),
+        "Play a flop",
+        "Play as the big blind with king–queen. Review each decision on new deals.",
+        "flop practice play drill after call check cash six player table 23 bb queen high",
+    ),
+    task(
         Calculator(Tool::ThreeBets),
         "3-bet pots",
         "Face a raise and a call in the big blind. Try a squeeze.",

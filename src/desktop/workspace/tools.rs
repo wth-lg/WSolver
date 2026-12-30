@@ -23,6 +23,7 @@ pub(super) enum Tool {
     Late,
     Limps,
     ThreeBets,
+    FlopDrill,
     Defend,
     Cash,
     Three,
@@ -193,7 +194,7 @@ impl Tools {
                 || (tool == Tool::Table
                     && matches!(
                         self.active,
-                        Tool::Late | Tool::Limps | Tool::ThreeBets | Tool::Defend
+                        Tool::Late | Tool::Limps | Tool::ThreeBets | Tool::FlopDrill | Tool::Defend
                     ))
                 || (tool == Tool::Three && self.active == Tool::ThreeStudy)
                 || (tool == Tool::Preflop && self.active == Tool::HeadsUp)
@@ -254,7 +255,12 @@ impl Tools {
                 ""
             }
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
-            Tool::Table | Tool::Late | Tool::Limps | Tool::ThreeBets | Tool::Defend => {
+            Tool::Table
+            | Tool::Late
+            | Tool::Limps
+            | Tool::ThreeBets
+            | Tool::FlopDrill
+            | Tool::Defend => {
                 let r = strip.with_min_x(x + gap);
                 let narrow = r.width() < 452.;
                 let open = r.with_min_x(r.right() - if narrow { 111. } else { 146. });
@@ -299,14 +305,28 @@ impl Tools {
                         label(ui, r.left_center(), self.table.caption(), 14., MUTED);
                     }
                 } else {
-                    let status =
-                        if matches!(self.active, Tool::Late | Tool::Limps | Tool::ThreeBets) {
-                            "100 bb each   ·   No rake"
-                        } else {
-                            "Big blind   ·   No rake"
-                        };
+                    let status = if matches!(
+                        self.active,
+                        Tool::Late | Tool::Limps | Tool::ThreeBets | Tool::FlopDrill
+                    ) {
+                        "100 bb each   ·   No rake"
+                    } else {
+                        "Big blind   ·   No rake"
+                    };
                     let font = if r.width() < 364. { 13. } else { 15. };
-                    label(ui, r.left_center(), status, font, MUTED);
+                    if self.active == Tool::ThreeBets {
+                        let play = open.translate(vec2(-open.width() - 7., 0.));
+                        if button(ui, play, "Play a flop", Some(BLUE)) {
+                            self.select(Tool::FlopDrill);
+                            ui.ctx().request_discard("Open a separate practice flop");
+                            return None;
+                        }
+                        if play.left() - r.left() >= 198. {
+                            label(ui, r.left_center(), status, font, MUTED);
+                        }
+                    } else {
+                        label(ui, r.left_center(), status, font, MUTED);
+                    }
                 }
                 ""
             }
@@ -373,6 +393,7 @@ impl Tools {
             Tool::Late => self.table.show_late(ui, body, gap),
             Tool::Limps => self.table.limps(ui, body, gap),
             Tool::ThreeBets => self.table.squeeze(ui, body, gap),
+            Tool::FlopDrill => self.table.flop_drill(ui, body, gap),
             Tool::Defend => self.table.defend(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),
