@@ -2,6 +2,9 @@
 //! Add the weighted net of each terminal to the last action by that seat.
 //! Work backwards, crediting a later decision's best sum to its parent
 //! action. No matrix over six private ranges and all leaves is needed.
+mod score;
+pub use score::{Seat, Test};
+
 use super::super::{Reply, Sampling, Showdown};
 use super::{COMBOS, Deal, SEATS, Study};
 use crate::table::sampled::{chart::Options, evaluate::Interval, plan::STACK};
