@@ -1,5 +1,8 @@
 //! Carry a six-seat line onto Qs 8h 3c. Run without arguments for a squeeze,
 //! with "call" or "limps" for a different table, or "study 8 4" for CSV.
+//! Use "journey 8 1" to play deal 1 or "later 8 4" for later-street CSV.
+#[path = "after_call/streets.rs"]
+mod streets;
 use chop_solver::{
     cards::{parse_board, parse_card},
     equity::combo_index,
@@ -44,7 +47,7 @@ fn prepare(mode: &str, threads: usize) -> Result<Arc<Plan>, String> {
             game.allow_limps = true;
             (0..5).map(|s| (s, Call)).chain([(5, Check)]).collect()
         }
-        _ => return Err("Choose squeeze, call, limps or study.".into()),
+        _ => return Err("Choose squeeze, call, limps, study, journey or later.".into()),
     };
     build(&game, &line, threads)
 }
@@ -125,7 +128,7 @@ fn show(mode: &str, threads: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn study(threads: usize, seeds: u64) -> Result<(), String> {
+fn columns() {
     print!(
         "pot,seed,method,train_ms,reply_ms,proposals,accepted,train_fallback,fit,test,test_effective,test_fallback,kq_count,kq_bet"
     );
@@ -133,39 +136,55 @@ fn study(threads: usize, seeds: u64) -> Result<(), String> {
         print!(",{s},{s}_se,{s}_kept");
     }
     println!();
+}
+
+fn measure(
+    mode: &str,
+    plan: &Arc<Plan>,
+    threads: usize,
+    seed: u64,
+    rule: Rule,
+) -> Result<(), String> {
+    let o = plan.options();
+    let now = Instant::now();
+    let x = run(plan, threads, rule, seed)?;
+    let train = now.elapsed().as_secs_f64() * 1000.;
+    let now = Instant::now();
+    let y = x.test_replies(&STOP)?.ok_or("Stopped.")?;
+    let elapsed = now.elapsed().as_secs_f64() * 1000.;
+    let h = x.hand(0, hand()?).ok_or("No starting hand.")?;
+    print!(
+        "{mode},{seed},{rule:?},{train:.2},{elapsed:.2},{},{},{},{},{},{:.2},{},{},{:.9}",
+        o.batches as usize * o.batch_size,
+        x.accepted(),
+        x.fallback(),
+        y.fit.accepted,
+        y.test.accepted,
+        y.effective_samples,
+        y.fallback,
+        h.coverage.counterfactual,
+        h.strategy()[1]
+    );
+    for seat in y.seats {
+        print!(
+            ",{:.9},{:.9},{}",
+            seat.gain.ticks / 2.,
+            seat.gain.standard_error.ok_or("Too few test deals.")? / 2.,
+            seat.kept
+        );
+    }
+    println!();
+
+    Ok(())
+}
+
+fn study(threads: usize, seeds: u64) -> Result<(), String> {
+    columns();
     for mode in ["squeeze", "call", "limps"] {
         let plan = prepare(mode, threads)?;
-        let o = plan.options();
         for seed in 28190..28190 + seeds {
             for rule in RULES {
-                let now = Instant::now();
-                let x = run(&plan, threads, rule, seed)?;
-                let train = now.elapsed().as_secs_f64() * 1000.;
-                let now = Instant::now();
-                let y = x.test_replies(&STOP)?.ok_or("Stopped.")?;
-                let elapsed = now.elapsed().as_secs_f64() * 1000.;
-                let h = x.hand(0, hand()?).ok_or("No starting hand.")?;
-                print!(
-                    "{mode},{seed},{rule:?},{train:.2},{elapsed:.2},{},{},{},{},{},{:.2},{},{},{:.9}",
-                    o.batches as usize * o.batch_size,
-                    x.accepted(),
-                    x.fallback(),
-                    y.fit.accepted,
-                    y.test.accepted,
-                    y.effective_samples,
-                    y.fallback,
-                    h.coverage.counterfactual,
-                    h.strategy()[1]
-                );
-                for seat in y.seats {
-                    print!(
-                        ",{:.9},{:.9},{}",
-                        seat.gain.ticks / 2.,
-                        seat.gain.standard_error.ok_or("Too few test deals.")? / 2.,
-                        seat.kept
-                    );
-                }
-                println!();
+                measure(mode, &plan, threads, seed, rule)?;
             }
         }
     }
@@ -182,7 +201,20 @@ fn main() -> Result<(), String> {
         .ok()
         .filter(|n| (1..=16).contains(n))
         .ok_or("Choose 1 to 16 workers.")?;
-    if mode == "study" {
+    if mode == "journey" {
+        let i = args
+            .next()
+            .unwrap_or("1".into())
+            .parse()
+            .ok()
+            .filter(|&i| i > 0)
+            .ok_or("Choose a positive deal number.")?;
+        if args.next().is_some() {
+            return Err("Use journey [workers] [deal].".into());
+        }
+        return streets::journey(threads, i);
+    }
+    if matches!(mode.as_str(), "study" | "later") {
         let n = args
             .next()
             .unwrap_or("4".into())
@@ -191,7 +223,10 @@ fn main() -> Result<(), String> {
             .filter(|n| (1..=8).contains(n))
             .ok_or("Choose 1 to 8 seeds.")?;
         if args.next().is_some() {
-            return Err("Use study [workers] [seeds].".into());
+            return Err(format!("Use {mode} [workers] [seeds]."));
+        }
+        if mode == "later" {
+            return streets::study(threads, n);
         }
         eprintln!(
             "Frozen preflop, seed 42. Only the flop seed and method vary. Gains and paired test errors in bb, kept counts in deals."
