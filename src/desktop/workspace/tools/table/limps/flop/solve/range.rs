@@ -1,7 +1,7 @@
 //! Price the whole range once. Changing the selection just reads a row.
 mod hands;
 use super::super::super::{Grid, Screen, rate};
-use super::{FULL, Prices, Study, bb, grouped};
+use super::{FULL, Moves, Prices, Study, grouped};
 use crate::desktop::{
     model::{class, class_index},
     paint::*,
@@ -14,7 +14,7 @@ use wsolver::table::sampled::chart::Row;
 pub(super) struct Panel {
     prices: Screen<Prices>,
     selected: usize,
-    bet: u32,
+    back: &'static str,
     visible: bool,
     focus: bool,
     specific: bool,
@@ -35,18 +35,24 @@ impl Panel {
     pub(super) fn take_request(&mut self) -> Option<[u8; 2]> {
         self.request.take()
     }
-    pub(super) fn open(&mut self, study: &Arc<Study>, hand: [u8; 2], bet: u32) {
-        self.bet = bet;
+    pub(super) fn open(
+        &mut self,
+        study: &Arc<Study>,
+        hand: [u8; 2],
+        node: usize,
+        back: &'static str,
+    ) {
+        self.back = back;
         self.selected = class_index(hand);
         self.visible = true;
         self.focus = true;
         self.specific = false;
         self.failure = None;
-        if !matches!(self.prices, Screen::Ready(_)) {
+        if !matches!(&self.prices, Screen::Ready(p) if p.node==node) {
             let study = study.clone();
             self.prices = Screen::launch(move |stop| {
                 study
-                    .prices(0, None, study.budgets().range, stop)?
+                    .prices(node, None, study.budgets().range, stop)?
                     .ok_or("Pricing stopped.".into())
             });
         }
@@ -70,11 +76,11 @@ impl Panel {
             row,
             area,
             "Pricing all hands…",
-            "Checking the same bets over the first player's range",
+            "Checking the same bets over the acting player’s range",
         ) {
             return true;
         }
-        if button(ui, row.with_min_x(row.right() - 142.), "Back to hand", None) {
+        if button(ui, row.with_min_x(row.right() - 142.), self.back, None) {
             self.visible = false;
             ui.ctx().request_discard("Return to the hand");
             return true;
@@ -113,9 +119,10 @@ impl Panel {
         });
         panel(ui, left);
         let b = left.shrink(17.);
-        let wager = format!("Bet {} bb", bb(self.bet));
-        heading(ui, b.min + vec2(0., 11.), "Check", 16., MINT);
-        right(ui, b.right_top() + vec2(0., 11.), &wager, 16., GOLD);
+        let m = Moves::new(prices);
+        let wager = m.wager(study, prices);
+        heading(ui, b.min + vec2(0., 11.), m.left, 16., m.first);
+        right(ui, b.right_top() + vec2(0., 11.), &wager, 16., m.second);
         let grid = Grid {
             actions: &prices.actions,
             focus: std::mem::take(&mut self.focus),
@@ -131,7 +138,7 @@ impl Panel {
         let tip = "Use the arrow keys to explore. A blank bar means no supported mix here.";
         paragraph(ui, b.with_min_y(b.bottom() - 38.), tip, MUTED);
         readout(ui, b.with_min_y(b.bottom() - 43.), "explore range", || {
-            format!("Check, {wager}. {tip}")
+            format!("{}, {wager}. {tip}", m.left)
         });
         panel(ui, side);
         let b = side.shrink(20.);
@@ -185,14 +192,16 @@ impl Panel {
             rect(b.left(), b.top() + 70., b.width(), h - 10.),
             &hand,
             &prices.classes[self.selected],
+            m,
         );
         summary(
             ui,
             rect(b.left(), b.top() + 70. + h, b.width(), h - 10.),
             "All hands",
             &prices.total,
+            m,
         );
-        let note = "Net bb includes preflop. Each hand counts in proportion to how often it reaches this board.";
+        let note = "Net bb includes preflop. Each hand counts in proportion to how often it reaches this decision.";
         let below = b.with_min_y(b.top() + 72. + h * 2.);
         paragraph(ui, below, note, MUTED);
         readout(ui, below, "range weighting", || note.into());
@@ -200,7 +209,7 @@ impl Panel {
     }
 }
 
-fn summary(ui: &Ui, r: Rect, title: &str, row: &Row) {
+fn summary(ui: &Ui, r: Rect, title: &str, row: &Row, m: Moves) {
     ui.painter().rect_filled(r, 10, WELL);
     let b = r.shrink2(vec2(14., 9.));
     let at = |y| b.min + vec2(0., y);
@@ -221,15 +230,25 @@ fn summary(ui: &Ui, r: Rect, title: &str, row: &Row) {
         return;
     };
     let action = |i: usize| c.mix.as_ref().map_or("—".into(), |m| rate(m[i]));
-    let check = format!("Check   {}   {:+.3}", action(0), c.values[0].ticks / 2.);
-    let wager = format!("Bet   {}   {:+.3}", action(1), c.values[1].ticks / 2.);
-    heading(ui, at(42.), &check, 15., MINT);
-    right(ui, end(42.), &wager, 15., GOLD);
+    let check = format!(
+        "{}   {}   {:+.3}",
+        m.left,
+        action(0),
+        c.values[0].ticks / 2.
+    );
+    let wager = format!(
+        "{}   {}   {:+.3}",
+        m.right,
+        action(1),
+        c.values[1].ticks / 2.
+    );
+    heading(ui, at(42.), &check, 15., m.first);
+    right(ui, end(42.), &wager, 15., m.second);
     let gap = c.difference(1, 0).unwrap();
     let error = gap
         .standard_error
         .map_or("—".into(), |e| format!("{:.3}", e / 2.));
-    let diff = format!("Bet − check   {:+.3} bb    ·    SE {error}", gap.ticks / 2.);
+    let diff = format!("{}   {:+.3} bb    ·    SE {error}", m.gap, gap.ticks / 2.);
     label(ui, at(71.), &diff, 14., TEXT);
     let limited = c.prefix_fallback + c.actor_fallback + c.suffix_fallback > 0
         || c.effective_samples < 200.

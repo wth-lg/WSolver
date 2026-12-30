@@ -1,15 +1,18 @@
 //! Inspect a public line without seeing any private deal.
 mod deck;
+mod inspect;
 use super::super::{FULL, SHORT, bb, contributions};
 use super::{Study, name};
 use crate::desktop::paint::*;
 use eframe::egui::*;
+use std::sync::Arc;
 use wsolver::table::Action;
 
 pub(super) struct Path {
     line: Vec<(usize, Action)>,
     deck: Option<Box<deck::Picker>>,
     pair: [u8; 2],
+    inspect: Option<Box<inspect::Review>>,
 }
 
 fn key(ui: &Ui, k: Key) -> bool {
@@ -32,6 +35,7 @@ impl Path {
         Self {
             pair,
             deck: None,
+            inspect: None,
             line: Vec::new(),
         }
     }
@@ -42,8 +46,15 @@ impl Path {
         left: Rect,
         side: Rect,
         board: [u8; 3],
-        study: &Study,
+        study: &Arc<Study>,
     ) -> bool {
+        if let Some(panel) = &mut self.inspect {
+            if panel.show(ui, row, left, side, board, study) {
+                self.inspect = None;
+                ui.ctx().request_discard("Return to the current actor");
+            }
+            return false;
+        }
         if let Some(deck) = &mut self.deck {
             if deck.show(ui, row, [left, side], board, study, &self.line) {
                 self.deck = None;
@@ -113,6 +124,15 @@ impl Path {
         let mut cta = None;
         let pot: u32 = node.committed().iter().sum();
         let (who, cost) = if let Some(s) = node.actor() {
+            if button(ui, slot(3.), "Inspect range", Some(MINT)) {
+                self.inspect = Some(Box::new(inspect::Review::new(
+                    study,
+                    node.index(),
+                    self.pair,
+                )));
+                ui.ctx().request_discard("See this player's range");
+                return false;
+            }
             let mut price = 0;
             for (i, (action, child)) in node.choices().enumerate() {
                 let paid = child.committed()[s] - node.committed()[s];

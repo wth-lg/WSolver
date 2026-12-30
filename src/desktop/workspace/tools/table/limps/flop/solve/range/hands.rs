@@ -1,4 +1,4 @@
-use super::{Prices, Study, rate};
+use super::{Moves, Prices, Study, rate};
 use crate::desktop::{model::class_index, paint::*};
 use chop_solver::equity::combo_index;
 use eframe::egui::*;
@@ -22,7 +22,12 @@ pub(super) fn choose(
     let hint = r.with_min_y(r.bottom() - 62.);
     paragraph(ui, hint, note, if error.is_some() { GOLD } else { MUTED });
     readout(ui, hint, "how to reprice", || note.into());
-    let title = format!("{} available   ·   Trained bet frequency", row.combos);
+    let m = Moves::new(prices);
+    let title = format!(
+        "{} available   ·   Trained {} frequency",
+        row.combos,
+        m.right.to_lowercase()
+    );
     heading(ui, r.left_top() + vec2(0., 11.), &title, 16., TEXT);
     readout(ui, r.with_max_y(r.top() + 22.), "available suits", || {
         title.clone()
@@ -59,8 +64,9 @@ pub(super) fn choose(
                     Role::Button,
                     true,
                     format!(
-                        "Price {}. Bet {}",
+                        "Price {}. {} {}",
                         card_names(&cards),
+                        m.right,
                         label.as_deref().unwrap_or("unavailable")
                     ),
                 )
@@ -83,7 +89,7 @@ pub(super) fn choose(
                 cell.right_center() - vec2(13., 0.),
                 label.as_deref().unwrap_or("—"),
                 15.,
-                if label.is_some() { GOLD } else { MUTED },
+                if label.is_some() { m.second } else { MUTED },
             );
             if response.clicked() {
                 return Some(cards);

@@ -4,7 +4,7 @@ mod path;
 mod range;
 mod replies;
 use super::super::methods::{grouped, name};
-use super::super::rate;
+use super::super::{color, rate};
 use super::{FULL, Flop, Screen, bb, ledger};
 use crate::desktop::paint::*;
 use chop_solver::equity::combo_index;
@@ -14,6 +14,41 @@ use wsolver::table::sampled::six::{
     Rule, Sampling,
     flop::{Prices, Study},
 };
+
+#[derive(Clone, Copy)]
+struct Moves {
+    left: &'static str,
+    right: &'static str,
+    gap: &'static str,
+    first: Color32,
+    second: Color32,
+}
+impl Moves {
+    fn new(p: &Prices) -> Self {
+        let [a, b] = [p.actions[0], p.actions[1]];
+        let (left, right, gap) = if b == wsolver::table::Action::Call {
+            ("Fold", "Call", "Call − fold")
+        } else {
+            ("Check", "Bet", "Bet − check")
+        };
+        Self {
+            left,
+            right,
+            gap,
+            first: color(a),
+            second: color(b),
+        }
+    }
+    fn wager(self, study: &Study, p: &Prices) -> String {
+        let n = study.plan().tree().node(p.node).unwrap();
+        let next = n.choices().nth(1).unwrap().1;
+        format!(
+            "{} {} bb",
+            self.right,
+            bb(next.committed()[p.actor] - n.committed()[p.actor])
+        )
+    }
+}
 
 pub(super) struct ResultView {
     study: Arc<Study>,
@@ -260,7 +295,7 @@ impl ResultView {
             "Range grid",
             Some(BLUE),
         ) {
-            self.range.open(&self.study, self.hand, self.bet);
+            self.range.open(&self.study, self.hand, 0, "Back to hand");
             ui.ctx()
                 .request_discard("Price the range with all six seats");
             return false;
@@ -297,21 +332,22 @@ impl ResultView {
             return false;
         }
         ledger(ui, left, f, board);
-        self.comparison(ui, side);
+        Self::comparison(ui, side, &self.study, self.hand, &self.prices);
         false
     }
 
-    fn comparison(&self, ui: &Ui, r: Rect) {
+    fn comparison(ui: &Ui, r: Rect, study: &Study, hand: [u8; 2], prices: &[Prices; 2]) {
         panel(ui, r);
         let b = r.shrink(20.);
         let at = |y| b.min + vec2(0., y);
-        let f = self.study.plan().start();
-        let id = combo_index(self.hand[0], self.hand[1]) as u16;
-        let row = self.study.hand(0, id).unwrap();
+        let origin = &prices[0];
+        let m = Moves::new(origin);
+        let id = combo_index(hand[0], hand[1]) as u16;
+        let row = study.hand(origin.node, id).unwrap();
         let n = row.coverage.counterfactual;
-        let actor = FULL[f.first()];
-        let bet = format!("Bet {} bb", bb(self.bet));
-        for (i, c) in self.hand.into_iter().enumerate() {
+        let actor = FULL[origin.actor];
+        let bet = m.wager(study, origin);
+        for (i, c) in hand.into_iter().enumerate() {
             card(ui, rect(b.left() + i as f32 * 46., b.top(), 41., 58.), c);
         }
         heading(
@@ -326,22 +362,22 @@ impl ResultView {
             grouped(u64::from(n))
         );
         label(ui, at(42.) + vec2(100., 0.), &count, 14., MUTED);
-        let mut spoken = format!("{actor} to act. {}. {count}.", card_names(&self.hand));
+        let mut spoken = format!("{actor} to act. {}. {count}.", card_names(&hand));
         let p = ui.painter();
         let trained = n > 0;
         let mix = row.strategy();
         if trained {
-            let check = format!("Check   {}", rate(mix[0]));
+            let check = format!("{}   {}", m.left, rate(mix[0]));
             let wager = format!("{bet}   {}", rate(mix[1]));
-            heading(ui, at(88.), &check, 16., MINT);
-            right(ui, pos2(b.right(), at(88.).y), &wager, 16., GOLD);
+            heading(ui, at(88.), &check, 16., m.first);
+            right(ui, pos2(b.right(), at(88.).y), &wager, 16., m.second);
             let track = rect(b.left(), at(106.).y, b.width(), 10.);
             let split = b.left() + b.width() * mix[0] as f32;
             if mix[0] > 0. {
-                p.rect_filled(track.with_max_x(split), 4, MINT);
+                p.rect_filled(track.with_max_x(split), 4, m.first);
             }
             if mix[1] > 0. {
-                p.rect_filled(track.with_min_x(split), 4, GOLD);
+                p.rect_filled(track.with_min_x(split), 4, m.second);
             }
             spoken.push_str(&format!(" Trained frequency. {check}. {wager}."));
         } else {
@@ -351,12 +387,12 @@ impl ResultView {
         }
         let x = |fraction: f32, y: f32| at(y) + vec2(b.width() * fraction, 0.);
         heading(ui, at(149.), "Net bb", 14., MUTED);
-        for (i, title) in ["Check", "Bet", "Bet − check", "± SE"].iter().enumerate() {
+        for (i, title) in [m.left, m.right, m.gap, "± SE"].iter().enumerate() {
             right(ui, x([0.34, 0.54, 0.82, 1.][i], 149.), *title, 14., MUTED);
         }
         let mut signs = [0i8; 2];
         let mut weak = !trained;
-        for (i, price) in self.prices.iter().enumerate() {
+        for (i, price) in prices.iter().enumerate() {
             let y = 183. + i as f32 * 60.;
             let sample = format!("Set {}", i + 1);
             heading(ui, at(y), &sample, 15., TEXT);
@@ -387,7 +423,18 @@ impl ResultView {
                 v.effective_samples
             );
             label(ui, at(y + 21.), &support, 13., MUTED);
-            spoken.push_str(&format!(" {sample}. Check {}, {bet} {}, bet minus check {}, standard error {se}. {support}.",values[0],values[1],values[2]));
+            spoken.push_str(&format!(
+                " {sample}. {} {}, {bet} {}, {} {}, standard error {se}. {support}.",
+                m.left,
+                values[0],
+                values[1],
+                if m.right == "Call" {
+                    "call minus fold"
+                } else {
+                    "bet minus check"
+                },
+                values[2]
+            ));
             weak |= missing || v.effective_samples < 200. || delta.standard_error.is_none();
             if delta
                 .standard_error
@@ -406,6 +453,24 @@ impl ResultView {
                 "Too close to call. The two sets need to agree by more than two standard errors each.",
                 TEXT,
             )
+        } else if m.right == "Call" {
+            let call = signs[0] > 0;
+            if call != (mix[1] > mix[0]) && (mix[0] - mix[1]).abs() > 0.0001 {
+                (
+                    "The higher price and the more frequent move disagree. More training can change the mix.",
+                    GOLD,
+                )
+            } else if call {
+                (
+                    "Calling earned more on both sets of cards against this strategy.",
+                    MINT,
+                )
+            } else {
+                (
+                    "Folding earned more on both sets of cards against this strategy.",
+                    MINT,
+                )
+            }
         } else {
             match signs[0] > 0 {
                 true if mix[1] < mix[0] => (
