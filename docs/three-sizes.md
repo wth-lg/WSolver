@@ -1,0 +1,164 @@
+# Which bet would you keep?
+
+Press **⌘K**, type **sizing lesson** and press Return. You have pocket
+aces or pocket nines. The board is **3♥ Q♣ 9♦ T♣ 5♠** and there are 10
+big blinds (bb) in the pot. You act first. You can check, bet 3 bb,
+bet 8 bb or move all-in for 24 bb. If you only learned one bet size,
+which would earn you the most?
+
+The other players can fold or call. Seat 2 has pocket jacks or suited
+8–3. Seat 3 has pocket tens or suited A–K. Pick a size and choose
+**Check my pick**. WSolver plays out four separate games on your Mac.
+The players learn a strategy for the original game and for each of
+the three games where you can check or use just one size.
+
+## Change one rule
+
+Try **All-in raises**. Each player can now respond to a bet by raising
+all-in. Leave the cards and stacks alone. Make another prediction. You
+can switch between answers without repeating either calculation.
+
+| Seat 1 can check or use | Return without raises | Return with all-in raises |
+| --- | ---: | ---: |
+| 3 bb | 3.1162 bb | 2.3947 bb |
+| 8 bb | 2.3942 bb | 2.3944 bb |
+| 24 bb | 2.3943 bb | 2.3953 bb |
+| All three sizes | 3.1169 bb | 2.3944 bb |
+
+**Without raises**, keeping 3 bb comes within 0.0008 bb of the original
+return. Seat 1 uses it about 99.76% of the time. The next best single
+size trails by 0.7219 bb. The most any player could still gain by changing
+their own play alone in any of these four games is 0.0015 bb.
+
+**With raises**, Seat 1 checks more than 99.999% of the time in all
+four games. The top two single sizes are 0.0006 bb apart. One player
+could still gain 0.0024 bb. **Too close to call** is a better answer
+than picking the largest displayed number.
+
+Return is the player's expected share of the pot less future chips they
+put in, measured from the beginning of the study. These small differences
+depend on the accuracy settings and the strategies learned by all three
+players. The gap between a player’s return and their best reply measures
+what they can gain against the two current opponents. It gives no
+guarantee about their return at a three-player equilibrium.
+
+## See why the opening bet disappears
+
+On either answer, choose **Force 3 bb**. Seat 1 must now bet 3 bb with
+every hand. The two new solves have the same restriction. Your first
+two answers stay intact.
+
+Seat 2 almost always folds. With no raises, Seat 3 calls about 53% of
+the time. With raises, Seat 3 moves all-in to 19 bb about 71% of the
+time after the fold. Look at the bars to see what goes into that total.
+
+* **Pocket tens** make three tens. They beat both of Seat 1’s hands.
+  Seat 3 shoves almost every time with them.
+* **Suited A–K** loses to both hands at showdown. Seat 3 shoves about
+  38% of the time when holding it. That is a bluff frequency *with A–K*.
+  It answers a different question from “what fraction of shoves are bluffs?”
+* **Pocket nines** make three nines. They catch the bluff, and Seat 1 calls
+  the extra 16 bb about 81% of the time with them. **Pocket aces** beat
+  the bluff too, but they remove two of the four possible suited A–K hands.
+  Seat 1 almost always folds them.
+
+With the bet forced, Seat 1’s return falls from **3.1176 to 0.8235 bb**
+when raises become legal. That 2.2941 bb difference measures the rule
+change while always betting. To price the freedom to check, stay in the
+raising game and compare 0.8235 with 2.3947 bb in the first row above.
+The option to check is worth about **1.57 bb** in this experiment.
+
+## Try your own sizes
+
+1. Choose **Back to answer → No raises → Edit example**. Review the
+   cards and choose **Check setup → Use setup** to work with a copy.
+   You can also start directly in [Three-way study](three-way.md).
+2. Choose **Solve study → Explore hand → Compare sizes** at a decision
+   with several bets or raises. **Keep 1** preserves checking, calling
+   and folding where available. The amount for a raise is the total
+   committed on this street.
+3. First ask how much each hand would miss its best move **if everyone
+   kept playing the old strategy after this choice**. Keeping 8 bb alone
+   costs 0.5195 bb on average here. **Affected hands** shows who pays.
+   A rare hand with a large loss may contribute very little overall.
+4. Choose **Re-solve 4 games**. Everyone can now adjust from the start.
+   Keeping 8 bb loses about 0.723 bb relative to having all three sizes.
+   Inspect a row to see how frequently the decision occurs on this
+   board, the action mix, and all three returns from the start. On a
+   later decision a small change in overall return can hide a large
+   change on the particular line.
+5. To try one row, choose **Review setup → Done**. **Cancel** takes
+   you back to the comparison. **Check setup → Use setup** applies
+   the restriction. Choose **Saved setups → Save a copy** to keep it.
+   Only that seat at that board and action sequence loses the omitted
+   sizes. **Locked out** means the rule prevents using a move. A very
+   small percentage means the move is available.
+
+## Run the same example in Terminal
+
+From the checkout, run
+
+```sh
+cargo build --release --locked --bin wsolver
+solver=target/release/wsolver
+study=examples/three-study-sizing.json
+board='3h Qc 9d Tc 5s'
+"$solver" three-study "$study" --sizes 0 "$board"
+"$solver" three-study "$study" --sizes 0 "$board" --keep 1
+"$solver" three-study "$study" --sizes 0 "$board" --keep 1 --margin-bb 1
+```
+
+The [example](../examples/three-study-sizing.json) uses PDCFR+, up to
+six workers, 512 MiB per game and 2,000 rounds per solve. It checks
+after one round and every 25 rounds for a maximum gain of 0.025% of
+the starting pot. To allow all-in raises, edit a copy and set
+`"river": "3bb, 8bb, all-in / all-in"`. To force the 3 bb bet,
+add this top-level field to either copy.
+
+```json
+{
+  "locks": [{
+    "seat": 1,
+    "board": "3h Qc 9d Tc 5s",
+    "line": [],
+    "hands": "all",
+    "actions": [
+      {"action": "check", "fixed_bp": null},
+      {"action": "3bb",   "fixed_bp": 10000},
+      {"action": "8bb",   "fixed_bp": null},
+      {"action": "24bb",  "fixed_bp": null}
+    ]
+  }]
+}
+```
+
+Run `three-study` on the locked file without `--sizes`. Follow the
+`child` numbers for the bet, fold and raise with `--at NODE "$board"`.
+A lock uses the actual moves and cards. Node numbers can change when
+you edit the tree.
+
+* **Local** gives all subsets, including no bets. Each hand compares its
+  best legal move before and after the restriction. Weight those losses
+  by how often each hand reaches that decision. The frequency removed
+  from the original mix is a separate statistic.
+* **Comparison** solves the original game and each distinct subset of
+  the requested size, one at a time. Five prices and **Keep 2** take
+  eleven games. The time limit applies to each solve. The `rule` on a
+  trial can be appended to a copy of the original study’s `locks`.
+* **Status** reports a measured leader only if all games reached the
+  selected accuracy and played the decision, and the top two differ
+  by more than both the largest remaining gain and your margin.
+  The final command sets a 1 bb floor, so even the 0.7219 bb lead
+  counts as close.
+
+## Why solve every game?
+
+GTO Wizard describes [testing candidate sets in small depth-limited
+trees](https://blog.gtowizard.com/introducing_dynamic_sizing_2/) and
+[extending automatic sizing to three-way play](https://blog.gtowizard.com/custom-solutions-upgrade-and-easier-preflop-icm-setup/).
+WSolver lets you specify the candidates and follows the full study
+through the river for each comparison. This costs more work as you
+add sizes or start earlier. For finding new bet amounts, see
+[Hawkin, Holte and Szafron](https://poker.cs.ualberta.ca/publications/AAAI12-betsizing.pdf).
+For the limits of regret minimization with more than two players,
+see [Gibson](https://arxiv.org/abs/1305.0034).
