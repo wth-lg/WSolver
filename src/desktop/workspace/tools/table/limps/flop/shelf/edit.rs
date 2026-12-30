@@ -1,4 +1,4 @@
-use super::{Book, Entry, preview};
+use super::{Book, Entry, Row, preview};
 use crate::desktop::{paint::*, store::drills::NAME_LIMIT};
 use eframe::egui::*;
 
@@ -11,6 +11,7 @@ enum Change {
 
 pub(super) struct Editor {
     item: Entry,
+    row: Row,
     change: Change,
     input: String,
     focus: bool,
@@ -18,7 +19,7 @@ pub(super) struct Editor {
 }
 
 impl Editor {
-    pub fn actions(ui: &Ui, area: Rect, entry: &Entry) -> Option<Self> {
+    pub fn actions(ui: &Ui, area: Rect, entry: &Entry, row: &Row) -> Option<Self> {
         let w = (area.width() - 16.) / 3.;
         for (i, (title, change)) in [
             ("Rename", Change::Rename),
@@ -38,6 +39,7 @@ impl Editor {
                 ui.ctx().request_discard("Manage saved drill");
                 return Some(Self {
                     item: entry.clone(),
+                    row: row.clone(),
                     change,
                     input: String::new(),
                     focus: true,
@@ -54,7 +56,7 @@ impl Editor {
         let right = r.with_min_x(r.center().x + 8.);
         panel(ui, left);
         panel(ui, right);
-        preview(ui, left.shrink(25.), &self.item);
+        preview(ui, left.shrink(25.), &self.item, &self.row);
         let b = right.shrink(25.);
         let (title, tip, action) = match self.change {
             Change::Rename => (
