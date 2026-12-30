@@ -248,6 +248,7 @@ impl Workspace {
                     Destination::OmahaMenu => self.tools.get_or_insert_default().omaha_menu(),
                     Destination::OmahaSizes => self.tools.get_or_insert_default().omaha_sizes(),
                     Destination::OmahaSetups => self.tools.get_or_insert_default().omaha_setups(),
+                    Destination::SizingLesson => self.tools.get_or_insert_default().open_sizing(),
                     Destination::RiverLesson => self.tools.get_or_insert_default().open_river(),
                     Destination::AllIn => self.tools.get_or_insert_default().open_all_in(),
                     Destination::Calculator(tool) => {
@@ -447,7 +448,7 @@ impl Find {
                             .and_then(|t| t.omaha_size_notice())
                             .unwrap_or(item.hint),
                     ),
-                    Destination::AllIn | Destination::RiverLesson => (
+                    Destination::AllIn | Destination::RiverLesson | Destination::SizingLesson => (
                         true,
                         tools
                             .and_then(tools::Tools::lesson_notice)

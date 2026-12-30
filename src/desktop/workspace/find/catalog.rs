@@ -24,6 +24,7 @@ pub(super) enum Destination {
     OmahaCall { practice: bool },
     AllIn,
     RiverLesson,
+    SizingLesson,
     Calculator(Tool),
 }
 
@@ -37,6 +38,7 @@ impl Destination {
             Self::PlayerReads | Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
             Self::Calculator(_)
+            | Self::SizingLesson
             | Self::RiverLesson
             | Self::AllIn
             | Self::OmahaGroups
@@ -283,6 +285,12 @@ pub(super) const TASKS: &[Task] = &[
         "River lesson",
         "Guess how a 9 bb bet changes the chance of a club. Solve when ready.",
         "clubs conditional odds probability likely after betting changes chances clue suit hidden rivers turn predict three way threeway 3 players multiway pdcfr 9 bb",
+    ),
+    task(
+        Destination::SizingLesson,
+        "Sizing lesson",
+        "Pick one bet for a river hand. Compare the same spot with and without raises.",
+        "which bet size keep one should pick simpler few fewer single wager reduce simplify 3 bb threeway 3 way 3 players three way multiway bets raise raises allin all in river guess predict local compare",
     ),
     task(
         Destination::OmahaCall { practice: true },
