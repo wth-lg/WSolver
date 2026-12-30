@@ -67,6 +67,7 @@ impl Comparison {
                     && button(ui, rect(r.right() - 181., p.y + 485., 181., 33.), "Compare methods", None)
                     && !repeating(ui)
                 {
+                    self.best_later = false;
                     self.first = Some(self.active);
                     self.choosing = true;
                     ctx.request_discard("Choose second method");

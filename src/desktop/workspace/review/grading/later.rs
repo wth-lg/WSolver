@@ -22,6 +22,7 @@ pub(super) struct Comparison {
     active: usize,
     choosing: bool,
     first: Option<usize>,
+    best_later: bool,
 }
 
 impl Drop for Comparison {
