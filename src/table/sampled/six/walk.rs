@@ -1,6 +1,6 @@
 //! Full action traversal on a frozen batch, with exact partial pruning.
 use super::super::{Cell, plan::Branch};
-use super::{ACTIONS, CLASSES, COMBOS, Class, Coverage, Opening, SEATS, Showdown};
+use super::{ACTIONS, COMBOS, Class, Coverage, Opening, SEATS, Showdown};
 use crate::table::deals::sample::Sample;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -17,20 +17,21 @@ pub(super) struct Lane {
     pub delta: Vec<f64>,
     coverage: Vec<Coverage>,
     seen: Vec<u16>,
-    dealt: [[u32; CLASSES]; SEATS],
+    dealt: Vec<[u32; SEATS]>,
 }
 impl Lane {
-    pub fn bytes(rows: usize, cells: usize) -> usize {
+    pub fn bytes(rows: usize, cells: usize, hands: usize) -> usize {
         size_of::<Self>()
+            + hands * size_of::<[u32; SEATS]>()
             + cells * size_of::<f64>()
             + rows * (size_of::<Coverage>() + size_of::<u16>())
     }
-    pub fn new(rows: usize, cells: usize) -> Self {
+    pub fn new(rows: usize, cells: usize, hands: usize) -> Self {
         Self {
             delta: vec![0.; cells],
             coverage: vec![Coverage::default(); rows],
             seen: vec![0; rows],
-            dealt: [[0; CLASSES]; SEATS],
+            dealt: vec![[0; SEATS]; hands],
         }
     }
     pub fn visit(
@@ -52,14 +53,16 @@ impl Lane {
                 hand[seat] = h;
                 bits[seat] = layout.bits[id as usize];
                 // Count all dealt cards, even on paths pruned below.
-                self.dealt[seat][h] += 1;
+                self.dealt[h][seat] += 1;
             }
             let reach = layout.initial.map_or([1.; SEATS], |prior| {
                 std::array::from_fn(|seat| prior.0[seat][hand[seat]])
             });
             let showdown = layout.opening.showdown(deal.ranks().try_into().unwrap());
             Walk {
-                layout,
+                branches: layout.branches,
+                by_node: layout.by_node,
+                weight: 1.,
                 cells,
                 hand,
                 bits,
@@ -75,7 +78,7 @@ impl Lane {
         let mut seen = 0;
         for lane in lanes {
             let count = lane.coverage[b.row + h];
-            coverage.dealt += lane.dealt[b.actor][h];
+            coverage.dealt += lane.dealt[h][b.actor];
             coverage.counterfactual += count.counterfactual;
             coverage.reached += count.reached;
             seen |= lane.seen[b.row + h];
@@ -101,7 +104,9 @@ impl Lane {
 }
 
 struct Walk<'a> {
-    layout: &'a Layout<'a>,
+    branches: &'a [Branch],
+    by_node: &'a [usize],
+    weight: f64,
     cells: &'a [Cell],
     hand: [usize; SEATS],
     bits: [u16; SEATS],
@@ -110,7 +115,7 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn value(&self, lane: &mut Lane, i: usize, reach: [f64; SEATS]) -> [f64; SEATS] {
-        let Some(b) = self.layout.branches.get(self.layout.by_node[i]) else {
+        let Some(b) = self.branches.get(self.by_node[i]) else {
             return self.showdown.net(i).unwrap().map(|v| v as f64);
         };
         let a = b.actor;
@@ -137,7 +142,7 @@ impl Walk<'_> {
     }
 
     fn single(&self, lane: &mut Lane, i: usize, reach: [f64; SEATS], hero: usize) -> f64 {
-        let Some(b) = self.layout.branches.get(self.layout.by_node[i]) else {
+        let Some(b) = self.branches.get(self.by_node[i]) else {
             return self.showdown.net(i).unwrap()[hero] as f64;
         };
         let a = b.actor;
@@ -180,7 +185,7 @@ impl Walk<'_> {
             count.reached += u32::from(reach[a] > 0.);
             lane.seen[b.row + h] |= self.bits[a];
             for (delta, x) in lane.delta[at..at + b.len].iter_mut().zip(chosen) {
-                *delta += others * (x - value);
+                *delta += self.weight * others * (x - value);
             }
         }
     }

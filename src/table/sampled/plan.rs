@@ -263,24 +263,39 @@ impl Branch {
         policies: impl Fn(usize) -> usize,
         coverage: impl Fn(usize) -> usize,
     ) -> (Vec<Self>, Vec<usize>) {
-        let mut branches = Vec::with_capacity(tree.node_count() - leaves);
+        Self::from_children(tree.node_count(), root, leaves, policies, coverage, |i| {
+            let node = tree.node(i).unwrap();
+            let actor = node.actor()?;
+            let mut choices = node.choices();
+            let len = choices.len();
+            Some((actor, choices.next().unwrap().1.index(), len))
+        })
+    }
+
+    // Parents precede their children, whose entries are contiguous.
+    // The callback returns (actor, first child, number of children).
+    pub(super) fn from_children(
+        nodes: usize,
+        root: usize,
+        leaves: usize,
+        policies: impl Fn(usize) -> usize,
+        coverage: impl Fn(usize) -> usize,
+        children: impl Fn(usize) -> Option<(usize, usize, usize)>,
+    ) -> (Vec<Self>, Vec<usize>) {
+        let mut branches = Vec::with_capacity(nodes - leaves);
         let mut terminals = Vec::with_capacity(leaves);
-        let mut prior = vec![[None; MAX_SEATS]; tree.node_count()];
-        let mut included = vec![false; tree.node_count()];
+        let mut prior = vec![[None; MAX_SEATS]; nodes];
+        let mut included = vec![false; nodes];
         included[root] = true;
         let (mut row, mut start) = (0, 0);
-        for i in root..tree.node_count() {
+        for i in root..nodes {
             if !included[i] {
                 continue;
             }
-            let node = tree.node(i).unwrap();
-            let Some(actor) = node.actor() else {
+            let Some((actor, first, len)) = children(i) else {
                 terminals.push(i);
                 continue;
             };
-            let mut choices = node.choices();
-            let len = choices.len();
-            let first = choices.next().unwrap().1.index();
             let hands = policies(actor);
             let history = prior[i];
             for a in 0..len {

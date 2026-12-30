@@ -181,7 +181,7 @@ impl Layout<'_> {
             + o.batch_size * size_of::<Sample>()
             + cells * size_of::<Cell>()
             + rows * size_of::<Class>()
-            + lanes * Lane::bytes(rows, cells);
+            + lanes * Lane::bytes(rows, cells, CLASSES);
         if bytes > o.max_memory_mb << 20 {
             return Err(format!(
                 "Estimated {bytes} bytes exceed the {} MiB six-seat training budget.",
@@ -208,7 +208,9 @@ impl Layout<'_> {
             .build()
             .map_err(|e| e.to_string())?;
         let mut cells = vec![Cell::default(); count];
-        let mut workers: Vec<_> = (0..lanes).map(|_| Lane::new(rows, count)).collect();
+        let mut workers: Vec<_> = (0..lanes)
+            .map(|_| Lane::new(rows, count, CLASSES))
+            .collect();
         for t in 1..=o.batches {
             let Some(batch) = sampler.next_batch(o.batch_size, &pool, cancel)? else {
                 return Ok(None);
@@ -224,29 +226,7 @@ impl Layout<'_> {
             if !done || cancel.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            // A colliding proposal contributes zero regret. Scale by
-            // attempts even when this batch has no accepted deals.
-            let scale = rule.weight(t) / o.batch_size as f64;
-            let factors = rule.factors(t);
-            // Disjoint blocks reuse hot cells while reducing in lane order.
-            pool.install(|| {
-                cells
-                    .par_chunks_mut(256)
-                    .enumerate()
-                    .for_each(|(i, block)| {
-                        for lane in &workers {
-                            let first = i * 256;
-                            for (c, d) in block.iter_mut().zip(&lane.delta[first..]) {
-                                c.regret += scale * d;
-                            }
-                        }
-                        if let Some((win, loss)) = factors {
-                            for c in block {
-                                c.regret *= if c.regret >= 0. { win } else { loss };
-                            }
-                        }
-                    })
-            });
+            reduce(&pool, &mut cells, &workers, o, rule, t);
         }
         let mut decisions = Vec::with_capacity(self.branches.len());
         for b in self.branches {
@@ -273,4 +253,37 @@ impl Layout<'_> {
         }
         Ok((!cancel.load(Ordering::Relaxed)).then_some(decisions))
     }
+}
+
+pub(super) fn reduce(
+    pool: &rayon::ThreadPool,
+    cells: &mut [Cell],
+    workers: &[Lane],
+    o: Options,
+    rule: Rule,
+    t: u32,
+) {
+    // A colliding proposal contributes zero regret. Scale by
+    // attempts even when this batch has no accepted deals.
+    let scale = rule.weight(t) / o.batch_size as f64;
+    let factors = rule.factors(t);
+    // Disjoint blocks reuse hot cells while reducing in lane order.
+    pool.install(|| {
+        cells
+            .par_chunks_mut(256)
+            .enumerate()
+            .for_each(|(i, block)| {
+                for lane in workers {
+                    let first = i * 256;
+                    for (c, d) in block.iter_mut().zip(&lane.delta[first..]) {
+                        c.regret += scale * d;
+                    }
+                }
+                if let Some((win, loss)) = factors {
+                    for c in block {
+                        c.regret *= if c.regret >= 0. { win } else { loss };
+                    }
+                }
+            })
+    });
 }
