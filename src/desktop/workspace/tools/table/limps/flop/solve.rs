@@ -101,7 +101,7 @@ impl ResultView {
         board: [u8; 3],
     ) -> bool {
         if let Some(game) = &mut self.game {
-            match game.show(ui, row, left, side, board) {
+            match game.show(ui, row, left, side, board, &self.study) {
                 super::play::Page::Setup => return true,
                 super::play::Page::Solve => {
                     self.game = None;
