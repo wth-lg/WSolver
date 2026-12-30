@@ -4,7 +4,16 @@ use chop_solver::tree::Kind;
 use serde::Serialize;
 use std::sync::atomic::AtomicBool;
 
-pub(crate) fn parse(args: &[String]) -> Result<Vec<Choice>, String> {
+pub(crate) struct Plan {
+    methods: Vec<Choice>,
+    tight: bool,
+}
+
+pub(crate) fn parse(args: &[String]) -> Result<Plan, String> {
+    let (args, tight) = match args {
+        [before @ .., flag] if flag == "--tight" => (before, true),
+        _ => (args, false),
+    };
     let find = |key: &str| {
         choices().find(|m| key == m.key).ok_or_else(|| {
             format!(
@@ -13,18 +22,22 @@ pub(crate) fn parse(args: &[String]) -> Result<Vec<Choice>, String> {
             )
         })
     };
-    match args {
-        [] => Ok(vec![]),
-        [flag, key] if flag == "--later" => Ok(vec![find(key)?]),
+    let methods = match args {
+        [] if !tight => vec![],
+        [flag, key] if flag == "--later" => vec![find(key)?],
         [flag, key, second, other] if flag == "--later" && second == "--versus" => {
             let pair = vec![find(key)?, find(other)?];
             if key == other {
                 return Err("choose two different methods for --versus".into());
             }
-            Ok(pair)
+            pair
         }
-        _ => Err("expected analyze HISTORY REQUEST.json [--later METHOD [--versus METHOD]]".into()),
-    }
+        _ => return Err(
+            "expected analyze HISTORY REQUEST.json [--later METHOD [--versus METHOD] [--tight]]"
+                .into(),
+        ),
+    };
+    Ok(Plan { methods, tight })
 }
 
 #[derive(Serialize)]
@@ -50,6 +63,7 @@ enum ResultRow {
         stopped: Stop,
         iterations: u32,
         averaged_rounds: u32,
+        target_exploitability: f32,
         exploitability_pct: f64,
         wall_seconds: f64,
         estimated_bytes: usize,
@@ -108,6 +122,7 @@ fn measurement(m: Choice, r: Report) -> ResultRow {
         stopped: r.stop,
         iterations: p.iterations,
         averaged_rounds: m.trial.averaged_rounds(p.iterations),
+        target_exploitability: r.target,
         exploitability_pct: p.exploitability_pct,
         wall_seconds: r.wall_seconds,
         estimated_bytes: r.estimated_bytes,
@@ -120,14 +135,20 @@ fn measurement(m: Choice, r: Report) -> ResultRow {
     }
 }
 
-pub(crate) fn encode(grade: &Analysis, methods: &[Choice]) -> Result<String, String> {
-    if methods.is_empty() {
+pub(crate) fn encode(grade: &Analysis, plan: Plan) -> Result<String, String> {
+    if plan.methods.is_empty() {
         return serde_json::to_string(grade).map_err(|e| e.to_string());
     }
     // One shared model. Release the trainer before allocating the next method.
     let input = Input::from_grade(grade);
+    let input = if plan.tight {
+        input.and_then(Input::tighter)
+    } else {
+        input
+    };
     let cancel = AtomicBool::new(false);
-    let later = methods
+    let later = plan
+        .methods
         .iter()
         .map(|&m| {
             let result = match &input {
