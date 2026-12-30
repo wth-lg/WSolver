@@ -25,7 +25,7 @@ fn usage() -> String {
        wsolver solve-frequency FILE METHOD ACTION PERCENT [--mirror]
        wsolver compare-cfr FILE [REPEATS] [--predictive|--long] [--frequency ACTION PERCENT [--mirror]]
        wsolver replay FILE
-       wsolver analyze HISTORY REQUEST.json [--later METHOD [--versus METHOD]]
+       wsolver analyze HISTORY REQUEST.json [--later METHOD [--versus METHOD] [--tight]]
        wsolver session HISTORY REQUESTS.json [--jobs 1-4]
        wsolver omaha-calls FILE
 Try wsolver three-study examples/three-study.json for a three-way flop in big blinds.
@@ -54,6 +54,7 @@ Use - for stdin. Try wsolver replay examples/replay.txt
 For a local no-rake solve, run wsolver analyze examples/replay.txt examples/analyze.json
 Append --later stock --versus dcfr-plus to compare the same move under two Compact updates.
 Use the keys above or wop-cfr (at least 501 rounds). Each run gets a separate 15-second limit.
+Add --tight at the end to ask for a 0.001% gap in the later runs at the same round limit.
 Read native for the original grade and later for average and best later play against each fixed opponent.
 Try wsolver session examples/replay.txt examples/session.json for a ranked, no-rake report.
 Session accepts 1-32 requests, up to 8 threads per solve and max_seconds up to 120 (default 30).
@@ -152,11 +153,11 @@ fn run(args: &[String], out: &mut impl Write) -> Result<(), String> {
                 serde_json::to_string(&report).map_err(|e| e.to_string())
             } else {
                 use history::analysis::later::report;
-                let methods = report::parse(options)?;
+                let plan = report::parse(options)?;
                 let request: history::analysis::Request = from_json(&input)?;
                 let records = read_history(file)?;
                 let result = request.analyze(&records)?;
-                report::encode(&result, &methods)
+                report::encode(&result, plan)
             }
         }
         [cmd, path, method] if cmd == "solve-compact" => {

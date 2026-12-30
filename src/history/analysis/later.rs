@@ -33,6 +33,7 @@ pub(crate) fn choices() -> impl Iterator<Item = Choice> {
 }
 
 pub(crate) struct Report {
+    pub(crate) target: f32,
     pub(crate) estimated_bytes: usize,
     pub(crate) wall_seconds: f64,
     pub(crate) actions: Vec<ContinuationAction>,
@@ -93,7 +94,23 @@ pub(crate) struct Input {
     recorded: usize,
 }
 
+pub(crate) const TIGHT_TARGET: f64 = 0.001;
 impl Input {
+    /// Lower the stop threshold alone. The planned horizon also determines
+    /// the weights in HS-15 and HS-30, so it stays fixed.
+    pub(crate) fn tighter(mut self) -> Result<Self, String> {
+        let target = self.model["target_exploitability"]
+            .as_f64()
+            .ok_or(MISMATCH)?;
+        if target as f32 <= TIGHT_TARGET as f32 {
+            return Err(format!(
+                "The grade already requests {TIGHT_TARGET}% of pot or tighter."
+            ));
+        }
+        self.model["target_exploitability"] = TIGHT_TARGET.into();
+        Ok(self)
+    }
+
     pub(crate) fn from_grade(grade: &Analysis) -> Result<Self, String> {
         let Grade::Graded {
             observed_index,
@@ -128,6 +145,7 @@ impl Input {
             player: usize::from(d.hero == Position::Ip),
             cards: [parse_card(a)?, parse_card(b)?],
         };
+        let target = spot.target_exploitability;
         let budget = spot.max_seconds.ok_or(MISMATCH)?;
         let remaining = || {
             let seconds = budget - start.elapsed().as_secs_f64();
@@ -150,6 +168,7 @@ impl Input {
             |_| {},
         )?;
         Ok(Report {
+            target,
             estimated_bytes: bytes,
             wall_seconds: start.elapsed().as_secs_f64(),
             actions: r.actions,
