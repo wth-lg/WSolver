@@ -63,7 +63,7 @@ impl Continuation {
 
 impl Profile {
     // Every child has exactly one parent with a smaller node index.
-    fn prefix(&self, mut node: usize) -> Reach {
+    pub(super) fn earlier(&self, mut node: usize) -> Vec<(&Decision, usize)> {
         let mut moves = Vec::new();
         for d in self.decisions.iter().rev() {
             if let Some(a) = self
@@ -80,7 +80,8 @@ impl Profile {
                 }
             }
         }
-        Reach::new(moves.into_iter().rev())
+        moves.reverse();
+        moves
     }
 
     /// Restart CFR at a decision after at least one action, using the
@@ -124,7 +125,7 @@ impl Profile {
         }
 
         let mut sampler = Sampler::uniform(SEATS, o.seed, o.start)?;
-        let mut ratio = self.prefix(node);
+        let mut ratio = Reach::new(self.earlier(node).into_iter());
         let mut proposal = ratio.clone();
         if draws == TrainingDraws::Mixed {
             for (seat, acts) in active.into_iter().enumerate() {
