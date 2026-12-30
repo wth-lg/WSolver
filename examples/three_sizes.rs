@@ -1,4 +1,6 @@
 //! cargo run --locked --release --example three_sizes -- 3 > sizing.csv
+//! Append --parallel to use spare workers and include the concurrent
+//! game limit and combined memory estimate after the original columns.
 //! Compare the complete four-game answer, including checks, analysis and setup.
 //! Keep all limits fixed and rotate method order on each pass.
 use std::{env, sync::atomic::AtomicBool, time::Instant};
@@ -12,7 +14,13 @@ use wsolver::{
     },
 };
 
-fn run(mut study: Study, raises: bool, repeat: usize, place: usize) -> Result<(), String> {
+fn run(
+    mut study: Study,
+    raises: bool,
+    repeat: usize,
+    place: usize,
+    parallel: bool,
+) -> Result<(), String> {
     let method = METHODS[(repeat * 4 + place + usize::from(raises)) % METHODS.len()].2;
     study.method = method.into();
     if raises {
@@ -27,7 +35,12 @@ fn run(mut study: Study, raises: bool, repeat: usize, place: usize) -> Result<()
     if menu.sizes() != [300, 800, 2400] {
         return Err("the CSV columns require a 3, 8 and 24 bb menu".into());
     }
-    let comparison = menu.compare(&study, 1, cancel, |_| {})?;
+    let (comparison, resources) = if parallel {
+        let batch = menu.compare_batch(&study, 1, cancel, |_| {})?;
+        (batch.comparison, Some((batch.limit, batch.peak_bytes)))
+    } else {
+        (menu.compare(&study, 1, cancel, |_| {})?, None)
+    };
     let decision = comparison.rank(0.)?;
     let ms = 1000. * start.elapsed().as_secs_f64();
     let seat = comparison.seat;
@@ -60,29 +73,43 @@ fn run(mut study: Study, raises: bool, repeat: usize, place: usize) -> Result<()
         let bet = rates[1..].iter().sum::<f64>() * 100.;
         print!(",{value:.10},{bet:.12e}");
     }
-    println!(",{ms:.3}");
+    if let Some((limit, bytes)) = resources {
+        println!(",{ms:.3},{limit},{bytes}");
+    } else {
+        println!(",{ms:.3}");
+    }
     Ok(())
 }
 
 fn main() -> Result<(), String> {
     let mut args = env::args().skip(1);
-    let usage = "choose 1 to 9 repetitions";
+    let usage = "choose 1 to 9 repetitions, optionally followed by --parallel";
     let repeats = args
         .next()
         .unwrap_or_else(|| "1".into())
         .parse::<usize>()
         .map_err(|_| usage)?;
+    let parallel = match args.next().as_deref() {
+        None => false,
+        Some("--parallel") => true,
+        _ => return Err(usage.into()),
+    };
     if !(1..=9).contains(&repeats) || args.next().is_some() {
         return Err(usage.into());
     }
     let study: Study = from_json(include_bytes!("three-study-sizing.json"))?;
     println!(
-        "raises,method,repeat,place,hits,rounds,peak_bytes,status,lead_bb,largest_gain_bb,all_ev_bb,all_bet_pct,only3_ev_bb,only3_bet_pct,only8_ev_bb,only8_bet_pct,only24_ev_bb,only24_bet_pct,total_ms"
+        "raises,method,repeat,place,hits,rounds,peak_bytes,status,lead_bb,largest_gain_bb,all_ev_bb,all_bet_pct,only3_ev_bb,only3_bet_pct,only8_ev_bb,only8_bet_pct,only24_ev_bb,only24_bet_pct,total_ms{}",
+        if parallel {
+            ",game_limit,batch_peak_bytes"
+        } else {
+            ""
+        }
     );
     for repeat in 0..repeats {
         for place in 0..METHODS.len() {
             for raises in [false, true] {
-                run(study.clone(), raises, repeat, place)?;
+                run(study.clone(), raises, repeat, place, parallel)?;
             }
         }
     }

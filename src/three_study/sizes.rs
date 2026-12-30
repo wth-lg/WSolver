@@ -92,7 +92,8 @@ pub(super) fn report(s: &Study, args: &[String], cancel: &AtomicBool) -> Result<
     }});
     if let Some((count, margin)) = retry {
         drop(plan);
-        let c = menu.compare(s, count, cancel, |_| {})?;
+        let batch = menu.compare_batch(s, count, cancel, |_| {})?;
+        let c = batch.comparison;
         let ranking = c.rank(margin * 100.)?;
         let mut trials = Vec::new();
         for (i, t) in c.rows.iter().enumerate() {
@@ -119,6 +120,7 @@ pub(super) fn report(s: &Study, args: &[String], cancel: &AtomicBool) -> Result<
         );
         sizes["comparison"] = json!({
             "keep":count,"margin_bb":margin,"board_chance":c.board_chance,
+            "game_limit":batch.limit,"batch_peak_bytes":batch.peak_bytes,
             "reference":result(&c.reference),"trials":trials,
             "order_zero_based":ranking.order,"status":status,"leading_sizes_bb":leader,
             "lead_bb":ranking.lead.map(|v|v/100.),"largest_gain_bb":ranking.largest_gain/100.,
