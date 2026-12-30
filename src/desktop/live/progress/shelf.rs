@@ -45,6 +45,7 @@ impl Slot {
         Ok(Some(Summary {
             name,
             cards: setup.cards()?,
+            method: saved_method(&setup, info)?,
             round: info.round,
             time,
         }))
@@ -159,6 +160,7 @@ impl Shelf {
 struct Summary {
     name: String,
     cards: Vec<Card>,
+    method: &'static str,
     round: u32,
     time: String,
 }
@@ -170,7 +172,8 @@ fn tile_button(ui: &Ui, tile: Rect, n: usize, saved: Option<&Summary>) -> bool {
     b.widget_info(|| {
         let caption = match saved {
             Some(s) => format!(
-                "Study {n}. {title}. {}. Round {}. {}",
+                "Study {n}. {title}. {}. {}. Round {}. {}",
+                s.method,
                 card_names(&s.cards),
                 s.round,
                 s.time
@@ -188,10 +191,14 @@ fn tile_button(ui: &Ui, tile: Rect, n: usize, saved: Option<&Summary>) -> bool {
     let end = tile.right() - 16.;
     let tint = if saved.is_some() { TEXT } else { GOLD };
     let mut job = text::LayoutJob::simple_singleline(title.into(), bold(16.), tint);
-    job.wrap = epaint::text::TextWrapping::truncate_at_width(tile.width() - 72.);
+    job.wrap = epaint::text::TextWrapping::truncate_at_width(tile.width() - 136.);
     let galley = ui.painter().layout_job(job);
     ui.painter().galley(pos2(left, top + 11.), galley, tint);
-    right(ui, pos2(end, top + 21.), format!("#{n}"), 13., MUTED);
+    let badge = match saved {
+        Some(s) => format!("{}  ·  #{n}", s.method),
+        None => format!("#{n}"),
+    };
+    right(ui, pos2(end, top + 21.), badge, 13., MUTED);
     if let Some(s) = saved {
         for (i, &card_id) in s.cards.iter().enumerate() {
             card(

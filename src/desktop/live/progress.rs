@@ -9,7 +9,7 @@ use super::{
     *,
 };
 use crate::desktop::{
-    model::{Compact, chips},
+    model::{Compact, chips, schedule_name},
     store,
 };
 use std::{
@@ -25,12 +25,23 @@ use wsolver::{
     postflop::Progress,
 };
 
-pub(super) const ELIGIBILITY: &str =
-    "Save progress works with live Stock at round 1 or a multiple of 10, before time runs out.";
+pub(super) const ELIGIBILITY: &str = "Save at round 1 or a multiple of 10 before time runs out.";
 
 struct Review {
     entry: Entry,
     original: Result<(String, Setup, Tree), String>,
+}
+
+fn saved_method(setup: &Setup, info: &local::Info) -> Result<&'static str, String> {
+    if setup.limits.compact.map(Compact::schedule) != Some(info.method) {
+        return Err("This save uses a different training method from its setup.".into());
+    }
+    if matches!(setup.limits.compact, Some(Compact::Hs15 | Compact::Hs30))
+        && setup.limits.max_iterations != info.cap
+    {
+        return Err("This save changed the fixed round limit for its HS method.".into());
+    }
+    Ok(schedule_name(info.method))
 }
 
 fn original(entry: &Entry) -> Result<(String, Setup, Tree), String> {
@@ -38,18 +49,18 @@ fn original(entry: &Entry) -> Result<(String, Setup, Tree), String> {
     let (name, recipe) = record::decode(&info.recipe)?;
     let setup: Setup =
         serde_json::from_slice(recipe).map_err(|_| "This save has an unreadable Study setup.")?;
+    saved_method(&setup, info)?;
     let tree = setup.study_tree()?;
     tree.decision(&setup.line)
         .map_err(|_| "The saved line does not belong to this Study setup.")?;
-    if setup.limits.compact != Some(Compact::Stock)
-        || setup.limits.sharing() != info.requested
+    if setup.limits.sharing() != info.requested
         || setup.limits.max_memory_mb as usize != info.max_memory_mb
         || info.active_seconds >= f64::from(setup.limits.max_seconds)
         || info.cap < setup.limits.max_iterations
         || info.target <= 0.
         || info.target > setup.goal()?
     {
-        return Err("The saved progress does not match its original Stock settings.".into());
+        return Err("The saved progress does not match its original solver settings.".into());
     }
     Ok((name, setup, tree))
 }
