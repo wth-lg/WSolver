@@ -22,7 +22,7 @@ pub struct Estimate {
 }
 
 /// One strategy row per physical combo. Use [Study::hand] to exclude
-/// blocked hands or hands missing from the preflop line.
+/// blocked hands or hands missing from the public line.
 #[derive(Debug, PartialEq)]
 pub struct Decision {
     pub node: usize,
@@ -59,7 +59,7 @@ impl Study {
     pub fn accepted(&self) -> u64 {
         self.accepted
     }
-    /// Deals where an earlier action relied on a missing preflop policy.
+    /// Deals where an earlier action relied on a missing policy.
     pub fn fallback(&self) -> u64 {
         self.fallback
     }
@@ -79,10 +79,13 @@ impl Study {
 
 impl Plan {
     pub(super) fn fresh(&self, seed: u64, start: u64, count: u64) -> Result<(), String> {
-        let before = self.start().preflop;
-        let end = before.start + u64::from(before.batches) * before.batch_size as u64;
-        if seed == before.seed && start < end && before.start < start + count {
-            return Err("Use fresh deals after preflop training.".into());
+        let s = self.start();
+        for before in std::iter::once(&s.preflop).chain(s.previous.iter().flat_map(|h| &h.training))
+        {
+            let end = before.start + u64::from(before.batches) * before.batch_size as u64;
+            if seed == before.seed && start < end && before.start < start.saturating_add(count) {
+                return Err("Use fresh deals after earlier training.".into());
+            }
         }
         Ok(())
     }
@@ -100,7 +103,7 @@ impl Plan {
         };
         Options {
             seed: 42,
-            start: 150_000_000,
+            start: 150_000_000 + 20_000_000 * (self.start().community().len() as u64 - 3),
             batches,
             batch_size: 32_768,
             threads: 8,
@@ -117,6 +120,7 @@ impl Plan {
         let rows = decisions * COMBOS;
         let cells = (n - 1) * COMBOS;
         let bytes = (3 << 20)
+            + self.start().previous.as_ref().map_or(0, |h| h.bytes())
             + n * 1024
             + self.payout_bytes()
             + o.threads * STACK
@@ -129,13 +133,13 @@ impl Plan {
             + count * (2 * n + 192) as u64;
         if bytes > o.max_memory_mb << 20 {
             return Err(format!(
-                "{bytes} bytes exceed the {} MiB flop training limit. Try fewer bet sizes.",
+                "{bytes} bytes exceed the {} MiB training limit. Try fewer bet sizes.",
                 o.max_memory_mb
             ));
         }
         if work > 2_000_000_000 {
             return Err(format!(
-                "{work} flop work units exceed 2000000000. Reduce batches or deals."
+                "{work} training work units exceed 2000000000. Reduce batches or deals."
             ));
         }
         Ok(Estimate {
@@ -146,7 +150,7 @@ impl Plan {
         })
     }
 
-    /// Train the selected flop conditional on *all* earlier actions.
+    /// Train the selected street conditional on *all* earlier actions.
     /// Other seats' hidden cards and future board cards only affect payoffs.
     pub fn train(
         self: Arc<Self>,
@@ -215,7 +219,7 @@ impl Plan {
             reduce(&pool, &mut cells, &workers, o, rule, t);
         }
         if accepted == 0 {
-            return Err("No matching deals. Try a different flop, line or more samples.".into());
+            return Err("No matching deals. Try a different board, line or more samples.".into());
         }
         let mut decisions = Vec::with_capacity(e.decisions);
         for b in &branches {

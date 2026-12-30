@@ -1,4 +1,4 @@
-//! Sampling the earlier line given the flop and optionally one private hand.
+//! Sampling the earlier line given the board and optionally one private hand.
 //! Future cards and opposing hands are for simulation and scoring only.
 use super::super::Sampling;
 use super::{COMBOS, Flop, SEATS};
@@ -10,7 +10,7 @@ use rayon::{ThreadPool, prelude::*};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One accepted simulation. Never use a rank or an opposing hand as input
-/// to a player's decision. Only the first three board cards are public.
+/// to a player's decision. Only the starting board is public.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Deal {
     pub board: [u8; 5],
@@ -18,7 +18,7 @@ pub struct Deal {
     pub ranks: [u8; SEATS],
     /// Relative weight. Normalize over deals with the same proposal law.
     pub weight: f64,
-    /// Seat bits where a preflop decision lacked class support.
+    /// Seat bits where an earlier decision lacked support.
     pub fallback: u8,
 }
 
@@ -72,22 +72,24 @@ impl Flop {
         if let Some((seat, id)) = known
             && !self.prior(seat, id).is_some_and(|p| p.likelihood > 0.)
         {
-            return Err("This hand cannot reach the selected flop.".into());
+            return Err("This hand cannot reach the selected board.".into());
         }
         let mut corrections = vec![Correction::default(); SEATS * COMBOS];
         let mut mean = [0.; SEATS];
         if sampling == Sampling::Balanced {
+            let left = 52 - self.community().len();
+            let pairs = left * (left - 1) / 2;
             for (s, v) in mean.iter_mut().enumerate() {
                 if self.live_mask() & (1 << s) != 0 {
                     *v = (0..COMBOS)
                         .filter_map(|i| self.prior(s, i as u16))
                         .map(|p| p.likelihood)
                         .sum::<f64>()
-                        / 1176.;
+                        / pairs as f64;
                 }
             }
         }
-        let draw = Sampler::on_flop(self.board(), SEATS, |s, id| {
+        let draw = Sampler::on_board(self.community(), SEATS, |s, id| {
             if known.is_some_and(|(seat, combo)| s == seat && combo != id) {
                 return 0.;
             }
