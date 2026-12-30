@@ -13,10 +13,7 @@ pub(super) struct Guide {
 
 impl Guide {
     fn comparison(&mut self, ui: &Ui, r: Rect, actions: &[Action]) -> (usize, usize) {
-        let base = actions
-            .iter()
-            .position(|a| matches!(a, Action::Call | Action::Check))
-            .unwrap();
+        let (base, _) = super::super::reference(actions);
         let mut pairs = Vec::with_capacity(4);
         for i in 0..actions.len() {
             if i != base {
@@ -31,6 +28,7 @@ impl Guide {
         // show the raise against a call or check before explaining folds.
         let selected = self.selected.get_or_insert(pairs.len() - 1);
         let label = |i: usize| match actions[i] {
+            Action::Fold if base == i => "fold".to_owned(),
             Action::Fold => "Fold".to_owned(),
             Action::Call => "call".to_owned(),
             Action::Check => "check".to_owned(),
@@ -70,7 +68,8 @@ impl Guide {
         let against = match actions[base] {
             Action::RaiseTo(t) => format!("{} bb", bb(t)),
             Action::Check => "checking".to_owned(),
-            _ => "calling".to_owned(),
+            Action::Fold => "folding".to_owned(),
+            Action::Call => "calling".to_owned(),
         };
         let back = r.with_min_y(r.bottom() - 35.);
         if button(

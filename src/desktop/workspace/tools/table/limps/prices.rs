@@ -146,16 +146,7 @@ fn draw(ui: &Ui, r: Rect, c: &Chart, hand: Option<usize>) {
         readout(ui, r, "missing EV", || msg.into());
         return;
     };
-    let passive = c
-        .actions
-        .iter()
-        .position(|a| matches!(a, Action::Check | Action::Call))
-        .unwrap();
-    let base = if c.actions[passive] == Action::Check {
-        "Check"
-    } else {
-        "Call"
-    };
+    let (reference, base) = super::reference(&c.actions);
     let contrast = format!("vs {base}");
     let col = |f: f32, y: f32| pos2(r.left() + r.width() * f - 9., r.top() + y);
     heading(ui, r.min + vec2(9., 14.), "Move", 14., MUTED);
@@ -172,10 +163,10 @@ fn draw(ui: &Ui, r: Rect, c: &Chart, hand: Option<usize>) {
             Action::RaiseTo(t) => format!("Raise to {}", bb(t)),
         };
         let net = signed(v.values[i].ticks);
-        let (gap, se) = if i == passive {
+        let (gap, se) = if i == reference {
             ("Base".into(), "—".into())
         } else {
-            let pair = v.difference(i, passive).unwrap();
+            let pair = v.difference(i, reference).unwrap();
             (
                 signed(pair.ticks),
                 pair.standard_error
@@ -196,7 +187,7 @@ fn draw(ui: &Ui, r: Rect, c: &Chart, hand: Option<usize>) {
             right(ui, col(x, top + (step - 5.) * 0.5), s, 15., TEXT);
         }
         spoken += &format!("{name}, net {net}. ");
-        if i != passive {
+        if i != reference {
             spoken += &format!("Difference from {base} {gap}, standard error {se}. ");
         }
     }
