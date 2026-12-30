@@ -14,6 +14,7 @@ pub(in super::super) struct Drill {
     round: u32,
     set: session::Set,
     paused: Option<Saved>,
+    log: Option<super::timeline::Log>,
     deal: Screen<Practice>,
     result: Screen<Assessment>,
     detail: bool,
@@ -37,6 +38,7 @@ impl Drill {
         Self {
             line: line.to_vec(),
             paused: None,
+            log: None,
             round: 0,
             set: session::Set::default(),
             deal: draw(study, line, 0),
@@ -67,6 +69,13 @@ impl Drill {
             "Reviewing your move…",
             "Comparing both actions on two fresh sets of deals",
         ) {
+            return false;
+        }
+        if let Some(log) = &mut self.log {
+            if log.show(ui, row, left, side) {
+                self.log = None;
+                ui.ctx().request_discard("Resume the question");
+            }
             return false;
         }
         let revisit = self.paused.is_some();
@@ -218,6 +227,17 @@ impl Drill {
                 }
             }
             _ => {
+                if button(
+                    ui,
+                    rect(row.right() - 309., row.top(), 158., row.height()),
+                    "Action history",
+                    None,
+                ) || key(ui, Key::H)
+                {
+                    self.log = Some(super::timeline::Log::new(study.plan().start(), h, board));
+                    ui.ctx().request_discard("Review the public history");
+                    return false;
+                }
                 let tip = if revisit {
                     "Retry for practice. Your first answer stays on record."
                 } else {
