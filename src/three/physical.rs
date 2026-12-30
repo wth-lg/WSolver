@@ -9,6 +9,8 @@ mod layout;
 pub mod lock;
 mod mass;
 mod orders;
+mod outcomes;
+pub use outcomes::{FinalBoard, RunoutReport};
 mod profile;
 pub mod range;
 mod read;

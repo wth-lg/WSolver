@@ -250,7 +250,10 @@ impl Dense {
             return None;
         }
         let end = &self.ends[terminal];
-        if let Some(start) = end.runout {
+        // A report supplies an actual river even if betting ended earlier.
+        if public.showdown().is_none()
+            && let Some(start) = end.runout
+        {
             return Some(self.early[start + public.index() * self.ranks.cards.triples + deal]);
         }
         let order = public
