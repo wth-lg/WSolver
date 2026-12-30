@@ -52,15 +52,18 @@ impl Profile {
         if node == 0 || self.decision(node).is_none() {
             return Err("Choose a decision after the first player acts.".into());
         }
-        let (batch_size, proposals) = match self.earlier(node).len() {
+        let (goal, proposals) = match self.earlier(node).len() {
             1 => (12_288, 98_304),
             2 => (20_480, 163_840),
             3 | 4 => (32_768, 262_144),
             _ => (32_768, 1_048_576),
         };
+        let batches = 60;
+        let batch_size =
+            super::train::comparison_batch(self.tree().node(node).unwrap(), batches, goal);
         let training = super::Options {
             start: (self.proposals().end + 1_000_000).max(2_200_000),
-            batches: 60,
+            batches,
             batch_size,
             ..self.options()
         };
