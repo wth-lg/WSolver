@@ -1,6 +1,7 @@
 //! A single decision from the public action explorer. Compare only
 //! against fresh deals after the player has answered.
 mod lesson;
+mod pair;
 mod session;
 use super::super::super::methods::name;
 use super::{Action, Arc, FULL, Practice, SHORT, Screen, Study, bb, key, review, table, verb};
@@ -12,6 +13,8 @@ use wsolver::table::sampled::six::flop::{Assessment, PriceSource};
 pub(in super::super) struct Drill {
     line: Vec<(usize, Action)>,
     round: u32,
+    example: [u8; 2],
+    choosing: Option<pair::Picker>,
     set: session::Set,
     paused: Option<Saved>,
     log: Option<super::timeline::Log>,
@@ -34,17 +37,31 @@ impl Drop for Drill {
 }
 
 impl Drill {
-    pub(in super::super) fn new(study: &Arc<Study>, line: &[(usize, Action)]) -> Self {
+    pub(in super::super) fn new(
+        study: &Arc<Study>,
+        line: &[(usize, Action)],
+        example: [u8; 2],
+    ) -> Self {
         Self {
             line: line.to_vec(),
             paused: None,
             log: None,
             round: 0,
+            example,
+            choosing: None,
             set: session::Set::default(),
-            deal: draw(study, line, 0),
+            deal: draw(study, line, 0, None),
             detail: false,
             result: Screen::First,
         }
+    }
+
+    fn pause(&mut self, question: Screen<Practice>) {
+        self.paused = Some(Saved {
+            deal: std::mem::replace(&mut self.deal, question),
+            result: std::mem::take(&mut self.result),
+            detail: std::mem::take(&mut self.detail),
+        });
     }
 
     pub(in super::super) fn show(
@@ -78,7 +95,23 @@ impl Drill {
             }
             return false;
         }
+        if let Some(pick) = &mut self.choosing {
+            let known = study.plan().start().community();
+            let public = [&board[..], &known[3..]].concat();
+            match pick.show(ui, row, left.union(side), &public, self.example) {
+                pair::Edit::Wait => return false,
+                pair::Edit::Back => {}
+                pair::Edit::Use(id) => {
+                    let question = draw(study, &self.line, self.round, Some(id));
+                    self.pause(question);
+                }
+            }
+            self.choosing = None;
+            ui.ctx().request_discard("Return from deck");
+            return false;
+        }
         let revisit = self.paused.is_some();
+        let fixed = revisit && self.set.selected().is_none();
         if !revisit {
             if let (Screen::Ready(h), Screen::Ready(m)) = (&self.deal, &self.result) {
                 self.set.record(self.round, h.cards(h.hero()).unwrap(), **m);
@@ -92,17 +125,15 @@ impl Drill {
                         Some(BLUE),
                     ) || key(ui, Key::R))
                 {
-                    self.paused = Some(Saved {
-                        deal: std::mem::replace(&mut self.deal, draw(study, &self.line, round)),
-                        result: std::mem::take(&mut self.result),
-                        detail: std::mem::take(&mut self.detail),
-                    });
+                    self.pause(draw(study, &self.line, round, None));
                     ui.ctx().request_discard("Try the selected deal again");
                 }
                 return false;
             }
         }
-        let title = if revisit {
+        let title = if fixed {
+            "Your hand   ·   Outside set".to_owned()
+        } else if revisit {
             format!("Retry hand {}", self.set.selected().unwrap().0 + 1)
         } else {
             self.set.caption()
@@ -114,7 +145,9 @@ impl Drill {
             "practice line",
             || title.clone(),
         );
-        let back = if revisit {
+        let back = if fixed {
+            "Back to drill"
+        } else if revisit {
             "Back to results"
         } else {
             "Back to line"
@@ -142,7 +175,7 @@ impl Drill {
             ) || key(ui, Key::N)
             {
                 self.round = self.round.wrapping_add(1);
-                self.deal = draw(study, &self.line, self.round);
+                self.deal = draw(study, &self.line, self.round, None);
                 ui.ctx().request_discard("Draw another deal");
             }
             return false;
@@ -170,7 +203,7 @@ impl Drill {
                         self.round = self.round.wrapping_add(1);
                         self.round
                     };
-                    self.deal = draw(study, &self.line, round);
+                    self.deal = draw(study, &self.line, round, None);
                     self.result = Screen::First;
                     self.detail = false;
                     ui.ctx().request_discard("Next question");
@@ -238,7 +271,21 @@ impl Drill {
                     ui.ctx().request_discard("Review the public history");
                     return false;
                 }
-                let tip = if revisit {
+                if !revisit
+                    && (button(
+                        ui,
+                        rect(row.right() - 466., row.top(), 149., row.height()),
+                        "Choose pair",
+                        Some(BLUE),
+                    ) || key(ui, Key::C))
+                {
+                    self.choosing = Some(pair::Picker::default());
+                    ui.ctx().request_discard("Choose private cards");
+                    return false;
+                }
+                let tip = if fixed {
+                    "Practice only. This choice stays out of your set."
+                } else if revisit {
                     "Retry for practice. Your first answer stays on record."
                 } else {
                     self.set.tip()
@@ -260,11 +307,16 @@ impl Drill {
     }
 }
 
-fn draw(study: &Arc<Study>, line: &[(usize, Action)], round: u32) -> Screen<Practice> {
+fn draw(
+    study: &Arc<Study>,
+    line: &[(usize, Action)],
+    round: u32,
+    known: Option<u16>,
+) -> Screen<Practice> {
     let fit = Arc::clone(study);
     let line = line.to_vec();
     Screen::launch(move |stop| {
-        fit.practice_at(&line, round, None, stop)?
+        fit.practice_at(&line, round, known, stop)?
             .ok_or("Deal stopped.".into())
     })
 }
