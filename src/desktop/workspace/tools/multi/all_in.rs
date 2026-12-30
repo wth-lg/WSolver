@@ -38,8 +38,16 @@ fn escape(ui: &Ui) -> bool {
         && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
 }
 
-pub(super) fn show(ui: &Ui, body: Rect, gap: f32, pair: &mut Pair) -> Option<Exit> {
+pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, pair: &mut Pair) -> Option<Exit> {
     pair.poll(ui);
+    if let Some((i, view)) = &mut pair.calls {
+        if view.show(ui, body) {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("after calls", *i))));
+            pair.calls = None;
+            ui.ctx().request_discard("Return to the same lesson");
+        }
+        return None;
+    }
     let back = rect(body.right() - 145., body.top() + 18., 145., 36.);
     let cards = parse_board("3h Qc 9d Tc").unwrap();
     if pair.picker.is_none()
@@ -162,8 +170,30 @@ pub(super) fn show(ui: &Ui, body: Rect, gap: f32, pair: &mut Pair) -> Option<Exi
             let mut setup = r.with_min_y(r.bottom() - 42.);
             let ready = pair.reports[i].is_some();
             if ready {
-                let view = setup.with_min_x(setup.center().x + 5.);
-                setup.max.x = setup.center().x - 5.;
+                let w = (setup.width() - 16.) / 3.;
+                let view = setup.with_min_x(setup.right() - w);
+                let called = rect(setup.left() + w + 8., setup.top(), w, setup.height());
+                setup.max.x = setup.left() + w;
+                let pick = keyed_button(ui, called, "If both call", None, ("after calls", i));
+                let label = if i == 0 {
+                    "If both call on the flop"
+                } else {
+                    "If both call on the turn"
+                };
+                pick.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+                let note = "See what happens with this hand after you shove and both opponents call. The shove price above includes every reply.";
+                ui.ctx()
+                    .accesskit_node_builder(pick.id, |n| n.set_description(note));
+                if pick.clicked()
+                    && let Some(r) = &pair.reports[i]
+                    && let Some(report) =
+                        walk::Calls::open(ui, &r.solution, r.study.memory_mib, hero)
+                {
+                    pair.calls = Some((i, report));
+                    ui.ctx().request_discard("Price both calls for this hand");
+                    return None;
+                }
+                pick.on_hover_text(note);
                 if button(
                     ui,
                     view,

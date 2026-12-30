@@ -39,6 +39,21 @@ pub(super) struct Report {
 }
 
 impl Report {
+    pub(super) fn observed(
+        ui: &Ui,
+        result: &Arc<Solution>,
+        step: &Step,
+        budget: usize,
+        hand: [Card; 2],
+    ) -> Self {
+        let [a, b] = hand;
+        let range = format!("{}{}", card_name(a), card_name(b));
+        let selection = filter::Selection {
+            draft: filter::Draft { seat: 0, range },
+            hands: Arc::from([hand]),
+        };
+        Self::start(ui, result, step, budget, Some(selection))
+    }
     pub fn new(ui: &Ui, result: &Arc<Solution>, step: &Step, budget: usize) -> Self {
         Self::start(ui, result, step, budget, None)
     }
@@ -68,7 +83,7 @@ impl Report {
             Ok(job) => report.job = Some(job),
             Err(e) => report.error = Some(e),
         }
-        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to result")));
+
         report
     }
 
@@ -79,6 +94,7 @@ impl Report {
         result: &Arc<Solution>,
         history: &[Step],
         budget: usize,
+        back_label: &'static str,
     ) -> bool {
         let step = history.last().unwrap();
         let game = result.profile.game();
@@ -110,6 +126,7 @@ impl Report {
         }
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(back_label)));
             match done.and_then(|r|{let view=r.next_cards(None)?;Ok((r,view))}){
                 Ok((_,view)) if view.net.is_none()=>self.error=Some(if view.rows.is_empty(){"No compatible deal includes these hands."}else{"These hands never take this betting line. There are no conditional odds or prices."}.into()),
                 Ok((data,view))=>{self.data=Some(data);self.view=Some(view);},
@@ -153,7 +170,7 @@ impl Report {
         };
         heading(ui, pos2(x, y + 19.), title, 25., TEXT);
         let back = rect(r.right() - 148., y + 3., 148., 39.);
-        if button(ui, back, "Back to result", None) {
+        if button(ui, back, back_label, None) {
             return true;
         }
         if let Some(job) = &self.job {
