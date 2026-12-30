@@ -41,6 +41,36 @@ shift on this sample. We even let those choices depend on the hidden
 cards, which can make the bound wide. Earlier action weights stay fixed.
 This check and the sampling error answer different questions.
 
+## Why does one hand qualify and another miss?
+
+Choose **Compare runs** on the big blind chart after the button opens
+and the small blind folds. The second strategy learns on different deals.
+**First strategy** and **Second strategy** change the colors on the grid.
+**Drill pool** marks the 29 hands that pass both checks.
+
+With **AKo**, choose **Compare moves**. Each column starts with the net
+from raising to 9 bb minus the net from calling 1.5 bb. A positive number
+favors raising. We subtract the possible cost of missing later play and
+three paired standard errors. The two runs use the same rule.
+
+| Hand | Run | Raise minus call (bb) | Missing play | Three errors | Adjusted lead (bb) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AKo | 1 | +2.492 | 0.020 | 0.759 | +1.712 |
+| AKo | 2 | +2.879 | <0.001 | 0.888 | +1.991 |
+| KQo | 1 | +0.516 | 0.004 | 0.749 | −0.237 |
+| KQo | 2 | −0.036 | 0.007 | 0.808 | −0.851 |
+
+The calculation uses the unrounded numbers. Press **Right** and **Down**
+from AKo to see KQo. The second strategy raises about **99.6%** of the
+time. On its fresh pricing deals, calling led by **0.036 bb**. Neither
+run clears the margin. **Study only** leaves you free to inspect a close
+decision without grading it.
+
+**Swap moves** reverses the net difference. We still subtract the
+allowance for missing play and the sampling error. You can compare
+any two moves. The [eligibility checks](#practice-six-hands) consider
+every alternative.
+
 ## Follow the next player
 
 Select the **Raise to 9 bb** row. It's the button's turn again.
@@ -135,7 +165,7 @@ move with their shared preference. Choose **Review chart** to inspect the
 whole range, then **Resume drill**. Finish the round to review any hand,
 **Retry misses** or choose **New 6 hands**.
 
-Each new round visits every active seat twice. We vary hands, actions
+Each new mixed round visits every active seat twice. We vary hands, actions
 and lines on purpose. A score of 5 out of 6 means five matches on selected
 questions. It doesn't predict your win rate. The round stays in memory
 until you quit.
@@ -154,6 +184,61 @@ In this build 390 of 2,366 hand and decision pairs passed. In four more
 runs on separate training and pricing deals, all 1,560 comparisons
 kept the same top move by estimated net. The extra runs check the
 ranking only. The app performs two training runs for practice.
+
+## Practice one decision
+
+1. Choose **All 14 spots → Practice map**. For the original big blind
+   decision choose **06**. From **Compare runs** you can also choose
+   **Try this spot**.
+2. Pick a move. **Compare answer** shows what each run estimated for
+   your move and the preferred one. When you match, it compares the
+   preferred move with the next highest net in the first run.
+3. Explore another square, **Reset to answer**, then **Back to hand**.
+   Leaving the round keeps its place. Each spot has its own score and
+   retries, separate from **Try 6 hands**. Return through the map or
+   **Compare runs → Resume spot**.
+
+The map counts starting hands out of 169 at each decision, with suits
+grouped. It shows progress instead of counts once you start. These are
+the initial counts in screen order.
+
+| Spot | Actor | Hands | Spot | Actor | Hands |
+| --- | --- | ---: | --- | --- | ---: |
+| 01 | Button | 104 | 08 | Big blind | 0 |
+| 02 | Small blind | 64 | 09 | Button | 0 |
+| 03 | Big blind | 33 | 10 | Small blind | 0 |
+| 04 | Small blind | 30 | 11 | Small blind | 0 |
+| 05 | Small blind | 60 | 12 | Big blind | 47 |
+| 06 | Big blind | 29 | 13 | Button | 11 |
+| 07 | Button | 12 | 14 | Button | 0 |
+
+**Study only** opens the chart. No hand at that decision passed all
+the checks. Two other spots have only one qualifying move. The results
+explain this after you finish. A six out of six there tells you very
+little about what to do across the full range.
+
+A new set uses fresh starting hands first. A spot with 11 qualifying
+hands has only five new choices after the first six, so one repeats.
+Retrying misses keeps the original set for this check.
+
+### Export the two runs
+
+From the repository root, run the [Rust example](../examples/late_reasons.rs).
+
+```sh
+cargo run --release --locked --example late_reasons -- 4 > decisions.csv
+```
+
+For **06**, filter on `node=5` and `hand=AKo`. The CSV uses internal
+tree indices. Each row prices one action. `check` explains one run.
+`exercise` gives the shared move if the hand qualified in both.
+For KQo in the first run, `check=mix` ends the test before the margin
+step, so `margin_bb` is blank. **Compare moves** still shows the
+adjusted difference for your chosen pair.
+
+Count each distinct node and hand once. The 10,816 action rows cover
+2,366 pairs of hands and decisions. The [sampling study](late-cfr.md#does-more-even-coverage-help)
+explains why the trainer still uses ordinary random deals.
 
 ## Check the strategy
 

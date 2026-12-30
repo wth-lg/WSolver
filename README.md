@@ -324,7 +324,11 @@ On A♥ 7♦ 2♣, compare checking with betting 2.75 bb. Even though the
 model bets 86.4% of the time, the two moves differ by just 0.0022 bb.
 Try **Change cards** to see how your hand changes the prices.
 
-Choose **Back to chart → Try 6 hands** to practice from all three seats.
+Return to the chart. Choose **Try 6 hands** to visit all three seats,
+or **All 14 spots → [Practice map](docs/button-and-blinds.md#practice-one-decision)**
+to focus on one decision. **Compare answer** shows how a different
+move would have changed your estimated net in each training run.
+
 **Check strategy** measures how much each seat gained by changing strategy
 against the other two on fresh deals.
 
