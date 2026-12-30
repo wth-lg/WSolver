@@ -1,6 +1,8 @@
 //! Heads-up turn and river after a six-handed start. Keep the earlier
 //! profile fixed, including the reach of all four players who folded.
 
+mod inspect;
+pub use inspect::{Decision, Offer, Pair};
 mod train;
 pub use train::{Options, Progress, Solution};
 mod sweep;
