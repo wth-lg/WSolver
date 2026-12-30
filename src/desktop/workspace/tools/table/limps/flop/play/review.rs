@@ -214,7 +214,7 @@ impl Move {
 }
 
 impl Report {
-    pub(super) fn show(&mut self, ui: &Ui, row: Rect, left: Rect, right: Rect) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, left: Rect, right: Rect) -> bool {
         if self.analysis.running(
             ui,
             row,
