@@ -8,7 +8,7 @@ mod stats;
 
 pub use practice::Calls;
 
-use super::{Action, Coverage, Hand, Plan, Report, STREAM_END, Tree, evaluate, plan};
+use super::{Action, Coverage, Plan, Report, STREAM_END, Tree, evaluate, plan};
 use crate::table::{MAX_RAISES, MAX_SEATS, MAX_SIZES, Node, deals::sample::Sample};
 use rayon::prelude::*;
 pub(in crate::table) use stats::Accumulator;
@@ -126,6 +126,64 @@ pub struct Estimate {
     pub standard_error: Option<f64>,
 }
 
+impl Options {
+    pub(super) fn start(self, after: u64) -> Result<u64, String> {
+        if !(1..=20_000_000).contains(&self.proposals)
+            || !(1..=16).contains(&self.threads)
+            || !(1..=256).contains(&self.max_memory_mb)
+        {
+            return Err("Use 1–20000000 proposals, 1–16 workers and 1–256 MiB.".into());
+        }
+        let start = after
+            .checked_add(self.skip)
+            .filter(|&i| i <= STREAM_END - u64::from(self.proposals))
+            .ok_or("Not enough proposals left for this offset and chart.")?;
+        Ok(start)
+    }
+}
+
+// One hidden deal prices all choices. Reduce in stream order so worker
+// scheduling cannot change a close comparison.
+pub(super) fn measure(
+    sampler: &mut super::Sampler,
+    proposals: u32,
+    pool: &rayon::ThreadPool,
+    cancel: &AtomicBool,
+    price: impl Fn(&Sample) -> Option<Outcome> + Sync + Send,
+    mut include: impl FnMut(&Outcome) + Send,
+) -> Result<Option<evaluate::Interval>, String> {
+    let mut outcomes = vec![None; evaluate::BLOCK];
+    let mut underflow = false;
+    let interval = evaluate::draw(sampler, proposals, pool, cancel, |deals| {
+        let out = &mut outcomes[..deals.len()];
+        let done = out.par_iter_mut().zip(deals).all(|(result, deal)| {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            *result = price(deal);
+            true
+        });
+        if !done {
+            return false;
+        }
+        for result in out {
+            let Some(result) = result else {
+                underflow = true;
+                return false;
+            };
+            include(result);
+        }
+        true
+    })?;
+    if underflow {
+        return Err(
+            "Line probability too small to estimate reliably. Choose an earlier decision.".into(),
+        );
+    }
+
+    Ok(interval)
+}
+
 impl Report {
     /// Measure one decision on the original tree. Use `tree.replay(line)?.index()`
     /// to select the node. The same seed and offset replay the same proposals.
@@ -147,18 +205,7 @@ impl Report {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        if !(1..=20_000_000).contains(&o.proposals)
-            || !(1..=16).contains(&o.threads)
-            || !(1..=256).contains(&o.max_memory_mb)
-        {
-            return Err("Use 1–20000000 proposals, 1–16 workers and 1–256 MiB.".into());
-        }
-        let start = self
-            .proposals
-            .end
-            .checked_add(o.skip)
-            .filter(|&i| i <= STREAM_END - u64::from(o.proposals))
-            .ok_or("Not enough proposals left for this offset and chart.")?;
+        let start = o.start(self.proposals.end)?;
         if self.accepted == 0 || self.iterations == 0 || self.ranges.len() != tree.seats {
             return Err("A chart requires observed training deals and the original seats.".into());
         }
@@ -170,42 +217,33 @@ impl Report {
         let plan = Plan::new(tree, sampler.ranges(), plan::Task::Chart(o, node))?;
         self.validate_profile(tree, sampler.ranges())?;
         let d = self.decision(node).expect("validated decision");
-        let walk = Walk::new(&plan, self, node);
+        let walk = Walk::new(&plan, target);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(o.threads)
             .stack_size(plan::STACK)
             .build()
             .map_err(|e| e.to_string())?;
-        let mut outcomes = vec![None; evaluate::BLOCK];
         let mut stats = stats::Rows::new(d);
-        let mut underflow = false;
-        let interval = evaluate::draw(&mut sampler, o.proposals, &pool, cancel, |deals| {
-            let out = &mut outcomes[..deals.len()];
-            let done = out.par_iter_mut().zip(deals).all(|(result, deal)| {
-                if cancel.load(Ordering::Relaxed) {
-                    return false;
-                }
-                *result = walk.price(target, d.actor, deal);
-                true
-            });
-            if !done {
-                return false;
-            }
-            for result in out {
-                let Some(result) = result else {
-                    underflow = true;
-                    return false;
-                };
-                stats.add(d, result);
-            }
-            true
-        })?;
-        if underflow {
-            return Err(
-                "Line probability too small to estimate reliably. Choose an earlier decision."
-                    .into(),
-            );
-        }
+        let interval = measure(
+            &mut sampler,
+            o.proposals,
+            &pool,
+            cancel,
+            |deal| {
+                walk.price(
+                    plan.local[d.actor][deal.combos()[d.actor] as usize],
+                    |i| {
+                        let d = &self.decisions[i];
+                        let h = &d.hands[plan.local[d.actor][deal.combos()[d.actor] as usize]];
+                        (h.strategy.as_slice(), h.policy_trained)
+                    },
+                    |node| {
+                        node.settle(deal.ranks()).expect("matching seat counts").net[d.actor] as f64
+                    },
+                )
+            },
+            |result| stats.add(d, result),
+        )?;
         let Some(interval) = interval else {
             return Ok(None);
         };
@@ -223,15 +261,15 @@ pub(in crate::table) struct Outcome {
     pub ticks: [f64; ACTIONS],
 }
 
-struct Walk<'a> {
-    plan: &'a Plan<'a>,
-    profile: &'a Report,
+pub(super) struct Walk<'a> {
+    target: Node<'a>,
     branch: Vec<usize>,
     prefix: Vec<(usize, usize)>,
 }
 
 impl<'a> Walk<'a> {
-    fn new(plan: &'a Plan<'a>, profile: &'a Report, mut node: usize) -> Self {
+    pub(super) fn new(plan: &Plan, target: Node<'a>) -> Self {
+        let mut node = target.index();
         let mut branch = vec![0; plan.tree.node_count()];
         let mut prefix = Vec::with_capacity(DEPTH);
         // Children are contiguous and follow their parent in the public tree.
@@ -244,28 +282,27 @@ impl<'a> Walk<'a> {
         }
         prefix.reverse();
         Self {
-            plan,
-            profile,
+            target,
             branch,
             prefix,
         }
     }
 
-    fn hand(&self, i: usize, deal: &Sample) -> &Hand {
-        let d = &self.profile.decisions[i];
-        &d.hands[self.plan.local[d.actor][deal.combos()[d.actor] as usize]]
-    }
-
-    fn price(&self, target: Node<'_>, actor: usize, deal: &Sample) -> Option<Outcome> {
+    pub(super) fn price<'p>(
+        &self,
+        hand: usize,
+        policy: impl Fn(usize) -> (&'p [f64], bool),
+        payoff: impl Fn(Node<'a>) -> f64,
+    ) -> Option<Outcome> {
         let mut out = Outcome {
-            hand: self.plan.local[actor][deal.combos()[actor] as usize],
+            hand,
             weight: 1.,
             ..Default::default()
         };
         for &(i, a) in &self.prefix {
-            let h = self.hand(i, deal);
-            out.prefix |= !h.policy_trained;
-            let p = h.strategy[a];
+            let (mix, trained) = policy(i);
+            out.prefix |= !trained;
+            let p = mix[a];
             if p == 0. {
                 out.weight = 0.;
                 return Some(out);
@@ -275,23 +312,29 @@ impl<'a> Walk<'a> {
         if !(out.weight * out.weight).is_normal() {
             return None;
         }
-        for (slot, (_, child)) in target.choices().enumerate() {
-            out.ticks[slot] = self.value(child, actor, deal, &mut out.suffix);
+        for (slot, (_, child)) in self.target.choices().enumerate() {
+            out.ticks[slot] = self.value(child, &policy, &payoff, &mut out.suffix);
         }
         Some(out)
     }
 
     // Depth is bounded by the table rules. Visit only the selected subtree.
-    fn value(&self, node: Node<'_>, actor: usize, deal: &Sample, fallback: &mut bool) -> f64 {
+    fn value<'p>(
+        &self,
+        node: Node<'a>,
+        policy: &impl Fn(usize) -> (&'p [f64], bool),
+        payoff: &impl Fn(Node<'a>) -> f64,
+        fallback: &mut bool,
+    ) -> f64 {
         if node.actor().is_none() {
-            return node.settle(deal.ranks()).expect("matching seat counts").net[actor] as f64;
+            return payoff(node);
         }
-        let hand = self.hand(self.branch[node.index()], deal);
-        *fallback |= !hand.policy_trained;
+        let (mix, trained) = policy(self.branch[node.index()]);
+        *fallback |= !trained;
         node.choices()
-            .zip(&hand.strategy)
+            .zip(mix)
             .filter(|(_, p)| **p > 0.)
-            .map(|((_, child), p)| p * self.value(child, actor, deal, fallback))
+            .map(|((_, child), p)| p * self.value(child, policy, payoff, fallback))
             .sum()
     }
 }
