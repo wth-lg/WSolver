@@ -13,6 +13,16 @@ fn best(actions: &[ActionValue]) -> &ActionValue {
         .expect("priced decision")
 }
 
+fn progress(result: &analysis::Convergence) -> String {
+    let pct = result.exploitability_pct;
+    let gap = if pct > 0. && pct < 0.0001 {
+        "<0.0001%".into()
+    } else {
+        format!("{pct:.4}%")
+    };
+    format!("Gap {gap}   ·   {} iterations", result.iterations)
+}
+
 pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool {
     let analysis::Grade::Graded {
         actions,
@@ -20,6 +30,9 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
         ..
     } = &grade.grade
     else {
+        return true;
+    };
+    let Some(graded) = grade.convergence.as_ref() else {
         return true;
     };
     let p = r.min;
@@ -46,26 +59,26 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
     let price = q.prefix.to_call();
     let name = |a: &ActionValue| retry::action(a.kind, a.to_bb, price);
     let recorded = &actions[*observed_index];
-    let picked = &q.actions[q.picked.expect("answered practice")];
+    let picked = &q.practice.actions[q.picked.expect("answered practice")];
     let cap = grade.spot["raise_cap"].as_u64().expect("grade model");
-    let mut rows: Vec<_> = q.actions.iter().collect();
+    let mut rows: Vec<_> = q.practice.actions.iter().collect();
     for a in actions {
         if !rows.iter().any(|b| same(a, b)) {
             rows.push(a);
         }
     }
     let columns = [
-        ("Practice", q.actions.as_slice(), 2, MINT),
+        ("Practice", q.practice.actions.as_slice(), 2, MINT),
         ("Grade", actions.as_slice(), cap, BLUE),
     ];
     let x = |column: usize| p.x + 214. + 298. * column as f32;
     let left = rect(p.x, p.y + 87., 202., 98.);
-    label(ui, at(0., 103.), "Highest EV", 15., MUTED);
-    let same_best = same(best(actions), best(&q.actions));
+    label(ui, at(0., 103.), "Highest estimated EV", 15., MUTED);
+    let same_best = same(best(actions), best(&q.practice.actions));
     let verdict = if same_best {
-        "Same best move"
+        "Same top move"
     } else {
-        "Different best moves"
+        "Different top moves"
     };
     heading(
         ui,
@@ -76,7 +89,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
     );
     label(ui, at(0., 162.), "EV in big blinds", 14., MUTED);
     readout(ui, left, "verdict", || {
-        format!("Highest EV. {verdict}. EV in big blinds.")
+        format!("Highest estimated EV. {verdict}. EV in big blinds.")
     });
     for (i, (title, menu, raises, color)) in columns.iter().copied().enumerate() {
         let tile = rect(x(i), p.y + 84., 286., 98.);
@@ -94,23 +107,28 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
         let rule = format!("{title}   ·   {limit} allowed");
         let top = best(menu);
         let action = name(top);
-        heading(ui, origin + vec2(0., 23.), &rule, 15., color);
+        heading(ui, origin + vec2(0., 19.), &rule, 15., color);
         fit(
             ui,
-            rect(origin.x, origin.y + 41., 166., 36.),
+            rect(origin.x, origin.y + 31., 166., 34.),
             &action,
             18.,
             TEXT,
         );
         right(
             ui,
-            tile.right_center() + vec2(-15., 11.),
+            tile.right_center() + vec2(-15., 0.),
             format!("{:.4}", top.ev_bb + 0.),
             16.,
             color,
         );
+        let detail = progress([&q.practice.convergence, graded][i]);
+        label(ui, origin + vec2(0., 79.), &detail, 14., TEXT);
         readout(ui, tile, ("top", i), || {
-            format!("{rule}. Highest EV. {action} at {:.4} bb.", top.ev_bb + 0.)
+            format!(
+                "{rule}. Highest EV. {action} at {:.4} bb. {detail}.",
+                top.ev_bb + 0.
+            )
         });
         label(
             ui,
@@ -218,7 +236,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
             "The grade includes recorded sizes. Practice builds its menu using only wagers before your choice."
         }
     };
-    let detail = "Frequency counts how often the model plays a move. EV estimates for one hand can still be imprecise.";
+    let detail = "Gap measures the whole strategy. Even with a small gap, close moves can swap places for one hand.";
     let end = rect(p.x, p.y + 443., r.width(), 95.);
     heading(ui, at(0., 457.), "What changes?", 16., TEXT);
     label(ui, at(0., 485.), why, 14., MUTED);

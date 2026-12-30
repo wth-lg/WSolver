@@ -30,7 +30,7 @@ enum Screen {
 struct Question {
     index: usize,
     prefix: Prefix,
-    actions: Vec<ActionValue>,
+    practice: analysis::PracticeReport,
     picked: Option<usize>,
     revealed: bool,
     comparing: bool,
@@ -53,10 +53,11 @@ impl Rehearsal {
             self.screen = Some(Screen::Solving);
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let result = analysis::rehearse(&prefix, ranges).map(|actions| Question {
+                let assumptions = analysis::Assumptions::starter(ranges);
+                let result = analysis::rehearse(&prefix, &assumptions).map(|practice| Question {
                     index,
                     prefix,
-                    actions,
+                    practice,
                     picked: None,
                     revealed: false,
                     comparing: false,
@@ -189,7 +190,7 @@ impl Question {
         let footer = p + vec2(0., 478.);
         ui.painter()
             .hline(r.x_range(), footer.y, Stroke::new(1., LINE));
-        let actions = &self.actions;
+        let actions = &self.practice.actions;
         let name = |i: usize| retry::action(actions[i].kind, actions[i].to_bb, d.to_call());
         let Some(choice) = self.picked else {
             self.picked = retry::choices(

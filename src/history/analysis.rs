@@ -43,6 +43,16 @@ pub struct Limits {
 }
 
 impl Assumptions {
+    pub fn starter([oop_range, ip_range]: [String; 2]) -> Self {
+        Self {
+            oop_range,
+            ip_range,
+            target_exploitability: None,
+            max_iterations: None,
+            threads: None,
+        }
+    }
+
     pub fn limits(&self) -> Limits {
         Limits {
             target_exploitability: self.target_exploitability.unwrap_or(0.1),
@@ -68,6 +78,16 @@ pub struct Convergence {
     pub stopped: Stop,
     pub iterations: u32,
     pub exploitability_pct: f64,
+}
+
+impl From<&Solution> for Convergence {
+    fn from(solution: &Solution) -> Self {
+        Self {
+            stopped: solution.stopped,
+            iterations: solution.iterations,
+            exploitability_pct: solution.exploitability_pct,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -262,11 +282,7 @@ pub(super) fn grade_model(d: &Decision, assumptions: &Assumptions) -> Result<Val
 }
 
 pub(super) fn assess(d: &Decision, solution: &Solution, target: f64) -> (Convergence, Grade) {
-    let convergence = Convergence {
-        stopped: solution.stopped,
-        iterations: solution.iterations,
-        exploitability_pct: solution.exploitability_pct,
-    };
+    let convergence = Convergence::from(solution);
     let grade = compare(d, solution, target).unwrap_or_else(|reason| Grade::NoGrade {
         reason: reason.into(),
     });
@@ -358,24 +374,21 @@ fn action_values(
     Ok((hero.reach, actions))
 }
 
+pub struct PracticeReport {
+    pub actions: Vec<ActionValue>,
+    pub convergence: Convergence,
+}
+
 /// Train a new Native profile from the street start. Only prior wagers can
 /// add exact sizes to the half-pot defaults. No answer enters this function.
-pub fn rehearse(d: &Prefix, ranges: [String; 2]) -> Result<Vec<ActionValue>, String> {
+pub fn rehearse(d: &Prefix, assumptions: &Assumptions) -> Result<PracticeReport, String> {
     if !d.check_prices() {
         return Err("A price before this decision loses precision in the model.".into());
     }
     if d.line.iter().any(|a| a.to_bb > d.stack_start_bb) {
         return Err("An earlier wager exceeds the effective stack.".into());
     }
-    let [oop_range, ip_range] = ranges;
-    let assumptions = Assumptions {
-        oop_range,
-        ip_range,
-        target_exploitability: None,
-        threads: None,
-        max_iterations: None,
-    };
-    let spot = model(d, &assumptions, menu(d.line.iter()), 2)?;
+    let spot = model(d, assumptions, menu(d.line.iter()), 2)?;
     let solution = wsolver::solve(serde_json::from_value(spot).map_err(|e| e.to_string())?)?;
     if solution.stopped != Stop::Target
         || solution.exploitability_pct > assumptions.limits().target_exploitability
@@ -386,5 +399,8 @@ pub fn rehearse(d: &Prefix, ranges: [String; 2]) -> Result<Vec<ActionValue>, Str
         .decision_node(&solution.nodes)
         .ok_or("The model could not reproduce the exact prior action sizes and seats.")?;
     let (_, actions) = action_values(node, &d.hero_cards)?;
-    Ok(actions)
+    Ok(PracticeReport {
+        actions,
+        convergence: Convergence::from(&solution),
+    })
 }
