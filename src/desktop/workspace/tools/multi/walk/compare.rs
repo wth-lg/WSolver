@@ -35,6 +35,14 @@ pub(super) enum Pick {
 }
 
 impl List {
+    pub(super) fn suits() -> Self {
+        Self {
+            group: Group::Suit,
+            order: Order::Chance,
+            ..Self::default()
+        }
+    }
+
     fn name(&self, key: u8) -> String {
         match self.group {
             Group::Card => card_names(&[key]),

@@ -1,7 +1,12 @@
 use super::*;
-use wsolver::table::Action;
+use wsolver::{table::Action, three::physical::StreetReport};
+
+pub(super) const CHECKS: [(usize, Action); 3] =
+    [(0, Action::Check), (1, Action::Check), (2, Action::Check)];
+pub(super) const BET: Action = Action::RaiseTo(900);
 
 pub(super) struct Lesson {
+    walk: Option<Box<walk::Walk>>,
     study: Study,
     board: Vec<u8>,
     guess: Option<usize>,
@@ -15,6 +20,7 @@ impl Default for Lesson {
         let study = example(1);
         let board = parse_board(&study.board).unwrap();
         Self {
+            walk: None,
             study,
             board,
             guess: None,
@@ -28,7 +34,9 @@ impl Default for Lesson {
 const CHOICES: [&str; 3] = ["More clubs", "About the same", "Fewer clubs"];
 
 struct Answer {
+    after: Arc<StreetReport>,
     solution: Arc<Solution>,
+    prior: f64,
     checks: f64,
     bet: f64,
     on_clubs: f64,
@@ -41,10 +49,8 @@ fn run(ui: &Ui, study: Study) -> Result<Job<Answer>, String> {
         let plan = study.prepare_auto(cancel)?;
         let result = plan.layout.solve_auto(plan.options, cancel, progress)?;
         let game = result.profile.game();
-        let first =
-            game.tree()
-                .replay(&[(0, Action::Check), (1, Action::Check), (2, Action::Check)])?;
-        let faced = first.play(0, Action::RaiseTo(900))?;
+        let first = game.tree().replay(&CHECKS)?;
+        let faced = first.play(0, BET)?;
         let k = first
             .choices()
             .position(|(_, n)| n.index() == faced.index())
@@ -73,6 +79,8 @@ fn run(ui: &Ui, study: Study) -> Result<Job<Answer>, String> {
         let reach = after.reach.ok_or(missing)?;
         Ok(Answer {
             solution: Arc::new(result),
+            after: Arc::new(after),
+            prior: group.prior_probability,
             checks,
             bet,
             on_clubs,
@@ -147,6 +155,14 @@ fn note(ui: &Ui, row: Rect, key: &str, text: &str, col: Color32) {
 
 impl Lesson {
     pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) -> bool {
+        if let Some(view) = &mut self.walk {
+            if let Some(walk::Finish::Summary) = view.show(ui, body, gap, walk::Origin::River) {
+                self.walk = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Explore suits")));
+                ui.ctx().request_discard("Return to the river answer");
+            }
+            return false;
+        }
         let left = body.with_max_x(body.left() + (body.width() * 0.375).clamp(340., 428.));
         let right = body.with_min_x(left.right() + gap);
         panel(ui, left);
@@ -166,6 +182,22 @@ impl Lesson {
         }
         if let (Some(answer), Some(guess)) = (&self.answer, self.guess) {
             answer.explain(ui, r, guess);
+            if button(
+                ui,
+                rect(r.right() - 177., r.bottom() - 42., 177., 42.),
+                "Explore suits",
+                Some(MINT),
+            ) {
+                self.walk = Some(Box::new(walk::Walk::river_lesson(
+                    ui,
+                    &answer.solution,
+                    self.study.memory_mib,
+                    answer.after.clone(),
+                )));
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to grid")));
+                ui.ctx().request_discard("Compare suits after the bet");
+                return false;
+            }
             if button(
                 ui,
                 rect(r.left(), r.bottom() - 42., 153., 42.),
@@ -296,7 +328,8 @@ impl Answer {
             row(48., 44.),
             "change",
             &format!(
-                "Your estimate for a club moves by {diff:+.3} percentage points. The card was already dealt."
+                "Clubs start at {:.3}% before any bets. The 9 bb bet changes your estimate by {diff:+.3} percentage points from the checks alone.",
+                self.prior * 100.
             ),
             TEXT,
         );

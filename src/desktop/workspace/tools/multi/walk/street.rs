@@ -26,7 +26,7 @@ pub(super) struct Report {
     edit: Option<filter::Draft>,
     job: Option<Job<StreetReport>>,
     error: Option<String>,
-    data: Option<StreetReport>,
+    data: Option<Arc<StreetReport>>,
     moves: Vec<String>,
     ranking: Option<(compare::List, Option<CardBreakdown>)>,
     explanation: Option<odds::Page>,
@@ -44,6 +44,19 @@ impl Report {
         budget: usize,
         selected: Option<Card>,
     ) -> Self {
+        let mut report = Self::base(result, step, selected);
+        report.refresh(ui, result, budget);
+        report
+    }
+
+    pub(super) fn suits(result: &Arc<Solution>, step: &Step, data: Arc<StreetReport>) -> Self {
+        let mut report = Self::base(result, step, None);
+        report.data = Some(data);
+        report.ranking = Some((compare::List::suits(), None));
+        report
+    }
+
+    fn base(result: &Arc<Solution>, step: &Step, selected: Option<Card>) -> Self {
         let (id, mut board) = (step.id, step.board.clone());
         let node = result.profile.game().tree().node(id).unwrap();
         let dealt = if node.board_len() == board.len() {
@@ -61,7 +74,7 @@ impl Report {
             .map(|(a, c)| decision::name(a, node, c))
             .collect::<Vec<_>>();
         let action = usize::from(moves.len() > 1);
-        let mut report = Self {
+        Self {
             before,
             dealt,
             filter: None,
@@ -76,9 +89,7 @@ impl Report {
             seat: node.actor().unwrap(),
             action,
             selected: dealt.or(selected),
-        };
-        report.refresh(ui, result, budget);
-        report
+        }
     }
 
     fn refresh(&mut self, ui: &Ui, result: &Arc<Solution>, budget: usize) {
@@ -198,7 +209,7 @@ impl Report {
                             .or_else(|| data.rows.first())
                             .map(|v| v.card);
                     }
-                    self.data = Some(data)
+                    self.data = Some(Arc::new(data))
                 }
                 Err(e) => self.error = Some(e),
             }
