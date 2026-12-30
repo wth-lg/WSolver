@@ -1,7 +1,9 @@
 //! Compare a selected hand with the other run already used by Practice.
+mod map;
 use super::*;
 use crate::desktop::model::class;
 use late::practice::{Exercise, Skip};
+pub(super) use map::Layer;
 
 impl Study {
     pub(super) fn compare(
@@ -86,29 +88,17 @@ impl Study {
         panel(ui, details);
         let r = map.shrink(16.);
         let mut selected = self.selected;
-        heading(ui, r.min + vec2(0., 11.), "First strategy", 17., TEXT);
-        right(
-            ui,
-            r.right_top() + vec2(0., 11.),
-            "Select a hand",
-            14.,
-            MUTED,
-        );
-        chart::grid(
-            ui,
-            r.with_min_y(r.top() + 38.).with_max_y(r.bottom() - 46.),
-            charts[0],
-            &mut selected,
-            on,
-        );
-        let caption = "Bars show how often the first run folds, calls or raises. Use the arrow keys to compare another hand.";
-        let legend = r.with_min_y(r.bottom() - 36.);
-        paragraph(ui, legend, caption, MUTED);
-        readout(ui, legend, "map legend", || caption.into());
+        let mut layer = self.layer;
+        layer.show(ui, r, charts, &mut selected, on);
         show(ui, details.shrink(18.), spot, charts, selected);
         self.selected = selected;
+        self.layer = layer;
         false
     }
+}
+
+fn qualifies(checks: [Result<Exercise, Skip>; 2]) -> bool {
+    matches!(checks,[Ok(a),Ok(b)] if a.column==b.column)
 }
 
 fn check(x: Result<Exercise, Skip>, s: &Spot) -> String {
@@ -146,7 +136,7 @@ fn show(ui: &Ui, r: Rect, spot: &Spot, charts: [&Chart; 2], i: usize) {
         card(ui, rect(x + 44. * j as f32, y, 39., 54.), k);
     }
     let checks = charts.map(|c| c.practice_check(i));
-    let included = matches!(checks,[Ok(a),Ok(b)] if a.column==b.column);
+    let included = qualifies(checks);
     let title = format!(
         "{}    ·    {}",
         class(i),

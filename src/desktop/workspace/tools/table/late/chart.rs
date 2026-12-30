@@ -28,7 +28,14 @@ pub(super) fn hand(i: usize) -> [u8; 2] {
     ]
 }
 
-pub(super) fn grid(ui: &Ui, r: Rect, c: &Chart, selected: &mut usize, focus: bool) {
+pub(super) fn grid(
+    ui: &Ui,
+    r: Rect,
+    c: &Chart,
+    selected: &mut usize,
+    focus: bool,
+    pool: Option<&[bool; 169]>,
+) {
     let size = (r.size() + vec2(2., 2.)) / 13.;
     let tile = |i: usize| {
         Rect::from_min_size(
@@ -75,11 +82,18 @@ pub(super) fn grid(ui: &Ui, r: Rect, c: &Chart, selected: &mut usize, focus: boo
     for (i, row) in c.classes.iter().enumerate() {
         let b = tile(i);
         let active = i == *selected;
-        let mix = row.conditional.as_ref().and_then(|x| x.mix.as_ref());
+        let eligible = pool.is_some_and(|mask| mask[i]);
+        let mix = row
+            .conditional
+            .as_ref()
+            .and_then(|x| x.mix.as_ref())
+            .filter(|_| pool.is_none());
         let bg = if active {
             TEXT
         } else if Some(i) == hot {
             rgb(64, 86, 113)
+        } else if eligible {
+            rgb(24, 72, 72)
         } else if mix.is_none() {
             WELL
         } else {
@@ -102,8 +116,20 @@ pub(super) fn grid(ui: &Ui, r: Rect, c: &Chart, selected: &mut usize, focus: boo
                 x += width;
             }
         }
+        if eligible {
+            let line = rect(
+                b.center().x - b.width() * 0.28,
+                b.bottom() - 4.,
+                b.width() * 0.56,
+                2.,
+            );
+            ui.painter()
+                .rect_filled(line, 1, if active { INK } else { MINT });
+        }
         let fg = if active {
             INK
+        } else if eligible {
+            TEXT
         } else if mix.is_none() {
             MUTED
         } else {
@@ -353,6 +379,7 @@ pub(super) fn show(
         c,
         selected,
         focus,
+        None,
     );
     let mut x = a.left() + 108.;
     let y = a.bottom() - 35.;
