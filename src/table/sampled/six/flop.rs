@@ -11,7 +11,7 @@ pub use chance::{Chance, Deal};
 pub use fit::{Decision, Estimate, Study};
 pub use plan::Plan;
 pub use prices::Prices;
-pub use reply::Replies;
+pub use reply::{Replies, Seat, Test};
 
 use super::{Action, CLASSES, COMBOS, Game, Profile, SEATS};
 use crate::table::heads_up::class_index;
