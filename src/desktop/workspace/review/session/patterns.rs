@@ -279,7 +279,7 @@ fn hand(record: &Record) -> &Hand {
 }
 
 fn line(g: &Group, records: &[Record], full: bool) -> String {
-    if !matches!(g.pattern, Pattern::Line { .. }) {
+    let Pattern::Line { blind, .. } = g.pattern else {
         let unit = if g.hands == 1 { "hand" } else { "hands" };
         let mut summary = format!("{} {unit}", g.hands);
         if let Pattern::Board(_, suits) = g.pattern {
@@ -289,7 +289,7 @@ fn line(g: &Group, records: &[Record], full: bool) -> String {
             summary.push_str(". The group uses public cards through this street. It can include different stakes, prices and positions. Each decision counts once, even when you acted twice in a hand.");
         }
         return summary;
-    }
+    };
     let choice = &g.rows[0];
     let hand = hand(&records[choice.hand]);
     let mut parts = Vec::new();
@@ -325,7 +325,7 @@ fn line(g: &Group, records: &[Record], full: bool) -> String {
         }
         parts.push(format!("{:?}   {text}", frame.street));
     }
-    parts.join("\n")
+    format!("Big blind {}    ·    {}", cash(blind), parts.join("\n"))
 }
 
 fn pages(ui: &Ui, r: Rect, start: &mut usize, len: usize) -> bool {
@@ -547,10 +547,7 @@ fn detail(
     focus: &mut Option<Id>,
 ) -> Option<usize> {
     let p = r.min;
-    let name = match g.pattern {
-        Pattern::Line { blind, .. } => format!("{}   ·   BB {}", title(g, true), cash(blind)),
-        Pattern::Board(..) | Pattern::High(_) => title(g, true),
-    };
+    let name = title(g, true);
     fit(ui, rect(p.x, p.y, 348., 34.), &name, 18., TEXT);
     let area = rect(p.x, p.y + 41., 800., 68.);
     let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
@@ -597,10 +594,11 @@ fn detail(
         format!("{observed}. {coverage}")
     });
     label(ui, p + vec2(10., 164.), "Source hand", 14., MUTED);
-    label(ui, p + vec2(204., 164.), "Your move", 14., MUTED);
+    label(ui, p + vec2(186., 164.), "Board", 14., MUTED);
+    label(ui, p + vec2(338., 164.), "Your move", 14., MUTED);
     label(
         ui,
-        p + vec2(425., 164.),
+        p + vec2(503., 164.),
         "EV loss or why ungraded",
         14.,
         MUTED,
@@ -609,7 +607,8 @@ fn detail(
         let choice = &g.rows[i];
         let record = &records[choice.hand];
         let source = hand(record);
-        let a = &source.streets[g.street as usize].actions[choice.action];
+        let frame = &source.streets[g.street as usize];
+        let a = &frame.actions[choice.action];
         let role = if a.seat == source.button {
             " · BTN"
         } else {
@@ -632,25 +631,38 @@ fn detail(
         };
         let tile = rect(p.x, p.y + 181. + slot as f32 * 54., 800., 50.);
         ui.painter().rect_filled(tile, 7, WELL);
-        let at = |x, y| tile.min + vec2(x, y);
-        label(ui, at(10., 15.), format!("{id}{role}"), 15., TEXT);
-        label(
+
+        fit(
             ui,
-            at(10., 35.),
-            format!("Record {} · Step {}", choice.hand + 1, choice.action + 1),
-            13.,
-            MUTED,
+            rect(tile.left() + 10., tile.top() + 4., 168., 22.),
+            &format!("{id}{role}"),
+            15.,
+            TEXT,
         );
         fit(
             ui,
-            rect(tile.left() + 204., tile.top() + 4., 207., 42.),
+            rect(tile.left() + 10., tile.top() + 24., 168., 22.),
+            &format!("Record {} · Step {}", choice.hand + 1, choice.action + 1),
+            13.,
+            MUTED,
+        );
+        let mut cards = [0; 5];
+        let board = &mut cards[..frame.board.len()];
+        for (index, (name, value)) in frame.board.iter().zip(board.iter_mut()).enumerate() {
+            *value = parse_card(name).expect("verified public card");
+            let left = tile.left() + 186. + index as f32 * 28.;
+            card(ui, rect(left, tile.top() + 6., 24., 36.), *value);
+        }
+        fit(
+            ui,
+            rect(tile.left() + 338., tile.top() + 4., 155., 42.),
             &action,
             15.,
             TEXT,
         );
         fit(
             ui,
-            rect(tile.left() + 425., tile.top() + 4., 268., 42.),
+            rect(tile.left() + 503., tile.top() + 4., 190., 42.),
             &status,
             15.,
             color,
@@ -672,8 +684,9 @@ fn detail(
                 Role::Button,
                 true,
                 format!(
-                    "{show} {id}. Step {}. {action}. {status}",
-                    choice.action + 1
+                    "{show} {id}. Step {}. {action}. {status}. Board, {}",
+                    choice.action + 1,
+                    card_names(board)
                 ),
             )
         });
