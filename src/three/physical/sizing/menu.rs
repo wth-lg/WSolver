@@ -16,6 +16,7 @@ pub struct Menu {
     // The template fixes every aggressive action to zero. Restoring a size
     // makes it free. Keeping all sizes needs no additional rule.
     template: Rule,
+    board: Vec<Card>,
     sizes: Vec<u32>,
 }
 
@@ -64,7 +65,15 @@ impl Menu {
             return Err("this decision has no bet or raise sizes".into());
         }
         let template = Rule::at_map(map, cards, id, board, "all".into(), &shares)?;
-        Ok(Self { template, sizes })
+        Ok(Self {
+            template,
+            sizes,
+            board: board.to_vec(),
+        })
+    }
+
+    pub fn board(&self) -> &[Card] {
+        &self.board
     }
 
     /// Seat index, starting at zero.
@@ -80,8 +89,14 @@ impl Menu {
     /// Locate the same path after an unrelated edit shifts node numbers.
     /// Reject a different board, player, action or price at the destination.
     pub fn locate(&self, layout: &Layout) -> Result<usize, String> {
+        self.resolve(layout, true)
+    }
+
+    pub(super) fn resolve(&self, layout: &Layout, require_free: bool) -> Result<usize, String> {
         let (id, cols, _, _) = self.template.resolve(layout)?;
-        require_open(layout.locks(), cols)?;
+        if require_free {
+            require_open(layout.locks(), cols)?;
+        }
         Ok(id)
     }
 
