@@ -210,6 +210,30 @@ pub fn solve(
     train(tree, ranges, Dealing::Ranges, o, cancel)
 }
 
+impl Options {
+    fn validate(self) -> Result<u64, String> {
+        if !(1..=16).contains(&self.threads)
+            || !(1..=100_000).contains(&self.batches)
+            || !(1..=MAX_BATCH).contains(&self.batch_size)
+            || !(1..=256).contains(&self.max_memory_mb)
+        {
+            return Err(format!(
+                "Use 1–16 workers, 1–100000 batches of 1–{MAX_BATCH} proposals and 1–256 MiB."
+            ));
+        }
+        let attempts = u64::from(self.batches) * self.batch_size as u64;
+        if attempts > 20_000_000 {
+            return Err("Use at most 20000000 proposals per run.".into());
+        }
+        if self.start > STREAM_END - attempts {
+            return Err(format!(
+                "Training would exceed the proposal limit of {STREAM_END}."
+            ));
+        }
+
+        Ok(attempts)
+    }
+}
 fn train(
     tree: &Tree,
     ranges: &[&str],
@@ -220,24 +244,7 @@ fn train(
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    if !(1..=16).contains(&o.threads)
-        || !(1..=100_000).contains(&o.batches)
-        || !(1..=MAX_BATCH).contains(&o.batch_size)
-        || !(1..=256).contains(&o.max_memory_mb)
-    {
-        return Err(format!(
-            "Use 1–16 workers, 1–100000 batches of 1–{MAX_BATCH} proposals and 1–256 MiB."
-        ));
-    }
-    let attempts = u64::from(o.batches) * o.batch_size as u64;
-    if attempts > 20_000_000 {
-        return Err("Use at most 20000000 proposals per run.".into());
-    }
-    if o.start > STREAM_END - attempts {
-        return Err(format!(
-            "Training would exceed the proposal limit of {STREAM_END}."
-        ));
-    }
+    let attempts = o.validate()?;
     if tree.root().bets().len() != ranges.len() {
         return Err("Supply one range per seat in the betting tree.".into());
     }
@@ -267,7 +274,7 @@ fn train(
         iterations += 1;
         accepted += deals.len() as u32;
         let t = f64::from(iterations);
-        plan.freeze(&mut cells, t);
+        Cell::freeze(&plan.branches, &mut cells, t);
         // Fixed boundaries and lane-order reduction, independent of scheduling.
         let done = pool.install(|| {
             lanes.par_iter_mut().enumerate().all(|(i, lane)| {
