@@ -7,7 +7,7 @@ impl Comparison {
             .job
             .as_ref()
             .is_some_and(|(c, _)| !c.load(Ordering::Relaxed));
-        if !running && self.answer.is_none() {
+        if self.slots.is_empty() {
             return false;
         }
         ctx.input_mut(|i| i.raw.dropped_files.clear());
@@ -16,10 +16,24 @@ impl Comparison {
             .backdrop_color(BG)
             .show(ctx, |ui| {
                 let (_, r) = ui.allocate_space(vec2(900., 550.));
+                if self.choosing {
+                    if let Some(index) = self.choose(ui, r, grade) {
+                        self.load(ctx, grade, index);
+                    }
+                    return false;
+                }
                 let p = r.min;
+                let slot = &self.slots[self.active];
                 heading(ui, p + vec2(0., 17.), "Compare later play", 23., TEXT);
                 let target = &grade.spot["target_exploitability"];
-                label(ui, p + vec2(242., 18.), format!("Compact Stock   ·   No rake   ·   Target {target}% of pot"), 15., MINT);
+                let context = format!("Compact {}   ·   No rake   ·   Target {target}% of pot", slot.method.title);
+                label(ui, p + vec2(229., 18.), &context, 14., MINT);
+                readout(ui, rect(p.x, p.y, 585., 36.), "later settings", || format!("Compare later play. {context}"));
+                if !running && button(ui, rect(r.right() - 312., p.y, 150., 34.), "Choose method", Some(MINT)) && !repeating(ui) {
+                    self.choosing = true;
+                    ctx.request_discard("Select a method");
+                    return false;
+                }
                 let back = if running { "Cancel" } else { "Back to grade" };
                 if button(ui, rect(r.right() - 152., p.y, 152., 34.), back, None) && !repeating(ui) {
                     return true;
@@ -27,7 +41,7 @@ impl Comparison {
                 let d = &grade.decision;
                 retry::scene::show(ui, p + vec2(0., 54.), &d.prefix());
                 let area = rect(p.x + 370., p.y + 54., 530., 408.);
-                match &self.answer {
+                match &slot.answer {
                     None => {
                         heading(ui, area.min + vec2(0., 95.), "Solving from the start of the street…", 20., TEXT);
                         paragraph(ui, area.shrink2(vec2(0., 121.)), "A fresh solve uses your graded ranges and sizes. Allow up to 2,000 rounds or 15 seconds. Escape cancels the comparison.", MUTED);
@@ -47,8 +61,13 @@ impl Comparison {
                 false
             });
         if modal.inner || modal.should_close() {
-            self.close();
-            ctx.request_discard("Return to Native grade");
+            if self.choosing {
+                self.choosing = false;
+                ctx.request_discard("Back to prices");
+            } else {
+                self.close();
+                ctx.request_discard("Return to Native grade");
+            }
         }
         true
     }
