@@ -14,15 +14,21 @@ pub(super) enum Destination {
     PlayerReads,
     Flops,
     Saved,
+    #[cfg(target_os = "macos")]
+    Progress,
     Cash(CashStart),
-    CfrMethods { long: bool },
+    CfrMethods {
+        long: bool,
+    },
     TournamentList,
     OmahaSetups,
     OmahaSizes,
     OmahaMenu,
     OmahaLocks,
     OmahaGroups,
-    OmahaCall { practice: bool },
+    OmahaCall {
+        practice: bool,
+    },
     AllIn,
     RiverLesson,
     AccuracyLesson,
@@ -38,6 +44,8 @@ impl Destination {
             Self::BoardReport => Page::Review,
             Self::Lesson(_) => Page::Home,
             Self::Personal | Self::Five => Page::Practice,
+            #[cfg(target_os = "macos")]
+            Self::Progress => Page::Study,
             Self::WhatIf | Self::OpeningRate => Page::Study,
             Self::PlayerReads | Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
@@ -191,6 +199,13 @@ pub(super) const TASKS: &[Task] = &[
         "Saved solutions",
         "Find solved spots you saved on this Mac.",
         "results library reopen stored reports",
+    ),
+    #[cfg(target_os = "macos")]
+    task(
+        Destination::Progress,
+        "Saved progress",
+        "Review a live study before resuming training on this Mac.",
+        "resume live studies study stock training checkpoint continue paused reopen solver",
     ),
     task(
         Destination::Cash(CashStart::Gallery),
