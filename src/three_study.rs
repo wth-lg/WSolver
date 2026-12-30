@@ -1,5 +1,6 @@
 //! Inspect and compare exact three-way postflop studies locally.
 mod runouts;
+mod sizes;
 mod street;
 use chop_solver::cards::{card_name, parse_board};
 use serde_json::{Value, json};
@@ -197,6 +198,7 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
             json!({"estimate":estimate(&study.prepare_auto(cancel)?)})
         }
         [flag] if flag == "--compare" => compare(study.clone(), cancel)?,
+        [flag, rest @ ..] if flag == "--sizes" => sizes::report(&study, rest, cancel)?,
         [flag, rest @ ..] if flag == "--street" => street::report(&study, rest, cancel)?,
         [flag, rest @ ..] if flag == "--runouts" => runouts::report(&study, rest, cancel)?,
         _ => {
@@ -214,7 +216,7 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
                 }
                 _ => {
                     return Err(
-                        "use three-study FILE [--estimate | --compare | --at NODE BOARD | --runouts NODE BOARD | --street NODE BOARD]".into(),
+                        "use three-study FILE [--estimate | --compare | --at NODE BOARD | --runouts NODE BOARD | --street NODE BOARD | --sizes NODE BOARD]".into(),
                     );
                 }
             };
@@ -234,7 +236,9 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
             json!({"estimate":cost,"result":result,"decision":row})
         }
     };
-    report["scope"] = json!(if study.locks.is_empty() {
+    report["scope"] = json!(if report.get("sizes").is_some() {
+        sizes::SCOPE
+    } else if study.locks.is_empty() {
         SCOPE
     } else {
         LOCKED
