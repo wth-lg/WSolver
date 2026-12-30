@@ -1,4 +1,5 @@
 //! One public history. Each player has an independent example.
+mod report;
 mod river;
 mod table;
 use super::{Arc, Decision, FULL, ResultView, Screen, Solution, ThreadPoolBuilder, bb, hands, key};
@@ -26,11 +27,15 @@ pub(super) struct Walk {
     pending: Screen<Step>,
     grid: Option<Box<hands::GridView>>,
     picker: Option<river::Picker>,
+    report: Option<Screen<report::Cards>>,
 }
 
 impl Drop for Walk {
     fn drop(&mut self) {
         self.pending.stop();
+        if let Some(job) = &self.report {
+            job.stop()
+        }
     }
 }
 fn id([a, b]: [u8; 2]) -> u16 {
@@ -66,6 +71,7 @@ impl Walk {
             pending: Screen::First,
             grid: None,
             picker: None,
+            report: None,
         }
     }
     fn go(&mut self, step: Step) {
@@ -102,6 +108,16 @@ impl Walk {
                 prices: Some((Arc::new(d), pair)),
                 ..step
             })
+        });
+    }
+    fn river(&mut self, card: u8) {
+        let event = format!("River   ·   {}", card_names(&[card]));
+        let id = self.path.last().unwrap().id;
+        self.go(Step {
+            id,
+            river: Some(card),
+            event,
+            prices: None,
         });
     }
     fn follow(&mut self, index: usize) {
@@ -150,18 +166,42 @@ impl Walk {
         }
         let here = self.path.last_mut().unwrap();
         let board = here.board(self.board);
+        if let Some(job) = &mut self.report {
+            if job.running(
+                ui,
+                row,
+                area,
+                "River report",
+                "Comparing the remaining cards",
+            ) {
+                return false;
+            }
+            let next = match job {
+                Screen::Ready(cards) => cards.show(ui, row, area, self.board),
+                Screen::Error(e) => {
+                    panel(ui, area);
+                    paragraph(ui, area.shrink(28.), &*e, TEXT);
+                    readout(ui, area, "report issue", || e.clone());
+                    (button(ui, row.with_min_x(row.right() - 154.), "Back to turn", None)
+                        || key(ui, Key::Escape))
+                    .then_some(None)
+                }
+                _ => None,
+            };
+            if let Some(choice) = next {
+                self.report = None;
+                if let Some(card) = choice {
+                    self.river(card);
+                }
+                ui.ctx().request_discard("Leave the river report");
+            }
+            return false;
+        }
         if let Some(picker) = &mut self.picker {
             if let Some(choice) = picker.show(ui, row, area, self.board) {
                 self.picker = None;
                 if let Some(card) = choice {
-                    let event = format!("River   ·   {}", card_names(&[card]));
-                    let id = here.id;
-                    self.go(Step {
-                        id,
-                        river: Some(card),
-                        event,
-                        prices: None,
-                    });
+                    self.river(card);
                 }
                 ui.ctx().request_discard("Review a river");
             }
@@ -226,6 +266,12 @@ impl Walk {
                 area.width() * 0.565 - 49.,
                 52.,
             );
+            let map = choose.translate(vec2(0., -65.));
+            if button(ui, map, "River report", Some(BLUE)) || key(ui, Key::R) {
+                self.report = Some(self.compare_cards());
+                ui.ctx().request_discard("Compare river cards");
+                return false;
+            }
             if button(ui, choose, "Choose river", Some(MINT)) || key(ui, Key::Enter) {
                 self.picker = Some(river::Picker::default());
                 ui.ctx().request_discard("Pick the river");
