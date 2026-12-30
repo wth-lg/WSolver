@@ -1,6 +1,7 @@
 //! Inspect a public line without seeing any private deal.
 mod deck;
 mod inspect;
+use super::super::play::spot::Drill;
 use super::super::{FULL, SHORT, bb, contributions};
 use super::{Study, name};
 use crate::desktop::paint::*;
@@ -10,6 +11,7 @@ use wsolver::table::Action;
 
 pub(super) struct Path {
     line: Vec<(usize, Action)>,
+    drill: Option<Box<Drill>>,
     deck: Option<Box<deck::Picker>>,
     pair: [u8; 2],
     inspect: Option<Box<inspect::Review>>,
@@ -35,6 +37,7 @@ impl Path {
         Self {
             pair,
             deck: None,
+            drill: None,
             inspect: None,
             line: Vec::new(),
         }
@@ -48,6 +51,13 @@ impl Path {
         board: [u8; 3],
         study: &Arc<Study>,
     ) -> bool {
+        if let Some(drill) = &mut self.drill {
+            if drill.show(ui, row, left, side, board, study) {
+                self.drill = None;
+                ui.ctx().request_discard("Resume the public line");
+            }
+            return false;
+        }
         if let Some(panel) = &mut self.inspect {
             if panel.show(ui, row, left, side, board, study) {
                 self.inspect = None;
@@ -98,7 +108,7 @@ impl Path {
         let mut log = String::new();
         if self.line.is_empty() {
             let first = "Choose how each player acts. No private cards are shown.";
-            let hint = "After a move, press ← to undo it. Esc returns to the opening hand.";
+            let hint = "Press P to play as the current seat. Use ← to undo a move or Esc to return to the opening hand.";
             paragraph(ui, track.with_max_y(track.top() + 64.), first, TEXT);
             paragraph(ui, track.with_min_y(track.top() + 66.), hint, MUTED);
             log = format!("{first} {hint}");
@@ -131,6 +141,17 @@ impl Path {
                     self.pair,
                 )));
                 ui.ctx().request_discard("See this player's range");
+                return false;
+            }
+            if button(
+                ui,
+                rect(b.right() - 139., b.top() - 4., 139., 35.),
+                "Practice here",
+                Some(MINT),
+            ) || key(ui, Key::P)
+            {
+                self.drill = Some(Box::new(Drill::new(study, &self.line)));
+                ui.ctx().request_discard("Play as this seat");
                 return false;
             }
             let mut price = 0;

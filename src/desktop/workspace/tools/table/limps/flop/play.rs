@@ -1,6 +1,7 @@
 //! Play from the first seat. Reveal the selected strategy only after the hand.
 mod deal;
 mod showdown;
+pub(super) mod spot;
 mod streets;
 mod table;
 mod timeline;

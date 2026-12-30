@@ -95,7 +95,7 @@ pub(super) fn verdict(grade: Grade) -> (&'static str, Color32, &'static str) {
     }
 }
 
-fn show_move(m: &Assessment, ui: &Ui, r: Rect, i: usize, method: &str) {
+pub(super) fn show_move(m: &Assessment, ui: &Ui, r: Rect, i: usize, method: &str) {
     panel(ui, r);
     let b = r.shrink(21.);
     let pt = |x: f32, y| b.min + vec2(b.width() * x, y);
