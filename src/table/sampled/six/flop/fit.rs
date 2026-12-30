@@ -34,7 +34,8 @@ pub struct Decision {
 pub struct Study {
     plan: Arc<Plan>,
     decisions: Vec<Decision>,
-    by_node: Vec<usize>,
+    pub(super) by_node: Vec<usize>,
+    pub(super) branches: Vec<Branch>,
     options: Options,
     rule: Rule,
     sampling: Sampling,
@@ -242,6 +243,7 @@ impl Plan {
             plan: self,
             decisions,
             by_node,
+            branches,
             options: o,
             rule,
             sampling,
