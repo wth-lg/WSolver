@@ -48,6 +48,19 @@ pub(super) struct Tools {
 }
 
 impl Tools {
+    pub(super) fn all_in_notice(&self) -> Option<&'static str> {
+        self.multi
+            .as_deref()
+            .and_then(multi::Workspace::all_in_notice)
+    }
+
+    pub(super) fn open_all_in(&mut self) {
+        self.select(Tool::ThreeStudy);
+        if self.all_in_notice().is_none() {
+            self.multi.get_or_insert_default().open_all_in();
+        }
+    }
+
     pub(super) fn method_notice(&self, long: bool) -> Option<(bool, &'static str)> {
         self.lab.as_deref().and_then(|lab| lab.method_notice(long))
     }

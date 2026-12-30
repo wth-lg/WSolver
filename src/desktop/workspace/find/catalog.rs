@@ -22,6 +22,7 @@ pub(super) enum Destination {
     OmahaLocks,
     OmahaGroups,
     OmahaCall { practice: bool },
+    AllIn,
     Calculator(Tool),
 }
 
@@ -35,6 +36,7 @@ impl Destination {
             Self::PlayerReads | Self::Flops | Self::Saved | Self::Cash(_) => Page::Library,
             Self::OmahaCall { .. } => Page::Equity,
             Self::Calculator(_)
+            | Self::AllIn
             | Self::OmahaGroups
             | Self::OmahaSizes
             | Self::OmahaMenu
@@ -267,6 +269,12 @@ pub(super) const TASKS: &[Task] = &[
         "Three-way study",
         "Solve a three-player hand from the flop, turn or river.",
         "threeway 3 way players seats multiway postflop raises side pots pdcfr",
+    ),
+    task(
+        Destination::AllIn,
+        "All-in lesson",
+        "Compare the same hand on the flop and turn. Choose when to solve.",
+        "allin all in lesson shove jam three way threeway 3 players multiway compare two boards flop turn straight king jack hand pdcfr",
     ),
     task(
         Destination::OmahaCall { practice: true },

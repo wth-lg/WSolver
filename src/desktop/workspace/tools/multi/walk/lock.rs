@@ -106,7 +106,12 @@ impl Form {
                         Role::RadioButton,
                         true,
                         i == self.scope,
-                        format!("{}, {} hands", opt.title, opt.count),
+                        format!(
+                            "{}, {} {}",
+                            opt.title,
+                            opt.count,
+                            if opt.count == 1 { "hand" } else { "hands" }
+                        ),
                     )
                 });
                 if pick.clicked() {
