@@ -1,9 +1,11 @@
 //! The exact card pairs that reach this decision in both solutions.
+mod detail;
 use super::*;
 use moves::signed;
 use wsolver::three::physical::methods::HandChange;
 
 struct Row {
+    index: usize,
     cards: [Card; 2],
     weight: [f64; 2],
     change: HandChange,
@@ -19,6 +21,7 @@ pub(super) struct Page {
     rows: Vec<Row>,
     impact: bool,
     first: usize,
+    selected: Option<usize>,
 }
 
 impl Page {
@@ -29,6 +32,7 @@ impl Page {
             .enumerate()
             .filter_map(|(i, h)| {
                 Some(Row {
+                    index: i,
                     cards: h.cards,
                     weight: [h.share?, hands[1][i].share?],
                     change: c.hand_change(i)?,
@@ -39,6 +43,7 @@ impl Page {
             rows,
             impact: false,
             first: 0,
+            selected: None,
         };
         page.sort(false);
         page
@@ -57,9 +62,26 @@ impl Page {
             .sort_unstable_by(|x, y| score(y).total_cmp(&score(x)).then(x.cards.cmp(&y.cards)));
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, area: Rect, c: &Comparison) -> bool {
+    pub(super) fn show(&mut self, ui: &Ui, area: Rect, c: &Comparison, node: Node<'_>) -> bool {
         panel(ui, area);
         let r = area.shrink(19.);
+        if let Some(i) = self.selected {
+            match detail::show(ui, r, c, node, self, i) {
+                detail::Go::List => {
+                    self.selected = None;
+                    self.first = i;
+                    let id = ui.make_persistent_id(("compare hand", self.rows[i].index));
+                    ui.memory_mut(|m| m.request_focus(id));
+                    ui.ctx().request_discard("Return to shared hands");
+                }
+                detail::Go::Hand(j) => {
+                    self.selected = Some(j);
+                    focus(ui, "Back to hands");
+                }
+                detail::Go::Stay => {}
+            }
+            return false;
+        }
         let (x, y, w) = (r.left(), r.top(), r.width());
         let [a, b] = c.trials().each_ref().map(|t| t.name);
         if button(
@@ -89,7 +111,7 @@ impl Page {
             card(ui, rect(x + 274. + i as f32 * 34., y, 28., 39.), card_id)
         }
         let note = format!(
-            "Play change shows how much this hand shifts between moves. Arrows give the change in bb for copying the other mix here. Impact weights {a} → {b} by the hand’s share in {a}. Sorts put the largest changes first."
+            "Play change shows how much this hand shifts between moves. Arrows give the change in bb for copying the other mix here. Impact weights {a} → {b} by the hand’s share in {a}. Select a hand to see each move."
         );
         let ok = c.trials().iter().all(|v| v.stop == Stop::Target);
         let status = if ok {
@@ -167,7 +189,19 @@ impl Page {
         }
         for (k, row) in self.rows.iter().skip(self.first).take(n).enumerate() {
             let band = rect(x, start + k as f32 * h, w, h - 4.);
-            ui.painter().rect_filled(band, 8, WELL);
+            let pick = hit(ui, band, ("compare hand", row.index));
+            ui.painter().rect_filled(
+                band,
+                8,
+                if pick.hovered() {
+                    rgb(35, 46, 61)
+                } else {
+                    WELL
+                },
+            );
+            if pick.has_focus() {
+                outline(ui, band, 8, TEXT);
+            }
             let mid = band.center().y;
             for (j, &v) in row.cards.iter().enumerate() {
                 card(ui, rect(x + 13. + j as f32 * 31., mid - 16., 24., 32.), v);
@@ -183,12 +217,26 @@ impl Page {
                 let color = if i == active { MINT } else { TEXT };
                 right(ui, pos2(x + stops[i] * w, mid), v, 15., color);
             }
-            readout(ui, band, ("shared hand", k), || {
+            pick.widget_info(|| {
+                WidgetInfo::labeled(
+                    Role::Button,
+                    true,
+                    format!("Inspect {}", row.cards.map(card_name).concat()),
+                )
+            });
+            ui.ctx().accesskit_node_builder(pick.id, |n| n.set_description(
                 format!(
                     "{}. Play change {moved}. {a} share {sa}. {b} share {sb}. From {a} to {b} {da} bb. From {b} to {a} {db} bb. Impact {impact} bb.",
                     card_names(&row.cards)
                 )
-            });
+            ));
+            if pick
+                .on_hover_text("See every move with this hand")
+                .clicked()
+            {
+                self.selected = Some(self.first + k);
+                focus(ui, "Back to hands");
+            }
         }
         false
     }
