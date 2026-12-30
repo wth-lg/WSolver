@@ -16,7 +16,7 @@ pub use chart::{Chart, Sampling};
 pub use continuation::{Continuation, TrainingDraws};
 pub use evaluate::{Evaluation, Reply, Response};
 pub use study::Comparison;
-pub use train::EXAMPLE;
+pub use train::{EXAMPLE, TWO_SIZES};
 
 use super::{Coverage, Options};
 use crate::table::{Action, Game, Tree, heads_up::CLASSES};
