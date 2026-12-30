@@ -8,17 +8,19 @@ use std::sync::{
     mpsc::{self, Receiver, Sender},
 };
 use wsolver::table::sampled::{
-    evaluate::{Options, Seat},
+    evaluate::Seat,
     six::Rule::{self, *},
 };
 
 const METHODS: [Rule; 6] = [Linear, Classic, Plus, LinearPlus, Discount, DiscountPlus];
-const CHECK: Options = Options {
-    fit: 524_288,
-    test: 131_072,
-    threads: 8,
-    max_memory_mb: 128,
-};
+
+pub(super) fn grouped(n: u64) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else {
+        format!("{},{:03}", grouped(n / 1000), n % 1000)
+    }
+}
 
 pub(super) fn name(rule: Rule) -> &'static str {
     match rule {
@@ -52,7 +54,7 @@ fn compare(
             )
         };
         let seats = profile
-            .evaluate(CHECK, cancel)?
+            .evaluate(profile.response_options(), cancel)?
             .ok_or("Comparison stopped.")?
             .seats;
         results
@@ -151,12 +153,18 @@ impl Comparison {
         self.read_results();
         self.results = None;
         heading(ui, row.left_center(), "Compare CFR", 21., TEXT);
-        let setup = "Same 491,520 training deals   ·   120 updates   ·   Seed 42";
+        let o = current.options();
+        let setup = format!(
+            "Same {} training deals   ·   {} updates   ·   Seed {}",
+            grouped(u64::from(o.batches) * o.batch_size as u64),
+            o.batches,
+            o.seed
+        );
         let top = row
             .with_min_x(row.left() + 184.)
             .with_max_x(row.right() - 156.);
-        label(ui, top.left_center(), setup, 15., MUTED);
-        readout(ui, top, "setup", || setup.into());
+        label(ui, top.left_center(), &setup, 15., MUTED);
+        readout(ui, top, "setup", || setup.clone());
         if button(ui, row.with_min_x(row.right() - 144.), "Back to pot", None)
             || (ui.is_enabled()
                 && ui.memory(|m| m.allows_interaction(ui.layer_id()))
@@ -290,10 +298,15 @@ fn pick(ui: &Ui, r: Rect, rows: &[ResultRow], selected: &mut usize) {
         20.,
         TEXT,
     );
-    let purpose = "Fit an alternative on 524,288 deals. Test one seat at a time on 131,072 new deals. Others keep their strategies.";
+    let check = rows[0].profile.response_options();
+    let purpose = format!(
+        "Fit an alternative on {} deals. Test one seat at a time on {} new deals. Others keep their strategies.",
+        grouped(check.fit.into()),
+        grouped(check.test.into())
+    );
     let lead = b.with_min_y(b.top() + 38.).with_max_y(b.top() + 91.);
-    paragraph(ui, lead, purpose, MUTED);
-    readout(ui, lead, "aim", || purpose.into());
+    paragraph(ui, lead, &purpose, MUTED);
+    readout(ui, lead, "aim", || purpose.clone());
     let point = |t: f32, y: f32| b.min + vec2(t * b.width() - 12., y);
     heading(ui, b.min + vec2(10., 108.), "Method", 14., MUTED);
     right(ui, point(0.70, 108.), "Mean gain", 14., MUTED);
