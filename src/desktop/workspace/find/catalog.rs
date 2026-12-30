@@ -302,6 +302,12 @@ pub(super) const TASKS: &[Task] = &[
         "practice here drill call or fold pot odds cash 6max big blind half pot five hands quick quiz",
     ),
     task(
+        Calculator(Tool::SavedDrills),
+        "Saved drills",
+        "Find a postflop decision on this Mac. Preview, copy or rename it.",
+        "practice library manage saved drills collection postflop rename copy delete bookmark",
+    ),
+    task(
         Calculator(Tool::ThreeBets),
         "3-bet pots",
         "Face a raise and a call in the big blind. Try a squeeze.",
