@@ -1,4 +1,5 @@
 //! Follow the real legal actions around a cash table with up to five limps.
+mod prices;
 mod seats;
 use super::{
     Screen,
@@ -6,7 +7,7 @@ use super::{
 };
 use crate::desktop::{model::class, paint::*};
 use eframe::egui::*;
-use std::sync::{LazyLock, atomic::AtomicBool};
+use std::sync::{Arc, LazyLock, atomic::AtomicBool};
 use wsolver::table::{
     Action, Game, Menu, Node, Tree,
     sampled::six::{Decision, EXAMPLE, Opening, Profile},
@@ -56,7 +57,8 @@ fn train(stop: &AtomicBool) -> Result<Lesson, String> {
         line: preset(2),
         hand: 27,
         grid: false,
-        profile,
+        profile: Arc::new(profile),
+        prices: prices::Prices::default(),
     })
 }
 
@@ -64,7 +66,8 @@ pub(super) struct Lesson {
     line: Line,
     hand: usize,
     grid: bool,
-    profile: Profile,
+    profile: Arc<Profile>,
+    prices: prices::Prices,
 }
 
 fn range(ui: &Ui, r: Rect, node: Node<'_>, d: &Decision, hand: &mut usize, focus: bool) {
@@ -277,6 +280,7 @@ impl Lesson {
             self.grid = !self.grid;
             ui.ctx().request_discard("Change hand view");
         }
+        let previous_hand = self.hand;
         if self.grid {
             range(ui, left, node, d, &mut self.hand, switch)
         } else {
@@ -293,6 +297,12 @@ impl Lesson {
         let caption = format!("{} bb already in   ·   {cost}", bb(paid));
         heading(ui, r.min + vec2(0., 14.), &title, 22., TEXT);
         label(ui, r.min + vec2(0., 45.), &caption, 15., MUTED);
+        readout(
+            ui,
+            r.with_max_y(r.top() + 60.).with_max_x(r.right() - 136.),
+            "player price",
+            || format!("{title}. {caption}."),
+        );
         let width = (r.width() - 24.) / 5.;
         for (i, h) in HANDS.into_iter().enumerate() {
             if button(
@@ -307,8 +317,18 @@ impl Lesson {
                 (self.hand == h).then_some(BLUE),
             ) {
                 self.hand = h;
+                self.prices.all = false;
                 ui.ctx().request_discard("Sample another hand");
             }
+        }
+        if self.hand != previous_hand {
+            self.prices.all = false;
+        }
+        if self
+            .prices
+            .show(ui, r, &self.profile, node.index(), &self.line, self.hand)
+        {
+            return;
         }
         let cards = example(self.hand);
         for (i, c) in cards.into_iter().enumerate() {
@@ -345,12 +365,12 @@ impl Lesson {
             14.,
             if seen < 100 { GOLD } else { MUTED },
         );
-        readout(ui, r.with_max_y(r.top() + 174.), "actor", || {
-            format!(
-                "{title}. {caption}. {mix}. Sample cards, {}. {help}",
-                card_names(&cards)
-            )
-        });
+        readout(
+            ui,
+            r.with_min_y(r.top() + 121.).with_max_y(r.top() + 174.),
+            "actor",
+            || format!("{mix}. Sample cards, {}. {help}", card_names(&cards)),
+        );
         for (i, (a, child)) in node.choices().enumerate() {
             let extra = bb(child.bets()[actor] - paid);
             let (name, ink) = match a {
