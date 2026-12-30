@@ -9,8 +9,14 @@ pub(super) fn paint(ui: &Ui, r: Rect, g: &Game<Adaptive>, node: Node<'_>, s: &St
     let felt = rect(x, y + 48., r.width(), h);
     ui.painter().rect_filled(felt, 13, rgb(19, 63, 61));
     outline(ui, felt, 13, rgb(46, 101, 94));
-    let pot = f64::from(g.tree().starting_pot())
-        + node.committed().iter().map(|&v| f64::from(v)).sum::<f64>();
+    let pots = node.pots();
+    let pot = pots.as_ref().map_or_else(
+        || {
+            f64::from(g.tree().starting_pot())
+                + node.committed().iter().map(|&v| f64::from(v)).sum::<f64>()
+        },
+        |v| v.total() as f64,
+    );
     let now = format!("Pot   {} bb", pot / 100.);
     ui.painter().text(
         felt.center_top() + vec2(0., 26.),
@@ -38,7 +44,12 @@ pub(super) fn paint(ui: &Ui, r: Rect, g: &Game<Adaptive>, node: Node<'_>, s: &St
     let step = (r.bottom() - line.bottom() - 58.) / 3.;
     for i in 0..3 {
         let paid = node.committed()[i];
-        let left = g.stacks()[i] - paid;
+        let returned = pots
+            .as_ref()
+            .and_then(|p| p.uncalled)
+            .filter(|&(s, _)| s == i)
+            .map_or(0, |(_, extra)| extra);
+        let left = g.stacks()[i] - paid + returned;
         let live = node.live_mask() & (1 << i) != 0;
         let actor = !pending && node.actor() == Some(i);
         let row = rect(x, line.bottom() + i as f32 * step, r.width(), step - 5.);
@@ -55,7 +66,11 @@ pub(super) fn paint(ui: &Ui, r: Rect, g: &Game<Adaptive>, node: Node<'_>, s: &St
             .rect_filled(row, 9, if actor { rgb(23, 59, 60) } else { WELL });
         let label_text = format!("Seat {}   {status}", i + 1);
         let stack = format!("{} bb", bb(left));
-        let put = format!("{} bb in", bb(paid));
+        let put = if returned == 0 {
+            format!("{} bb in", bb(paid))
+        } else {
+            format!("{} bb in  ·  {} bb back", bb(paid), bb(returned))
+        };
         let mid = row.center().y;
         heading(ui, pos2(x + 12., mid - 10.), &label_text, 15., color);
         right(ui, pos2(r.right() - 12., mid - 10.), &stack, 14., color);
@@ -90,7 +105,7 @@ pub(super) fn outcome(ui: &Ui, r: Rect, node: Node<'_>, out: &Outcome) {
     });
     if let Some(net) = out.net {
         for (i, v) in net.into_iter().enumerate() {
-            let row = rect(x, y + 128. + i as f32 * 69., r.width(), 60.);
+            let row = rect(x, y + 111. + i as f32 * 63., r.width(), 55.);
             let name = format!("Seat {}", i + 1);
             let value = format!("{} bb", net_bb(v / 100.));
             ui.painter().rect_filled(row, 8, WELL);
@@ -104,5 +119,54 @@ pub(super) fn outcome(ui: &Ui, r: Rect, node: Node<'_>, out: &Outcome) {
             );
             readout(ui, row, ("payout", i), || format!("{name} net {value}"));
         }
+    }
+
+    let pots = node.pots().expect("the hand is complete");
+    let line_y = if out.net.is_some() {
+        y + 319.
+    } else {
+        y + 127.
+    };
+    let mut top = line_y;
+    let row = |top: &mut f32, title: &str, ticks: u64, detail: String, tint: Color32| {
+        let line = rect(x, *top, r.width(), 39.);
+        let p = line.center().y;
+        let bb = format!("{} bb", ticks as f64 / 100.);
+        heading(ui, pos2(x + 8., p), title, 15., tint);
+        heading(ui, pos2(x + 122., p), &bb, 16., TEXT);
+        right(ui, pos2(r.right() - 8., p), &detail, 15., MUTED);
+        readout(ui, line, ("pot", title), || {
+            format!("{title} {bb}. {detail}")
+        });
+        *top += 41.;
+    };
+    ui.painter()
+        .hline(r.x_range(), line_y - 6., Stroke::new(1., LINE));
+    for (i, p) in pots.layers().iter().enumerate() {
+        let seats = (0..3)
+            .filter(|&s| p.eligible & (1 << s) != 0)
+            .map(|s| (s + 1).to_string())
+            .collect::<Vec<_>>();
+        let detail = if seats.len() == 1 {
+            format!("Seat {} only", seats[0])
+        } else {
+            format!("Seats {} can win", seats.join(", "))
+        };
+        row(
+            &mut top,
+            if i == 0 { "Main pot" } else { "Side pot" },
+            p.amount,
+            detail,
+            BLUE,
+        );
+    }
+    if let Some((seat, amount)) = pots.uncalled {
+        row(
+            &mut top,
+            "Uncalled",
+            u64::from(amount),
+            format!("Returned to Seat {}", seat + 1),
+            GOLD,
+        );
     }
 }
