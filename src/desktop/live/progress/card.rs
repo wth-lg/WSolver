@@ -19,21 +19,23 @@ fn message(ui: &Ui, area: Rect, text: impl ToString, color: Color32) {
     announce(ui, area, &text);
 }
 
-fn background(ui: &mut Ui, title: &str, subtitle: &str, size: Vec2) -> Rect {
+fn background(ui: &mut Ui, title: &str, subtitle: &str, size: Vec2, method: Option<&str>) -> Rect {
     let area = ui.max_rect();
     ui.painter().rect_filled(area, 0, BG);
     let card = Rect::from_center_size(area.center(), size);
     panel(ui, card);
     let r = card.shrink(28.);
     heading(ui, r.min + vec2(0., 14.), title, 24., TEXT);
-    announce(ui, r.with_max_y(r.top() + 27.), title);
-    right(
-        ui,
-        r.min + vec2(r.width(), 14.),
-        "Compact  ·  Stock",
-        15.,
-        MINT,
+    let badge = method.map_or_else(
+        || "Compact solver".to_owned(),
+        |m| format!("Compact  ·  {m}"),
     );
+    announce(
+        ui,
+        r.with_max_y(r.top() + 27.),
+        &format!("{title}. {badge}"),
+    );
+    right(ui, r.min + vec2(r.width(), 14.), badge, 15., MINT);
     crate::desktop::saved::row_label(
         ui,
         rect(r.left(), r.top() + 34., r.width(), 28.),
@@ -52,6 +54,7 @@ pub(in crate::desktop::live) fn loading(ui: &mut Ui) -> bool {
         "Reopening progress",
         "Private study on this Mac",
         vec2(650., 476.),
+        None,
     );
     message(
         ui,
@@ -120,6 +123,13 @@ impl Review {
             .map(|(name, _, _)| name.as_str())
     }
 
+    fn inspect_only(&self) -> bool {
+        match (&self.original, self.entry.info()) {
+            (Ok((_, setup, _)), Ok(m)) => view::at_limit(setup, m.round) || m.gap_pct <= 0.,
+            _ => false,
+        }
+    }
+
     fn show(&self, ui: &Ui, r: Rect) {
         ui.painter().rect_filled(r, 10, WELL);
         let x = r.left() + 18.;
@@ -138,6 +148,7 @@ impl Review {
             _ => "Round limit",
         };
         let spot = tree.spot();
+        let method = schedule_name(info.method);
         let board = setup.board.split_whitespace().collect::<Vec<_>>().join(" ");
         heading(ui, pos2(x, y + 25.), &board, 19., TEXT);
         let round = format!("{status}  ·  Round {} / {}", info.round, info.cap);
@@ -163,10 +174,14 @@ impl Review {
 
         let gap = view::percent(info.gap_pct);
         let goal = chips(info.target);
-        let clock = format!(
-            "{:.3} / {} s active",
-            info.active_seconds, setup.limits.max_seconds
-        );
+        let clock = if info.active_seconds < 0.001 {
+            format!("<1 ms active   ·   {} s total", setup.limits.max_seconds)
+        } else {
+            format!(
+                "{:.3} / {} s active",
+                info.active_seconds, setup.limits.max_seconds
+            )
+        };
         row(
             139.,
             format!("Gap {gap}   ·   Target {goal}%   ·   {clock}"),
@@ -178,7 +193,7 @@ impl Review {
             ui,
             r,
             &format!(
-                "{board}. {round}. Pot {pot} bb. {stack} bb behind. {line}. Out of position {}. In position {}. Gap {gap}. Target {goal}%. {clock}. File {file}. Live estimate {live}. Limit {} MiB.",
+                "{method}. {board}. {round}. Pot {pot} bb. {stack} bb behind. {line}. Out of position {}. In position {}. Gap {gap}. Target {goal}%. {clock}. File {file}. Live estimate {live}. Limit {} MiB.",
                 short(&setup.oop),
                 short(&setup.ip),
                 info.max_memory_mb
@@ -207,6 +222,7 @@ impl Panel {
             Listing(_) => "Your live studies",
             ConfirmDelete(_) => "Delete saved progress?",
             ConfirmExample => "Start a live example?",
+            Ready(Some(_)) if self.saving => "Replace saved progress?",
             _ if self.saving => "Save progress",
             _ => "Saved progress",
         };
@@ -231,7 +247,19 @@ impl Panel {
             Listing(shelf) => shelf.size(),
             _ => vec2(650., 476.),
         };
-        let r = background(ui, title, subtitle, size);
+        let incoming_method = setup
+            .limits
+            .compact
+            .map(|choice| schedule_name(choice.schedule()));
+        let method = match &self.state {
+            Ready(Some(review)) | ConfirmDelete(review) => {
+                review.entry.info().ok().map(|i| schedule_name(i.method))
+            }
+            ConfirmExample => Some("Stock"),
+            _ if self.saving => incoming_method,
+            _ => None,
+        };
+        let r = background(ui, title, subtitle, size, method);
         let x = r.left();
         let y = r.top();
         let at = |dy, h| rect(x, y + dy, r.width(), h);
@@ -322,7 +350,7 @@ impl Panel {
                     message(
                         ui,
                         note,
-                        "For your own hand, choose Compact solver → Stock → Start live in Solve settings. Save at round 1 or a multiple of 10 before time runs out.",
+                        "For your own hand, pick any method under Compact solver and choose Start live. Save at round 1 or a multiple of 10 before time runs out.",
                         MUTED,
                     );
                 }
@@ -393,7 +421,8 @@ impl Panel {
                 if let Some(p) = incoming {
                     let board = setup.board.split_whitespace().collect::<Vec<_>>().join(" ");
                     let text = format!(
-                        "{board}   ·   Round {} of {}   ·   Gap {}",
+                        "{}   ·   {board}   ·   Round {} of {}   ·   Gap {}",
+                        incoming_method.unwrap_or("Compact"),
                         p.iterations,
                         setup.limits.max_iterations,
                         view::percent(p.exploitability_pct)
@@ -449,7 +478,12 @@ impl Panel {
                             message(
                                 ui,
                                 note,
-                                "This keeps the learned strategy and remaining time on this Mac. Later rounds are saved only when you choose Save progress again.",
+                                if view::at_limit(setup, p.iterations) || p.exploitability_pct <= 0.
+                                {
+                                    "You can reopen and inspect this strategy. More training would require a new solve."
+                                } else {
+                                    "This keeps the learned strategy and remaining time on this Mac. Later rounds are saved only when you choose Save progress again."
+                                },
                                 MUTED,
                             );
                         }
@@ -463,10 +497,15 @@ impl Panel {
                         }
                     }
                 } else if !self.saving {
+                    let inspect_only = review.as_deref().is_some_and(Review::inspect_only);
                     message(
                         ui,
                         note,
-                        "Replace Study closes the current result and discards unsaved edits before loading. The file stays here. Loading uses part of the remaining time.",
+                        if inspect_only {
+                            "Inspect only. Training has ended. Replace Study discards unsaved edits and closes the current result. Loading uses some of the remaining time."
+                        } else {
+                            "Replace Study closes the current result and discards unsaved edits before loading. The file stays here. Loading uses part of the remaining time."
+                        },
                         GOLD,
                     );
                     if button(ui, action, "Replace Study", Some(MINT)) {

@@ -94,11 +94,7 @@ impl Trainer {
     fn new(setup: &Setup, cancel: &AtomicBool) -> Result<Self, String> {
         let live = setup.live_session(cancel)?;
         #[cfg(target_os = "macos")]
-        let recipe = if setup.limits.compact == Some(crate::desktop::model::Compact::Stock) {
-            serde_json::to_vec(setup).map_err(|_| "Could not retain the live setup.")?
-        } else {
-            Vec::new()
-        };
+        let recipe = serde_json::to_vec(setup).map_err(|_| "Could not retain the live setup.")?;
         Ok(Self {
             live,
             #[cfg(target_os = "macos")]

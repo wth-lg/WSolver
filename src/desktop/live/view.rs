@@ -26,6 +26,10 @@ fn fixed(setup: &Setup) -> bool {
     matches!(setup.limits.compact, Some(Compact::Hs15 | Compact::Hs30))
 }
 
+pub(super) fn at_limit(setup: &Setup, round: u32) -> bool {
+    round == 100_000 || fixed(setup) && round == setup.limits.max_iterations
+}
+
 pub(super) fn percent(value: f64) -> String {
     if value > 0. && !(0.0001..1000.).contains(&value) {
         format!("{value:.3e}%")
@@ -37,10 +41,6 @@ pub(super) fn percent(value: f64) -> String {
                 .trim_end_matches('.')
         )
     }
-}
-
-fn stock_saves(setup: &Setup) -> bool {
-    cfg!(target_os = "macos") && setup.limits.compact == Some(Compact::Stock)
 }
 
 fn entry(ui: &mut Ui, r: Rect, name: &str, value: &mut String) {
@@ -60,7 +60,7 @@ impl Draft {
             },
             cap: if p.iterations == cap && !fixed(setup) {
                 let next = (cap * 2).min(100_000);
-                if stock_saves(setup) {
+                if cfg!(target_os = "macos") {
                     // The first example ends on round 1. A limit of 2
                     // would strand the next result between save points.
                     next.next_multiple_of(10)
@@ -79,7 +79,7 @@ impl Draft {
         if p.exploitability_pct <= 0. {
             return Err("There is no smaller positive target. End live to release training.");
         }
-        if p.iterations == 100_000 || fixed(setup) && p.iterations == original {
+        if at_limit(setup, p.iterations) {
             return Err("This run has reached its round limit. End live to release training.");
         }
         let cap = self
@@ -110,7 +110,11 @@ impl Draft {
             heading(
                 ui,
                 pos2(x + 208., y + 13.),
-                format!("{} rounds · Fixed", self.cap),
+                format!(
+                    "{} {} · Fixed",
+                    self.cap,
+                    if self.cap == "1" { "round" } else { "rounds" }
+                ),
                 15.,
                 TEXT,
             );
@@ -130,7 +134,7 @@ impl Draft {
             paragraph(
                 ui,
                 rect(x + 414., y + 23., r.width() - 414., 45.),
-                if stock_saves(setup) {
+                if cfg!(target_os = "macos") {
                     "Save at 10, 20, 30…\nTime carries over."
                 } else {
                     "Time left carries over."
@@ -306,7 +310,11 @@ impl Analysis {
                 return Some(Action::Save);
             }
             #[cfg(target_os = "macos")]
-            let (left, hint) = if self.can_save {
+            let (left, hint) = if self.can_save
+                && (at_limit(setup, now) || sample.is_some_and(|p| p.exploitability_pct <= 0.))
+            {
+                (366., "Save to inspect this strategy later.")
+            } else if self.can_save {
                 (366., "Save a study to resume after quitting.")
             } else {
                 (204., progress::ELIGIBILITY)
