@@ -69,8 +69,11 @@ impl Prices {
         }
         if self.node != Some(node) {
             let profile = p.clone();
+            let actor = p.decision(node).unwrap().actor;
             let sampling = if line.iter().all(|&(_, a)| a == Action::Fold) {
                 Sampling::Uniform
+            } else if line.iter().any(|&(seat, _)| seat == actor) {
+                Sampling::Balanced
             } else {
                 Sampling::Focused
             };
@@ -199,10 +202,10 @@ fn draw(ui: &Ui, r: Rect, c: &Chart, hand: Option<usize>) {
         }
     }
     let y = 32. + c.actions.len() as f32 * 41. + 14.;
-    let method = if c.sampling == Sampling::Uniform {
-        "Uniform"
-    } else {
-        "Focused"
+    let method = match c.sampling {
+        Sampling::Uniform => "Uniform",
+        Sampling::Focused => "Focused",
+        Sampling::Balanced => "Mixed draws",
     };
     let source = format!(
         "{method}   ·   {} accepted   ·   {:.0} effective here",
