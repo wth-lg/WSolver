@@ -38,6 +38,23 @@ pub struct Chance {
 }
 
 impl Flop {
+    // With focused proposals each ticket rounds upward, so this product
+    // is also an acceptance probability. A fixed hand is certain in the
+    // conditional distribution. Remove its constant correction.
+    pub(super) fn for_play(
+        &self,
+        seed: u64,
+        start: u64,
+        hand: Option<u16>,
+    ) -> Result<Chance, String> {
+        let hero = self.first();
+        let mut c = self.chance(seed, start, Sampling::Focused, hand.map(|id| (hero, id)))?;
+        if let Some(id) = hand {
+            c.corrections[hero * COMBOS + id as usize].scale = 1.;
+        }
+        Ok(c)
+    }
+
     /// Focused sampling uses prior actions from all six seats. Balanced
     /// mixes each live seat with 25% uniform play for rare-hand coverage.
     /// Uniform is a reference proposal. Every mode corrects for its actual

@@ -16,7 +16,7 @@ use chop_solver::{
     eval::evaluate,
     solve::ComboReport,
 };
-use random::Random;
+pub(crate) use random::Random;
 use std::{cmp::Ordering, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
