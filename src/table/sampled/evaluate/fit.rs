@@ -37,10 +37,10 @@ impl Fit {
         Self { lanes, offset }
     }
 
-    pub fn add(
+    pub fn add<F: Frozen>(
         &mut self,
         plan: &Plan,
-        profile: &impl Frozen,
+        profile: &F,
         deals: &[Sample],
         cancel: &AtomicBool,
     ) -> bool {
@@ -54,7 +54,8 @@ impl Fit {
                     if cancel.load(Ordering::Relaxed) {
                         return false;
                     }
-                    let seats = deal.combos().len();
+                    let seats = F::FIXED_SEATS.unwrap_or(deal.combos().len());
+                    debug_assert_eq!(seats, deal.combos().len());
                     let mut hand = [0; MAX_SEATS];
                     for (seat, &id) in deal.combos().iter().enumerate() {
                         hand[seat] = plan.local[seat][id as usize];
@@ -71,13 +72,11 @@ impl Fit {
                         // edges that had zero probability in the trained profile.
                         for (a, p) in profile.strategy(i, h).iter().enumerate() {
                             let child = &mut lane.reach[b.first + a];
+                            // Scale contiguous lanes, then omit the actor’s own action.
                             for i in 0..seats {
-                                child[i] = if i == b.actor {
-                                    parent[i]
-                                } else {
-                                    parent[i] * p
-                                };
+                                child[i] = parent[i] * p;
                             }
+                            child[b.actor] = parent[b.actor];
                         }
                     }
                     let policy = plan.policy_ids(deal, hand);

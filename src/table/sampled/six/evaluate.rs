@@ -36,6 +36,7 @@ pub struct Reply {
 }
 
 impl Frozen for Profile {
+    const FIXED_SEATS: Option<usize> = Some(SEATS);
     fn strategy(&self, decision: usize, hand: usize) -> &[f64] {
         self.decisions[decision].classes[hand].strategy()
     }
