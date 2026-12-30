@@ -49,7 +49,7 @@ are historical. They used the CLI at `0.1.0-alpha.1` (commit `25de672`).
 how much each player could gain by changing strategy, then see why a
 profitable bluff might still have to give way to another hand.
 
-The workflow table below covers 0.67.0. Start with the
+The workflow table below covers 0.68.0. Start with the
 [Mac quick start](../README.md#mac-quick-start) or [local tools](local-tools.md).
 To compare the same decision on different boards, try [cash flop reports](cash-reports.md).
 To play first, try [five quick hands](local-tools.md#five-quick-hands). Compare each
@@ -268,7 +268,7 @@ keeps one live Stock run on this Mac for the same app build.
 full grid of 49 turns or 48 rivers. River comparisons keep the turn fixed.
 Each hand counts in proportion to how often it reaches the decision.
 
-| Study task | GTO Wizard documents | WSolver 0.67.0 |
+| Study task | GTO Wizard documents | WSolver 0.68.0 |
 | --- | --- | --- |
 | Build a range | [Range Builder](https://help.gtowizard.com/how-to-use-the-range-builder/) and [reached ranges](https://help.gtowizard.com/ranges-tab/) | [Paint ranges](three-way.md#paint-a-range-and-solve-again) in a three-seat study. Use groups, individual suits or text. Preview blockers before choosing a card. The [map after solving](three-way.md#find-a-hand-in-the-map) shows the hands that reach a decision. |
 | Inspect a hand | [Single Size Solutions](https://blog.gtowizard.com/single-size-solutions-are-live-new-pricing-50x-more-solutions/) and [range and equity filters](https://help.gtowizard.com/ranges-tab/) | [Ready cash](local-tools.md#ready-cash) opens 12 heads-up studies at 20 bb and [six flops at 100 bb](local-tools.md#six-handed-starts) from Home or Library. [Study another flop](local-tools.md#study-another-flop) uses the 20 bb chart or 100 bb assumed ranges. [Deal a matching flop](cash-reports.md#deal-a-matching-flop) can start a fresh solve at the selected decision. [Matchups](local-tools.md#choose-a-cash-matchup) opens editable cash examples with preset ranges. [Find](local-tools.md#find-a-task) searches tasks. [Tree](local-tools.md#walk-the-betting-tree) shows how often a line occurs. [Copy ranges](local-tools.md#copy-ranges) exports one seat’s exact hands and weights at a time. Switch between [Table and Grid](local-tools.md#switch-between-table-and-grid), [choose exact suits](local-tools.md#choose-a-hand-and-read-the-gap), inspect [hand groups](local-tools.md#compare-hand-groups), compare actions on the [EV map](local-tools.md#read-the-ev-map), [compare two hands](local-tools.md#compare-hands) or [filter and reopen saved solutions](local-tools.md#reopen-a-saved-solution). [Export a copy](local-tools.md#export-a-saved-solution-on-mac) or [keep a shared decision](local-tools.md#keep-a-shared-decision) for private practice. Compare [equity by deal share](local-tools.md#read-the-equity-graph), [blockers](local-tools.md#compare-ranges) or [next cards](local-tools.md#compare-cards). A [Decision report](local-tools.md#compare-one-decision-across-cards) follows one range or holding across cards and opens the selected decision with both ranges. |
