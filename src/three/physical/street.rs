@@ -1,8 +1,8 @@
 //! Conditional action frequencies across the next deal. Earlier actions
-//! stay fixed. No new regrets, best responses or hand reports are built.
+//! stay fixed. The optional continuation follows the original strategy.
 use super::{
     Board, Card, HandFilter, Profile, QueryCost, Storage, check, mass::Pool, outcomes::Population,
-    profile::Support,
+    profile::Support, sweep::Sweep,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -17,6 +17,9 @@ pub struct StreetReport {
     pub reach: Option<f64>,
     /// Action frequencies before revealing the next card.
     pub rates: Option<Vec<f64>>,
+    /// Average net ticks from the study start. Only present for priced
+    /// reports with positive probability.
+    pub net: Option<[f64; 3]>,
     /// Feasible cards, including those ruled out by earlier bets.
     pub rows: Vec<StreetCard>,
 }
@@ -29,6 +32,9 @@ pub struct StreetCard {
     pub probability: Option<f64>,
     /// Frequencies for the hands reaching this decision on this card.
     pub rates: Option<Vec<f64>>,
+    /// Average net ticks from the study start. Only present for priced
+    /// reports with positive probability.
+    pub net: Option<[f64; 3]>,
 }
 
 #[derive(Clone, Default)]
@@ -36,6 +42,7 @@ struct Sample {
     prior: f64,
     mass: f64,
     actions: [f64; 7],
+    net: [f64; 3],
 }
 
 fn rates(actions: &[f64], mass: f64) -> Option<Vec<f64>> {
@@ -52,6 +59,28 @@ impl<T: Storage> Profile<T> {
         board: &[Card],
         workers: usize,
         memory_mib: usize,
+    ) -> Result<QueryCost, String> {
+        self.action_budget(node, board, workers, memory_mib, false)
+    }
+
+    /// Memory and worker allowance for [Self::priced_actions], including
+    /// one serial continuation workspace per concurrently evaluated card.
+    pub fn priced_street_cost(
+        &self,
+        node: usize,
+        board: &[Card],
+        workers: usize,
+        memory_mib: usize,
+    ) -> Result<QueryCost, String> {
+        self.action_budget(node, board, workers, memory_mib, true)
+    }
+    fn action_budget(
+        &self,
+        node: usize,
+        board: &[Card],
+        workers: usize,
+        memory_mib: usize,
+        prices: bool,
     ) -> Result<QueryCost, String> {
         let game = &self.game;
         let blocks = &game.map.blocks;
@@ -74,10 +103,15 @@ impl<T: Storage> Profile<T> {
             + (52 - board.len()) * size_of::<StreetCard>()
             + (53 - board.len()) * b.width * size_of::<f64>();
         let by_hand = game.table.work(game.stats()).by_hand;
-        let worker = size_of::<Support>()
+        let mut worker = size_of::<Support>()
             + cards.hands()[seat].len() * (size_of::<bool>() + size_of::<f64>())
             + usize::from(by_hand) * (size_of::<Pool>() + 3 * Pool::MATRIX_BYTES);
-        let units = if by_hand { n } else { cards.triples() };
+        let mut units = if by_hand { n } else { cards.triples() };
+        if prices {
+            worker += self.evaluation_bytes() - game.profile_bytes();
+            // A deeper subtree may include many later chance copies.
+            units = units.max(b.span);
+        }
         QueryCost::cards(
             fixed,
             worker,
@@ -115,53 +149,96 @@ impl<T: Storage> Profile<T> {
     ) -> Result<StreetReport, String> {
         check(cancel)?;
         let cost = self.street_cost(node, board, workers, memory_mib)?;
+        self.collect_actions(node, board, filter, cost, false, cancel)
+    }
+    /// As [Self::filtered_actions], also pricing the remaining strategy
+    /// after each card. The original policies apply to every future action.
+    pub fn priced_actions(
+        &self,
+        node: usize,
+        board: &[Card],
+        filter: Option<HandFilter<'_>>,
+        workers: usize,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<StreetReport, String> {
+        check(cancel)?;
+        let cost = self.priced_street_cost(node, board, workers, memory_mib)?;
+        self.collect_actions(node, board, filter, cost, true, cancel)
+    }
+    fn collect_actions(
+        &self,
+        node: usize,
+        board: &[Card],
+        filter: Option<HandFilter<'_>>,
+        cost: QueryCost,
+        prices: bool,
+        cancel: &AtomicBool,
+    ) -> Result<StreetReport, String> {
         let game = &self.game;
         let visible = game.cards().lookup(board).unwrap();
         let b = game.map.blocks[node];
         let seat = b.actor.unwrap();
         let Population { reach, initial } = self.observed(node, board, filter)?;
         let mut samples = vec![Sample::default(); 52];
-        cost.fill(&mut samples, |(i, out)| {
-            check(cancel)?;
-            if board.contains(&(i as Card)) {
-                return Ok(());
-            }
-            let mut cards = [0; 5];
-            cards[..board.len()].copy_from_slice(board);
-            cards[board.len()] = i as Card;
-            let next = &cards[..b.len];
-            let cols = game.columns(node, next).unwrap();
-            let support = game
-                .table
-                .support(seat, next, &reach, initial.as_ref(), cancel)?;
-            out.prior = support.board_mass;
-            for (h, (&other, &own)) in support.opposing.iter().zip(&reach[seat]).enumerate() {
-                let w = other * own;
-                if w == 0. {
-                    continue;
+        let sweep = Sweep::new(game, cancel);
+        cost.fill_with(
+            &mut samples,
+            || prices.then(|| sweep.workspace()),
+            |work, (i, out)| {
+                check(cancel)?;
+                if board.contains(&(i as Card)) {
+                    return Ok(());
                 }
-                out.mass += w;
-                for a in 0..b.width {
-                    out.actions[a] += w * self.probability(cols, h, a);
+                let mut cards = [0; 5];
+                cards[..board.len()].copy_from_slice(board);
+                cards[board.len()] = i as Card;
+                let next = &cards[..b.len];
+                let cols = game.columns(node, next).unwrap();
+                let support = game
+                    .table
+                    .support(seat, next, &reach, initial.as_ref(), cancel)?;
+                out.prior = support.board_mass;
+                for (h, (&other, &own)) in support.opposing.iter().zip(&reach[seat]).enumerate() {
+                    let w = other * own;
+                    if w == 0. {
+                        continue;
+                    }
+                    out.mass += w;
+                    for a in 0..b.width {
+                        out.actions[a] += w * self.probability(cols, h, a);
+                    }
                 }
-            }
-            Ok(())
-        })?;
+                if out.mass > 0.
+                    && let Some(work) = work
+                {
+                    let public = game.cards().lookup(next).unwrap();
+                    let rows = &self.policy[cols.start..cols.start + b.span];
+                    out.net = sweep.on_board(node, public, &reach, rows, work)?;
+                }
+                Ok(())
+            },
+        )?;
         let mut total = Sample::default();
         // Each private deal permits exactly 52 - visible - 6 cards.
         // Thus summing unnormalized masses gives a common denominator.
         for s in &samples {
             total.prior += s.prior;
             total.mass += s.mass;
+            for (v, w) in total.net.iter_mut().zip(s.net) {
+                *v += w;
+            }
             for i in 0..b.width {
                 total.actions[i] += s.actions[i];
             }
         }
+        let net = |s: &Sample| (prices && s.mass > 0.).then(|| s.net.map(|v| v / s.mass));
         let mut rows = Vec::with_capacity(52 - board.len());
         for (i, s) in samples.into_iter().enumerate() {
             if s.prior > 0. {
                 rows.push(StreetCard {
                     card: i as Card,
+                    net: net(&s),
                     probability: (total.mass > 0.).then(|| s.mass / total.mass),
                     rates: rates(&s.actions[..b.width], s.mass),
                 });
@@ -170,6 +247,7 @@ impl<T: Storage> Profile<T> {
         check(cancel)?;
         Ok(StreetReport {
             visible,
+            net: net(&total),
             cost,
             seat,
             reach: (total.prior > 0.).then(|| (total.mass / total.prior).min(1.)),

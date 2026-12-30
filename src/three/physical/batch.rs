@@ -33,14 +33,33 @@ impl QueryCost {
         out: &mut [T],
         sample: impl Fn((usize, &mut T)) -> Result<(), String> + Send + Sync,
     ) -> Result<(), String> {
+        self.fill_with(out, || (), |_, row| sample(row))
+    }
+
+    /// Private scratch is reused across consecutive slots. A worker never
+    /// enters another pool while it holds a batch workspace.
+    pub(super) fn fill_with<T: Send, W>(
+        self,
+        out: &mut [T],
+        init: impl Fn() -> W + Send + Sync,
+        sample: impl Fn(&mut W, (usize, &mut T)) -> Result<(), String> + Send + Sync,
+    ) -> Result<(), String> {
         if self.workers == 1 {
-            return out.iter_mut().enumerate().try_for_each(sample);
+            let mut work = init();
+            return out
+                .iter_mut()
+                .enumerate()
+                .try_for_each(|r| sample(&mut work, r));
         }
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(self.workers)
             .stack_size(STACK)
             .build()
             .map_err(|e| e.to_string())?;
-        pool.install(|| out.par_iter_mut().enumerate().try_for_each(sample))
+        pool.install(|| {
+            out.par_iter_mut()
+                .enumerate()
+                .try_for_each_init(init, sample)
+        })
     }
 }

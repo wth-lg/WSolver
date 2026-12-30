@@ -227,6 +227,38 @@ impl<'a, T: Storage> Sweep<'a, T> {
         })
     }
 
+    /// Run the profile from an already dealt board. The caller split
+    /// across its cards, so play this copy once and visit later chance
+    /// nodes in the ordinary way. Return unnormalized net ticks.
+    pub(super) fn on_board(
+        &self,
+        node: usize,
+        board: Board,
+        reach: &[Vec<f64>; 3],
+        rows: &[f64],
+        work: &mut Work,
+    ) -> Result<[f64; 3], String> {
+        debug_assert_eq!(self.workers, 1);
+        self.play(
+            node,
+            board,
+            reach.each_ref().map(Vec::as_slice),
+            rows,
+            &mut work.result,
+            Scratch {
+                values: &mut work.scratch,
+                scans: &mut work.scans,
+            },
+        )?;
+        Ok([0, 1, 2].map(|s| {
+            reach[s]
+                .iter()
+                .zip(&work.result[self.base[s]..])
+                .map(|(w, v)| w * v)
+                .sum()
+        }))
+    }
+
     fn visit<P: Play>(
         &self,
         i: usize,
