@@ -84,6 +84,8 @@ Click **Find** at the right end of the header on any tab. Type
 Or press **Command-K** outside text fields and dialogs, type the same words
 and press **Enter**. The up and down arrows move between results. **Esc**
 closes Find. It searches built-in tasks on this Mac.
+Type `board report` to [review decisions on similar boards](board-report.md)
+using the hands currently open in Review.
 
 ## Ready cash
 
@@ -2149,6 +2151,18 @@ match. To work with the original hands instead, **Open** the saved copy
 after saving any work you want to keep.
 
 ### Decision patterns
+
+Choose **Review → Board report** for [a guided example with pocket
+eights](board-report.md). With a fresh queue you can also reach the
+report through **Session → Decision patterns**. **By line** follows
+the action sequence. **By board** groups public cards by repeated ranks
+and suit counts. **By high card** follows the highest rank on each street.
+
+The toolbar shortcut starts with any active Review filter. **Loss filter**
+narrows the choices within those hands. Select **All decisions** to clear
+it. **Retry report** uses all matching grades across pages. **Details →
+Retry graded** uses just that group. To grade an unpriced group, choose
+**Details → Add group** and enter or pick a pair of ranges for that street.
 
 1. Choose **Review → Session → Load sample queue → Grade session**, then
    **Breakdown → Decision patterns**. We saw eight opportunities and
