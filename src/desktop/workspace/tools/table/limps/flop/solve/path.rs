@@ -1,6 +1,7 @@
 //! Inspect a public line without seeing any private deal.
 mod deck;
 mod inspect;
+mod joint;
 use super::super::play::spot::Drill;
 use super::super::{FULL, SHORT, bb, contributions};
 use super::{Study, name};
