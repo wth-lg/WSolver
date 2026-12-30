@@ -292,7 +292,7 @@ impl ResultView {
             "Follow actions",
             Some(MINT),
         ) {
-            self.path = Some(path::Path::default());
+            self.path = Some(path::Path::new(self.hand));
             ui.ctx().request_discard("Explore actions");
             return false;
         }
