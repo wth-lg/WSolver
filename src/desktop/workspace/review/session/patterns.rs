@@ -2,7 +2,7 @@
 use super::*;
 use history::{
     analysis::WagerIssue,
-    batch::patterns::{Group, Missing, Patterns, RESPONSES, Rank, position},
+    batch::patterns::{Group, GroupBy, Missing, Pattern, Patterns, RESPONSES, Rank, position},
 };
 
 const PAGE: usize = 5;
@@ -13,6 +13,7 @@ pub(super) struct Page {
     record_count: usize,
     description: String,
     data: Patterns,
+    group_by: GroupBy,
     rank: Rank,
     order: Vec<usize>,
     start: usize,
@@ -25,36 +26,56 @@ impl Queue {
         if !button(ui, r, "Decision patterns", Some(BLUE)) || repeating(ui) {
             return false;
         }
-        self.show_patterns(ui, records, None);
+        self.show_patterns(ui, records, None, GroupBy::Line);
         self.focus = Some(ui.make_persistent_id("Current filter"));
         true
     }
 
-    fn show_patterns(&mut self, ui: &Ui, records: &[Record], filter: Option<&filter::Filter>) {
+    fn show_patterns(
+        &mut self,
+        ui: &Ui,
+        records: &[Record],
+        filter: Option<&filter::Filter>,
+        group_by: GroupBy,
+    ) {
+        let rank = self
+            .patterns
+            .as_ref()
+            .map_or(Rank::Frequency, |page| page.rank);
         let report = self.report.as_ref();
         let data = match filter {
-            None => Patterns::collect(records, &self.requests, report, 0..records.len(), |_, _| {
-                true
-            }),
+            None => Patterns::collect(
+                records,
+                &self.requests,
+                report,
+                group_by,
+                0..records.len(),
+                |_, _| true,
+            ),
             Some(f) => Patterns::collect(
                 records,
                 &self.requests,
                 report,
+                group_by,
                 f.hits.iter().map(|hit| hit.index),
                 |frame, action| f.matches_choice(frame, action),
             ),
         };
         self.patterns = Some(Box::new(Page {
             description: filter.map_or_else(
-                || "All loaded hands. Groups match the postflop line, position, big blind and price in USD.".into(),
+                || match group_by {
+                    GroupBy::Line => "All loaded hands. Groups match the postflop line, position, big blind and price in USD.".into(),
+                    GroupBy::Board => "All loaded hands. Groups match the street, repeated ranks and most cards in a suit. Lines and stakes may differ.".into(),
+                },
                 |f| f.summary(records.len()),
             ),
             revision: filter.map(|f| f.revision),
             record_count: records.len(),
             scope: ui.scope_id(),
-            order: data.order(Rank::Frequency),
+            order: data.order(rank),
+            group_by,
             data,
-            rank: Rank::Frequency,
+            rank,
             start: 0,
             detail: None,
             member: 0,
@@ -89,12 +110,30 @@ impl Queue {
         if page.record_count != records.len()
             || page.revision.is_some_and(|rev| rev != filter.revision)
         {
-            self.show_patterns(ui, records, filtered.then_some(filter));
+            self.show_patterns(ui, records, filtered.then_some(filter), page.group_by);
             self.focus = Some(ui.make_persistent_id("Current filter"));
             ui.ctx().request_discard("Refresh decision patterns");
             return None;
         }
         if page.detail.is_none() {
+            for (x, mode, name) in [
+                (0., GroupBy::Line, "By line"),
+                (108., GroupBy::Board, "By board"),
+            ] {
+                if button(
+                    ui,
+                    rect(p.x + x, p.y, 100., 34.),
+                    name,
+                    (page.group_by == mode).then_some(BLUE),
+                ) && mode != page.group_by
+                    && !repeating(ui)
+                {
+                    self.show_patterns(ui, records, filtered.then_some(filter), mode);
+                    self.focus = Some(ui.make_persistent_id(name));
+                    ui.ctx().request_discard("Group decisions");
+                    return None;
+                }
+            }
             for (x, w, label, current) in [
                 (216., 112., "All hands", false),
                 (336., 144., "Current filter", true),
@@ -107,7 +146,7 @@ impl Queue {
                 ) && current != filtered
                     && !repeating(ui)
                 {
-                    self.show_patterns(ui, records, current.then_some(filter));
+                    self.show_patterns(ui, records, current.then_some(filter), page.group_by);
                     self.focus = Some(ui.make_persistent_id(label));
                     ui.ctx().request_discard("Switch decision patterns");
                     return None;
@@ -189,17 +228,23 @@ fn cash(cents: i64) -> String {
 }
 
 fn title(g: &Group, full: bool) -> String {
-    let pos = match g.position {
+    let (position, price) = match g.pattern {
+        Pattern::Line {
+            position, price, ..
+        } => (position, price),
+        Pattern::Board(ranks, _) => return format!("{:?} · {}", g.street, ranks.label()),
+    };
+    let pos = match position {
         (1, 2) if full => "Out of position".into(),
         (2, 2) if full => "In position".into(),
         (1, 2) => "OOP".into(),
         (2, 2) => "IP".into(),
         (seat, n) => format!("Seat order {seat}/{n}"),
     };
-    let price = if g.price == 0 {
+    let price = if price == 0 {
         "Free to check".into()
     } else {
-        format!("{} to call", cash(g.price))
+        format!("{} to call", cash(price))
     };
     format!("{:?} · {pos} · {price}", g.street)
 }
@@ -212,6 +257,14 @@ fn hand(record: &Record) -> &Hand {
 }
 
 fn line(g: &Group, records: &[Record], full: bool) -> String {
+    if let Pattern::Board(_, suits) = g.pattern {
+        let unit = if g.hands == 1 { "hand" } else { "hands" };
+        let mut summary = format!("{} · {} {unit}", suits.label(), g.hands);
+        if full {
+            summary.push_str(". The group uses public cards through this street. It can include different stakes, prices and positions. Each decision counts once, even when you acted twice in a hand.");
+        }
+        return summary;
+    }
     let choice = &g.rows[0];
     let hand = hand(&records[choice.hand]);
     let mut parts = Vec::new();
@@ -277,7 +330,6 @@ impl Page {
     ) -> Option<usize> {
         let p = r.min;
         let data = &self.data;
-        heading(ui, p + vec2(0., 17.), "Decision patterns", 23., TEXT);
         let mean = if data.grades == 0 {
             "—".to_owned()
         } else {
@@ -319,7 +371,7 @@ impl Page {
         readout(ui, rect(p.x, p.y + 40., 800., 50.), "coverage", || {
             format!(
                 "Decision patterns. {}. {counts}. Mean per grade {mean}. {excluded}",
-                self.description
+                self.description.trim_end_matches('.')
             )
         });
         label(ui, p + vec2(0., 121.), "Rank by", 15., MUTED);
@@ -344,7 +396,11 @@ impl Page {
                 self.start = 0;
             }
         }
-        label(ui, p + vec2(12., 162.), "Postflop opportunity", 14., MUTED);
+        let column = match self.group_by {
+            GroupBy::Line => "Postflop opportunity",
+            GroupBy::Board => "Board when you acted",
+        };
+        label(ui, p + vec2(12., 162.), column, 14., MUTED);
         for (x, name) in [
             (352., "Seen"),
             (424., "Graded"),
@@ -380,7 +436,10 @@ impl Page {
                 16.,
                 TEXT,
             );
-            let prefix = format!("Line {} · {}", i + 1, line(g, records, false));
+            let prefix = match self.group_by {
+                GroupBy::Line => format!("Line {} · {}", i + 1, line(g, records, false)),
+                GroupBy::Board => line(g, records, false),
+            };
             fit(
                 ui,
                 rect(tile.left() + 12., tile.top() + 26., 285., 23.),
@@ -462,7 +521,10 @@ fn detail(
     focus: &mut Option<Id>,
 ) -> Option<usize> {
     let p = r.min;
-    let name = format!("{}   ·   BB {}", title(g, true), cash(g.blind));
+    let name = match g.pattern {
+        Pattern::Line { blind, .. } => format!("{}   ·   BB {}", title(g, true), cash(blind)),
+        Pattern::Board(..) => title(g, true),
+    };
     fit(ui, rect(p.x, p.y, 486., 34.), &name, 20., TEXT);
     let area = rect(p.x, p.y + 41., 800., 68.);
     let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
@@ -486,10 +548,24 @@ fn detail(
         .collect::<Vec<_>>()
         .join("    ·    ");
     let g_count = g.graded.len();
-    let hands = if g_count == 1 { "hand" } else { "hands" };
-    let coverage = format!("Graded {g_count} of {n}   ·   {g_count} graded {hands}");
+    let hands = if g.graded_hands == 1 { "hand" } else { "hands" };
+    let coverage = format!(
+        "Graded {g_count} of {n}   ·   {} graded {hands}",
+        g.graded_hands
+    );
     let observed = format!("Recorded    {responses}");
-    label(ui, p + vec2(0., 127.), &observed, 16., TEXT);
+    let width = ui
+        .painter()
+        .layout_no_wrap(coverage.clone(), FontId::proportional(15.), MINT)
+        .size()
+        .x;
+    fit(
+        ui,
+        rect(p.x, p.y + 111., 788. - width, 31.),
+        &observed,
+        16.,
+        TEXT,
+    );
     right(ui, p + vec2(800., 127.), &coverage, 15., MINT);
     readout(ui, rect(p.x, p.y + 110., 800., 36.), "observed", || {
         format!("{observed}. {coverage}")
