@@ -1,4 +1,7 @@
 //! Conditional prices on a line where no more decisions are possible.
+mod cards;
+pub use cards::{CardBreakdown, CardPrice, Distribution};
+
 use super::{
     Board, Card, Profile, QueryCost, Storage, check, orders::STACK, read::Totals, runouts::Forced,
 };
@@ -66,6 +69,8 @@ pub struct FinalBoard {
 
 #[derive(Debug)]
 pub struct RunoutReport {
+    /// Board when betting stopped, in street order.
+    pub visible: Board,
     /// Worker count and payload selected for this query.
     pub cost: QueryCost,
     /// Probability of this line given the visible board, as in [super::Outcome].
@@ -89,7 +94,7 @@ struct Sample {
 }
 
 impl<T: Storage> Profile<T> {
-    fn runout_plan(&self, node: usize, board: &[Card]) -> Result<(usize, Forced), String> {
+    fn runout_plan(&self, node: usize, board: &[Card]) -> Result<(usize, Forced, Board), String> {
         let game = &self.game;
         let block = game.map.blocks.get(node).ok_or("unknown betting node")?;
         if block.actor.is_some()
@@ -104,7 +109,7 @@ impl<T: Storage> Profile<T> {
             .filter(|_| board.len() == block.len)
             .ok_or("supply the board in order up to the end of betting")?;
         let forced = Forced::new(visible);
-        Ok((block.first, forced))
+        Ok((block.first, forced, visible))
     }
 
     /// Upper bound for an ordinary or hand-filtered report. Includes
@@ -116,7 +121,7 @@ impl<T: Storage> Profile<T> {
         workers: usize,
         memory_mib: usize,
     ) -> Result<QueryCost, String> {
-        let (_, forced) = self.runout_plan(node, board)?;
+        let (_, forced, _) = self.runout_plan(node, board)?;
         self.outcome_budget(forced, workers, memory_mib)
     }
 
@@ -194,7 +199,7 @@ impl<T: Storage> Profile<T> {
         cancel: &AtomicBool,
     ) -> Result<RunoutReport, String> {
         check(cancel)?;
-        let (terminal, forced) = self.runout_plan(node, board)?;
+        let (terminal, forced, visible) = self.runout_plan(node, board)?;
         let cost = self.outcome_budget(forced, workers, memory_mib)?;
         let game = &self.game;
         let cards = game.cards();
@@ -257,6 +262,7 @@ impl<T: Storage> Profile<T> {
         }
         check(cancel)?;
         Ok(RunoutReport {
+            visible,
             cost,
             reach: (prior > 0.).then(|| (mass / prior).min(1.)),
             net: average(net, mass),
