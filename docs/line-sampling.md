@@ -5,6 +5,10 @@ cutoff with K♣ Q♦ on Q♠ 8♥ 3♣. Your call costs 3 big blinds (bb) and
 would make a 24 bb pot. How often did the computer actually see this
 situation when it checked the price?
 
+To try the decision with the answer hidden, follow the first two steps
+and press **P**. [Play five hands](call-drill.md#when-the-app-skips-a-grade)
+to see how training coverage affects the score.
+
 ## Try it on the Mac
 
 1. Open **Tools → Table → Limp pots → Train six seats → Check → Study

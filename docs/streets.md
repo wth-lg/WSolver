@@ -6,7 +6,8 @@ button or check first?
 
 ## Try a hand
 
-On a fresh launch, press **Command-K**, type `play river` and press Return.
+On a fresh launch, choose **Play to river** on Home. You can also press
+**Command-K**, type `play river` and press Return.
 **1** chooses the left action, **2** the right. To follow the first deal,
 check and call whenever the button bets.
 
@@ -117,7 +118,9 @@ why a large sample may still have very little evidence for one hand.
 The public history starts from a six-seat cash study with equal
 100 bb stacks and no rake. Two to six players can see the flop.
 The button is the dealer. Postflop play starts with the first remaining
-seat to the dealer's left. You play that seat in practice.
+seat to the dealer's left. **Play to river** starts you in that seat.
+You can also [practice a single decision](call-drill.md) as any player
+with a choice left, then play out the same deal.
 
 Each betting round permits checks and one opening bet. Facing that bet
 a player can call or fold. Practice uses half the pot on later streets,
