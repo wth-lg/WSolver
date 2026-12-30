@@ -66,7 +66,23 @@ impl<T: Storage> Profile<T> {
         memory_mib: usize,
         cancel: &AtomicBool,
     ) -> Result<Reading, String> {
+        self.read_with_workers(node, board, 1, memory_mib, cancel)
+    }
+
+    /// As [Self::read], allowing parallel action analysis. The original
+    /// memory limit applies to all workers together.
+    pub fn read_with_workers(
+        &self,
+        node: usize,
+        board: &[Card],
+        workers: usize,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Reading, String> {
         check(cancel)?;
+        if !(1..=32).contains(&workers) {
+            return Err("use 1–32 card workers".into());
+        }
         let game = &self.game;
         let b = game.map.blocks.get(node).ok_or("unknown betting node")?;
         let first = if node == 0 {
@@ -93,7 +109,7 @@ impl<T: Storage> Profile<T> {
         let pending = board.len() < b.len;
         if !pending && b.actor.is_some() {
             return self
-                .analyze(node, board, memory_mib, cancel)
+                .analyze_with_workers(node, board, workers, memory_mib, cancel)
                 .map(Reading::Act);
         }
 
