@@ -1,6 +1,7 @@
 //! Inspect the exact chance distribution on the current all-in line.
 mod filter;
 mod grid;
+mod line;
 use super::*;
 use wsolver::three::physical::{CardBreakdown, CardPrice, HandFilter, RunoutReport};
 
@@ -22,6 +23,7 @@ enum Metric {
 
 #[derive(Default)]
 pub(super) struct Report {
+    line: Option<line::History>,
     edit: Option<filter::Draft>,
     filter: Option<filter::Selection>,
     job: Option<Job<RunoutReport>>,
@@ -73,12 +75,23 @@ impl Report {
         ui: &mut Ui,
         r: Rect,
         result: &Arc<Solution>,
-        step: &Step,
+        history: &[Step],
         budget: usize,
     ) -> bool {
+        let step = history.last().unwrap();
+        let game = result.profile.game();
+        let all_in = table::all_in(game, game.tree().node(step.id).unwrap());
+        if let (Some(page), Some(data)) = (&mut self.line, &self.data) {
+            if page.show(ui, r, game, history, data, self.filter.as_ref()) {
+                self.line = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("View line")));
+                ui.ctx().request_discard("Return to the selected card");
+            }
+            return false;
+        }
         if let Some(form) = &mut self.edit {
             let cards = result.profile.game().cards();
-            if let Some(exit) = form.show(ui, r, step, cards, self.filter.is_some()) {
+            if let Some(exit) = form.show(ui, r, step, cards, self.filter.is_some(), all_in) {
                 match exit {
                     filter::Exit::Cancel => {
                         self.edit = None;
@@ -219,6 +232,17 @@ impl Report {
                 return false;
             }
         }
+        if button(
+            ui,
+            rect(x + 164., back.top(), 118., back.height()),
+            "View line",
+            None,
+        ) {
+            self.line = Some(line::History::default());
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to cards")));
+            ui.ctx().request_discard("Review the betting history");
+            return false;
+        }
         let note = if let Some(turn) = self.turn {
             format!(
                 "{} possible  ·  {}   {}",
@@ -227,7 +251,15 @@ impl Report {
                 frequency(turn.value.probability.unwrap())
             )
         } else {
-            format!("{} possible  ·  After the all-in", view.rows.len())
+            format!(
+                "{} possible  ·  {}",
+                view.rows.len(),
+                if all_in {
+                    "After the all-in"
+                } else {
+                    "Betting complete"
+                }
+            )
         };
         label(ui, pos2(x, y + 51.), &note, 15., MUTED);
         for (i, &c) in board.iter().enumerate() {

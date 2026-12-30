@@ -46,25 +46,25 @@ impl Draft {
         step: &Step,
         cards: &Cards,
         active: bool,
+        all_in: bool,
     ) -> Option<Exit> {
         panel(ui, r);
         let w = (r.width() - 80.).min(740.);
         let x = r.center().x - w * 0.5;
         let y = r.center().y - 220.;
-        heading(
-            ui,
-            pos2(x, y + 18.),
-            "Which hands reached the all-in?",
-            24.,
-            TEXT,
-        );
+        let title = if all_in {
+            "Which hands reached the all-in?"
+        } else {
+            "Which hands reached this line?"
+        };
+        heading(ui, pos2(x, y + 18.), title, 24., TEXT);
         if button(ui, rect(x + w - 107., y, 107., 39.), "Cancel", None) {
             return Some(Exit::Cancel);
         }
         let note = "Look back at the same bets with a hand or group in one seat. Other players keep their strategies. A folded hand still takes two cards out of the deck.";
         paragraph(ui, rect(x, y + 55., w - 12., 56.), note, MUTED);
         readout(ui, rect(x, y, w - 120., 109.), "about filter", || {
-            format!("Which hands reached the all-in? {note}")
+            format!("{title} {note}")
         });
         for i in 0..3 {
             let bounds = rect(x + i as f32 * 103., y + 119., 97., 40.);

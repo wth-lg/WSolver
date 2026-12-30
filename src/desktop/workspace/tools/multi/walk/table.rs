@@ -81,11 +81,19 @@ pub(super) fn paint(ui: &Ui, r: Rect, g: &Game<Adaptive>, node: Node<'_>, s: &St
     }
 }
 
-pub(super) fn outcome(ui: &Ui, r: Rect, node: Node<'_>, out: &Outcome) {
+pub(super) fn all_in(g: &Game<Adaptive>, node: Node<'_>) -> bool {
+    (0..3).any(|i| node.live_mask() & (1 << i) != 0 && node.committed()[i] == g.stacks()[i])
+}
+
+pub(super) fn outcome(ui: &Ui, r: Rect, game: &Game<Adaptive>, node: Node<'_>, out: &Outcome) {
     let title = if node.live_mask().count_ones() == 1 {
         "Won by a fold"
     } else if node.board_len() < 5 {
-        "All-in result"
+        if all_in(game, node) {
+            "All-in result"
+        } else {
+            "Betting complete"
+        }
     } else {
         "Showdown"
     };
@@ -95,7 +103,7 @@ pub(super) fn outcome(ui: &Ui, r: Rect, node: Node<'_>, out: &Outcome) {
     let note = if out.net.is_none() {
         "This line is never played. There is no conditional average to show."
     } else if node.board_len() < 5 && node.live_mask().count_ones() > 1 {
-        "Net amounts include every legal runout after the all-in."
+        "Net amounts include every legal runout after betting ends."
     } else {
         "Average net amounts across hands that reach this result."
     };
