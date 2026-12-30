@@ -55,7 +55,17 @@ pub(super) fn show(
     right(ui, cols(0.97, y + 96.), "Net (bb)", 14., MUTED);
     let count = node.choices().len();
     let h = ((r.height() - 191.) / count as f32).min(73.);
+    let mut has_ban = false;
     for (i, (action, child)) in node.choices().enumerate() {
+        // A strategy can assign a legal move exactly zero. Only its explicit
+        // constraints (including forced remainders) identify a forbidden move.
+        let mut locks = d.hands.iter().map(|h| h.lock?.shares().nth(i)?);
+        let fixed = locks
+            .next()
+            .flatten()
+            .filter(|bp| locks.all(|f| f == Some(*bp)));
+        let banned = fixed == Some(0);
+        has_ban |= banned;
         let row = rect(x, y + 114. + i as f32 * h, r.width(), h - 6.);
         let label = name(action, node, child);
         let value = d.rates.as_ref().map(|_| {
@@ -67,10 +77,14 @@ pub(super) fn show(
                 / 100.
         });
         let gain = value.map_or_else(|| "—".into(), net_bb);
-        let freq = d
-            .rates
-            .as_ref()
-            .map_or_else(|| "—".into(), |v| frequency(v[i]));
+        let freq = match fixed {
+            Some(0) => "Locked out".into(),
+            Some(bp) => format!("Fixed {}%", f64::from(bp) / 100.),
+            None => d
+                .rates
+                .as_ref()
+                .map_or_else(|| "—".into(), |v| frequency(v[i])),
+        };
         let detail = if let (Some(rates), Some(v)) = (&d.rates, value) {
             format!(
                 "{} of the range. Net {} bb.",
@@ -84,7 +98,16 @@ pub(super) fn show(
         } else {
             "No deals take this line.".into()
         };
+        let detail = match fixed {
+            Some(0) => format!("Locked out for every hand. Explore a hypothetical move. {detail}"),
+            Some(bp) => format!(
+                "Fixed at {}% for every hand. {detail}",
+                f64::from(bp) / 100.
+            ),
+            None => detail,
+        };
         let color = match action {
+            _ if banned => MUTED,
             Action::Check | Action::Call => MINT,
             Action::Fold => BLUE,
             Action::RaiseTo(_) => GOLD,
@@ -107,8 +130,20 @@ pub(super) fn show(
         }
         let mid = row.center().y;
         heading(ui, cols(0.025, mid), &label, 15., color);
-        right(ui, cols(0.71, mid), &freq, 15., TEXT);
-        right(ui, cols(0.97, mid), &gain, 15., TEXT);
+        right(
+            ui,
+            cols(0.71, mid),
+            &freq,
+            15.,
+            if fixed.is_some() { GOLD } else { TEXT },
+        );
+        right(
+            ui,
+            cols(0.97, mid),
+            &gain,
+            15.,
+            if banned { MUTED } else { TEXT },
+        );
         if let Some(rates) = &d.rates {
             let f = rates[i] as f32;
             let bar = rect(row.left() + 8., row.bottom() - 5., row.width() - 16., 3.);
@@ -129,6 +164,12 @@ pub(super) fn show(
     let n = d.hands.iter().filter(|h| h.lock.is_some()).count();
     let hint = if sizes {
         "Net is the result in bb if every hand takes this move, then plays as solved.".into()
+    } else if has_ban {
+        let status = if n == 1 { "has" } else { "have" };
+        format!(
+            "{n} of {} hands {status} a lock here. Locked out means no hand can play that move. You can still explore it and see its hypothetical net in bb.",
+            d.hands.len()
+        )
     } else if n == 0 {
         "Net shows what this seat would earn from the start if every hand took that move and then followed the strategy.".into()
     } else {

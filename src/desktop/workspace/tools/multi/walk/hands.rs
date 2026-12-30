@@ -177,14 +177,14 @@ fn rows(ui: &Ui, r: Rect, node: Node<'_>, h: &Hand, price: Option<&Prices>) {
             )
         };
         let (fixed, better) = (value(false), value(true));
-        heading(ui, at(0.02, mid), &name, 14., TEXT);
-        let locked = h
-            .lock
-            .is_some_and(|m| m.shares().nth(i).flatten().is_some());
-        let freq = if locked {
-            format!("Fixed  {}", frequency(h.policy[i]))
-        } else {
-            frequency(h.policy[i])
+        let rate = h.lock.and_then(|m| m.shares().nth(i).flatten());
+        let locked = rate.is_some();
+        let color = if rate == Some(0) { MUTED } else { TEXT };
+        heading(ui, at(0.02, mid), &name, 14., color);
+        let freq = match rate {
+            Some(0) => "Locked out".into(),
+            Some(bp) => format!("Fixed {}%", f64::from(bp) / 100.),
+            None => frequency(h.policy[i]),
         };
         right(
             ui,
@@ -193,13 +193,18 @@ fn rows(ui: &Ui, r: Rect, node: Node<'_>, h: &Hand, price: Option<&Prices>) {
             15.,
             if locked { GOLD } else { MINT },
         );
-        right(ui, at(0.755, mid), &fixed, 15., TEXT);
-        right(ui, at(0.98, mid), &better, 15., TEXT);
+        right(ui, at(0.755, mid), &fixed, 15., color);
+        right(ui, at(0.98, mid), &better, 15., color);
         let detail = format!(
             "{name}. {}{}. As played {fixed} bb. Best later {better} bb.",
             if locked { "Fixed " } else { "" },
             deal::frequency(h.policy[i])
         );
+        let detail = if rate == Some(0) {
+            format!("{detail} Locked out for this hand. Both prices are hypothetical.")
+        } else {
+            detail
+        };
         readout(ui, area, ("action price", i), || detail.clone());
         ui.interact(
             area,
@@ -211,7 +216,7 @@ fn rows(ui: &Ui, r: Rect, node: Node<'_>, h: &Hand, price: Option<&Prices>) {
     let hint = if price.is_none() {
         "No compatible opposing hands reach this line. Action values are unavailable."
     } else if h.lock.is_some() {
-        "Fixed rates include forced remainders. Each value tries that move once. As played keeps later locks. Best later frees this seat on later moves. Values are net bb."
+        "Fixed rates include forced remainders. Locked out means fixed at zero. Prices try each move once in net bb. As played keeps later locks. Best later frees this seat."
     } else {
         "Both columns show net bb from the start. As played follows the strategy after this move. Best later lets you optimize your future choices without locks."
     };
