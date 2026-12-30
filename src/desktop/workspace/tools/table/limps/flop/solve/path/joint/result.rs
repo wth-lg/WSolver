@@ -3,7 +3,7 @@ use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::equity::features::describe;
 
-fn rate(v: f64) -> String {
+pub(super) fn rate(v: f64) -> String {
     if v > 0. && v < 0.0001 {
         "<0.01%".to_string()
     } else if v < 1. && v > 0.9999 {

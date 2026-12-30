@@ -1,4 +1,5 @@
 //! Same turn, different future decisions.
+mod hands;
 mod result;
 mod settings;
 use super::super::Screen;
@@ -44,6 +45,7 @@ struct ResultView {
 }
 pub(super) struct Panel {
     spot: Spot,
+    hands: Option<Box<hands::GridView>>,
     draft: Option<Config>,
     previous: Option<Box<ResultView>>,
     run: Screen<ResultView>,
@@ -138,6 +140,7 @@ impl Panel {
             spot,
             run,
             progress,
+            hands: None,
             draft: None,
             previous: None,
         }
@@ -161,6 +164,19 @@ impl Panel {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect) -> bool {
+        if let Some(grid) = &mut self.hands
+            && let Screen::Ready(view) = &mut self.run
+        {
+            if let Some(selection) = grid.show(ui, row, area, &view.spot.board, &view.both.start) {
+                if let Some(pair) = selection {
+                    self.spot.pair = pair;
+                    view.spot.pair = pair;
+                }
+                self.hands = None;
+                ui.ctx().request_discard("Show this hand in both games");
+            }
+            return false;
+        }
         if let Some(draft) = &mut self.draft {
             if let Some(apply) = draft.show(ui, row, area, self.spot.bet) {
                 let selected = self.draft.take().unwrap();
@@ -237,6 +253,21 @@ impl Panel {
                 if button(ui, r, "River options", Some(BLUE)) || key(ui, Key::R) {
                     self.draft = Some(view.spot.config);
                     ui.ctx().request_discard("Edit river options");
+                    return false;
+                }
+                if button(
+                    ui,
+                    rect(row.right() - 468., row.top(), 140., row.height()),
+                    "Choose hand",
+                    None,
+                ) || key(ui, Key::G)
+                {
+                    self.hands = Some(Box::new(hands::GridView::new(
+                        &view.both.start,
+                        view.spot.pair,
+                        view.spot.bet,
+                    )));
+                    ui.ctx().request_discard("Explore the other hands");
                     return false;
                 }
                 view.show(ui, row, area)
