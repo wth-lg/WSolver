@@ -19,7 +19,7 @@ pub(super) fn show(
         .filter(|&s| pay[s] + i64::from(n.committed()[s]) > 0)
         .count()
         > 1;
-    let contested = h.board().len() == 5;
+    let contested = n.live_mask().count_ones() > 1;
     let title = if !contested {
         "Won by a fold"
     } else if shared {
@@ -125,7 +125,7 @@ fn detail(ui: &Ui, r: Rect, h: &Practice, s: usize, shared: bool) {
     };
     let head = format!("{}   ·   {title}", FULL[s]);
     heading(ui, pt(16.), &head, 20., if win { MINT } else { TEXT });
-    if !live || h.board().len() != 5 {
+    if !live || h.node().live_mask().count_ones() == 1 {
         let msg = if live {
             "Everyone else folded. The last player gets the pot, including any part of the bet nobody called. The hand ends here."
         } else {
