@@ -1,6 +1,6 @@
 //! Full action traversal on a frozen batch, with exact partial pruning.
 use super::super::{Cell, plan::Branch};
-use super::{CLASSES, COMBOS, Class, Coverage, Opening, SEATS, Showdown};
+use super::{ACTIONS, CLASSES, COMBOS, Class, Coverage, Opening, SEATS, Showdown};
 use crate::table::deals::sample::Sample;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -83,7 +83,7 @@ impl Lane {
         let at = b.start + h * b.len;
         let row = &cells[at..at + b.len];
         let denom: f64 = row.iter().map(|c| c.sum).sum();
-        let mut mix = [0.; 3];
+        let mut mix = [0.; ACTIONS];
         for (v, c) in mix.iter_mut().zip(row) {
             *v = if seen == 0 {
                 1. / b.len as f64
@@ -116,7 +116,7 @@ impl Walk<'_> {
         let a = b.actor;
         let at = b.start + self.hand[a] * b.len;
         let mut value = [0.; SEATS];
-        let mut chosen = [0.; 3];
+        let mut chosen = [0.; ACTIONS];
         for (j, choice) in chosen[..b.len].iter_mut().enumerate() {
             let p = self.cells[at + j].policy;
             let mut next = reach;
@@ -143,7 +143,7 @@ impl Walk<'_> {
         let a = b.actor;
         let at = b.start + self.hand[a] * b.len;
         let mut value = 0.;
-        let mut chosen = [0.; 3];
+        let mut chosen = [0.; ACTIONS];
         for (j, choice) in chosen[..b.len].iter_mut().enumerate() {
             let p = self.cells[at + j].policy;
             // A second player's zero leaves every seat with a zero
@@ -168,7 +168,7 @@ impl Walk<'_> {
         b: &Branch,
         reach: [f64; SEATS],
         value: f64,
-        chosen: [f64; 3],
+        chosen: [f64; ACTIONS],
     ) {
         let a = b.actor;
         let others: f64 = reach[..a].iter().chain(&reach[a + 1..]).product();

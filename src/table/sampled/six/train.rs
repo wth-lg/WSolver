@@ -110,7 +110,7 @@ impl Layout<'_> {
                 "{work} compact work units exceed 2000000000. Reduce batches or deals per batch."
             ));
         }
-        // Up to 2,048 nodes. Allow 1 KiB per node for prior links, tree
+        // Up to 4,096 nodes. Allow 1 KiB per node for prior links, tree
         // storage, per-node vectors and indices and 2 MiB for the sampler.
         let bytes = (2 << 20)
             + o.threads * STACK
