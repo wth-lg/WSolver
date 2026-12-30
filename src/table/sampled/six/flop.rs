@@ -2,6 +2,9 @@
 //! Earlier players trained for a checkdown. Later play cannot change that
 //! model. Folded hands and all their earlier decisions still affect the deal.
 
+mod plan;
+pub use plan::Plan;
+
 use super::{Action, CLASSES, COMBOS, Game, Profile, SEATS};
 use crate::table::heads_up::class_index;
 use chop_solver::{cards::Card, equity::combo_cards};

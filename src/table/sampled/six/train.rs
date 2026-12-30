@@ -70,7 +70,7 @@ impl Opening {
             return Ok(None);
         }
         let n = self.tree.node_count();
-        let leaves = self.leaves.iter().flatten().count();
+        let leaves = self.payouts.leaves.iter().flatten().count();
         let (branches, _) = Branch::layout(&self.tree, leaves, |_| CLASSES, |_| CLASSES);
         let mut by_node = vec![usize::MAX; n];
         for (i, b) in branches.iter().enumerate() {
