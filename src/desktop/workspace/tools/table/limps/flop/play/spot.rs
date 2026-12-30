@@ -1,5 +1,6 @@
 //! A single decision from the public action explorer. Compare only
 //! against fresh deals after the player has answered.
+mod lesson;
 use super::super::super::methods::name;
 use super::{Action, Arc, FULL, Practice, SHORT, Screen, Study, bb, key, review, table, verb};
 use crate::desktop::paint::*;
@@ -10,6 +11,7 @@ use wsolver::table::sampled::six::flop::{Assessment, PriceSource};
 pub(in super::super) struct Drill {
     deal: Screen<Practice>,
     result: Screen<Assessment>,
+    detail: bool,
 }
 
 impl Drop for Drill {
@@ -28,6 +30,7 @@ impl Drill {
                 fit.practice_at(&line, 0, None, stop)?
                     .ok_or("Deal stopped.".into())
             }),
+            detail: false,
             result: Screen::First,
         }
     }
@@ -78,7 +81,28 @@ impl Drill {
         };
         table::draw(ui, left, h, board);
         match &self.result {
-            Screen::Ready(m) => review::show_move(m, ui, side, 0, name(study.rule())),
+            Screen::Ready(m) => {
+                let toggle = if self.detail {
+                    "Back to lesson"
+                } else {
+                    "See estimates"
+                };
+                if button(
+                    ui,
+                    rect(row.right() - 305., row.top(), 154., row.height()),
+                    toggle,
+                    Some(BLUE),
+                ) || key(ui, Key::E)
+                {
+                    self.detail = !self.detail;
+                    ui.ctx().request_discard("Change review detail");
+                }
+                if self.detail {
+                    review::show_move(m, ui, side, 0, name(study.rule()));
+                } else {
+                    lesson::show(ui, side, h, m, name(study.rule()));
+                }
+            }
             Screen::Error(msg) => failure(ui, side, msg),
             _ => {
                 if let Some(choice) = ask(ui, side, h, study) {
@@ -124,6 +148,23 @@ fn ask(ui: &mut Ui, r: Rect, h: &Practice, study: &Study) -> Option<Action> {
     let pot: u32 = node.committed().iter().sum();
     let money = format!("{} bb left   ·   Pot {} bb", bb(left), bb(pot));
     label(ui, pt(131., 55.), &money, 15., MUTED);
+    let strength = lesson::hand(h);
+    let stripe = Rect::from_min_size(pt(0., 94.), vec2(b.width(), 36.));
+    ui.painter().rect_filled(stripe, 7, WELL);
+    label(
+        ui,
+        stripe.left_center() + vec2(12., 0.),
+        "You have",
+        14.,
+        MUTED,
+    );
+    right(
+        ui,
+        stripe.right_center() - vec2(12., 0.),
+        strength,
+        15.,
+        MINT,
+    );
     let history = if h.history().is_empty() {
         "You act first on this street.".to_string()
     } else {
@@ -135,7 +176,7 @@ fn ask(ui: &mut Ui, r: Rect, h: &Practice, study: &Study) -> Option<Action> {
     };
     paragraph(
         ui,
-        b.with_min_y(pt(0., 99.).y).with_max_y(pt(0., 194.).y),
+        b.with_min_y(pt(0., 145.).y).with_max_y(pt(0., 211.).y),
         &history,
         TEXT,
     );
@@ -145,7 +186,7 @@ fn ask(ui: &mut Ui, r: Rect, h: &Practice, study: &Study) -> Option<Action> {
     } else {
         format!("Call {} bb or fold?", bb(cost))
     };
-    heading(ui, pt(0., 219.), &prompt, 22., TEXT);
+    heading(ui, pt(0., 234.), &prompt, 22., TEXT);
     let tip = if cost == 0 {
         let next = node.play(hero, Action::Check).unwrap();
         if let Some(who) = next.actor() {
@@ -166,7 +207,7 @@ fn ask(ui: &mut Ui, r: Rect, h: &Practice, study: &Study) -> Option<Action> {
             100. * f64::from(cost) / f64::from(pot + cost)
         )
     };
-    paragraph(ui, b.with_min_y(pt(0., 249.).y), &tip, MUTED);
+    paragraph(ui, b.with_min_y(pt(0., 263.).y), &tip, MUTED);
     let buttons = b.with_min_y(b.bottom() - 50.);
     let help = "Pick one move with 1 or 2 to see both estimates.";
     label(ui, buttons.left_top() - vec2(0., 24.), help, 14., MUTED);
@@ -176,7 +217,7 @@ fn ask(ui: &mut Ui, r: Rect, h: &Practice, study: &Study) -> Option<Action> {
         "decision question",
         || {
             format!(
-                "{title}. {}. {money}. {}. {prompt} {tip} {help}",
+                "{title}. {}. {money}. You have {strength}. {}. {prompt} {tip} {help}",
                 card_names(&mine),
                 history.trim_end_matches('.')
             )
