@@ -268,6 +268,10 @@ impl Panel {
 }
 
 fn ledger(ui: &Ui, r: Rect, f: &Flop, board: [u8; 3]) {
+    contributions(ui, r, f, board, f.committed(), f.live_mask());
+}
+
+fn contributions(ui: &Ui, r: Rect, f: &Flop, board: [u8; 3], paid_in: &[u32], still_in: u16) {
     panel(ui, r);
     let b = r.shrink(19.);
     let p = ui.painter();
@@ -286,7 +290,7 @@ fn ledger(ui: &Ui, r: Rect, f: &Flop, board: [u8; 3]) {
             c,
         );
     }
-    let pot = format!("{} bb", bb(f.pot() as u32));
+    let pot = format!("{} bb", bb(paid_in.iter().sum()));
     let center = pos2(
         (x + board.len() as f32 * (w + 6.) + hero.right()) * 0.5,
         hero.center().y,
@@ -305,7 +309,7 @@ fn ledger(ui: &Ui, r: Rect, f: &Flop, board: [u8; 3]) {
         bold(26.),
         TEXT,
     );
-    let players = f.live_mask().count_ones();
+    let players = still_in.count_ones();
     let mut spoken = format!(
         "{:?} {}. Pot {pot}. {players} players.",
         f.street(),
@@ -324,7 +328,7 @@ fn ledger(ui: &Ui, r: Rect, f: &Flop, board: [u8; 3]) {
     right(ui, column(0.975, label_y), "Stack left", 14., MUTED);
     let pitch = ((b.bottom() - label_y - 20.) / 6.).min(69.);
     for (s, name) in FULL.iter().enumerate() {
-        let live = f.live_mask() & (1 << s) != 0;
+        let live = still_in & (1 << s) != 0;
         let y = label_y + 20. + (s as f32 + 0.5) * pitch;
         let tile = rect(b.left(), y - pitch / 2. + 2., b.width(), pitch - 4.);
         if live {
@@ -340,8 +344,8 @@ fn ledger(ui: &Ui, r: Rect, f: &Flop, board: [u8; 3]) {
             if live { MINT } else { MUTED },
         );
         label(ui, column(0.15, y), name, 14., color);
-        let paid = bb(f.committed()[s]);
-        let left = bb(f.remaining()[s]);
+        let paid = bb(paid_in[s]);
+        let left = bb(f.game().stacks[s] - paid_in[s]);
         right(ui, column(0.71, y), format!("{paid} bb"), 14., color);
         right(ui, column(0.975, y), format!("{left} bb"), 14., color);
         spoken.push_str(&format!(" {name} {tag}. Paid {paid} bb, {left} bb left."));

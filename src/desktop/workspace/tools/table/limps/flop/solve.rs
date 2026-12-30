@@ -1,5 +1,6 @@
 //! Compare a learned frequency with two separate checks on new deals.
 mod compare;
+mod path;
 mod range;
 mod replies;
 use super::super::methods::{grouped, name};
@@ -25,6 +26,7 @@ pub(super) struct ResultView {
     range: range::Panel,
     compare: compare::Panel,
     replies: replies::Panel,
+    path: Option<path::Path>,
 }
 
 struct Selection {
@@ -93,6 +95,7 @@ impl Selection {
             range: range::Panel::default(),
             compare: compare::Panel::default(),
             replies: replies::Panel::default(),
+            path: None,
         }
     }
     fn price(study: Arc<Study>, cards: [u8; 2], stop: &AtomicBool) -> Result<Self, String> {
@@ -148,6 +151,13 @@ impl ResultView {
                     ui.ctx().request_discard("Play the next deal");
                 }
                 super::play::Page::Play => {}
+            }
+            return false;
+        }
+        if let Some(path) = &mut self.path {
+            if path.show(ui, row, left, side, board, &self.study) {
+                self.path = None;
+                ui.ctx().request_discard("Return to the opening strategy");
             }
             return false;
         }
@@ -228,10 +238,19 @@ impl ResultView {
             name(self.study.rule()),
             grouped(self.study.accepted())
         );
-        heading(ui, row.left_center(), &title, 17., TEXT);
-        readout(ui, row.with_max_x(row.left() + 365.), "flop method", || {
-            title.clone()
-        });
+        heading(
+            ui,
+            row.left_center(),
+            &title,
+            if row.width() < 1070. { 15. } else { 17. },
+            TEXT,
+        );
+        readout(
+            ui,
+            row.with_max_x(row.right() - 701.),
+            "flop method",
+            || title.clone(),
+        );
         if button(ui, row.with_min_x(row.right() - 130.), self.back, None) {
             return true;
         }
@@ -265,6 +284,16 @@ impl ResultView {
             self.compare.open(&self.study, self.bet);
             ui.ctx()
                 .request_discard("Compare update rules on the same board");
+            return false;
+        }
+        if button(
+            ui,
+            rect(row.right() - 693., row.top(), 143., row.height()),
+            "Follow actions",
+            Some(MINT),
+        ) {
+            self.path = Some(path::Path::default());
+            ui.ctx().request_discard("Explore actions");
             return false;
         }
         ledger(ui, left, f, board);
