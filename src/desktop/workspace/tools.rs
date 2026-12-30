@@ -24,6 +24,7 @@ pub(super) enum Tool {
     Limps,
     ThreeBets,
     FlopDrill,
+    ThroughDrill,
     Defend,
     Cash,
     Three,
@@ -194,7 +195,12 @@ impl Tools {
                 || (tool == Tool::Table
                     && matches!(
                         self.active,
-                        Tool::Late | Tool::Limps | Tool::ThreeBets | Tool::FlopDrill | Tool::Defend
+                        Tool::Late
+                            | Tool::Limps
+                            | Tool::ThreeBets
+                            | Tool::FlopDrill
+                            | Tool::ThroughDrill
+                            | Tool::Defend
                     ))
                 || (tool == Tool::Three && self.active == Tool::ThreeStudy)
                 || (tool == Tool::Preflop && self.active == Tool::HeadsUp)
@@ -260,6 +266,7 @@ impl Tools {
             | Tool::Limps
             | Tool::ThreeBets
             | Tool::FlopDrill
+            | Tool::ThroughDrill
             | Tool::Defend => {
                 let r = strip.with_min_x(x + gap);
                 let narrow = r.width() < 452.;
@@ -307,7 +314,11 @@ impl Tools {
                 } else {
                     let status = if matches!(
                         self.active,
-                        Tool::Late | Tool::Limps | Tool::ThreeBets | Tool::FlopDrill
+                        Tool::Late
+                            | Tool::Limps
+                            | Tool::ThreeBets
+                            | Tool::FlopDrill
+                            | Tool::ThroughDrill
                     ) {
                         "100 bb each   ·   No rake"
                     } else {
@@ -393,7 +404,10 @@ impl Tools {
             Tool::Late => self.table.show_late(ui, body, gap),
             Tool::Limps => self.table.limps(ui, body, gap),
             Tool::ThreeBets => self.table.squeeze(ui, body, gap),
-            Tool::FlopDrill => self.table.flop_drill(ui, body, gap),
+            Tool::FlopDrill | Tool::ThroughDrill => {
+                self.table
+                    .flop_drill(ui, body, gap, self.active == Tool::ThroughDrill)
+            }
             Tool::Defend => self.table.defend(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),

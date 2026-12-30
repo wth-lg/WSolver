@@ -38,11 +38,16 @@ impl Drop for ResultView {
     }
 }
 
+pub(super) enum Launch {
+    Play { through: bool },
+    Solve,
+}
+
 pub(super) fn train(
     f: Flop,
     hand: [u8; 2],
     setup: super::settings::Setup,
-    play: bool,
+    mode: Launch,
     stop: &AtomicBool,
 ) -> Result<ResultView, String> {
     let id = combo_index(hand[0], hand[1]) as u16;
@@ -57,11 +62,10 @@ pub(super) fn train(
         .ok_or("Training stopped.")?;
     let prices = study.price_twice(0, id, stop)?.ok_or("Pricing stopped.")?;
     let study = Arc::new(study);
-    let game = if play {
-        Some(super::play::Game::new(
-            study.practice(1, Some(id), stop)?.ok_or("Stopped.")?,
-            1,
-        ))
+    let game = if let Launch::Play { through } = mode {
+        let mut p = study.practice(1, Some(id), stop)?.ok_or("Stopped.")?;
+        p.play_to_river(through)?;
+        Some(super::play::Game::new(p, 1))
     } else {
         None
     };

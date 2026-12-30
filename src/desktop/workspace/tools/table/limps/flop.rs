@@ -6,6 +6,7 @@ use super::super::late::{CardDraft, CardEdit};
 use super::{FULL, Line, Profile, SHORT, Screen, bb};
 use crate::desktop::paint::*;
 use eframe::egui::*;
+use solve::Launch;
 use wsolver::table::sampled::six::flop::Flop;
 
 const BOARDS: [(&str, [u8; 3]); 3] = [
@@ -32,12 +33,14 @@ impl Drop for Panel {
 
 impl Panel {
     /// Separate shortcut. Keep the learner’s current squeeze study intact.
-    pub(super) fn practice(profile: &Profile, line: &Line) -> Self {
+    pub(super) fn practice(profile: &Profile, line: &Line, through: bool) -> Self {
         let mut panel = Self::default();
         let [h, k, a, b, c] = panel.selected();
         let setup = panel.setup;
         panel.run = match profile.flop(line, [a, b, c]) {
-            Ok(start) => Screen::launch(move |stop| solve::train(start, [h, k], setup, true, stop)),
+            Ok(start) => Screen::launch(move |stop| {
+                solve::train(start, [h, k], setup, Launch::Play { through }, stop)
+            }),
             Err(message) => Screen::Error(message.into()),
         };
         panel
@@ -228,7 +231,7 @@ impl Panel {
         let info = b.with_min_y(b.bottom() - 116.).with_max_y(b.bottom() - 52.);
         let wager = self.setup.bet(f);
         let note = format!(
-            "{}   ·   Check or bet {} bb. No raises or later bets. The first player holds the cards above. All six ranges stay in the deal.",
+            "{}   ·   Check or bet {} bb. The first player holds the cards above. Play to river adds half-pot bets on later streets. No raises.",
             super::methods::name(self.setup.rule),
             bb(wager)
         );
@@ -239,25 +242,28 @@ impl Panel {
         paragraph(ui, info, note, ink);
         readout(ui, info, "flop limits", || note.into());
         let buttons = b.with_min_y(b.bottom() - 44.);
-        let play = button(
-            ui,
-            buttons.with_max_x(b.center().x - 5.),
-            "Play this flop",
-            Some(BLUE),
-        );
-        if button(
-            ui,
-            buttons.with_min_x(b.center().x + 5.),
-            "Solve this flop",
-            Some(MINT),
-        ) || play
-        {
-            let start = f.clone();
-            let setup = self.setup;
-            self.run =
-                Screen::launch(move |cancel| solve::train(start, [h, k], setup, play, cancel));
-            ui.ctx().request_discard("Train on this flop");
-        }
+        let width = (buttons.width() - 12.) / 3.;
+        let slot = |i: usize| {
+            rect(
+                buttons.left() + i as f32 * (width + 6.),
+                buttons.top(),
+                width,
+                buttons.height(),
+            )
+        };
+        let mode = if button(ui, slot(0), "Play this flop", None) {
+            Launch::Play { through: false }
+        } else if button(ui, slot(1), "Play to river", Some(BLUE)) {
+            Launch::Play { through: true }
+        } else if button(ui, slot(2), "Solve this flop", Some(MINT)) {
+            Launch::Solve
+        } else {
+            return;
+        };
+        let start = f.clone();
+        let setup = self.setup;
+        self.run = Screen::launch(move |cancel| solve::train(start, [h, k], setup, mode, cancel));
+        ui.ctx().request_discard("Train on this flop");
     }
 }
 

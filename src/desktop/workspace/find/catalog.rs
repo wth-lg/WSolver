@@ -290,6 +290,12 @@ pub(super) const TASKS: &[Task] = &[
         "flop practice play drill after call check cash six player table 23 bb queen high",
     ),
     task(
+        Calculator(Tool::ThroughDrill),
+        "Play to river",
+        "Keep your cards from flop to river. Review the moves on each street.",
+        "play full hand river turn cash practice trainer through streets 23 bb hold em deal action history",
+    ),
+    task(
         Calculator(Tool::ThreeBets),
         "3-bet pots",
         "Face a raise and a call in the big blind. Try a squeeze.",
