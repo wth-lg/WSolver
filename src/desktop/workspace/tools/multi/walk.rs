@@ -236,7 +236,7 @@ impl Walk {
         }
         if let Some(page) = &mut self.street {
             let step = self.history.last().unwrap();
-            match page.show(ui, r, &self.result, self.budget) {
+            match page.show(ui, r, &self.result, self.budget, &self.history) {
                 street::Exit::Stay => {}
                 street::Exit::Close => {
                     let source = street::name(page.before.board.len());
