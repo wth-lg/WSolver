@@ -165,6 +165,25 @@ impl Queue {
             {
                 return None;
             }
+        } else if let Some(i) = page.detail
+            && !self.busy()
+            && button(
+                ui,
+                rect(p.x + 354., p.y, 131., 34.),
+                "Add group",
+                Some(BLUE),
+            )
+            && !repeating(ui)
+        {
+            let group = &page.data.groups[i];
+            let mut name = title(group, false);
+            if let Pattern::Board(_, suits) = group.pattern {
+                name.push_str(&format!(" · {}", suits.label()));
+            }
+            let draft = selection::Preview::group(records, filter, self, cursor, group, name);
+            self.preview = Some(Preview::Matches(Box::new(draft)));
+            self.focus = Some(ui.make_persistent_id("Add group"));
+            return None;
         }
         let page = self.patterns.as_mut()?;
         let back = if page.detail.is_some() {
@@ -532,7 +551,7 @@ fn detail(
         Pattern::Line { blind, .. } => format!("{}   ·   BB {}", title(g, true), cash(blind)),
         Pattern::Board(..) | Pattern::High(_) => title(g, true),
     };
-    fit(ui, rect(p.x, p.y, 486., 34.), &name, 20., TEXT);
+    fit(ui, rect(p.x, p.y, 348., 34.), &name, 18., TEXT);
     let area = rect(p.x, p.y + 41., 800., 68.);
     let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
     inner.shrink_clip_rect(area);

@@ -13,6 +13,7 @@ pub(super) const STREETS: [Street; 3] = [Street::Flop, Street::Turn, Street::Riv
 pub(super) struct Preview {
     street: usize,
     editor_street: usize,
+    group: Option<String>,
     drafts: [Draft; STREETS.len()],
     picker: Option<picker::Picker>,
     reset_fields: bool,
@@ -37,6 +38,37 @@ struct Row {
 }
 
 impl Row {
+    fn choice(
+        hand: usize,
+        cursor: Cursor,
+        review: &Review,
+        filter: &filter::Filter,
+        queue: &Queue,
+    ) -> Self {
+        let decision = review
+            .decisions
+            .binary_search_by_key(&cursor, Cursor::at)
+            .ok();
+        let skip = match decision {
+            Some(i) => exclusion(filter, queue, hand, i, &review.decisions[i]),
+            None => Some(
+                review
+                    .omissions
+                    .iter()
+                    .find(|o| o.street as usize == cursor.street)
+                    .map_or("Outside Review model", |o| omission(o.reason)),
+            ),
+        };
+        Self {
+            hand,
+            decision,
+            step: Some(cursor.action),
+            skip,
+            range_issue: None,
+            checked: true,
+        }
+    }
+
     fn reason(&self) -> Option<&'static str> {
         self.skip.or(self.range_issue)
     }
@@ -54,18 +86,50 @@ impl Preview {
         queue: &Queue,
         cursor: Cursor,
     ) -> Self {
-        let mut draft = Self {
+        let street = filter.street().map_or(cursor.street, |s| s as usize);
+        let mut draft = Self::blank(street, cursor.street);
+        draft.collect(records, filter, queue);
+        draft
+    }
+
+    fn blank(street: usize, editor_street: usize) -> Self {
+        Self {
             street: STREETS
                 .into_iter()
-                .position(|s| s as usize == filter.street().map_or(cursor.street, |s| s as usize))
+                .position(|s| s as usize == street)
                 .unwrap_or(STREETS.len() - 1),
-            editor_street: cursor.street,
+            editor_street,
+            group: None,
             drafts: Default::default(),
             picker: None,
             reset_fields: true,
             reset_scroll: true,
-        };
-        draft.collect(records, filter, queue);
+        }
+    }
+
+    pub(super) fn group(
+        records: &[Record],
+        filter: &filter::Filter,
+        queue: &Queue,
+        cursor: Cursor,
+        group: &history::batch::patterns::Group,
+        title: String,
+    ) -> Self {
+        let mut draft = Self::blank(group.street as usize, cursor.street);
+        draft.group = Some(title);
+        let rows = &mut draft.drafts[draft.street].rows;
+        for choice in &group.rows {
+            let review = records[choice.hand]
+                .review
+                .as_ref()
+                .expect("grouped replay");
+            let at = Cursor {
+                street: group.street as usize,
+                action: choice.action,
+            };
+            rows.push(Row::choice(choice.hand, at, review, filter, queue));
+        }
+        draft.validate(records);
         draft
     }
 
@@ -117,22 +181,7 @@ impl Preview {
                         street: street as usize,
                         action,
                     };
-                    let decision = review
-                        .decisions
-                        .binary_search_by_key(&cursor, Cursor::at)
-                        .ok();
-                    let skip = match decision {
-                        Some(i) => exclusion(filter, queue, hand, i, &review.decisions[i]),
-                        None => Some(reason()),
-                    };
-                    rows.push(Row {
-                        hand,
-                        decision,
-                        step: Some(action),
-                        skip,
-                        range_issue: None,
-                        checked: true,
-                    });
+                    rows.push(Row::choice(hand, cursor, review, filter, queue));
                 }
             }
             if rows.len() == before {
