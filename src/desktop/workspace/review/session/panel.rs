@@ -211,6 +211,12 @@ impl Queue {
                 Some(value) => (loss(value), "Highest loss first", MINT),
                 None => ("Unavailable".into(), "Check skipped decisions", GOLD),
             };
+            readout(ui, rect(p.x, y - 16., 660., 32.), "session grades", || {
+                format!(
+                    "Model EV loss {total}. {} of {count} graded. {order}. No rake.",
+                    report.counts.graded
+                )
+            });
             heading(
                 ui,
                 pos2(p.x, y),
@@ -229,6 +235,11 @@ impl Queue {
                 TEXT,
             );
         } else {
+            readout(ui, rect(p.x, y - 16., 660., 32.), "session count", || {
+                format!(
+                    "{count} of {CAPACITY} queued. Street-start ranges. No rake. Target gap 0.1%."
+                )
+            });
             heading(
                 ui,
                 pos2(p.x, y),
@@ -470,18 +481,16 @@ fn draw_row(
         |d| format!("{id}   ·   {:?} {:?}", d.street, d.observed.kind),
     );
     fit(ui, rect(p.x, p.y + 6., 238., 24.), &title, 15., TEXT);
-    label(
-        ui,
-        p + vec2(0., 42.),
-        format!(
-            "Item {}    Record {}    Decision {}",
-            i + 1,
-            req.hand_index + 1,
-            req.decision_index + 1
-        ),
-        13.,
-        MUTED,
+    let position = format!(
+        "Item {}    Record {}    Decision {}",
+        i + 1,
+        req.hand_index + 1,
+        req.decision_index + 1
     );
+    readout(ui, rect(p.x, p.y + 31., 238., 22.), "queue item", || {
+        position.clone()
+    });
+    label(ui, p + vec2(0., 42.), position, 13., MUTED);
     let info = rect(p.x + 246., p.y + 7., 335., 46.);
     let Some(status) = status else {
         let a = &req.assumptions;
@@ -507,10 +516,17 @@ fn draw_row(
             convergence,
             ..
         } => {
+            let amount = loss(*ev_loss_bb);
+            readout(ui, info, "item loss", || {
+                format!(
+                    "Graded. EV loss {amount}. Gap {:.3}% of pot.",
+                    convergence.exploitability_pct
+                )
+            });
             heading(
                 ui,
                 info.left_center(),
-                loss(*ev_loss_bb),
+                amount,
                 18.,
                 if *ev_loss_bb > 0.001 { GOLD } else { MINT },
             );
@@ -538,6 +554,7 @@ fn draw_row(
         Status::BudgetExhausted => "Time budget exhausted".into(),
         Status::Cancelled => "Cancelled".into(),
     };
+    readout(ui, info, "item status", || text.clone());
     paragraph(ui, info.with_min_y(info.top() + 5.), text, GOLD);
     d.is_some()
 }
