@@ -1,6 +1,7 @@
 //! Compare two policies at the first decision of a separate local study.
 mod read;
 mod replies;
+mod test;
 use super::{
     Action, FULL, Profile, Screen, bb, class, color, example, methods, prices::signed, range, rate,
 };
@@ -16,7 +17,8 @@ pub(super) struct Extra {
     guide: read::Guide,
     walk: Option<replies::Walk>,
     focus: bool,
-    screen: Screen<Comparison>,
+    screen: Screen<Arc<Comparison>>,
+    test: test::Test,
 }
 
 impl Drop for Extra {
@@ -29,6 +31,7 @@ impl Extra {
     pub fn start(&mut self, profile: &Arc<Profile>, node: usize) {
         self.open = true;
         self.walk = None;
+        self.test.open = false;
         self.guide = read::Guide::default();
         self.focus = true;
         self.original = false;
@@ -37,15 +40,24 @@ impl Extra {
         {
             return;
         }
+        self.test = test::Test::default();
         self.screen.stop();
         let p = profile.clone();
         self.screen = Screen::launch(move |cancel| {
             p.compare_from(node, cancel)?
+                .map(Arc::new)
                 .ok_or("Comparison stopped.".into())
         });
     }
 
     pub fn show(&mut self, ui: &Ui, row: Rect, left: Rect, side: Rect, hand: &mut usize) {
+        if self.test.open
+            && let Screen::Ready(c) = &self.screen
+        {
+            self.test.show(ui, row, left, side, c);
+            self.focus = true;
+            return;
+        }
         if self.screen.running(
             ui,
             row,
@@ -119,9 +131,20 @@ impl Extra {
             local.options().batches,
             methods::name(profile.rule())
         );
-        let info = top.with_max_x(top.right() - 157.);
+        let mut info = top.with_max_x(top.right() - 157.);
+        if self.walk.is_none() {
+            let test = info.with_min_x(info.right() - 110.);
+            info = info.with_max_x(test.left() - 8.);
+            if button(ui, test, "Test both", Some(BLUE)) {
+                self.test.start(c);
+                ui.ctx().request_discard("Test these strategies");
+                return;
+            }
+        }
         let label_text = if info.width() >= 340. {
             settings.clone()
+        } else if info.width() < 234. {
+            methods::name(profile.rule()).to_owned()
         } else {
             format!(
                 "{} deals   ·   {}",
