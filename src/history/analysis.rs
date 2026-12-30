@@ -12,7 +12,6 @@ use chop_solver::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Instant;
 use wsolver::{Solution, Stop};
 
 const MAX_SECONDS: u32 = 15;
@@ -253,49 +252,42 @@ fn model(
     Ok(spot)
 }
 
-/// Solve only the selected street and its possible continuations. The caller
-/// supplies both ranges before any action on the street.
-pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String> {
-    grade_until(d, assumptions, None)
-}
-
-pub(super) fn grade_until(
-    d: &Decision,
-    assumptions: &Assumptions,
-    deadline: Option<Instant>,
-) -> Result<Analysis, String> {
-    let target = assumptions.limits().target_exploitability;
-    let mut spot = model(
+pub(super) fn grade_model(d: &Decision, assumptions: &Assumptions) -> Result<Value, String> {
+    model(
         &d.prefix(),
         assumptions,
         menu(d.line.iter().chain([&d.observed])),
         raise_count(d).clamp(1, 2),
-    )?;
-    let mut convergence = None;
+    )
+}
+
+pub(super) fn assess(d: &Decision, solution: &Solution, target: f64) -> (Convergence, Grade) {
+    let convergence = Convergence {
+        stopped: solution.stopped,
+        iterations: solution.iterations,
+        exploitability_pct: solution.exploitability_pct,
+    };
+    let grade = compare(d, solution, target).unwrap_or_else(|reason| Grade::NoGrade {
+        reason: reason.into(),
+    });
+    (convergence, grade)
+}
+
+/// Solve only the selected street and its possible continuations. The caller
+/// supplies both ranges before any action on the street.
+pub fn grade(d: &Decision, assumptions: &Assumptions) -> Result<Analysis, String> {
+    let spot = grade_model(d, assumptions)?;
     let solved = if let Some(reason) = wager_issue(d) {
         Err(reason.message().into())
     } else {
-        if let Some(end) = deadline {
-            let remaining = end.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err("session budget exhausted".into());
-            }
-            spot["max_seconds"] = json!(remaining.as_secs_f64().min(f64::from(MAX_SECONDS)));
-        }
         wsolver::solve(serde_json::from_value(spot.clone()).map_err(|e| e.to_string())?)
     };
-    let grade = match solved {
-        Err(reason) => Grade::NoGrade { reason },
+    let (convergence, grade) = match solved {
+        Err(reason) => (None, Grade::NoGrade { reason }),
         Ok(solution) => {
-            let result = compare(d, &solution, target);
-            convergence = Some(Convergence {
-                stopped: solution.stopped,
-                iterations: solution.iterations,
-                exploitability_pct: solution.exploitability_pct,
-            });
-            result.unwrap_or_else(|reason| Grade::NoGrade {
-                reason: reason.into(),
-            })
+            let (progress, grade) =
+                assess(d, &solution, assumptions.limits().target_exploitability);
+            (Some(progress), grade)
         }
     };
     Ok(Analysis {
