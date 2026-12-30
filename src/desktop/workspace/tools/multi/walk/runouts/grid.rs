@@ -29,6 +29,7 @@ pub(super) fn show(
     r: Rect,
     view: &CardBreakdown,
     seat: usize,
+    metric: Metric,
     selected: &mut Option<Card>,
 ) {
     let amount = |v: [f64; 3]| v[seat] / 100.;
@@ -40,6 +41,11 @@ pub(super) fn show(
         .filter_map(delta)
         .map(f64::abs)
         .fold(0., f64::max);
+    let peak = view
+        .rows
+        .iter()
+        .filter_map(|r| r.value.probability)
+        .fold(0., f64::max);
     if selected.is_none() {
         *selected = view
             .rows
@@ -47,6 +53,9 @@ pub(super) fn show(
             .filter(|p| p.value.net.is_some())
             .max_by(|a, b| delta(a).unwrap().total_cmp(&delta(b).unwrap()))
             .map(|v| v.card);
+        if selected.is_some() {
+            ui.ctx().request_discard("Highlight a priced outcome");
+        }
     }
     let size = vec2((r.width() + 6.) / 13., (r.height() + 7.) / 4.);
     for suit in 0..4 {
@@ -67,16 +76,25 @@ pub(super) fn show(
             let active = *selected == Some(c);
             let cell = hit(ui, tile, ("price card", c));
             let name = card_names(&[c]);
-            let value = row
-                .value
-                .net
-                .map_or_else(|| "—".into(), |v| price(amount(v)));
+            let value = match metric {
+                Metric::Net => row.value.net.map(|v| price(amount(v))),
+                Metric::Change => delta(row).map(price),
+                Metric::Chance => row.value.probability.map(|v| {
+                    if v > 0. && v < 0.0001 {
+                        "<0.01%".into()
+                    } else {
+                        format!("{:.2}%", v * 100.)
+                    }
+                }),
+            }
+            .unwrap_or_else(|| "—".into());
             let detail = if let (Some(p), Some(net)) = (row.value.probability, row.value.net) {
                 format!(
-                    "{} chance. Seat {} net {} bb.",
+                    "{} chance. Seat {} net {} bb. {} bb vs average.",
                     frequency(p),
                     seat + 1,
-                    net_bb(amount(net))
+                    net_bb(amount(net)),
+                    net_bb(amount(net) - avg)
                 )
             } else {
                 "No deals take this line with this card.".into()
@@ -92,7 +110,12 @@ pub(super) fn show(
                 *selected = Some(c);
                 ui.ctx().request_discard("Inspect a possible card");
             }
-            let bg = color(delta(row).unwrap_or_default(), span);
+            let bg = if metric == Metric::Chance && peak > 0. {
+                let t = row.value.probability.unwrap_or(0.) / peak;
+                WELL.lerp_to_gamma(rgb(51, 84, 151), (t * t * t) as f32)
+            } else {
+                color(delta(row).unwrap_or_default(), span)
+            };
             ui.painter().rect_filled(tile, 8, bg);
             if active || cell.has_focus() || cell.hovered() {
                 ui.painter().rect_stroke(
