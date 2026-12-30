@@ -4,7 +4,7 @@ use super::{Record, Report, Request, Status, Street, duplicates};
 use crate::history::{
     Hand, Kind, Outcome,
     analysis::{WagerIssue, wager_issue},
-    board::{Board, Ranks, Suits},
+    board::{Board, High, Ranks, Suits},
     review::Reason,
 };
 use std::collections::HashMap;
@@ -30,6 +30,7 @@ pub(crate) const RESPONSES: [&str; 5] = ["Check", "Bet", "Fold", "Call", "Raise"
 pub(crate) enum GroupBy {
     Line,
     Board,
+    High,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,6 +41,7 @@ pub(crate) enum Pattern {
         price: i64,
     },
     Board(Ranks, Suits),
+    High(High),
 }
 
 pub(crate) struct Group {
@@ -169,11 +171,15 @@ impl Patterns {
                 let street = frame.street;
                 let texture = match group_by {
                     GroupBy::Line => None,
-                    GroupBy::Board => {
+                    GroupBy::Board | GroupBy::High => {
                         let Some(board) = Board::read(&frame.board) else {
                             continue;
                         };
-                        Some(Pattern::Board(board.ranks, board.suits))
+                        Some(if group_by == GroupBy::High {
+                            Pattern::High(board.high)
+                        } else {
+                            Pattern::Board(board.ranks, board.suits)
+                        })
                     }
                 };
 

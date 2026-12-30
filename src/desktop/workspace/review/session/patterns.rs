@@ -66,6 +66,7 @@ impl Queue {
                 || match group_by {
                     GroupBy::Line => "All loaded hands. Groups match the postflop line, position, big blind and price in USD.".into(),
                     GroupBy::Board => "All loaded hands. Groups match the street, repeated ranks and most cards in a suit. Lines and stakes may differ.".into(),
+                    GroupBy::High => "Grouped by the highest public card on each street. A ten-high flop can become a queen-high river.".into(),
                 },
                 |f| f.summary(records.len()),
             ),
@@ -116,13 +117,14 @@ impl Queue {
             return None;
         }
         if page.detail.is_none() {
-            for (x, mode, name) in [
-                (0., GroupBy::Line, "By line"),
-                (108., GroupBy::Board, "By board"),
+            for (x, w, mode, name) in [
+                (0., 76., GroupBy::Line, "By line"),
+                (82., 90., GroupBy::Board, "By board"),
+                (178., 110., GroupBy::High, "By high card"),
             ] {
                 if button(
                     ui,
-                    rect(p.x + x, p.y, 100., 34.),
+                    rect(p.x + x, p.y, w, 34.),
                     name,
                     (page.group_by == mode).then_some(BLUE),
                 ) && mode != page.group_by
@@ -135,8 +137,8 @@ impl Queue {
                 }
             }
             for (x, w, label, current) in [
-                (216., 112., "All hands", false),
-                (336., 144., "Current filter", true),
+                (302., 88., "All hands", false),
+                (396., 116., "Current filter", true),
             ] {
                 if button(
                     ui,
@@ -155,7 +157,7 @@ impl Queue {
             if filtered
                 && self.add_matches(
                     ui,
-                    rect(p.x + 490., p.y, 147., 34.),
+                    rect(p.x + 518., p.y, 119., 34.),
                     records,
                     filter,
                     cursor,
@@ -233,6 +235,7 @@ fn title(g: &Group, full: bool) -> String {
             position, price, ..
         } => (position, price),
         Pattern::Board(ranks, _) => return format!("{:?} · {}", g.street, ranks.label()),
+        Pattern::High(high) => return format!("{:?} · {}", g.street, high.label()),
     };
     let pos = match position {
         (1, 2) if full => "Out of position".into(),
@@ -257,9 +260,12 @@ fn hand(record: &Record) -> &Hand {
 }
 
 fn line(g: &Group, records: &[Record], full: bool) -> String {
-    if let Pattern::Board(_, suits) = g.pattern {
+    if !matches!(g.pattern, Pattern::Line { .. }) {
         let unit = if g.hands == 1 { "hand" } else { "hands" };
-        let mut summary = format!("{} · {} {unit}", suits.label(), g.hands);
+        let mut summary = format!("{} {unit}", g.hands);
+        if let Pattern::Board(_, suits) = g.pattern {
+            summary = format!("{} · {summary}", suits.label());
+        }
         if full {
             summary.push_str(". The group uses public cards through this street. It can include different stakes, prices and positions. Each decision counts once, even when you acted twice in a hand.");
         }
@@ -399,6 +405,7 @@ impl Page {
         let column = match self.group_by {
             GroupBy::Line => "Postflop opportunity",
             GroupBy::Board => "Board when you acted",
+            GroupBy::High => "Highest card on the board",
         };
         label(ui, p + vec2(12., 162.), column, 14., MUTED);
         for (x, name) in [
@@ -438,7 +445,7 @@ impl Page {
             );
             let prefix = match self.group_by {
                 GroupBy::Line => format!("Line {} · {}", i + 1, line(g, records, false)),
-                GroupBy::Board => line(g, records, false),
+                GroupBy::Board | GroupBy::High => line(g, records, false),
             };
             fit(
                 ui,
@@ -523,7 +530,7 @@ fn detail(
     let p = r.min;
     let name = match g.pattern {
         Pattern::Line { blind, .. } => format!("{}   ·   BB {}", title(g, true), cash(blind)),
-        Pattern::Board(..) => title(g, true),
+        Pattern::Board(..) | Pattern::High(_) => title(g, true),
     };
     fit(ui, rect(p.x, p.y, 486., 34.), &name, 20., TEXT);
     let area = rect(p.x, p.y + 41., 800., 68.);
