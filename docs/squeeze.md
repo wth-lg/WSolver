@@ -110,6 +110,13 @@ of the time. **Compare EV → Explain EV** shows the 12 bb raise earned
 standard error. A move's frequency and its measured advantage answer
 different questions.
 
+## Can I play the flop?
+
+Yes. Choose **Play a flop** for a [separate flop exercise](after-call.md).
+To carry your own line forward, finish preflop with a call and choose
+**Study this flop**. You need at least two players with equal stacks and
+chips left. The earlier preflop strategy stays fixed.
+
 ## What this game leaves out
 
 Everyone starts with a full deck range. The first player in must raise.
