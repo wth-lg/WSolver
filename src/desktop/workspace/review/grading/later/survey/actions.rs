@@ -81,3 +81,20 @@ pub(super) fn controls(
     let choice = &actions[survey.action.unwrap_or(*observed_index)];
     (choice.kind, choice.to_bb)
 }
+
+pub(super) fn change_goal(ui: &Ui, area: Rect, percent: f64, cached: bool) -> bool {
+    let (label, help) = if cached {
+        (
+            format!("Show all at {percent}%"),
+            "Show the saved rows without running another solve.",
+        )
+    } else {
+        (
+            format!("Check all at {percent}%"),
+            "Run missing methods in order with the same round and time limits. Stop to keep completed rows.",
+        )
+    };
+    let b = button_response(ui, area, &label, None);
+    b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    b.on_hover_text(help).clicked() && !repeating(ui)
+}

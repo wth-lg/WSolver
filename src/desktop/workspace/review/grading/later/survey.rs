@@ -7,6 +7,7 @@ use view::{amount, average, percent};
 #[derive(Clone, Copy)]
 pub(super) struct Survey {
     from: usize,
+    original: Goal,
     action: Option<usize>,
 }
 
@@ -14,6 +15,7 @@ impl Comparison {
     pub(super) fn open_survey(&mut self, ctx: &Context) {
         self.survey = Some(Survey {
             from: self.active,
+            original: self.goal,
             action: None,
         });
         self.choosing = false;
@@ -26,6 +28,7 @@ impl Comparison {
             job.cancel();
         } else if let Some(survey) = self.survey.take() {
             self.active = survey.from;
+            self.goal = survey.original;
         }
         ctx.request_discard("Stop or leave survey");
     }
@@ -43,18 +46,18 @@ impl Comparison {
             self.survey.as_mut().unwrap(),
             &mut self.best_later,
         );
+        let run = if missing == self.slots.len() {
+            format!("Run all {missing}")
+        } else {
+            format!("Run {missing} more")
+        };
         if !self.busy()
             && missing > 0
-            && button(
-                ui,
-                rect(p.x + 571., p.y, 161., 34.),
-                &format!("Run {missing} more"),
-                Some(MINT),
-            )
+            && button(ui, rect(p.x + 571., p.y, 161., 34.), &run, Some(MINT))
             && !repeating(ui)
         {
-            let indices: Vec<_> = (0..self.slots.len()).collect();
-            self.solve(ui.ctx(), grade, self.goal, &indices);
+            self.run_table(ui.ctx(), grade, self.goal);
+            return false;
         }
         let exit = if self.busy() {
             "Stop run"
@@ -108,12 +111,28 @@ impl Comparison {
             None if self.best_later => "Best later play. You choose the best replies against each fixed average opponent. Frequencies stay the same.".to_string(),
             None => "The gap covers the whole game. Both players follow their average play after this move. No rake.".to_string(),
         };
+        if !self.busy() && Goal::Original.percent(grade) > TIGHT_TARGET {
+            let next = self.goal.other();
+            let cached = self
+                .slots
+                .iter()
+                .all(|slot| matches!(slot.answer(next), Some(Ok(_))));
+            if actions::change_goal(
+                ui,
+                rect(p.x + 687., p.y + 469., 213., 34.),
+                next.percent(grade),
+                cached,
+            ) {
+                self.run_table(ui.ctx(), grade, next);
+                return false;
+            }
+        }
         if hypothetical {
-            let note = "* Your exact hand never reaches this line under this strategy.";
+            let note = "* Your hand never reaches this line here.";
             label(ui, at(337., 486.), note, 14., GOLD);
             readout(
                 ui,
-                rect(p.x + 337., p.y + 469., 563., 32.),
+                rect(p.x + 337., p.y + 469., 341., 32.),
                 "missing reach",
                 || note.into(),
             );
@@ -122,17 +141,23 @@ impl Comparison {
             label(ui, at(337., 486.), note, 14., MUTED);
             readout(
                 ui,
-                rect(p.x + 337., p.y + 469., 563., 32.),
+                rect(p.x + 337., p.y + 469., 341., 32.),
                 "survey warmup",
                 || note.into(),
             );
         }
         label(ui, at(0., 486.), &stats, 16., MINT);
         label(ui, at(0., 522.), &tip, 15., TEXT);
-        readout(ui, r.with_min_y(p.y + 463.), "survey progress", || {
+        readout(ui, r.with_min_y(p.y + 504.), "survey progress", || {
             format!("{stats}. {tip}")
         });
         false
+    }
+
+    fn run_table(&mut self, ctx: &Context, grade: &Analysis, goal: Goal) {
+        self.goal = goal;
+        let indices: Vec<_> = (0..self.slots.len()).collect();
+        self.solve(ctx, grade, goal, &indices);
     }
 }
 
