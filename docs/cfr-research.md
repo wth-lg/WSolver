@@ -11,6 +11,11 @@ the other two, with a fixed set of bets and no rake. On [nine rivers with
 full ranges](three-way.md#which-method-finished-first-on-full-rivers),
 PDCFR+, PCFR+ and Half each met all nine targets.
 
+For a [river bet with or without raises](three-sizes.md#do-all-nine-methods-agree),
+three methods also reached the tighter 0.025% target across both
+four-game comparisons. PDCFR+ was fastest on this hand. All three
+agreed on when the single-size choices were too close to separate.
+
 [Set an overall bet rate](opening-rate.md) to compare how the same methods
 handle a constraint across many hands. In 362 timed solves with four
 different rules and trees, all measured strategies met the requested
