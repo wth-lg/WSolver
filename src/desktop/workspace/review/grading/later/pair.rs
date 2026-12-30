@@ -47,6 +47,19 @@ impl Comparison {
         let at = |x, y| p + vec2(x, y);
         let d = &grade.decision;
         heading(ui, at(0., 17.), "Compare methods", 23., TEXT);
+        for (x, is_best, title) in [
+            (263., false, "Average play"),
+            (413., true, "Best later play"),
+        ] {
+            let selected = self.best_later == is_best;
+            let area = rect(p.x + x, p.y, 142., 34.);
+            let b = button_response(ui, area, title, selected.then_some(MINT));
+            b.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, title));
+            if b.clicked() && !selected && !repeating(ui) {
+                self.best_later = is_best;
+                ui.ctx().request_discard("Change later play");
+            }
+        }
         if button(ui, rect(p.x + 580., p.y, 155., 34.), "Change method", None) && !repeating(ui) {
             self.active = first;
             self.choosing = true;
@@ -77,16 +90,26 @@ impl Comparison {
                 self.solo(ui.ctx(), index);
                 return;
             }
-            rows(ui, p, column, m, report, d);
+            rows(ui, p, column, m, report, d, self.best_later);
         }
-        let rule = "Average later play. After each move, both players follow that method’s average strategy.";
+        let rule = if self.best_later {
+            "Best later play. You choose the best replies after this move. Each opponent keeps its average strategy."
+        } else {
+            "Average later play. After each move, both players follow that method’s average strategy."
+        };
+        let hint = if self.best_later {
+            "Frequencies stay fixed. Only your later choices can change these EVs, including how you answer a raise."
+        } else {
+            "Try Best later play to see the value of changing your replies against the same opponent."
+        };
         let limit = "Loss compares moves within one column. A low overall gap can still hide errors in a single hand.";
         ui.painter()
             .hline(r.x_range(), p.y + 441., Stroke::new(1., LINE));
         label(ui, at(0., 464.), rule, 16., TEXT);
         label(ui, at(0., 495.), limit, 15., MUTED);
+        label(ui, at(0., 525.), hint, 15., MUTED);
         readout(ui, r.with_min_y(p.y + 444.), "pair rule", || {
-            format!("{rule} {limit}")
+            format!("{rule} {limit} {hint}")
         });
     }
 
@@ -158,7 +181,15 @@ fn header(ui: &Ui, p: Pos2, column: usize, m: Choice, report: &Report) -> bool {
     false
 }
 
-fn rows(ui: &mut Ui, p: Pos2, column: usize, m: Choice, report: &Report, d: &Decision) {
+fn rows(
+    ui: &mut Ui,
+    p: Pos2,
+    column: usize,
+    m: Choice,
+    report: &Report,
+    d: &Decision,
+    best_later: bool,
+) {
     let color = [MINT, BLUE][column];
     let x = p.x + 205. + 350. * column as f32;
     label(ui, pos2(x + 14., p.y + 226.), "Frequency", 14., MUTED);
@@ -197,12 +228,19 @@ fn rows(ui: &mut Ui, p: Pos2, column: usize, m: Choice, report: &Report, d: &Dec
             3,
             color,
         );
-        let (ev, loss, ink) = if let Some(v) = a.values {
-            let ev = amount(f64::from(v.profile));
-            if v.profile_loss == 0. {
+        let price = a.values.map(|v| {
+            if best_later {
+                (v.best_later, v.best_later_loss)
+            } else {
+                (v.profile, v.profile_loss)
+            }
+        });
+        let (ev, loss, ink) = if let Some((value, cost)) = price {
+            let ev = amount(f64::from(value));
+            if cost == 0. {
                 (ev, "Best".into(), color)
             } else {
-                (ev, amount(v.profile_loss), TEXT)
+                (ev, amount(cost), TEXT)
             }
         } else {
             ("—".into(), "—".into(), MUTED)
@@ -210,9 +248,9 @@ fn rows(ui: &mut Ui, p: Pos2, column: usize, m: Choice, report: &Report, d: &Dec
         right(ui, pos2(x + 230., mid), &ev, 15., ink);
         right(ui, pos2(x + 325., mid), &loss, 15., ink);
         readout(ui, cell, ("pair price", column, i), || {
-            let prices = match a.values {
+            let prices = match price {
                 None => "No compatible opponent. EV and loss unavailable.".into(),
-                Some(v) if v.profile_loss == 0. => format!("EV {ev} bb. Best. Zero loss."),
+                Some((_, 0.)) => format!("EV {ev} bb. Best. Zero loss."),
                 Some(_) => format!("EV {ev} bb. Loss {loss} bb."),
             };
             format!("{}. {title}. Frequency {freq}. {prices}", m.title)
