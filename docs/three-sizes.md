@@ -151,6 +151,55 @@ you edit the tree.
   The final command sets a 1 bb floor, so even the 0.7219 bb lead
   counts as close.
 
+## Do all nine methods agree?
+
+**PDCFR+, PCFR+ and Half** reached the target on every game. Each
+favored 3 bb when players could only call or fold. Each found the
+three bets too close to separate when raises were available.
+PDCFR+ took the least time on both decisions here. That result is
+specific to these cards, these sizes and this accuracy target.
+
+**Stock** also put 3 bb about 0.72 bb ahead without raises. But it
+hit the target in only two of the four games, even after allowing
+2,000 rounds apiece. That makes the result inconclusive at the
+requested accuracy. For this lesson, 0.025% of a 10 bb pot means
+**0.0025 bb**. A smaller gain is better.
+
+| Method | No raises, hits | Max gain (bb) | ms | All-in raises, hits | Max gain (bb) | ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PDCFR+ | 4/4 | 0.00154 | 25.580 | 4/4 | 0.00238 | 122.334 |
+| PCFR+ | 4/4 | 0.00236 | 48.694 | 4/4 | 0.00241 | 197.920 |
+| Half | 4/4 | 0.00214 | 63.972 | 4/4 | 0.00247 | 274.140 |
+| Stock | 2/4 | 0.00323 | 272.677 | 0/4 | 0.00945 | 1242.953 |
+| HS-15 | 2/4 | 0.00759 | 259.088 | 0/4 | 0.00962 | 1249.757 |
+| HS-30 | 2/4 | 0.01688 | 257.151 | 0/4 | 0.01119 | 1249.893 |
+| CFR+ | 2/4 | 0.00368 | 321.874 | 0/4 | 0.00929 | 1245.625 |
+| DCFR+ | 2/4 | 0.00410 | 262.671 | 0/4 | 0.00902 | 1248.494 |
+| DCFR | 2/4 | 0.00396 | 290.480 | 0/4 | 0.01091 | 1244.273 |
+
+Each column of hits counts the original and the three alternatives
+once. Max gain is the largest single-player improvement available in
+any of the four games, respecting the chosen restrictions. Times are
+medians of three runs on an Apple M3 Max with 64 GiB and Rust 1.99.1.
+They include setup, learning, best replies and the decision report.
+The clock excludes reading or printing files. These small trees use
+one training worker per game even with a limit of six.
+
+[Download all 54 comparisons](three-sizes.csv) or run the
+[Rust example](../examples/three_sizes.rs). It rotates the method
+order on each pass. Across 216 games, each comparison matched the command line on
+the four returns and bet rates, total rounds, memory estimate and
+outcome within one billionth in the reported units. Repeats measure timing variation on the
+same deals. They add no new boards.
+
+```sh
+cargo run --locked --release --example three_sizes -- 3 > sizing.csv
+```
+
+For larger ranges, see the [nine full rivers](three-way.md#which-method-finished-first-on-full-rivers).
+To compare learning rules with different memory costs and update orders,
+see [Which CFR research helps?](cfr-research.md).
+
 ## Why solve every game?
 
 GTO Wizard describes [testing candidate sets in small depth-limited
