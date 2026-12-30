@@ -1,4 +1,5 @@
 use super::{Profile, Sweep, check, query::QueryCost};
+use crate::table::Action;
 use crate::three::physical::Storage;
 use crate::three::physical::{Card, Decision, Hand};
 use std::sync::atomic::AtomicBool;
@@ -6,6 +7,8 @@ use std::sync::atomic::AtomicBool;
 #[derive(Debug)]
 pub struct Analysis {
     pub decision: Decision,
+    /// Legal actions in the same order as every price and strategy.
+    pub actions: Box<[Action]>,
     /// Same order as [Decision::hands]. Missing when the two opponents
     /// have no joint reach against this hand, even if we deviate.
     pub prices: Vec<Option<Prices>>,
@@ -40,7 +43,7 @@ impl<T: Storage> Profile<T> {
         let hands = self.game.cards().hands.each_ref().map(Vec::len);
         let n = hands.into_iter().max().unwrap();
         size_of::<Analysis>()
-            + 7 * size_of::<f64>()
+            + 7 * (size_of::<f64>() + size_of::<Action>())
             + n * (size_of::<Hand>()
                 + size_of::<Option<Prices>>()
                 + size_of::<bool>()
@@ -136,6 +139,17 @@ impl<T: Storage> Profile<T> {
             })?;
         }
         check(cancel)?;
-        Ok(Analysis { decision, prices })
+        let actions = game
+            .tree()
+            .node(node)
+            .unwrap()
+            .choices()
+            .map(|(a, _)| a)
+            .collect();
+        Ok(Analysis {
+            decision,
+            actions,
+            prices,
+        })
     }
 }
