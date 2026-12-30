@@ -2,13 +2,31 @@ use super::*;
 use crate::desktop::limits::memory;
 use wsolver::{Stop, postflop::SessionStop};
 
-fn background(ui: &Ui, title: &str) -> Rect {
+fn announce(ui: &Ui, area: Rect, text: &str) {
+    let status = ui.interact(
+        area,
+        ui.make_persistent_id(("study summary", area.top().to_bits())),
+        Sense::hover(),
+    );
+    status.widget_info(|| WidgetInfo::labeled(Role::Status, true, text));
+    ui.ctx()
+        .accesskit_node_builder(status.id, |node| node.set_live(accesskit::Live::Polite));
+}
+
+fn message(ui: &Ui, area: Rect, text: impl ToString, color: Color32) {
+    let text = text.to_string();
+    paragraph(ui, area, &text, color);
+    announce(ui, area, &text);
+}
+
+fn background(ui: &mut Ui, title: &str, subtitle: &str) -> Rect {
     let area = ui.max_rect();
     ui.painter().rect_filled(area, 0, BG);
     let card = Rect::from_center_size(area.center(), vec2(650., 476.));
     panel(ui, card);
     let r = card.shrink(28.);
     heading(ui, r.min + vec2(0., 14.), title, 24., TEXT);
+    announce(ui, r.with_max_y(r.top() + 27.), title);
     right(
         ui,
         r.min + vec2(r.width(), 14.),
@@ -16,12 +34,10 @@ fn background(ui: &Ui, title: &str) -> Rect {
         15.,
         MINT,
     );
-    label(
+    crate::desktop::saved::row_label(
         ui,
-        r.min + vec2(0., 48.),
-        "One private save on this Mac. Reopen it with the same app build.",
-        14.,
-        MUTED,
+        rect(r.left(), r.top() + 34., r.width(), 28.),
+        RichText::new(subtitle).size(14.).color(MUTED),
     );
     r
 }
@@ -30,9 +46,9 @@ fn escape(ui: &Ui) -> bool {
     ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
 }
 
-pub(in crate::desktop::live) fn loading(ui: &Ui) -> bool {
-    let r = background(ui, "Reopening progress");
-    paragraph(
+pub(in crate::desktop::live) fn loading(ui: &mut Ui) -> bool {
+    let r = background(ui, "Reopening progress", "Private study on this Mac");
+    message(
         ui,
         r.with_min_y(r.top() + 98.),
         "Waiting for Study to close, then checking memory and restoring the measured strategy. The saved file stays in place.",
@@ -59,15 +75,54 @@ fn short(text: &str) -> String {
     s
 }
 
+fn title_input(ui: &mut Ui, r: Rect, value: &mut String, fallback: &str) {
+    label(ui, r.left_center(), "Study name", 14., TEXT);
+    let edit = r.with_min_x(r.left() + 110.);
+    ui.painter().rect_filled(edit, 8, WELL);
+    let field = ui.put(
+        edit.shrink2(vec2(10., 4.)),
+        TextEdit::singleline(value)
+            .id(ui.make_persistent_id("live stock study name"))
+            .hint_text(fallback)
+            .char_limit(64)
+            .font(FontId::proportional(15.))
+            .frame(Frame::NONE)
+            .margin(0)
+            .align(Align2::LEFT_CENTER)
+            .desired_width(edit.width() - 20.),
+    );
+    ui.ctx()
+        .accesskit_node_builder(field.id, |node| node.set_label("Study name"));
+    outline(
+        ui,
+        edit,
+        8,
+        if field.has_focus() {
+            MINT
+        } else if field.hovered() {
+            MUTED
+        } else {
+            LINE
+        },
+    );
+}
+
 impl Review {
+    fn name(&self) -> Option<&str> {
+        self.original
+            .as_ref()
+            .ok()
+            .map(|(name, _, _)| name.as_str())
+    }
+
     fn show(&self, ui: &Ui, r: Rect) {
         ui.painter().rect_filled(r, 10, WELL);
         let x = r.left() + 18.;
         let y = r.top();
-        let (setup, tree) = match &self.original {
+        let (_, setup, tree) = match &self.original {
             Ok(setup) => setup,
             Err(error) => {
-                paragraph(ui, r.shrink(18.), error, GOLD);
+                message(ui, r.shrink(18.), error, GOLD);
                 return;
             }
         };
@@ -79,9 +134,9 @@ impl Review {
         };
         let spot = tree.spot();
         let board = setup.board.split_whitespace().collect::<Vec<_>>().join(" ");
-        heading(ui, pos2(x, y + 25.), board, 19., TEXT);
+        heading(ui, pos2(x, y + 25.), &board, 19., TEXT);
         let round = format!("{status}  ·  Round {} / {}", info.round, info.cap);
-        right(ui, pos2(r.right() - 18., y + 25.), round, 16., MINT);
+        right(ui, pos2(r.right() - 18., y + 25.), &round, 16., MINT);
 
         let row = |dy, text, color| label(ui, pos2(x, y + dy), text, 14., color);
         let pot = chips(spot.pot);
@@ -114,6 +169,16 @@ impl Review {
         );
         let file = memory(info.bytes as f64 / 1048576.);
         let live = memory(info.live_bytes as f64 / 1048576.);
+        announce(
+            ui,
+            r,
+            &format!(
+                "{board}. {round}. Pot {pot} bb. {stack} bb behind. {line}. Out of position {}. In position {}. Gap {gap}. Target {goal}%. {clock}. File {file}. Live estimate {live}. Limit {} MiB.",
+                short(&setup.oop),
+                short(&setup.ip),
+                info.max_memory_mb
+            ),
+        );
         row(
             166.,
             format!(
@@ -127,7 +192,7 @@ impl Review {
 
 impl Panel {
     pub(super) fn draw(
-        &self,
+        &mut self,
         ui: &mut Ui,
         setup: &Setup,
         incoming: Option<Progress>,
@@ -137,7 +202,12 @@ impl Panel {
             _ if self.saving => "Save progress",
             _ => "Saved progress",
         };
-        let r = background(ui, title);
+        let subtitle = match &self.state {
+            Ready(Some(review)) | ConfirmDelete(review) => review.name(),
+            _ => None,
+        }
+        .unwrap_or("Private study on this Mac. Reopen with a compatible version of WSolver.");
+        let r = background(ui, title, subtitle);
         let x = r.left();
         let y = r.top();
         let at = |dy, h| rect(x, y + dy, r.width(), h);
@@ -160,17 +230,17 @@ impl Panel {
         match &self.state {
             Deleting(_) => unreachable!(),
             Checking(_) => label(ui, pos2(x, y + 110.), "Checking this Mac…", 16., TEXT),
-            Saving(_) => paragraph(
+            Saving(_) => message(
                 ui,
                 details,
                 "Saving the measured strategy. The previous save stays in place until the new file is complete.",
                 TEXT,
             ),
-            Notice(Ok(text)) => paragraph(ui, details, text, MINT),
-            Notice(Err(error)) => paragraph(ui, details, error, GOLD),
+            Notice(Ok(text)) => message(ui, details, text, MINT),
+            Notice(Err(error)) => message(ui, details, error, GOLD),
             ConfirmDelete(review) => {
                 review.show(ui, details);
-                paragraph(
+                message(
                     ui,
                     note,
                     "This permanently removes the private save. Your open Study and saved solutions stay as they are.",
@@ -192,7 +262,7 @@ impl Panel {
                         return Some(Choice::Remove);
                     }
                     if saved.original.is_err() {
-                        paragraph(
+                        message(
                             ui,
                             note,
                             "You can keep this file or delete it to free the slot.",
@@ -202,7 +272,7 @@ impl Panel {
                     }
                 } else if !self.saving {
                     heading(ui, pos2(x, y + 113.), "No saved progress yet", 20., TEXT);
-                    paragraph(
+                    message(
                         ui,
                         at(143., 135.),
                         "Choose Compact solver and Stock in Solve settings, then Start live. Choose Pause or open Refine live after a result. Use Save progress at round 1 or a multiple of 10 before time runs out.",
@@ -213,21 +283,13 @@ impl Panel {
                 if let Some(p) = incoming {
                     let board = setup.board.split_whitespace().collect::<Vec<_>>().join(" ");
                     let text = format!(
-                        "Save {board} at round {} of {}  ·  Gap {}",
+                        "{board}   ·   Round {} of {}   ·   Gap {}",
                         p.iterations,
                         setup.limits.max_iterations,
                         view::percent(p.exploitability_pct)
                     );
-                    let name = if review.is_some() {
-                        paragraph(
-                            ui,
-                            note,
-                            format!(
-                                "{text}\nThis replaces the save above. Earlier progress cannot be recovered."
-                            ),
-                            GOLD,
-                        );
-                        "Replace save"
+                    let (top, name) = if review.is_some() {
+                        (278., "Replace save")
                     } else {
                         heading(
                             ui,
@@ -236,20 +298,47 @@ impl Panel {
                             19.,
                             TEXT,
                         );
-                        paragraph(ui, at(150., 90.), text, TEXT);
-                        paragraph(
-                            ui,
-                            note,
-                            "Saving keeps the learned strategy and remaining time. You can keep working. Later rounds are saved only when you choose Save progress again.",
-                            MUTED,
-                        );
-                        "Save on this Mac"
+                        message(ui, at(150., 60.), &text, TEXT);
+                        (206., "Save on this Mac")
                     };
-                    if button(ui, action, name, Some(MINT)) {
-                        return Some(Choice::Save);
+                    let fallback = review.as_ref().and_then(|s| s.name()).unwrap_or(&board);
+                    title_input(ui, at(top, 36.), &mut self.name, fallback);
+                    let value = if self.name.trim().is_empty() {
+                        fallback
+                    } else {
+                        self.name.trim()
+                    };
+                    if !store::valid_name(value) {
+                        message(
+                            ui,
+                            at(top + 43., 48.),
+                            "Use up to 64 characters on one line.",
+                            GOLD,
+                        );
+                    } else {
+                        if review.is_some() {
+                            message(
+                                ui,
+                                at(322., 53.),
+                                format!(
+                                    "Save {text}\nThis replaces the study above. Its earlier progress will be lost."
+                                ),
+                                GOLD,
+                            );
+                        } else {
+                            message(
+                                ui,
+                                note,
+                                "This keeps the learned strategy and remaining time on this Mac. Later rounds are saved only when you choose Save progress again.",
+                                MUTED,
+                            );
+                        }
+                        if button(ui, action, name, Some(MINT)) {
+                            return Some(Choice::Save(value.to_owned()));
+                        }
                     }
                 } else if !self.saving {
-                    paragraph(
+                    message(
                         ui,
                         note,
                         "Replace Study closes the current result and discards unsaved edits before loading. The file stays here. Loading uses part of the remaining time.",
