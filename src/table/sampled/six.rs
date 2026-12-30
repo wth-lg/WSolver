@@ -21,7 +21,7 @@ pub use train::EXAMPLE;
 use super::{Coverage, Options};
 use crate::table::{Action, Game, Tree, heads_up::CLASSES};
 use chop_solver::equity::COMBOS;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 /// A starting class from AA to 22 in the usual 13 by 13 order.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,7 +56,7 @@ pub struct Decision {
 /// A sampled average strategy bound to its original betting tree.
 /// This records no equilibrium or best-response guarantee.
 pub struct Profile {
-    opening: Opening,
+    opening: Arc<Opening>,
     options: Options,
     rule: Rule,
     decisions: Vec<Decision>,

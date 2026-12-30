@@ -11,7 +11,10 @@ use crate::table::{
     heads_up::class_index,
 };
 use rayon::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// A 491,520-deal starting point for studying one opening amount.
 pub const EXAMPLE: Options = Options {
@@ -40,6 +43,15 @@ impl Opening {
     /// These are simultaneous chance-sampled versions of the rules.
     pub fn train_rule(
         self,
+        o: Options,
+        rule: Rule,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Profile>, String> {
+        Arc::new(self).train_shared(o, rule, cancel)
+    }
+
+    fn train_shared(
+        self: Arc<Self>,
         o: Options,
         rule: Rule,
         cancel: &AtomicBool,
@@ -83,6 +95,19 @@ impl Opening {
             classes,
             bits,
         }))
+    }
+}
+
+impl Profile {
+    /// Start from zero regrets with the same legal tree, proposals and
+    /// update schedule. Only the rule changes. The two profiles share
+    /// payouts and public states, with separate policies and observations.
+    pub fn train_another_rule(
+        &self,
+        rule: Rule,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Self>, String> {
+        Arc::clone(&self.opening).train_shared(self.options, rule, cancel)
     }
 }
 
