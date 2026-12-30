@@ -1,37 +1,11 @@
 //! Conditional runouts after a contested showdown before the river.
-use super::{estimate, summary};
+use super::{big_blinds, estimate, select, summary};
 use chop_solver::cards::{card_name, parse_board, parse_card};
 use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, time::Instant};
-use wsolver::three::physical::{Cards, HandFilter, study::Study};
+use wsolver::three::physical::{HandFilter, study::Study};
 
 const USAGE: &str = "use --runouts NODE BOARD [--turn CARD] [--hands SEAT RANGE]";
-
-struct Selection<'a> {
-    seat: usize,
-    text: &'a str,
-    hands: Vec<[u8; 2]>,
-}
-
-fn select<'a>(
-    cards: &Cards,
-    board: &[u8],
-    id: &str,
-    text: &'a str,
-) -> Result<Selection<'a>, String> {
-    let seat = match id {
-        "1" => 0,
-        "2" => 1,
-        "3" => 2,
-        _ => return Err("choose seat 1, 2 or 3".into()),
-    };
-    let hands = cards.matching_hands(seat, board, text)?;
-    Ok(Selection { seat, text, hands })
-}
-
-fn big_blinds(net: Option<[f64; 3]>) -> Option<[f64; 3]> {
-    net.map(|v| v.map(|t| t / 100.))
-}
 
 pub(super) fn report(study: &Study, args: &[String], cancel: &AtomicBool) -> Result<Value, String> {
     let started = Instant::now();
