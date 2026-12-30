@@ -57,9 +57,13 @@ fn preset(i: usize, totals: Totals) -> Line {
 pub(super) struct Panel {
     screen: Screen<Lesson>,
     editor: Option<sizes::Editor>,
+    requested: bool,
 }
 
 impl Panel {
+    pub(super) fn request_sizes(&mut self) {
+        self.requested = self.editor.is_none();
+    }
     pub(super) fn stop(&self) {
         self.screen.stop();
         if let Some(editor) = &self.editor {
@@ -262,6 +266,15 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
         "Training six seats…",
         "Dealing 491,520 hands on this Mac",
     ) {
+        return;
+    }
+    if std::mem::take(&mut app.requested) {
+        let current = match screen {
+            Screen::Ready(study) => study.totals,
+            _ => sizes::BASE,
+        };
+        app.editor = Some(sizes::Editor::new(current));
+        ui.ctx().request_discard("Open the raise picker");
         return;
     }
     let left = area.with_max_x(area.left() + area.width() * 0.524);

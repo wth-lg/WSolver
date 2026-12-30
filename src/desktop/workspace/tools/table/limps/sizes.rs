@@ -179,6 +179,7 @@ impl Draft {
 
 pub(super) struct Editor {
     draft: Draft,
+    focus: bool,
     pub(super) pending: Screen<Lesson>,
 }
 
@@ -186,6 +187,7 @@ impl Editor {
     pub(super) fn new(selected: Totals) -> Self {
         Self {
             draft: selected.into(),
+            focus: true,
             pending: Screen::First,
         }
     }
@@ -233,10 +235,21 @@ impl Editor {
                 at(140. + (i / 2) as f32 * 56.) + vec2((i % 2) as f32 * (w + 10.), 0.),
                 vec2(w, 46.),
             );
-            if button(ui, tile, text, (active == Some(totals)).then_some(BLUE)) {
+            let response =
+                button_response(ui, tile, text, (active == Some(totals)).then_some(BLUE));
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, response.enabled(), text));
+            if self.focus && active == Some(totals) {
+                response.request_focus();
+                self.focus = false;
+            }
+            if response.clicked() {
                 self.draft = totals.into();
                 ui.ctx().request_discard("Preview raise amounts");
             }
+        }
+        if std::mem::take(&mut self.focus) {
+            let id = ui.make_persistent_id("First total (bb)");
+            ui.memory_mut(|m| m.request_focus(id));
         }
         self.draft.edit(ui, r);
         let tip = if matches!(self.pending, Screen::Error(_)) {

@@ -81,6 +81,10 @@ impl Drop for Table {
 }
 
 impl Table {
+    pub(super) fn open_raise_sizes(&mut self) {
+        self.limps.request_sizes();
+    }
+
     pub(super) fn limps(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let mut view = ui.new_child(UiBuilder::new().id_salt("six-seat limps").max_rect(body));
         limps::show(&mut view, body, gap, &mut self.limps);
