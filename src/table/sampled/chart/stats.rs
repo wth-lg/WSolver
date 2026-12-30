@@ -100,6 +100,25 @@ impl Accumulator {
 
     pub(in crate::table) fn record(&mut self, strategy: &[f64], actor: bool, o: &Outcome) {
         let w = o.weight;
+        self.observe(w, &o.ticks[..strategy.len()]);
+        if w == 0. {
+            return;
+        }
+        self.prefix += u32::from(o.prefix);
+        self.actor += u32::from(actor);
+        self.suffix += u32::from(o.suffix);
+        if !actor && !o.prefix && !o.suffix {
+            self.supported += w;
+        }
+        let share = w / self.row.weight;
+        for (i, p) in strategy.iter().enumerate() {
+            self.mix[i] += share * (p - self.mix[i]);
+        }
+    }
+
+    // Record paired payoffs even when there is no strategy mix, as in
+    // a comparison of two fitted deviations on the same deal.
+    pub(in crate::table::sampled) fn observe(&mut self, w: f64, ticks: &[f64]) {
         self.row.dealt += 1;
         if w == 0. {
             return;
@@ -108,22 +127,11 @@ impl Accumulator {
         self.row.weight += w;
         let old_squares = self.squares;
         self.squares += w * w;
-        self.prefix += u32::from(o.prefix);
-        self.actor += u32::from(actor);
-        self.suffix += u32::from(o.suffix);
-        if !actor && !o.prefix && !o.suffix {
-            self.supported += w;
-        }
         let share = w / self.row.weight;
         let square_share = w * w / self.squares;
-        for (i, p) in strategy.iter().enumerate() {
-            self.mix[i] += share * (p - self.mix[i]);
-            for j in 0..=i {
-                let x = if i == j {
-                    o.ticks[i]
-                } else {
-                    o.ticks[i] - o.ticks[j]
-                };
+        for (i, &x) in ticks.iter().enumerate() {
+            for (j, &y) in ticks[..=i].iter().enumerate() {
+                let x = if i == j { x } else { x - y };
                 self.stats[slot(i, j)].add(x, share, square_share, old_squares);
             }
         }
