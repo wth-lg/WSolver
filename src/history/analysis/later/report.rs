@@ -8,8 +8,8 @@ pub(crate) fn parse(args: &[String]) -> Result<Vec<Choice>, String> {
     let find = |key: &str| {
         choices().find(|m| key == m.key).ok_or_else(|| {
             format!(
-                "unknown later-play method {key:?}. Choose one of {}, wop-cfr",
-                crate::cfr_bench::keys()
+                "unknown later-play method {key:?}. Choose one of {}",
+                choices().map(|m| m.key).collect::<Vec<_>>().join(", ")
             )
         })
     };

@@ -44,19 +44,24 @@ impl Comparison {
                 match &slot.answer {
                     None => {
                         heading(ui, area.min + vec2(0., 95.), "Solving from the start of the street…", 20., TEXT);
-                        paragraph(ui, area.shrink2(vec2(0., 121.)), "A fresh solve uses your graded ranges and sizes. Allow up to 2,000 rounds or 15 seconds. Escape cancels the comparison.", MUTED);
+                        let note = format!("A fresh solve uses your graded ranges and sizes. Allow up to {} rounds or {} seconds. Escape cancels the comparison.", grade.spot["max_iterations"], grade.spot["max_seconds"]);
+                        paragraph(ui, area.shrink2(vec2(0., 121.)), &note, MUTED);
+                        readout(ui, area, "later progress", || format!("Solving from the start of the street. {note}"));
                     }
                     Some(Err(reason)) => {
                         heading(ui, area.min + vec2(0., 95.), "Comparison unavailable", 20., GOLD);
                         paragraph(ui, area.with_min_y(area.top() + 124.), explanation(reason), TEXT);
+                        readout(ui, area, "later error", || format!("Comparison unavailable. {}", explanation(reason)));
                     }
-                    Some(Ok(report)) => report.show(ui, area, d),
+                    Some(Ok(report)) => report.show(ui, area, d, slot.method.trial),
                 }
                 ui.painter().hline(r.x_range(), p.y + 480., Stroke::new(1., LINE));
                 label(ui, p + vec2(0., 502.), "This fresh solve compares both styles of later play. Your Native grade and Session scores stay unchanged.", 15., TEXT);
                 for (i, (role, key)) in [("OOP", "oop_range"), ("IP", "ip_range")].into_iter().enumerate() {
                     let range = grade.spot[key].as_str().unwrap_or_default();
-                    fit(ui, rect(p.x + i as f32 * 455., p.y + 518., 436., 24.), &format!("{role}   {range}"), 14., MUTED);
+                    let area = rect(p.x + i as f32 * 455., p.y + 518., 436., 24.);
+                    fit(ui, area, &format!("{role}   {range}"), 14., MUTED);
+                    readout(ui, area, ("later range", i), || format!("{role} range. {range}"));
                 }
                 false
             });
@@ -111,27 +116,39 @@ fn percent(pct: f64) -> String {
     }
 }
 
+pub(super) fn average(trial: Trial, iterations: u32) -> String {
+    let count = trial.averaged_rounds(iterations);
+    let rounds = if count == 1 { "round" } else { "rounds" };
+    let warmup = trial.first_average() - 1;
+    if warmup > 0 {
+        format!("{warmup} warmup · {count} {rounds} averaged")
+    } else {
+        format!("{count} {rounds} averaged")
+    }
+}
+
 impl Report {
-    fn show(&self, ui: &mut Ui, r: Rect, d: &Decision) {
+    fn show(&self, ui: &mut Ui, r: Rect, d: &Decision, trial: Trial) {
         let p = r.min;
         let action = |a: &ContinuationAction| {
             retry::action(a.action.kind, a.action.amount, d.observed.to_call_bb)
         };
         let recorded = action(&self.actions[self.recorded]);
-        heading(
+        let info = average(trial, self.progress.iterations);
+        let title = format!("Recorded   ·   {recorded}");
+        fit(ui, rect(p.x, p.y, 278., 29.), &title, 18., TEXT);
+        right(
             ui,
-            p + vec2(0., 14.),
-            format!("Recorded   ·   {recorded}"),
-            20.,
-            TEXT,
+            pos2(r.right(), p.y + 14.),
+            &info,
+            14.,
+            if trial == Trial::Wop { GOLD } else { MUTED },
         );
-        paragraph(
-            ui,
-            rect(p.x, p.y + 37., r.width(), 48.),
-            "Your opponent uses the same average strategy in both columns. After each move you follow the model’s average play or choose the best responses.",
-            TEXT,
-        );
-
+        let rule = "Your opponent uses the same average strategy in both columns. After each move you follow the model’s average play or choose the best responses.";
+        readout(ui, r.with_max_y(p.y + 84.), "later rules", || {
+            format!("{title}. {info}. {rule}")
+        });
+        paragraph(ui, rect(p.x, p.y + 37., r.width(), 48.), rule, TEXT);
         let status = match self.stop {
             Stop::Target => "Target met",
             Stop::Iterations => "Provisional · Round limit",
@@ -145,7 +162,7 @@ impl Report {
         label(
             ui,
             p + vec2(0., 340.),
-            summary,
+            &summary,
             14.,
             if self.stop == Stop::Target {
                 MUTED
@@ -157,14 +174,18 @@ impl Report {
             "Your exact cards and this line   ·   {} of legal deals",
             percent(100. * self.joint)
         );
-        label(ui, p + vec2(0., 368.), reach, 15., TEXT);
+        label(ui, p + vec2(0., 368.), &reach, 15., TEXT);
+        readout(
+            ui,
+            r.with_min_y(p.y + 326.).with_max_y(p.y + 380.),
+            "later accuracy",
+            || format!("{summary}. {reach}."),
+        );
         if self.compatible == 0. {
-            paragraph(
-                ui,
-                r.with_min_y(p.y + 143.),
-                "No compatible opponent reaches this decision with your cards. EV and loss are unavailable.",
-                GOLD,
-            );
+            let note = "No compatible opponent reaches this decision with your cards. EV and loss are unavailable.";
+            let region = r.with_min_y(p.y + 143.).with_max_y(p.y + 290.);
+            paragraph(ui, region, note, GOLD);
+            readout(ui, region, "missing prices", || note.into());
             return;
         }
         let caveat = if self.own == 0. {
@@ -175,6 +196,9 @@ impl Report {
             "A small overall gap can still hide large errors on rare hands and lines."
         };
         label(ui, p + vec2(0., 395.), caveat, 14., GOLD);
+        readout(ui, r.with_min_y(p.y + 382.), "later caveat", || {
+            caveat.into()
+        });
         for (x, title) in [(244., "Average later play"), (435., "Best later play")] {
             ui.painter().text(
                 p + vec2(x, 100.),
@@ -202,6 +226,21 @@ impl Report {
                 TEXT,
             );
             if let Some(v) = a.values {
+                readout(ui, row, ("continuation price", i), || {
+                    let tag = if i == self.recorded {
+                        " Recorded choice."
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{}.{tag} Average later play. EV {} bb. Loss {} bb. Best later play. EV {} bb. Loss {} bb.",
+                        action(a),
+                        amount(f64::from(v.profile)),
+                        amount(v.profile_loss),
+                        amount(f64::from(v.best_later)),
+                        amount(v.best_later_loss)
+                    )
+                });
                 for (x, ev, loss) in [
                     (236., v.profile, v.profile_loss),
                     (427., v.best_later, v.best_later_loss),
