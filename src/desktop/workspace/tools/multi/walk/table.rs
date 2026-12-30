@@ -129,13 +129,21 @@ pub(super) fn outcome(ui: &Ui, r: Rect, game: &Game<Adaptive>, node: Node<'_>, o
         }
     }
 
-    let pots = node.pots().expect("the hand is complete");
     let line_y = if out.net.is_some() {
         y + 319.
     } else {
         y + 127.
     };
-    let mut top = line_y;
+    pot_rows(
+        ui,
+        r.with_min_y(line_y),
+        &node.pots().expect("the hand is complete"),
+    );
+}
+
+pub(super) fn pot_rows(ui: &Ui, r: Rect, pots: &wsolver::table::Pots) {
+    let x = r.left();
+    let mut top = r.top();
     let row = |top: &mut f32, title: &str, ticks: u64, detail: String, tint: Color32| {
         let line = rect(x, *top, r.width(), 39.);
         let p = line.center().y;
@@ -149,7 +157,7 @@ pub(super) fn outcome(ui: &Ui, r: Rect, game: &Game<Adaptive>, node: Node<'_>, o
         *top += 41.;
     };
     ui.painter()
-        .hline(r.x_range(), line_y - 6., Stroke::new(1., LINE));
+        .hline(r.x_range(), r.top() - 6., Stroke::new(1., LINE));
     for (i, p) in pots.layers().iter().enumerate() {
         let seats = (0..3)
             .filter(|&s| p.eligible & (1 << s) != 0)
