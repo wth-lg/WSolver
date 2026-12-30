@@ -54,6 +54,13 @@ struct Step {
     label: String,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Origin {
+    Study,
+    Pair,
+    River,
+}
+
 pub(super) enum Finish {
     Summary,
     Review(wsolver::three::physical::lock::Rule),
@@ -111,6 +118,48 @@ impl Walk {
         initial_hand: Option<usize>,
     ) -> Self {
         Self::start(ui, result, budget, initial_hand, false)
+    }
+
+    pub(super) fn river_lesson(
+        ui: &Ui,
+        result: &Arc<Solution>,
+        budget: usize,
+        after: Arc<wsolver::three::physical::StreetReport>,
+    ) -> Self {
+        let mut view = Self::base(result, budget, None, false);
+        let mut node = result.profile.game().tree().root();
+        for (i, (seat, action)) in river::CHECKS
+            .into_iter()
+            .chain([(0, river::BET)])
+            .enumerate()
+        {
+            if i == river::CHECKS.len() {
+                // Anchor the grid on one possible river. The report still covers every river.
+                let card = parse_card("Jc").unwrap();
+                view.history
+                    .push(deck::deal(view.history.last().unwrap(), card));
+            }
+            let child = node
+                .play(seat, action)
+                .expect("the lesson evaluated this line");
+            view.history.push(Step {
+                id: child.index(),
+                board: view.history.last().unwrap().board.clone(),
+                label: format!(
+                    "Seat {}  ·  {}",
+                    seat + 1,
+                    decision::name(action, node, child)
+                ),
+            });
+            node = child;
+        }
+        view.refresh(ui);
+        view.street = Some(street::Report::suits(
+            result,
+            view.history.last().unwrap(),
+            after,
+        ));
+        view
     }
 
     pub fn fold_lesson(ui: &Ui, result: &Arc<Solution>, budget: usize) -> Self {
@@ -209,7 +258,7 @@ impl Walk {
         ui.ctx().request_discard("Read a three-way decision");
     }
 
-    pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32, paired: bool) -> Option<Finish> {
+    pub fn show(&mut self, ui: &mut Ui, r: Rect, gap: f32, origin: Origin) -> Option<Finish> {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
             match done {
@@ -360,7 +409,11 @@ impl Walk {
         if button(
             ui,
             rect(l.left(), y, 108., 39.),
-            if paired { "Both boards" } else { "Summary" },
+            match origin {
+                Origin::Study => "Summary",
+                Origin::Pair => "Both boards",
+                Origin::River => "Lesson",
+            },
             None,
         ) {
             return Some(Finish::Summary);
@@ -407,7 +460,8 @@ impl Walk {
                     }
                     None
                 } else if let Some(pick) = &mut self.hand {
-                    if node.choices().len() > 1
+                    if origin != Origin::River
+                        && node.choices().len() > 1
                         && a.decision
                             .hands
                             .get(pick.index)
@@ -468,7 +522,8 @@ impl Walk {
                         self.hand = Some(hands::Picker::default());
                         ui.ctx().request_discard("Inspect a hand");
                     }
-                    if decision::can_lock(a, node)
+                    if origin != Origin::River
+                        && decision::can_lock(a, node)
                         && button(
                             ui,
                             rect(r.right() - 130., r.bottom() - 49., 130., 39.),

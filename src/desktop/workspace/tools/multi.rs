@@ -153,7 +153,12 @@ impl Workspace {
         if self.editor.is_none()
             && let Some(w) = &mut self.walk
         {
-            match w.show(ui, body, gap, self.all_in.is_some()) {
+            let origin = if self.all_in.is_some() {
+                walk::Origin::Pair
+            } else {
+                walk::Origin::Study
+            };
+            match w.show(ui, body, gap, origin) {
                 Some(walk::Finish::Compare(rule)) => {
                     let mut study = self.active_study();
                     study.locks.push(rule);
