@@ -21,6 +21,7 @@ pub(super) enum Tool {
     Shove,
     Table,
     Late,
+    Limps,
     Defend,
     Cash,
     Three,
@@ -183,7 +184,8 @@ impl Tools {
             );
             let response = hit(ui, tab, ("tool", name));
             let active = self.active == tool
-                || (tool == Tool::Table && matches!(self.active, Tool::Late | Tool::Defend))
+                || (tool == Tool::Table
+                    && matches!(self.active, Tool::Late | Tool::Limps | Tool::Defend))
                 || (tool == Tool::Three && self.active == Tool::ThreeStudy)
                 || (tool == Tool::Preflop && self.active == Tool::HeadsUp)
                 || (tool == Tool::Omaha
@@ -243,9 +245,10 @@ impl Tools {
                 ""
             }
             Tool::Lab => "Heads-up  ·  No rake or locks  ·  Opening strategy only",
-            Tool::Table | Tool::Late | Tool::Defend => {
+            Tool::Table | Tool::Late | Tool::Limps | Tool::Defend => {
                 let r = strip.with_min_x(x + gap);
-                let open = r.with_min_x(r.right() - 146.);
+                let narrow = r.width() < 400.;
+                let open = r.with_min_x(r.right() - if narrow { 128. } else { 146. });
                 let main = self.active == Tool::Table;
                 let title = if main {
                     "Button & blinds"
@@ -258,19 +261,30 @@ impl Tools {
                     return None;
                 }
                 if main {
+                    let width = if narrow {
+                        (open.left() - r.left() - 12.) * 0.5
+                    } else {
+                        108.
+                    };
                     let drill = r
-                        .with_max_x(open.left() - 8.)
-                        .with_min_x(open.left() - 131.);
+                        .with_min_x(open.left() - 6. - width)
+                        .with_max_x(open.left() - 6.);
+                    let pots = drill.translate(vec2(-width - 6., 0.));
+                    if button(ui, pots, "Limp pots", None) {
+                        self.select(Tool::Limps);
+                        ui.ctx().request_discard("Open six-seat pot");
+                        return None;
+                    }
                     if button(ui, drill, "Defend BB", Some(BLUE)) {
                         self.select(Tool::Defend);
                         ui.ctx().request_discard("Defend the big blind");
                         return None;
                     }
-                    if drill.left() - r.left() >= 210. {
+                    if pots.left() - r.left() >= 210. {
                         label(ui, r.left_center(), self.table.caption(), 14., MUTED);
                     }
                 } else {
-                    let status = if self.active == Tool::Late {
+                    let status = if matches!(self.active, Tool::Late | Tool::Limps) {
                         "100 bb each   ·   No rake"
                     } else {
                         "Big blind   ·   No rake"
@@ -341,6 +355,7 @@ impl Tools {
             Tool::Shove => self.shove.show(ui, body, gap),
             Tool::Table => self.table.show(ui, body, gap, None),
             Tool::Late => self.table.show_late(ui, body, gap),
+            Tool::Limps => self.table.limps(ui, body, gap),
             Tool::Defend => self.table.defend(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),

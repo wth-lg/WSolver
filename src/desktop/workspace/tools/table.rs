@@ -1,5 +1,6 @@
 mod folded;
 mod late;
+mod limps;
 mod play;
 mod prizes;
 mod sampled;
@@ -32,6 +33,7 @@ pub(super) struct Table {
     payouts: Payouts,
     screen: Screen<Study>,
     late: late::Lesson,
+    limps: Screen<limps::Lesson>,
     wide: sampled::Wide,
     defense: sampled::Defense,
     explorer: streets::Panel,
@@ -66,6 +68,7 @@ enum Screen<T> {
 impl Drop for Table {
     fn drop(&mut self) {
         self.screen.stop();
+        self.limps.stop();
         if let Some(screen) = &self.folded {
             screen.stop();
         }
@@ -77,6 +80,10 @@ impl Drop for Table {
 }
 
 impl Table {
+    pub(super) fn limps(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        let mut view = ui.new_child(UiBuilder::new().id_salt("six-seat limps").max_rect(body));
+        limps::show(&mut view, body, gap, &mut self.limps);
+    }
     pub(super) fn defend(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         self.defense.show(ui, body, gap);
     }
