@@ -9,6 +9,38 @@ use chop_solver::equity::{COMBOS, combo_index};
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
+impl super::Cards {
+    /// Select hands from an existing range for observation only. Class
+    /// expressions are intersected with the seat and visible board.
+    /// Filtering preserves the input weights, so reject new ones here.
+    pub fn matching_hands(
+        &self,
+        seat: usize,
+        board: &[Card],
+        text: &str,
+    ) -> Result<Vec<[Card; 2]>, String> {
+        let range = self.hands().get(seat).ok_or("unknown seat")?;
+        if self.lookup(board).is_none() {
+            return Err("this board does not match the study".into());
+        }
+        if text.contains(':') {
+            return Err("choose hands without weights, for example KhJd or KJo".into());
+        }
+        let chosen = super::range::read(text)?;
+        let hands = range
+            .iter()
+            .map(|h| h.cards)
+            .filter(|&[a, b]| {
+                !board.contains(&a) && !board.contains(&b) && chosen[combo_index(a, b)] > 0.
+            })
+            .collect::<Vec<_>>();
+        if hands.is_empty() {
+            return Err("no available hand matches this seat and board".into());
+        }
+        Ok(hands)
+    }
+}
+
 /// Observe only these starting hands at one zero-based seat. The
 /// restricted population retains its original relative range weights.
 #[derive(Clone, Copy, Debug)]

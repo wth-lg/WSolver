@@ -1,12 +1,9 @@
 //! Conditional runouts after a contested showdown before the river.
 use super::{estimate, summary};
-use chop_solver::{
-    cards::{card_name, parse_board, parse_card},
-    equity::combo_index,
-};
+use chop_solver::cards::{card_name, parse_board, parse_card};
 use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, time::Instant};
-use wsolver::three::physical::{Cards, HandFilter, range, study::Study};
+use wsolver::three::physical::{Cards, HandFilter, study::Study};
 
 const USAGE: &str = "use --runouts NODE BOARD [--turn CARD] [--hands SEAT RANGE]";
 
@@ -28,20 +25,7 @@ fn select<'a>(
         "3" => 2,
         _ => return Err("choose seat 1, 2 or 3".into()),
     };
-    if text.contains(':') {
-        return Err("choose hands without weights, for example KhJd or KJo".into());
-    }
-    let chosen = range::read(text)?;
-    let hands = cards.hands()[seat]
-        .iter()
-        .map(|h| h.cards)
-        .filter(|&[a, b]| {
-            !board.contains(&a) && !board.contains(&b) && chosen[combo_index(a, b)] > 0.
-        })
-        .collect::<Vec<_>>();
-    if hands.is_empty() {
-        return Err("no available hand matches this seat and board".into());
-    }
+    let hands = cards.matching_hands(seat, board, text)?;
     Ok(Selection { seat, text, hands })
 }
 
