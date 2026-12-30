@@ -2,7 +2,9 @@
 //! Earlier players trained for a checkdown. Later play cannot change that
 //! model. Folded hands and all their earlier decisions still affect the deal.
 
+mod chance;
 mod plan;
+pub use chance::{Chance, Deal};
 pub use plan::Plan;
 
 use super::{Action, CLASSES, COMBOS, Game, Profile, SEATS};
