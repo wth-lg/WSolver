@@ -42,6 +42,33 @@ impl Decision {
             .ok()
             .map(|i| &self.hands[i])
     }
+    /// Up to five distinct private hands to practise here. Each draw uses
+    /// the remaining reach weights. Keep the same round to repeat a drill.
+    /// This is a teaching sample, not an estimator for the whole range.
+    pub fn practice_hands(&self, round: u32) -> Result<Vec<u16>, &'static str> {
+        if self
+            .hands
+            .iter()
+            .any(|h| !h.reach.is_finite() || h.reach < 0.)
+        {
+            return Err("Practice needs finite, nonnegative hand weights.");
+        }
+        let mut left: Vec<_> = self.hands.iter().filter(|h| h.reach > 0.).collect();
+        if left.is_empty() {
+            return Err("No hands reach this choice. Step back and try another move.");
+        }
+        let salt = (self.node as u64).wrapping_mul(0x94d0_49bb_1331_11eb)
+            ^ (self.seat as u64).rotate_left(48)
+            ^ (u64::from(self.card.unwrap_or(52)) << 32);
+        let mut stream = crate::play::Random(salt ^ u64::from(round));
+        let mut deals = Vec::with_capacity(left.len().min(5));
+        while !left.is_empty() && deals.len() < 5 {
+            let i = stream.pick(left.iter().map(|h| h.reach))?;
+            deals.push(left.remove(i).combo);
+        }
+        Ok(deals)
+    }
+
     /// Frequencies of the acting range at this node. A line the players
     /// never take has no conditional range.
     pub fn mix(&self) -> Option<Vec<(Action, f64)>> {
