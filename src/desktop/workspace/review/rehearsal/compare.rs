@@ -15,26 +15,38 @@ fn best(actions: &[ActionValue]) -> &ActionValue {
 
 fn progress(result: &analysis::Convergence) -> String {
     let pct = result.exploitability_pct;
-    let gap = if pct > 0. && pct < 0.0001 {
-        "<0.0001%".into()
+    let gap = if pct > 0. && pct < 0.000001 {
+        "<0.000001%".into()
+    } else if pct < 0.01 {
+        format!("{pct:.6}%")
     } else {
         format!("{pct:.4}%")
     };
     format!("Gap {gap}   ·   {} iterations", result.iterations)
 }
 
-pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool {
-    let analysis::Grade::Graded {
-        actions,
-        observed_index,
-        ..
-    } = &grade.grade
-    else {
-        return true;
-    };
-    let Some(graded) = grade.convergence.as_ref() else {
-        return true;
-    };
+fn estimate(value: f32) -> String {
+    if value != 0. && value.abs() < 0.00005 {
+        "≈0".into()
+    } else {
+        format!("{:.4}", value + 0.)
+    }
+}
+
+fn loss(menu: &[ActionValue], picked: &ActionValue) -> String {
+    menu.iter().find(|a| same(a, picked)).map_or_else(
+        || "Not offered".into(),
+        |a| price_gap(best(menu).ev_bb - a.ev_bb),
+    )
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    r: Rect,
+    q: &Question,
+    starter: &Analysis,
+    check: &mut refine::Check,
+) -> bool {
     let p = r.min;
     let at = |x, y| p + vec2(x, y);
     if button(
@@ -47,12 +59,36 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
         return true;
     }
     heading(ui, at(0., 18.), "Practice and grade", 23., TEXT);
+    if check.controls(ui, r, starter) {
+        return false;
+    }
+    let (practice, grade, goal) = match check.selected() {
+        Some((practice, grade)) => (practice, grade.as_ref(), refine::GOAL),
+        None => (&q.practice, starter, 0.1),
+    };
+    let analysis::Grade::Graded {
+        actions: earlier, ..
+    } = &starter.grade
+    else {
+        return true;
+    };
+    let analysis::Grade::Graded {
+        actions,
+        observed_index,
+        ..
+    } = &grade.grade
+    else {
+        return true;
+    };
+    let Some(graded) = grade.convergence.as_ref() else {
+        return true;
+    };
     let note = format!(
-        "{:?}   ·   Same cards and ranges   ·   Native   ·   No rake   ·   Target gap 0.1% of pot",
+        "{:?}   ·   Same cards and ranges   ·   Native   ·   No rake   ·   Target gap {goal}% of pot",
         q.prefix.street
     );
     label(ui, at(0., 57.), &note, 15., MUTED);
-    readout(ui, rect(p.x, p.y, 625., 75.), "models heading", || {
+    readout(ui, rect(p.x, p.y, 454., 75.), "models heading", || {
         format!("Practice and grade. {note}")
     });
 
@@ -61,20 +97,20 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
     let recorded = &actions[*observed_index];
     let picked = &q.practice.actions[q.picked.expect("answered practice")];
     let cap = grade.spot["raise_cap"].as_u64().expect("grade model");
-    let mut rows: Vec<_> = q.practice.actions.iter().collect();
+    let mut rows: Vec<_> = practice.actions.iter().collect();
     for a in actions {
         if !rows.iter().any(|b| same(a, b)) {
             rows.push(a);
         }
     }
     let columns = [
-        ("Practice", q.practice.actions.as_slice(), 2, MINT),
+        ("Practice", practice.actions.as_slice(), 2, MINT),
         ("Grade", actions.as_slice(), cap, BLUE),
     ];
     let x = |column: usize| p.x + 214. + 298. * column as f32;
     let left = rect(p.x, p.y + 87., 202., 98.);
     label(ui, at(0., 103.), "Highest estimated EV", 15., MUTED);
-    let same_best = same(best(actions), best(&q.practice.actions));
+    let same_best = same(best(actions), best(&practice.actions));
     let verdict = if same_best {
         "Same top move"
     } else {
@@ -118,16 +154,16 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
         right(
             ui,
             tile.right_center() + vec2(-15., 0.),
-            format!("{:.4}", top.ev_bb + 0.),
+            estimate(top.ev_bb),
             16.,
             color,
         );
-        let detail = progress([&q.practice.convergence, graded][i]);
+        let detail = progress([&practice.convergence, graded][i]);
         label(ui, origin + vec2(0., 79.), &detail, 14., TEXT);
         readout(ui, tile, ("top", i), || {
             format!(
-                "{rule}. Highest EV. {action} at {:.4} bb. {detail}.",
-                top.ev_bb + 0.
+                "{rule}. Highest EV. {action} at {} bb. {detail}.",
+                estimate(top.ev_bb)
             )
         });
         label(
@@ -190,7 +226,7 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
                     t if v.probability < 1. && t >= 99.995 => ">99.99%".to_string(),
                     t => format!("{t:.2}%"),
                 };
-                let ev = format!("{:.4}", v.ev_bb + 0.);
+                let ev = estimate(v.ev_bb);
                 let center = cell.left_center() + vec2(15., 0.);
                 label(ui, center, &pct, 15., TEXT);
                 let track = rect(center.x + 74., center.y - 3., 74., 6.);
@@ -218,14 +254,20 @@ pub(super) fn show(ui: &mut Ui, r: Rect, q: &Question, grade: &Analysis) -> bool
         .hline(r.x_range(), y - 19., Stroke::new(1., LINE));
     heading(ui, pos2(p.x, y), "Your EV loss", 16., TEXT);
     for (i, (caption, menu, _, color)) in columns.into_iter().enumerate() {
-        let value = menu.iter().find(|a| same(a, picked)).map_or_else(
-            || "Not offered".into(),
-            |a| price_gap(best(menu).ev_bb - a.ev_bb),
-        );
+        let value = loss(menu, picked);
         let field = rect(x(i), y - 16., 286., 34.);
+        let mut before = String::new();
+        if check.selected().is_some() {
+            let old = [&q.practice.actions, earlier][i];
+            before = format!("Starter {}", loss(old, picked));
+            label(ui, field.left_center() + vec2(15., 0.), &before, 14., MUTED);
+        }
         right(ui, field.right_center() - vec2(15., 0.), &value, 16., color);
         readout(ui, field, ("picked loss", i), || {
-            format!("{caption}. Your EV loss for {}. {value}.", name(picked))
+            format!(
+                "{caption}. Your EV loss for {}. {value}. {before}",
+                name(picked)
+            )
         });
     }
     let why = match (recorded.kind, cap) {
