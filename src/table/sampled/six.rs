@@ -3,9 +3,11 @@
 //! Folded cards still block the deck and folded chips still enter the pot.
 
 mod chart;
+mod evaluate;
 mod train;
 mod walk;
 pub use chart::{Chart, Sampling};
+pub use evaluate::{Evaluation, Reply, Response};
 pub use train::EXAMPLE;
 
 use super::{Coverage, Options};
