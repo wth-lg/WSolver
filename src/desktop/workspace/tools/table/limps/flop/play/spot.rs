@@ -1,0 +1,201 @@
+//! A single decision from the public action explorer. Compare only
+//! against fresh deals after the player has answered.
+use super::super::super::methods::name;
+use super::{Action, Arc, FULL, Practice, SHORT, Screen, Study, bb, key, review, table, verb};
+use crate::desktop::paint::*;
+use chop_solver::equity::combo_index;
+use eframe::egui::*;
+use wsolver::table::sampled::six::flop::{Assessment, PriceSource};
+
+pub(in super::super) struct Drill {
+    deal: Screen<Practice>,
+    result: Screen<Assessment>,
+}
+
+impl Drop for Drill {
+    fn drop(&mut self) {
+        self.deal.stop();
+        self.result.stop();
+    }
+}
+
+impl Drill {
+    pub(in super::super) fn new(study: &Arc<Study>, line: &[(usize, Action)]) -> Self {
+        let line = line.to_vec();
+        let fit = Arc::clone(study);
+        Self {
+            deal: Screen::launch(move |stop| {
+                fit.practice_at(&line, 0, None, stop)?
+                    .ok_or("Deal stopped.".into())
+            }),
+            result: Screen::First,
+        }
+    }
+
+    pub(in super::super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        row: Rect,
+        left: Rect,
+        side: Rect,
+        board: [u8; 3],
+        study: &Arc<Study>,
+    ) -> bool {
+        if self.deal.running(
+            ui,
+            row,
+            left.union(side),
+            "Dealing…",
+            "Matching the public actions and board",
+        ) || self.result.running(
+            ui,
+            row,
+            left.union(side),
+            "Reviewing your move…",
+            "Comparing both actions on two fresh sets of deals",
+        ) {
+            return false;
+        }
+        let title = "Practice here";
+        heading(ui, row.left_center(), title, 19., TEXT);
+        readout(
+            ui,
+            row.with_max_x(row.left() + 152.),
+            "practice line",
+            || title.to_owned(),
+        );
+        if button(ui, row.with_min_x(row.right() - 143.), "Back to line", None)
+            || key(ui, Key::Escape)
+        {
+            return true;
+        }
+        if let Screen::Error(msg) = &self.deal {
+            failure(ui, left.union(side), msg);
+            return false;
+        }
+        let Screen::Ready(h) = &self.deal else {
+            return true;
+        };
+        table::draw(ui, left, h, board);
+        match &self.result {
+            Screen::Ready(m) => review::show_move(m, ui, side, 0, name(study.rule())),
+            Screen::Error(msg) => failure(ui, side, msg),
+            _ => {
+                if let Some(choice) = ask(ui, side, h, study) {
+                    let [a, b] = h.cards(h.hero()).unwrap();
+                    let id = combo_index(a, b) as u16;
+                    let index = h.node().index();
+                    let fit = Arc::clone(study);
+                    self.result = Screen::launch(move |stop| {
+                        fit.assess(index, id, choice, PriceSource::Line, stop)?
+                            .ok_or("Review stopped.".into())
+                    });
+                    ui.ctx().request_discard("Check the selected move");
+                }
+            }
+        }
+        false
+    }
+}
+
+fn failure(ui: &Ui, r: Rect, msg: &str) {
+    panel(ui, r);
+    paragraph(ui, r.shrink(23.), msg, CORAL);
+    readout(ui, r, "decision error", || msg.to_owned());
+}
+
+fn ask(ui: &mut Ui, r: Rect, h: &Practice, study: &Study) -> Option<Action> {
+    panel(ui, r);
+    let b = r.shrink(20.);
+    let pt = |x, y| b.min + vec2(x, y);
+    let hero = h.hero();
+    let mine = h.cards(hero).unwrap();
+    let node = h.node();
+    for (i, v) in mine.into_iter().enumerate() {
+        card(
+            ui,
+            Rect::from_min_size(pt(i as f32 * 60., 0.), vec2(54., 76.)),
+            v,
+        );
+    }
+    let title = format!("Play as {}", FULL[hero]);
+    heading(ui, pt(131., 23.), &title, 20., TEXT);
+    let left = study.plan().start().game().stacks[hero] - node.committed()[hero];
+    let pot: u32 = node.committed().iter().sum();
+    let money = format!("{} bb left   ·   Pot {} bb", bb(left), bb(pot));
+    label(ui, pt(131., 55.), &money, 15., MUTED);
+    let history = if h.history().is_empty() {
+        "You act first on this street.".to_string()
+    } else {
+        h.history()
+            .iter()
+            .map(|&(s, a)| format!("{} {}", SHORT[s], verb(a)))
+            .collect::<Vec<_>>()
+            .join("  ·  ")
+    };
+    paragraph(
+        ui,
+        b.with_min_y(pt(0., 99.).y).with_max_y(pt(0., 194.).y),
+        &history,
+        TEXT,
+    );
+    let cost = node.bets().iter().copied().max().unwrap() - node.bets()[hero];
+    let prompt = if cost == 0 {
+        "Check for free or bet?".into()
+    } else {
+        format!("Call {} bb or fold?", bb(cost))
+    };
+    heading(ui, pt(0., 219.), &prompt, 22., TEXT);
+    let tip = if cost == 0 {
+        let next = node.play(hero, Action::Check).unwrap();
+        if let Some(who) = next.actor() {
+            format!(
+                "Check and {} acts next. If someone bets, you will face another choice.",
+                SHORT[who]
+            )
+        } else if node.board_len() == 5 {
+            "Check to see the showdown. If you bet, each opponent can call or fold.".into()
+        } else {
+            "Your check ends this round. If you bet, each opponent can call or fold.".into()
+        }
+    } else {
+        format!(
+            "Calling adds {} bb to a {} bb pot. You put in {:.1}% of the new pot before any further calls.",
+            bb(cost),
+            bb(pot),
+            100. * f64::from(cost) / f64::from(pot + cost)
+        )
+    };
+    paragraph(ui, b.with_min_y(pt(0., 249.).y), &tip, MUTED);
+    let buttons = b.with_min_y(b.bottom() - 50.);
+    let help = "Pick one move with 1 or 2 to see both estimates.";
+    label(ui, buttons.left_top() - vec2(0., 24.), help, 14., MUTED);
+    readout(
+        ui,
+        b.with_max_y(buttons.top() - 2.),
+        "decision question",
+        || {
+            format!(
+                "{title}. {}. {money}. {}. {prompt} {tip} {help}",
+                card_names(&mine),
+                history.trim_end_matches('.')
+            )
+        },
+    );
+    for (i, (a, _)) in node.choices().enumerate() {
+        let tile = if i == 0 {
+            buttons.with_max_x(b.center().x - 5.)
+        } else {
+            buttons.with_min_x(b.center().x + 5.)
+        };
+        let label = if a == Action::Call {
+            format!("Call {} bb", bb(cost))
+        } else {
+            verb(a)
+        };
+        if button(ui, tile, &label, Some([BLUE, MINT][i])) || key(ui, [Key::Num1, Key::Num2][i]) {
+            return Some(a);
+        }
+    }
+    None
+}
