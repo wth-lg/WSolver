@@ -13,6 +13,9 @@ use wsolver::table::sampled::chart::Row;
 #[derive(Default)]
 pub(super) struct Panel {
     prices: Screen<Prices>,
+    other: Screen<Prices>,
+    node: usize,
+    pub(super) targeted: bool,
     selected: usize,
     back: &'static str,
     visible: bool,
@@ -25,6 +28,7 @@ pub(super) struct Panel {
 impl Drop for Panel {
     fn drop(&mut self) {
         self.prices.stop();
+        self.other.stop();
     }
 }
 
@@ -43,6 +47,11 @@ impl Panel {
         back: &'static str,
     ) {
         self.back = back;
+        if node != self.node {
+            self.other = Screen::First;
+            self.targeted = false;
+            self.node = node;
+        }
         self.selected = class_index(hand);
         self.visible = true;
         self.focus = true;
@@ -65,7 +74,7 @@ impl Panel {
         left: Rect,
         side: Rect,
         board: &[u8],
-        study: &Study,
+        study: &Arc<Study>,
     ) -> bool {
         if !self.visible {
             return false;
@@ -84,6 +93,38 @@ impl Panel {
             self.visible = false;
             ui.ctx().request_discard("Return to the hand");
             return true;
+        }
+        if self.node != 0 {
+            let alternate = if self.targeted {
+                "Use street sample"
+            } else {
+                "Use line sample"
+            };
+            if button(
+                ui,
+                rect(row.right() - 478., row.top(), 172., row.height()),
+                alternate,
+                Some(MINT),
+            ) {
+                self.targeted = !self.targeted;
+                self.failure = None;
+                std::mem::swap(&mut self.prices, &mut self.other);
+                if !matches!(self.prices, Screen::Ready(_)) {
+                    let study = study.clone();
+                    let node = self.node;
+                    let focused = self.targeted;
+                    self.prices = Screen::launch(move |stop| {
+                        let result = if focused {
+                            study.line_prices(node, None, study.line_budgets().0, stop)?
+                        } else {
+                            study.prices(node, None, study.budgets().range, stop)?
+                        };
+                        result.ok_or("Sampling stopped.".into())
+                    });
+                }
+                ui.ctx().request_discard("Change how deals are sampled");
+                return true;
+            }
         }
         let Screen::Ready(prices) = &self.prices else {
             if let Screen::Error(message) = &self.prices {
@@ -108,8 +149,15 @@ impl Panel {
             self.failure = None;
             ui.ctx().request_discard("Change hand detail");
         }
+        let sampling = if self.node == 0 {
+            ""
+        } else if self.targeted {
+            "   ·   Line"
+        } else {
+            "   ·   Street"
+        };
         let title = format!(
-            "{} range   ·   {} fresh deals",
+            "{} range   ·   {} fresh deals{sampling}",
             FULL[prices.actor],
             grouped(u64::from(prices.interval.accepted))
         );
@@ -201,7 +249,13 @@ impl Panel {
             &prices.total,
             m,
         );
-        let note = "Net bb includes preflop. Each hand counts in proportion to how often it reaches this decision.";
+        let note = if self.node == 0 {
+            "Net bb includes preflop. Each hand counts in proportion to how often it reaches this decision."
+        } else if self.targeted {
+            "The line sample favors hands that took these moves. It keeps the original strategy. Net includes earlier bets."
+        } else {
+            "The street sample weights deals by earlier moves. Try the line sample if few effective deals remain."
+        };
         let below = b.with_min_y(b.top() + 72. + h * 2.);
         paragraph(ui, below, note, MUTED);
         readout(ui, below, "range weighting", || note.into());
@@ -253,7 +307,10 @@ fn summary(ui: &Ui, r: Rect, title: &str, row: &Row, m: Moves) {
     let limited = c.prefix_fallback + c.actor_fallback + c.suffix_fallback > 0
         || c.effective_samples < 200.
         || gap.standard_error.is_none();
-    let coverage = if limited {
+    let fallback = c.prefix_fallback + c.actor_fallback + c.suffix_fallback > 0;
+    let coverage = if fallback {
+        "Limited support · fallback"
+    } else if limited {
         "Limited support"
     } else {
         "Full support"
@@ -267,7 +324,7 @@ fn summary(ui: &Ui, r: Rect, title: &str, row: &Row, m: Moves) {
         ui,
         at(b.height() - 12.),
         &note,
-        14.,
+        if fallback { 12. } else { 14. },
         if limited { GOLD } else { MUTED },
     );
     readout(ui, r, ("summary", title), || {

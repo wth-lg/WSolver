@@ -63,6 +63,34 @@ impl Study {
         r.score(b.test, cancel)
     }
 
+    /// Keep a second pass over the reached line separate from the
+    /// original range and both hand checks, even after rejections.
+    pub fn line_budgets(&self) -> (Options, [Options; 2]) {
+        let Budgets {
+            mut range,
+            mut hand,
+            ..
+        } = self.budgets();
+        let span = u64::from(range.proposals)
+            + u64::from(hand[0].proposals)
+            + u64::from(hand[1].proposals);
+        range.skip += span;
+        for b in &mut hand {
+            b.skip += span;
+        }
+        (range, hand)
+    }
+
+    /// Two fresh estimates conditioned on all earlier public actions.
+    pub fn line_price_twice(
+        &self,
+        node: usize,
+        combo: u16,
+        cancel: &AtomicBool,
+    ) -> Result<Option<[Prices; 2]>, String> {
+        self.pair(node, combo, cancel, true)
+    }
+
     /// Hold the actor's physical pair fixed and price all moves twice.
     /// Repeated calls give the same two samples. Always inspect effective
     /// support and fallback counts before interpreting a close comparison.
@@ -72,11 +100,31 @@ impl Study {
         combo: u16,
         cancel: &AtomicBool,
     ) -> Result<Option<[Prices; 2]>, String> {
-        let [first, next] = self.budgets().hand;
-        let Some(a) = self.prices(node, Some(combo), first, cancel)? else {
+        self.pair(node, combo, cancel, false)
+    }
+    fn pair(
+        &self,
+        node: usize,
+        combo: u16,
+        cancel: &AtomicBool,
+        focus: bool,
+    ) -> Result<Option<[Prices; 2]>, String> {
+        let [first, next] = if focus {
+            self.line_budgets().1
+        } else {
+            self.budgets().hand
+        };
+        let price = |o| {
+            if focus {
+                self.line_prices(node, Some(combo), o, cancel)
+            } else {
+                self.prices(node, Some(combo), o, cancel)
+            }
+        };
+        let Some(a) = price(first)? else {
             return Ok(None);
         };
-        let Some(b) = self.prices(node, Some(combo), next, cancel)? else {
+        let Some(b) = price(next)? else {
             return Ok(None);
         };
         Ok(Some([a, b]))
