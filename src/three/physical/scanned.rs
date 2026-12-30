@@ -232,12 +232,13 @@ impl Observe for Scanned {
         terminal: Option<usize>,
         b: Board,
         reach: &[Vec<f64>; 3],
+        initial: Option<&[Vec<f64>; 3]>,
         cancel: &AtomicBool,
     ) -> Result<Totals, String> {
         let blocked = mask(b.cards());
         let mut scan = Scan::default();
         let mut count = |m, r| population(&mut scan.all, self.cards(), m, r, 0, |_, _| {});
-        let prior = count(blocked, None);
+        let prior = count(blocked, initial);
         let mass = count(blocked, Some(reach));
         let mut possible = 0u64;
         let mut weights = [0.; 52];
@@ -261,7 +262,7 @@ impl Observe for Scanned {
             for (i, w) in weights.iter_mut().enumerate() {
                 check(cancel)?;
                 let bit = 1u64 << i;
-                if blocked & bit == 0 && count(blocked | bit, None) > 0. {
+                if blocked & bit == 0 && count(blocked | bit, initial) > 0. {
                     possible |= bit;
                     if mass > 0. {
                         *w = count(blocked | bit, Some(reach));

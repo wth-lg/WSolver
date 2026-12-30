@@ -2,8 +2,57 @@
 use super::{
     Board, Card, Profile, QueryCost, Storage, check, orders::STACK, read::Totals, runouts::Forced,
 };
+use chop_solver::equity::{COMBOS, combo_index};
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
+
+/// Observe only these starting hands at one zero-based seat. The
+/// restricted population retains its original relative range weights.
+#[derive(Clone, Copy, Debug)]
+pub struct HandFilter<'a> {
+    pub seat: usize,
+    pub hands: &'a [[Card; 2]],
+}
+
+impl HandFilter<'_> {
+    fn apply(
+        self,
+        board: &[Card],
+        cards: &super::Cards,
+        initial: &mut [Vec<f64>; 3],
+        reach: &mut [Vec<f64>; 3],
+    ) -> Result<(), String> {
+        let Some(hands) = cards.hands().get(self.seat) else {
+            return Err("choose seat 0, 1 or 2".into());
+        };
+        if self.hands.is_empty() || self.hands.len() > hands.len() {
+            return Err("choose a nonempty subset of the seat’s hands".into());
+        }
+        let key = |[a, b]: [Card; 2]| combo_index(a.min(b), a.max(b));
+        let mut keep = [false; COMBOS];
+        for &[a, b] in self.hands {
+            if a >= 52 || b >= 52 || a == b || board.contains(&a) || board.contains(&b) {
+                return Err("choose two different cards outside the board".into());
+            }
+            if std::mem::replace(&mut keep[key([a, b])], true) {
+                return Err("choose each hand only once".into());
+            }
+        }
+        let mut found = 0;
+        for (i, h) in hands.iter().enumerate() {
+            if keep[key(h.cards)] {
+                found += 1;
+            } else {
+                initial[self.seat][i] = 0.;
+                reach[self.seat][i] = 0.;
+            }
+        }
+        if found != self.hands.len() {
+            return Err("one or more hands are outside the seat’s range".into());
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug)]
 pub struct FinalBoard {
@@ -58,7 +107,7 @@ impl<T: Storage> Profile<T> {
         Ok((block.first, forced))
     }
 
-    /// Maximum payload for [Self::forced_outcomes_with_workers]. Includes
+    /// Upper bound for an ordinary or hand-filtered report. Includes
     /// the returned rows, one private pool and the shared game and policy.
     pub fn outcome_cost(
         &self,
@@ -88,7 +137,8 @@ impl<T: Storage> Profile<T> {
         let lane = size_of::<[Vec<f64>; 3]>() + n * size_of::<f64>();
         let fixed = game.profile_bytes()
             + size_of::<RunoutReport>()
-            + lane
+            + 2 * lane
+            + size_of::<[bool; COMBOS]>()
             + count * (size_of::<FinalBoard>() + size_of::<Sample>());
         let worker = size_of::<Totals>() + load.bytes(1) + usize::from(load.by_hand) * lane;
         if !(1..=4096).contains(&memory_mib) || fixed + worker > memory_mib << 20 {
@@ -128,18 +178,42 @@ impl<T: Storage> Profile<T> {
         memory_mib: usize,
         cancel: &AtomicBool,
     ) -> Result<RunoutReport, String> {
+        self.filtered_outcomes(node, board, None, workers, memory_mib, cancel)
+    }
+
+    /// Condition both the initial deals and the strategy-weighted line
+    /// on the selected hands. A selected player may already have folded.
+    /// Other players keep their existing strategies and private information.
+    pub fn filtered_outcomes(
+        &self,
+        node: usize,
+        board: &[Card],
+        filter: Option<HandFilter<'_>>,
+        workers: usize,
+        memory_mib: usize,
+        cancel: &AtomicBool,
+    ) -> Result<RunoutReport, String> {
         check(cancel)?;
         let (terminal, forced) = self.runout_plan(node, board)?;
         let cost = self.outcome_budget(forced, workers, memory_mib)?;
         let game = &self.game;
         let cards = game.cards();
         let count = forced.count();
-        let reach = self.reaches(node, board);
+        let mut reach = self.reaches(node, board);
+        let initial = if let Some(filter) = filter {
+            let mut base = self.reaches(0, board);
+            filter.apply(board, cards, &mut base, &mut reach)?;
+            Some(base)
+        } else {
+            None
+        };
         let mut samples = vec![Sample::default(); count];
         let sample = |(i, out): (usize, &mut Sample)| -> Result<(), String> {
             check(cancel)?;
             let public = forced.board(cards, i);
-            let t = game.table.totals(Some(terminal), public, &reach, cancel)?;
+            let t = game
+                .table
+                .totals(Some(terminal), public, &reach, initial.as_ref(), cancel)?;
             *out = Sample {
                 prior: t.prior,
                 mass: t.mass,

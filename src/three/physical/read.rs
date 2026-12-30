@@ -114,9 +114,9 @@ impl<T: Storage> Profile<T> {
         }
 
         let reach = self.reaches(node, board);
-        let totals = game
-            .table
-            .totals((!pending).then_some(b.first), visible, &reach, cancel)?;
+        let totals =
+            game.table
+                .totals((!pending).then_some(b.first), visible, &reach, None, cancel)?;
         let Totals {
             prior,
             mass,
@@ -159,6 +159,7 @@ pub trait Observe {
         terminal: Option<usize>,
         visible: super::Board,
         reach: &[Vec<f64>; 3],
+        initial: Option<&[Vec<f64>; 3]>,
         cancel: &AtomicBool,
     ) -> Result<Totals, String>;
 }
@@ -169,6 +170,7 @@ impl Observe for super::game::Dense {
         terminal: Option<usize>,
         visible: super::Board,
         reach: &[Vec<f64>; 3],
+        initial: Option<&[Vec<f64>; 3]>,
         cancel: &AtomicBool,
     ) -> Result<Totals, String> {
         let board = visible.cards();
@@ -188,9 +190,14 @@ impl Observe for super::game::Dense {
                 continue;
             }
             let ids = t.map(usize::from);
+            if initial.is_some_and(|r| (0..3).any(|p| r[p][ids[p]] == 0.)) {
+                continue;
+            }
             let w = reach[0][ids[0]] * reach[1][ids[1]] * reach[2][ids[2]];
             prior += (0..3)
-                .map(|p| f64::from(ranges[p][ids[p]].weight))
+                .map(|p| {
+                    initial.map_or_else(|| f64::from(ranges[p][ids[p]].weight), |r| r[p][ids[p]])
+                })
                 .product::<f64>();
             mass += w;
             if let Some(id) = terminal {
