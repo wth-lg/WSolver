@@ -73,7 +73,7 @@ impl Profile {
             ));
         }
         // Include outputs, plan, local sampler, stacks, batch results,
-        // lane sums and both passes' public scratch. At most 2048 nodes.
+        // lane sums and both passes' public scratch. At most 4096 nodes.
         let bytes = (2 << 20)
             + o.threads * STACK
             + n * 1024

@@ -30,7 +30,7 @@ pub struct Class {
     pub coverage: Coverage,
     seen: u16,
     len: u8,
-    mix: [f64; 3],
+    mix: [f64; ACTIONS],
 }
 impl Class {
     /// Number of distinct physical combinations seen with positive opponent reach.
@@ -102,7 +102,9 @@ impl Profile {
 
 const SEATS: usize = 6;
 const MASKS: usize = 1 << SEATS;
-const MAX_NODES: usize = 2048;
+const SIZES: usize = 2;
+const ACTIONS: usize = SIZES + 2; // Fold and call, or check.
+const MAX_NODES: usize = 4096;
 type Net = [i64; SEATS];
 
 /// An immutable betting tree with one payout row per possible winning set.
@@ -144,7 +146,7 @@ const SLOT: [[u8; MASKS]; MASKS] = {
 };
 
 impl Opening {
-    /// Requires six seats and at most one possible raise size. Use
+    /// Requires six seats and one round of raises with up to two totals. Use
     /// [Game::allow_limps] to include calls before that raise.
     pub fn new(game: &Game) -> Result<Self, &'static str> {
         if game.stacks.len() != SEATS
@@ -152,9 +154,9 @@ impl Opening {
             || game
                 .raises
                 .first()
-                .is_some_and(|m| m.to.len() + usize::from(m.all_in) > 1)
+                .is_some_and(|m| m.to.len() + usize::from(m.all_in) > SIZES)
         {
-            return Err("Use six seats and at most one raise amount.");
+            return Err("Use six seats, at most two opening sizes and no reraises.");
         }
         let tree = Tree::new(game, MAX_NODES)?;
         if tree.root().actor().is_none() {
@@ -174,7 +176,7 @@ impl Opening {
                 eligible,
                 offset: count,
             });
-            // At most 2,048 nodes times 63 possible winning subsets.
+            // At most 4,096 nodes times 63 possible winning subsets.
             count += (1 << eligible.count_ones()) - 1;
         }
         let mut nets = Vec::with_capacity(count as usize);
