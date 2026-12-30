@@ -25,6 +25,7 @@ pub(super) enum Tool {
     ThreeBets,
     FlopDrill,
     ThroughDrill,
+    CallDrill,
     Defend,
     Cash,
     Three,
@@ -200,6 +201,7 @@ impl Tools {
                             | Tool::ThreeBets
                             | Tool::FlopDrill
                             | Tool::ThroughDrill
+                            | Tool::CallDrill
                             | Tool::Defend
                     ))
                 || (tool == Tool::Three && self.active == Tool::ThreeStudy)
@@ -267,6 +269,7 @@ impl Tools {
             | Tool::ThreeBets
             | Tool::FlopDrill
             | Tool::ThroughDrill
+            | Tool::CallDrill
             | Tool::Defend => {
                 let r = strip.with_min_x(x + gap);
                 let narrow = r.width() < 452.;
@@ -319,6 +322,7 @@ impl Tools {
                             | Tool::ThreeBets
                             | Tool::FlopDrill
                             | Tool::ThroughDrill
+                            | Tool::CallDrill
                     ) {
                         "100 bb each   ·   No rake"
                     } else {
@@ -404,10 +408,9 @@ impl Tools {
             Tool::Late => self.table.show_late(ui, body, gap),
             Tool::Limps => self.table.limps(ui, body, gap),
             Tool::ThreeBets => self.table.squeeze(ui, body, gap),
-            Tool::FlopDrill | Tool::ThroughDrill => {
-                self.table
-                    .flop_drill(ui, body, gap, self.active == Tool::ThroughDrill)
-            }
+            Tool::FlopDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Flop),
+            Tool::ThroughDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Through),
+            Tool::CallDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Call),
             Tool::Defend => self.table.defend(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),

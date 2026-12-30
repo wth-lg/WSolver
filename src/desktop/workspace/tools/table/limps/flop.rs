@@ -33,14 +33,18 @@ impl Drop for Panel {
 
 impl Panel {
     /// Separate shortcut. Keep the learner’s current squeeze study intact.
-    pub(super) fn practice(profile: &Profile, line: &Line, through: bool) -> Self {
+    pub(super) fn practice(profile: &Profile, line: &Line, lesson: super::super::Lesson) -> Self {
+        use super::super::Lesson;
+        let mode = match lesson {
+            Lesson::Flop => Launch::Play { through: false },
+            Lesson::Through => Launch::Play { through: true },
+            Lesson::Call => Launch::Call,
+        };
         let mut panel = Self::default();
         let [h, k, a, b, c] = panel.selected();
         let setup = panel.setup;
         panel.run = match profile.flop(line, [a, b, c]) {
-            Ok(start) => Screen::launch(move |stop| {
-                solve::train(start, [h, k], setup, Launch::Play { through }, stop)
-            }),
+            Ok(start) => Screen::launch(move |stop| solve::train(start, [h, k], setup, mode, stop)),
             Err(message) => Screen::Error(message.into()),
         };
         panel

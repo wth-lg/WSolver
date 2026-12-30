@@ -23,6 +23,13 @@ use std::{
 };
 pub(super) use streets::ChartVisit;
 
+#[derive(Clone, Copy, Debug, Hash)]
+pub(super) enum Lesson {
+    Flop,
+    Through,
+    Call,
+}
+
 struct Job<T> {
     cancel: Arc<AtomicBool>,
     handle: JoinHandle<Result<T, String>>,
@@ -38,6 +45,7 @@ pub(super) struct Table {
     squeeze: limps::Squeeze,
     flop_drill: Option<limps::Squeeze>,
     through_drill: Option<limps::Squeeze>,
+    call_drill: Option<limps::Squeeze>,
     wide: sampled::Wide,
     defense: sampled::Defense,
     explorer: streets::Panel,
@@ -92,19 +100,19 @@ impl Table {
         let mut view = ui.new_child(UiBuilder::new().id_salt("six-seat limps").max_rect(body));
         limps::show(&mut view, body, gap, &mut self.limps);
     }
-    pub(super) fn flop_drill(&mut self, ui: &mut Ui, body: Rect, gap: f32, through: bool) {
+    pub(super) fn flop_drill(&mut self, ui: &mut Ui, body: Rect, gap: f32, lesson: Lesson) {
         let mut view = ui.new_child(
             UiBuilder::new()
-                .id_salt(("flop drill", through))
+                .id_salt(("flop drill", lesson))
                 .max_rect(body),
         );
-        let panel = if through {
-            &mut self.through_drill
-        } else {
-            &mut self.flop_drill
+        let panel = match lesson {
+            Lesson::Flop => &mut self.flop_drill,
+            Lesson::Through => &mut self.through_drill,
+            Lesson::Call => &mut self.call_drill,
         };
         panel
-            .get_or_insert_with(|| limps::Squeeze::after_call(through))
+            .get_or_insert_with(|| limps::Squeeze::after_call(lesson))
             .show(&mut view, body, gap);
     }
     pub(super) fn squeeze(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
