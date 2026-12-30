@@ -11,6 +11,7 @@ mod plan;
 mod play;
 mod prices;
 mod reply;
+pub use advance::StreetTraining;
 pub use assessment::{Assessment, Comparison, Grade, PriceSource};
 pub use chance::{Chance, Deal};
 pub use checks::Budgets;
@@ -50,6 +51,7 @@ struct Weight {
 #[derive(Clone)]
 pub struct Flop {
     preflop: super::Options,
+    opening_rule: super::Rule,
     game: Game,
     line: Vec<(usize, Action)>,
     board: Vec<Card>,
@@ -116,6 +118,7 @@ impl Profile {
         }
         Ok(Flop {
             preflop: self.options(),
+            opening_rule: self.rule(),
             game: game.clone(),
             line: line.to_vec(),
             board: board.into(),
@@ -129,6 +132,10 @@ impl Profile {
 }
 
 impl Flop {
+    /// The frozen opening profile used for every subsequent street.
+    pub fn opening_training(&self) -> (super::Rule, super::Options) {
+        (self.opening_rule, self.preflop)
+    }
     pub fn game(&self) -> &Game {
         &self.game
     }
