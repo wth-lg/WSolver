@@ -75,6 +75,24 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    pub(super) fn all_in_notice(&self) -> Option<&'static str> {
+        if self.all_in.is_some() {
+            Some("Resume your all-in lesson where you left it.")
+        } else if self.editor.is_some() || self.shelf.is_some() {
+            Some("Return to your draft. Finish editing to open the lesson.")
+        } else if self.job.is_some() {
+            Some("Resume your study. Finish or stop it first.")
+        } else if self.result.is_some() {
+            Some("Resume your result. Choose Back to setup for the lesson.")
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn open_all_in(&mut self) {
+        self.all_in = Some(Default::default());
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
@@ -220,7 +238,7 @@ impl Workspace {
                 "All-in lesson",
                 Some(BLUE),
             ) {
-                self.all_in = Some(Default::default());
+                self.open_all_in();
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Open turn")));
                 ui.ctx().request_discard("Compare the flop and turn");
             }
