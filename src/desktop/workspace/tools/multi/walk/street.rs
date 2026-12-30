@@ -1,5 +1,6 @@
 //! Look at the same decision over every compatible next card.
 mod grid;
+mod values;
 use super::*;
 use wsolver::three::physical::{HandFilter, StreetReport};
 
@@ -26,6 +27,8 @@ pub(super) struct Report {
     error: Option<String>,
     data: Option<StreetReport>,
     moves: Vec<String>,
+    show_values: bool,
+    seat: usize,
     action: usize,
     selected: Option<Card>,
 }
@@ -64,6 +67,8 @@ impl Report {
             error: None,
             data: None,
             moves,
+            show_values: false,
+            seat: node.actor().unwrap(),
             action,
             selected: dealt.or(selected),
         };
@@ -77,14 +82,21 @@ impl Report {
         let (id, board) = (self.before.id, self.before.board.clone());
         let solved = Arc::clone(result);
         let observed = self.filter.clone();
+        let prices = self.show_values;
         match Job::start(ui.ctx().clone(), move |cancel, _| {
             let filter = observed.as_ref().map(|f| HandFilter {
                 seat: f.draft.seat,
                 hands: &f.hands,
             });
-            solved
-                .profile
-                .filtered_actions(id, &board, filter, solved.workers, budget, cancel)
+            if prices {
+                solved
+                    .profile
+                    .priced_actions(id, &board, filter, solved.workers, budget, cancel)
+            } else {
+                solved
+                    .profile
+                    .filtered_actions(id, &board, filter, solved.workers, budget, cancel)
+            }
         }) {
             Ok(j) => self.job = Some(j),
             Err(e) => self.error = Some(e),
@@ -178,6 +190,35 @@ impl Report {
             }
             return Exit::Close;
         }
+        let toggle = rect(x + 197., y + 2., 139., 39.);
+        if let Some(job) = &self.job {
+            if self.show_values && button(ui, toggle, "Stop pricing", None) {
+                job.stop();
+            }
+        } else if (self.show_values || self.data.as_ref().is_some_and(|r| r.rates.is_some()))
+            && button(
+                ui,
+                toggle,
+                if self.show_values {
+                    "Show actions"
+                } else {
+                    "Show values"
+                },
+                Some(BLUE),
+            )
+        {
+            self.show_values = !self.show_values;
+            if !self
+                .data
+                .as_ref()
+                .is_some_and(|r| !self.show_values || r.net.is_some())
+            {
+                self.refresh(ui, result, budget);
+            }
+            ui.ctx()
+                .request_discard("Switch between actions and net values");
+            return Exit::Stay;
+        }
         if self.job.is_none()
             && button(
                 ui,
@@ -208,10 +249,11 @@ impl Report {
             );
         }
         let Some(data) = &self.data else {
-            let text = self
-                .error
-                .as_deref()
-                .unwrap_or("Checking each card… Go back to stop.");
+            let text = self.error.as_deref().unwrap_or(if self.show_values {
+                "Following the remaining bets and cards on each board…"
+            } else {
+                "Checking each card… Go back to stop."
+            });
             paragraph(ui, rect(x, y + 92., r.width(), 84.), text, MUTED);
             readout(ui, r, "collecting cards", || text.to_string());
             return Exit::Stay;
@@ -232,23 +274,29 @@ impl Report {
         readout(ui, rect(x, y, r.width() - 180., 60.), "street", || {
             format!("{title}. {subtitle}. Board {}", card_names(&step.board))
         });
-        moves(
-            ui,
-            rect(x, y + 70., r.width(), 40.),
-            &self.moves,
-            &mut self.action,
-            data,
-        );
-        let action = &self.moves[self.action];
-        let avg = grid::rate(data.rates.as_ref().map(|v| v[self.action]));
-        let note = if data.rates.is_some() {
-            format!(
-                "Seat {}  ·  {action}   {avg} on average. Brighter tiles mean this move is more frequent.",
-                data.seat + 1
-            )
+        let tabs = rect(x, y + 70., r.width(), 40.);
+        let note = if self.show_values && data.net.is_some() {
+            values::headline(ui, tabs, data, &mut self.seat)
         } else {
-            "This line is never played. You can still deal a card to inspect the next decision."
-                .into()
+            moves(ui, tabs, &self.moves, &mut self.action, data);
+            let action = &self.moves[self.action];
+            let avg = grid::rate(data.rates.as_ref().map(|v| v[self.action]));
+            if data.rates.is_some() {
+                format!(
+                    "Seat {}  ·  {action}   {avg} on average. Brighter tiles mean this move is more frequent.",
+                    data.seat + 1
+                )
+            } else {
+                "This line is never played. You can still deal a card to inspect the next decision."
+                    .into()
+            }
+        };
+        let action = &self.moves[self.action];
+        let pricing = self.show_values && data.net.is_some();
+        let metric = if pricing {
+            grid::Metric::Values(values::Scale::new(data, self.seat))
+        } else {
+            grid::Metric::Action(self.action, action)
         };
         label(ui, pos2(x, y + 131.), &note, 15., MUTED);
         readout(
@@ -261,21 +309,25 @@ impl Report {
             ui,
             r.with_min_y(y + 154.).with_max_y(r.bottom() - 71.),
             data,
-            self.action,
-            action,
+            metric,
             &mut self.selected,
         );
         if let Some(row) = data.rows.iter().find(|v| Some(v.card) == self.selected) {
-            let p = grid::rate(row.rates.as_ref().map(|v| v[self.action]));
-            let odds = grid::rate(row.probability);
-            let detail = format!("{action}   {p}     ·     Card chance   {odds}");
+            let (detail, line) = if pricing {
+                (values::detail(row, self.seat), values::summary(row))
+            } else {
+                let p = grid::rate(row.rates.as_ref().map(|v| v[self.action]));
+                let odds = grid::rate(row.probability);
+                let detail = format!("{action}   {p}     ·     Card chance   {odds}");
+                let line = format!(
+                    "Before any bets   {}     ·     Chance of this line on this card   {}",
+                    frequency(row.prior_probability),
+                    crate::desktop::deal::frequency(row.reach)
+                );
+                (detail, line)
+            };
             let bottom = r.bottom() - 26.;
             card(ui, rect(x, bottom - 26., 37., 52.), row.card);
-            let line = format!(
-                "Before any bets   {}     ·     Chance of this line on this card   {}",
-                frequency(row.prior_probability),
-                crate::desktop::deal::frequency(row.reach)
-            );
             heading(ui, pos2(x + 52., bottom - 13.), &detail, 18., TEXT);
             label(ui, pos2(x + 52., bottom + 14.), &line, 14., MUTED);
             readout(
