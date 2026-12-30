@@ -1,4 +1,4 @@
-use super::{BLOCK, Choice, Estimate, Plan, Report, Sample, Seat};
+use super::{BLOCK, Estimate, Frozen, Plan, Sample, Seat};
 use crate::table::MAX_SEATS;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,7 +31,7 @@ struct Pair {
 }
 type Values = [Pair; MAX_SEATS];
 
-pub(super) struct Scoring {
+pub(in crate::table::sampled) struct Scoring {
     lanes: Vec<Vec<Values>>,
     outcomes: Vec<Values>,
     moments: Vec<[Moment; 3]>,
@@ -51,8 +51,8 @@ impl Scoring {
     pub fn add(
         &mut self,
         plan: &Plan,
-        profile: &Report,
-        choices: &[Choice],
+        profile: &impl Frozen,
+        response: impl Fn(usize, usize) -> Option<usize> + Sync,
         deals: &[Sample],
         cancel: &AtomicBool,
     ) -> bool {
@@ -68,17 +68,17 @@ impl Scoring {
                     if cancel.load(Ordering::Relaxed) {
                         return false;
                     }
-                    for (leaf, net) in plan.settlements(deal) {
+                    for (leaf, net) in profile.settlements(plan, deal) {
                         values[leaf] = net.map(|v| Pair {
                             baseline: v as f64,
                             deviation: v as f64,
                         });
                     }
-                    for (b, d) in plan.branches.iter().zip(&profile.decisions).rev() {
+                    for (i, b) in plan.branches.iter().enumerate().rev() {
                         let h = plan.local[b.actor][deal.combos()[b.actor] as usize];
-                        let choice = choices[b.row + h].action;
+                        let choice = response(i, b.row + h);
                         let mut total = Values::default();
-                        for (a, &p) in d.hands[h].strategy.iter().enumerate() {
+                        for (a, &p) in profile.strategy(i, h).iter().enumerate() {
                             let child = &values[b.first + a];
                             for (v, q) in total[..plan.local.len()].iter_mut().zip(child) {
                                 v.baseline += p * q.baseline;
@@ -86,8 +86,7 @@ impl Scoring {
                             }
                         }
                         // Only the acting seat changes its own continuation.
-                        if let Some(action) = choice {
-                            let a = d.actions.iter().position(|&x| x == action).unwrap();
+                        if let Some(a) = choice {
                             total[b.actor].deviation = values[b.first + a][b.actor].deviation;
                         }
                         values[b.node] = total;
