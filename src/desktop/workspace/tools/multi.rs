@@ -7,6 +7,7 @@ mod matrix;
 mod overview;
 mod predict;
 mod rates;
+mod river;
 mod summary;
 mod walk;
 use std::sync::Arc;
@@ -26,6 +27,7 @@ use wsolver::{
 type Solution = wsolver::three::physical::Solution<Adaptive>;
 
 pub(super) struct Workspace {
+    river: Option<river::Lesson>,
     all_in: Option<all_in::Pair>,
     challenge: predict::Challenge,
     shelf: Option<library::Shelf>,
@@ -59,6 +61,7 @@ impl Default for Workspace {
         Self {
             challenge: Default::default(),
             shelf: None,
+            river: None,
             all_in: None,
             example: Some(0),
             editor: None,
@@ -76,7 +79,9 @@ impl Default for Workspace {
 
 impl Workspace {
     pub(super) fn all_in_notice(&self) -> Option<&'static str> {
-        if self.all_in.is_some() {
+        if self.river.is_some() {
+            Some("Resume your river lesson where you left it.")
+        } else if self.all_in.is_some() {
             Some("Resume your all-in lesson where you left it.")
         } else if self.editor.is_some() || self.shelf.is_some() {
             Some("Return to your draft. Finish editing to open the lesson.")
@@ -105,6 +110,14 @@ impl Workspace {
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
+        if let Some(lesson) = &mut self.river {
+            if lesson.show(ui, body, gap) {
+                self.river = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("River lesson")));
+                ui.ctx().request_discard("Return from the river lesson");
+            }
+            return;
+        }
         if self.editor.is_none()
             && self.walk.is_none()
             && let Some(pair) = &mut self.all_in
@@ -231,6 +244,18 @@ impl Workspace {
                     self.error.as_deref(),
                     self.overview.lesson.as_deref(),
                 );
+            }
+            if self.example != Some(3)
+                && button(
+                    ui,
+                    rect(r.right() - 145., r.bottom() - 101., 145., 38.),
+                    "River lesson",
+                    None,
+                )
+            {
+                self.river = Some(Default::default());
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("More clubs")));
+                ui.ctx().request_discard("Predict the river");
             }
             if button(
                 ui,
