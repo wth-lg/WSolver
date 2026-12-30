@@ -1,5 +1,5 @@
 //! Choose a public card. No private range is pinned by the opening example.
-use super::super::super::settings::Setup;
+use super::super::super::settings::{Draft, Setup};
 use super::super::{Launch, ResultView, Screen, train};
 use super::{Action, FULL, Study, bb, key, name};
 use crate::desktop::paint::*;
@@ -17,6 +17,8 @@ pub(super) struct Picker {
     choice: Option<Preview>,
     pair: [u8; 2],
     solve: Screen<ResultView>,
+    setup: Setup,
+    settings: Option<Box<Draft>>,
 }
 
 fn card_at(i: u8) -> u8 {
@@ -30,11 +32,13 @@ impl Drop for Picker {
 }
 
 impl Picker {
-    pub(super) fn new(pair: [u8; 2]) -> Self {
+    pub(super) fn new(pair: [u8; 2], study: &Study) -> Self {
         Self {
             pair,
             choice: None,
             solve: Screen::First,
+            setup: Setup::half(study.rule()),
+            settings: None,
         }
     }
     fn change(&mut self, c: u8, study: &Study, line: &[(usize, Action)]) {
@@ -74,7 +78,7 @@ impl Picker {
 
     pub(super) fn show(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         row: Rect,
         [left, side]: [Rect; 2],
         board: [u8; 3],
@@ -89,6 +93,14 @@ impl Picker {
             if view.show(ui, row, left, side, board) {
                 self.solve = Screen::First;
                 ui.ctx().request_discard("Return to the card selection");
+            }
+            return false;
+        }
+        if let Some(draft) = &mut self.settings {
+            if draft.show(ui, row, left, side, &mut self.setup) {
+                self.settings = None;
+                self.solve = Screen::First;
+                ui.ctx().request_discard("Return to this board");
             }
             return false;
         }
@@ -203,13 +215,27 @@ impl Picker {
             let cta = rect(bottom.right() - 166., bottom.center().y - 22., 156., 44.);
             let same = self.pair == *example && study.plan().start().first() == f.first();
             let label = if same { "Example" } else { "New example" };
-            let mut setup = Setup::default();
-            setup.rule = study.rule();
+            let setup = self.setup;
+            let title = if old.len() == 3 {
+                "Turn settings"
+            } else {
+                "River settings"
+            };
+            if button(
+                ui,
+                rect(row.right() - 305., row.top(), 156., row.height()),
+                title,
+                Some(BLUE),
+            ) {
+                self.settings = Some(Box::new(Draft::new(setup, f)));
+                ui.ctx().request_discard("Change this street");
+                return false;
+            }
             let fee = bb(setup.bet(f));
             let summary = format!(
                 "{label} {}   ·   {}   ·   Check or bet {fee} bb",
                 card_names(example),
-                name(study.rule())
+                name(setup.rule)
             );
             note.set_right(cta.left() - 18.);
             heading(ui, note.left_top() + vec2(0., 10.), &summary, 15., MINT);

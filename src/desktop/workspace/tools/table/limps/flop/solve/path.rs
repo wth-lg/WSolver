@@ -37,7 +37,7 @@ impl Path {
     }
     pub(super) fn show(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         row: Rect,
         left: Rect,
         side: Rect,
@@ -171,7 +171,7 @@ impl Path {
                 if button(ui, b.with_min_y(b.bottom() - 50.), label, Some(MINT))
                     || key(ui, Key::Enter)
                 {
-                    self.deck = Some(Box::new(deck::Picker::new(self.pair)));
+                    self.deck = Some(Box::new(deck::Picker::new(self.pair, study)));
                     ui.ctx().request_discard("Continue from this line");
                     return false;
                 }

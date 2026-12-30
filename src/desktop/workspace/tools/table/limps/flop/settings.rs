@@ -18,6 +18,10 @@ impl Default for Setup {
     }
 }
 impl Setup {
+    pub(super) fn half(rule: Rule) -> Self {
+        Self { amount: None, rule }
+    }
+
     pub(super) fn bet(self, f: &Flop) -> u32 {
         self.amount.unwrap_or_else(|| f.bet_percent(50).unwrap())
     }
@@ -67,7 +71,12 @@ impl Draft {
         side: Rect,
         current: &mut Setup,
     ) -> bool {
-        heading(ui, row.left_center(), "Flop settings", 20., TEXT);
+        let (title, field) = match self.start.community().len() {
+            4 => ("Turn settings", "Turn bet (bb)"),
+            5 => ("River settings", "River bet (bb)"),
+            _ => ("Flop settings", "Flop bet (bb)"),
+        };
+        heading(ui, row.left_center(), title, 20., TEXT);
         if button(ui, row.with_min_x(row.right() - 124.), "Cancel", None)
             || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -112,7 +121,6 @@ impl Draft {
                 ui.ctx().request_discard("Recalculate the wager");
             }
         }
-        let field = "Flop bet (bb)";
         heading(ui, at(201.), field, 16., TEXT);
         let input = rect(b.left(), at(219.).y, b.width(), 40.);
         named_input(ui, input, field, field, &mut self.text, false);
@@ -215,7 +223,17 @@ impl Draft {
         readout(ui, hint, "rule choice", || {
             format!("{}. {note}", name(self.rule))
         });
-        let scope = "These settings affect only the flop. Use Test replies after solving to see where play can improve.";
+        let scope = match self.start.community().len() {
+            4 => {
+                "Earlier bets and ranges stay fixed. This turn price assumes everyone checks the river."
+            }
+            5 => {
+                "Earlier bets and ranges stay fixed. A call on the river takes the hand to showdown."
+            }
+            _ => {
+                "This bet size sets the flop only. Practice carries the method forward and bets half the pot on later streets."
+            }
+        };
         let lower = b.with_min_y(b.bottom() - 128.).with_max_y(b.bottom() - 54.);
         paragraph(ui, lower, scope, MUTED);
         readout(ui, lower, "settings scope", || scope.into());

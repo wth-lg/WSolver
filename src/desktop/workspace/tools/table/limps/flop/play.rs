@@ -81,7 +81,7 @@ impl Game {
 
     pub(super) fn show(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         row: Rect,
         left: Rect,
         side: Rect,
