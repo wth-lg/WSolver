@@ -23,14 +23,35 @@ pub enum Rule {
 }
 
 impl Rule {
-    pub(super) fn clips(self) -> bool {
+    pub(in crate::table) fn clips(self) -> bool {
         matches!(self, Plus | LinearPlus | DiscountPlus)
     }
 
-    pub(super) fn weight(self, t: u32) -> f64 {
+    pub(in crate::table) fn weight(self, t: u32) -> f64 {
         match self {
             Linear | LinearPlus => f64::from(t),
             _ => 1.,
+        }
+    }
+
+    pub(in crate::table) fn average_weight(self, t: u32) -> f64 {
+        let n = f64::from(t);
+        match self {
+            Classic => 1.,
+            Discount => n * n,
+            DiscountPlus => (n * n) * (n * n),
+            _ => n,
+        }
+    }
+
+    // Retain a fraction of the accumulated regret before the next
+    // frozen profile. For CFR+ variants this also clips losses to zero.
+    pub(in crate::table) fn factors(self, t: u32) -> Option<(f64, f64)> {
+        let negative = if self.clips() { 0. } else { 0.5 };
+        match self {
+            Discount | DiscountPlus => Some((positive_discount(f64::from(t)), negative)),
+            Plus | LinearPlus => Some((1., 0.)),
+            _ => None,
         }
     }
 
@@ -54,6 +75,11 @@ impl Rule {
     }
 }
 
+fn positive_discount(n: f64) -> f64 {
+    let power = n * n.sqrt();
+    power / (power + 1.)
+}
+
 // Before adding batch t, multiply positive regrets from batch t-1 by
 // (t-1)^alpha / (1 + (t-1)^alpha). Across idle batches this scales all
 // positive regrets equally and keeps the local policy constant.
@@ -61,8 +87,7 @@ pub(super) fn discounts(len: usize) -> Vec<f64> {
     let mut prefix = vec![1.; len];
     for t in 2..len {
         let n = (t - 1) as f64;
-        let power = n * n.sqrt();
-        prefix[t] = prefix[t - 1] * (power / (power + 1.));
+        prefix[t] = prefix[t - 1] * positive_discount(n);
     }
     prefix
 }

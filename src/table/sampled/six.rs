@@ -6,6 +6,7 @@ mod chart;
 mod evaluate;
 mod train;
 mod walk;
+pub use crate::table::late::Rule;
 pub use chart::{Chart, Sampling};
 pub use evaluate::{Evaluation, Reply, Response};
 pub use train::EXAMPLE;
@@ -50,6 +51,7 @@ pub struct Decision {
 pub struct Profile {
     opening: Opening,
     options: Options,
+    rule: Rule,
     decisions: Vec<Decision>,
     by_node: Vec<usize>,
     classes: [u8; COMBOS],
@@ -62,6 +64,9 @@ impl Profile {
     }
     pub fn options(&self) -> Options {
         self.options
+    }
+    pub fn rule(&self) -> Rule {
+        self.rule
     }
     pub fn proposals(&self) -> Range<u64> {
         let o = self.options;

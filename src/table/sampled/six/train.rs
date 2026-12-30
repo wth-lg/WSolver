@@ -3,7 +3,7 @@ use super::super::{
     plan::{Branch, STACK},
 };
 use super::{
-    CLASSES, COMBOS, Class, Decision, MASKS, Opening, Options, Profile, SEATS,
+    CLASSES, COMBOS, Class, Decision, MASKS, Opening, Options, Profile, Rule, SEATS,
     walk::{Lane, Layout},
 };
 use crate::table::{
@@ -27,12 +27,20 @@ impl Opening {
     /// Account for the entire tree even if a later strategy gives actions
     /// zero probability. Count each edge and node, the deal and winner masks,
     /// and class updates on every lane. Include both output and scratch.
-    fn budget(&self, o: Options, lanes: usize, rows: usize, cells: usize) -> Result<(), String> {
+    fn budget(
+        &self,
+        o: Options,
+        rule: Rule,
+        lanes: usize,
+        rows: usize,
+        cells: usize,
+    ) -> Result<(), String> {
         let proposals = o.validate()?;
         let n = self.tree.node_count();
         let visits = 2 * n + 16 * SEATS + MASKS;
+        let adjustment = usize::from(rule.factors(1).is_some());
         let work = proposals * visits as u64
-            + u64::from(o.batches) * (cells * (4 + 2 * lanes)) as u64
+            + u64::from(o.batches) * (cells * (4 + 2 * lanes + adjustment)) as u64
             + (rows * lanes + cells) as u64;
         if work > 2_000_000_000 {
             return Err(format!(
@@ -65,6 +73,19 @@ impl Opening {
     /// The compact work limit is two billion node, edge and update units.
     /// Use [super::EXAMPLE] for the one-raise tree with limps.
     pub fn train(self, o: Options, cancel: &AtomicBool) -> Result<Option<Profile>, String> {
+        self.train_rule(o, Rule::Linear, cancel)
+    }
+
+    /// Use one batch update rule for the entire game. All players see
+    /// one frozen profile and all lanes use identical chance streams
+    /// across rules. Clipping and discounting follow the full reduction.
+    /// These are simultaneous chance-sampled versions of the rules.
+    pub fn train_rule(
+        self,
+        o: Options,
+        rule: Rule,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Profile>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -74,7 +95,7 @@ impl Opening {
         let rows = (n - leaves) * CLASSES;
         // Each non-root node is the result of exactly one player action.
         let count = (n - 1) * CLASSES;
-        self.budget(o, lanes, rows, count)?;
+        self.budget(o, rule, lanes, rows, count)?;
         let mut sampler = Sampler::uniform(SEATS, o.seed, o.start)?;
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(o.threads)
@@ -108,8 +129,7 @@ impl Opening {
                 return Ok(None);
             };
             let deals = batch.deals;
-            let t = f64::from(t);
-            Cell::freeze(&branches, &mut cells, t);
+            Cell::freeze(&branches, &mut cells, rule.average_weight(t));
             let done = pool.install(|| {
                 workers.par_iter_mut().enumerate().all(|(i, lane)| {
                     let cut = |j: usize| deals.len() * j / lanes;
@@ -119,7 +139,8 @@ impl Opening {
             if !done || cancel.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            let scale = t / deals.len() as f64;
+            let scale = rule.weight(t) / deals.len() as f64;
+            let factors = rule.factors(t);
             // Disjoint blocks reuse hot cells while reducing in lane order.
             pool.install(|| {
                 cells
@@ -130,6 +151,11 @@ impl Opening {
                             let first = i * 256;
                             for (c, d) in block.iter_mut().zip(&lane.delta[first..]) {
                                 c.regret += scale * d;
+                            }
+                        }
+                        if let Some((win, loss)) = factors {
+                            for c in block {
+                                c.regret *= if c.regret >= 0. { win } else { loss };
                             }
                         }
                     })
@@ -160,6 +186,7 @@ impl Opening {
         Ok((!cancel.load(Ordering::Relaxed)).then_some(Profile {
             opening: self,
             options: o,
+            rule,
             decisions,
             by_node,
             classes,
