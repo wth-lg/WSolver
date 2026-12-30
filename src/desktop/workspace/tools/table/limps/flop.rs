@@ -1,5 +1,6 @@
 //! Read a completed preflop round without editing its decisions.
-use super::{FULL, Line, Profile, SHORT, bb};
+mod solve;
+use super::{FULL, Line, Profile, SHORT, Screen, bb};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::sampled::six::flop::Flop;
@@ -14,6 +15,13 @@ const BOARDS: [(&str, [u8; 3]); 3] = [
 pub(super) struct Panel {
     preset: usize,
     guess: Option<usize>,
+    run: Screen<solve::ResultView>,
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.run.stop();
+    }
 }
 
 impl Panel {
@@ -26,6 +34,22 @@ impl Panel {
         p: &Profile,
         line: &Line,
     ) -> bool {
+        if self.run.running(
+            ui,
+            row,
+            left.union(side),
+            "Solving the flop…",
+            "Training exact hands and checking the two moves on fresh deals",
+        ) {
+            return false;
+        }
+        if let Screen::Ready(view) = &mut self.run {
+            if view.show(ui, row, left, side, BOARDS[self.preset].1) {
+                self.run = Screen::First;
+                ui.ctx().request_discard("Edit flop setup");
+            }
+            return false;
+        }
         if button(
             ui,
             row.with_min_x(row.right() - 144.),
@@ -44,6 +68,7 @@ impl Panel {
             );
             if button(ui, r, title, (self.preset == i).then_some(BLUE)) {
                 self.preset = i;
+                self.run = Screen::First;
                 ui.ctx().request_discard("Change the flop");
             }
         }
@@ -116,10 +141,26 @@ impl Panel {
         let hint = b.with_min_y(low + 18.).with_max_y(low + 96.);
         paragraph(ui, hint, &answer, ink);
         readout(ui, hint, "first player", || answer.clone());
-        let note = "All six hands still take cards out of the deck. Folded chips stay in the pot.";
-        let info = b.with_min_y(b.bottom() - 52.);
-        paragraph(ui, info, note, MUTED);
-        readout(ui, info, "dead chips", || note.into());
+        let info = b.with_min_y(b.bottom() - 116.).with_max_y(b.bottom() - 52.);
+        let (note, ink) = match &self.run {
+            Screen::Error(error) => (error.as_str(), CORAL),
+            _ => (
+                "Keep all six ranges. Check or bet half the pot, with no raises or later bets. Try king–queen for the first player.",
+                MUTED,
+            ),
+        };
+        paragraph(ui, info, note, ink);
+        readout(ui, info, "flop limits", || note.into());
+        if button(
+            ui,
+            b.with_min_y(b.bottom() - 44.),
+            "Solve this flop",
+            Some(MINT),
+        ) {
+            let start = f.clone();
+            self.run = Screen::launch(move |cancel| solve::train(start, cancel));
+            ui.ctx().request_discard("Train on this flop");
+        }
     }
 }
 

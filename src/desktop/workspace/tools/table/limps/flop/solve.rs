@@ -1,0 +1,191 @@
+//! Compare a learned frequency with two separate checks on new deals.
+use super::super::methods::{grouped, name};
+use super::{FULL, Flop, bb, ledger};
+use crate::desktop::paint::*;
+use chop_solver::equity::combo_index;
+use eframe::egui::*;
+use std::sync::{Arc, atomic::AtomicBool};
+use wsolver::table::sampled::six::{
+    Rule, Sampling,
+    flop::{Prices, Study},
+};
+
+const KQ: [u8; 2] = [44, 41];
+pub(super) struct ResultView {
+    study: Arc<Study>,
+    prices: [Prices; 2],
+    bet: u32,
+}
+
+pub(super) fn train(f: Flop, stop: &AtomicBool) -> Result<ResultView, String> {
+    let bet = f.bet_percent(50)?;
+    let plan = Arc::new(f.plan(&[bet], &[])?);
+    let opts = plan.options();
+    let study = plan
+        .train(opts, Rule::Linear, Sampling::Balanced, stop)?
+        .ok_or("Training stopped.")?;
+    let id = combo_index(KQ[0], KQ[1]) as u16;
+    if study.hand(0, id).is_none() {
+        return Err(
+            "This hand never plays the starting line. Choose another preflop action.".into(),
+        );
+    }
+    let prices = study.price_twice(0, id, stop)?.ok_or("Pricing stopped.")?;
+    Ok(ResultView {
+        study: Arc::new(study),
+        prices,
+        bet,
+    })
+}
+
+impl ResultView {
+    pub(super) fn show(&self, ui: &Ui, row: Rect, left: Rect, side: Rect, board: [u8; 3]) -> bool {
+        let f = self.study.plan().start();
+        let title = format!(
+            "{}   ·   {} training deals",
+            name(self.study.rule()),
+            grouped(self.study.accepted())
+        );
+        heading(ui, row.left_center(), &title, 17., TEXT);
+        readout(ui, row.with_max_x(row.left() + 365.), "flop method", || {
+            title.clone()
+        });
+        if button(ui, row.with_min_x(row.right() - 130.), "Flop setup", None) {
+            return true;
+        }
+        ledger(ui, left, f, board);
+        self.comparison(ui, side);
+        false
+    }
+
+    fn comparison(&self, ui: &Ui, r: Rect) {
+        panel(ui, r);
+        let b = r.shrink(20.);
+        let at = |y| b.min + vec2(0., y);
+        let f = self.study.plan().start();
+        let id = combo_index(KQ[0], KQ[1]) as u16;
+        let row = self.study.hand(0, id).unwrap();
+        let n = row.coverage.counterfactual;
+        let actor = FULL[f.first()];
+        let bet = format!("Bet {} bb", bb(self.bet));
+        for (i, c) in KQ.into_iter().enumerate() {
+            card(ui, rect(b.left() + i as f32 * 46., b.top(), 41., 58.), c);
+        }
+        heading(
+            ui,
+            at(14.) + vec2(100., 0.),
+            format!("{actor} to act"),
+            21.,
+            TEXT,
+        );
+        let count = format!(
+            "Trained mix   ·   {} supporting deals",
+            grouped(u64::from(n))
+        );
+        label(ui, at(42.) + vec2(100., 0.), &count, 14., MUTED);
+        let mut spoken = format!("{actor} to act. {}. {count}.", card_names(&KQ));
+        let p = ui.painter();
+        let trained = n > 0;
+        let mix = row.strategy();
+        if trained {
+            let check = format!("Check   {:.1}%", mix[0] * 100.);
+            let wager = format!("{bet}   {:.1}%", mix[1] * 100.);
+            heading(ui, at(88.), &check, 16., MINT);
+            right(ui, pos2(b.right(), at(88.).y), &wager, 16., GOLD);
+            let track = rect(b.left(), at(106.).y, b.width(), 10.);
+            let split = b.left() + b.width() * mix[0] as f32;
+            if mix[0] > 0. {
+                p.rect_filled(track.with_max_x(split), 4, MINT);
+            }
+            if mix[1] > 0. {
+                p.rect_filled(track.with_min_x(split), 4, GOLD);
+            }
+            spoken.push_str(&format!(" Trained frequency. {check}. {wager}."));
+        } else {
+            let missing = "No trained frequency for this hand.";
+            label(ui, at(88.), missing, 15., GOLD);
+            spoken.push_str(missing);
+        }
+        let x = |fraction: f32, y: f32| at(y) + vec2(b.width() * fraction, 0.);
+        heading(ui, at(149.), "Net bb", 14., MUTED);
+        for (i, title) in ["Check", "Bet", "Bet − check", "± SE"].iter().enumerate() {
+            right(ui, x([0.34, 0.54, 0.82, 1.][i], 149.), *title, 14., MUTED);
+        }
+        let mut signs = [0i8; 2];
+        let mut weak = !trained;
+        for (i, price) in self.prices.iter().enumerate() {
+            let y = 183. + i as f32 * 60.;
+            let sample = format!("Set {}", i + 1);
+            heading(ui, at(y), &sample, 15., TEXT);
+            let Some(v) = &price.total.conditional else {
+                label(ui, x(0.2, y), "No sample for this choice", 14., GOLD);
+                spoken.push_str(&format!(" {sample} has no sample."));
+                weak = true;
+                continue;
+            };
+            let delta = v.difference(1, 0).unwrap();
+            let values = [v.values[0].ticks, v.values[1].ticks, delta.ticks]
+                .map(|t| format!("{:+.3}", t / 2.));
+            let se = delta
+                .standard_error
+                .map_or("—".into(), |t| format!("{:.3}", t / 2.));
+            for (val, col) in values.iter().zip([0.34, 0.54, 0.82]) {
+                right(ui, x(col, y), val, 15., TEXT);
+            }
+            right(ui, x(1., y), &se, 15., TEXT);
+            let missing = v.prefix_fallback + v.actor_fallback + v.suffix_fallback > 0;
+            let pct = if missing && v.supported_share >= 0.99995 {
+                "<100".to_string()
+            } else {
+                format!("{:.2}", 100. * v.supported_share)
+            };
+            let support = format!(
+                "{:.0} effective   ·   {pct}% supported",
+                v.effective_samples
+            );
+            label(ui, at(y + 21.), &support, 13., MUTED);
+            spoken.push_str(&format!(" {sample}. Check {}, {bet} {}, bet minus check {}, standard error {se}. {support}.",values[0],values[1],values[2]));
+            weak |= missing || v.effective_samples < 200. || delta.standard_error.is_none();
+            if delta
+                .standard_error
+                .is_some_and(|s| delta.ticks.abs() > 2. * s)
+            {
+                signs[i] = if delta.ticks > 0. { 1 } else { -1 };
+            }
+        }
+        let (advice, ink) = if weak {
+            (
+                "Limited support. Some moves lack samples or used a fallback. Take these prices as a rough guide.",
+                GOLD,
+            )
+        } else if signs[0] == 0 || signs[0] != signs[1] {
+            (
+                "Too close to call. The two sets need to agree by more than two standard errors each.",
+                TEXT,
+            )
+        } else {
+            match signs[0] > 0 {
+                true if mix[1] < mix[0] => (
+                    "Checks more often, but betting earned more in both sets. More training could change the mix.",
+                    GOLD,
+                ),
+                false if mix[1] > mix[0] => (
+                    "Bets more often, but checking earned more in both sets. More training could change the mix.",
+                    GOLD,
+                ),
+                true => (
+                    "Betting earned more on both sets of cards against this strategy.",
+                    MINT,
+                ),
+                _ => (
+                    "Checking earned more on both sets of cards against this strategy.",
+                    MINT,
+                ),
+            }
+        };
+        paragraph(ui, b.with_min_y(at(292.).y), advice, ink);
+        let note = "Net includes preflop bets. Standard error (SE) estimates how much the gap can vary on new cards with the same strategy.";
+        paragraph(ui, b.with_min_y(b.bottom() - 67.), note, MUTED);
+        readout(ui, b, "flop prices", || format!("{spoken} {advice} {note}"));
+    }
+}
