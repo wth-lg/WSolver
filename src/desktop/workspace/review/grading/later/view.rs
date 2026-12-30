@@ -25,12 +25,12 @@ impl Comparison {
                 }
                 let p = r.min;
                 let slot = &self.slots[self.active];
-                if let Some(first) = self.first && matches!(slot.answer, Some(Ok(_))) {
+                if let Some(first) = self.first && matches!(slot.answer(self.goal), Some(Ok(_))) {
                     self.pair(ui, r, grade, first);
                     return false;
                 }
                 heading(ui, p + vec2(0., 17.), "Compare later play", 23., TEXT);
-                let target = &grade.spot["target_exploitability"];
+                let target = self.goal.percent(grade);
                 let context = format!("Compact {}   ·   No rake   ·   Target {target}% of pot", slot.method.title);
                 label(ui, p + vec2(229., 18.), &context, 14., MINT);
                 readout(ui, rect(p.x, p.y, 585., 36.), "later settings", || format!("Compare later play. {context}"));
@@ -47,7 +47,7 @@ impl Comparison {
                 let d = &grade.decision;
                 retry::scene::show(ui, p + vec2(0., 54.), &d.prefix());
                 let area = rect(p.x + 370., p.y + 54., 530., 408.);
-                match &slot.answer {
+                match slot.answer(self.goal) {
                     None => {
                         heading(ui, area.min + vec2(0., 95.), "Solving from the start of the street…", 20., TEXT);
                         let note = format!("A fresh solve uses your graded ranges and sizes. Allow up to {} rounds or {} seconds. Escape cancels the comparison.", grade.spot["max_iterations"], grade.spot["max_seconds"]);
@@ -63,7 +63,20 @@ impl Comparison {
                 }
                 ui.painter().hline(r.x_range(), p.y + 480., Stroke::new(1., LINE));
                 label(ui, p + vec2(0., 502.), "Your Native grade and session scores stay unchanged.", 15., TEXT);
-                if matches!(slot.answer, Some(Ok(_)))
+                if !running && self.first.is_none() && Goal::Original.percent(grade) > TIGHT_TARGET {
+                    let other = self.goal.other();
+                    let title = if matches!(slot.answer(other), Some(Ok(_))) {
+                        format!("Show {}%", other.percent(grade))
+                    } else {
+                        format!("Check at {}%", other.percent(grade))
+                    };
+                    if button(ui, rect(r.right()-356., p.y+485., 165., 33.), &title, None) && !repeating(ui) {
+                        self.goal = other;
+                        self.load(ctx, grade, self.active);
+                        return false;
+                    }
+                }
+                if matches!(slot.answer(self.goal), Some(Ok(_)))
                     && button(ui, rect(r.right() - 181., p.y + 485., 181., 33.), "Compare methods", None)
                     && !repeating(ui)
                 {

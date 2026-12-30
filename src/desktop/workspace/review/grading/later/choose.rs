@@ -58,7 +58,7 @@ impl Comparison {
             let m = slot.method;
             let note = hint(m.trial);
             let selected = i == self.active;
-            let (state, ink) = match &slot.answer {
+            let (state, ink) = match slot.answer(self.goal) {
                 Some(Ok(_)) if selected => ("Current", MINT),
                 Some(Ok(_)) => ("View result", MINT),
                 Some(Err(_)) => ("Try again", GOLD),
@@ -100,7 +100,7 @@ impl Comparison {
         }
         let text = format!(
             "Target {}% of pot   ·   Up to {} rounds or {} seconds each   ·   Same ranges and sizes   ·   Results last until you return to the grade.",
-            grade.spot["target_exploitability"],
+            self.goal.percent(grade),
             grade.spot["max_iterations"],
             grade.spot["max_seconds"]
         );
