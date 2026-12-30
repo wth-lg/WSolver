@@ -12,13 +12,25 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.79.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.80.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. Versions 0.75 through 0.79 share eight newer slots.
-For studies using any method besides Stock, open 0.76 through 0.79.
+can resume it. Versions 0.75 through 0.80 share eight newer slots.
+For studies using any method besides Stock, open 0.76 through 0.80.
 
 ## Mac quick start
+
+**Try a decision in one click.** Choose **Call or fold?** on Home
+or press **Command-K** and type `call drill`. The bet is 11.5 bb.
+Press **1** to fold or **2** to call. Press **N** for the next question
+or **S** for results. Only your first choice counts. [Play all five
+hands](docs/call-drill.md), try your own pair or see why a good call can
+lose money. Close or poorly supported decisions get no grade.
+
+To choose the seat, open **Follow actions** on a solved flop, turn
+or river and press **P** to practice the current decision. Choose
+**Play it out** after a move to see how that deal ends. See the
+[Mac speed comparison](docs/speed.md#practice-a-sampled-decision).
 
 **Would you bet top pair on the turn?** Press **Command-K**, type
 `play river` and press Return. On the first deal, press **1** to check
@@ -522,7 +534,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.79.0, build 83).
+The script builds and verifies `target/WSolver.app` (0.80.0, build 84).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
