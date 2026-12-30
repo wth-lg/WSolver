@@ -56,6 +56,32 @@ enum Turn {
 }
 
 impl Study {
+    pub(super) fn answer_link(&mut self, ui: &Ui, row: Rect, reset: bool) -> bool {
+        let Screen::Ready(r) = &self.practice else {
+            return false;
+        };
+        let Some(a) = r.current().drill.feedback() else {
+            return false;
+        };
+        let (x, label) = if reset {
+            (485., "Reset to answer")
+        } else {
+            (317., "Compare answer")
+        };
+        if !button(
+            ui,
+            rect(row.right() - x, row.top(), 159., row.height()),
+            label,
+            None,
+        ) {
+            return false;
+        }
+        self.pair = Some(play::contrast(self, a));
+        self.node = a.exercise.node;
+        self.selected = a.exercise.class;
+        self.layer = compare::Layer::default();
+        true
+    }
     pub(super) fn try_spot(&mut self, ui: &Ui, row: Rect) -> bool {
         let Screen::Ready(r) = &mut self.practice else {
             return false;
@@ -191,10 +217,24 @@ impl Study {
                 r.drill.score(),
                 r.drill.answers().len()
             );
-            right(ui, row.right_center() - vec2(170., 0.), &count, 15., MUTED);
-            readout(ui, row.with_max_x(row.right() - 165.), "progress", || {
-                format!("{title}. {count}")
-            });
+            let offset = if r.drill.feedback().is_some() {
+                335.
+            } else {
+                170.
+            };
+            right(
+                ui,
+                row.right_center() - vec2(offset, 0.),
+                &count,
+                15.,
+                MUTED,
+            );
+            readout(
+                ui,
+                row.with_max_x(row.right() - offset + 5.),
+                "progress",
+                || format!("{title}. {count}"),
+            );
             play::question(ui, area, gap, self, q, &r.drill, focus_now)
         } else {
             results::show(ui, row, area, self, r, focus_now)

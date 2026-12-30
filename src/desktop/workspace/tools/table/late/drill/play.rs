@@ -146,8 +146,13 @@ fn feedback(ui: &Ui, r: Rect, s: &Study, q: Prompt, a: Answer, last: bool, focus
     }
     let line = comparison(s, a);
     let method = format!(
-        "Both runs chose this move at least {:.0}% of the time. We leave close or poorly sampled decisions out of practice.",
-        (a.exercise.frequency * 100.).floor()
+        "Both runs chose this move at least {:.0}% of the time. {}",
+        (a.exercise.frequency * 100.).floor(),
+        if a.matched() {
+            "Compare answer shows how close the next best move was in run one."
+        } else {
+            "Compare answer shows the difference from your move in both runs."
+        }
     );
     let y = row_y + 40. + spot.moves.len() as f32 * 50. + 3.;
     paragraph(ui, r.with_min_y(y), &line, TEXT);
@@ -169,10 +174,9 @@ fn feedback(ui: &Ui, r: Rect, s: &Study, q: Prompt, a: Answer, last: bool, focus
     Turn::Stay
 }
 
-pub(super) fn comparison(s: &Study, a: Answer) -> String {
+pub(super) fn contrast(s: &Study, a: Answer) -> [usize; 2] {
     let e = a.exercise;
     let c = s.prices.chart(e.node).unwrap();
-    let n = s.policy.tree().node(e.node).unwrap();
     let data = c.classes[e.class].conditional.as_ref().unwrap();
     let best = e.column;
     let other = if a.matched() {
@@ -183,6 +187,14 @@ pub(super) fn comparison(s: &Study, a: Answer) -> String {
     } else {
         a.picked
     };
+    [best, other]
+}
+pub(super) fn comparison(s: &Study, a: Answer) -> String {
+    let e = a.exercise;
+    let [best, other] = contrast(s, a);
+    let c = s.prices.chart(e.node).unwrap();
+    let data = c.classes[e.class].conditional.as_ref().unwrap();
+    let n = s.policy.tree().node(e.node).unwrap();
     let word = |i: usize| match c.actions[i] {
         Action::Fold => "Folding".to_string(),
         Action::Check => "Checking".to_string(),
