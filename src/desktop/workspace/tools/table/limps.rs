@@ -1,6 +1,7 @@
 //! Follow the legal actions around a six-seat table.
 mod extra;
 mod flop;
+pub(super) use flop::shelf::Shelf;
 mod methods;
 mod practice;
 mod prices;

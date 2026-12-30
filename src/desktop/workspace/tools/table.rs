@@ -46,6 +46,7 @@ pub(super) struct Table {
     flop_drill: Option<limps::Squeeze>,
     through_drill: Option<limps::Squeeze>,
     call_drill: Option<limps::Squeeze>,
+    saved_drills: Option<Box<limps::Shelf>>,
     wide: sampled::Wide,
     defense: sampled::Defense,
     explorer: streets::Panel,
@@ -99,6 +100,21 @@ impl Table {
     pub(super) fn limps(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let mut view = ui.new_child(UiBuilder::new().id_salt("six-seat limps").max_rect(body));
         limps::show(&mut view, body, gap, &mut self.limps);
+    }
+    pub(super) fn refresh_drills(&mut self) {
+        if let Some(saved) = &mut self.saved_drills {
+            saved.refresh()
+        }
+    }
+    pub(super) fn saved_drills(&mut self, ui: &mut Ui, body: Rect) {
+        let mut view = ui.new_child(
+            UiBuilder::new()
+                .id_salt("saved postflop drills")
+                .max_rect(body),
+        );
+        self.saved_drills
+            .get_or_insert_with(|| Box::new(limps::Shelf::open()))
+            .show(&mut view, body);
     }
     pub(super) fn flop_drill(&mut self, ui: &mut Ui, body: Rect, gap: f32, lesson: Lesson) {
         let mut view = ui.new_child(

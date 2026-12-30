@@ -1,6 +1,7 @@
 //! Read a completed preflop round without editing its decisions.
 mod play;
 mod settings;
+pub(super) mod shelf;
 mod solve;
 use super::super::late::{CardDraft, CardEdit};
 use super::{FULL, Line, Profile, SHORT, Screen, bb};

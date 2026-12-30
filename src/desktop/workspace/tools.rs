@@ -26,6 +26,7 @@ pub(super) enum Tool {
     FlopDrill,
     ThroughDrill,
     CallDrill,
+    SavedDrills,
     Defend,
     Cash,
     Three,
@@ -150,6 +151,9 @@ impl Tools {
         } else if self.active == Tool::HeadsUp && tool != self.active {
             self.heads_up.leave();
         }
+        if tool == Tool::SavedDrills {
+            self.table.refresh_drills();
+        }
         self.active = tool;
         if tool == Tool::HeadsUp {
             self.heads_up.focus = true;
@@ -202,6 +206,7 @@ impl Tools {
                             | Tool::FlopDrill
                             | Tool::ThroughDrill
                             | Tool::CallDrill
+                            | Tool::SavedDrills
                             | Tool::Defend
                     ))
                 || (tool == Tool::Three && self.active == Tool::ThreeStudy)
@@ -270,6 +275,7 @@ impl Tools {
             | Tool::FlopDrill
             | Tool::ThroughDrill
             | Tool::CallDrill
+            | Tool::SavedDrills
             | Tool::Defend => {
                 let r = strip.with_min_x(x + gap);
                 let narrow = r.width() < 452.;
@@ -323,6 +329,7 @@ impl Tools {
                             | Tool::FlopDrill
                             | Tool::ThroughDrill
                             | Tool::CallDrill
+                            | Tool::SavedDrills
                     ) {
                         "100 bb each   ·   No rake"
                     } else {
@@ -411,6 +418,7 @@ impl Tools {
             Tool::FlopDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Flop),
             Tool::ThroughDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Through),
             Tool::CallDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Call),
+            Tool::SavedDrills => self.table.saved_drills(ui, body),
             Tool::Defend => self.table.defend(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap, study),
             Tool::Three => self.three.show(ui, body, gap),
