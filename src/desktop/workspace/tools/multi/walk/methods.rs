@@ -1,4 +1,5 @@
 //! Two fresh strategies for this exact board and action history.
+mod moves;
 mod scores;
 use super::*;
 use crate::desktop::deal;
@@ -19,6 +20,7 @@ pub(super) struct Page {
     study: Study,
     selected: usize,
     stage: Stage,
+    moves: bool,
 }
 
 fn focus(ui: &Ui, s: &str) {
@@ -65,6 +67,7 @@ impl Page {
             study,
             selected,
             stage: Stage::Choose,
+            moves: false,
         }
     }
 
@@ -97,6 +100,15 @@ impl Page {
                 Err(e) => Stage::Problem(e),
             };
             focus(ui, "Back to play");
+        }
+        if self.moves
+            && let Stage::Ready(c) = &self.stage
+        {
+            if moves::show(ui, r, gap, step, node, c) {
+                self.moves = false;
+                focus(ui, "Compare actions");
+            }
+            return false;
         }
         let split = r.left() + (r.width() * 0.417).min(492.);
         let left = r.with_max_x(split);
@@ -164,6 +176,15 @@ impl Page {
         }
         if let Stage::Ready(c) = &self.stage {
             scores::show(ui, r, c, &self.study);
+            if button(
+                ui,
+                rect(x, r.bottom() - 44., w, 44.),
+                "Compare actions",
+                Some(MINT),
+            ) {
+                self.moves = true;
+                focus(ui, "Back to scores");
+            }
             return false;
         }
         if self.study.memory_mib == 0 {
