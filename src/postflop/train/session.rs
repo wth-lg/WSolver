@@ -87,11 +87,11 @@ pub struct Measurement<'a> {
 /// One live Compact training state. Retains the private pool when needed,
 /// all learned rows, scratch and the same two report buffers as
 /// [Trainer::run_with_reports]. Dropping the session releases them.
-/// Use [Self::write_checkpoint] to continue eligible Stock sessions after a
+/// Use [Self::write_checkpoint] to continue eligible sessions after a
 /// restart. A saved measurement alone cannot continue training.
 pub struct Session {
     trainer: Trainer,
-    stock_source: Option<u64>,
+    checkpoint_source: Option<u64>,
     reports: Reports,
     requested: Mode,
     run: Run,
@@ -140,7 +140,7 @@ impl Session {
         Ok(Self {
             active: trainer.clock.start.elapsed(),
             trainer,
-            stock_source: source,
+            checkpoint_source: source,
             reports,
             requested,
             run,

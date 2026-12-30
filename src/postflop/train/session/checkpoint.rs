@@ -2,7 +2,10 @@ mod identity;
 
 use super::super::{Cuts, Output, Plan};
 use super::*;
-use crate::postflop::CheckpointScope;
+use crate::postflop::{
+    CheckpointScope,
+    update::{METHODS, Predictive},
+};
 pub(super) use identity::source;
 use siphasher::sip::SipHasher13;
 use std::{
@@ -11,7 +14,7 @@ use std::{
 };
 
 const BLOCK: usize = 4096;
-const INVALID: &str = "invalid Compact Stock checkpoint";
+const INVALID: &str = "invalid Compact checkpoint";
 
 impl Session {
     // WSST, schema 2 (explicit bytes), numeric ABI 1. Bump the ABI on any
@@ -19,15 +22,39 @@ impl Session {
     // measurement semantics, even if the physical layout stays the same.
     pub(crate) const STOCK_VERSION: u64 = u64::from_le_bytes(*b"WSST\x02\0\x01\0");
 
+    // A persistent tag identifies one numerical rule. Do not use the
+    // order of METHODS or an enum discriminant as its on-disk identity.
+    fn checkpoint_version(method: Method) -> u64 {
+        let id = match method {
+            Method::Standard(Schedule::Stock) => return Self::STOCK_VERSION,
+            Method::Standard(Schedule::Hs15) => 1,
+            Method::Standard(Schedule::Hs30) => 2,
+            Method::Standard(Schedule::CfrPlus) => 3,
+            Method::Standard(Schedule::DcfrPlus) => 4,
+            Method::Standard(Schedule::Dcfr) => 5,
+            Method::Predictive(Predictive::PcfrPlus) => 6,
+            Method::Predictive(Predictive::PdcfrPlus) => 7,
+            Method::Predictive(Predictive::Half) => 8,
+        };
+        // WSCF, schema 1, method, numeric ABI 1.
+        u64::from_le_bytes([b'W', b'S', b'C', b'F', 1, id, 1, 0])
+    }
+
+    pub(crate) fn checkpoint_method(version: u64) -> Option<Method> {
+        METHODS.iter().find_map(|&(method, ..)| {
+            (Self::checkpoint_version(method) == version).then_some(method)
+        })
+    }
+
     fn checkpoint_state(&self) -> Result<(u64, Measurement<'_>), String> {
         let t = &self.trainer;
         if self.closed || t.rake.enabled() || !t.layout.locks.is_empty() || !t.prices.is_empty() {
-            return Err("requires an open, unlocked, unraked Compact Stock session".into());
+            return Err("requires an open, unlocked, unraked Compact session".into());
         }
         let m = self.latest().ok_or("measure a round before saving")?;
         let source = self
-            .stock_source
-            .ok_or("checkpoints require Stock at a full street start without root values")?;
+            .checkpoint_source
+            .ok_or("checkpoints require a full street start without root values")?;
         let round = m.progress.iterations;
         if !boundary(round, self.run.cap) || reason(self.run, m.progress) != m.stopped {
             return Err(INVALID.into());
@@ -37,11 +64,14 @@ impl Session {
 
     pub(crate) fn navigation_checkpoint(&self) -> Result<Measurement<'_>, String> {
         let (_, measurement) = self.checkpoint_state()?;
+        if measurement.method != Method::Standard(Schedule::Stock) {
+            return Err("Navigator checkpoints require Stock.".into());
+        }
         require_scheduled(measurement.progress.iterations)?;
         Ok(measurement)
     }
 
-    /// Stream the two learned f32 arrays at an open, unraked, unlocked Stock
+    /// Stream regrets, average sums and any prediction at an open, unraked, unlocked
     /// measurement (round one, any multiple of ten or the current cap). Requires
     /// a full street start without root values. A disabled fee restores as zero.
     /// Saving counts as idle time. The stream takes [Measurement::payload_bytes]
@@ -85,9 +115,9 @@ impl Session {
         let p = measurement.progress;
         let round = p.iterations;
         let header = [
-            Self::STOCK_VERSION,
+            Self::checkpoint_version(measurement.method),
             identity::geometry(scope, source, self.requested, &t.layout, t.sharing.as_ref())?,
-            t.payload_bytes() as u64,
+            measurement.payload_bytes as u64,
             self.active.as_nanos() as u64,
             p.seconds.to_bits(),
             u64::from(round),
@@ -102,8 +132,8 @@ impl Session {
             writer.write_all(&word.to_le_bytes()).map_err(io_error)?;
         }
         let mut buffer = [0; BLOCK * 4];
-        let limit = regret_limit(&t.layout, round);
-        for (plane, bounds) in [(&t.regrets, -limit..=limit), (&t.sums, 0.0..=round as f32)] {
+        let planes = [&t.regrets, &t.sums].into_iter().chain(&t.prediction);
+        for (plane, bounds) in planes.zip(bounds(&t.layout, measurement.method, round)) {
             for chunk in plane.chunks(BLOCK) {
                 check_cancel(cancel)?;
                 let bytes = &mut buffer[..size_of_val(chunk)];
@@ -180,14 +210,15 @@ impl Session {
         ] = header;
         let mut hash = SipHasher13::new();
         hash.write(header.map(u64::to_le_bytes).as_flattened());
-        if version != Self::STOCK_VERSION || read_word(&mut reader)? != hash.finish() {
-            return Err("unsupported or damaged Compact Stock checkpoint".into());
+        let method = Self::checkpoint_method(version).ok_or("unsupported Compact checkpoint")?;
+        if read_word(&mut reader)? != hash.finish() {
+            return Err("damaged Compact checkpoint header".into());
         }
         let round = u32::try_from(round).map_err(|_| INVALID)?;
         let cap = u32::try_from(cap).map_err(|_| INVALID)?;
         let target = f32::from_bits(u32::try_from(target).map_err(|_| INVALID)?);
         let run = Run {
-            method: Schedule::Stock.into(),
+            method,
             cap,
             target,
         };
@@ -201,6 +232,9 @@ impl Session {
             return Err(INVALID.into());
         }
         if navigation.is_some() {
+            if method != Method::Standard(Schedule::Stock) {
+                return Err(INVALID.into());
+            }
             require_scheduled(round)?;
         }
         check_cancel(cancel)?;
@@ -208,7 +242,7 @@ impl Session {
             .ok_or("checkpoint requires an unlocked full street start without root values")?;
         let start = began.checked_sub(active).ok_or(INVALID)?;
         let (plan, clock) = Trainer::prepare_at(spot, cancel, requested, Cuts::NONE, start)?;
-        let quote = plan.estimate(Schedule::Stock)?;
+        let quote = plan.estimate(method)?;
         if navigation.is_some() && !quote.fits_live() {
             return Err(format!(
                 "live Compact training with a navigator needs {} bytes, above max_memory_mb",
@@ -233,11 +267,10 @@ impl Session {
         let mut session = Self::start(trainer, Some(source), requested, run, cancel)?;
         let t = &mut session.trainer;
         let mut buffer = [0; BLOCK * 4];
-        let limit = regret_limit(&t.layout, round);
-        for (plane, bounds) in [
-            (&mut t.regrets, -limit..=limit),
-            (&mut t.sums, 0.0..=round as f32),
-        ] {
+        let planes = [&mut t.regrets, &mut t.sums]
+            .into_iter()
+            .chain(&mut t.prediction);
+        for (plane, bounds) in planes.zip(bounds(&t.layout, method, round)) {
             for chunk in plane.chunks_mut(BLOCK) {
                 t.clock.check(cancel)?;
                 let bytes = &mut buffer[..size_of_val(chunk)];
@@ -306,6 +339,24 @@ fn regret_limit(layout: &Layout, round: u32) -> f32 {
     let spot = layout.tree().spot();
     let [a, b] = layout.ranges();
     2. * round as f32 * a.len().max(b.len()) as f32 * (spot.pot + 2. * spot.stack)
+}
+
+// Regrets, accumulated strategy, then (for predictive rules) the
+// next regret vector. The forecast can add up to one more payoff span.
+// Only signed schedules can have a negative observed regret.
+fn bounds(layout: &Layout, method: Method, round: u32) -> [std::ops::RangeInclusive<f32>; 3] {
+    let limit = regret_limit(layout, round);
+    let low = match method {
+        Method::Standard(Schedule::Stock | Schedule::Hs15 | Schedule::Hs30 | Schedule::Dcfr) => {
+            -limit
+        }
+        Method::Standard(Schedule::CfrPlus | Schedule::DcfrPlus) | Method::Predictive(_) => 0.,
+    };
+    [
+        low..=limit,
+        0.0..=round as f32,
+        0.0..=regret_limit(layout, round + 1),
+    ]
 }
 
 fn validate(value: f32, bounds: &std::ops::RangeInclusive<f32>) -> Result<(), String> {
