@@ -12,15 +12,22 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.73.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.72 or earlier,
+This guide covers **0.74.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.73 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
 
+**Should you raise to 2.5 or 5 big blinds?** Press **Command-K**,
+type `preflop raise sizes` and press Return. Choose **2.5 and 5 bb →
+Train with sizes → Compare EV**. Try **Whole range**. Switch back
+to **KQo**, then choose **Train here → Explain hand → Compare samples**. See why the
+[answer for king-queen](docs/raise-sizes.md) can change on fresh cards.
+To try your own amounts, return to the pot and choose **Raise sizes**.
+
 **Five people called. Can you check for free?** Choose **Tools → Table →
-Limp pots → Train six seats**. Try a check, undo it and raise to 2.5 bb.
+Limp pots → Train six seats** on a first visit. For an existing study,\nchoose **Raise sizes → 2.5 bb only → Train with sizes → Five limps**.\nTry a check, undo it and raise to 2.5 bb.
 See [what the first caller pays](docs/overlimps.md). Undo the raise and
 choose **[Train here](docs/retraining.md) → Explain hand**. Why did
 the raise rate change? Follow the replies, then choose **See prices →
@@ -466,7 +473,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.73.0, build 77).
+The script builds and verifies `target/WSolver.app` (0.74.0, build 78).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
