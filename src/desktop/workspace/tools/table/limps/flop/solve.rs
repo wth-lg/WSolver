@@ -2,13 +2,14 @@
 mod range;
 mod replies;
 use super::super::methods::{grouped, name};
+use super::super::rate;
 use super::{FULL, Flop, Screen, bb, ledger};
 use crate::desktop::paint::*;
 use chop_solver::equity::combo_index;
 use eframe::egui::*;
 use std::sync::{Arc, atomic::AtomicBool};
 use wsolver::table::sampled::six::{
-    Rule, Sampling,
+    Sampling,
     flop::{Prices, Study},
 };
 
@@ -33,16 +34,21 @@ impl Drop for ResultView {
     }
 }
 
-pub(super) fn train(f: Flop, hand: [u8; 2], stop: &AtomicBool) -> Result<ResultView, String> {
+pub(super) fn train(
+    f: Flop,
+    hand: [u8; 2],
+    setup: super::settings::Setup,
+    stop: &AtomicBool,
+) -> Result<ResultView, String> {
     let id = combo_index(hand[0], hand[1]) as u16;
     if !f.prior(f.first(), id).is_some_and(|r| r.likelihood > 0.) {
         return Err("This seat never plays the line with those cards. Change the hand or undo a preflop move.".into());
     }
-    let bet = f.bet_percent(50)?;
+    let bet = setup.bet(&f);
     let plan = Arc::new(f.plan(&[bet], &[])?);
     let opts = plan.options();
     let study = plan
-        .train(opts, Rule::Linear, Sampling::Balanced, stop)?
+        .train(opts, setup.rule, Sampling::Balanced, stop)?
         .ok_or("Training stopped.")?;
     let prices = study.price_twice(0, id, stop)?.ok_or("Pricing stopped.")?;
     Ok(ResultView {
@@ -172,8 +178,8 @@ impl ResultView {
         let trained = n > 0;
         let mix = row.strategy();
         if trained {
-            let check = format!("Check   {:.1}%", mix[0] * 100.);
-            let wager = format!("{bet}   {:.1}%", mix[1] * 100.);
+            let check = format!("Check   {}", rate(mix[0]));
+            let wager = format!("{bet}   {}", rate(mix[1]));
             heading(ui, at(88.), &check, 16., MINT);
             right(ui, pos2(b.right(), at(88.).y), &wager, 16., GOLD);
             let track = rect(b.left(), at(106.).y, b.width(), 10.);
