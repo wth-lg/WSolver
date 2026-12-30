@@ -76,6 +76,20 @@ pub(super) fn report(study: &Study, args: &[String], cancel: &AtomicBool) -> Res
     {
         return Err("selected hands block that turn".into());
     }
+    let pots = n.pots().ok_or("betting has not finished")?;
+    let layers = pots
+        .layers()
+        .iter()
+        .map(|p| {
+            json!({
+               "amount_bb":p.amount as f64/100.,
+               "eligible":(0..3).filter(|&i|p.eligible&(1<<i)!=0).map(|i|i+1).collect::<Vec<_>>()
+            })
+        })
+        .collect::<Vec<_>>();
+    let returned = pots
+        .uncalled
+        .map(|(seat, v)| json!({"seat":seat+1,"amount_bb":f64::from(v)/100.}));
     let committed = n
         .committed()
         .iter()
@@ -114,6 +128,7 @@ pub(super) fn report(study: &Study, args: &[String], cancel: &AtomicBool) -> Res
     let report = json!({
         "node":id, "board":board.iter().copied().map(card_name).collect::<Vec<_>>(),
         "committed_bb":committed, "still_in":active,
+        "contestable_bb":pots.total() as f64/100., "pots":layers, "uncalled":returned,
         "filter":selection, "reach_given_board":r.reach, "line_net_bb":big_blinds(r.net),
         "selected_turn":turn.map(card_name),"turn_probability":chance,
         "next":if board.len()==3 && turn.is_none(){"turn"}else{"river"},
