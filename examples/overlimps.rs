@@ -160,7 +160,9 @@ fn main() -> Result<(), String> {
         "schedules" => (1249, 24, &plans),
         "rules" => (4200, 12, &methods),
         _ => {
-            return Err("Use line [workers] or pilot, schedules or rules [workers] [seeds].".into());
+            return Err(
+                "Use line [workers] or pilot, schedules or rules [workers] [seeds].".into(),
+            );
         }
     };
     let n = args.get(2).map_or(Ok(limit), |s| s.parse()).unwrap_or(0);
