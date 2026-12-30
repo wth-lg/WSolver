@@ -26,7 +26,7 @@ use wsolver::{
 type Solution = wsolver::three::physical::Solution<Adaptive>;
 
 pub(super) struct Workspace {
-    all_in: bool,
+    all_in: Option<all_in::Pair>,
     challenge: predict::Challenge,
     shelf: Option<library::Shelf>,
     example: Option<usize>,
@@ -59,7 +59,7 @@ impl Default for Workspace {
         Self {
             challenge: Default::default(),
             shelf: None,
-            all_in: false,
+            all_in: None,
             example: Some(0),
             editor: None,
             overview: overview::Ranges::new(&draft),
@@ -87,9 +87,9 @@ impl Workspace {
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
-        if self.all_in {
-            if let Some(choice) = all_in::show(ui, body, gap) {
-                self.all_in = false;
+        if let Some(pair) = &mut self.all_in {
+            if let Some(choice) = all_in::show(ui, body, gap, pair) {
+                self.all_in = None;
                 let focus = if let Some(study) = choice.load() {
                     self.accept(study);
                     "Solve study"
@@ -206,7 +206,7 @@ impl Workspace {
                 "All-in lesson",
                 Some(BLUE),
             ) {
-                self.all_in = true;
+                self.all_in = Some(Default::default());
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Open turn")));
                 ui.ctx().request_discard("Compare the flop and turn");
             }
