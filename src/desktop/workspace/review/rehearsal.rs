@@ -97,6 +97,7 @@ impl Rehearsal {
                 heading(ui, p + vec2(0., 17.), "Practice decision", 23., TEXT);
                 label(ui, p + vec2(222., 18.), "Fresh solve   ·   Native   ·   No rake", 15., MINT);
                 let back = if matches!(screen, Screen::Solving) { "Cancel" } else { "Back to Review" };
+                readout(ui, rect(p.x, p.y, 602., 38.), "practice title", || "Practice decision. Fresh solve. Native. No rake.".into());
                 if button(ui, rect(r.right() - 152., p.y, 152., 34.), back, None) && !repeating(ui) {
                     return true;
                 }
@@ -108,10 +109,12 @@ impl Rehearsal {
                         label(ui, p + vec2(0., 222.), budget, 15., MUTED);
                         let note = "Cancel discards this result. The current solve finishes in the background.";
                         label(ui, p + vec2(0., 266.), note, 15., MUTED);
+                        readout(ui, rect(p.x, p.y + 160., 660., 134.), "practice progress", || format!("Solving from the start of the street. {budget}. {note}"));
                     }
                     Screen::Failed(reason) => {
                         heading(ui, p + vec2(0., 160.), "Practice unavailable", 21., GOLD);
-                        paragraph(ui, rect(p.x, p.y + 192., 640., 220.), reason, TEXT);
+                        paragraph(ui, rect(p.x, p.y + 192., 640., 220.), reason.as_str(), TEXT);
+                        readout(ui, rect(p.x, p.y + 145., 640., 267.), "practice error", || format!("Practice unavailable. {reason}"));
                     }
                 }
                 false
@@ -144,20 +147,17 @@ impl Question {
                 retry::shortcut(ui),
                 "We use your street-start ranges. Only earlier bets and raises can add sizes to this menu.",
             );
-            label(
+            let rule = "Bet half the pot or raise by half the pot after calling, up to the stack. Up to two raises on this street.";
+            let info =
+                "Rehearse a hand you may have seen. Your Review grade and Session stay unchanged.";
+            readout(
                 ui,
-                footer + vec2(0., 22.),
-                "Bet half the pot or raise by half the pot after calling, up to the stack. Up to two raises on this street.",
-                15.,
-                TEXT,
+                rect(footer.x, footer.y, r.width(), 62.),
+                "practice model",
+                || format!("{rule} {info}"),
             );
-            label(
-                ui,
-                footer + vec2(0., 49.),
-                "Rehearse a hand you may have seen. Your Review grade and Session stay unchanged.",
-                14.,
-                MUTED,
-            );
+            label(ui, footer + vec2(0., 22.), rule, 15., TEXT);
+            label(ui, footer + vec2(0., 49.), info, 14., MUTED);
             return;
         };
         let (top, best) = actions
@@ -190,6 +190,18 @@ impl Question {
             15.,
             MINT,
         );
+        readout(
+            ui,
+            area.with_max_y(area.top() + 75.),
+            "practice price",
+            || {
+                format!(
+                    "You chose {}. EV loss against the best choice here. {}.",
+                    name(choice),
+                    loss(choice)
+                )
+            },
+        );
         let mut original = None;
         if self.revealed {
             let step = recorded(self.index);
@@ -199,6 +211,12 @@ impl Question {
                     .position(|a| a.kind == step.kind && a.to_bb == step.to_bb as f32);
             }
             if let Some(i) = original {
+                readout(
+                    ui,
+                    rect(footer.x, footer.y, r.width(), 62.),
+                    "recorded price",
+                    || format!("Recorded. {}. EV loss in this model. {}.", name(i), loss(i)),
+                );
                 heading(
                     ui,
                     footer + vec2(0., 31.),
@@ -221,6 +239,13 @@ impl Question {
                         step.amount_bb * d.big_blind_cents as f64
                     )
                 };
+                let info = "Outside this menu. There’s no comparable loss here. Grade decision uses recorded sizes.";
+                readout(
+                    ui,
+                    rect(footer.x, footer.y, r.width(), 62.),
+                    "recorded price",
+                    || format!("Recorded. {recorded}. {info}"),
+                );
                 heading(
                     ui,
                     footer + vec2(0., 21.),
@@ -228,22 +253,17 @@ impl Question {
                     16.,
                     TEXT,
                 );
-                label(
-                    ui,
-                    footer + vec2(0., 48.),
-                    "Outside this menu. There’s no comparable loss here. Grade decision uses recorded sizes.",
-                    14.,
-                    GOLD,
-                );
+                label(ui, footer + vec2(0., 48.), info, 14., GOLD);
             }
         } else {
-            label(
+            let message = "Different sizes and raise limits can change EVs from a prior grade.";
+            readout(
                 ui,
-                footer + vec2(0., 31.),
-                "Different sizes and raise limits can change EVs from a prior grade.",
-                15.,
-                MUTED,
+                rect(footer.x, footer.y, 554., 62.),
+                "practice note",
+                || message.into(),
             );
+            label(ui, footer + vec2(0., 31.), message, 15., MUTED);
             if button(
                 ui,
                 rect(r.right() - 216., p.y + 492., 216., 42.),
