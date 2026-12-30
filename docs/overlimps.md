@@ -5,6 +5,7 @@ Open **Tools → Table → Limp pots → Train six seats**. You can also press
 
 If the training run rarely saw your hand, try [extra training](retraining.md).
 Compare responses and test both plans before changing your play.
+For two different raises at the same decision, try [Raise sizes](raise-sizes.md).
 
 ## Follow the chips
 
@@ -23,7 +24,7 @@ You already posted 1 bb in the big blind.
   to see the six-player pot of 15 bb. **First to act** starts over with
   just the 1.5 bb in blinds.
 
-This game allows one raise to 2.5 bb. There is no second raise, rake,
+The default allows one raise to 2.5 bb. There is no second raise, rake,
 ante or betting after preflop. When at least two players remain, the
 solver deals the board and awards the pot at showdown. These limits can
 change a hand's value substantially. If you want to bet on the flop,

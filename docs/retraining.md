@@ -5,6 +5,9 @@ the big blind can check for free. The example hand is **KQo**, a king
 and a queen of different suits. The strategy checks 89.9% of the time.
 Only 35 training deals supported this choice. How much can you infer?
 
+Choose **Compare samples** in the hand explanation to separate changes
+from [fresh deals and new strategies](raise-sizes.md#why-did-the-answer-change).
+
 ## Read one hand
 
 1. Choose **Train here**. Keep KQo selected. The original game stays

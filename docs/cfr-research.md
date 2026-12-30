@@ -561,7 +561,8 @@ underlying counts and the difference between frequency and value.
 
 ## Six players and five limps
 
-[Limp pots](overlimps.md) studies a **cash checkdown**. Its 1,360 public
+The default [Limp pots](overlimps.md) lesson is a **cash checkdown**.
+Its 1,360 public
 nodes include 664 decisions. A player can call, then face a raise later
 in the round. A lookup by seat or pot alone loses that distinction.
 [GTO Wizard's custom preflop update](https://blog.gtowizard.com/mega-release-20-upgrades-for-holdem-and-plo4/)
@@ -704,6 +705,67 @@ opponents' gains relative to promised values. The
 their certificate. WSolver measures changes against specific fitted
 alternatives. The [one-call example](retraining.md#when-extra-training-exposes-a-problem)
 shows why the app preserves the original play.
+
+## How many updates for two raise sizes?
+
+Allowing a second amount expands the [six-seat example](raise-sizes.md)
+from 1,360 to 2,626 public nodes and from 664 to 1,266 decisions.
+Changing the sizes can change the information a bet conveys. Testing
+one size against another within a strategy answers a different question
+from dropping one and training the players again. See
+[Hawkin, Holte and Szafron on sizing](https://poker.cs.ualberta.ca/publications/AAAI12-betsizing.pdf)
+and a [Rust action tree](https://github.com/b-inary/postflop-solver/blob/main/src/action_tree.rs)
+for another implementation of discrete choices. WSolver prices supplied
+amounts. It does not optimize a continuous bet size.
+
+Two pilots covered 120 and 160 runs. The [confirmation study](raise-sizes.csv)
+used four new seeds, two menus and six update rules. For each of these
+48 groups, compare four schedules the Mac can run within the work limit.
+The strategy stays fixed during each batch of deals. All schedules end
+at proposal 335,872 and use the same later cards to fit one alternative
+per seat (262,144 deals) and score it separately (65,536 deals). Shorter
+runs use the last part of the training stream. These schedules differ
+in both training volume and update count.
+
+| Updates | Deals per update | Total deals | Median largest gain | Cases with any missing training rows |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 20,992 | 335,872 | 0.08397 | 0 |
+| 20 | 16,384 | 327,680 | 0.08103 | 0 |
+| 40 | 7,168 | 286,720 | 0.08222 | 0 |
+| 120 | 1,280 | 153,600 | 0.12281 | 16 |
+
+Smaller gains mean the fitted alternatives found less room to improve.
+The 16-update schedule had the smaller largest gain in 48 of 48 pairs
+against 120 updates, 35 against 40 and 27 against 20. Twenty updates had
+a slightly smaller overall median. We chose 16 for coverage. The minimum
+support for any class after five calls was 43 deals at 16 updates and
+32 at 20. For the first caller facing the larger raise, the minima
+were 42 and 29. Even the selected schedule needs low-support warnings.
+
+| Rule at 16 updates | Median largest gain | Median mean positive gain |
+| --- | ---: | ---: |
+| Linear CFR | 0.05512 | 0.03526 |
+| Classic CFR | 0.07597 | 0.06343 |
+| CFR+ | 0.09840 | 0.06393 |
+| Linear CFR+ | 0.13666 | 0.08776 |
+| DCFR | 0.07920 | 0.04663 |
+| DCFR+ | 0.09303 | 0.06127 |
+
+Linear CFR had the lowest largest and mean positive gains in all eight
+matched games at this budget. Keep it as the default for this lesson.
+The one-size game still uses 120 updates of 4,096 deals. Six-player
+gains can miss stronger alternatives. They give no equilibrium bound.
+Changing the menu, training schedule or later betting can change which
+method performs best.
+
+The [Rust example](../examples/raise_sizes.rs) writes signed changes in
+bb per deal from first seat to big blind. For **largest** and **mean**,
+replace each negative change with zero before summarizing all six seats.
+**missing** and **under100** count decision and hand-class pairs with
+zero or fewer than 100 supporting deals respectively. **bb** and
+**first_caller** prefixes refer to the two decisions above. **fit_missing**
+counts rows without a fitted action. Both the support counts and
+strategies can vary with floating-point arithmetic across builds.
 
 ## Training, search and reading an opponent
 
