@@ -2666,8 +2666,8 @@ street in Study, replacing Study or quitting releases the trainer.
 ### Save live progress
 
 **Before updating**, keep the exact build that made your save. To
-resume 0.64 progress on this Mac, keep that **WSolver.app** in its
-own Finder folder, unpack 0.65 elsewhere and use the original app to
+resume 0.65 progress on this Mac, keep that **WSolver.app** in its
+own Finder folder, unpack 0.66 elsewhere and use the original app to
 resume. Both builds share one slot. Finish the old run before replacing
 the save.
 
@@ -2901,6 +2901,14 @@ deal result. Choose **Deal again** for a fresh draw or **Esc** to return
 to the comparison. These hands stay out of Practice history.
 
 ## Follow three players
+
+Press **Command-K**, type `sizing lesson` and press **Return** to
+[choose one bet](three-sizes.md). Checking stays available. Change
+the raise rule or choose **Force 3 bb** after guessing. For your own
+hand, choose **Explore hand → Compare sizes**. **Affected hands**
+shows which combinations give up value if later play stays fixed.
+**Re-solve** lets everyone adapt. Inspect a choice, then choose
+**Review setup** to keep it on this exact decision.
 
 Press **Command-K**, type `river lesson` and press **Return** to
 [guess a hidden suit](river-lesson.md). Solve after making a prediction.

@@ -12,12 +12,18 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.65.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.64 or earlier,
+This guide covers **0.66.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.65 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
+
+**Which bet would you keep?** Press **Command-K**, type `sizing lesson`
+and press **Return**. Decide between 3 bb, 8 bb and a shove. Choose
+**Check my pick**, then allow **All-in raises** and try again. Choose
+**Force 3 bb** to see which hands bluff and how often aces call.
+[Read the hand and compare all nine methods](docs/three-sizes.md).
 
 **Does a bet give away the river?** Press **Command-K**, type
 `river lesson` and press **Return**. The players see the last card
@@ -408,7 +414,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.65.0, build 69).
+The script builds and verifies `target/WSolver.app` (0.66.0, build 70).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
