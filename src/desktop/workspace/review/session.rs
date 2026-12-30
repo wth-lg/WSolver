@@ -134,11 +134,13 @@ impl Queue {
         if self.busy() {
             return Err("Wait for grading to finish before saving the queue.");
         }
-        Draft::capture(records, &self.requests, self.seconds)
+        Draft::capture(records, &self.requests, self.seconds, self.speed.jobs)
     }
 
-    pub fn resume(&mut self, session: Session) {
+    pub fn resume(&mut self, saved: history::batch::draft::Restored) {
         self.reset();
+        let session = saved.session;
+        self.speed.jobs = saved.jobs;
         self.requests = session.requests;
         self.restored = true;
         self.seconds = session.max_seconds;
