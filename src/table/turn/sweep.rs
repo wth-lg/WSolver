@@ -32,12 +32,30 @@ impl Evaluation {
 pub(super) struct Work {
     pub reach: [Vec<f64>; 2],
     pub values: Vec<f64>,
-    best: Vec<f64>,
+    pub best: Vec<f64>,
     batch: Vec<[f64; 8]>,
 }
 
 impl Work {
-    fn new(n: usize, h: [usize; 2], river: bool) -> Self {
+    pub fn card(&mut self, p: &Plan, i: usize, s: usize, policy: &[f64], best: bool) {
+        let start = p.turn + i * p.river;
+        let on_card = &policy[start..start + p.river];
+        p.forward(policy, on_card, self);
+        self.values.fill(0.);
+        p.prices(
+            &p.cards.rivers[i],
+            s,
+            &self.reach[1 - s],
+            &mut self.values,
+            &mut self.batch,
+        );
+        if best {
+            self.best.copy_from_slice(&self.values);
+        }
+        p.backward(s, true, on_card, self, best);
+    }
+
+    pub fn new(n: usize, h: [usize; 2], river: bool) -> Self {
         let m = h[0].max(h[1]);
         Self {
             reach: h.map(|k| vec![0.; n * k]),
@@ -218,21 +236,7 @@ impl Engine {
                 if stop.load(Ordering::Relaxed) {
                     return false;
                 }
-                let start = p.turn + i * p.river;
-                let on_card = &policy[start..start + p.river];
-                p.forward(policy, on_card, w);
-                w.values.fill(0.);
-                p.prices(
-                    &p.cards.rivers[i],
-                    s,
-                    &w.reach[1 - s],
-                    &mut w.values,
-                    &mut w.batch,
-                );
-                if best {
-                    w.best.copy_from_slice(&w.values);
-                }
-                p.backward(s, true, on_card, w, best);
+                w.card(p, i, s, policy, best);
                 true
             })
         });

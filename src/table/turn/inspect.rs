@@ -1,0 +1,192 @@
+use super::{AtomicBool, Card, Engine, Ordering, Plan, Solution, ThreadPool, sweep::Work};
+use crate::table::Action;
+use rayon::prelude::*;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub action: Action,
+    pub frequency: f64,
+    /// Net ticks since the turn, forced choice then average play.
+    pub played: f64,
+    /// Same choice, then the best response at all later decisions.
+    pub improved: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pair {
+    pub combo: u16,
+    /// Conditional chance of the public card (if any) and all opposing
+    /// actions given the private hand. Excludes the actor's own choices.
+    pub support: f64,
+    /// Unconditional mass reaching the decision with this hand.
+    /// Zero means only hypothetical prices are available here.
+    pub reach: f64,
+    pub offers: Vec<Offer>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Decision {
+    pub node: usize,
+    pub card: Option<Card>,
+    /// Seat at the original six-handed table.
+    pub seat: usize,
+    pub reach: f64,
+    /// Excludes blocked pairs and those with no opposing support.
+    pub hands: Vec<Pair>,
+}
+
+impl Decision {
+    pub fn hand(&self, id: u16) -> Option<&Pair> {
+        self.hands
+            .binary_search_by_key(&id, |h| h.combo)
+            .ok()
+            .map(|i| &self.hands[i])
+    }
+    /// Frequencies of the acting range at this node. A line the players
+    /// never take has no conditional range.
+    pub fn mix(&self) -> Option<Vec<(Action, f64)>> {
+        if self.reach <= 0. {
+            return None;
+        }
+        Some(
+            self.hands
+                .first()?
+                .offers
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let mass = self
+                        .hands
+                        .iter()
+                        .map(|h| h.reach * h.offers[i].frequency)
+                        .sum::<f64>();
+                    (p.action, mass / self.reach)
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Plan {
+    fn support(
+        &self,
+        side: usize,
+        river: Option<usize>,
+        opp: &[f64],
+        pool: &ThreadPool,
+    ) -> Vec<f64> {
+        let q = &self.cards.chance;
+        let x = &q.hands[side];
+        let y = &q.hands[1 - side];
+        let mut support = vec![0.; x.len()];
+        if let Some(i) = river {
+            let r = &self.cards.rivers[i];
+            let other = &r.order[1 - side];
+            if other.is_empty() {
+                return support;
+            }
+            let weights: Vec<_> = other
+                .iter()
+                .map(|h| y[h.index].weight * opp[h.index])
+                .collect();
+            for (h, w) in r.order[side]
+                .iter()
+                .zip(r.weights[side].chunks_exact(other.len()))
+            {
+                let p = w.iter().zip(&weights).map(|(a, b)| a * b).sum::<f64>();
+                support[h.index] = x[h.index].weight * p / x[h.index].probability;
+            }
+        } else {
+            pool.install(|| {
+                support.par_iter_mut().zip(x).for_each(|(dst, h)| {
+                    let mut mass = 0.;
+                    for (k, &v) in y.iter().zip(opp) {
+                        if let Some(cards) = h.together(k) {
+                            mass += k.weight
+                                * v
+                                * q.folded.free(&cards).expect("different off-board cards");
+                        }
+                    }
+                    *dst = (h.weight * mass / q.total) / h.probability;
+                })
+            });
+        }
+        support
+    }
+}
+
+impl Solution {
+    /// Inspect a public decision against the solution's average behavior.
+    /// Turn choices integrate every future card. A specific river requires
+    /// only one board's traversal. No sampled private deal is shown.
+    pub fn inspect(
+        &self,
+        node: usize,
+        card: Option<Card>,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Decision>, &'static str> {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let p = &self.plan;
+        let base = p.actions(node, card)?.start;
+        let row = p.rows[node].as_ref().unwrap();
+        let s = row.side;
+        let widths = p.cards.chance.hands().map(<[_]>::len);
+        let river = card.and_then(|c| p.cards.cards().position(|r| r == c));
+        let w = if let Some(i) = river {
+            let mut work = Work::new(p.tree.node_count(), widths, true);
+            work.card(p, i, s, &self.policy, true);
+            work
+        } else {
+            let mut e = Engine::new(p.clone(), p.sweep_bytes())?;
+            if !e.pass(s, &self.policy, pool, stop, true) {
+                return Ok(None);
+            }
+            e.turn
+        };
+        let [n, m] = [widths[s], widths[1 - s]];
+        let opp = &w.reach[1 - s][node * m..(node + 1) * m];
+        let support = p.support(s, river, opp, pool);
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let choices: Vec<_> = p.tree.node(node).unwrap().choices().collect();
+        let mut reach = 0.;
+        let mut hands = Vec::with_capacity(n);
+        for (i, (&support, h)) in support.iter().zip(&p.cards.chance.hands[s]).enumerate() {
+            if support <= 0. {
+                continue;
+            }
+            let weight = h.probability * support * w.reach[s][node * n + i];
+            reach += weight;
+            let offers = choices
+                .iter()
+                .enumerate()
+                .map(|(a, (action, child))| {
+                    let j = child.index() * n + i;
+                    Offer {
+                        action: *action,
+                        frequency: self.policy[base + a * n + i],
+                        played: w.values[j] / support,
+                        improved: w.best[j] / support,
+                    }
+                })
+                .collect();
+            hands.push(Pair {
+                combo: h.combo,
+                support,
+                reach: weight,
+                offers,
+            });
+        }
+        Ok(Some(Decision {
+            node,
+            card,
+            seat: p.cards.chance.seats[s],
+            reach,
+            hands,
+        }))
+    }
+}
