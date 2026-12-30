@@ -19,9 +19,10 @@ impl CompactSession {
         Ok((self.tree.spot(), self.session.navigation_checkpoint()?))
     }
 
-    /// Stream an open, unlocked Stock session at round one or a multiple of
+    /// Stream an open, unlocked Compact session at round one or a multiple of
     /// ten. The stream omits the prior scheduled report needed if extending
     /// another cap runs out of time.
+    /// The stream keeps the method, original HS horizon and any forecast.
     /// Keep the original spot and requested mode from [Self::checkpoint_info]
     /// with the stream. Use trusted private storage and discard failed writes.
     /// See [Session::write_checkpoint] for format and cancellation limits.

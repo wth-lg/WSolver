@@ -1,7 +1,10 @@
-//! A checked prefix and opaque recipe precede the unchanged WSST stream.
+//! A checked prefix and opaque recipe precede the method-specific training stream.
 //! The last word binds both to the stream header and its trailing checksum.
 use super::{CheckpointScope, CompactSession, Info, MAX_RECIPE_BYTES, Mode, SessionStop, Stop};
-use crate::postflop::Session;
+use crate::postflop::{
+    Session,
+    update::{Method, Schedule},
+};
 use siphasher::sip::SipHasher13;
 use std::{
     fs::File,
@@ -12,6 +15,8 @@ use std::{
     time::Duration,
 };
 
+// Keep the original family marker so older apps recognize an occupied
+// slot and reject newer methods by the inner stream version.
 const MAGIC: u64 = u64::from_le_bytes(*b"WSLSTOCK");
 fn format(scope: CheckpointScope) -> [u64; 2] {
     match scope {
@@ -165,9 +170,14 @@ pub(super) fn read(scope: CheckpointScope, file: &File, bytes: u64) -> Result<In
         _,
         _,
     ] = core;
-    if version != Session::STOCK_VERSION {
+    let method = Session::checkpoint_method(version).ok_or(VERSION)?;
+    if scope == CheckpointScope::Build && method != Method::Standard(Schedule::Stock) {
         return Err(VERSION);
     }
+    let bytes_per_cell = match method {
+        Method::Standard(_) => 8,
+        Method::Predictive(_) => 12,
+    };
     let active_seconds = Duration::from_nanos(nanos).as_secs_f64();
     let target = f32::from_bits(u32::try_from(target).map_err(|_| INVALID)?);
     let gap_pct = f64::from_bits(gap);
@@ -175,7 +185,7 @@ pub(super) fn read(scope: CheckpointScope, file: &File, bytes: u64) -> Result<In
     let storage = mode(storage)?;
     if live_bytes > mb << 20
         || payload > live_bytes
-        || !payload.is_multiple_of(8)
+        || !payload.is_multiple_of(bytes_per_cell)
         || payload != bytes - fixed
         || !(1..=100_000).contains(&cap)
         || !(1..=cap).contains(&round)
@@ -199,6 +209,7 @@ pub(super) fn read(scope: CheckpointScope, file: &File, bytes: u64) -> Result<In
     };
     Ok(Info {
         recipe,
+        method,
         requested,
         storage,
         active_seconds,
