@@ -12,11 +12,11 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.80.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.81.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. Versions 0.75 through 0.80 share eight newer slots.
-For studies using any method besides Stock, open 0.76 through 0.80.
+can resume it. Versions 0.75 through 0.81 share eight newer slots.
+For studies using any method besides Stock, open 0.76 through 0.81.
 
 ## Mac quick start
 
@@ -26,6 +26,11 @@ Press **1** to fold or **2** to call. Press **N** for the next question
 or **S** for results. Only your first choice counts. [Play all five
 hands](docs/call-drill.md), try your own pair or see why a good call can
 lose money. Close or poorly supported decisions get no grade.
+
+**Pick up where you stopped.** Press **D** on the question, type a
+name and press Return. Open **Saved drills** from Home to continue,
+replay the same five hands or draw another set. [Compare your two
+attempts](docs/saved-drills.md#compare-first-answers) after answering.
 
 To choose the seat, open **Follow actions** on a solved flop, turn
 or river and press **P** to practice the current decision. Choose
@@ -534,7 +539,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.80.0, build 84).
+The script builds and verifies `target/WSolver.app` (0.81.0, build 85).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
