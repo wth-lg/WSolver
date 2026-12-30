@@ -1,11 +1,13 @@
 //! Compare subsets of the active player's bets or raises at one decision.
 //! This holds the ranges reaching it and all later play fixed. Each hand
 //! picks its own best remaining action. Values are in solver ticks.
+mod batch;
 mod menu;
 mod summary;
 mod trials;
 use super::{Analysis, Card};
 use crate::table::Action;
+pub use batch::{Activity, Batch};
 pub use menu::Menu;
 pub use summary::{Difference, Outcome, Ranking};
 pub use trials::{Comparison, Progress, Trial};

@@ -94,79 +94,114 @@ impl Menu {
         check(cancel)?;
         let subsets = self.candidates(count)?;
         let total = 1 + subsets.len();
-        let mut measure = |index, sizes: Vec<u32>| {
-            check(cancel)?;
-            let start = Instant::now();
-            let notify = |measurement| Progress {
-                index,
-                total,
-                measurement,
-            };
-            progress(notify(None));
-            let mut game = study.clone();
-            if let Some(rule) = self.restriction(&sizes)? {
-                game.locks.push(rule);
-            }
-            let plan = game.prepare_auto(cancel)?;
-            // Only the reference needs the free-decision check. Additional
-            // rows carry exactly the same tree plus the validated new lock.
-            let node = self.resolve(&plan.layout, index == 0)?;
-            let estimate = plan.selection.estimate.peak_bytes();
-            let solved = plan
-                .layout
-                .solve_auto(plan.options, cancel, |m| progress(notify(Some(m))))?;
-            check(cancel)?;
-            let profile = &solved.profile;
-            let cost = profile.analysis_cost(solved.workers, game.memory_mib)?;
-            let a = profile.analyze_with_workers(
-                node,
-                self.board(),
-                solved.workers,
-                game.memory_mib,
-                cancel,
-            )?;
-            let d = &a.decision;
-            let conditional = d.rates.as_ref().map(|_| {
-                d.hands
-                    .iter()
-                    .zip(&a.prices)
-                    .filter_map(|(h, p)| Some(h.share? * p.as_ref()?.policy))
-                    .sum()
-            });
-            let local = if index == 0 && d.rates.is_some() {
-                Some(a.sizes()?)
-            } else {
-                None
-            };
-            let row = Trial {
-                sizes,
-                kept: solved.kept,
-                last: solved.last,
-                stop: solved.stop,
-                workers: solved.workers,
-                evaluator: profile.game().evaluator(),
-                peak_bytes: estimate.max(cost.bytes),
-                elapsed: start.elapsed(),
-                reach: d.reach,
-                rates: a.decision.rates,
-                conditional,
-            };
-            check(cancel)?;
-            Ok::<_, String>((row, local, a.actions, a.decision.board_chance))
+        let mut measure = |index, sizes| {
+            self.measure(study, sizes, cancel, |measurement| {
+                progress(Progress {
+                    index,
+                    total,
+                    measurement,
+                })
+            })
         };
-        let (reference, local, actions, board_chance) = measure(0, self.sizes().to_vec())?;
+        let first = measure(0, self.sizes().to_vec())?;
         let mut rows = Vec::with_capacity(subsets.len());
         for (i, sizes) in subsets.into_iter().enumerate() {
-            let (row, _, _, _) = measure(i + 1, sizes)?;
-            rows.push(row);
+            rows.push(measure(i + 1, sizes)?.row);
         }
-        Ok(Comparison {
-            seat: self.seat(),
-            actions,
-            board_chance,
+        Ok(first.finish(self.seat(), rows))
+    }
+
+    pub(super) fn restricted(&self, study: &Study, sizes: &[u32]) -> Result<Study, String> {
+        let mut game = study.clone();
+        if let Some(rule) = self.restriction(sizes)? {
+            game.locks.push(rule);
+        }
+        Ok(game)
+    }
+
+    pub(super) fn measure(
+        &self,
+        study: &Study,
+        sizes: Vec<u32>,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(Option<Measurement>) + Send,
+    ) -> Result<Measured, String> {
+        check(cancel)?;
+        let start = Instant::now();
+        progress(None);
+        let game = self.restricted(study, &sizes)?;
+        let reference = sizes.len() == self.sizes().len();
+        let plan = game.prepare_auto(cancel)?;
+        // Only the reference needs the free-decision check. Additional
+        // rows carry exactly the same tree plus the validated new lock.
+        let node = self.resolve(&plan.layout, reference)?;
+        let estimate = plan.selection.estimate.peak_bytes();
+        let solved = plan
+            .layout
+            .solve_auto(plan.options, cancel, |m| progress(Some(m)))?;
+        check(cancel)?;
+        let profile = &solved.profile;
+        let cost = profile.analysis_cost(solved.workers, game.memory_mib)?;
+        let a = profile.analyze_with_workers(
+            node,
+            self.board(),
+            solved.workers,
+            game.memory_mib,
+            cancel,
+        )?;
+        let d = &a.decision;
+        let conditional = d.rates.as_ref().map(|_| {
+            d.hands
+                .iter()
+                .zip(&a.prices)
+                .filter_map(|(h, p)| Some(h.share? * p.as_ref()?.policy))
+                .sum()
+        });
+        let local = if reference && d.rates.is_some() {
+            Some(a.sizes()?)
+        } else {
+            None
+        };
+        let row = Trial {
+            sizes,
+            kept: solved.kept,
+            last: solved.last,
+            stop: solved.stop,
+            workers: solved.workers,
+            evaluator: profile.game().evaluator(),
+            peak_bytes: estimate.max(cost.bytes),
+            elapsed: start.elapsed(),
+            reach: d.reach,
+            rates: a.decision.rates,
+            conditional,
+        };
+        check(cancel)?;
+
+        Ok(Measured {
+            row,
             local,
-            reference,
-            rows,
+            actions: a.actions,
+            board_chance: a.decision.board_chance,
         })
+    }
+}
+
+pub(super) struct Measured {
+    pub row: Trial,
+    local: Option<Review>,
+    actions: Box<[Action]>,
+    board_chance: f64,
+}
+
+impl Measured {
+    pub(super) fn finish(self, seat: usize, rows: Vec<Trial>) -> Comparison {
+        Comparison {
+            seat,
+            actions: self.actions,
+            board_chance: self.board_chance,
+            local: self.local,
+            reference: self.row,
+            rows,
+        }
     }
 }
