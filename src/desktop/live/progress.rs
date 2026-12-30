@@ -1,5 +1,6 @@
 //! The card owns one reviewed generation. Only a confirmed switch releases Study.
 mod card;
+mod record;
 
 use super::{
     worker::{Boundary, Read, Trainer},
@@ -26,18 +27,19 @@ pub(super) const ELIGIBILITY: &str =
     "Save progress works with live Stock at round 1 or a multiple of 10, before time runs out.";
 
 fn directory() -> Result<PathBuf, String> {
-    Ok(store::directory()?.join("Live Stock"))
+    Ok(store::directory()?.join("Live Studies").join("1"))
 }
 
 struct Review {
     entry: Entry,
-    original: Result<(Setup, Tree), String>,
+    original: Result<(String, Setup, Tree), String>,
 }
 
-fn original(entry: &Entry) -> Result<(Setup, Tree), String> {
+fn original(entry: &Entry) -> Result<(String, Setup, Tree), String> {
     let info = entry.info()?;
-    let setup: Setup = serde_json::from_slice(&info.recipe)
-        .map_err(|_| "This save has an unreadable Study setup.")?;
+    let (name, recipe) = record::decode(&info.recipe)?;
+    let setup: Setup =
+        serde_json::from_slice(recipe).map_err(|_| "This save has an unreadable Study setup.")?;
     let tree = setup.study_tree()?;
     tree.decision(&setup.line)
         .map_err(|_| "The saved line does not belong to this Study setup.")?;
@@ -51,7 +53,7 @@ fn original(entry: &Entry) -> Result<(Setup, Tree), String> {
     {
         return Err("The saved progress does not match its original Stock settings.".into());
     }
-    Ok((setup, tree))
+    Ok((name, setup, tree))
 }
 
 pub(super) struct Reload {
@@ -81,7 +83,7 @@ pub(super) fn restore(
     };
     let trainer = Trainer {
         live,
-        recipe: saved.entry.info()?.recipe.clone(),
+        recipe: record::decode(&saved.entry.info()?.recipe)?.1.to_vec(),
     };
     let boundary = trainer.report(step, &setup.line)?;
     Ok((trainer, progress, boundary))
@@ -89,6 +91,7 @@ pub(super) fn restore(
 
 pub(in crate::desktop) struct Panel {
     saving: bool,
+    name: String,
     state: StateOfFile,
 }
 
@@ -105,7 +108,7 @@ enum Choice {
     Back,
     Remove,
     Load,
-    Save,
+    Save(String),
 }
 
 use StateOfFile::*;
@@ -118,7 +121,7 @@ impl Panel {
             ))
         } else {
             match thread::Builder::new().spawn(|| {
-                Ok(local::preview(&directory()?)?.map(|entry| Review {
+                Ok(local::preview_study(&directory()?)?.map(|entry| Review {
                     original: original(&entry),
                     entry,
                 }))
@@ -127,12 +130,17 @@ impl Panel {
                 Err(e) => Notice(Err(format!("Could not check for saved progress. {e}"))),
             }
         };
-        Self { saving, state }
+        Self {
+            saving,
+            state,
+            name: String::new(),
+        }
     }
 
     pub(super) fn failed(error: String) -> Self {
         Self {
             saving: false,
+            name: String::new(),
             state: Notice(Err(format!(
                 "Couldn’t reopen progress.\n{error}\n\nYour previous setup is still editable. Choose Back to return to Solve settings."
             ))),
@@ -207,13 +215,13 @@ impl Desk {
                     Err(e) => Notice(Err(format!("Could not delete saved progress. {e}"))),
                 }
             }
-            (Choice::Save, Ready(review)) => {
+            (Choice::Save(name), Ready(review)) => {
                 let job = self.live.as_mut().and_then(|live| {
                     live.worker.request(move |trainer, cancel| {
-                        local::save(
+                        local::save_study(
                             &directory()?,
                             review.as_ref().map(|r| &r.entry),
-                            &trainer.recipe,
+                            &record::encode(name, &trainer.recipe)?,
                             &trainer.live,
                             cancel,
                         )
@@ -239,7 +247,7 @@ impl Desk {
     }
 
     fn reopen_progress(&mut self, review: Review) -> Result<(), String> {
-        let (original, tree) = review.original?;
+        let (_, original, tree) = review.original?;
         let info = review.entry.info()?;
         let mut draft = original.clone();
         draft.limits.max_iterations = info.cap;

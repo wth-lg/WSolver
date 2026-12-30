@@ -283,7 +283,7 @@ impl Analysis {
             }
             #[cfg(target_os = "macos")]
             let (left, hint) = if self.can_save {
-                (366., "Resume after quitting with the same app build.")
+                (366., "Save a study to resume after quitting.")
             } else {
                 (204., progress::ELIGIBILITY)
             };
@@ -322,7 +322,7 @@ impl Analysis {
         let hint = "Editing, dealing, replacing the study or quitting releases live training.";
         #[cfg(target_os = "macos")]
         let hint = if paused && self.can_save {
-            "Save progress to continue after quitting. This Mac and app build only."
+            "Save progress to resume on this Mac after quitting."
         } else if paused {
             progress::ELIGIBILITY
         } else {
