@@ -2,6 +2,7 @@
 //! betting, including anyone who later folds. At a called terminal we run out
 //! the board with no further betting. Use [sample] for seeded chance batches.
 
+pub mod bunching;
 pub mod marked;
 mod rank;
 pub mod sample;
