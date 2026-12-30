@@ -6,6 +6,7 @@ mod panel;
 mod patterns;
 pub(super) mod retry;
 mod selection;
+mod speed;
 mod start;
 
 use super::*;
@@ -58,6 +59,7 @@ struct Progress {
 struct Job {
     progress: Arc<Progress>,
     total: usize,
+    jobs: usize,
     reply: Receiver<(Session, Result<Report, String>)>,
     retired: bool,
 }
@@ -89,6 +91,7 @@ pub(super) struct Queue {
     pub inspected: Option<usize>,
     requests: Vec<Request>,
     seconds: Option<f64>,
+    speed: speed::Speed,
     job: Option<Job>,
     report: Option<Report>,
     view: breakdown::View,
@@ -104,6 +107,7 @@ impl Queue {
     pub fn accepts_drop(&self) -> bool {
         self.open
             && !self.confirming_reset
+            && !self.speed.open
             && self.retry.is_none()
             && self.preview.is_none()
             && self.patterns.is_none()
@@ -221,17 +225,19 @@ impl Queue {
             requests: std::mem::take(&mut self.requests),
             max_seconds: self.seconds,
         };
+        let jobs = self.speed.jobs;
         let progress = Arc::new(Progress::default());
         let (tx, reply) = mpsc::channel();
         self.job = Some(Job {
             progress: progress.clone(),
             total: session.requests.len(),
+            jobs,
             reply,
             retired: false,
         });
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = session.analyze(&records, |done| {
+            let result = session.analyze_with_jobs(&records, jobs, |done| {
                 progress.done.store(done, Ordering::Relaxed);
                 ctx.request_repaint();
                 progress.cancel.load(Ordering::Relaxed)
@@ -388,7 +394,9 @@ impl Table {
             q.inspected = item;
             q.open = false;
         } else if modal.should_close() && !q.busy() {
-            if std::mem::take(&mut q.confirming_reset) {
+            if q.speed.open {
+                q.close_speed(ui);
+            } else if std::mem::take(&mut q.confirming_reset) {
                 ui.ctx().request_discard("Keep the session");
             } else if let Some(preview) = &mut q.preview {
                 let nested = match preview {

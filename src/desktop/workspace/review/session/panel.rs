@@ -54,6 +54,10 @@ impl Queue {
                 self.focus = None;
             }
         }
+        if self.speed.open {
+            self.choose_speed(ui, r);
+            return None;
+        }
         if self.patterns.is_some() {
             return self.pattern_page(ui, r, records, filter, cursor);
         }
@@ -381,11 +385,15 @@ impl Queue {
         let p = r.min;
         let y = r.bottom() - 79.;
         label(ui, pos2(p.x, y - 3.), GRADE_NOTE, 14., GOLD);
-        let note = "Shared time budget. Setup and final evaluation can run over. Only graded decisions count.";
+        let summary = self.speed.summary(self.report.as_ref());
+        let note = self.error.as_deref().unwrap_or(&summary);
+        readout(ui, rect(p.x, y - 13., 800., 40.), "grade limits", || {
+            format!("{GRADE_NOTE} {note}")
+        });
         label(
             ui,
             pos2(p.x, y + 17.),
-            self.error.as_deref().unwrap_or(note),
+            note,
             14.,
             if self.error.is_some() { GOLD } else { MUTED },
         );
@@ -398,6 +406,7 @@ impl Queue {
                 self.invalidate();
             }
         }
+        self.speed_button(ui, rect(p.x + 365., y + 34., 120., 36.));
         if button(
             ui,
             rect(r.right() - 303., y + 34., 122., 36.),
@@ -552,18 +561,30 @@ impl Job {
             4,
             MINT,
         );
-        label(
+        let note = if self.jobs > 1 {
+            format!(
+                "Up to {} at once. Cancel keeps results and lets active solves finish.",
+                self.jobs
+            )
+        } else {
+            "Cancel stops before the next decision. Completed grades stay available.".to_owned()
+        };
+        readout(
             ui,
-            p + vec2(0., 76.),
-            "Cancel stops before the next decision. Completed grades stay available.",
-            15.,
-            MUTED,
+            rect(p.x, p.y - 16., track.width(), 110.),
+            "session progress",
+            || format!("{done} of {} processed. {note}", self.total),
         );
+        label(ui, p + vec2(0., 76.), note, 15., MUTED);
         if cancelling {
             heading(
                 ui,
                 p + vec2(0., 137.),
-                "Finishing current solve…",
+                if self.jobs > 1 {
+                    "Finishing active solves…"
+                } else {
+                    "Finishing current solve…"
+                },
                 16.,
                 GOLD,
             );
