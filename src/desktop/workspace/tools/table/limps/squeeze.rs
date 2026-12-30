@@ -1,4 +1,5 @@
 //! The squeeze has its own game and retains its place while visiting other tools.
+mod editor;
 use super::{Game, Lesson, Line, Screen, Setup, Tree, seats, train};
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -27,6 +28,7 @@ impl Setup for ThreeBet {
 pub(in super::super) struct Panel {
     screen: Screen<Lesson<ThreeBet>>,
     pick: Option<usize>,
+    editor: Option<editor::Editor>,
 }
 
 impl Drop for Panel {
@@ -42,6 +44,32 @@ impl Panel {
         let left = area.with_max_x(area.left() + area.width() * 0.524);
         let right = area.with_min_x(left.right() + gap);
         let screen = &mut self.screen;
+        if let Some(edit) = &mut self.editor {
+            if edit.pending.running(
+                ui,
+                row,
+                area,
+                "Training six seats…",
+                "Rebuilding with the selected totals",
+            ) {
+                return;
+            }
+            if matches!(edit.pending, Screen::Ready(_)) {
+                *screen = std::mem::take(&mut edit.pending);
+                self.editor = None;
+                ui.ctx().request_discard("Load new size menu");
+            } else {
+                let old = match &*screen {
+                    Screen::Ready(p) => Some(p.as_ref()),
+                    _ => None,
+                };
+                if edit.show(ui, row, area, gap, old) {
+                    self.editor = None;
+                    ui.ctx().request_discard("Return to 3-bet study");
+                }
+                return;
+            }
+        }
         if screen.running(
             ui,
             row,
@@ -53,7 +81,11 @@ impl Panel {
         }
         if let Screen::Ready(study) = screen {
             if !study.review(ui, row, left, right) {
-                heading(ui, row.left_center(), "3-bet pots", 16., TEXT);
+                if button(ui, row.with_max_x(row.left() + 94.), "Raise sizes", None) {
+                    self.editor = Some(editor::Editor::new(study.totals));
+                    ui.ctx().request_discard("Edit sizes");
+                    return;
+                }
                 study.show(ui, row, left, right);
             }
             return;
@@ -63,6 +95,16 @@ impl Panel {
         let game = ThreeBet::default();
         let line = game.line(Squeeze);
         heading(ui, row.left_center(), "3-bet pots", 20., TEXT);
+        if button(
+            ui,
+            row.with_min_x(row.right() - 148.),
+            "Raise sizes",
+            Some(BLUE),
+        ) {
+            self.editor = Some(editor::Editor::new(game));
+            ui.ctx().request_discard("Set sizes");
+            return;
+        }
         seats::draw(ui, left, TABLE.replay(&line).unwrap(), &line, true);
         let error = if let Screen::Error(e) = screen {
             Some(e.as_str())
