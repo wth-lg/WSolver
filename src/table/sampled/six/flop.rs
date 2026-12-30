@@ -132,9 +132,21 @@ impl Flop {
     pub fn game(&self) -> &Game {
         &self.game
     }
+    /// All public actions up to the beginning of this street.
     pub fn line(&self) -> &[(usize, Action)] {
         &self.line
     }
+    /// The completed rounds, starting with preflop and excluding this street.
+    /// Each slice borrows from [Self::line]. Bet totals restart on each street.
+    pub fn completed_rounds(&self) -> impl ExactSizeIterator<Item = &[(usize, Action)]> {
+        let n = self.board.len() - 2;
+        let mut cuts = [0, self.line.len(), self.line.len(), self.line.len()];
+        if let Some(h) = &self.previous {
+            cuts[1..n].copy_from_slice(&h.starts[..n - 1]);
+        }
+        (0..n).map(move |i| &self.line[cuts[i]..cuts[i + 1]])
+    }
+
     /// The original three flop cards.
     pub fn board(&self) -> [Card; 3] {
         self.board[..3].try_into().unwrap()

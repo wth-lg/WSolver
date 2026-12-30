@@ -7,6 +7,7 @@ pub(super) struct History {
     pub hands: Box<[[Prior; COMBOS]]>,
     pub menus: Postflop,
     pub training: Vec<Options>,
+    pub starts: [usize; 2],
 }
 
 impl History {
@@ -109,9 +110,12 @@ impl Study {
             .as_ref()
             .map(|h| h.training.clone())
             .unwrap_or_default();
+        let mut starts = next.previous.as_ref().map_or([0; 2], |h| h.starts);
+        starts[next.board.len() - 3] = next.line.len();
         training.push(self.options());
         next.previous = Some(Arc::new(History {
             hands,
+            starts,
             training,
             menus: self.plan().menus.clone(),
         }));
