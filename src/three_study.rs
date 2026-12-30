@@ -1,4 +1,5 @@
 //! Inspect and compare exact three-way postflop studies locally.
+mod methods;
 mod runouts;
 mod sizes;
 mod street;
@@ -10,7 +11,7 @@ use wsolver::{
     postflop::update::METHODS,
     table::{Action, streets::Node},
     three::physical::{
-        Adaptive, Cards, Evaluator, Measurement, Profile, Solution, Stop,
+        Adaptive, Analysis, Cards, Evaluator, Measurement, Profile, Solution, Stop,
         study::{AutoPlan, Study},
     },
 };
@@ -148,13 +149,17 @@ fn decision(
         return Ok(json!({"node":id,"board_len":node.board_len(),"needs_board":true}));
     }
     let q = p.analyze_with_workers(id, board, workers, budget, cancel)?;
-    let d = q.decision;
+    Ok(priced(&q, node, board))
+}
+
+fn priced(q: &Analysis, node: Node<'_>, board: &[u8]) -> Value {
+    let d = &q.decision;
     let actions = node
         .choices()
         .map(|a| action(node, d.seat, a))
         .collect::<Vec<_>>();
-    let hands=d.hands.iter().zip(q.prices).map(|(h,price)|{
-        let values=price.map(|v|json!({
+    let hands=d.hands.iter().zip(&q.prices).map(|(h,price)|{
+        let values=price.as_ref().map(|v|json!({
             "after_bb":v.after.iter().map(|u|u/100.).collect::<Vec<_>>(),
             "best_follow_up_bb":v.best.iter().map(|u|u/100.).collect::<Vec<_>>(),
             "policy_bb":v.policy/100.,
@@ -165,11 +170,11 @@ fn decision(
         }
         row
     }).collect::<Vec<_>>();
-    Ok(json!({
-        "node":id, "seat":d.seat+1, "board":board.iter().copied().map(card_name).collect::<Vec<_>>(),
+    json!({
+        "node":node.index(), "seat":d.seat+1, "board":board.iter().copied().map(card_name).collect::<Vec<_>>(),
         "board_chance":d.board_chance, "reach_given_board":d.reach,
         "actions":actions, "rates":d.rates, "hands":hands,
-    }))
+    })
 }
 
 fn compare(mut study: Study, cancel: &AtomicBool) -> Result<Value, String> {
@@ -198,6 +203,9 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
             json!({"estimate":estimate(&study.prepare_auto(cancel)?)})
         }
         [flag] if flag == "--compare" => compare(study.clone(), cancel)?,
+        [flag, id, board, vs, method] if flag == "--at" && vs == "--versus" => {
+            methods::report(&study, id, board, method, cancel)?
+        }
         [flag, rest @ ..] if flag == "--sizes" => sizes::report(&study, rest, cancel)?,
         [flag, rest @ ..] if flag == "--street" => street::report(&study, rest, cancel)?,
         [flag, rest @ ..] if flag == "--runouts" => runouts::report(&study, rest, cancel)?,
@@ -216,7 +224,7 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
                 }
                 _ => {
                     return Err(
-                        "use three-study FILE [--estimate | --compare | --at NODE BOARD | --runouts NODE BOARD | --street NODE BOARD | --sizes NODE BOARD]".into(),
+                        "use three-study FILE [--estimate | --compare | --at NODE BOARD [--versus METHOD] | --runouts NODE BOARD | --street NODE BOARD | --sizes NODE BOARD]".into(),
                     );
                 }
             };
@@ -236,7 +244,9 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
             json!({"estimate":cost,"result":result,"decision":row})
         }
     };
-    report["scope"] = json!(if report.get("sizes").is_some() {
+    report["scope"] = json!(if report.get("methods").is_some() {
+        methods::SCOPE
+    } else if report.get("sizes").is_some() {
         sizes::SCOPE
     } else if study.locks.is_empty() {
         SCOPE
