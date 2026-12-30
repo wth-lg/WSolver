@@ -2,7 +2,7 @@ use super::*;
 use crate::desktop::{
     fields::named_input,
     limits::memory,
-    model::{Compact, chips, schedule_name},
+    model::{Compact, schedule_name},
 };
 use wsolver::postflop::Progress;
 
@@ -30,15 +30,29 @@ pub(super) fn at_limit(setup: &Setup, round: u32) -> bool {
     round == 100_000 || fixed(setup) && round == setup.limits.max_iterations
 }
 
+// Keep editable values round-trip safe. Very small and very large
+// targets still need a compact representation on the review card.
+pub(super) fn target_text(target: f32) -> String {
+    if target != 0. && !(0.00000001..1000.).contains(&target) {
+        format!("{target:e}")
+    } else {
+        target.to_string()
+    }
+}
+
 pub(super) fn percent(value: f64) -> String {
-    if value > 0. && !(0.0001..1000.).contains(&value) {
+    if value > 0. && !(0.00000001..1000.).contains(&value) {
         format!("{value:.3e}%")
     } else {
         format!(
             "{}%",
-            format!("{value:.6}")
-                .trim_end_matches('0')
-                .trim_end_matches('.')
+            if value < 0.0001 {
+                format!("{value:.10}")
+            } else {
+                format!("{value:.6}")
+            }
+            .trim_end_matches('0')
+            .trim_end_matches('.')
         )
     }
 }
@@ -54,9 +68,9 @@ impl Draft {
         let cap = setup.limits.max_iterations;
         Self {
             goal: if p.exploitability_pct <= f64::from(goal) {
-                chips((p.exploitability_pct / 2.) as f32)
+                target_text((p.exploitability_pct / 2.) as f32)
             } else {
-                chips(goal)
+                target_text(goal)
             },
             cap: if p.iterations == cap && !fixed(setup) {
                 let next = (cap * 2).min(100_000);
@@ -77,10 +91,14 @@ impl Draft {
     fn validate(&self, setup: &Setup, p: Progress) -> Result<(f32, u32), &'static str> {
         let original = setup.limits.max_iterations;
         if p.exploitability_pct <= 0. {
-            return Err("There is no smaller positive target. End live to release training.");
+            return Err(
+                "The measured gap is zero. You can inspect the strategy or return to Study.",
+            );
         }
         if at_limit(setup, p.iterations) {
-            return Err("This run has reached its round limit. End live to release training.");
+            return Err(
+                "You’ve reached the round limit. You can inspect the strategy or return to Study.",
+            );
         }
         let cap = self
             .cap
@@ -100,12 +118,24 @@ impl Draft {
     fn draw(&mut self, ui: &mut Ui, r: Rect, setup: &Setup, p: Progress) -> Option<Action> {
         let x = r.left();
         let y = r.top();
-        entry(
-            ui,
-            rect(x, y + 24., 188., 38.),
-            "New target (%)",
-            &mut self.goal,
-        );
+        let finished = at_limit(setup, p.iterations) || p.exploitability_pct <= 0.;
+        if finished {
+            label(ui, pos2(x, y + 9.), "Final target", 13., MUTED);
+            heading(
+                ui,
+                pos2(x, y + 43.),
+                format!("{}%", target_text(setup.goal().unwrap())),
+                17.,
+                TEXT,
+            );
+        } else {
+            entry(
+                ui,
+                rect(x, y + 24., 188., 38.),
+                "New target (%)",
+                &mut self.goal,
+            );
+        }
         if fixed(setup) {
             heading(
                 ui,
@@ -124,7 +154,7 @@ impl Draft {
                 "HS uses this limit from round one. More rounds need a new solve. Time left carries over.",
                 MUTED,
             );
-        } else {
+        } else if !finished {
             entry(
                 ui,
                 rect(x + 206., y + 24., 188., 38.),
@@ -150,7 +180,14 @@ impl Draft {
             ),
             Err(message) => (message, GOLD),
         };
-        paragraph(ui, rect(x, y + 74., r.width(), 52.), message, color);
+        let notice = rect(x, y + 74., r.width(), 52.);
+        let status = ui.interact(
+            notice,
+            ui.make_persistent_id("continue live status"),
+            Sense::hover(),
+        );
+        status.widget_info(|| WidgetInfo::labeled(Role::Label, true, message));
+        paragraph(ui, notice, message, color);
         label(
             ui,
             pos2(x, y + 128.),
@@ -217,12 +254,7 @@ impl Analysis {
         let cap = setup.limits.max_iterations;
         let now = sample.map_or(0, |p| p.iterations);
         let active = sample.map_or(0., |p| p.seconds).max(self.active);
-        let target = setup.goal().unwrap();
-        let goal = if target >= 1000. {
-            format!("{target:e}")
-        } else {
-            chips(target)
-        };
+        let goal = target_text(setup.goal().unwrap());
         let (title, accent) = match self.phase {
             #[cfg(target_os = "macos")]
             Phase::Restoring(_) => unreachable!(),
@@ -250,9 +282,21 @@ impl Analysis {
                 memory(self.bytes as f64 / 1048576.)
             ));
         }
+        let summary = ui.interact(
+            rect(x, y + 31., r.width(), 32.),
+            ui.make_persistent_id("live solver settings"),
+            Sense::hover(),
+        );
+        summary.widget_info(|| {
+            WidgetInfo::labeled(
+                Role::Label,
+                true,
+                format!("{title}. Compact {method}. {detail}"),
+            )
+        });
         label(ui, at(0., 48.), detail, 14., MUTED);
         ui.painter()
-            .rect_filled(rect(x, y + 78., r.width(), 98.), 10, WELL);
+            .rect_filled(rect(x, y + 68., r.width(), 116.), 10, WELL);
         for (i, (name, value)) in [
             ("Round", format!("{now} / {cap}")),
             (
@@ -272,22 +316,31 @@ impl Analysis {
         .enumerate()
         {
             let start = 18. + i as f32 * 190.;
-            label(ui, at(start, 101.), name, 14., MUTED);
+            label(ui, at(start, 89.), name, 14., MUTED);
             let stat = ui.interact(
-                rect(x + start, y + 85., 180., 70.),
+                rect(x + start, y + 72., 180., 60.),
                 ui.make_persistent_id(("live measurement", name)),
                 Sense::hover(),
             );
             stat.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{name} {value}")));
-            heading(ui, at(start, 134.), value, 20., TEXT);
+            heading(ui, at(start, 117.), value, 20., TEXT);
         }
-        let track = rect(x + 18., y + 160., r.width() - 36., 4.);
+        let track = rect(x + 18., y + 137., r.width() - 36., 4.);
         ui.painter().rect_filled(track, 2, LINE);
         ui.painter().rect_filled(
             track.with_max_x(track.left() + track.width() * now as f32 / cap as f32),
             2,
             accent,
         );
+        let help =
+            "Gap is the average gain from each side’s best reply, as a share of the starting pot.";
+        let note = ui.interact(
+            rect(x, y + 149., r.width(), 26.),
+            ui.make_persistent_id("live gap guide"),
+            Sense::hover(),
+        );
+        note.widget_info(|| WidgetInfo::labeled(Role::Label, true, help));
+        label(ui, at(18., 162.), help, 13., MUTED);
         let lower = r.with_min_y(y + 202.);
         if let Phase::Published(_, _, Some(Tool::Refine(draft))) = &mut self.phase {
             if button(

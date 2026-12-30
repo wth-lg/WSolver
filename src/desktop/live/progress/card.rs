@@ -173,7 +173,7 @@ impl Review {
         }
 
         let gap = view::percent(info.gap_pct);
-        let goal = chips(info.target);
+        let goal = view::target_text(info.target);
         let clock = if info.active_seconds < 0.001 {
             format!("<1 ms active   ·   {} s total", setup.limits.max_seconds)
         } else {
