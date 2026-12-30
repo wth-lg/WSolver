@@ -3,11 +3,20 @@ use super::*;
 
 type Batch = Result<Vec<(usize, Report)>, String>;
 
+enum Update {
+    Row {
+        index: usize,
+        answer: Answer,
+        next: usize,
+    },
+    Done(Batch),
+}
+
 pub(super) struct Job {
     cancel: Arc<AtomicBool>,
     goal: Goal,
     methods: String,
-    rx: Receiver<Batch>,
+    rx: Receiver<Update>,
 }
 
 impl Job {
@@ -33,6 +42,11 @@ impl Comparison {
             self.goal = goal;
             return;
         }
+        let stream = self.survey.is_some();
+        if stream {
+            self.active = pending[0].0;
+            self.slots[self.active].answers[goal as usize] = None;
+        }
         let methods = pending
             .iter()
             .map(|(_, method)| method.title)
@@ -55,18 +69,33 @@ impl Comparison {
         thread::spawn(move || {
             let answer = input.and_then(|input| {
                 let mut reports = Vec::with_capacity(pending.len());
-                for (index, method) in pending {
+                let mut pending = pending.into_iter().peekable();
+                while let Some((index, method)) = pending.next() {
                     if cancel.load(Ordering::Relaxed) {
                         return Err("Check cancelled.".into());
                     }
-                    let report = input.run(method.trial, &cancel).map_err(|error| {
+                    let answer = input.run(method.trial, &cancel).map_err(|error| {
                         format!("{} — {}", method.title, view::explanation(&error))
-                    })?;
-                    reports.push((index, report));
+                    });
+                    if stream && let Some(&(next, _)) = pending.peek() {
+                        if tx
+                            .send(Update::Row {
+                                index,
+                                answer,
+                                next,
+                            })
+                            .is_err()
+                        {
+                            return Err("Check closed.".into());
+                        }
+                        ctx.request_repaint();
+                    } else {
+                        reports.push((index, answer?));
+                    }
                 }
                 Ok(reports)
             });
-            let _ = tx.send(answer);
+            let _ = tx.send(Update::Done(answer));
             ctx.request_repaint();
         });
     }
@@ -74,11 +103,24 @@ impl Comparison {
     // Keep the solve slot until a cancelled worker has dropped its trainer.
     pub fn poll(&mut self) {
         let Some(job) = &self.job else { return };
-        let answer = match job.rx.try_recv() {
-            Ok(answer) => answer,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => {
-                Err("The comparison stopped. Try smaller ranges.".into())
+        let answer = loop {
+            match job.rx.try_recv() {
+                Ok(Update::Row {
+                    index,
+                    answer,
+                    next,
+                }) => {
+                    if !job.cancelled() {
+                        self.slots[index].answers[job.goal as usize] = Some(answer);
+                        self.active = next;
+                        self.slots[next].answers[job.goal as usize] = None;
+                    }
+                }
+                Ok(Update::Done(answer)) => break answer,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    break Err("The comparison stopped. Try smaller ranges.".into());
+                }
             }
         };
         if !job.cancelled() {

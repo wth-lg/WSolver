@@ -7,7 +7,6 @@ use view::{amount, average, percent};
 #[derive(Clone, Copy)]
 pub(super) struct Survey {
     from: usize,
-    next: Option<usize>,
     action: Option<usize>,
 }
 
@@ -15,7 +14,6 @@ impl Comparison {
     pub(super) fn open_survey(&mut self, ctx: &Context) {
         self.survey = Some(Survey {
             from: self.active,
-            next: None,
             action: None,
         });
         self.choosing = false;
@@ -26,7 +24,6 @@ impl Comparison {
     pub(super) fn exit_survey(&mut self, ctx: &Context) {
         if let Some(job) = &self.job {
             job.cancel();
-            self.survey.as_mut().unwrap().next = None;
         } else if let Some(survey) = self.survey.take() {
             self.active = survey.from;
         }
@@ -34,19 +31,8 @@ impl Comparison {
     }
 
     pub(super) fn show_survey(&mut self, ui: &mut Ui, r: Rect, grade: &Analysis) -> bool {
-        let mut survey = self.survey.unwrap();
         let priced = |s: &Slot| matches!(s.answer(self.goal), Some(Ok(_)));
         let missing = self.slots.iter().filter(|s| !priced(s)).count();
-        if !self.busy()
-            && let Some(start) = survey.next
-        {
-            let index = (start..self.slots.len()).find(|&i| !priced(&self.slots[i]));
-            survey.next = index.map(|i| i + 1);
-            self.survey = Some(survey);
-            if let Some(i) = index {
-                self.load(ui.ctx(), grade, i);
-            }
-        }
         let p = r.min;
         let at = |x, y| p + vec2(x, y);
         let action = actions::controls(
@@ -67,8 +53,8 @@ impl Comparison {
             )
             && !repeating(ui)
         {
-            self.survey.as_mut().unwrap().next = Some(0);
-            ui.ctx().request_discard("Start missing methods");
+            let indices: Vec<_> = (0..self.slots.len()).collect();
+            self.solve(ui.ctx(), grade, self.goal, &indices);
         }
         let exit = if self.busy() {
             "Stop run"
