@@ -939,6 +939,107 @@ requires care about the strategy profile being evaluated. The recent
 also requires conditions beyond this test. **Train here** freezes the
 earlier play. Use **Test both** to check how it changed the result.
 
+## Which method after the call?
+
+**Start with Linear CFR in this flop lesson.** It had the smallest
+measured incentive to change in all 12 matched comparisons below.
+The [walkthrough](after-call.md) shows a particular hand where its most
+frequent action still earned less on two new samples. You can apply one
+of the other five rules from **Compare six** and see how the same hand,
+range and replies change.
+
+### A repeatable comparison
+
+Use the same preflop strategy for each pot and the same flop, Q♠ 8♥ 3♣.
+Use one half-pot bet, rounded to the nearest half blind. Each seat
+can check or bet before the first bet and call or fold after it. Later streets
+run out with no more betting. The columns give the **mean of the largest
+measured gains**, in big blinds, over four seeds. Smaller means the
+particular changes tried here earned less.
+
+| Local update | 23 bb squeeze, 2 live | 8 bb call, 3 live | 6 bb limped, 6 live |
+|---|---:|---:|---:|
+| Linear CFR | 0.02440 | 0.01808 | 0.17557 |
+| Classic CFR | 0.09513 | 0.07829 | 0.19389 |
+| CFR+ | 0.14808 | 0.16592 | 0.29623 |
+| Linear CFR+ | 0.23918 | 0.23094 | 0.33829 |
+| DCFR | 0.12819 | 0.12336 | 0.27931 |
+| DCFR+ | 0.14883 | 0.15993 | 0.28355 |
+
+From the source directory, run the command below. It uses eight workers,
+preflop seed 42 and flop seeds 28190 through 28193. See the [72 rows](after-call.csv)
+or the [Rust example](../examples/after_call.rs). The seed in the desktop
+lesson is 42 for both phases, using separate intervals.
+
+```sh
+cargo run --locked --release --example after_call -- study 8 4
+```
+
+For each row, fit a change for each seat. Test it against the original
+opponents on fresh deals. Evaluate both strategies on each of those deals.
+The seat columns hold signed gains. Take the largest of those six numbers
+and zero, then average those maxima by game and method. A folded seat
+earns zero extra. **Compare six** shows the largest signed gain among
+active seats for its single run. It can be negative.
+
+- **What was held constant?** The same public tree, preflop weights, deal
+  proposals and number of updates within each game. Each batch has 32,768
+  attempts. The two smaller games use 80 batches and the six-player game
+  uses 32. The clocks in the CSV measure training and fitted-reply work
+  separately. Timing varies with machine load.
+- **What changed?** Only the regret and average-strategy weights, including
+  clipping where appropriate. The sampled trainer updates all seats after
+  each batch. See [the local rules](../src/table/late/train/rule.rs),
+  [discounted CFR](https://arxiv.org/abs/1809.04040) and
+  [the DCFR+ comparison](https://arxiv.org/abs/2404.13891).
+  This experiment did not measure the predictive methods in Study.
+- **How much evidence?** The fit and test have disjoint proposal intervals.
+  A missing action in the fit keeps the original policy. A seat's
+  `_kept` column counts deals where that could matter. The six-player
+  original policies used a fallback on 7 to 705 test deals per run.
+  A seat's `_se` estimates uncertainty for a fixed pair of strategies.
+  Picking a maximum favors noisy positive measurements. A fitted change
+  can also miss better moves. This statistic gives no equilibrium bound.
+  Four matched seeds on one board say little about other boards or trees.
+
+### Why keep all six ranges?
+
+A player who folded still held two cards. Each seat's prior weight for
+a specific pair is the product of that seat's probabilities of taking
+its recorded actions. The flop sampler rejects overlapping hands and
+completes the board from the remaining deck. This preserves the effect
+of earlier folds and calls. [HoldemResources](https://www.holdemresources.net/blog/card-bunching-effects/)
+illustrates how folded hands alter later ranges. The Rust
+[postflop-solver implementation](https://github.com/b-inary/postflop-solver/blob/main/src/bunching.rs)
+precomputes weights for compatible folded hands. Here WSolver instead
+samples the whole six-player deal, including players who folded.
+
+For training, each live seat draws from a mixture of its normalized
+preflop range and 25% uniform legal hands. This gives rare pairs more
+chances to appear. Multiply by the product of target weights divided by
+actual proposal weights, including rounding to 24-bit tickets. Pricing
+draws directly from the preflop weights with the same correction. Practice
+accepts a focused proposal with probability equal to that correction,
+omitting the constant factor of any forced hand. Practice deals occupy
+their own part of the stream.
+
+### What recent sampling work changes
+
+The [Poker AI overview](https://poker-ai.org/how-cfr-shapes-the-future-of-online-poker-ai/)
+introduces the CFR family. How to draw deals and how to update regret are
+separate engineering choices. [Generalized sampling](https://poker.cs.ualberta.ca/publications/AAAI12-generalmccfr.pdf)
+explains the role of sampling probabilities. [Variance reduction](https://arxiv.org/abs/1809.03057)
+uses baselines. [Correlated chance sampling](https://arxiv.org/abs/2607.27035)
+changes how repeated chance visits share randomness. The estimates above
+use separate proposals for the two test sets and pair actions on common
+deals within each set. Adopting dependence across test deals would require
+rechecking the error calculation.
+
+The earlier profile assumes a checkdown. The flop strategy cannot change
+the earlier incentives. [Safe multiplayer subgame resolving](https://arxiv.org/abs/2611.25981)
+gives conditions for bounding the effect of an update against a blueprint.
+This exercise has no such certificate.
+
 ## Training, search and reading an opponent
 
 [Sampling](https://proceedings.neurips.cc/paper_files/paper/2009/file/00411460f7c92d2124a67ea0f4cb5f85-Paper.pdf)
