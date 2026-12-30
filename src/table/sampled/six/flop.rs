@@ -4,6 +4,7 @@
 
 mod advance;
 mod assessment;
+mod bookmark;
 mod chance;
 mod checks;
 mod fit;
@@ -13,6 +14,7 @@ mod prices;
 mod reply;
 pub use advance::StreetTraining;
 pub use assessment::{Assessment, Comparison, Grade, PriceSource};
+pub use bookmark::Bookmark;
 pub use chance::{Chance, Deal};
 pub use checks::Budgets;
 pub use fit::{Decision, Estimate, Study};

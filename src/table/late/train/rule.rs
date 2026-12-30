@@ -6,7 +6,7 @@ use Rule::*;
 
 /// One regret and realization weighting scheme for the whole training run.
 /// All batch indices start at one. Clipping happens once per batch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Rule {
     /// Weight regret and realization by the batch index. Used by [super::train].
     Linear,
