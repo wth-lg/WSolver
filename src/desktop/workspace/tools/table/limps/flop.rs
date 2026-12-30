@@ -1,4 +1,5 @@
 //! Read a completed preflop round without editing its decisions.
+mod settings;
 mod solve;
 use super::super::late::{CardDraft, CardEdit};
 use super::{FULL, Line, Profile, SHORT, Screen, bb};
@@ -17,6 +18,8 @@ pub(super) struct Panel {
     cards: Option<[u8; 5]>,
     edit: Option<CardDraft>,
     guess: Option<usize>,
+    setup: settings::Setup,
+    settings: Option<settings::Draft>,
     run: Screen<solve::ResultView>,
 }
 
@@ -76,6 +79,14 @@ impl Panel {
             }
             return false;
         }
+        if let Some(draft) = &mut self.settings {
+            if draft.show(ui, row, left, side, &mut self.setup) {
+                self.settings = None;
+                self.run = Screen::First;
+                ui.ctx().request_discard("Close flop settings");
+            }
+            return false;
+        }
         if button(
             ui,
             row.with_min_x(row.right() - 144.),
@@ -123,6 +134,16 @@ impl Panel {
                 readout(ui, area, "flop unavailable", || message.into());
             }
             Ok(start) => {
+                if button(
+                    ui,
+                    rect(row.left() + 616., row.top(), 126., row.height()),
+                    "Flop settings",
+                    Some(BLUE),
+                ) {
+                    self.settings = Some(settings::Draft::new(self.setup, &start));
+                    ui.ctx().request_discard("Choose a bet and training method");
+                    return false;
+                }
                 ledger(ui, left, &start, board);
                 self.order(ui, side, &start);
             }
@@ -192,12 +213,15 @@ impl Panel {
         paragraph(ui, hint, &answer, ink);
         readout(ui, hint, "first player", || answer.clone());
         let info = b.with_min_y(b.bottom() - 116.).with_max_y(b.bottom() - 52.);
+        let wager = self.setup.bet(f);
+        let note = format!(
+            "{}   ·   Check or bet {} bb. No raises or later bets. The first player holds the cards above. All six ranges stay in the deal.",
+            super::methods::name(self.setup.rule),
+            bb(wager)
+        );
         let (note, ink) = match &self.run {
             Screen::Error(error) => (error.as_str(), CORAL),
-            _ => (
-                "Keep all six ranges. Check or bet half the pot, with no raises or later bets. The cards above belong to the first player.",
-                MUTED,
-            ),
+            _ => (note.as_str(), MUTED),
         };
         paragraph(ui, info, note, ink);
         readout(ui, info, "flop limits", || note.into());
@@ -208,7 +232,8 @@ impl Panel {
             Some(MINT),
         ) {
             let start = f.clone();
-            self.run = Screen::launch(move |cancel| solve::train(start, [h, k], cancel));
+            let setup = self.setup;
+            self.run = Screen::launch(move |cancel| solve::train(start, [h, k], setup, cancel));
             ui.ctx().request_discard("Train on this flop");
         }
     }
