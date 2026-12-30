@@ -61,7 +61,7 @@ impl Lane {
                 bits,
                 showdown,
             }
-            .value(self, 0, [1.; SEATS], None);
+            .value(self, 0, [1.; SEATS]);
         }
         true
     }
@@ -105,54 +105,79 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn value(
-        &self,
-        lane: &mut Lane,
-        i: usize,
-        reach: [f64; SEATS],
-        zero: Option<usize>,
-    ) -> [f64; SEATS] {
+    fn value(&self, lane: &mut Lane, i: usize, reach: [f64; SEATS]) -> [f64; SEATS] {
         let Some(b) = self.layout.branches.get(self.layout.by_node[i]) else {
             return self.showdown.net(i).unwrap().map(|v| v as f64);
         };
         let a = b.actor;
-        let h = self.hand[a];
-        let at = b.start + h * b.len;
+        let at = b.start + self.hand[a] * b.len;
         let mut value = [0.; SEATS];
         let mut chosen = [0.; 3];
         for (j, choice) in chosen[..b.len].iter_mut().enumerate() {
             let p = self.cells[at + j].policy;
-            // A zero action still matters for that player's own regret.
-            // After two distinct zero actions every player has a zero
-            // opponent. The second action also has no weight in this value.
-            if p == 0. && zero.is_some_and(|s| s != a) {
-                continue;
-            }
             let mut next = reach;
             next[a] *= p;
-            let child = self.value(
-                lane,
-                b.first + j,
-                next,
-                if p == 0. { Some(a) } else { zero },
-            );
+            if p == 0. {
+                // Only this actor still has positive opponent reach below.
+                *choice = self.single(lane, b.first + j, next, a);
+                continue;
+            }
+            let child = self.value(lane, b.first + j, next);
             for (v, x) in value.iter_mut().zip(child) {
                 *v += p * x;
             }
             *choice = child[a];
         }
-        if zero.is_none_or(|seat| seat == a) {
-            let others: f64 = reach[..a].iter().chain(&reach[a + 1..]).product();
-            if others > 0. {
-                let count = &mut lane.coverage[b.row + h];
-                count.counterfactual += 1;
-                count.reached += u32::from(reach[a] > 0.);
-                lane.seen[b.row + h] |= self.bits[a];
-                for (delta, x) in lane.delta[at..at + b.len].iter_mut().zip(chosen) {
-                    *delta += others * (x - value[a]);
-                }
+        self.update(lane, b, reach, value[a], chosen);
+        value
+    }
+
+    fn single(&self, lane: &mut Lane, i: usize, reach: [f64; SEATS], hero: usize) -> f64 {
+        let Some(b) = self.layout.branches.get(self.layout.by_node[i]) else {
+            return self.showdown.net(i).unwrap()[hero] as f64;
+        };
+        let a = b.actor;
+        let at = b.start + self.hand[a] * b.len;
+        let mut value = 0.;
+        let mut chosen = [0.; 3];
+        for (j, choice) in chosen[..b.len].iter_mut().enumerate() {
+            let p = self.cells[at + j].policy;
+            // A second player's zero leaves every seat with a zero
+            // opponent. The original actor still needs all their choices.
+            if a != hero && p == 0. {
+                continue;
             }
+            let mut next = reach;
+            next[a] *= p;
+            *choice = self.single(lane, b.first + j, next, hero);
+            value += p * *choice;
+        }
+        if a == hero {
+            self.update(lane, b, reach, value, chosen);
         }
         value
+    }
+
+    fn update(
+        &self,
+        lane: &mut Lane,
+        b: &Branch,
+        reach: [f64; SEATS],
+        value: f64,
+        chosen: [f64; 3],
+    ) {
+        let a = b.actor;
+        let others: f64 = reach[..a].iter().chain(&reach[a + 1..]).product();
+        if others > 0. {
+            let h = self.hand[a];
+            let at = b.start + h * b.len;
+            let count = &mut lane.coverage[b.row + h];
+            count.counterfactual += 1;
+            count.reached += u32::from(reach[a] > 0.);
+            lane.seen[b.row + h] |= self.bits[a];
+            for (delta, x) in lane.delta[at..at + b.len].iter_mut().zip(chosen) {
+                *delta += others * (x - value);
+            }
+        }
     }
 }
