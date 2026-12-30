@@ -3,6 +3,7 @@ mod deal;
 mod showdown;
 mod streets;
 mod table;
+mod timeline;
 use deal::Next;
 mod review;
 use super::Screen;
@@ -16,6 +17,7 @@ use wsolver::table::{Action, sampled::six::flop::Practice};
 pub(super) struct Game {
     hand: Practice,
     result: Option<usize>,
+    log: Option<timeline::Log>,
     round: u32,
     next: Screen<Next>,
     more: Screen<Practice>,
@@ -57,6 +59,7 @@ impl Game {
             hand,
             round,
             result: None,
+            log: None,
             next: Screen::First,
             more: Screen::First,
             error: None,
@@ -134,6 +137,24 @@ impl Game {
                 self.result = None;
                 ui.ctx().request_discard("Return to the hand");
             }
+            return Page::Play;
+        }
+        if let Some(history) = &mut self.log {
+            if history.show(ui, row, left, side) {
+                self.log = None;
+                ui.ctx().request_discard("Resume the practice hand");
+            }
+            return Page::Play;
+        }
+        if button(
+            ui,
+            rect(row.right() - 506., row.top(), 168., row.height()),
+            "Action history",
+            None,
+        ) || key(ui, Key::H)
+        {
+            self.log = Some(timeline::Log::new(study.plan().start(), &self.hand, board));
+            ui.ctx().request_discard("Replay the action");
             return Page::Play;
         }
         if let Some(pay) = self.hand.payments()
