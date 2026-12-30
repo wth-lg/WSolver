@@ -1,4 +1,5 @@
 use crate::three::physical::{Scan, Storage};
+mod forced;
 mod parallel;
 pub(super) mod prices;
 mod restricted;
@@ -122,6 +123,7 @@ impl<'a, T: Storage> Sweep<'a, T> {
     fn footprint(&self) -> Footprint<'a> {
         Footprint {
             map: &self.game.map,
+            by_hand: self.game.table.work(self.game.stats()).by_hand,
             total: self.total,
             hands: self.hands,
             workers: self.workers,
@@ -264,16 +266,20 @@ impl<'a, T: Storage> Sweep<'a, T> {
         let b = blocks[i];
         let Some(actor) = b.actor else {
             let (v, best) = out.split_at_mut(self.total);
-            let (one, rest) = v.split_at_mut(self.hands[0]);
-            let (two, three) = rest.split_at_mut(self.hands[1]);
-            self.game.table.leaf(
-                b.first,
-                board,
-                reach,
-                [one, two, three],
-                tmp.scans.first_mut(),
-                self.cancel,
-            )?;
+            if self.workers > 1 && tmp.scans.len() > 1 && forced::contested(&self.game.map, i) {
+                self.forced(b.first, board, reach, v, tmp)?;
+            } else {
+                let (one, rest) = v.split_at_mut(self.hands[0]);
+                let (two, three) = rest.split_at_mut(self.hands[1]);
+                self.game.table.leaf(
+                    b.first,
+                    board,
+                    reach,
+                    [one, two, three],
+                    tmp.scans.first_mut(),
+                    self.cancel,
+                )?;
+            }
             if !P::LEARN {
                 best.copy_from_slice(v);
             }
@@ -381,6 +387,7 @@ fn add(sum: &mut [f64], data: &[f64]) {
 
 pub(super) struct Footprint<'a> {
     map: &'a Map,
+    by_hand: bool,
     hands: [usize; 3],
     total: usize,
     pub(super) workers: usize,
@@ -396,6 +403,7 @@ impl<'a> Footprint<'a> {
         let hands = cards.hands.each_ref().map(Vec::len);
         Ok(Self {
             map,
+            by_hand: load.by_hand,
             hands,
             total: hands.iter().sum(),
             workers: parallel::effective(map, workers, load)?,
@@ -460,6 +468,9 @@ impl<'a> Footprint<'a> {
                 ..*self
             };
             return b.copies * 2 * self.total + self.workers * (serial.space(i) - 2 * self.total);
+        }
+        if self.workers > 1 && self.by_hand && forced::contested(self.map, i) {
+            return forced::BATCH * self.total;
         }
         let chance = if b.copies > 1 { 2 * self.total } else { 0 };
         let local = if b.width > 1 {

@@ -21,6 +21,9 @@ pub(super) fn effective(map: &super::Map, workers: usize, load: Load) -> Result<
     }
     Ok(if map.blocks.iter().any(|b| b.copies > 1) {
         workers
+    } else if load.by_hand && map.stats.runouts > 0 {
+        // A forced board can be the only source of parallel work.
+        workers.min((load.visits / 8_000) as usize).max(1)
     } else {
         1
     })

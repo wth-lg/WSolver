@@ -122,7 +122,7 @@ impl TrainCost {
         })
     }
 
-    // A full river can finish on a single lane even when the requested
+    // A rank scan can finish on a single lane even when the requested
     // stacks and scratch would exceed the budget. Include the saved policy
     // and the concrete game's retained bytes before choosing a pool size.
     pub(super) fn measured_quote(
@@ -137,8 +137,7 @@ impl TrainCost {
                 .measured(map.stats, o)
         };
         let mut best = quote(o.workers)?;
-        if !load.by_hand || cards.start().len() != 5 || best.workers == 1 || best.fits(o.memory_mib)
-        {
+        if !load.by_hand || best.workers == 1 || best.fits(o.memory_mib) {
             return Ok(best);
         }
         let mut high = best.workers;
