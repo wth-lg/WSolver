@@ -22,6 +22,40 @@ pub(crate) struct Patterns {
     pub errors: usize,
     pub unknown_hero: usize,
     pub missing_price: usize,
+    pub by_loss: [usize; Loss::OPTIONS.len()],
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(crate) enum Loss {
+    #[default]
+    All,
+    Graded,
+    Ungraded,
+    Tenth,
+    Half,
+    One,
+}
+
+impl Loss {
+    pub const OPTIONS: [Self; 6] = [
+        Self::All,
+        Self::Graded,
+        Self::Ungraded,
+        Self::Tenth,
+        Self::Half,
+        Self::One,
+    ];
+
+    fn includes(self, result: &Result<f64, Missing>) -> bool {
+        match self {
+            Self::All => true,
+            Self::Graded => result.is_ok(),
+            Self::Ungraded => result.is_err(),
+            Self::Tenth => matches!(result, Ok(v) if *v >= 0.1),
+            Self::Half => matches!(result, Ok(v) if *v >= 0.5),
+            Self::One => matches!(result, Ok(v) if *v >= 1.0),
+        }
+    }
 }
 
 pub(crate) const RESPONSES: [&str; 5] = ["Check", "Bet", "Fold", "Call", "Raise"];
@@ -136,6 +170,7 @@ impl Patterns {
         requests: &[Request],
         report: Option<&Report>,
         group_by: GroupBy,
+        loss: Loss,
         indices: impl Iterator<Item = usize>,
         matches_choice: impl Fn(&crate::history::Frame, usize) -> bool,
     ) -> Self {
@@ -225,6 +260,25 @@ impl Patterns {
                         out.missing_price += 1;
                         continue;
                     };
+                    let decision = review
+                        .decisions
+                        .iter()
+                        .position(|d| d.street == street && d.line.len() == action);
+                    let request = decision.and_then(|d| queued.get(&(index, d)).copied());
+                    let result = if let Some(d) = decision {
+                        grade(&review.decisions[d], request, report)
+                    } else if let Some(o) = review.omissions.iter().find(|o| o.street == street) {
+                        Err(Missing::Omitted(o.reason))
+                    } else {
+                        Err(Missing::Other("Outside Review model"))
+                    };
+                    // Count before filtering so switching the cutoff never depends on the last choice.
+                    for (count, choice) in out.by_loss.iter_mut().zip(Loss::OPTIONS) {
+                        *count += usize::from(choice.includes(&result));
+                    }
+                    if !loss.includes(&result) {
+                        continue;
+                    }
                     let key = (prior, street as u8, pattern);
                     let i = *groups.entry(key).or_insert_with(|| {
                         out.groups.push(Group {
@@ -241,18 +295,6 @@ impl Patterns {
                         });
                         out.groups.len() - 1
                     });
-                    let decision = review
-                        .decisions
-                        .iter()
-                        .position(|d| d.street == street && d.line.len() == action);
-                    let request = decision.and_then(|d| queued.get(&(index, d)).copied());
-                    let result = if let Some(d) = decision {
-                        grade(&review.decisions[d], request, report)
-                    } else if let Some(o) = review.omissions.iter().find(|o| o.street == street) {
-                        Err(Missing::Omitted(o.reason))
-                    } else {
-                        Err(Missing::Other("Outside Review model"))
-                    };
                     let group = &mut out.groups[i];
                     group.responses[response] += 1;
                     if let Ok(loss) = &result {

@@ -1,8 +1,12 @@
 //! Page indices are presentation only. Each row points back to the frozen replay.
+mod loss;
+
 use super::*;
 use history::{
     analysis::WagerIssue,
-    batch::patterns::{Group, GroupBy, Missing, Pattern, Patterns, RESPONSES, Rank, position},
+    batch::patterns::{
+        Group, GroupBy, Loss, Missing, Pattern, Patterns, RESPONSES, Rank, position,
+    },
 };
 
 const PAGE: usize = 5;
@@ -14,6 +18,8 @@ pub(super) struct Page {
     description: String,
     data: Patterns,
     group_by: GroupBy,
+    loss: Loss,
+    choosing_loss: bool,
     rank: Rank,
     order: Vec<usize>,
     start: usize,
@@ -42,6 +48,7 @@ impl Queue {
             .patterns
             .as_ref()
             .map_or(Rank::Frequency, |page| page.rank);
+        let loss = self.patterns.as_ref().map_or(Loss::All, |page| page.loss);
         let report = self.report.as_ref();
         let data = match filter {
             None => Patterns::collect(
@@ -49,6 +56,7 @@ impl Queue {
                 &self.requests,
                 report,
                 group_by,
+                loss,
                 0..records.len(),
                 |_, _| true,
             ),
@@ -57,6 +65,7 @@ impl Queue {
                 &self.requests,
                 report,
                 group_by,
+                loss,
                 f.hits.iter().map(|hit| hit.index),
                 |frame, action| f.matches_choice(frame, action),
             ),
@@ -75,6 +84,8 @@ impl Queue {
             scope: ui.scope_id(),
             order: data.order(rank),
             group_by,
+            loss,
+            choosing_loss: false,
             data,
             rank,
             start: 0,
@@ -87,7 +98,10 @@ impl Queue {
         let Some(page) = &mut self.patterns else {
             return false;
         };
-        self.focus = Some(if let Some(i) = page.detail.take() {
+        self.focus = Some(if page.choosing_loss {
+            page.choosing_loss = false;
+            page.scope.with(loss::caption(page.loss))
+        } else if let Some(i) = page.detail.take() {
             page.scope.with(("pattern", i))
         } else {
             let opener = page.scope.with("Decision patterns");
@@ -114,6 +128,21 @@ impl Queue {
             self.show_patterns(ui, records, filtered.then_some(filter), page.group_by);
             self.focus = Some(ui.make_persistent_id("Current filter"));
             ui.ctx().request_discard("Refresh decision patterns");
+            return None;
+        }
+        if page.choosing_loss {
+            if let Some(next) = loss::choose(ui, r, page) {
+                if next == page.loss {
+                    self.back_from_patterns();
+                } else {
+                    let page = self.patterns.as_mut()?;
+                    page.loss = next;
+                    let mode = page.group_by;
+                    self.show_patterns(ui, records, filtered.then_some(filter), mode);
+                    self.focus = Some(ui.make_persistent_id(loss::caption(next)));
+                }
+                ui.ctx().request_discard("Filter decisions by grade");
+            }
             return None;
         }
         if page.detail.is_none() {
@@ -155,6 +184,7 @@ impl Queue {
                 }
             }
             if filtered
+                && page.loss == Loss::All
                 && self.add_matches(
                     ui,
                     rect(p.x + 518., p.y, 119., 34.),
@@ -223,7 +253,7 @@ impl Queue {
         let row = detail(
             ui,
             r,
-            group,
+            (group, page.loss),
             &mut page.member,
             records,
             filter,
@@ -399,7 +429,20 @@ impl Page {
                 self.description.trim_end_matches('.')
             )
         });
-        label(ui, p + vec2(0., 121.), "Rank by", 15., MUTED);
+        if button(
+            ui,
+            rect(p.x, p.y + 103., 137., 35.),
+            loss::caption(self.loss),
+            (self.loss != Loss::All).then_some(BLUE),
+        ) && !repeating(ui)
+        {
+            self.choosing_loss = true;
+            let chosen = Loss::OPTIONS.iter().position(|&l| l == self.loss).unwrap();
+            *focus = Some(ui.make_persistent_id(("loss filter", chosen)));
+            ui.ctx().request_discard("Show available decision counts");
+            return None;
+        }
+        label(ui, p + vec2(156., 121.), "Rank by", 14., MUTED);
         for (i, (rank, name)) in [
             (Rank::Frequency, "Most frequent"),
             (Rank::Total, "Total loss"),
@@ -411,7 +454,7 @@ impl Page {
         {
             if button(
                 ui,
-                rect(p.x + 92. + i as f32 * 179., p.y + 103., 169., 35.),
+                rect(p.x + 224. + i as f32 * 146., p.y + 103., 138., 35.),
                 name,
                 (self.rank == rank).then_some(MINT),
             ) && rank != self.rank
@@ -440,7 +483,9 @@ impl Page {
             heading(
                 ui,
                 r.center() - vec2(225., 0.),
-                if self.revision.is_some() {
+                if self.loss != Loss::All {
+                    "No choices match. Change the loss filter."
+                } else if self.revision.is_some() {
                     "No matching postflop choices for Hero"
                 } else {
                     "No known postflop decisions for Hero"
@@ -540,7 +585,7 @@ fn reason(missing: &Missing) -> &'static str {
 fn detail(
     ui: &mut Ui,
     r: Rect,
-    g: &Group,
+    (g, loss): (&Group, Loss),
     start: &mut usize,
     records: &[Record],
     filter: &filter::Filter,
@@ -560,7 +605,11 @@ fn detail(
             g.rows[0].action,
         ))
         .show(&mut inner, |ui| {
-            ui.add(Label::new(RichText::new(line(g, records, true)).size(14.).color(MUTED)).wrap());
+            let mut summary = line(g, records, true);
+            if loss != Loss::All {
+                summary = format!("{}    ·    {summary}", loss::caption(loss));
+            }
+            ui.add(Label::new(RichText::new(summary).size(14.).color(MUTED)).wrap());
         });
     let n = g.rows.len();
     let responses = RESPONSES
