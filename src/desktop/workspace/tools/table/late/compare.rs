@@ -1,4 +1,5 @@
 //! Compare a selected hand with the other run already used by Practice.
+mod edge;
 mod map;
 use super::*;
 use crate::desktop::model::class;
@@ -15,6 +16,11 @@ impl Study {
         focus: &mut bool,
     ) -> bool {
         let escape = can_focus(ui) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if escape && self.pair.take().is_some() {
+            *focus = true;
+            ui.ctx().request_discard("Return to hand prices");
+            return false;
+        }
         if escape {
             self.practice.stop();
         }
@@ -78,7 +84,7 @@ impl Study {
         heading(ui, row.left_center(), &title, 19., TEXT);
         readout(
             ui,
-            row.with_max_x(row.right() - 156.),
+            row.with_max_x(row.right() - 326.),
             "compare title",
             || title.clone(),
         );
@@ -90,7 +96,30 @@ impl Study {
         let mut selected = self.selected;
         let mut layer = self.layer;
         layer.show(ui, r, charts, &mut selected, on);
-        show(ui, details.shrink(18.), spot, charts, selected);
+        let mut pair = self.pair;
+        let label = if pair.is_some() {
+            "Show prices"
+        } else {
+            "Compare moves"
+        };
+        if button(
+            ui,
+            rect(row.right() - 317., row.top(), 162., row.height()),
+            label,
+            None,
+        ) {
+            let n = charts[0].actions.len();
+            pair = pair.is_none().then_some([n - 1, n - 2]);
+            *focus = true;
+            ui.ctx().request_discard("Inspect move difference");
+        }
+        let body = details.shrink(18.);
+        self.pair = if let Some(pair) = pair {
+            Some(edge::show(ui, body, spot, charts, selected, pair))
+        } else {
+            show(ui, body, spot, charts, selected);
+            None
+        };
         self.selected = selected;
         self.layer = layer;
         false
