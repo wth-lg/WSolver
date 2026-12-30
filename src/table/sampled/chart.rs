@@ -264,7 +264,7 @@ pub(in crate::table) struct Outcome {
 pub(super) struct Walk<'a> {
     target: Node<'a>,
     branch: Vec<usize>,
-    prefix: Vec<(usize, usize)>,
+    pub(super) prefix: Vec<(usize, usize)>,
 }
 
 impl<'a> Walk<'a> {

@@ -5,7 +5,7 @@
 mod chart;
 mod train;
 mod walk;
-pub use chart::Chart;
+pub use chart::{Chart, Sampling};
 pub use train::EXAMPLE;
 
 use super::{Coverage, Options};
