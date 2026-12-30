@@ -1,21 +1,24 @@
 use super::*;
-use wsolver::{table::Action, three::physical::Analysis};
+use wsolver::{table::Action, three::physical::Reading};
 
 pub(super) struct Report {
     pub solution: Arc<Solution>,
-    first: Analysis,
+    first: Arc<Reading>,
+    study: Study,
 }
 
 impl Report {
     fn answer(&self, [a, b]: [Card; 2]) -> Option<([f64; 2], [f64; 2])> {
-        let (i, hand) = self
-            .first
+        let Reading::Act(first) = self.first.as_ref() else {
+            return None;
+        };
+        let (i, hand) = first
             .decision
             .hands
             .iter()
             .enumerate()
             .find(|(_, h)| h.cards == [a, b] || h.cards == [b, a])?;
-        let price = self.first.prices[i].as_ref()?;
+        let price = first.prices[i].as_ref()?;
         Some((
             [hand.policy[0], hand.policy[1]],
             [price.after[0] / 100., price.after[1] / 100.],
@@ -53,11 +56,48 @@ impl Report {
 #[derive(Default)]
 pub(in super::super) struct Pair {
     pub(super) reports: [Option<Report>; 2],
+    viewing: usize,
     job: Option<Job<Report>>,
     error: Option<String>,
 }
 
 impl Pair {
+    pub(in super::super) fn explore(
+        &mut self,
+        side: usize,
+        [a, b]: [Card; 2],
+    ) -> Option<walk::Walk> {
+        let report = self.reports.get(side)?.as_ref()?;
+        let Reading::Act(first) = report.first.as_ref() else {
+            return None;
+        };
+        let index = first
+            .decision
+            .hands
+            .iter()
+            .position(|h| h.cards == [a, b] || h.cards == [b, a])?;
+        self.viewing = side;
+        Some(walk::Walk::preview(
+            &report.solution,
+            report.study.memory_mib,
+            &report.first,
+            index,
+        ))
+    }
+
+    pub(in super::super) fn focus(&self) -> &'static str {
+        if self.viewing == 0 {
+            "Explore flop"
+        } else {
+            "Explore turn"
+        }
+    }
+
+    pub(in super::super) fn selected(&self) -> Option<(&Study, &Solution)> {
+        let r = self.reports[self.viewing].as_ref()?;
+        Some((&r.study, &r.solution))
+    }
+
     fn start(&mut self, ui: &Ui) {
         self.error = None;
         let next = if self.reports[1].is_some() {
@@ -88,7 +128,8 @@ impl Pair {
             )?;
             Ok(Report {
                 solution: Arc::new(solution),
-                first,
+                first: Arc::new(Reading::Act(first)),
+                study,
             })
         }) {
             Ok(job) => self.job = Some(job),
