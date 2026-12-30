@@ -7,6 +7,8 @@ mod results;
 
 pub(super) struct Round {
     pub drill: Drill,
+    pub(super) prices: Prices,
+    pub(super) started: bool,
     retry: bool,
     message: Option<&'static str>,
 }
@@ -44,6 +46,8 @@ impl Study {
             let drill = first.drill(&second, 184)?;
             Ok(Round {
                 drill,
+                prices: second,
+                started: false,
                 retry: false,
                 message: None,
             })
@@ -129,6 +133,7 @@ impl Study {
         let Screen::Ready(r) = &mut self.practice else {
             unreachable!()
         };
+        r.started = true;
         match turn {
             Turn::Stay => return false,
             Turn::Pick(i) => {

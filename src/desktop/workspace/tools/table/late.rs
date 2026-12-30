@@ -1,6 +1,7 @@
 //! A guided entrance to the six-handed late position preset.
 mod chart;
 mod check;
+mod compare;
 mod drill;
 mod flop;
 mod setup;
@@ -101,6 +102,7 @@ enum Page {
     Setup,
     Overview,
     Check,
+    Compare,
     Drill,
     Flop,
 }
@@ -147,6 +149,16 @@ impl Lesson {
                 self.page = Page::Chart;
                 self.focus = true;
                 ui.ctx().request_discard("Leave practice");
+            }
+            return;
+        }
+        if self.page == Page::Compare
+            && let Screen::Ready(study) = &mut self.result
+        {
+            if study.compare(ui, row, area, gap, &mut self.focus) {
+                self.page = Page::Chart;
+                self.focus = true;
+                ui.ctx().request_discard("Return to the selected hand");
             }
             return;
         }
@@ -294,10 +306,20 @@ impl Lesson {
                 ui.ctx().request_discard("Check the strategy on new deals");
             } else if button(
                 ui,
-                rect(area.right() - 136., area.top() + 24., 117., 42.),
+                rect(area.right() - 144., area.top() + 51., 125., 32.),
+                "Compare runs",
+                None,
+            ) {
+                study.start_drill();
+                self.page = Page::Compare;
+                self.focus = true;
+                ui.ctx().request_discard("Compare two runs");
+            } else if button(
+                ui,
+                rect(area.right() - 144., area.top() + 12., 125., 33.),
                 match &study.practice {
                     Screen::Ready(r) if r.drill.current().is_none() => "Drill results",
-                    Screen::Ready(_) => "Resume drill",
+                    Screen::Ready(r) if r.started => "Resume drill",
                     _ => "Try 6 hands",
                 },
                 Some(MINT),
