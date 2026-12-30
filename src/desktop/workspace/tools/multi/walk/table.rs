@@ -1,7 +1,14 @@
 use super::*;
 use wsolver::three::physical::Game;
 
-pub(super) fn paint(ui: &Ui, r: Rect, g: &Game<Adaptive>, node: Node<'_>, s: &Step) {
+pub(super) fn paint(
+    ui: &Ui,
+    r: Rect,
+    g: &Game<Adaptive>,
+    node: Node<'_>,
+    s: &Step,
+    methods: bool,
+) -> bool {
     let x = r.left();
     let y = r.top();
     heading(ui, pos2(x, y + 15.), "Explore hand", 21., TEXT);
@@ -38,6 +45,18 @@ pub(super) fn paint(ui: &Ui, r: Rect, g: &Game<Adaptive>, node: Node<'_>, s: &St
         format!("{now}. Board {}", card_names(&s.board))
     });
     let line = rect(x, felt.bottom() + 10., r.width(), 38.);
+    let compare = methods
+        && button(
+            ui,
+            rect(line.right() - 137., line.top() - 3., 137., 34.),
+            "Compare methods",
+            None,
+        );
+    let line = if methods {
+        line.with_max_x(line.right() - 147.)
+    } else {
+        line
+    };
     crate::desktop::deal::fit(ui, line, &s.label, 15., BLUE);
     readout(ui, line, "previous", || s.label.clone());
     let pending = s.board.len() < node.board_len();
@@ -79,6 +98,7 @@ pub(super) fn paint(ui: &Ui, r: Rect, g: &Game<Adaptive>, node: Node<'_>, s: &St
             format!("{label_text}. {stack} left, {put}")
         });
     }
+    compare
 }
 
 pub(super) fn all_in(g: &Game<Adaptive>, node: Node<'_>) -> bool {

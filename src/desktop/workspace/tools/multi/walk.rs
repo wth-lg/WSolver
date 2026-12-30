@@ -5,6 +5,7 @@ mod filter;
 mod hands;
 mod lock;
 mod map;
+mod methods;
 mod practice;
 mod runouts;
 mod shortcut;
@@ -69,6 +70,7 @@ pub(super) enum Finish {
 }
 
 pub(super) struct Walk {
+    methods: Option<Box<methods::Page>>,
     sizes: Option<Box<sizes::Page>>,
     street: Option<street::Report>,
     report: Option<runouts::Report>,
@@ -237,6 +239,7 @@ impl Walk {
             lesson: history.len() > 1,
             street: None,
             sizes: None,
+            methods: None,
             report: None,
             edit: None,
             initial_hand,
@@ -300,6 +303,17 @@ impl Walk {
                 }
                 Err(e) => self.error = Some(e),
             }
+        }
+        if let Some(page) = &mut self.methods {
+            let step = self.history.last().unwrap();
+            let node = self.result.profile.game().tree().node(step.id).unwrap();
+            if page.show(ui, r, gap, step, node) {
+                self.methods = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Compare methods")));
+                ui.ctx()
+                    .request_discard("Back to the selected three-way decision");
+            }
+            return None;
         }
         if let (Some(page), Some(Reading::Act(a))) = (&mut self.sizes, self.read.as_deref()) {
             let step = self.history.last().unwrap();
@@ -411,7 +425,17 @@ impl Walk {
         let node = game.tree().node(current.id).unwrap();
         let l = left.shrink(16.);
         let r = right.shrink(20.);
-        table::paint(ui, l, game, node, current);
+        let can_compare = matches!(origin, Origin::Study(_))
+            && matches!(self.read.as_deref(), Some(Reading::Act(_)))
+            && self.quiz.is_none()
+            && self.hand.is_none();
+        if table::paint(ui, l, game, node, current, can_compare)
+            && let Origin::Study(source) = origin
+        {
+            self.methods = Some(Box::new(methods::Page::new(ui, source, &self.result)));
+            ui.ctx().request_discard("Choose a second method");
+            return None;
+        }
         if matches!(self.read.as_deref(), Some(Reading::Act(_)))
             && self.quiz.is_none()
             && self.hand.is_none()
