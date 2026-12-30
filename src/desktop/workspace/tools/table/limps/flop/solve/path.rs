@@ -150,7 +150,7 @@ impl Path {
                 Some(MINT),
             ) || key(ui, Key::P)
             {
-                self.drill = Some(Box::new(Drill::new(study, &self.line)));
+                self.drill = Some(Box::new(Drill::new(study, &self.line, self.pair)));
                 ui.ctx().request_discard("Play as this seat");
                 return false;
             }
