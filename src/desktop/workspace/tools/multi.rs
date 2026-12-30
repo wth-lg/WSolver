@@ -1,3 +1,4 @@
+mod accuracy;
 mod all_in;
 mod editor;
 mod impact;
@@ -28,6 +29,7 @@ use wsolver::{
 type Solution = wsolver::three::physical::Solution<Adaptive>;
 
 pub(super) struct Workspace {
+    accuracy: Option<Box<accuracy::Lesson>>,
     sizing: Option<Box<sizing::Lesson>>,
     river: Option<river::Lesson>,
     all_in: Option<all_in::Pair>,
@@ -63,6 +65,7 @@ impl Default for Workspace {
         Self {
             challenge: Default::default(),
             shelf: None,
+            accuracy: None,
             sizing: None,
             river: None,
             all_in: None,
@@ -82,7 +85,9 @@ impl Default for Workspace {
 
 impl Workspace {
     pub(super) fn lesson_notice(&self) -> Option<&'static str> {
-        if self.sizing.is_some() {
+        if self.accuracy.is_some() {
+            Some("Resume your accuracy lesson where you left it.")
+        } else if self.sizing.is_some() {
             Some("Resume your sizing lesson where you left it.")
         } else if self.river.is_some() {
             Some("Resume your river lesson where you left it.")
@@ -97,6 +102,10 @@ impl Workspace {
         } else {
             None
         }
+    }
+
+    pub(super) fn open_accuracy(&mut self) {
+        self.accuracy = Some(Box::default());
     }
 
     pub(super) fn open_sizing(&mut self) {
@@ -123,6 +132,19 @@ impl Workspace {
             }
         }
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("three-seat-study").max_rect(body));
+        if let Some(lesson) = &mut self.accuracy {
+            if lesson.show(ui, body, gap) {
+                self.accuracy = None;
+                let target = if self.example == Some(3) {
+                    "Solve study"
+                } else {
+                    "Accuracy lesson"
+                };
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(target)));
+                ui.ctx().request_discard("Return from the accuracy lesson");
+            }
+            return;
+        }
         if self.editor.is_none()
             && let Some(lesson) = &mut self.sizing
         {
@@ -298,6 +320,18 @@ impl Workspace {
                     self.error.as_deref(),
                     self.overview.lesson.as_deref(),
                 );
+            }
+            if self.example != Some(3)
+                && button(
+                    ui,
+                    rect(r.right() - 453., r.bottom() - 101., 145., 38.),
+                    "Accuracy lesson",
+                    None,
+                )
+            {
+                self.open_accuracy();
+                ui.ctx()
+                    .request_discard("Compare the play with pocket queens");
             }
             if self.example != Some(3)
                 && button(

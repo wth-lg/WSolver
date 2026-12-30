@@ -54,6 +54,13 @@ impl Tools {
             .and_then(multi::Workspace::lesson_notice)
     }
 
+    pub(super) fn open_accuracy(&mut self) {
+        self.select(Tool::ThreeStudy);
+        if self.lesson_notice().is_none() {
+            self.multi.get_or_insert_default().open_accuracy();
+        }
+    }
+
     pub(super) fn open_sizing(&mut self) {
         self.select(Tool::ThreeStudy);
         if self.lesson_notice().is_none() {
