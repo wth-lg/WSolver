@@ -24,7 +24,7 @@ pub use scanned::Scanned;
 pub use showdown::{BoardRanks, Scan, TerminalPay};
 mod street;
 pub mod study;
-pub use street::{StreetCard, StreetReport};
+pub use street::{StreetCard, StreetGroup, StreetReport};
 mod sweep;
 pub use profile::{Decision, Hand, Info, Profile};
 pub use sweep::prices::{Analysis, Prices};
