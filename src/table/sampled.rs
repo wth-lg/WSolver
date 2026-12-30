@@ -11,6 +11,7 @@ pub mod chart;
 mod condition;
 pub mod evaluate;
 mod plan;
+pub mod six;
 mod sweep;
 
 use super::{
