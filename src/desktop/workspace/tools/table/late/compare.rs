@@ -84,7 +84,7 @@ impl Study {
         heading(ui, row.left_center(), &title, 19., TEXT);
         readout(
             ui,
-            row.with_max_x(row.right() - 326.),
+            row.with_max_x(row.right() - 495.),
             "compare title",
             || title.clone(),
         );

@@ -1,12 +1,14 @@
 use super::*;
 
-pub(super) fn show(ui: &Ui, row: Rect, area: Rect, s: &Study, r: &Round, focus: bool) -> Turn {
+pub(super) fn show(ui: &Ui, row: Rect, area: Rect, s: &Study, r: &Session, focus: bool) -> Turn {
     let d = &r.drill;
     let misses = d.count() - d.score();
     let title = format!(
         "{}   ·   {} of {} matched",
         if r.retry {
             "Retry complete"
+        } else if d.decision().is_some() {
+            "Spot complete"
         } else {
             "Round complete"
         },
@@ -101,6 +103,22 @@ pub(super) fn show(ui: &Ui, row: Rect, area: Rect, s: &Study, r: &Round, focus: 
     }
     let note = if let Some(m) = r.message {
         m.to_string()
+    } else if let Some(a) = d.only_answer() {
+        let name = match a {
+            Action::Call => "calls",
+            Action::Fold => "folds",
+            Action::Check => "checks",
+            Action::RaiseTo(_) => "raises",
+        };
+        format!(
+            "Only {name} passed here ({} hands). Check the chart for how often to play each move.",
+            d.pool_size()
+        )
+    } else if d.decision().is_some() {
+        format!(
+            "{} hands passed here. These are selected examples. Your score counts matching moves.",
+            d.pool_size()
+        )
     } else {
         format!(
             "{} hands passed both runs. These exercises are chosen for variety. Your score counts matching moves.",
