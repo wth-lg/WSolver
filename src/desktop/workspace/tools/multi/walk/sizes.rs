@@ -1,4 +1,5 @@
 //! Compare keeping fewer bets at the prices of the displayed strategy.
+mod changes;
 use super::*;
 use crate::desktop::deal;
 use wsolver::three::physical::sizing::{Review, Row};
@@ -12,6 +13,7 @@ pub(super) fn available(a: &Analysis) -> bool {
 pub(super) struct Page {
     review: Review,
     selected: usize,
+    hands: Option<changes::Table>,
 }
 
 fn amounts(row: &Row) -> String {
@@ -27,6 +29,13 @@ fn amounts(row: &Row) -> String {
 }
 
 fn value(ticks: f64) -> String {
+    if ticks != 0. && ticks.abs() < 0.01 {
+        return if ticks > 0. {
+            "<0.0001".into()
+        } else {
+            "≈ 0".into()
+        };
+    }
     deal::bb(ticks / 100.)
 }
 
@@ -37,6 +46,7 @@ impl Page {
         let mut p = Self {
             review,
             selected: 0,
+            hands: None,
         };
         p.choose(keep);
         p
@@ -52,7 +62,23 @@ impl Page {
             .unwrap()
             .0;
     }
-    pub(super) fn show(&mut self, ui: &Ui, r: Rect, gap: f32, step: &Step, node: Node<'_>) -> bool {
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        gap: f32,
+        step: &Step,
+        node: Node<'_>,
+        a: &Analysis,
+    ) -> bool {
+        if let Some(t) = &mut self.hands {
+            if t.show(ui, r, step, node, &self.review.rows[self.selected]) {
+                self.hands = None;
+                ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Affected hands")));
+                ui.ctx().request_discard("Return to the selected bets");
+            }
+            return false;
+        }
         let main = r.with_max_x(r.left() + r.width() * 0.58);
         let side = r.with_min_x(main.right() + gap);
         panel(ui, main);
@@ -135,6 +161,20 @@ impl Page {
             return true;
         }
         self.detail(ui, r, node);
+        let row = &self.review.rows[self.selected];
+        if row.largest.is_some()
+            && button(
+                ui,
+                rect(r.left(), r.bottom() - 40., 148., 40.),
+                "Affected hands",
+                Some(BLUE),
+            )
+            && let Ok(hands) = a.size_changes(&row.sizes)
+        {
+            self.hands = Some(changes::Table::new(hands));
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("By hand loss")));
+            ui.ctx().request_discard("Inspect hands that lose a size");
+        }
         false
     }
 

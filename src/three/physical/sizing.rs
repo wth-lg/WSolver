@@ -10,7 +10,7 @@ pub use menu::Menu;
 pub use summary::{Difference, Outcome, Ranking};
 pub use trials::{Comparison, Progress, Trial};
 
-/// The hand with the largest individual drop, before scaling by its share.
+/// A hand that loses value, before scaling by its share.
 #[derive(Clone, Copy, Debug)]
 pub struct Change {
     pub cards: [Card; 2],
@@ -63,6 +63,25 @@ impl Analysis {
     /// At most five distinct sizes and 32 subsets are possible. This does
     /// not retrain any player or estimate a multiplayer equilibrium loss.
     pub fn sizes(&self) -> Result<Review, &'static str> {
+        self.visit_sizes(|_, _| {})
+    }
+
+    /// Hands losing value under one of the menu choices, in range order.
+    /// A tied best action that remains available has no cost and is skipped.
+    pub fn size_changes(&self, keep: &[u32]) -> Result<Vec<Change>, &'static str> {
+        let mut lost = Vec::new();
+        let summary = self.visit_sizes(|sizes, change| {
+            if sizes == keep {
+                lost.push(change)
+            }
+        })?;
+        if !summary.rows.iter().any(|r| r.sizes == keep) {
+            return Err("select available bet sizes in increasing order");
+        }
+        Ok(lost)
+    }
+
+    fn visit_sizes(&self, mut record: impl FnMut(&[u32], Change)) -> Result<Review, &'static str> {
         let d = &self.decision;
         let rates = d.rates.as_deref().ok_or("no hands take this line")?;
         let reach = d
@@ -147,14 +166,16 @@ impl Analysis {
                 if loss > 0. {
                     row.loss += share * loss;
                     row.affected += share;
+                    let change = Change {
+                        cards: hand.cards,
+                        share,
+                        from: actions[from],
+                        to: actions[to],
+                        loss,
+                    };
+                    record(&row.sizes, change);
                     if row.largest.is_none_or(|x| x.loss < loss) {
-                        row.largest = Some(Change {
-                            cards: hand.cards,
-                            share,
-                            from: actions[from],
-                            to: actions[to],
-                            loss,
-                        });
+                        row.largest = Some(change);
                     }
                 }
             }
