@@ -55,6 +55,7 @@ pub(super) struct Summary {
     pub name: String,
     pub detail: String,
     pub queued: usize,
+    pub jobs: usize,
 }
 
 type Origins = Vec<Option<[String; 3]>>;
@@ -207,6 +208,7 @@ impl Snapshot {
             name: self.name,
             detail,
             queued: self.queue_v1.as_ref().map_or(0, Draft::count),
+            jobs: self.queue_v1.as_ref().map_or(1, Draft::jobs),
         }
     }
 
@@ -261,7 +263,7 @@ impl Snapshot {
             table.select(hit);
         }
         if let Some(restored) = restored {
-            table.queue.resume(restored.session);
+            table.queue.resume(restored);
         }
         Ok(None)
     }

@@ -15,6 +15,15 @@ const TOO_LARGE: &str = "This queue is too large to save. Try fewer decisions.";
 pub struct Draft {
     questions: Vec<Question>,
     seconds: Option<f64>,
+    #[serde(default = "default_jobs", skip_serializing_if = "serial")]
+    jobs: usize,
+}
+
+fn default_jobs() -> usize {
+    1
+}
+fn serial(jobs: &usize) -> bool {
+    *jobs == 1
 }
 
 #[derive(Serialize, Deserialize)]
@@ -30,6 +39,7 @@ struct Question {
 pub struct Restored {
     pub session: Session,
     pub moved: usize,
+    pub jobs: usize,
 }
 
 // Room-scoped identity and occurrence. A repeated export must never inherit
@@ -116,12 +126,17 @@ fn check(a: &Assumptions) -> Result<(), &'static str> {
 }
 
 impl Draft {
+    pub fn jobs(&self) -> usize {
+        self.jobs
+    }
+
     pub fn count(&self) -> usize {
         self.questions.len()
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
         if !(1..=32).contains(&self.count())
+            || !(1..=4).contains(&self.jobs)
             || !matches!(self.seconds, None | Some(0.01 | 5. | 30. | 120.))
         {
             return Err(INVALID);
@@ -139,6 +154,7 @@ impl Draft {
         records: &[Record],
         requests: &[Request],
         seconds: Option<f64>,
+        jobs: usize,
     ) -> Result<Self, &'static str> {
         if !(1..=32).contains(&requests.len()) {
             return Err(INVALID);
@@ -163,7 +179,11 @@ impl Draft {
                 assumptions: request.assumptions.clone(),
             });
         }
-        let draft = Self { questions, seconds };
+        let draft = Self {
+            questions,
+            seconds,
+            jobs,
+        };
         draft.validate()?;
         Ok(draft)
     }
@@ -191,6 +211,7 @@ impl Draft {
                 max_seconds: self.seconds,
             },
             moved,
+            jobs: self.jobs,
         })
     }
 }

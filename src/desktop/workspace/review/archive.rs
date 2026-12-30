@@ -156,12 +156,14 @@ impl Copies {
         let count = table.queue.count();
         if count > 0 && !table.queue.busy() {
             ui.put(
-                area(16., 144., 292., 29.),
+                area(16., 144., 370., 29.),
                 Checkbox::new(
                     &mut self.include_queue,
-                    RichText::new(format!("Include queue ({count}), ranges and time limit"))
-                        .size(14.)
-                        .color(TEXT),
+                    RichText::new(format!(
+                        "Include queue ({count}), ranges, time limit and speed"
+                    ))
+                    .size(14.)
+                    .color(TEXT),
                 ),
             );
             right(ui, at(608., 158.), "Grades are never saved", 14., MUTED);
@@ -369,14 +371,26 @@ impl Copies {
         let notice;
         let queued = entry.preview.as_ref().map_or(0, |s| s.queued);
         let body = if matches!(choice, Choice::Open(_)) && queued > 0 {
+            let jobs = entry.preview.as_ref().map_or(1, |s| s.jobs);
+            let speed = if jobs > 1 {
+                format!(" Up to {jobs} at once.")
+            } else {
+                String::new()
+            };
             notice = format!(
-                "Replaces your list, notes, tags, queue and grades. Stops current work. Restores the queue ({queued}), ranges and time limit. Choose Grade session to start."
+                "Replaces your list, notes, tags, queue and grades. Stops current work. Restores the queue ({queued}), ranges and time limit.{speed} Choose Grade session to start."
             );
             &notice
         } else {
             detail
         };
         paragraph(ui, r.with_min_y(r.top() + 82.), body, TEXT);
+        readout(
+            ui,
+            r.with_min_y(r.top() + 82.).with_max_y(r.bottom() - 40.),
+            "copy terms",
+            || format!("{title} {body}"),
+        );
         let y = r.bottom() - 38.;
         if button(ui, rect(r.left(), y, 102., 38.), "Cancel", None) {
             ui.close();

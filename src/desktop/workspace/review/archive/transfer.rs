@@ -7,6 +7,7 @@ pub(super) struct Offer {
     count: usize,
     moved: usize,
     seconds: f64,
+    jobs: usize,
 }
 
 fn read(entry: &Entry, table: &Table) -> Result<Restored, &'static str> {
@@ -22,6 +23,7 @@ impl Offer {
             count: items.session.requests.len(),
             moved: items.moved,
             seconds: items.session.max_seconds.unwrap_or(30.),
+            jobs: items.jobs,
         }
     }
 
@@ -35,8 +37,13 @@ impl Offer {
         } else {
             "Replaces this queue and its grades. Keeps hands, filters, notes and replay."
         };
+        let speed = if self.jobs > 1 {
+            format!(" Up to {} at once.", self.jobs)
+        } else {
+            String::new()
+        };
         format!(
-            "{} matched · {} at a new position · {} s budget. {replace} Review the saved ranges before grading.",
+            "{} matched · {} at a new position · {} s budget.{speed} {replace} Review the saved ranges before grading.",
             self.count, self.moved, self.seconds
         )
     }
@@ -46,7 +53,7 @@ impl Offer {
         if self != Self::summary(&restored) {
             return Err(INVALID);
         }
-        table.queue.resume(restored.session);
+        table.queue.resume(restored);
         Ok(())
     }
 }
