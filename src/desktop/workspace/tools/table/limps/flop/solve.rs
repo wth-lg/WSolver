@@ -10,31 +10,30 @@ use wsolver::table::sampled::six::{
     flop::{Prices, Study},
 };
 
-const KQ: [u8; 2] = [44, 41];
 pub(super) struct ResultView {
     study: Arc<Study>,
     prices: [Prices; 2],
     bet: u32,
+    hand: [u8; 2],
 }
 
-pub(super) fn train(f: Flop, stop: &AtomicBool) -> Result<ResultView, String> {
+pub(super) fn train(f: Flop, hand: [u8; 2], stop: &AtomicBool) -> Result<ResultView, String> {
+    let id = combo_index(hand[0], hand[1]) as u16;
+    if !f.prior(f.first(), id).is_some_and(|r| r.likelihood > 0.) {
+        return Err("This seat never plays the line with those cards. Change the hand or undo a preflop move.".into());
+    }
     let bet = f.bet_percent(50)?;
     let plan = Arc::new(f.plan(&[bet], &[])?);
     let opts = plan.options();
     let study = plan
         .train(opts, Rule::Linear, Sampling::Balanced, stop)?
         .ok_or("Training stopped.")?;
-    let id = combo_index(KQ[0], KQ[1]) as u16;
-    if study.hand(0, id).is_none() {
-        return Err(
-            "This hand never plays the starting line. Choose another preflop action.".into(),
-        );
-    }
     let prices = study.price_twice(0, id, stop)?.ok_or("Pricing stopped.")?;
     Ok(ResultView {
         study: Arc::new(study),
         prices,
         bet,
+        hand,
     })
 }
 
@@ -63,12 +62,12 @@ impl ResultView {
         let b = r.shrink(20.);
         let at = |y| b.min + vec2(0., y);
         let f = self.study.plan().start();
-        let id = combo_index(KQ[0], KQ[1]) as u16;
+        let id = combo_index(self.hand[0], self.hand[1]) as u16;
         let row = self.study.hand(0, id).unwrap();
         let n = row.coverage.counterfactual;
         let actor = FULL[f.first()];
         let bet = format!("Bet {} bb", bb(self.bet));
-        for (i, c) in KQ.into_iter().enumerate() {
+        for (i, c) in self.hand.into_iter().enumerate() {
             card(ui, rect(b.left() + i as f32 * 46., b.top(), 41., 58.), c);
         }
         heading(
@@ -83,7 +82,7 @@ impl ResultView {
             grouped(u64::from(n))
         );
         label(ui, at(42.) + vec2(100., 0.), &count, 14., MUTED);
-        let mut spoken = format!("{actor} to act. {}. {count}.", card_names(&KQ));
+        let mut spoken = format!("{actor} to act. {}. {count}.", card_names(&self.hand));
         let p = ui.painter();
         let trained = n > 0;
         let mix = row.strategy();

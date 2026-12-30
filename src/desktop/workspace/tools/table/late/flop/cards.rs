@@ -31,6 +31,10 @@ fn parse(s: &str) -> Result<[u8; 5], &'static str> {
 pub(in super::super) struct Editor {
     pub(super) node: usize,
     pub(super) seat: usize,
+    draft: Draft,
+}
+
+pub(in super::super::super) struct Draft {
     value: String,
     slot: usize,
     focus: bool,
@@ -38,7 +42,7 @@ pub(in super::super) struct Editor {
     last: [u8; 5],
 }
 
-pub(super) enum Edit {
+pub(in super::super::super) enum Edit {
     Cancel,
     Start([u8; 5]),
 }
@@ -51,6 +55,44 @@ impl Editor {
         Self {
             node: view.node,
             seat: view.seat,
+            draft: Draft::new(original),
+        }
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, r: Rect, n: Node) -> Option<Edit> {
+        self.draft.show(ui, row, r, "Start flop", |ui, row| {
+            let width = (row.width() + 8.) / 3.;
+            for (i, name) in SEATS.iter().enumerate() {
+                let b = rect(row.left() + i as f32 * width, row.top(), width - 8., 37.);
+                let live = n.live_mask() & (1 << (i + 3)) != 0;
+                let pressed = ui
+                    .add_enabled_ui(live, |ui| {
+                        let selected = self.seat == i + 3;
+                        let resp =
+                            keyed_button(ui, b, name, selected.then_some(BLUE), ("edit seat", i));
+                        resp.widget_info(|| {
+                            WidgetInfo::selected(Role::RadioButton, live, selected, *name)
+                        });
+                        ui.ctx()
+                            .accesskit_node_builder(resp.id, |a| a.set_selected(selected));
+                        resp.clicked()
+                    })
+                    .inner;
+                if live && pressed {
+                    self.seat = i + 3;
+                }
+                if !live {
+                    ui.painter()
+                        .rect_filled(b, 7, Color32::from_black_alpha(122));
+                }
+            }
+        })
+    }
+}
+
+impl Draft {
+    pub(in super::super::super) fn new(original: [u8; 5]) -> Self {
+        Self {
             value: text(original),
             slot: 2,
             focus: true,
@@ -59,7 +101,14 @@ impl Editor {
         }
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, r: Rect, n: Node) -> Option<Edit> {
+    pub(in super::super::super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        row: Rect,
+        r: Rect,
+        submit_name: &str,
+        top: impl FnOnce(&mut Ui, Rect),
+    ) -> Option<Edit> {
         let title = "Change cards";
         heading(ui, row.left_center(), title, 20., TEXT);
         let hint = "Keep preflop moves and start again on the flop.";
@@ -82,31 +131,7 @@ impl Editor {
             self.focus = false;
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(FIELD)));
         }
-        let width = (field.width() + 8.) / 3.;
-        for (i, name) in SEATS.iter().enumerate() {
-            let b = rect(x + i as f32 * width, r.top(), width - 8., 37.);
-            let live = n.live_mask() & (1 << (i + 3)) != 0;
-            let pressed = ui
-                .add_enabled_ui(live, |ui| {
-                    let selected = self.seat == i + 3;
-                    let resp =
-                        keyed_button(ui, b, name, selected.then_some(BLUE), ("edit seat", i));
-                    resp.widget_info(|| {
-                        WidgetInfo::selected(Role::RadioButton, live, selected, *name)
-                    });
-                    ui.ctx()
-                        .accesskit_node_builder(resp.id, |a| a.set_selected(selected));
-                    resp.clicked()
-                })
-                .inner;
-            if live && pressed {
-                self.seat = i + 3;
-            }
-            if !live {
-                ui.painter()
-                    .rect_filled(b, 7, Color32::from_black_alpha(122));
-            }
-        }
+        top(ui, rect(x, r.top(), field.width(), 37.));
         heading(ui, pos2(x, r.top() + 66.), FIELD, 15., TEXT);
         fields::input(ui, field, FIELD, &mut self.value, false);
         ui.ctx()
@@ -117,7 +142,7 @@ impl Editor {
                 button(
                     ui,
                     row.with_min_x(row.right() - 139.),
-                    "Start flop",
+                    submit_name,
                     draft.is_ok().then_some(MINT),
                 )
             })
