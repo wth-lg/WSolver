@@ -17,12 +17,39 @@ fn short(p: f64) -> String {
     }
 }
 
+pub(super) enum Metric<'a> {
+    Action(usize, &'a str),
+    Values(values::Scale),
+}
+
+fn action_tile(
+    row: &wsolver::three::physical::StreetCard,
+    i: usize,
+    name: &str,
+) -> (String, Color32, String) {
+    let p = row.rates.as_ref().map(|v| v[i]);
+    let detail = p.map_or_else(
+        || "This line is never played here.".to_owned(),
+        |p| {
+            format!(
+                "{name} {}. Card chance {}. Before bets {}. Line given this card {}.",
+                frequency(p),
+                rate(row.probability),
+                frequency(row.prior_probability),
+                crate::desktop::deal::frequency(row.reach)
+            )
+        },
+    );
+
+    let bg = WELL.lerp_to_gamma(rgb(24, 102, 90), p.unwrap_or_default().sqrt() as f32);
+    (p.map_or_else(|| "—".into(), short), bg, detail)
+}
+
 pub(super) fn show(
     ui: &Ui,
     r: Rect,
     view: &StreetReport,
-    i: usize,
-    name: &str,
+    metric: Metric<'_>,
     selected: &mut Option<Card>,
 ) {
     let size = vec2((r.width() + 6.) / 13., (r.height() + 6.) / 4.);
@@ -41,8 +68,10 @@ pub(super) fn show(
                     .text(tile.center(), Align2::CENTER_CENTER, "—", bold(16.), LINE);
                 continue;
             };
-            let p = row.rates.as_ref().map(|v| v[i]);
-            let value = p.map_or_else(|| "—".into(), short);
+            let (value, bg, detail) = match &metric {
+                Metric::Values(scale) => scale.tile(row),
+                Metric::Action(i, name) => action_tile(row, *i, name),
+            };
             let active = *selected == Some(c);
             let cell = hit(ui, tile, ("strategy card", c));
             let caption = card_names(&[c]);
@@ -54,18 +83,6 @@ pub(super) fn show(
                     format!("Compare {caption}"),
                 )
             });
-            let detail = p.map_or_else(
-                || "This line is never played here.".to_owned(),
-                |p| {
-                    format!(
-                        "{name} {}. Card chance {}. Before bets {}. Line given this card {}.",
-                        frequency(p),
-                        rate(row.probability),
-                        frequency(row.prior_probability),
-                        crate::desktop::deal::frequency(row.reach)
-                    )
-                },
-            );
             ui.ctx().accesskit_node_builder(cell.id, |node| {
                 node.set_selected(active);
                 node.set_description(detail.clone());
@@ -74,7 +91,6 @@ pub(super) fn show(
                 *selected = Some(c);
                 ui.ctx().request_discard("Compare the selected card");
             }
-            let bg = WELL.lerp_to_gamma(rgb(24, 102, 90), p.unwrap_or_default().sqrt() as f32);
             ui.painter().rect_filled(tile, 8, bg);
             if active || cell.has_focus() || cell.hovered() {
                 outline(ui, tile, 8, if active { TEXT } else { BLUE });
