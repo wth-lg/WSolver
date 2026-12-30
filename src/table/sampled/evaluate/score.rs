@@ -25,9 +25,9 @@ impl Moment {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Pair {
-    baseline: f64,
-    deviation: f64,
+pub(in crate::table::sampled) struct Pair {
+    pub baseline: f64,
+    pub deviation: f64,
 }
 type Values = [Pair; MAX_SEATS];
 
@@ -48,16 +48,19 @@ impl Scoring {
         }
     }
 
-    pub fn add(
+    // Keep one paired observation per legal deal. A caller comparing
+    // two profiles can combine their results before reducing in deal order.
+    pub fn compute(
         &mut self,
         plan: &Plan,
         profile: &impl Frozen,
         response: impl Fn(usize, usize) -> Option<usize> + Sync,
         deals: &[Sample],
         cancel: &AtomicBool,
-    ) -> bool {
+    ) -> Option<&[Values]> {
         let chunk = deals.len().div_ceil(plan.lanes);
         let outcomes = &mut self.outcomes[..deals.len()];
+        let root = plan.branches.first().map_or(0, |b| b.node);
         let done = self
             .lanes
             .par_iter_mut()
@@ -91,13 +94,28 @@ impl Scoring {
                         }
                         values[b.node] = total;
                     }
-                    *result = values[0];
+                    *result = values[root];
                 }
                 true
             });
-        if !done {
+        done.then_some(outcomes)
+    }
+
+    pub fn add(
+        &mut self,
+        plan: &Plan,
+        profile: &impl Frozen,
+        response: impl Fn(usize, usize) -> Option<usize> + Sync,
+        deals: &[Sample],
+        cancel: &AtomicBool,
+    ) -> bool {
+        if self
+            .compute(plan, profile, response, deals, cancel)
+            .is_none()
+        {
             return false;
         }
+        let outcomes = &self.outcomes[..deals.len()];
         // Welford updates in proposal order, pairing both policies on the same
         // board before computing the variance of their difference.
         for outcome in outcomes {

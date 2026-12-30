@@ -59,6 +59,10 @@ impl Fit {
                     for (seat, &id) in deal.combos().iter().enumerate() {
                         hand[seat] = plan.local[seat][id as usize];
                     }
+                    if let Some(weight) = profile.root_weight(&hand[..seats]) {
+                        let root = plan.branches[0].node;
+                        lane.reach[root] = [weight; MAX_SEATS];
+                    }
                     for (i, b) in plan.branches.iter().enumerate() {
                         let h = hand[b.actor];
                         let parent = lane.reach[b.node];

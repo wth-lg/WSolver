@@ -213,6 +213,11 @@ impl Report {
 // Both storage formats use the same counterfactual fit and paired score.
 // Lookup is by public decision index and the acting player's private row.
 pub(super) trait Frozen: Sync {
+    // At a later public decision the entire prefix is fixed for everyone.
+    // None leaves the original unit reach in place.
+    fn root_weight(&self, _hands: &[usize]) -> Option<f64> {
+        None
+    }
     fn strategy(&self, decision: usize, hand: usize) -> &[f64];
     fn settlements(
         &self,
