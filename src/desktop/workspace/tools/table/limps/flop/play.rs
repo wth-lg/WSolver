@@ -1,6 +1,8 @@
 //! Play from the first seat. Reveal the selected strategy only after the hand.
-mod review;
+mod deal;
 mod table;
+use deal::Next;
+mod review;
 use super::Screen;
 use super::{FULL, SHORT, bb};
 use crate::desktop::paint::*;
@@ -11,6 +13,8 @@ use wsolver::table::{Action, sampled::six::flop::Practice};
 
 pub(super) struct Game {
     hand: Practice,
+    round: u32,
+    next: Screen<Next>,
     review: Screen<review::Report>,
     error: Option<&'static str>,
 }
@@ -18,6 +22,7 @@ pub(super) enum Page {
     Setup,
     Play,
     Solve,
+    Deal(Box<Next>),
 }
 
 fn verb(a: Action) -> String {
@@ -38,12 +43,15 @@ fn key(ui: &Ui, k: Key) -> bool {
 impl Drop for Game {
     fn drop(&mut self) {
         self.review.stop();
+        self.next.stop();
     }
 }
 impl Game {
-    pub(super) fn new(hand: Practice) -> Self {
+    pub(super) fn new(hand: Practice, round: u32) -> Self {
         Self {
             hand,
+            round,
+            next: Screen::First,
             error: None,
             review: Screen::First,
         }
@@ -70,6 +78,20 @@ impl Game {
         board: [u8; 3],
         study: &Arc<Study>,
     ) -> Page {
+        if self.next.running(
+            ui,
+            row,
+            left.union(side),
+            "Dealing again…",
+            "Keeping this flop and the same trained strategy",
+        ) {
+            return Page::Play;
+        }
+        if matches!(self.next, Screen::Ready(_))
+            && let Screen::Ready(next) = std::mem::take(&mut self.next)
+        {
+            return Page::Deal(next);
+        }
         if self.review.running(
             ui,
             row,
@@ -86,7 +108,11 @@ impl Game {
             }
             return Page::Play;
         }
-        heading(ui, row.left_center(), "Flop practice", 19., TEXT);
+        let round = format!("Flop practice   ·   Deal {}", self.round);
+        heading(ui, row.left_center(), &round, 19., TEXT);
+        readout(ui, row.with_max_x(row.left() + 363.), "flop round", || {
+            round.clone()
+        });
         if button(ui, row.with_min_x(row.right() - 140.), "Flop setup", None)
             || key(ui, Key::Escape)
         {
@@ -153,9 +179,31 @@ impl Game {
                 if fallback { GOLD } else { MUTED },
             );
             spoken.push_str(note);
-            if let Screen::Error(e) = &self.review {
-                paragraph(ui, b.with_min_y(at(297.).y), e, CORAL);
-                spoken.push_str(e);
+            let next = buttons.translate(vec2(0., -58.));
+            let hint = next.translate(vec2(0., -51.));
+            let (msg, ink) = match (&self.review, &self.next) {
+                (Screen::Error(e), _) | (_, Screen::Error(e)) => (e.as_str(), CORAL),
+                _ => (
+                    "Keep this flop. R repeats your pair. N draws from your range.",
+                    MUTED,
+                ),
+            };
+            paragraph(ui, hint, msg, ink);
+            spoken.push_str(&format!(" {msg}"));
+            let keep = button(ui, next.with_max_x(b.center().x - 4.), "Same pair", None)
+                || key(ui, Key::R);
+            if button(
+                ui,
+                next.with_min_x(b.center().x + 4.),
+                "Next hand",
+                Some(BLUE),
+            ) || key(ui, Key::N)
+                || keep
+            {
+                self.review = Screen::First;
+                self.next = deal::launch(Arc::clone(study), self.round, keep.then_some(mine));
+                ui.ctx().request_discard("Deal another hand");
+                return Page::Play;
             }
             if button(
                 ui,
@@ -171,6 +219,7 @@ impl Game {
                 "Review my moves",
                 Some(MINT),
             ) {
+                self.next = Screen::First;
                 self.review = review::open(h, Arc::clone(study));
                 ui.ctx().request_discard("Review my decisions");
             }
@@ -230,9 +279,12 @@ impl Game {
                 }
             }
         }
-        readout(ui, b.with_max_y(buttons.top() - 4.), "flop drill", || {
-            spoken.clone()
-        });
+        readout(
+            ui,
+            b.with_max_y(buttons.top() - if h.payments().is_some() { 62. } else { 4. }),
+            "flop drill",
+            || spoken.clone(),
+        );
         Page::Play
     }
 }

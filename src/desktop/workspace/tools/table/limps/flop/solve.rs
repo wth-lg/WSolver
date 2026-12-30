@@ -60,6 +60,7 @@ pub(super) fn train(
     let game = if play {
         Some(super::play::Game::new(
             study.practice(1, Some(id), stop)?.ok_or("Stopped.")?,
+            1,
         ))
     } else {
         None
@@ -106,6 +107,12 @@ impl ResultView {
                 super::play::Page::Solve => {
                     self.game = None;
                     ui.ctx().request_discard("See opening prices");
+                }
+                super::play::Page::Deal(next) => {
+                    self.hand = next.hand.cards(next.hand.hero()).unwrap();
+                    self.prices = next.prices;
+                    *game = super::play::Game::new(next.hand, next.round);
+                    ui.ctx().request_discard("Play the next deal");
                 }
                 super::play::Page::Play => {}
             }
