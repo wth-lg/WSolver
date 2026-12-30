@@ -1,4 +1,5 @@
 //! One public history. Each player has an independent example.
+mod river;
 mod table;
 use super::{Arc, Decision, FULL, ResultView, Screen, Solution, ThreadPoolBuilder, bb, hands, key};
 use crate::desktop::paint::*;
@@ -24,6 +25,7 @@ pub(super) struct Walk {
     path: Vec<Step>,
     pending: Screen<Step>,
     grid: Option<Box<hands::GridView>>,
+    picker: Option<river::Picker>,
 }
 
 impl Drop for Walk {
@@ -63,6 +65,7 @@ impl Walk {
             path: vec![root],
             pending: Screen::First,
             grid: None,
+            picker: None,
         }
     }
     fn go(&mut self, step: Step) {
@@ -147,6 +150,23 @@ impl Walk {
         }
         let here = self.path.last_mut().unwrap();
         let board = here.board(self.board);
+        if let Some(picker) = &mut self.picker {
+            if let Some(choice) = picker.show(ui, row, area, self.board) {
+                self.picker = None;
+                if let Some(card) = choice {
+                    let event = format!("River   ·   {}", card_names(&[card]));
+                    let id = here.id;
+                    self.go(Step {
+                        id,
+                        river: Some(card),
+                        event,
+                        prices: None,
+                    });
+                }
+                ui.ctx().request_discard("Review a river");
+            }
+            return false;
+        }
         if let Some(grid) = &mut self.grid {
             let (d, pair) = here.prices.as_mut().unwrap();
             if let Some(next) = grid.show(ui, row, area, &board, d) {
@@ -182,6 +202,7 @@ impl Walk {
                 .request_discard("Choose an example at this decision");
             return false;
         }
+        let choose_river = here.prices.is_none() && node.actor().is_some();
         if self.path.len() > 1
             && (button(
                 ui,
@@ -197,6 +218,19 @@ impl Walk {
         if let Some(choice) = self.table(ui, row, area) {
             self.follow(choice);
             ui.ctx().request_discard("Follow this action");
+        }
+        if choose_river {
+            let choose = rect(
+                area.left() + area.width() * 0.435 + 28.,
+                area.bottom() - 81.,
+                area.width() * 0.565 - 49.,
+                52.,
+            );
+            if button(ui, choose, "Choose river", Some(MINT)) || key(ui, Key::Enter) {
+                self.picker = Some(river::Picker::default());
+                ui.ctx().request_discard("Pick the river");
+                return false;
+            }
         }
         false
     }
