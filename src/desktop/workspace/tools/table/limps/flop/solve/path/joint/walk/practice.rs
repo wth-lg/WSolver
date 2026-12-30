@@ -1,3 +1,4 @@
+mod summary;
 use super::super::result::rate;
 use super::{Decision, FULL, Solution, Step, bb, hands, key, prices, table, verb, wager};
 use crate::desktop::paint::*;
@@ -10,6 +11,7 @@ pub(super) struct Drill {
     cursor: usize,
     answers: Vec<usize>,
     estimate: Option<bool>,
+    results: bool,
 }
 impl Drill {
     pub(super) fn new(d: &Decision, round: u32) -> Self {
@@ -19,6 +21,7 @@ impl Drill {
             cursor: 0,
             answers: Vec::new(),
             estimate: None,
+            results: false,
         }
     }
 
@@ -39,11 +42,22 @@ impl Drill {
                 d,
                 hands::cards(ids[self.cursor]),
                 board,
-                now,
+                (
+                    now,
+                    if self.results {
+                        "Back to results"
+                    } else {
+                        "Back to answer"
+                    },
+                ),
             ) {
                 self.estimate = None;
                 ui.ctx().request_discard("Review this answer");
             }
+            return false;
+        }
+        if self.results {
+            self.summary(ui, [row, area], x, d, board);
             return false;
         }
         if button(
@@ -152,6 +166,17 @@ impl Drill {
             }
             return false;
         };
+        if button(
+            ui,
+            rect(row.right() - 463., row.top(), 141., row.height()),
+            "Set results",
+            Some(BLUE),
+        ) || key(ui, Key::S)
+        {
+            self.results = true;
+            ui.ctx().request_discard("Compare the choices so far");
+            return false;
+        }
         if button(
             ui,
             rect(row.right() - 312., row.top(), 132., row.height()),
