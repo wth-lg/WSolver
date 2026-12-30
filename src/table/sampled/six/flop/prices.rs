@@ -39,7 +39,7 @@ impl Prices {
 }
 
 impl Study {
-    fn path(&self, mut node: usize) -> Vec<(&Decision, usize)> {
+    pub(super) fn path(&self, mut node: usize) -> Vec<(&Decision, usize)> {
         let mut path = Vec::new();
         for d in self.decisions().iter().rev() {
             if node == 0 {
