@@ -248,7 +248,15 @@ impl Walk {
         }
         if let Some(now) = &mut self.estimate {
             let (d, pair) = here.prices.as_ref().unwrap();
-            if prices::show(ui, [row, area], &self.solution, d, *pair, &board, now) {
+            if prices::show(
+                ui,
+                [row, area],
+                &self.solution,
+                d,
+                *pair,
+                &board,
+                (now, "Back to action"),
+            ) {
                 self.estimate = None;
                 ui.ctx().request_discard("Return to the action");
             }

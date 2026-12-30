@@ -17,14 +17,10 @@ pub(super) fn show(
     d: &Decision,
     pair: [u8; 2],
     board: &[u8],
-    now: &mut bool,
+    (now, back): (&mut bool, &str),
 ) -> bool {
-    if button(
-        ui,
-        row.with_min_x(row.right() - 160.),
-        "Back to action",
-        None,
-    ) || key(ui, Key::Escape)
+    if button(ui, row.with_min_x(row.right() - 160.), back, None)
+        || key(ui, Key::Escape)
         || key(ui, Key::E)
     {
         return true;
