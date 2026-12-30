@@ -3526,6 +3526,7 @@ dependencies = [
  "serde",
  "serde_ignored",
  "serde_json",
+ "siphasher",
 ]
 
 [[package]]

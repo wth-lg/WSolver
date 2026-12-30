@@ -3,14 +3,15 @@ mod identity;
 use super::super::{Cuts, Output, Plan};
 use super::*;
 pub(super) use identity::source;
+use siphasher::sip::SipHasher13;
 use std::{
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::Hasher,
     io::{self, Read, Write},
 };
 
-// WSST, schema 1, numeric ABI 1. Bump the ABI on changes to Stock,
+// WSST, schema 2 (explicit bytes), numeric ABI 1. Bump the ABI on changes to Stock,
 // traversal, discounting, row order, reductions or measurement semantics.
-const VERSION: u64 = u64::from_le_bytes(*b"WSST\x01\0\x01\0");
+const VERSION: u64 = u64::from_le_bytes(*b"WSST\x02\0\x01\0");
 const BLOCK: usize = 4096;
 const INVALID: &str = "invalid Compact Stock checkpoint";
 
@@ -87,8 +88,8 @@ impl Session {
             identity::audit(self),
         ];
         check_cancel(cancel)?;
-        let mut hash = DefaultHasher::new();
-        header.hash(&mut hash);
+        let mut hash = SipHasher13::new();
+        hash.write(header.map(u64::to_le_bytes).as_flattened());
         for word in header.into_iter().chain([hash.finish()]) {
             writer.write_all(&word.to_le_bytes()).map_err(io_error)?;
         }
@@ -168,8 +169,8 @@ impl Session {
             target,
             audit,
         ] = header;
-        let mut hash = DefaultHasher::new();
-        header.hash(&mut hash);
+        let mut hash = SipHasher13::new();
+        hash.write(header.map(u64::to_le_bytes).as_flattened());
         if version != VERSION || read_word(&mut reader)? != hash.finish() {
             return Err("unsupported or damaged Compact Stock checkpoint".into());
         }
