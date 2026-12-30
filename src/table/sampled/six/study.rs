@@ -33,6 +33,65 @@ impl Comparison {
 }
 
 impl Profile {
+    /// Budget for fitting and testing one alternative at each seat. The
+    /// second opening total nearly doubles the work per deal. Use half
+    /// as many deals for that menu, shared by all six update rules.
+    pub fn response_options(&self) -> super::super::evaluate::Options {
+        let two = self.decisions().iter().any(|d| {
+            d.actions
+                .iter()
+                .filter(|a| matches!(a, super::Action::RaiseTo(_)))
+                .count()
+                > 1
+        });
+        let fit = if two { 262_144 } else { 524_288 };
+        super::super::evaluate::Options {
+            fit,
+            test: fit / 4,
+            threads: self.options().threads,
+            max_memory_mb: self.options().max_memory_mb,
+        }
+    }
+
+    /// Price this decision after the proposals reserved by [Self::response_options].
+    /// A player acting again can have little support for some hands.
+    /// Mix uniform cards into that seat's proposal. A line of folds
+    /// keeps the full deck sampler, with folded cards still removed.
+    pub fn study_chart(&self, node: usize, cancel: &AtomicBool) -> Result<Option<Chart>, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let seat = self
+            .decision(node)
+            .ok_or("Choose a six-seat decision.")?
+            .actor;
+        let line = self.earlier(node);
+        let sampling = if line
+            .iter()
+            .all(|(d, i)| d.actions[*i] == super::Action::Fold)
+        {
+            Sampling::Uniform
+        } else if line.iter().any(|(d, _)| d.actor == seat) {
+            Sampling::Balanced
+        } else {
+            Sampling::Focused
+        };
+        let proposals = match line.len() {
+            0 => 65_536,
+            1 => 98_304,
+            2 => 163_840,
+            _ => 262_144,
+        };
+        let check = self.response_options();
+        let prices = Options {
+            skip: u64::from(check.fit + check.test),
+            proposals,
+            threads: check.threads,
+            max_memory_mb: check.max_memory_mb,
+        };
+        self.chart_with(node, prices, sampling, cancel)
+    }
+
     /// Repeat the selected decision with extra training for everyone
     /// from there on. Preserve prior moves. Earlier choices have larger
     /// subtrees, so use fewer attempts to stay within the work limits.

@@ -26,6 +26,16 @@ pub const EXAMPLE: Options = Options {
     max_memory_mb: 128,
 };
 
+/// Two opening totals and limps in a six-player cash checkdown. Larger
+/// batches give late and repeated decisions more coverage on this tree.
+/// A starting point for local study, without a convergence guarantee.
+pub const TWO_SIZES: Options = Options {
+    batches: 16,
+    batch_size: 20_992,
+    max_memory_mb: 192,
+    ..EXAMPLE
+};
+
 impl Opening {
     /// Batched linear CFR on full-deck deals. Same samples, fixed lane
     /// boundaries, own-reach averaging and regret updates as
