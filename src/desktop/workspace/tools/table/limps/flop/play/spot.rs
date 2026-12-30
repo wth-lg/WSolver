@@ -1,6 +1,7 @@
 //! A single decision from the public action explorer. Compare only
 //! against fresh deals after the player has answered.
 mod lesson;
+mod session;
 use super::super::super::methods::name;
 use super::{Action, Arc, FULL, Practice, SHORT, Screen, Study, bb, key, review, table, verb};
 use crate::desktop::paint::*;
@@ -9,6 +10,9 @@ use eframe::egui::*;
 use wsolver::table::sampled::six::flop::{Assessment, PriceSource};
 
 pub(in super::super) struct Drill {
+    line: Vec<(usize, Action)>,
+    round: u32,
+    set: session::Set,
     deal: Screen<Practice>,
     result: Screen<Assessment>,
     detail: bool,
@@ -23,13 +27,11 @@ impl Drop for Drill {
 
 impl Drill {
     pub(in super::super) fn new(study: &Arc<Study>, line: &[(usize, Action)]) -> Self {
-        let line = line.to_vec();
-        let fit = Arc::clone(study);
         Self {
-            deal: Screen::launch(move |stop| {
-                fit.practice_at(&line, 0, None, stop)?
-                    .ok_or("Deal stopped.".into())
-            }),
+            line: line.to_vec(),
+            round: 0,
+            set: session::Set::default(),
+            deal: draw(study, line, 0),
             detail: false,
             result: Screen::First,
         }
@@ -59,13 +61,13 @@ impl Drill {
         ) {
             return false;
         }
-        let title = "Practice here";
-        heading(ui, row.left_center(), title, 19., TEXT);
+        let title = self.set.caption();
+        heading(ui, row.left_center(), &title, 18., TEXT);
         readout(
             ui,
-            row.with_max_x(row.left() + 152.),
+            row.with_max_x(row.left() + 272.),
             "practice line",
-            || title.to_owned(),
+            || title.clone(),
         );
         if button(ui, row.with_min_x(row.right() - 143.), "Back to line", None)
             || key(ui, Key::Escape)
@@ -74,6 +76,17 @@ impl Drill {
         }
         if let Screen::Error(msg) = &self.deal {
             failure(ui, left.union(side), msg);
+            if button(
+                ui,
+                rect(row.right() - 305., row.top(), 154., row.height()),
+                "Try new deal",
+                Some(BLUE),
+            ) || key(ui, Key::N)
+            {
+                self.round = self.round.wrapping_add(1);
+                self.deal = draw(study, &self.line, self.round);
+                ui.ctx().request_discard("Draw another deal");
+            }
             return false;
         }
         let Screen::Ready(h) = &self.deal else {
@@ -82,6 +95,35 @@ impl Drill {
         table::draw(ui, left, h, board);
         match &self.result {
             Screen::Ready(m) => {
+                self.set.record(**m);
+                if button(
+                    ui,
+                    rect(row.right() - 557., row.top(), 125., row.height()),
+                    self.set.advance_label(),
+                    Some(MINT),
+                ) || key(ui, Key::N)
+                {
+                    self.set.next();
+                    self.round = self.round.wrapping_add(1);
+                    self.deal = draw(study, &self.line, self.round);
+                    self.result = Screen::First;
+                    self.detail = false;
+                    ui.ctx().request_discard("Next question");
+                    return false;
+                }
+                if button(
+                    ui,
+                    rect(row.right() - 424., row.top(), 111., row.height()),
+                    "Try again",
+                    None,
+                ) || key(ui, Key::R)
+                {
+                    self.set.retry();
+                    self.result = Screen::First;
+                    self.detail = false;
+                    ui.ctx().request_discard("Retry the same hand");
+                    return false;
+                }
                 let toggle = if self.detail {
                     "Back to lesson"
                 } else {
@@ -103,9 +145,21 @@ impl Drill {
                     lesson::show(ui, side, h, m, name(study.rule()));
                 }
             }
-            Screen::Error(msg) => failure(ui, side, msg),
+            Screen::Error(msg) => {
+                failure(ui, side, msg);
+                if button(
+                    ui,
+                    rect(row.right() - 305., row.top(), 154., row.height()),
+                    "Try again",
+                    None,
+                ) || key(ui, Key::R)
+                {
+                    self.result = Screen::First;
+                    ui.ctx().request_discard("Resume the hand");
+                }
+            }
             _ => {
-                if let Some(choice) = ask(ui, side, h, study) {
+                if let Some(choice) = ask(ui, side, h, study, self.set.tip()) {
                     let [a, b] = h.cards(h.hero()).unwrap();
                     let id = combo_index(a, b) as u16;
                     let index = h.node().index();
@@ -122,13 +176,22 @@ impl Drill {
     }
 }
 
+fn draw(study: &Arc<Study>, line: &[(usize, Action)], round: u32) -> Screen<Practice> {
+    let fit = Arc::clone(study);
+    let line = line.to_vec();
+    Screen::launch(move |stop| {
+        fit.practice_at(&line, round, None, stop)?
+            .ok_or("Deal stopped.".into())
+    })
+}
+
 fn failure(ui: &Ui, r: Rect, msg: &str) {
     panel(ui, r);
     paragraph(ui, r.shrink(23.), msg, CORAL);
     readout(ui, r, "decision error", || msg.to_owned());
 }
 
-fn ask(ui: &mut Ui, r: Rect, h: &Practice, study: &Study) -> Option<Action> {
+fn ask(ui: &mut Ui, r: Rect, h: &Practice, study: &Study, help: &str) -> Option<Action> {
     panel(ui, r);
     let b = r.shrink(20.);
     let pt = |x, y| b.min + vec2(x, y);
@@ -209,7 +272,6 @@ fn ask(ui: &mut Ui, r: Rect, h: &Practice, study: &Study) -> Option<Action> {
     };
     paragraph(ui, b.with_min_y(pt(0., 263.).y), &tip, MUTED);
     let buttons = b.with_min_y(b.bottom() - 50.);
-    let help = "Pick one move with 1 or 2 to see both estimates.";
     label(ui, buttons.left_top() - vec2(0., 24.), help, 14., MUTED);
     readout(
         ui,
