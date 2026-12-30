@@ -284,6 +284,12 @@ pub(super) const TASKS: &[Task] = &[
         "raise sizes open raise to opening compare size bet cash 6max 2.5 5 bb multiway custom totals overlimp small big blind isolation iso",
     ),
     task(
+        Calculator(Tool::ThreeBets),
+        "3-bet pots",
+        "Face a raise and a call in the big blind. Try a squeeze.",
+        "3bet 3 bet three bet reraise re-raise squeeze cold call cutoff button six seats preflop",
+    ),
+    task(
         Calculator(Tool::Defend),
         "Defend the big blind",
         "Face a button raise to 2.5 bb in a six-handed game. Measure each hand.",
