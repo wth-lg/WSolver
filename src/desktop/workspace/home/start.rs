@@ -11,12 +11,16 @@ pub(super) enum Menu {
 pub(super) enum Link {
     New,
     Saved,
+    #[cfg(target_os = "macos")]
+    Progress,
     Drills,
 }
 
 pub(super) enum Destination {
     Draft(Box<Setup>),
     Saved,
+    #[cfg(target_os = "macos")]
+    Progress,
     Practice,
     Five,
     Lesson(Topic),
@@ -27,11 +31,26 @@ const NEW: &str = "New solve";
 const SAVED: &str = "Saved solutions";
 const DRILLS: &str = "Browse drills";
 
-pub(super) fn links(ui: &Ui, r: Rect, cash: &mut Book) -> Option<Link> {
+pub(super) fn links(
+    ui: &Ui,
+    r: Rect,
+    cash: &mut Book,
+    #[cfg(target_os = "macos")] live: bool,
+) -> Option<Link> {
     panel(ui, r);
     let items = [
         (NEW, "Build a hand in Study", Link::New),
         (SAVED, "Reopen a result or practice a line", Link::Saved),
+        #[cfg(target_os = "macos")]
+        if live {
+            ("Live study", "Return to your open solve", Link::Progress)
+        } else {
+            (
+                "Saved progress",
+                "Resume from a saved round",
+                Link::Progress,
+            )
+        },
         (DRILLS, "Pick a lesson or a practice set", Link::Drills),
     ];
     let height = r.height() / (items.len() + 1) as f32;
@@ -67,8 +86,13 @@ fn link(ui: &Ui, row: Rect, name: &str, hint: &str) -> Response {
     } else {
         (11., 18., if row.width() < 400. { 14. } else { 15. })
     };
-    heading(ui, at - vec2(0., dy), name, title, TEXT);
-    label(ui, at + vec2(0., dy + 1.), hint, detail, MUTED);
+    if row.height() < 43. {
+        heading(ui, at, name, 15., TEXT);
+        b.clone().on_hover_text(hint);
+    } else {
+        heading(ui, at - vec2(0., dy), name, title, TEXT);
+        label(ui, at + vec2(0., dy + 1.), hint, detail, MUTED);
+    }
     p.arrow(
         row.right_center() - vec2(40., 0.),
         vec2(18., 0.),
@@ -93,6 +117,8 @@ impl Home {
             self.menu = Some(match link {
                 Link::New => Menu::New(Box::new(template(0))),
                 Link::Saved => return Some(Destination::Saved),
+                #[cfg(target_os = "macos")]
+                Link::Progress => return Some(Destination::Progress),
                 Link::Drills => Menu::Drills,
             });
         }
