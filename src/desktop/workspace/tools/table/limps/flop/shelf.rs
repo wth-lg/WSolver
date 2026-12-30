@@ -81,8 +81,23 @@ impl Shelf {
         let tip = row
             .with_min_x(row.left() + 164.)
             .with_max_x(row.right() - 134.);
-        label(ui, tip.left_center(), help, 15., MUTED);
-        readout(ui, tip, "search examples", || help.into());
+        if let Some(title) = self.play.paused(book) {
+            let resume = tip.with_min_x(tip.right() - 167.);
+            let note = tip.with_max_x(resume.left() - 16.);
+            let name = format!("Paused   ·   {title}");
+            let warning = "Opening another set or closing this window ends this attempt.";
+            line(ui, note.with_max_y(note.top() + 18.), &name, 15.);
+            label(ui, note.left_bottom() - vec2(0., 7.), warning, 13., MUTED);
+            readout(ui, note, "paused set", || format!("{name}. {warning}"));
+            if button(ui, resume, "Resume attempt", Some(BLUE)) {
+                self.play.reopen();
+                ui.ctx().request_discard("Return to the paused question");
+                return;
+            }
+        } else {
+            label(ui, tip.left_center(), help, 15., MUTED);
+            readout(ui, tip, "search examples", || help.into());
+        }
         let left = r.with_max_x(r.left() + 0.46 * r.width());
         let right = r.with_min_x(left.right() + 14.);
         panel(ui, left);
