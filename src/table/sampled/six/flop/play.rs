@@ -18,7 +18,7 @@ pub struct Practice {
 
 impl Study {
     /// Pin the first player to a physical pair, or draw from the distribution
-    /// conditional on the preflop line and flop. Reusing a round repeats the
+    /// conditional on the earlier line and board. Reusing a round repeats the
     /// deal. Reserve 4096 proposals per round after the built-in checks.
     pub fn practice(
         self: &Arc<Self>,
@@ -88,10 +88,14 @@ impl Practice {
     }
 
     pub fn board(&self) -> &[u8] {
-        &self.deal.board[..if self.showdown() { 5 } else { 3 }]
+        &self.deal.board[..if self.showdown() {
+            5
+        } else {
+            self.study.plan().start().community().len()
+        }]
     }
 
-    /// Did a sampled preflop action or automated reply need the uniform
+    /// Did a sampled prior action or automated reply need the uniform
     /// fallback? Withhold this signal too until all betting is over.
     pub fn fallback(&self) -> Option<bool> {
         self.node().actor().is_none().then_some(self.fallback)

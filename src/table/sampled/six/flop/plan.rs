@@ -2,24 +2,25 @@ use super::super::{Payouts, SEATS, Showdown};
 use super::Flop;
 use crate::table::{
     Menu,
-    streets::{Postflop, Tree},
+    streets::{Postflop, Street, Tree},
 };
 
 // Six players with two possible bets and no raise need 763 public nodes.
 // A raise in a full six-player pot can take this over 10,000 nodes.
 const MAX_NODES: usize = 1024;
 
-/// Betting on this exact flop. Every called hand runs out to showdown.
-/// No further turn or river actions enter this study.
+/// Betting on this public board. Every called hand runs out to showdown.
+/// No later betting rounds enter this study.
 pub struct Plan {
     start: Flop,
     tree: Tree,
+    pub(super) menus: Postflop,
     pub(super) payouts: Payouts,
 }
 
 impl Flop {
-    /// One or two flop bets and up to two raise totals in ticks. Totals start
-    /// from zero on the flop. Include the entire remaining stack for a shove.
+    /// One or two bets and up to two raise totals in ticks. Totals start
+    /// from zero on this street. Include the entire remaining stack for a shove.
     /// Each raise must be legal against every bet short of a shove.
     pub fn plan(&self, bets: &[u32], raises: &[u32]) -> Result<Plan, &'static str> {
         let cap = self.remaining()[self.first()];
@@ -34,7 +35,7 @@ impl Flop {
             to: row.into(),
             all_in: false,
         };
-        let mut flop = vec![menu(bets)];
+        let mut levels = vec![menu(bets)];
         if !raises.is_empty() {
             let &high = bets
                 .iter()
@@ -46,13 +47,20 @@ impl Flop {
                     "Use one or two increasing raises to at least twice the largest non-all-in bet or all-in.",
                 );
             }
-            flop.push(menu(raises));
+            levels.push(menu(raises));
         }
-        let post = Postflop {
-            flop,
-            ..Postflop::default()
-        };
-        let tree = Tree::after_preflop(&self.game, &post, &self.line, MAX_NODES)?;
+        let mut post = self
+            .previous
+            .as_ref()
+            .map(|h| h.menus.clone())
+            .unwrap_or_default();
+        match self.street() {
+            Street::Flop => post.flop = levels,
+            Street::Turn => post.turn = levels,
+            Street::River => post.river = levels,
+            Street::Preflop => unreachable!(),
+        }
+        let tree = Tree::at_street(&self.game, &post, &self.line, self.street(), MAX_NODES)?;
         let payouts = Payouts::prepare(
             tree.node_count(),
             |i| tree.node(i).unwrap().pots(),
@@ -61,6 +69,7 @@ impl Flop {
         Ok(Plan {
             start: self.clone(),
             tree,
+            menus: post,
             payouts,
         })
     }

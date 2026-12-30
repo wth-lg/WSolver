@@ -114,21 +114,22 @@ impl Sampler {
         })
     }
 
-    /// Draw all seats, including folders, with the flop already removed.
+    /// Draw all seats, including folders, with all public cards already removed.
     /// Each remaining physical combo enters a seat's table at most once.
-    pub(crate) fn on_flop(
-        board: [Card; 3],
+    pub(crate) fn on_board(
+        board: &[Card],
         seats: usize,
         mut weight: impl FnMut(usize, u16) -> f32,
     ) -> Result<Self, String> {
         use chop_solver::equity::{COMBOS, combo_cards};
         if !(2..=SEATS).contains(&seats)
+            || !(3..=5).contains(&board.len())
             || board
                 .iter()
                 .enumerate()
                 .any(|(i, &c)| c >= 52 || board[..i].contains(&c))
         {
-            return Err("Check the seat count and the three flop cards.".into());
+            return Err("Check the seat count and the board cards.".into());
         }
         let mut ranges = Vec::with_capacity(seats);
         for s in 0..seats {
@@ -140,14 +141,14 @@ impl Sampler {
                 }
                 let w = weight(s, id as u16);
                 if !(0. ..=1.).contains(&w) {
-                    return Err("The flop weights must be between zero and one.".into());
+                    return Err("The hand weights must be between zero and one.".into());
                 }
                 if w > 0. {
                     hands.push(Combo { cards, weight: w });
                 }
             }
             if hands.is_empty() {
-                return Err(format!("No hands at seat {} can reach this flop.", s + 1));
+                return Err(format!("No hands at seat {} can reach this board.", s + 1));
             }
             ranges.push(hands);
         }

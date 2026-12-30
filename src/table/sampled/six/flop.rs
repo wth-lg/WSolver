@@ -1,7 +1,8 @@
-//! A fresh flop study conditional on a line in a frozen six-seat profile.
+//! A one-street study conditional on a line in a frozen six-seat profile.
 //! Earlier players trained for a checkdown. Later play cannot change that
 //! model. Folded hands and all their earlier decisions still affect the deal.
 
+mod advance;
 mod chance;
 mod checks;
 mod fit;
@@ -18,8 +19,9 @@ pub use prices::Prices;
 pub use reply::{Replies, Seat, Test};
 
 use super::{Action, CLASSES, COMBOS, Game, Profile, SEATS};
-use crate::table::heads_up::class_index;
+use crate::table::{heads_up::class_index, streets::Street};
 use chop_solver::{cards::Card, equity::combo_cards};
+use std::sync::Arc;
 
 /// One seat's contribution to the likelihood of the observed line.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,10 +29,10 @@ pub struct Prior {
     /// Product of this player's action probabilities with these cards.
     /// Before normalization, opponent ranges or hidden card collisions.
     pub likelihood: f64,
-    /// At least one preceding choice used the uniform fallback for a class.
+    /// At least one preceding choice used the uniform fallback for a missing policy.
     pub fallback: bool,
     /// This physical pair was observed at each choice made by the seat.
-    /// The probability itself uses the shared class policy.
+    /// Preflop uses the shared class policy. Later actions use physical pairs.
     pub observed: bool,
 }
 
@@ -48,7 +50,8 @@ pub struct Flop {
     preflop: super::Options,
     game: Game,
     line: Vec<(usize, Action)>,
-    board: [Card; 3],
+    board: Vec<Card>,
+    previous: Option<Arc<advance::History>>,
     live: u16,
     committed: [u32; SEATS],
     weights: [[Weight; CLASSES]; SEATS],
@@ -113,7 +116,8 @@ impl Profile {
             preflop: self.options(),
             game: game.clone(),
             line: line.to_vec(),
-            board,
+            board: board.into(),
+            previous: None,
             live,
             committed,
             weights,
@@ -129,8 +133,20 @@ impl Flop {
     pub fn line(&self) -> &[(usize, Action)] {
         &self.line
     }
+    /// The original three flop cards.
     pub fn board(&self) -> [Card; 3] {
-        self.board
+        self.board[..3].try_into().unwrap()
+    }
+    /// The sorted flop followed by any turn and river cards in deal order.
+    pub fn community(&self) -> &[Card] {
+        &self.board
+    }
+    pub fn street(&self) -> Street {
+        match self.board.len() {
+            3 => Street::Flop,
+            4 => Street::Turn,
+            _ => Street::River,
+        }
     }
     pub fn live_mask(&self) -> u16 {
         self.live
@@ -158,6 +174,9 @@ impl Flop {
         let w = self.weights.get(seat)?[class_index(id)?];
         if combo_cards(id).iter().any(|c| self.board.contains(c)) {
             return None;
+        }
+        if let Some(h) = &self.previous {
+            return Some(h.hands[seat][id]);
         }
         Some(Prior {
             likelihood: w.mass,
