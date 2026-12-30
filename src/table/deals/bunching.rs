@@ -4,7 +4,7 @@
 
 mod four;
 use super::{Card, combo_index};
-pub use four::FourFolds;
+pub use four::{FourFolds, Removal};
 
 const N: usize = 48;
 type Row = [f64; N];

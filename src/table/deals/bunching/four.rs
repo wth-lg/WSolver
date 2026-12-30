@@ -1,5 +1,7 @@
+mod river;
 use super::{Card, Deck, N, TwoFolds, choose, duo, tri};
 use rayon::ThreadPool;
+pub use river::Removal;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Conditional card removal on the turn for four folded seats.
