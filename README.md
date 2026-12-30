@@ -12,12 +12,20 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.74.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.73 or earlier,
+This guide covers **0.75.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. The old and new apps share one save slot.
+can resume it. The new studies use a separate folder.
 
 ## Mac quick start
+
+**Want to stop now and keep training later?** Choose **Home → Saved
+progress → Try one round → Start example** on a first visit. Choose
+**Refine live → Save progress**, enter a name and choose **Save on this Mac**.
+After restarting, open **Saved progress → Replace Study** and choose
+**Refine live → Continue**. [Keep up to eight live studies](docs/local-tools.md#save-live-progress).
+The first round is a teaching example. Its 18.75% gap is still far
+above the 0.03% target.
 
 **Should you raise to 2.5 or 5 big blinds?** Press **Command-K**,
 type `preflop raise sizes` and press Return. Choose **2.5 and 5 bb →
@@ -27,7 +35,9 @@ to **KQo**, then choose **Train here → Explain hand → Compare samples**. See
 To try your own amounts, return to the pot and choose **Raise sizes**.
 
 **Five people called. Can you check for free?** Choose **Tools → Table →
-Limp pots → Train six seats** on a first visit. For an existing study,\nchoose **Raise sizes → 2.5 bb only → Train with sizes → Five limps**.\nTry a check, undo it and raise to 2.5 bb.
+Limp pots → Train six seats** on a first visit. For an existing study,
+choose **Raise sizes → 2.5 bb only → Train with sizes → Five limps**.
+Try a check, undo it and raise to 2.5 bb.
 See [what the first caller pays](docs/overlimps.md). Undo the raise and
 choose **[Train here](docs/retraining.md) → Explain hand**. Why did
 the raise rate change? Follow the replies, then choose **See prices →
@@ -401,7 +411,7 @@ against the other two on fresh deals.
   [Grade the river raise](docs/local-tools.md#grade-an-open-hand-history) with aces.
   Why did a winning hand show an estimated loss?
 - In a live **Compact solver → Stock** run, [Save progress](docs/local-tools.md#save-live-progress)
-  lets you continue training on this Mac with the same app build.
+  keeps up to eight studies on this Mac. Compatible updates can reopen them.
 - In [Inspect live strategy](docs/local-tools.md#inspect-a-live-strategy),
   use [Line report](docs/local-tools.md#line-report) to compare a few cards
   or the full grid, or [price two rivers](docs/local-tools.md#compare-two-live-rivers).
@@ -473,7 +483,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.74.0, build 78).
+The script builds and verifies `target/WSolver.app` (0.75.0, build 79).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
