@@ -1,11 +1,12 @@
 //! One row per requested decision, in input order. Keep the request file to
 //! reproduce the ranges. Reports omit hand text, identities, cards and ranges.
 pub mod draft;
+mod grade;
 pub(crate) mod patterns;
 
 use super::{
     Record, Street,
-    analysis::{ActionValue, Convergence, Grade, Limits, Request, grade_until},
+    analysis::{ActionValue, Convergence, Limits, Request},
     duplicates,
     review::{Decision, Observed},
 };
@@ -15,7 +16,7 @@ use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
-use wsolver::{MAX_INPUT_BYTES, Stop};
+use wsolver::MAX_INPUT_BYTES;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -179,7 +180,10 @@ impl Session {
                 } else if Instant::now() >= deadline {
                     Status::BudgetExhausted
                 } else {
-                    evaluate(decision, request, &limits, deadline)
+                    match grade::prepare(decision, request, &limits, deadline) {
+                        Ok(plan) => grade::run(plan, decision, &limits, deadline),
+                        Err(status) => status,
+                    }
                 }
             } else if review.is_some_and(|r| r.decisions.is_empty()) {
                 Status::Unsupported {
@@ -208,73 +212,6 @@ impl Session {
             .ranked
             .sort_by(|a, b| b.ev_loss_bb.total_cmp(&a.ev_loss_bb));
         Ok(report)
-    }
-}
-
-fn evaluate(decision: &Decision, request: &Request, limits: &Limits, deadline: Instant) -> Status {
-    let ranges = &request.assumptions;
-    if !(1..=8).contains(&limits.threads) {
-        return Status::Failed {
-            reason: "session grades require 1 to 8 threads",
-        };
-    }
-    if ranges.oop_range.len() > 16_384 || ranges.ip_range.len() > 16_384 {
-        return Status::Failed {
-            reason: "each range must fit in 16 KiB",
-        };
-    }
-    let result = match grade_until(decision, ranges, Some(deadline)) {
-        Ok(result) => result,
-        Err(_) if Instant::now() >= deadline => return Status::BudgetExhausted,
-        Err(error) => {
-            // Keep imported ranges and card names out of reports.
-            let reason = if error.starts_with("include ") {
-                "Hero outside assigned range"
-            } else if error.starts_with("opponent range has no legal deal") {
-                "No legal opponent after blockers"
-            } else {
-                "Check ranges, target and iteration limit"
-            };
-            return Status::Failed { reason };
-        }
-    };
-    let Some(convergence) = result.convergence else {
-        return Status::Unsupported {
-            reason: "wager, precision or tree limit prevents a solve. Check analyze for details.",
-        };
-    };
-    if convergence.stopped != Stop::Target
-        || convergence.exploitability_pct > limits.target_exploitability
-    {
-        return Status::MissedTarget { convergence };
-    }
-    match result.grade {
-        // Widen before serialization so JSON rows sum at the same precision as the totals.
-        Grade::Graded {
-            ev_loss_bb,
-            actions,
-            observed_index,
-            ..
-        } => Status::Graded {
-            ev_loss_bb: f64::from(ev_loss_bb),
-            convergence,
-            actions,
-            observed_index,
-        },
-        Grade::NoGrade { reason } => Status::Unsupported {
-            reason: match reason.as_str() {
-                "recorded line or action is absent from the exact solver menus" => {
-                    "Outside the action menu"
-                }
-                "the assigned ranges and strategy do not reach this decision" => {
-                    "No reach at this decision"
-                }
-                "no compatible opponent reaches this decision with measurable weight" => {
-                    "No measurable opponent reach"
-                }
-                _ => "Recorded action unavailable",
-            },
-        },
     }
 }
 
@@ -328,7 +265,7 @@ fn cancellation_preserves_the_completed_river_grade() {
     let mut session = Session::from_json(include_bytes!("../../examples/session.json")).unwrap();
     session.requests.swap(0, 2);
     let single = session.requests[0].analyze(&records).unwrap();
-    let Grade::Graded { ev_loss_bb, .. } = single.grade else {
+    let super::analysis::Grade::Graded { ev_loss_bb, .. } = single.grade else {
         panic!("the sample river must meet its target");
     };
     let report = session.analyze(&records, |done| done == 1).unwrap();
