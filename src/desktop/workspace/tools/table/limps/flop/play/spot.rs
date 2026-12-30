@@ -92,6 +92,10 @@ impl Drill {
         game
     }
 
+    pub(in super::super) fn origin(&self) -> Option<&crate::desktop::store::drills::Entry> {
+        self.source.as_ref()
+    }
+
     fn pause(&mut self, question: Screen<Practice>) {
         self.paused = Some(Saved {
             deal: std::mem::replace(&mut self.deal, question),

@@ -11,6 +11,7 @@ use wsolver::table::sampled::six::flop::{Exercise, Study};
 pub(super) struct Panel {
     view: Screen<Game>,
     last_new: u32,
+    paused: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -34,6 +35,8 @@ impl Drop for Panel {
 
 impl Panel {
     pub fn start(&mut self, entry: Entry, mode: Start) {
+        self.paused = false;
+        self.view = Screen::First;
         let mut first = 0;
         if mode == Start::Fresh {
             let questions = &entry.exercise.questions;
@@ -54,10 +57,35 @@ impl Panel {
     }
 
     pub fn closed(&self) -> bool {
-        matches!(self.view, Screen::First)
+        self.paused || matches!(self.view, Screen::First)
+    }
+
+    pub fn paused(&mut self, book: &Book) -> Option<&str> {
+        if !self.paused {
+            return None;
+        }
+        let current = match &self.view {
+            Screen::Ready(game) => game.drill.origin(),
+            _ => None,
+        };
+        if !current.is_some_and(|entry| book.entries().contains(entry)) {
+            self.view = Screen::First;
+            self.paused = false;
+            return None;
+        }
+        match &self.view {
+            Screen::Ready(game) => game.drill.origin().map(|e| e.name.as_str()),
+            _ => None,
+        }
+    }
+    pub fn reopen(&mut self) {
+        self.paused = false;
     }
 
     pub fn show(&mut self, ui: &mut Ui, row: Rect, body: Rect) -> bool {
+        if self.paused {
+            return false;
+        }
         if self.view.running(
             ui,
             row,
@@ -88,7 +116,10 @@ impl Panel {
             _ => return false,
         };
         if close {
-            self.view = Screen::First;
+            self.paused = matches!(self.view, Screen::Ready(_));
+            if !self.paused {
+                self.view = Screen::First;
+            }
             ui.ctx().request_discard("Return to saved drills");
         }
         true
