@@ -58,9 +58,11 @@ pub(super) fn show(
                 || "This line is never played here.".to_owned(),
                 |p| {
                     format!(
-                        "{name} {}. Card chance {}.",
+                        "{name} {}. Card chance {}. Before bets {}. Line given this card {}.",
                         frequency(p),
-                        rate(row.probability)
+                        rate(row.probability),
+                        frequency(row.prior_probability),
+                        crate::desktop::deal::frequency(row.reach)
                     )
                 },
             );

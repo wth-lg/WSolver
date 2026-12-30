@@ -235,16 +235,29 @@ impl Walk {
         }
         if let Some(page) = &mut self.street {
             let step = self.history.last().unwrap();
-            match page.show(ui, r, step) {
+            match page.show(ui, r) {
                 street::Exit::Stay => {}
                 street::Exit::Close => {
+                    let source = street::name(page.before.board.len());
                     self.street = None;
-                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(street::name(step))));
+                    ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(source)));
                     ui.ctx().request_discard("Return to the card picker");
                 }
                 street::Exit::Deal(c) => {
+                    let dealt = page.dealt.is_some();
                     self.street = None;
-                    self.history.push(deck::deal(step, c));
+                    if dealt {
+                        // This card was already dealt. Reuse its action path, including
+                        // any checks or bets that occurred after the deal.
+                        let last = step.board.len() - 1;
+                        let first = self.history.partition_point(|p| p.board.len() <= last);
+                        self.history[first].label = format!("Dealt {}", card_name(c));
+                        for s in &mut self.history[first..] {
+                            s.board[last] = c;
+                        }
+                    } else {
+                        self.history.push(deck::deal(step, c));
+                    }
                     self.refresh(ui);
                 }
             }
@@ -317,6 +330,30 @@ impl Walk {
         let l = left.shrink(16.);
         let r = right.shrink(20.);
         table::paint(ui, l, game, node, current);
+        if matches!(self.read.as_deref(), Some(Reading::Act(_)))
+            && self.quiz.is_none()
+            && self.hand.is_none()
+            && current.board.len() > game.cards().start().len()
+        {
+            let button_name = street::name(current.board.len() - 1);
+            if button(
+                ui,
+                rect(l.right() - 151., l.top(), 151., 35.),
+                button_name,
+                Some(BLUE),
+            ) {
+                self.street = Some(street::Report::new(
+                    ui,
+                    &self.result,
+                    current,
+                    self.budget,
+                    None,
+                ));
+                ui.ctx()
+                    .request_discard("Repeat the same bets on a different card");
+                return None;
+            }
+        }
         let y = l.bottom() - 39.;
         if button(
             ui,
@@ -450,7 +487,7 @@ impl Walk {
                     && button(
                         ui,
                         rect(r.right() - 158., r.top(), 158., 37.),
-                        street::name(current),
+                        street::name(current.board.len()),
                         Some(MINT),
                     )
                 {

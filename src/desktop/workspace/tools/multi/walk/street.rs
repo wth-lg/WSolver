@@ -3,8 +3,8 @@ mod grid;
 use super::*;
 use wsolver::three::physical::StreetReport;
 
-pub(super) fn name(step: &Step) -> &'static str {
-    if step.board.len() == 3 {
+pub(super) fn name(visible: usize) -> &'static str {
+    if visible == 3 {
         "Compare turns"
     } else {
         "Compare rivers"
@@ -18,6 +18,8 @@ pub(super) enum Exit {
 }
 
 pub(super) struct Report {
+    pub(super) before: Step,
+    pub(super) dealt: Option<Card>,
     job: Option<Job<StreetReport>>,
     error: Option<String>,
     data: Option<StreetReport>,
@@ -34,8 +36,18 @@ impl Report {
         budget: usize,
         selected: Option<Card>,
     ) -> Self {
-        let (id, board) = (step.id, step.board.clone());
+        let (id, mut board) = (step.id, step.board.clone());
         let node = result.profile.game().tree().node(id).unwrap();
+        let dealt = if node.board_len() == board.len() {
+            board.pop()
+        } else {
+            None
+        };
+        let before = Step {
+            id,
+            board: board.clone(),
+            label: step.label.clone(),
+        };
         let moves = node
             .choices()
             .map(|(a, c)| decision::name(a, node, c))
@@ -52,19 +64,27 @@ impl Report {
             Err(e) => (None, Some(e)),
         };
         Self {
+            before,
+            dealt,
             job,
             error,
             data: None,
             moves,
             action,
-            selected,
+            selected: dealt.or(selected),
         }
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, r: Rect, step: &Step) -> Exit {
+    pub(super) fn show(&mut self, ui: &Ui, r: Rect) -> Exit {
+        let step = &self.before;
+        let back = if self.dealt.is_some() {
+            "Back to hand"
+        } else {
+            "Back to deck"
+        };
         if let Some(done) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
-            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Back to deck")));
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(back)));
             match done {
                 Ok(data) => {
                     if !data.rows.iter().any(|row| Some(row.card) == self.selected) {
@@ -108,12 +128,7 @@ impl Report {
                 c,
             );
         }
-        if button(
-            ui,
-            rect(r.right() - 140., y + 2., 140., 39.),
-            "Back to deck",
-            None,
-        ) {
+        if button(ui, rect(r.right() - 140., y + 2., 140., 39.), back, None) {
             if let Some(job) = &self.job {
                 job.stop();
             }
@@ -176,19 +191,32 @@ impl Report {
             let detail = format!("{action}   {p}     ·     Card chance   {odds}");
             let bottom = r.bottom() - 26.;
             card(ui, rect(x, bottom - 26., 37., 52.), row.card);
-            heading(ui, pos2(x + 52., bottom), &detail, 18., TEXT);
+            let line = format!(
+                "Before any bets   {}     ·     Chance of this line on this card   {}",
+                frequency(row.prior_probability),
+                crate::desktop::deal::frequency(row.reach)
+            );
+            heading(ui, pos2(x + 52., bottom - 13.), &detail, 18., TEXT);
+            label(ui, pos2(x + 52., bottom + 14.), &line, 14., MUTED);
             readout(
                 ui,
                 rect(x, bottom - 27., r.width() - 170., 54.),
                 "strategy here",
-                || format!("{}. {detail}", card_names(&[row.card])),
+                || format!("{}. {detail}. {line}", card_names(&[row.card])),
             );
-            if button(
-                ui,
-                rect(r.right() - 152., bottom - 20., 152., 40.),
-                "Deal this card",
-                Some(MINT),
-            ) {
+            let choose = if self.dealt.is_some() {
+                "Use this card"
+            } else {
+                "Deal this card"
+            };
+            if self.dealt != Some(row.card)
+                && button(
+                    ui,
+                    rect(r.right() - 152., bottom - 20., 152., 40.),
+                    choose,
+                    Some(MINT),
+                )
+            {
                 return Exit::Deal(row.card);
             }
         }
