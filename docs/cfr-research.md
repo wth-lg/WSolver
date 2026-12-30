@@ -100,6 +100,13 @@ time on two of the seven games where both always reached the target.
 
 ## What a small gap tells you
 
+[Try the same pocket eights twice](session-speed.md#check-a-close-choice).
+With two raises allowed, the most frequent action is a call. The move
+with the highest estimated EV changes from a raise to a call as the
+model reaches a smaller gap. The menu stays fixed in that comparison.
+Grading [several hands together](session-speed.md#how-much-work-fits)
+changes how long you wait. Each solve still has to meet its own goal.
+
 [Andrew Kuznetsov's poker-ai.org article](https://poker-ai.org/how-cfr-shapes-the-future-of-online-poker-ai/)
 gives good study advice. Review the alternatives even when you won the hand. The copy
 we read showed a November 26, 2024 publication date and a November 2026 update.

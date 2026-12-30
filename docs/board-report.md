@@ -10,6 +10,9 @@ rake, calling would earn an estimated **9.184 bb more than folding** on
 average. The history never shows the other player's cards. You can't
 tell who would have won this particular call.
 
+[Recheck that price at a tighter target](session-speed.md#check-a-close-choice)
+to see why two ways of grading a hand can favor different moves.
+
 ## Play the hand again
 
 Start with the examples on a fresh launch. If you have an import open,
