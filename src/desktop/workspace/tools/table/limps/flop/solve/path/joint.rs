@@ -2,6 +2,7 @@
 mod hands;
 mod result;
 mod settings;
+mod walk;
 use super::super::Screen;
 use super::{FULL, bb, key};
 use crate::desktop::paint::*;
@@ -35,8 +36,8 @@ impl Spot {
 }
 
 struct Game {
-    solved: Solution,
-    start: Decision,
+    solved: Arc<Solution>,
+    start: Arc<Decision>,
 }
 struct ResultView {
     spot: Spot,
@@ -45,6 +46,7 @@ struct ResultView {
 }
 pub(super) struct Panel {
     spot: Spot,
+    walk: Option<Box<walk::Walk>>,
     hands: Option<Box<hands::GridView>>,
     draft: Option<Config>,
     previous: Option<Box<ResultView>>,
@@ -102,7 +104,10 @@ fn train(
         if start.hand(spot.id()).is_none() {
             return Err("No opponent hands support this pair.");
         }
-        Ok(Game { solved, start })
+        Ok(Game {
+            solved: Arc::new(solved),
+            start: Arc::new(start),
+        })
     };
     let both = fit(full.clone(), 0)?;
     menu.river.clear();
@@ -140,6 +145,7 @@ impl Panel {
             spot,
             run,
             progress,
+            walk: None,
             hands: None,
             draft: None,
             previous: None,
@@ -164,6 +170,13 @@ impl Panel {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect) -> bool {
+        if let Some(walk) = &mut self.walk {
+            if walk.show(ui, row, area) {
+                self.walk = None;
+                ui.ctx().request_discard("Return to the turn comparison");
+            }
+            return false;
+        }
         if let Some(grid) = &mut self.hands
             && let Screen::Ready(view) = &mut self.run
         {
@@ -268,6 +281,17 @@ impl Panel {
                         view.spot.bet,
                     )));
                     ui.ctx().request_discard("Explore the other hands");
+                    return false;
+                }
+                if button(
+                    ui,
+                    rect(row.right() - 626., row.top(), 148., row.height()),
+                    "Follow bets",
+                    Some(MINT),
+                ) || key(ui, Key::F)
+                {
+                    self.walk = Some(Box::new(walk::Walk::new(view)));
+                    ui.ctx().request_discard("Follow the betting");
                     return false;
                 }
                 view.show(ui, row, area)

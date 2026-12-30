@@ -22,7 +22,7 @@ pub(super) struct GridView {
     amount: u32,
 }
 
-fn cards(id: u16) -> [u8; 2] {
+pub(super) fn cards(id: u16) -> [u8; 2] {
     let [a, b] = combo_cards(usize::from(id));
     if a / 4 < b / 4 { [b, a] } else { [a, b] }
 }
