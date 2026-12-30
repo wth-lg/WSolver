@@ -230,7 +230,7 @@ impl Walk {
         }
         if let Some(report) = &mut self.report {
             let step = self.history.last().unwrap();
-            if report.show(ui, r, &self.result, step, self.budget) {
+            if report.show(ui, r, &self.result, &self.history, self.budget) {
                 self.report = None;
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(runouts::name(step))));
                 ui.ctx().request_discard("Return to the all-in result");
@@ -417,7 +417,7 @@ impl Walk {
             }
             Some(Reading::Deal(cards)) => deck::show(ui, r, current, cards, &mut self.card),
             Some(Reading::End(out)) => {
-                table::outcome(ui, r, node, out);
+                table::outcome(ui, r, game, node, out);
                 if node.live_mask().count_ones() > 1
                     && node.board_len() < 5
                     && out.net.is_some()
