@@ -68,6 +68,7 @@ impl Opening {
             by_node: &by_node,
             classes: &classes,
             bits: &bits,
+            initial: None,
         };
         let sampler = Sampler::uniform(SEATS, o.seed, o.start)?;
         let Some(decisions) = layout.fit(o, rule, sampler, cancel)? else {
@@ -86,7 +87,7 @@ impl Opening {
 }
 
 impl Layout<'_> {
-    /// Account for the entire tree even if a later strategy gives actions
+    /// Account for all selected branches even if a strategy gives actions
     /// zero probability. Count each edge and node, the deal and winner masks,
     /// and class updates on every lane. Include both output and scratch.
     fn budget(
@@ -161,7 +162,9 @@ impl Layout<'_> {
             if !done || cancel.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            let scale = rule.weight(t) / deals.len() as f64;
+            // A colliding proposal contributes zero regret. Scale by
+            // attempts even when this batch has no accepted deals.
+            let scale = rule.weight(t) / o.batch_size as f64;
             let factors = rule.factors(t);
             // Disjoint blocks reuse hot cells while reducing in lane order.
             pool.install(|| {

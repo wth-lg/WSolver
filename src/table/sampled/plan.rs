@@ -247,11 +247,28 @@ impl Branch {
         policies: impl Fn(usize) -> usize,
         coverage: impl Fn(usize) -> usize,
     ) -> (Vec<Self>, Vec<usize>) {
+        Self::below(tree, 0, leaves, policies, coverage)
+    }
+
+    // Keep original node IDs but restart each player's realization
+    // sequence at root. Only descendants receive a history.
+    pub(super) fn below(
+        tree: &Tree,
+        root: usize,
+        leaves: usize,
+        policies: impl Fn(usize) -> usize,
+        coverage: impl Fn(usize) -> usize,
+    ) -> (Vec<Self>, Vec<usize>) {
         let mut branches = Vec::with_capacity(tree.node_count() - leaves);
         let mut terminals = Vec::with_capacity(leaves);
         let mut prior = vec![[None; MAX_SEATS]; tree.node_count()];
+        let mut included = vec![false; tree.node_count()];
+        included[root] = true;
         let (mut row, mut start) = (0, 0);
-        for i in 0..tree.node_count() {
+        for i in root..tree.node_count() {
+            if !included[i] {
+                continue;
+            }
             let node = tree.node(i).unwrap();
             let Some(actor) = node.actor() else {
                 terminals.push(i);
@@ -263,6 +280,7 @@ impl Branch {
             let hands = policies(actor);
             let history = prior[i];
             for a in 0..len {
+                included[first + a] = true;
                 prior[first + a] = history;
                 prior[first + a][actor] = Some((start + a, len));
             }
