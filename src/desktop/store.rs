@@ -1,5 +1,7 @@
 //! Versioned study inputs. Readers see the last complete rename. Writers
 //! lock a separate file so replacing the JSON never drops the shared lock.
+#[expect(dead_code, reason = "Named postflop drills precede the desktop picker")]
+pub(super) mod drills;
 pub(super) mod plans;
 pub(super) mod private;
 pub(super) mod reports;
