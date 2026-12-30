@@ -1,6 +1,9 @@
 //! Carry a six-seat line onto Qs 8h 3c. Run without arguments for a squeeze,
 //! with "call" or "limps" for a different table, or "study 8 4" for CSV.
 //! Use "journey 8 1" to play deal 1 or "later 8 4" for later-street CSV.
+//! Use "reach 8 4" to compare conditional prices over four fresh draws.
+#[path = "after_call/reach.rs"]
+mod reach;
 #[path = "after_call/streets.rs"]
 mod streets;
 use chop_solver::{
@@ -47,7 +50,7 @@ fn prepare(mode: &str, threads: usize) -> Result<Arc<Plan>, String> {
             game.allow_limps = true;
             (0..5).map(|s| (s, Call)).chain([(5, Check)]).collect()
         }
-        _ => return Err("Choose squeeze, call, limps, study, journey or later.".into()),
+        _ => return Err("Choose squeeze, call, limps, study, journey, later or reach.".into()),
     };
     build(&game, &line, threads)
 }
@@ -213,6 +216,19 @@ fn main() -> Result<(), String> {
             return Err("Use journey [workers] [deal].".into());
         }
         return streets::journey(threads, i);
+    }
+    if mode == "reach" {
+        let repeats = args
+            .next()
+            .unwrap_or("4".into())
+            .parse()
+            .ok()
+            .filter(|n| (1..=8).contains(n))
+            .ok_or("Choose 1 to 8 samples.")?;
+        if args.next().is_some() {
+            return Err("Use reach [workers] [samples].".into());
+        }
+        return reach::study(threads, repeats);
     }
     if matches!(mode.as_str(), "study" | "later") {
         let n = args
