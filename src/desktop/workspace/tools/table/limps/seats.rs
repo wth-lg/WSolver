@@ -12,7 +12,7 @@ fn chip(p: &Painter, c: Pos2, ink: Color32) {
     }
 }
 
-pub(super) fn draw(ui: &Ui, r: Rect, n: Node<'_>, line: &[(usize, Action)]) {
+pub(super) fn draw(ui: &Ui, r: Rect, n: Node<'_>, line: &[(usize, Action)], three_bets: bool) {
     panel(ui, r);
     let p = ui.painter();
     let pad = r.shrink(18.);
@@ -163,10 +163,29 @@ pub(super) fn draw(ui: &Ui, r: Rect, n: Node<'_>, line: &[(usize, Action)]) {
         }
     }
     readout(ui, arena, "six-seat table", || spoken.clone());
+    let raised = line
+        .iter()
+        .rposition(|(_, a)| matches!(a, Action::RaiseTo(_)));
     let note = match n.actor() {
         None if active == 1 => "Everyone else folded. There is no need to show cards.",
         None => "The board runs out without another bet. Best hand wins or ties.",
-        Some(_) if n.bets().iter().any(|&x| x > 2) => {
+        Some(_) if three_bets && raised.is_none() => {
+            "The first player in must raise. A 3-bet is the next raise, counting the big blind as the first bet."
+        }
+        Some(_) if three_bets && n.choices().any(|(a, _)| matches!(a, Action::RaiseTo(_))) => {
+            if line[raised.unwrap() + 1..]
+                .iter()
+                .any(|(_, a)| *a == Action::Call)
+            {
+                "A squeeze is a 3-bet after a raise and at least one call. The earlier players get another turn."
+            } else {
+                "A 3-bet raises the opening bet. The first raiser will get another turn."
+            }
+        }
+        Some(_) if three_bets => {
+            "The 3-bet closes the raising here. Each remaining player can call or fold."
+        }
+        Some(_) if raised.is_some() => {
             "Once someone raises here, the other players can only call or fold."
         }
         _ => {

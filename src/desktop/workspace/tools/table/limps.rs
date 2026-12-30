@@ -1,9 +1,10 @@
-//! Follow the real legal actions around a cash table with up to five limps.
+//! Follow the legal actions around a six-seat table.
 mod extra;
 mod methods;
 mod prices;
 mod seats;
 mod sizes;
+mod squeeze;
 use super::{
     Screen,
     hands::{Grid, action_color, color, rate},
@@ -11,6 +12,7 @@ use super::{
 use crate::desktop::{model::class, paint::*};
 use eframe::egui::*;
 use sizes::Totals;
+pub(super) use squeeze::Panel as Squeeze;
 use std::sync::{Arc, LazyLock};
 use wsolver::table::{
     Action, Game, Menu, Node, Tree,
@@ -72,8 +74,32 @@ impl Panel {
     }
 }
 
-struct Lesson {
-    totals: Totals,
+trait Setup: Copy + Send + 'static {
+    const THREE_BETS: bool;
+    const SPOTS: [&'static str; 4];
+    const RETURN: &'static str;
+    fn prepare(self) -> (Game, wsolver::table::sampled::Options);
+    fn removed(self, line: &Line) -> Option<usize>;
+    fn preset(self, i: usize) -> Line;
+}
+
+impl Setup for Totals {
+    const THREE_BETS: bool = false;
+    const SPOTS: [&'static str; 4] = ["First to act", "Two limps", "Five limps", "Face a raise"];
+    const RETURN: &'static str = "Return to five limps";
+    fn prepare(self) -> (Game, wsolver::table::sampled::Options) {
+        (game(self), self.options())
+    }
+    fn removed(self, line: &Line) -> Option<usize> {
+        self.removed(line)
+    }
+    fn preset(self, i: usize) -> Line {
+        preset(i, self)
+    }
+}
+
+struct Lesson<T = Totals> {
+    totals: T,
     line: Line,
     hand: usize,
     grid: bool,
@@ -83,8 +109,8 @@ struct Lesson {
     extra: extra::Extra,
 }
 
-fn train(totals: Totals, previous: Option<&Lesson>) -> Screen<Lesson> {
-    let mut line = previous.map_or_else(|| preset(2, totals), |p| p.line.clone());
+fn train<T: Setup>(totals: T, previous: Option<&Lesson<T>>) -> Screen<Lesson<T>> {
+    let mut line = previous.map_or_else(|| totals.preset(2), |p| p.line.clone());
     let hand = previous.map_or(27, |p| p.hand);
     let grid = previous.is_some_and(|p| p.grid);
     let rule = previous.map_or(Rule::Linear, |p| p.profile.rule());
@@ -92,8 +118,9 @@ fn train(totals: Totals, previous: Option<&Lesson>) -> Screen<Lesson> {
         line.truncate(i);
     }
     Screen::launch(move |stop| {
-        let profile = Opening::new(&game(totals))?
-            .train_rule(totals.options(), rule, stop)?
+        let (game, opts) = totals.prepare();
+        let profile = Opening::new(&game)?
+            .train_rule(opts, rule, stop)?
             .ok_or("Training stopped.")?;
         profile.tree().replay(&line)?;
         let profile = Arc::new(profile);
@@ -280,22 +307,7 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
     let left = area.with_max_x(area.left() + area.width() * 0.524);
     let right = area.with_min_x(left.right() + gap);
     if let Screen::Ready(study) = screen {
-        if study.extra.open {
-            let before = study.hand;
-            study
-                .extra
-                .show(ui, row, left, right, &mut study.hand, &mut study.prices);
-            if study.hand != before {
-                study.prices.all = false;
-            }
-            return;
-        }
-        let before = study.profile.rule();
-        if study.methods.show(ui, row, left, right, &mut study.profile) {
-            if before != study.profile.rule() {
-                study.prices = prices::Prices::new(&study.profile);
-                study.extra = extra::Extra::default();
-            }
+        if study.review(ui, row, left, right) {
             return;
         }
         if button(ui, row.with_max_x(row.left() + 94.), "Raise sizes", None) {
@@ -319,7 +331,7 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
     }
     static TABLE: LazyLock<Tree> = LazyLock::new(|| Tree::new(&game(sizes::BASE), 2048).unwrap());
     let line = preset(2, sizes::BASE);
-    seats::draw(ui, left, TABLE.replay(&line).unwrap(), &line);
+    seats::draw(ui, left, TABLE.replay(&line).unwrap(), &line, false);
     let error = if let Screen::Error(e) = screen {
         Some(e.as_str())
     } else {
@@ -331,19 +343,37 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
     }
 }
 
-impl Lesson {
+impl<T: Setup> Lesson<T> {
+    fn review(&mut self, ui: &Ui, row: Rect, left: Rect, right: Rect) -> bool {
+        if self.extra.open {
+            let before = self.hand;
+            self.extra
+                .show(ui, row, left, right, &mut self.hand, &mut self.prices);
+            if self.hand != before {
+                self.prices.all = false;
+            }
+            return true;
+        }
+        let before = self.profile.rule();
+        if self.methods.show(ui, row, left, right, &mut self.profile) {
+            if before != self.profile.rule() {
+                self.prices = prices::Prices::new(&self.profile);
+                self.extra = extra::Extra::default();
+            }
+            return true;
+        }
+        false
+    }
+
     fn show(&mut self, ui: &Ui, row: Rect, left: Rect, right: Rect) {
-        for (i, name) in ["First to act", "Two limps", "Five limps", "Face a raise"]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, name) in T::SPOTS.into_iter().enumerate() {
             let r = rect(
                 row.left() + 100. + i as f32 * 106.,
                 row.top(),
                 100.,
                 row.height(),
             );
-            let line = preset(i, self.totals);
+            let line = self.totals.preset(i);
             if button(ui, r, name, (self.line == line).then_some(BLUE)) {
                 self.line = line;
                 ui.ctx().request_discard("Change opening line");
@@ -359,7 +389,7 @@ impl Lesson {
         panel(ui, right);
         let r = right.shrink(20.);
         let Some(actor) = node.actor() else {
-            seats::draw(ui, left, node, &self.line);
+            seats::draw(ui, left, node, &self.line, T::THREE_BETS);
             let count = node.live_mask().count_ones();
             let (title, detail) = if count == 1 {
                 let winner = node.live_mask().trailing_zeros() as usize;
@@ -380,14 +410,9 @@ impl Lesson {
             readout(ui, r.with_max_y(r.top() + 130.), "last move", || {
                 format!("{title}. {detail}")
             });
-            if button(
-                ui,
-                r.with_min_y(r.bottom() - 46.),
-                "Return to five limps",
-                Some(MINT),
-            ) {
-                self.line = preset(2, self.totals);
-                ui.ctx().request_discard("Restart overlimps");
+            if button(ui, r.with_min_y(r.bottom() - 46.), T::RETURN, Some(MINT)) {
+                self.line = self.totals.preset(2);
+                ui.ctx().request_discard("Return to the big blind");
             }
             return;
         };
@@ -422,7 +447,7 @@ impl Lesson {
         if self.grid {
             range(ui, left, node, d, &mut self.hand, switch)
         } else {
-            seats::draw(ui, left, node, &self.line);
+            seats::draw(ui, left, node, &self.line, T::THREE_BETS);
         }
         let title = format!("{} to act", FULL[actor]);
         let paid = node.bets()[actor];
@@ -522,7 +547,11 @@ impl Lesson {
                 Action::Check => ("Check".into(), MINT),
                 Action::Call => (format!("Call {extra} bb"), MINT),
                 Action::RaiseTo(t) => (
-                    format!("Raise to {} bb", bb(t)),
+                    if T::THREE_BETS && paid + owed > 2 {
+                        format!("3-bet to {} bb", bb(t))
+                    } else {
+                        format!("Raise to {} bb", bb(t))
+                    },
                     action_color(&d.actions, a),
                 ),
             };

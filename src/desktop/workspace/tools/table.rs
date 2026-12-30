@@ -35,6 +35,7 @@ pub(super) struct Table {
     screen: Screen<Study>,
     late: late::Lesson,
     limps: limps::Panel,
+    squeeze: limps::Squeeze,
     wide: sampled::Wide,
     defense: sampled::Defense,
     explorer: streets::Panel,
@@ -89,6 +90,11 @@ impl Table {
         let mut view = ui.new_child(UiBuilder::new().id_salt("six-seat limps").max_rect(body));
         limps::show(&mut view, body, gap, &mut self.limps);
     }
+    pub(super) fn squeeze(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        let mut view = ui.new_child(UiBuilder::new().id_salt("squeeze").max_rect(body));
+        self.squeeze.show(&mut view, body, gap);
+    }
+
     pub(super) fn defend(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         self.defense.show(ui, body, gap);
     }
