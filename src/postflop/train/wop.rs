@@ -1,7 +1,7 @@
 use super::{Method, Outcome, Pass, Progress, Trainer, update::wop};
 use std::sync::atomic::AtomicBool;
 
-/// A one-shot method comparison without reports. Checkpoints and prize
+/// A one-shot update choice, including single-hand continuation prices. Checkpoints and prize
 /// models accept only the regular [Method] choices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trial {
@@ -28,6 +28,16 @@ impl Trial {
             Self::Regular(_) => 1,
             Self::Wop => wop::FIRST_AVERAGE,
         }
+    }
+
+    pub(super) fn check_horizon(self, cap: u32) -> Result<(), String> {
+        if self == Self::Wop && cap < self.first_average() {
+            return Err(format!(
+                "WOP-CFR needs at least {} rounds to measure a strategy",
+                self.first_average()
+            ));
+        }
+        Ok(())
     }
 
     /// Number of played policies in the average after completing this many rounds.
@@ -79,12 +89,7 @@ impl Trainer {
         mut notify: impl FnMut(Progress),
     ) -> Result<Outcome, String> {
         self.clock.check(cancel)?;
-        if self.layout.tree().spot().max_iterations < wop::FIRST_AVERAGE {
-            return Err(format!(
-                "WOP-CFR needs at least {} rounds to measure a strategy",
-                wop::FIRST_AVERAGE
-            ));
-        }
+        Trial::Wop.check_horizon(self.layout.tree().spot().max_iterations)?;
         self.prepare_run(Trial::Wop, false, cancel)?;
         self.run_inner(Trial::Wop, cancel, |p| notify(Progress::unraked(p)), None)
             .map(Outcome::unraked)
