@@ -1,6 +1,7 @@
 //! A checked prefix and opaque recipe precede the unchanged WSST stream.
 //! The last word binds both to the stream header and its trailing checksum.
 use super::{CompactSession, Info, MAX_RECIPE_BYTES, Mode, SessionStop, Stop};
+use siphasher::sip::SipHasher13;
 use std::{
     fs::File,
     hash::{DefaultHasher, Hash, Hasher},
@@ -11,8 +12,8 @@ use std::{
 };
 
 const MAGIC: u64 = u64::from_le_bytes(*b"WSLSTOCK");
-const FORMAT: u64 = 1;
-const CORE: u64 = u64::from_le_bytes(*b"WSST\x01\0\x01\0");
+const FORMAT: u64 = 2;
+const CORE: u64 = u64::from_le_bytes(*b"WSST\x02\0\x01\0");
 pub(super) const MAX_MIB: u64 = 2048;
 type Header = [u64; 10];
 const PREFIX: u64 = size_of::<Header>() as u64;
@@ -53,8 +54,11 @@ pub(super) fn generation(file: &File, bytes: u64) -> Result<u64, String> {
 }
 
 fn binding(header: Header, recipe: &[u8], core: Header, trailer: u64) -> u64 {
-    let mut hash = DefaultHasher::new();
-    (header, recipe, core, trailer).hash(&mut hash);
+    let mut hash = SipHasher13::new();
+    hash.write(header.map(u64::to_le_bytes).as_flattened());
+    hash.write(recipe);
+    hash.write(core.map(u64::to_le_bytes).as_flattened());
+    hash.write(&trailer.to_le_bytes());
     hash.finish()
 }
 
