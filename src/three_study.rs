@@ -68,7 +68,9 @@ fn summary(
     });
     if !x.profile.game().locks().is_empty() {
         let t = Instant::now();
-        let vals = x.profile.evaluate_unlocked(mib, cancel)?;
+        let vals = x
+            .profile
+            .evaluate_unlocked_with_workers(x.workers, mib, cancel)?;
         let extra: [f64; 3] = std::array::from_fn(|i| {
             ((vals[i].best_response - x.kept.values[i].best_response) / 100.).max(0.)
         });
@@ -103,6 +105,7 @@ fn action(node: Node<'_>, seat: usize, (a, child): (Action, Node<'_>)) -> Value 
 
 fn decision(
     p: &Profile<Adaptive>,
+    workers: usize,
     id: usize,
     board: &[u8],
     budget: usize,
@@ -115,7 +118,7 @@ fn decision(
     if node.board_len() > board.len() {
         return Ok(json!({"node":id,"board_len":node.board_len(),"needs_board":true}));
     }
-    let q = p.analyze(id, board, budget, cancel)?;
+    let q = p.analyze_with_workers(id, board, workers, budget, cancel)?;
     let d = q.decision;
     let actions = node
         .choices()
@@ -187,8 +190,17 @@ pub(super) fn run(path: &str, args: &[String]) -> Result<String, String> {
             };
             let cost = estimate(&plan);
             let solution = plan.layout.solve_auto(plan.options, cancel, |_| {})?;
-            let result = summary(&solution, started, study.memory_mib, cancel)?;
-            let row = decision(&solution.profile, id, &board, study.memory_mib, cancel)?;
+            let mut result = summary(&solution, started, study.memory_mib, cancel)?;
+            let pricing = Instant::now();
+            let row = decision(
+                &solution.profile,
+                solution.workers,
+                id,
+                &board,
+                study.memory_mib,
+                cancel,
+            )?;
+            result["decision_ms"] = json!(pricing.elapsed().as_secs_f64() * 1000.);
             json!({"estimate":cost,"result":result,"decision":row})
         }
     };

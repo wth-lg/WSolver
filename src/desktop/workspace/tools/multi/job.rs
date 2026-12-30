@@ -87,7 +87,11 @@ pub(super) fn solve(
         let extra_bb = if solution.profile.game().locks().is_empty() {
             None
         } else {
-            let free = solution.profile.evaluate_unlocked(study.memory_mib, stop)?;
+            let free = solution.profile.evaluate_unlocked_with_workers(
+                solution.workers,
+                study.memory_mib,
+                stop,
+            )?;
             Some(std::array::from_fn(|i| {
                 let allowed = solution.kept.values[i].best_response;
                 ((free[i].best_response - allowed) / 100.).max(0.)

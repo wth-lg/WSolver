@@ -168,7 +168,9 @@ impl Walk {
         let result = self.result.clone();
         let budget = self.budget;
         match Job::start(ui.ctx().clone(), move |cancel, _| {
-            result.profile.read(id, &board, budget, cancel)
+            result
+                .profile
+                .read_with_workers(id, &board, result.workers, budget, cancel)
         }) {
             Ok(job) => self.job = Some(job),
             Err(e) => self.error = Some(e),
