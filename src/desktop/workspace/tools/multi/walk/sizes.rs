@@ -247,7 +247,7 @@ impl Page {
             );
             b.widget_info(|| WidgetInfo::labeled(Role::Button, b.enabled(), &title));
             if b.on_hover_text("Solve the original game and every option in this list. Each player can adapt from the start.").clicked(){
-                self.run.get_or_insert_with(||retrain::Run::new(ui,&self.study,&self.menu,keep,total));
+                self.run.get_or_insert_with(||retrain::Run::new(ui,&self.study,&self.menu,keep));
                 self.comparing=true;
                 ui.ctx().request_discard("Compare independently trained strategies");
             }

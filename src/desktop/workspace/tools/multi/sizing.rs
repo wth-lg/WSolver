@@ -1,7 +1,7 @@
 //! Two river decisions that differ only in the allowed raises.
 mod forced;
 use super::*;
-use wsolver::three::physical::sizing::{Comparison, Menu, Outcome, Ranking};
+use wsolver::three::physical::sizing::{Activity, Comparison, Menu, Outcome, Ranking};
 
 const CHOICES: [&str; 4] = ["Bet 3 bb", "Bet 8 bb", "All-in 24 bb", "Too close to call"];
 const RULES: [&str; 2] = ["No raises", "All-in raises"];
@@ -73,11 +73,15 @@ impl Lesson {
                 let plan = s.prepare_auto(stop)?;
                 Menu::at(&plan.layout, 0, plan.layout.cards().start())?
             };
-            let c = menu.compare(&s, 1, stop, |p| {
-                if let Some(m) = p.measurement {
-                    update(m)
-                }
-            })?;
+            let c = menu
+                .compare_batch(&s, 1, stop, |activity| {
+                    if let Activity::Serial(p) = activity
+                        && let Some(m) = p.measurement
+                    {
+                        update(m)
+                    }
+                })?
+                .comparison;
             let rank = c.rank(0.)?;
             Ok((c, rank))
         }) {
