@@ -102,7 +102,7 @@ impl Shelf {
             .collect::<Vec<_>>();
         if rows.is_empty() {
             let note = if book.entries().is_empty() {
-                "No drills saved yet. Open Call or fold? on Home, then choose Save drill."
+                "No drills saved yet. Save a decision from practice to see it here."
             } else {
                 "No matching names. Try part of the name or clear the search."
             };
@@ -123,16 +123,26 @@ impl Shelf {
             {
                 self.filter.clear();
             }
-            let text = "Save a decision at the table. Revisit the same hand or keep a copy for another session.";
-            heading(
-                ui,
-                detail.left_top() + vec2(0., 15.),
-                "Practice at your pace",
-                22.,
-                TEXT,
-            );
-            paragraph(ui, detail.with_min_y(detail.top() + 60.), text, MUTED);
-            readout(ui, detail, "save a decision", || text.into());
+            let at = |x, y| detail.min + vec2(x, y);
+            let example = [43, 26, 4];
+            heading(ui, at(0., 15.), "Your first drill", 23., TEXT);
+            for (i, c) in example.into_iter().enumerate() {
+                card(
+                    ui,
+                    Rect::from_min_size(at(i as f32 * 64., 62.), vec2(55., 76.)),
+                    c,
+                );
+            }
+            let example_title = "The button bets 11.5 bb. Call or fold?";
+            heading(ui, at(0., 181.), example_title, 17., TEXT);
+            let how = "Select Call or fold? above. Choose Save drill and give it a name. Then come back here to continue your five questions or try them again.";
+            paragraph(ui, detail.with_min_y(at(0., 214.).y), how, MUTED);
+            readout(ui, detail, "save a decision", || {
+                format!(
+                    "Your first drill. {}. {example_title} {how}",
+                    card_names(&example)
+                )
+            });
             return;
         }
         let n = rows.len();

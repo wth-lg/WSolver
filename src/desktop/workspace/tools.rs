@@ -336,11 +336,19 @@ impl Tools {
                         "Big blind   ·   No rake"
                     };
                     let font = if r.width() < 364. { 13. } else { 15. };
-                    if self.active == Tool::ThreeBets {
+                    let shortcut = match self.active {
+                        Tool::ThreeBets => Some(("Play a flop", Tool::FlopDrill)),
+                        Tool::FlopDrill | Tool::ThroughDrill | Tool::CallDrill | Tool::Limps => {
+                            Some(("Saved drills", Tool::SavedDrills))
+                        }
+                        Tool::SavedDrills => Some(("Call or fold?", Tool::CallDrill)),
+                        _ => None,
+                    };
+                    if let Some((caption, next)) = shortcut {
                         let play = open.translate(vec2(-open.width() - 7., 0.));
-                        if button(ui, play, "Play a flop", Some(BLUE)) {
-                            self.select(Tool::FlopDrill);
-                            ui.ctx().request_discard("Open a separate practice flop");
+                        if button(ui, play, caption, Some(BLUE)) {
+                            self.select(next);
+                            ui.ctx().request_discard("Switch table practice");
                             return None;
                         }
                         if play.left() - r.left() >= 198. {
