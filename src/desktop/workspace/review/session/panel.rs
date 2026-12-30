@@ -35,7 +35,12 @@ impl Queue {
         }
         let (_, r) = ui.allocate_space(vec2(800., 540.));
         if let (Some(drill), Some(report)) = (&mut self.retry, &self.report) {
-            if drill.show(ui, r, report, records) {
+            let back = if self.patterns.is_some() {
+                "Back to report"
+            } else {
+                "Back to session"
+            };
+            if drill.show(ui, r, report, records, back) {
                 self.retry = None;
             }
             return None;
