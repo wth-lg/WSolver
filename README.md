@@ -12,12 +12,18 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.70.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.69 or earlier,
+This guide covers **0.71.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.70 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
+
+**Practice one spot without seeing the answer.** Choose **Tools → Table →
+Button & blinds → Big blind → Train all three seats**. Open **All 14 spots →
+Practice map → 06**. Pick a move and choose **Compare answer** to see
+what it cost or how close the next choice was. **Back to hand** keeps
+your place. [Explore the practice map](docs/button-and-blinds.md#practice-one-decision).
 
 **Would you call with pocket eights?** Open **Review → Grade decision →
 Compare later play → Choose method → All methods** on the bundled hand.
@@ -444,7 +450,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.70.0, build 74).
+The script builds and verifies `target/WSolver.app` (0.71.0, build 75).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
