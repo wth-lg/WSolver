@@ -136,13 +136,9 @@ impl Desk {
         } else {
             links
         };
-        let explore = shortcuts(
-            ui,
-            links,
-            tiles,
-            (top.bottom() + links.top()) * 0.5,
-            self.workspace.review.is_some(),
-        );
+        let y = (top.bottom() + links.top()) * 0.5;
+        let play = quick_play(ui, links, y);
+        let explore = shortcuts(ui, links, tiles, y, self.workspace.review.is_some());
         // A pin can finish loading after arrival. Only move focus if the user
         // hasn't already navigated away from the previous main action.
         let main = resume_title.as_deref().unwrap_or(if pin_first {
@@ -169,7 +165,11 @@ impl Desk {
         } else {
             start
         };
-        if let Some(page) = explore.or(resume) {
+        if let Some(tool) = play {
+            self.workspace.visit(Page::Tools, &mut self.state);
+            self.workspace.tools.get_or_insert_default().select(tool);
+            ui.ctx().request_discard("Open a private deal");
+        } else if let Some(page) = explore.or(resume) {
             self.workspace.visit(page, &mut self.state);
             if page == Page::Library {
                 self.workspace.browsing = false;
@@ -460,11 +460,66 @@ fn option(ui: &Ui, bounds: Rect, name: &str, selected: bool) -> bool {
     b.clicked() && !selected
 }
 
+fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
+    use tools::Tool;
+    let left = r.left() + 93.;
+    let right = r.right() - 350.;
+    if right - left < 371. {
+        return None;
+    }
+    let choices = [
+        (
+            Tool::CallDrill,
+            "Call or fold?",
+            "Face the same bet with five hands and compare your choices.",
+        ),
+        (
+            Tool::FlopDrill,
+            "Play a flop",
+            "Try one round with king–queen. No betting on later streets.",
+        ),
+        (
+            Tool::ThroughDrill,
+            "Play to river",
+            "Play up to three rounds with the same cards. Review each choice.",
+        ),
+    ];
+    let w = ((right - left - 14.) / 3.).min(143.);
+    for (i, (tool, title, hint)) in choices.into_iter().enumerate() {
+        let tile = rect(left + i as f32 * (w + 7.), y - 17., w, 34.);
+        let hot = hit(ui, tile, title);
+        hot.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+        let over = hot.hovered() || hot.has_focus();
+        let shade = if i == 0 { MINT } else { BLUE };
+        let fill = PANEL.lerp_to_gamma(shade, if over { 0.22 } else { 0.09 });
+        ui.painter().rect_filled(tile, 8, fill);
+        let color = if over { TEXT } else { shade };
+        ui.painter().text(
+            tile.center(),
+            Align2::CENTER_CENTER,
+            title,
+            bold(15.),
+            color,
+        );
+        if hot.has_focus() {
+            outline(ui, tile.expand(1.), 9, TEXT);
+        }
+        if hot.on_hover_text(hint).clicked() {
+            return Some(tool);
+        }
+    }
+    if right - left > 3. * w + 38. {
+        ui.painter()
+            .hline(left + 3. * w + 30. ..=right, y, Stroke::new(1., LINE));
+    }
+    None
+}
+
 fn shortcuts(ui: &Ui, r: Rect, tiles: Rect, y: f32, resume_review: bool) -> Option<Page> {
     let p = ui.painter();
     heading(ui, pos2(r.left(), y), "Explore", 19., TEXT);
     let x = r.right() - 192.;
-    p.hline(r.left() + 88. ..=x - 158., y, Stroke::new(1., LINE));
+
     right(ui, pos2(x - 12., y), "Deck this session", 14., MUTED);
     let deck = Deck::current(ui);
     for (mode, name, left, width) in [
