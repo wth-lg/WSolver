@@ -1,8 +1,10 @@
 //! Combine the player's marks with public actions and their own dealt cards.
+mod board;
 mod controls;
 mod dates;
 mod saved;
 
+use board::Board;
 pub(super) use saved::View;
 use serde::{Deserialize, Serialize};
 
@@ -80,11 +82,17 @@ struct Criteria {
     scope: Scope,
     note: String,
     street: Option<Street>,
+    #[serde(default, skip_serializing_if = "Board::empty")]
+    board: Board,
     line: Vec<Step>,
     hero: bool,
 }
 
 impl Criteria {
+    fn matches_frame(&self, frame: &history::Frame) -> bool {
+        self.street.is_none_or(|s| s == frame.street) && self.board.matches(&frame.board)
+    }
+
     fn matches_line(&self, frame: &history::Frame, action: usize) -> bool {
         let end = action + 1;
         end >= self.line.len()
@@ -99,7 +107,7 @@ impl Criteria {
     // (including any earlier blind posts). Never span a street boundary.
     fn target(&self, hand: &Hand) -> Option<Cursor> {
         for (street, frame) in hand.streets.iter().enumerate() {
-            if self.street.is_some_and(|s| s != frame.street) {
+            if !self.matches_frame(frame) {
                 continue;
             }
             if self.line.is_empty() {
@@ -172,6 +180,7 @@ pub(super) struct Filter {
     pub outside: usize,
     pub rejected: usize,
     draft: Option<Criteria>,
+    editing_board: bool,
     reset_editor: bool,
     pub reset_scroll: bool,
 }
@@ -258,11 +267,11 @@ impl Filter {
     }
 
     pub fn matches_choice(&self, frame: &history::Frame, action: usize) -> bool {
-        self.street().is_none_or(|s| s == frame.street) && self.criteria.matches_line(frame, action)
+        self.criteria.matches_frame(frame) && self.criteria.matches_line(frame, action)
     }
 
     pub fn targets_action(&self) -> bool {
-        !self.criteria.line.is_empty()
+        !self.criteria.line.is_empty() || !self.criteria.board.empty()
     }
 
     pub fn active(&self) -> bool {
@@ -342,9 +351,7 @@ impl Filter {
                     };
                     target
                 }
-                Outcome::Error { .. }
-                    if self.criteria.street.is_none() && self.criteria.line.is_empty() =>
-                {
+                Outcome::Error { .. } if self.street().is_none() && !self.targets_action() => {
                     Cursor::default()
                 }
                 _ => continue,

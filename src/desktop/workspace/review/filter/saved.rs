@@ -66,6 +66,8 @@ impl View {
             && (self.matched == 0) == self.selected.is_none()
             && short(&self.query)
             && short(&c.note)
+            && (c.board.empty()
+                || (c.street != Some(Street::Preflop) && c.records != Records::Errors))
             && c.line.len() <= controls::MAX_STEPS
             && (!c.hero || !c.line.is_empty())
             && self
