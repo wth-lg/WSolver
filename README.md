@@ -12,12 +12,19 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.66.0**. Each ZIP includes its own guide. To resume
-[live progress](docs/local-tools.md#save-live-progress) from 0.65 or earlier,
+This guide covers **0.67.0**. Each ZIP includes its own guide. To resume
+[live progress](docs/local-tools.md#save-live-progress) from 0.66 or earlier,
 keep the original app in a separate Finder folder. Only the same build
 can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
+
+**Will two methods play the same cards alike?** Press **Command-K**,
+type `accuracy lesson` and press **Return**. Predict how far apart
+two methods are on a 3 bb bet with pocket queens.
+Choose **Check my pick**, then
+**Tighten goal → Solve this goal**. Choose **Edit this study** to
+investigate [which hands changed and what it cost](docs/three-methods.md).
 
 **Which bet would you keep?** Press **Command-K**, type `sizing lesson`
 and press **Return**. Decide between 3 bb, 8 bb and a shove. Choose
@@ -414,7 +421,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.66.0, build 70).
+The script builds and verifies `target/WSolver.app` (0.67.0, build 71).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
