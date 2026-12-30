@@ -1,4 +1,5 @@
 //! Follow the real legal actions around a cash table with up to five limps.
+mod methods;
 mod prices;
 mod seats;
 use super::{
@@ -59,6 +60,7 @@ fn train(stop: &AtomicBool) -> Result<Lesson, String> {
         grid: false,
         profile: Arc::new(profile),
         prices: prices::Prices::default(),
+        methods: methods::Comparison::default(),
     })
 }
 
@@ -68,6 +70,7 @@ pub(super) struct Lesson {
     grid: bool,
     profile: Arc<Profile>,
     prices: prices::Prices,
+    methods: methods::Comparison,
 }
 
 fn range(ui: &Ui, r: Rect, node: Node<'_>, d: &Decision, hand: &mut usize, focus: bool) {
@@ -185,11 +188,19 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, screen: &mut Screen<Lesson
     }
     let left = area.with_max_x(area.left() + area.width() * 0.524);
     let right = area.with_min_x(left.right() + gap);
-    heading(ui, row.left_center(), "Limp pots", 20., TEXT);
     if let Screen::Ready(study) = screen {
+        let before = study.profile.rule();
+        if study.methods.show(ui, row, left, right, &mut study.profile) {
+            if before != study.profile.rule() {
+                study.prices = prices::Prices::default();
+            }
+            return;
+        }
+        heading(ui, row.left_center(), "Limp pots", 20., TEXT);
         study.show(ui, row, left, right);
         return;
     }
+    heading(ui, row.left_center(), "Limp pots", 20., TEXT);
     static TABLE: LazyLock<Tree> = LazyLock::new(|| Tree::new(&game(), 2048).unwrap());
     let line = preset(2);
     seats::draw(ui, left, TABLE.replay(&line).unwrap(), &line);
@@ -211,9 +222,9 @@ impl Lesson {
             .enumerate()
         {
             let r = rect(
-                row.left() + 129. + i as f32 * 130.,
+                row.left() + 116. + i as f32 * 115.,
                 row.top(),
-                122.,
+                109.,
                 row.height(),
             );
             let line = preset(i);
@@ -268,7 +279,7 @@ impl Lesson {
         let d = self.profile.decision(node.index()).unwrap();
         let switch = button(
             ui,
-            rect(row.left() + 664., row.top(), 166., row.height()),
+            rect(row.left() + 578., row.top(), 138., row.height()),
             if self.grid {
                 "Show table"
             } else {
@@ -294,7 +305,11 @@ impl Lesson {
         } else {
             format!("{} bb to call", bb(owed))
         };
-        let caption = format!("{} bb already in   ·   {cost}", bb(paid));
+        let caption = format!(
+            "{} bb already in   ·   {cost}   ·   {}",
+            bb(paid),
+            methods::name(self.profile.rule())
+        );
         heading(ui, r.min + vec2(0., 14.), &title, 22., TEXT);
         label(ui, r.min + vec2(0., 45.), &caption, 15., MUTED);
         readout(
