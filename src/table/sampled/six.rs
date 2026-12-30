@@ -2,6 +2,7 @@
 //! Prepare winner payouts once and reuse them across every sampled deal.
 //! Folded cards still block the deck and folded chips still enter the pot.
 
+mod challenge;
 mod chart;
 mod continuation;
 mod evaluate;
@@ -10,6 +11,7 @@ mod study;
 mod train;
 mod walk;
 pub use crate::table::late::Rule;
+pub use challenge::{Challenge, Gains};
 pub use chart::{Chart, Sampling};
 pub use continuation::{Continuation, TrainingDraws};
 pub use evaluate::{Evaluation, Reply, Response};
