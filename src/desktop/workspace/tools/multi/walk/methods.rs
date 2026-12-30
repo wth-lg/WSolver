@@ -111,7 +111,7 @@ impl Page {
         if let Stage::Ready(c) = &self.stage {
             match &mut self.view {
                 View::Hands(page) => {
-                    if page.show(ui, r, c) {
+                    if page.show(ui, r, c, node) {
                         self.view = View::Moves;
                         focus(ui, "Compare hands");
                     }
