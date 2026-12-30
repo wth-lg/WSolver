@@ -16,6 +16,13 @@ three methods also reached the tighter 0.025% target across both
 four-game comparisons. PDCFR+ was fastest on this hand. All three
 agreed on when the single-size choices were too close to separate.
 
+A passing gain can hide different strategies. In the [accuracy lesson](three-methods.md),
+the two methods both pass a 0.5% target while the same small bet with
+pocket queens differs by **27.15 percentage points**. Follow the
+[paired solves](../src/three/physical/methods.rs) and the [one-decision
+substitution](../src/three/physical/methods/switch.rs) to check values
+against both sets of opponents.
+
 [Set an overall bet rate](opening-rate.md) to compare how the same methods
 handle a constraint across many hands. In 362 timed solves with four
 different rules and trees, all measured strategies met the requested
