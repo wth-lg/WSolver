@@ -1,12 +1,9 @@
 //! Prices use fresh proposals shared by all actions at one decision.
-use super::{Action, Line, Profile, Screen, bb, class, color, rate};
+use super::{Action, Profile, Screen, bb, class, color, rate};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use std::sync::Arc;
-use wsolver::table::sampled::{
-    chart::Options,
-    six::{Chart, Sampling},
-};
+use wsolver::table::sampled::six::{Chart, Sampling};
 
 #[derive(Default)]
 pub(super) struct Prices {
@@ -28,7 +25,6 @@ impl Prices {
         r: Rect,
         p: &Arc<Profile>,
         node: usize,
-        line: &Line,
         hand: usize,
     ) -> bool {
         let tab = rect(r.right() - 132., r.top(), 132., 36.);
@@ -69,32 +65,10 @@ impl Prices {
         }
         if self.node != Some(node) {
             let profile = p.clone();
-            let actor = p.decision(node).unwrap().actor;
-            let sampling = if line.iter().all(|&(_, a)| a == Action::Fold) {
-                Sampling::Uniform
-            } else if line.iter().any(|&(seat, _)| seat == actor) {
-                Sampling::Balanced
-            } else {
-                Sampling::Focused
-            };
-            // Early actions have many continuations. Reserve both intervals
-            // used by the whole-profile response check before measuring.
-            let proposals = match line.len() {
-                0 => 65_536,
-                1 => 98_304,
-                2 => 163_840,
-                _ => 262_144,
-            };
-            let opts = Options {
-                skip: 524_288 + 131_072,
-                proposals,
-                threads: 8,
-                max_memory_mb: 128,
-            };
             self.node = Some(node);
             self.screen = Screen::launch(move |cancel| {
                 profile
-                    .chart_with(node, opts, sampling, cancel)?
+                    .study_chart(node, cancel)?
                     .ok_or("Measurement stopped.".into())
             });
             ui.ctx().request_discard("Measure this line");
@@ -170,6 +144,7 @@ fn draw(ui: &Ui, r: Rect, c: &Chart, hand: Option<usize>) {
     for (x, h) in [(0.48, "Net bb"), (0.76, contrast.as_str()), (1., "Gap SE")] {
         right(ui, col(x, 14.), h, 14., MUTED);
     }
+    let step = if c.actions.len() == 4 { 32. } else { 41. };
     let mut spoken = format!("Estimated values for {scope}, in big blinds. ");
     for (i, &a) in c.actions.iter().enumerate() {
         let name = match a {
@@ -189,19 +164,33 @@ fn draw(ui: &Ui, r: Rect, c: &Chart, hand: Option<usize>) {
                     .map_or_else(|| "n/a".into(), |s| format!("{:.3}", s / 2.)),
             )
         };
-        let top = 32. + i as f32 * 41.;
-        let tile = rect(r.left(), r.top() + top, r.width(), 36.);
+        let top = 32. + i as f32 * step;
+        let tile = rect(r.left(), r.top() + top, r.width(), step - 5.);
         ui.painter().rect_filled(tile, 7, WELL);
         heading(ui, tile.left_center() + vec2(9., 0.), &name, 15., color(a));
         for (x, s) in [(0.48, &net), (0.76, &gap), (1., &se)] {
-            right(ui, col(x, top + 18.), s, 15., TEXT);
+            right(ui, col(x, top + (step - 5.) * 0.5), s, 15., TEXT);
         }
         spoken += &format!("{name}, net {net}. ");
         if i != passive {
             spoken += &format!("Difference from {base} {gap}, standard error {se}. ");
         }
     }
-    let y = 32. + c.actions.len() as f32 * 41. + 14.;
+    let mut y = 32. + c.actions.len() as f32 * step + 12.;
+    if let [.., Action::RaiseTo(small), Action::RaiseTo(large)] = c.actions.as_slice() {
+        let i = c.actions.len() - 1;
+        let pair = v.difference(i, i - 1).unwrap();
+        let gap = signed(pair.ticks);
+        let se = pair
+            .standard_error
+            .map_or_else(|| "n/a".to_owned(), |s| format!("{:.3}", s / 2.));
+        let name = format!("{} minus {} bb", bb(*large), bb(*small));
+        heading(ui, r.min + vec2(9., y), &name, 15., TEXT);
+        right(ui, col(0.76, y), &gap, 15., TEXT);
+        right(ui, col(1., y), &se, 15., TEXT);
+        spoken += &format!("{name}, difference {gap}, standard error {se}. ");
+        y += 24.;
+    }
     let method = match c.sampling {
         Sampling::Uniform => "Uniform",
         Sampling::Focused => "Focused",
@@ -216,20 +205,27 @@ fn draw(ui: &Ui, r: Rect, c: &Chart, hand: Option<usize>) {
         |p| format!("Estimated line frequency   {}", frequency(p)),
     );
     label(ui, r.min + vec2(0., y), &source, 14., TEXT);
-    label(ui, r.min + vec2(0., y + 23.), &odds, 14., MUTED);
+    label(ui, r.min + vec2(0., y + 20.), &odds, 14., MUTED);
     let (caution, ink) = if v.prefix_fallback + v.actor_fallback + v.suffix_fallback > 0 {
         ("Includes untrained moves. ", GOLD)
     } else if v.effective_samples < 100. {
         ("Thin sample. ", GOLD)
     } else if row.training.counterfactual < 100 {
         ("Sparse training. ", GOLD)
+    } else if c.line_probability.is_some_and(|p| p < 0.0001) {
+        ("Rare line. ", GOLD)
     } else {
         ("", MUTED)
     };
+    let scope = if hand.is_some() {
+        "Net EV includes blinds."
+    } else {
+        "Each price assumes every hand takes that move. Net EV includes blinds."
+    };
     let note = format!(
-        "{caution}Net EV is average profit including blinds. Gap SE is the standard error of the difference. It excludes training noise. No postflop bets."
+        "{caution}{scope} Gap SE is the standard error on test deals only. No postflop bets."
     );
-    paragraph(ui, r.with_min_y(r.top() + y + 43.), &note, ink);
+    paragraph(ui, r.with_min_y(r.top() + y + 36.), &note, ink);
     readout(ui, r, "values", || {
         format!("{spoken}{source}. {odds}. {note}")
     });

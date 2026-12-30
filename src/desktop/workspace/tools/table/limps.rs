@@ -364,7 +364,7 @@ impl Lesson {
         }
         if self
             .prices
-            .show(ui, r, &self.profile, node.index(), &self.line, self.hand)
+            .show(ui, r, &self.profile, node.index(), self.hand)
         {
             return;
         }
