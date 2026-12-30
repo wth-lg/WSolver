@@ -1,4 +1,5 @@
 //! Compare two policies at the first decision of a separate local study.
+mod read;
 use super::{
     Action, FULL, Profile, Screen, bb, class, color, example, methods, prices::signed, range, rate,
 };
@@ -11,6 +12,7 @@ use wsolver::table::sampled::six::Comparison;
 pub(super) struct Extra {
     pub open: bool,
     original: bool,
+    guide: read::Guide,
     focus: bool,
     screen: Screen<Comparison>,
 }
@@ -24,6 +26,7 @@ impl Drop for Extra {
 impl Extra {
     pub fn start(&mut self, profile: &Arc<Profile>, node: usize) {
         self.open = true;
+        self.guide = read::Guide::default();
         self.focus = true;
         self.original = false;
         if matches!(&self.screen, Screen::Ready(c) if c.original.node == node
@@ -50,11 +53,17 @@ impl Extra {
             return;
         }
         heading(ui, row.left_center(), "Extra training", 20., TEXT);
-        if button(ui, row.with_min_x(row.right() - 135.), "Back to pot", None)
-            || (ui.is_enabled()
-                && ui.memory(|m| m.allows_interaction(ui.layer_id()))
-                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)))
-        {
+        let back = button(ui, row.with_min_x(row.right() - 135.), "Back to pot", None);
+        let escape = ui.is_enabled()
+            && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if escape && self.guide.open {
+            self.guide.open = false;
+            self.focus = true;
+            ui.ctx().request_discard("Return to both prices");
+            return;
+        }
+        if back || escape {
             self.open = false;
             ui.ctx().request_discard("Keep the original game");
             return;
@@ -109,11 +118,11 @@ impl Extra {
         }
         .unwrap();
         range(ui, left, node, d, hand, std::mem::take(&mut self.focus));
-        details(ui, side, c, *hand);
+        details(ui, side, c, *hand, &mut self.guide);
     }
 }
 
-fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize) {
+fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize, guide: &mut read::Guide) {
     panel(ui, side);
     let r = side.shrink(18.);
     let at = |x, y| r.min + vec2(x, y);
@@ -124,12 +133,32 @@ fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize) {
     }
     let base = &c.original;
     let hand = format!("{}   ·   {}", class(h), FULL[base.actor]);
-    heading(ui, at(86., 12.), &hand, 20., TEXT);
+    heading(ui, at(86., 12.), &hand, 18., TEXT);
     let node = c.continuation.original().tree().node(base.node).unwrap();
     let pot = bb(node.bets().iter().sum());
     let paid = bb(node.bets()[base.actor]);
     let stakes = format!("Pot {pot} bb   ·   {paid} bb already in");
     label(ui, at(86., 37.), &stakes, 15., MUTED);
+    let tab = rect(r.right() - 119., r.top() + 4., 119., 38.);
+    let action = if guide.open {
+        "Show numbers"
+    } else {
+        "Explain hand"
+    };
+    if button(ui, tab, action, Some(BLUE)) {
+        guide.open = !guide.open;
+        ui.ctx().request_discard("Read this comparison");
+    }
+    if guide.open {
+        readout(
+            ui,
+            r.with_max_y(r.top() + 48.).with_max_x(tab.left() - 3.),
+            "explained hand",
+            || format!("{hand}. Sample cards, {}. {stakes}.", card_names(&cards)),
+        );
+        guide.show(ui, r.with_min_y(r.top() + 62.), c, h);
+        return;
+    }
     let rows = [&base.classes[h], &c.retrained.classes[h]];
     let mut spoken = format!("{hand}. Sample cards, {}. {stakes}. ", card_names(&cards));
     heading(ui, at(8., 77.), "Training deals", 14., MUTED);
