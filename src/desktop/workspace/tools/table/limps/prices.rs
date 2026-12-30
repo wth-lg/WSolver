@@ -1,4 +1,5 @@
 //! Prices use fresh proposals shared by all actions at one decision.
+mod explain;
 use super::{Action, Profile, Screen, action_color, bb, class, rate};
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -8,6 +9,7 @@ use wsolver::table::sampled::six::{Chart, Sampling};
 pub(super) struct Prices {
     profile: Arc<Profile>,
     open: bool,
+    pair: Option<explain::Pair>,
     pub(super) all: bool,
     node: Option<usize>,
     screen: Screen<Chart>,
@@ -23,6 +25,7 @@ impl Prices {
         Self {
             profile: profile.clone(),
             open: false,
+            pair: None,
             all: false,
             node: None,
             screen: Screen::First,
@@ -41,6 +44,7 @@ impl Prices {
             Some(BLUE),
         ) {
             self.open = !self.open;
+            self.pair = None;
             ui.ctx().request_discard("Toggle action values");
         }
         if !self.open {
@@ -54,8 +58,16 @@ impl Prices {
         let header = b.with_max_y(b.top() + 36.);
         let body = b.with_min_y(header.bottom() + 10.);
         let mut all = self.all;
+        let mut pair = if self.node == Some(node) {
+            self.pair
+        } else {
+            None
+        };
+        let state = self.profile.tree().node(node).unwrap();
+        let paid = state.bets()[state.actor().unwrap()];
+        let price = state.bets().iter().copied().max().unwrap();
         if let Some(c) = self.measure(ui, header, body, node) {
-            let w = (b.width() - 8.) / 2.;
+            let w = (b.width() - 16.) / 3.;
             for (i, name) in [format!("Hand   ·   {}", class(hand)), "Whole range".into()]
                 .iter()
                 .enumerate()
@@ -66,9 +78,32 @@ impl Prices {
                     ui.ctx().request_discard("Change EV scope");
                 }
             }
-            draw(ui, body, c, if all { None } else { Some(hand) });
+            if button(
+                ui,
+                header.with_min_x(header.right() - w),
+                if pair.is_some() {
+                    "All prices"
+                } else {
+                    "Explain EV"
+                },
+                if pair.is_some() { None } else { Some(BLUE) },
+            ) {
+                pair = if pair.is_some() {
+                    None
+                } else {
+                    Some(explain::Pair::default())
+                };
+                ui.ctx().request_discard("Read a pair of prices");
+            }
+            let selected = (!all).then_some(hand);
+            if let Some(pair) = &mut pair {
+                pair.show(ui, body, c, selected, paid, price)
+            } else {
+                draw(ui, body, c, selected)
+            }
         }
         self.all = all;
+        self.pair = pair;
         true
     }
 
