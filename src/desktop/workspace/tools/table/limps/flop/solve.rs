@@ -1,4 +1,5 @@
 //! Compare a learned frequency with two separate checks on new deals.
+mod compare;
 mod range;
 mod replies;
 use super::super::methods::{grouped, name};
@@ -20,6 +21,7 @@ pub(super) struct ResultView {
     pub(super) hand: [u8; 2],
     pending: Screen<Selection>,
     range: range::Panel,
+    compare: compare::Panel,
     replies: replies::Panel,
 }
 
@@ -58,6 +60,7 @@ pub(super) fn train(
         hand,
         pending: Screen::First,
         range: range::Panel::default(),
+        compare: compare::Panel::default(),
         replies: replies::Panel::default(),
     })
 }
@@ -90,6 +93,12 @@ impl ResultView {
                 self.range.failure = Some(message);
             }
             _ => {}
+        }
+        if self
+            .compare
+            .show(ui, row, left.union(side), board, self.hand, &self.study)
+        {
+            return false;
         }
         if self
             .replies
@@ -141,6 +150,17 @@ impl ResultView {
         ) {
             self.replies.open(&self.study);
             ui.ctx().request_discard("Fit one reply at a time");
+            return false;
+        }
+        if button(
+            ui,
+            rect(row.right() - 542., row.top(), 135., row.height()),
+            "Compare six",
+            None,
+        ) {
+            self.compare.open(&self.study, self.bet);
+            ui.ctx()
+                .request_discard("Compare update rules on the same flop");
             return false;
         }
         ledger(ui, left, f, board);
