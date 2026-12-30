@@ -12,13 +12,23 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.77.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.78.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. Versions 0.75 through 0.77 share eight newer slots.
-For studies using any method besides Stock, open 0.76 or 0.77.
+can resume it. Versions 0.75 through 0.78 share eight newer slots.
+For studies using any method besides Stock, open 0.76 through 0.78.
 
 ## Mac quick start
+
+**How would you play top pair?** Press **Command-K**, type `play flop` and
+press Return. Check with **1**, then call with **2**. Choose **Why this
+result?** to see the best five cards. Choose **Back to deal → Review
+my moves** to compare your choices on two fresh samples. Repeat your pair
+with **R** or draw another with **N** from the completed hand.
+[Try a different flop or six players](docs/after-call.md) or
+[compare six training methods](docs/cfr-research.md#which-method-after-the-call).
+This exercise freezes preflop play and allows one bet on the flop.
+The turn and river run out without further betting.
 
 **Would you raise with king–queen?** Press **Command-K**, type `squeeze`,
 press Return and choose **Practice squeeze**. Use **1**, **2** or **3**
@@ -27,7 +37,7 @@ then **See results**. Close decisions stay ungraded. Choose **Study this
 hand → Compare EV → Explain EV** from a reviewed decision to see what
 each move costs. [Try different raise sizes](docs/squeeze.md#try-another-amount)
 or [compare six training methods](docs/cfr-research.md#which-method-for-a-squeeze).
-This six-player game stops betting after the preflop calls. It has no rake
+This preflop exercise stops betting after the calls. It has no rake
 or fourth bet.
 
 **Want to stop now and keep training later?** Choose **Home → Saved
@@ -501,7 +511,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.77.0, build 81).
+The script builds and verifies `target/WSolver.app` (0.78.0, build 82).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
