@@ -198,11 +198,18 @@ impl Panel {
         incoming: Option<Progress>,
     ) -> Option<Choice> {
         let title = match &self.state {
+            Listing(_) if self.saving => "Where should we save?",
+            Listing(_) => "Your live studies",
             ConfirmDelete(_) => "Delete saved progress?",
             _ if self.saving => "Save progress",
             _ => "Saved progress",
         };
+        let summary;
         let subtitle = match &self.state {
+            Listing(shelf) => {
+                summary = shelf.subtitle(self.saving);
+                Some(summary.as_str())
+            }
             Ready(Some(review)) | ConfirmDelete(review) => review.name(),
             _ => None,
         }
@@ -222,13 +229,18 @@ impl Panel {
             "Back"
         };
         if button(ui, rect(x, bottom, 122., 40.), back, None) || escape(ui) {
-            return Some(Choice::Back);
+            return Some(if self.browsing && matches!(self.state, Ready(_)) {
+                Choice::Browse
+            } else {
+                Choice::Back
+            });
         }
         let action = rect(r.right() - 176., bottom, 176., 40.);
         let details = at(79., 190.);
         let note = at(287., 77.);
         match &self.state {
             Deleting(_) => unreachable!(),
+            Listing(shelf) => return shelf.draw(ui, at(76., 290.), self.saving),
             Checking(_) => label(ui, pos2(x, y + 110.), "Checking this Mac…", 16., TEXT),
             Saving(_) => message(
                 ui,

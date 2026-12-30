@@ -1,6 +1,8 @@
 //! The card owns one reviewed generation. Only a confirmed switch releases Study.
 mod card;
 mod record;
+mod shelf;
+use shelf::{Page, Request, Slot};
 
 use super::{
     worker::{Boundary, Read, Trainer},
@@ -25,10 +27,6 @@ use wsolver::{
 
 pub(super) const ELIGIBILITY: &str =
     "Save progress works with live Stock at round 1 or a multiple of 10, before time runs out.";
-
-fn directory() -> Result<PathBuf, String> {
-    Ok(store::directory()?.join("Live Studies").join("1"))
-}
 
 struct Review {
     entry: Entry,
@@ -57,6 +55,7 @@ fn original(entry: &Entry) -> Result<(String, Setup, Tree), String> {
 }
 
 pub(super) struct Reload {
+    slot: Slot,
     entry: Entry,
     tree: Tree,
     readers: Vec<Weak<Solved>>,
@@ -73,7 +72,7 @@ pub(super) fn restore(
         }
         thread::sleep(Duration::from_millis(10));
     }
-    let (live, step) = local::restore(&directory()?, &saved.entry, saved.tree, cancel)?;
+    let (live, step) = local::restore(&saved.slot.directory()?, &saved.entry, saved.tree, cancel)?;
     let progress = match &step {
         CompactStep::Paused(p) => *p,
         CompactStep::Solved(s) => match s.method() {
@@ -91,12 +90,15 @@ pub(super) fn restore(
 
 pub(in crate::desktop) struct Panel {
     saving: bool,
+    slot: Slot,
+    browsing: bool,
     name: String,
     state: StateOfFile,
 }
 
 enum StateOfFile {
-    Checking(JoinHandle<Result<Option<Review>, String>>),
+    Checking(JoinHandle<Result<Page, String>>),
+    Listing(Box<shelf::Shelf>),
     Ready(Option<Box<Review>>),
     ConfirmDelete(Box<Review>),
     Deleting(JoinHandle<Result<(), String>>),
@@ -109,6 +111,8 @@ enum Choice {
     Remove,
     Load,
     Save(String),
+    Pick(Slot),
+    Browse,
 }
 
 use StateOfFile::*;
@@ -120,20 +124,14 @@ impl Panel {
                 "Wait for the current job to finish before opening saved progress.".into(),
             ))
         } else {
-            match thread::Builder::new().spawn(|| {
-                Ok(local::preview_study(&directory()?)?.map(|entry| Review {
-                    original: original(&entry),
-                    entry,
-                }))
-            }) {
-                Ok(job) => Checking(job),
-                Err(e) => Notice(Err(format!("Could not check for saved progress. {e}"))),
-            }
+            shelf::check(Request::Open, saving)
         };
         Self {
             saving,
             state,
             name: String::new(),
+            slot: Slot::default(),
+            browsing: false,
         }
     }
 
@@ -141,6 +139,8 @@ impl Panel {
         Self {
             saving: false,
             name: String::new(),
+            slot: Slot::default(),
+            browsing: false,
             state: Notice(Err(format!(
                 "Couldn’t reopen progress.\n{error}\n\nYour previous setup is still editable. Choose Back to return to Solve settings."
             ))),
@@ -169,7 +169,14 @@ impl Panel {
                 let failure = "The saved progress worker stopped unexpectedly.";
                 self.state = match std::mem::replace(&mut self.state, Ready(None)) {
                     Checking(job) => match job.join().unwrap_or_else(|_| Err(failure.into())) {
-                        Ok(review) => Ready(review.map(Box::new)),
+                        Ok(Page::Study(slot, review)) => {
+                            self.slot = slot;
+                            Ready(review)
+                        }
+                        Ok(Page::List(shelf)) => {
+                            self.browsing = true;
+                            Listing(shelf)
+                        }
                         Err(e) => Notice(Err(e)),
                     },
                     Deleting(job) => Notice(
@@ -200,7 +207,13 @@ impl Desk {
             return;
         };
         ui.ctx().request_repaint();
+        let slot = panel.slot;
         panel.state = match (choice, panel.state) {
+            (Choice::Pick(slot), Listing(_)) => shelf::check(Request::Select(slot), panel.saving),
+            (Choice::Browse, _) => {
+                panel.name.clear();
+                shelf::check(Request::All, panel.saving)
+            }
             (Choice::Back, ConfirmDelete(review)) => Ready(Some(review)),
             (Choice::Back, Saving(job)) => {
                 job.cancel();
@@ -209,7 +222,7 @@ impl Desk {
             (Choice::Remove, Ready(Some(review))) => ConfirmDelete(review),
             (Choice::Remove, ConfirmDelete(review)) => {
                 match thread::Builder::new()
-                    .spawn(move || local::remove(&directory()?, &review.entry))
+                    .spawn(move || local::remove(&slot.directory()?, &review.entry))
                 {
                     Ok(job) => Deleting(job),
                     Err(e) => Notice(Err(format!("Could not delete saved progress. {e}"))),
@@ -219,7 +232,7 @@ impl Desk {
                 let job = self.live.as_mut().and_then(|live| {
                     live.worker.request(move |trainer, cancel| {
                         local::save_study(
-                            &directory()?,
+                            &slot.directory()?,
                             review.as_ref().map(|r| &r.entry),
                             &record::encode(name, &trainer.recipe)?,
                             &trainer.live,
@@ -235,7 +248,7 @@ impl Desk {
                 }
             }
             (Choice::Load, Ready(Some(review))) => {
-                if let Err(e) = self.reopen_progress(*review) {
+                if let Err(e) = self.reopen_progress(slot, *review) {
                     Notice(Err(e))
                 } else {
                     return;
@@ -246,7 +259,7 @@ impl Desk {
         self.progress = Some(panel);
     }
 
-    fn reopen_progress(&mut self, review: Review) -> Result<(), String> {
+    fn reopen_progress(&mut self, slot: Slot, review: Review) -> Result<(), String> {
         let (_, original, tree) = review.original?;
         let info = review.entry.info()?;
         let mut draft = original.clone();
@@ -265,6 +278,7 @@ impl Desk {
         self.parents.clear();
         self.state = State::Editing;
         let reload = Reload {
+            slot,
             entry: review.entry,
             tree,
             readers,
