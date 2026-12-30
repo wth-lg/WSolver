@@ -21,7 +21,8 @@ above. Try the five questions before reading the example answers.
   After answering, **Next miss** cycles through the decisions where
   the alternative came out ahead. **Back to results** brings you back.
 - Switch to Home and choose the same exercise to continue in this
-  window. **New set** on question five clears the list. Returning
+  window. To [keep a set on this Mac](saved-drills.md), press **D** on a
+  question or its feedback. **New set** on question five clears the list. Returning
   to the public line with **Back to line** also leaves this set.
 
 ## Read your first result
