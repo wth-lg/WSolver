@@ -29,7 +29,7 @@ pub(in super::super) struct Panel {
     screen: Screen<Lesson<ThreeBet>>,
     pick: Option<usize>,
     practice: bool,
-    after_call: bool,
+    after_call: Option<bool>,
     editor: Option<editor::Editor>,
 }
 
@@ -40,13 +40,13 @@ impl Drop for Panel {
 }
 
 impl Panel {
-    pub(in super::super) fn after_call() -> Self {
+    pub(in super::super) fn after_call(through: bool) -> Self {
         let mut panel = Self::default();
-        panel.start_flop();
+        panel.start_flop(through);
         panel
     }
-    fn start_flop(&mut self) {
-        self.after_call = true;
+    fn start_flop(&mut self, through: bool) {
+        self.after_call = Some(through);
         self.screen = train(ThreeBet::default(), None);
     }
     pub(in super::super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
@@ -90,7 +90,7 @@ impl Panel {
         ) {
             return;
         }
-        if self.after_call
+        if let Some(through) = self.after_call
             && let Screen::Error(message) = screen
         {
             panel(ui, area);
@@ -102,16 +102,20 @@ impl Panel {
                 "Retry flop practice",
                 Some(MINT),
             ) {
-                self.start_flop();
+                self.start_flop(through);
                 ui.ctx().request_discard("Repeat flop practice");
             }
             return;
         }
         if let Screen::Ready(study) = screen {
-            if std::mem::take(&mut self.after_call) {
+            if let Some(through) = self.after_call.take() {
                 study.line = study.totals.line(Caller);
                 study.line.push((3, super::Action::Call));
-                study.flop = Some(super::flop::Panel::practice(&study.profile, &study.line));
+                study.flop = Some(super::flop::Panel::practice(
+                    &study.profile,
+                    &study.line,
+                    through,
+                ));
             }
             if std::mem::take(&mut self.practice) {
                 study.start_practice();
