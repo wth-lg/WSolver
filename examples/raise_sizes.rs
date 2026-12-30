@@ -13,7 +13,7 @@ use wsolver::table::{
         six::{
             Chart, Opening, Profile,
             Rule::{self, *},
-            TWO_SIZES,
+            TWO_SIZES, raise_to_ticks,
         },
     },
 };
@@ -212,25 +212,6 @@ fn row(p: &Profile, sizes: [u32; 2], attempts: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn size(s: &str) -> Result<u32, String> {
-    let error = "Choose a raise to 2–100 bb in half-blind steps.";
-    let (whole, part) = s.trim().split_once('.').unwrap_or((s.trim(), ""));
-    let half = match part.trim_end_matches('0') {
-        "" => 0,
-        "5" => 1,
-        _ => return Err(error.into()),
-    };
-    let whole = whole
-        .parse::<u32>()
-        .ok()
-        .filter(|x| (2..=100).contains(x))
-        .ok_or(error)?;
-    if whole == 100 && half != 0 {
-        return Err(error.into());
-    }
-    Ok(whole * 2 + half)
-}
-
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
     let threads = args.get(1).map_or(Ok(8), |s| s.parse()).unwrap_or(0);
@@ -240,7 +221,7 @@ fn main() -> Result<(), String> {
     match args.first().map_or("hand", String::as_str) {
         "hand" if args.len() <= 2 => hand(threads, [5, 10]),
         "hand" if args.len() == 4 => {
-            let sizes = [size(&args[2])?, size(&args[3])?];
+            let sizes = [raise_to_ticks(&args[2])?, raise_to_ticks(&args[3])?];
             if sizes[1] <= sizes[0] {
                 return Err("Choose two different totals in increasing order.".into());
             }

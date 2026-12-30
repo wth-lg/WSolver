@@ -1,10 +1,10 @@
 //! The opening menu belongs to the game. Replace its study only on success.
 use super::{Action, FULL, Lesson, Line, Rule, Screen, bb, class, methods, train};
-use crate::desktop::paint::*;
+use crate::desktop::{fields::named_input, paint::*};
 use eframe::egui::*;
 use wsolver::table::sampled::{
     Options,
-    six::{EXAMPLE, TWO_SIZES},
+    six::{EXAMPLE, TWO_SIZES, raise_to_ticks},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,15 +84,108 @@ impl Totals {
     }
 }
 
+struct Draft {
+    first: String,
+    second: String,
+}
+impl From<Totals> for Draft {
+    fn from(totals: Totals) -> Self {
+        Self {
+            first: bb(totals.0),
+            second: totals.1.map(bb).unwrap_or_default(),
+        }
+    }
+}
+impl Draft {
+    fn parse(&self) -> Result<Totals, String> {
+        let first =
+            raise_to_ticks(&self.first).map_err(|e| format!("Check the first size. {e}"))?;
+        if self.second.trim().is_empty() {
+            return Ok(Totals(first, None));
+        }
+        let second =
+            raise_to_ticks(&self.second).map_err(|e| format!("Check the second size. {e}"))?;
+        if second <= first {
+            return Err(
+                "Enter the smaller amount first. Clear the second amount for a single raise size."
+                    .into(),
+            );
+        }
+        Ok(Totals(first, Some(second)))
+    }
+
+    fn edit(&mut self, ui: &mut Ui, r: Rect) {
+        let w = (r.width() - 10.) * 0.5;
+        for (i, (title, value)) in [
+            ("First total (bb)", &mut self.first),
+            ("Second total (bb)", &mut self.second),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tile = rect(r.left() + i as f32 * (w + 10.), r.top() + 286., w, 40.);
+            heading(ui, tile.min - vec2(0., 18.), title, 15., TEXT);
+            if named_input(
+                ui,
+                tile.with_max_x(tile.right() - 88.),
+                title,
+                title,
+                value,
+                false,
+            ) {
+                ui.ctx().request_discard("Update blind prices");
+            }
+            if let Ok(n) = raise_to_ticks(value) {
+                for (offset, symbol, verb, next) in
+                    [(84., "−", "Decrease", n - 1), (40., "+", "Increase", n + 1)]
+                {
+                    if !(4..=200).contains(&next) {
+                        continue;
+                    }
+                    let rect = rect(tile.right() - offset, tile.top(), 40., 40.);
+                    let response = keyed_button(ui, rect, symbol, None, (title, symbol));
+                    response.widget_info(|| {
+                        WidgetInfo::labeled(
+                            Role::Button,
+                            response.enabled(),
+                            format!("{verb} total {} by 0.5 bb", i + 1),
+                        )
+                    });
+                    if response.clicked() {
+                        *value = bb(next);
+                        ui.ctx()
+                            .request_discard("Change opening size by half a blind");
+                    }
+                }
+            }
+        }
+        let hint = "2 to 100 bb in steps of 0.5. The second size is optional.";
+        let row = rect(r.left(), r.top() + 340., r.width(), 36.);
+        paragraph(ui, row.with_max_x(row.right() - 118.), hint, MUTED);
+        readout(
+            ui,
+            row.with_max_x(row.right() - 118.),
+            "raise units",
+            || hint.to_owned(),
+        );
+        if !self.second.is_empty()
+            && button(ui, row.with_min_x(row.right() - 108.), "Clear second", None)
+        {
+            self.second.clear();
+            ui.ctx().request_discard("One opening size");
+        }
+    }
+}
+
 pub(super) struct Editor {
-    selected: Totals,
+    draft: Draft,
     pub(super) pending: Screen<Lesson>,
 }
 
 impl Editor {
     pub(super) fn new(selected: Totals) -> Self {
         Self {
-            selected,
+            draft: selected.into(),
             pending: Screen::First,
         }
     }
@@ -125,6 +218,7 @@ impl Editor {
         readout(ui, r.with_max_y(at(128.).y), "opening help", || {
             format!("Six seats, 100 big blinds each. {help}")
         });
+        let active = self.draft.parse().ok();
         let w = (r.width() - 10.) * 0.5;
         for (i, (text, totals)) in [
             ("2.5 bb only", BASE),
@@ -139,11 +233,12 @@ impl Editor {
                 at(140. + (i / 2) as f32 * 56.) + vec2((i % 2) as f32 * (w + 10.), 0.),
                 vec2(w, 46.),
             );
-            if button(ui, tile, text, (self.selected == totals).then_some(BLUE)) {
-                self.selected = totals;
+            if button(ui, tile, text, (active == Some(totals)).then_some(BLUE)) {
+                self.draft = totals.into();
                 ui.ctx().request_discard("Preview raise amounts");
             }
         }
+        self.draft.edit(ui, r);
         let tip = if matches!(self.pending, Screen::Error(_)) {
             "Training stopped. No changes were made. Try again or go back."
         } else if previous.is_some() {
@@ -164,14 +259,39 @@ impl Editor {
         );
         readout(ui, tip_area, "change study", || tip.to_owned());
         let r = right.shrink(22.);
-        self.selected.preview(ui, r, previous);
+        let totals = match self.draft.parse() {
+            Ok(totals) => totals,
+            Err(error) => {
+                heading(ui, r.min + vec2(0., 10.), "CHECK YOUR SIZES", 13., GOLD);
+                paragraph(ui, r.with_min_y(r.top() + 48.), &error, TEXT);
+                let example = "For example, with 0.5 bb already in the small blind, you add 2.5 bb to raise to 3 bb. Enter 3 as the total.";
+                let tile = rect(r.left(), r.top() + 114., r.width(), 112.);
+                ui.painter().rect_filled(tile, 10, WELL);
+                heading(
+                    ui,
+                    tile.min + vec2(16., 22.),
+                    "Count the blind once",
+                    16.,
+                    MINT,
+                );
+                paragraph(
+                    ui,
+                    tile.shrink(16.).with_min_y(tile.top() + 44.),
+                    example,
+                    MUTED,
+                );
+                readout(ui, r, "invalid size", || format!("{error} {example}"));
+                return false;
+            }
+        };
+        totals.preview(ui, r, previous);
         if button(
             ui,
             r.with_min_y(r.bottom() - 46.),
             "Train with sizes",
             Some(MINT),
         ) {
-            self.pending = train(self.selected, previous);
+            self.pending = train(totals, previous);
             ui.ctx().request_discard("Train a new opening game");
         }
         false
