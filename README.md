@@ -12,10 +12,11 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.75.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.76.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. The new studies use a separate folder.
+can resume it. Versions 0.75 and 0.76 share a separate set of eight slots.
+Use 0.76 to open studies that use a method other than Stock.
 
 ## Mac quick start
 
@@ -26,6 +27,12 @@ After restarting, open **Saved progress → Replace Study** and choose
 **Refine live → Continue**. [Keep up to eight live studies](docs/local-tools.md#save-live-progress).
 The first round is a teaching example. Its 18.75% gap is still far
 above the 0.03% target.
+
+**Ready to try a different method?** Choose **Library → Catch a bluff →
+Solve settings → Compact solver → PDCFR+ → Start live**. Open **Refine live**
+and [save a second study](docs/local-tools.md#keep-the-method-with-the-study).
+See [how the nine methods compare](docs/cfr-research.md#can-i-switch-methods-when-i-reopen-a-study)
+on a river and a turn.
 
 **Should you raise to 2.5 or 5 big blinds?** Press **Command-K**,
 type `preflop raise sizes` and press Return. Choose **2.5 and 5 bb →
@@ -410,8 +417,9 @@ against the other two on fresh deals.
 - Drop [river.ohh](examples/river.ohh) into **Review**.
   [Grade the river raise](docs/local-tools.md#grade-an-open-hand-history) with aces.
   Why did a winning hand show an estimated loss?
-- In a live **Compact solver → Stock** run, [Save progress](docs/local-tools.md#save-live-progress)
-  keeps up to eight studies on this Mac. Compatible updates can reopen them.
+- In a live **Compact solver** run, [Save progress](docs/local-tools.md#save-live-progress)
+  keeps up to eight studies across all nine methods on this Mac. Compatible
+  updates can reopen them.
 - In [Inspect live strategy](docs/local-tools.md#inspect-a-live-strategy),
   use [Line report](docs/local-tools.md#line-report) to compare a few cards
   or the full grid, or [price two rivers](docs/local-tools.md#compare-two-live-rivers).
@@ -483,7 +491,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.75.0, build 79).
+The script builds and verifies `target/WSolver.app` (0.76.0, build 80).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
