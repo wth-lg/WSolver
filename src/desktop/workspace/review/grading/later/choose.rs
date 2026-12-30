@@ -31,6 +31,18 @@ impl Comparison {
         readout(ui, rect(p.x, p.y, 610., 34.), "method title", || {
             title.clone()
         });
+        if self.first.is_none()
+            && button(
+                ui,
+                rect(r.right() - 301., p.y, 138., 34.),
+                "All methods",
+                Some(MINT),
+            )
+            && !repeating(ui)
+        {
+            self.open_survey(ui.ctx());
+            return None;
+        }
         if button(
             ui,
             rect(r.right() - 152., p.y, 152., 34.),

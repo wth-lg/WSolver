@@ -1,0 +1,212 @@
+//! One recorded move, one trainer in memory and one row per method.
+use super::*;
+use session::retry;
+use view::{amount, average, percent};
+
+#[derive(Clone, Copy)]
+pub(super) struct Survey {
+    from: usize,
+    next: Option<usize>,
+}
+
+impl Comparison {
+    pub(super) fn open_survey(&mut self, ctx: &Context) {
+        self.survey = Some(Survey {
+            from: self.active,
+            next: None,
+        });
+        self.choosing = false;
+        self.best_later = false;
+        ctx.request_discard("See all methods");
+    }
+
+    pub(super) fn exit_survey(&mut self, ctx: &Context) {
+        if let Some(job) = &self.job {
+            job.cancel();
+            self.survey.as_mut().unwrap().next = None;
+        } else if let Some(survey) = self.survey.take() {
+            self.active = survey.from;
+        }
+        ctx.request_discard("Stop or leave survey");
+    }
+
+    pub(super) fn show_survey(&mut self, ui: &mut Ui, r: Rect, grade: &Analysis) -> bool {
+        let mut survey = self.survey.unwrap();
+        let priced = |s: &Slot| matches!(s.answer(self.goal), Some(Ok(_)));
+        let missing = self.slots.iter().filter(|s| !priced(s)).count();
+        if !self.busy()
+            && let Some(start) = survey.next
+        {
+            let index = (start..self.slots.len()).find(|&i| !priced(&self.slots[i]));
+            survey.next = index.map(|i| i + 1);
+            self.survey = Some(survey);
+            if let Some(i) = index {
+                self.load(ui.ctx(), grade, i);
+            }
+        }
+        let d = &grade.decision;
+        let name = retry::action(
+            d.observed.kind,
+            d.observed.to_bb as f32,
+            d.observed.to_call_bb,
+        );
+        let p = r.min;
+        let at = |x, y| p + vec2(x, y);
+        heading(ui, at(0., 17.), "All methods", 23., TEXT);
+        let move_name = format!("{:?}   ·   Recorded   ·   {name}", d.street);
+        fit(ui, rect(p.x + 165., p.y, 385., 34.), &move_name, 17., MINT);
+        let status = format!(
+            "Average play   ·   Same ranges and sizes   ·   Target {}% of pot   ·   No rake",
+            self.goal.percent(grade)
+        );
+        label(ui, at(0., 58.), &status, 15., MUTED);
+        readout(ui, rect(p.x, p.y, 557., 72.), "survey title", || {
+            format!("All methods. {move_name}. {status}.")
+        });
+        if !self.busy()
+            && missing > 0
+            && button(
+                ui,
+                rect(p.x + 571., p.y, 161., 34.),
+                &format!("Run {missing} more"),
+                Some(MINT),
+            )
+            && !repeating(ui)
+        {
+            self.survey.as_mut().unwrap().next = Some(0);
+            ui.ctx().request_discard("Start missing methods");
+        }
+        let exit = if self.busy() {
+            "Stop run"
+        } else {
+            "Back to prices"
+        };
+        if button(ui, rect(p.x + 744., p.y, 156., 34.), exit, None) && !repeating(ui) {
+            return true;
+        }
+
+        label(ui, at(12., 94.), "Method", 14., MUTED);
+        label(ui, at(136., 94.), "Result", 14., MUTED);
+        for (x, title) in [
+            (406., "Overall gap"),
+            (540., "Averaged"),
+            (650., "Frequency"),
+            (764., "EV (bb)"),
+            (886., "Loss (bb)"),
+        ] {
+            right(ui, at(x, 94.), title, 14., MUTED);
+        }
+        let mut met = 0;
+        let mut hypothetical = false;
+        for (i, slot) in self.slots.iter().enumerate() {
+            let row = rect(p.x, p.y + 111. + i as f32 * 35., r.width(), 32.);
+            let active = self.busy() && i == self.active;
+            let answer = slot.answer(self.goal);
+            if matches!(answer, Some(Ok(report)) if report.stop == Stop::Target) {
+                met += 1;
+            }
+            hypothetical |= matches!(answer, Some(Ok(report)) if report.joint==0.);
+            show_row(ui, row, slot.method, answer, active);
+        }
+        let count = self.slots.len();
+        let stats = format!(
+            "{} of {count} solved   ·   {met} met the target",
+            count - missing
+        );
+        let tip = match &self.job {
+            Some(job) if job.cancelled() => "Stopping… Your completed results will stay here.".to_string(),
+            Some(_) => format!("Running {}. Stop at any time to keep completed results.", self.slots[self.active].method.title),
+            None if missing>0 => format!("Run one method at a time. Allow up to {} rounds or {} seconds per method.", grade.spot["max_iterations"],grade.spot["max_seconds"]),
+            None => "The gap covers the whole game. Close choices for this hand can still change as training continues.".to_string(),
+        };
+        if hypothetical {
+            let note = "* Your exact hand never reaches this line under this strategy.";
+            label(ui, at(337., 486.), note, 14., GOLD);
+            readout(
+                ui,
+                rect(p.x + 337., p.y + 469., 563., 32.),
+                "missing reach",
+                || note.into(),
+            );
+        } else if missing == 0 {
+            let note = "WOP-CFR starts averaging after 500 rounds.";
+            label(ui, at(337., 486.), note, 14., MUTED);
+            readout(
+                ui,
+                rect(p.x + 337., p.y + 469., 563., 32.),
+                "survey warmup",
+                || note.into(),
+            );
+        }
+        label(ui, at(0., 486.), &stats, 16., MINT);
+        label(ui, at(0., 522.), &tip, 15., TEXT);
+        readout(ui, r.with_min_y(p.y + 463.), "survey progress", || {
+            format!("{stats}. {tip}")
+        });
+        false
+    }
+}
+
+fn show_row(ui: &mut Ui, r: Rect, method: Choice, answer: Option<&Answer>, active: bool) {
+    let p = r.left_center();
+    let at = |x| p + vec2(x, 0.);
+    let title = method.title;
+    ui.painter()
+        .rect_filled(r, 6, if active { rgb(25, 62, 62) } else { WELL });
+    heading(ui, at(12.), title, 15., TEXT);
+    let report = match answer {
+        Some(Ok(report)) => report,
+        other => {
+            let (state, color) = match other {
+                Some(Err(error)) => (error.as_str(), GOLD),
+                _ if active => ("Solving…", MINT),
+                _ => ("Ready to run", MUTED),
+            };
+            fit(ui, r.with_min_x(r.left() + 136.), state, 14., color);
+            readout(ui, r, ("survey row", method.key), || {
+                format!("{title}. {state}")
+            });
+            return;
+        }
+    };
+    let (stop, color) = match report.stop {
+        Stop::Target => ("Target met", MINT),
+        Stop::Iterations => ("Provisional · Rounds", GOLD),
+        Stop::Deadline => ("Provisional · Time", GOLD),
+    };
+    if report.joint == 0. {
+        label(ui, at(115.), "*", 17., GOLD);
+    }
+    label(ui, at(136.), stop, 14., color);
+    let gap = percent(report.progress.exploitability_pct);
+    let rounds = report.progress.iterations;
+    let count = method.trial.averaged_rounds(rounds);
+    let a = &report.actions[report.recorded];
+    let freq = pair::frequency(a.frequency);
+    let (ev, loss) = a.values.map_or(("—".into(), "—".into()), |v| {
+        (amount(f64::from(v.profile)), amount(v.profile_loss))
+    });
+    for (x, value) in [
+        (406., &gap),
+        (540., &count.to_string()),
+        (650., &freq),
+        (764., &ev),
+        (886., &loss),
+    ] {
+        right(ui, at(x), value, 15., TEXT);
+    }
+    readout(ui, r, ("survey row", method.key), || {
+        let window = average(method.trial, rounds);
+        let prices = if a.values.is_some() {
+            format!("EV {ev} bb. Loss {loss} bb.")
+        } else {
+            "EV and loss unavailable.".into()
+        };
+        let reach = if report.joint == 0. {
+            " Hypothetical. This hand never reaches this choice."
+        } else {
+            ""
+        };
+        format!("{title}. {stop}. Gap {gap} of pot. {window}. Frequency {freq}. {prices}{reach}")
+    });
+}

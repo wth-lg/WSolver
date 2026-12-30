@@ -33,7 +33,7 @@ fn cards(ui: &mut Ui, p: Pos2, d: &Decision) {
     );
 }
 
-fn frequency(f: f32) -> String {
+pub(super) fn frequency(f: f32) -> String {
     match 100. * f {
         n if f > 0. && n < 0.005 => "<0.01%".into(),
         n if f < 1. && n >= 99.995 => ">99.99%".into(),

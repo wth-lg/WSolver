@@ -13,6 +13,9 @@ impl Comparison {
             .backdrop_color(BG)
             .show(ctx, |ui| {
                 let (_, r) = ui.allocate_space(vec2(900., 550.));
+                if self.survey.is_some(){
+                    return self.show_survey(ui, r, grade);
+                }
                 if self.checking() {
                     return self.check_status(ui, r, grade);
                 }
@@ -94,7 +97,9 @@ impl Comparison {
                 false
             });
         if modal.inner || modal.should_close() {
-            if self.checking() {
+            if self.survey.is_some() {
+                self.exit_survey(ctx);
+            } else if self.checking() {
                 if let Some(job) = &self.job {
                     job.cancel();
                 }

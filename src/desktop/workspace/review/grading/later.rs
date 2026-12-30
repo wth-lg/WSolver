@@ -2,6 +2,7 @@
 mod accuracy;
 mod choose;
 mod pair;
+mod survey;
 mod view;
 
 use super::*;
@@ -51,6 +52,7 @@ impl Slot {
 pub(super) struct Comparison {
     job: Option<accuracy::Job>,
     issue: Option<String>,
+    survey: Option<survey::Survey>,
     slots: Vec<Slot>,
     active: usize,
     choosing: bool,
@@ -75,6 +77,7 @@ impl Comparison {
             job.cancel();
         }
         self.issue = None;
+        self.survey = None;
         self.first = None;
         self.slots.clear();
         self.choosing = false;
